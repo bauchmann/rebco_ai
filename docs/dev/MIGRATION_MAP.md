@@ -20,7 +20,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `rebco_ai.thermal` | Heat conduction (FEM, enthalpy form), interfaces between non-matching meshes | |
 | `rebco_ai.report` | Provenance capture and the HTML run report | New (D3) |
 | `rebco_ai.homog` | Homogenised cable models | New (Phase 4) |
-| `examples/` + `tests/reference/` | Magnet and benchmark definitions (HTS14, PSI stack, ROCCO, RS1, NARSIL, FiQuS Pancake3D…) | Not library code |
+| `examples/` + `tests/reference/` | Benchmark definitions with confirmed results (HTS14, PSI stack, FiQuS Pancake3D, TEAM 7) | Not library code. Magnet studies are applications (D7) and live elsewhere. |
 
 ## Kernels (`rebco_ai.kernels`)
 
@@ -60,7 +60,8 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `striation/heatmat.py` | 220 | k(T,B), cv(T), enthalpy h(T) for the heat solver | port | |
 | `striation/rebco_thermal.py` | 72 | heat capacity of the RS1 soldered stack, Jc(T) scaling | merge into the above | |
 | `striation/thermal_transport.py` | 83 | k, diffusivity, NZPV | merge | **`k_cu` is Wiedemann-Franz, up to 1.8× too high at 30-80 K**: use the NIST fit only |
-| (RRI data, Senatore presentation data) | | | **?** | see open question 3 |
+| Robinson Research Institute (RRI) HTS-database datasets | | 13708690 (SuperOx/FFJ, the general-purpose fit) and 23536374 (FFJ "best ever" tape, 0.5 mm bridge, 20–85 K, ≤ 8 T, n included; the HTS14 Fleiter fit was made to it at 20 K) | **data**, private | raw data in `../23536374/` and `rebco_ai_private_data/robinson_all.npy`; never in git |
+| `striation/fit_mem.py`, `fit_sst_mem.py`, `plot_mem_fit.py` | 62 + … | Senatore maximum-entropy decomposition: Ic(θ) = two Lorentzians (ab plane) + one Gaussian (c axis), fitted per (T, B); used on the RRI data and on the SST data from the Senatore presentation | port the fitter as a library function; fitted tables as **data** | the "Gaussian/Lorentzian fit" used across applications |
 | B-H curves (in `sc2d/iron.py`, `iron3d.py`) | | ROXIE B-H table, packing factor | move here | B_eff = f·B(H) + (1−f)·μ0H, f = 0.985 |
 
 ## Geometry and cable generator (`rebco_ai.geometry`)
@@ -76,7 +77,8 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `striation/notch_mesh.py` | 72 | one tape with one notch (T² toy) | case | |
 | `striation/meshes.py` | 28 | small mesh builders for validation | merge into tests | |
 | `striation/ratjson.py` | 970 | coil geometry from Rat JSON | port | |
-| `striation/rs1_geom.py`, `rs1_mesh3d.py`, `rocco_mesh3d.py`, `drt3d_geom.py`, `pancake3d_geom.py`, `esc3d_geom.py`, `rs2_*` geometry | | magnet-specific geometry | case | |
+| `striation/pancake3d_geom.py` | 110 | FiQuS Pancake3D spiral windings | case (benchmark) | FiQuS benchmark |
+| `striation/rs1_geom.py`, `rs1_mesh3d.py`, `rocco_mesh3d.py`, `drt3d_geom.py`, `esc3d_geom.py`, `rs2_*`, `cct_*`, `tools/ffq_*` | | magnet-specific geometry and winding design | no: applications (D7) | |
 
 ## 2D electromagnetics (`rebco_ai.em2d`, Phase 2)
 
@@ -85,8 +87,9 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `sc2d/model.py` | 1262 | `Model2D`: sheets, groups, circuits, implicit Euler, Newton, harmonics, energy, axisymmetric branch | port, split into model / solver / post | `tests/test_sheets.py`, `test_sc2d_axi.py`, `test_rs1_port.py`, E1–E3, D4–D7 |
 | `sc2d/iron.py` | 652 | P1 FEM + collocation BEM iron, nonlinear | port | `tests/test_iron.py`, `test_iron_axi.py`, D1, D2, D7 |
 | `sc2d/circuit.py` | 100 | circuit networks (`step_net`) | port | `tests/test_narsil.py`, `test_rs1_esc.py` |
-| `striation/mdi_block.py`, `tile_correct.py` | 245 + 95 | overlapping-block decomposition with the long range made external | **?** | — |
-| `striation/thinfilm.py`, `fastfilm.py`, `decay.py`, `norris_1d.py` | 356 + 495 | single-tape thin-film codes (stream function; FFT Toeplitz long tape) | **?** | `val_strip*` |
+| `striation/mdi_block.py`, `tile_correct.py`, `mdi_plateau_block.py` | 245 + 95 | screening currents in the 8278-turn FCC-ee MDI solenoid by overlapping blocks (core + halo), with the transport-current field imposed externally as a ring sum | no: application, goes to the MDI session | the idea (split the long-range transport field from the short-range magnetisation coupling) may return as a generic feature if H-matrices/GPU are not enough |
+| `striation/thinfilm.py`, `fastfilm.py`, `decay.py` | 356 + 495 | in-plane thin-film codes: current in the plane of ONE flat tape (stream function), striated or meandered, in a perpendicular field; `fastfilm` uses an FFT block-Toeplitz kernel along a long tape | **?** — see findings below | B1 (`val_surfT`, `val_strip2d`) |
+| `striation/norris_1d.py` | | Norris transport loss | merge into tests | analytic reference |
 | `striation/rs1_2d.py`, `esc_2d.py` | | superseded by sc2d (reproduced to all digits) | no | |
 
 Traps to carry: per-unit-length 2D cannot represent a finite ρ_c (lumped turn length can); `Model2D.M` is per
@@ -117,8 +120,14 @@ the best preconditioner; Toeplitz long straights only with a uniform shear; stre
 | Old module | Lines | Purpose | Status | Reference test |
 |---|---|---|---|---|
 | `striation/heatfem.py` | 443 | P1 FEM, enthalpy form, implicit Euler, Newton, anisotropic, axisymmetric | port | `tests/test_heatfem.py`, `test_heatfem_axi.py`, `val_heatfem.py` |
-| `striation/heat_iface.py` | 442 | mortar interfaces between non-matching meshes: face-face, edge-face, edge-edge | port | |
-| `sc2d/thermal2d.py` | 134 | 2D heat conduction across a winding cross-section | merge into `heatfem` | |
+| `striation/heat_iface.py` | 442 | mortar interfaces between non-matching meshes: face-face, edge-face, edge-edge. **`Interface(n_layer=n)` resolves an insulation layer through its thickness with n − 1 internal temperatures** (since 2026-10-28, 60d34fc) | port | `tests/test_heatfem.py` (150 µm Kapton between copper shells: n_layer 1 is 1.7 K off, resolved layer converges at 2nd order), `val_heatfem.py` step 9 |
+| `sc2d/thermal2d.py` | 134 | separate 2D finite-volume code for the MI abort, properties lagged one step | no: replaced by `heatfem` in 2D | its lagged-cv update is the non-conserving scheme the parent CLAUDE.md warns about |
+
+**The multi-node contact in 2D.** `heatfem` is dimension-agnostic: a 2D cross-section is the same code with
+z = 0 (tapes as line blocks), and axisymmetry is `Block(axisym=True)`. Facing tapes in 2D pair through
+`edge_edge`, which feeds the same `Interface`, so `n_layer` should work in 2D already. It is only **tested** on
+3D shells. The port adds 2D Cartesian and axisymmetric tests of the resolved layer against a 1D line-element
+reference.
 | `*_heat.py` (pancake3d, drt3d, esc3d) | | magnet-specific heat models | case | FiQuS Pancake3D, `tests/test_pancake3d.py` |
 
 Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the enthalpy, never Σ cv ΔT.
@@ -127,7 +136,7 @@ Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the entha
 
 | Old module | Status | Notes |
 |---|---|---|
-| `striation/lxplus_bridge.py`, `job_ctl.py`, `job_watcher.py`, `cluster/*` | **?** | works today; port as `rebco_ai.cluster` or keep using it from the old repo |
+| `striation/lxplus_bridge.py`, `job_ctl.py`, `job_watcher.py`, `cluster/*` | replace | new design: jobs dropped on EOS, picked up by a scheduled job on lxplus (`ROADMAP.md`, Phase 1). The old bridge keeps serving the old code until then. |
 | `tools/runs_index.py` | no | superseded by the run report (every run documents itself) |
 
 ## Not ported (stay in the old repository)
@@ -142,21 +151,37 @@ Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the entha
   library. Their results live in `../docs/projects/`.
 - `striation/design_data.py` (generated), `ncable_tier1/2.py` (a study).
 
-## Open questions
+## Answers (2026-11-24, B. Auchmann)
 
-1. **RS2 / CCT winding geometry** (`rs2_*`, `drivers/rs2_*`, `cct_*`, `tools/ffq_*`, ~4000 lines): tape-path and
-   former design (geodesic cross-overs, spacers, Frenet strips). In scope for this package, or a separate
-   design tool?
-2. **Thin-film codes** (`thinfilm`, `fastfilm`): sc2d covers a single tape. Is the FFT long-tape solver still
-   wanted (for striated tapes, or as a homogenisation reference)?
-3. **RRI data and the Senatore presentation data**: where do they live? The old code has the Robinson
-   (SuperOx/FFJ), SST and SuperPower fits, but I found no RRI module.
-4. **Multi-node thermal contacts**: `heat_iface` models a layer as one conductance, with its capacity lumped
-   half to each side. I found no element with several transverse nodes through the insulation. Is it elsewhere,
-   or still to be built?
-5. **T-ψ bulk eddy currents**: `volT` is a T formulation on Whitney edges, where ψ drops out because no current
-   leaves the conductor. Is that what you meant, or something with current injection through ψ?
-6. **"Small 5-turn coils"**: which case is this? The PSI 5-tape stack (E1–E3) is a straight stack, not a coil.
-7. **`mdi_block`** (overlapping-block decomposition with external long range): a solver feature to keep, or
-   specific to the MDI study?
-8. **Cluster bridge**: port it, or keep using it from the old repository?
+1. **Applications are out of scope** (D7). RS2, CCT/FFQ, RACC, ROCCO, HTS14, RS1, NARSIL, MDI and the other
+   magnet studies live in their own sessions, versioned elsewhere if needed, and use this package. Their
+   geometry and design code (`rs2_*`, `cct_*`, `tools/ffq_*`, ~4000 lines) is not ported here. Benchmarks
+   with confirmed results (HTS14, PSI stack, FiQuS Pancake3D, TEAM 7) stay as reference tests.
+2. **Thin-film codes:** see the findings below; decision pending.
+3. **RRI data** is the Robinson Research Institute database (`../23536374`); the fits are the Senatore
+   Lorentzian/Gaussian decomposition. Both rows are in the materials table.
+4. **Multi-node thermal contact** exists (`heat_iface.Interface(n_layer=n)`); the first draft of this map
+   missed it. It needs 2D tests, not a new implementation.
+5. **Bulk eddy currents:** the T formulation of `volT` is enough for most applications.
+6. **"5-turn coils"** was the PSI 5-tape benchmark, which is a straight stack. It stays a reference test (E1–E3).
+7. **`mdi_block`** is application code for the FCC-ee MDI screening solenoid (not a quench study): it goes to
+   the MDI session.
+8. **Cluster:** a new EOS-based job flow replaces the ssh bridge (Phase 1).
+
+## Findings on the thin-film codes (for decision)
+
+There is no switch in the code that marks a module as retired. Two modules carry a `SUPERSEDED` docstring
+(`rs1_2d`, `esc_2d`, both replaced by sc2d with tests that reproduce them). For the rest, usage has to be
+read off the import graph and the job records:
+
+- `thinfilm.py` and `fastfilm.py` have not changed since the 2026-10-08 baseline. Their only users are
+  validation scripts and early drivers (`val_strip*`, `val_surfT`, `run_fast1`, `run_meander`, `sweep`,
+  `decay`, plots). None of these appears in the 1,800 recorded lxplus/Mac jobs.
+- They are **not** an older version of sc2d. sc2d solves a cross-section, with current along z.
+  thinfilm/fastfilm solve the current flowing in the plane of one flat tape: striated or meandered
+  filaments in a perpendicular field.
+- That problem is now covered by the 3D surface-T solver (a flat tape is a special case). `fastfilm`'s
+  result is the reference of check B1, where 3D and fastfilm agree within 1–3 %.
+- **Recommendation:** do not port them as solvers. Keep `fastfilm`'s converged B1 result as reference data
+  for the 3D tests. If striated-tape studies later need a much faster special-case solver, `fastfilm`'s FFT
+  block-Toeplitz approach is the template.

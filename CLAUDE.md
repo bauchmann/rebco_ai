@@ -4,6 +4,9 @@
 parent folder (`../striation`, `../sc2d`). Screening currents, coupling currents, AC loss and heat
 transport in REBCO tapes, cables and magnets, 2D and 3D. Owner: Bernhard Auchmann (CERN).
 
+**This repository is the numerical tool, not its applications** (DECISIONS D7). Magnet studies and design
+work happen in other sessions that use this package; do not add application-specific code here.
+
 **Read first:** `README.md` (layout), `docs/dev/ROADMAP.md` (what is being built, in what order),
 `docs/dev/DECISIONS.md` (what has been decided and why). Users of the code read `docs/user/` instead.
 

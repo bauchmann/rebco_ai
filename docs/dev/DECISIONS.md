@@ -45,3 +45,18 @@ Licences of the STEAM projects (gitlab.cern.ch/steam, checked 2026-11-24):
 
 Reimplementing a published formulation or material fit from the paper is always fine; copying code is
 what the licence governs.
+
+## D7 — Tool, not applications (2026-11-24, B. Auchmann)
+This repository is the numerical tool. Applications (a magnet, a design study, a measurement campaign:
+RS2, CCT/FFQ, RACC, ROCCO, HTS14 rebuilds, RS1, NARSIL, the FCC-ee MDI solenoid, …) live in their own
+Claude Code sessions, versioned elsewhere if needed, and use this package through its public API and
+`docs/user/`. Application-specific geometry, drivers and post-processing are not ported here.
+Benchmarks with confirmed results stay here as reference tests.
+Consequence: when an application needs a missing feature, the feature is built here, generically, with a
+test; the application keeps only its own definitions.
+
+## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
+Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
+into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,
+and results and run reports come back to EOS. No ssh, no 2FA prompt, and the Mac may be off. See
+`ROADMAP.md` Phase 1.

@@ -7,27 +7,30 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [x] Repository, CLAUDE.md, docs skeleton, CI with unit and reference tiers
 - [x] Licence: GPL-3.0-or-later, Copyright CERN (D6)
 - [ ] EOS reference-data area and CI account (D4); first reference bundle uploaded
-- [~] Migration map: draft done (`MIGRATION_MAP.md`), 8 open questions
+- [~] Migration map (`MIGRATION_MAP.md`): 7 of 8 questions answered; thin-film codes pending
 
 ## Phase 1 — Foundations
 - [ ] Run-report library (D3): provenance capture (inputs, versions, git state, runtime, peak memory),
       HTML writer with embedded interactive plots
-- [ ] Materials: Ic fits (Fleiter with the low-field fix, Senatore, RRI data), cp, k, ρ — each with
+- [ ] Materials: Ic fits (Fleiter with the low-field fix, Senatore Lorentzian/Gaussian fitter, RRI datasets
+      13708690 and 23536374, SST, SuperPower), cp, k, ρ — each with
       its data source and validity range recorded in the report
 - [ ] Profiling study on the 2D reference cases: where does the time go in the old code; which kernels
       go to C++/CUDA, and what can Rat supply (H-matrix/MLFMM, Biot-Savart)
+- [ ] Cluster job flow (D8): EOS drop box + scheduled job on lxplus, replacing the ssh bridge
 
 ## Phase 2 — 2D core (D5)
 - [ ] T-V-ψ thin-sheet, Cartesian and axisymmetric
-- [ ] Reference: small 5-turn coils; 14 T block-coil cross-section (`../block_benchmark`)
+- [ ] Reference: PSI 5-tape straight stack (E1–E3); 14 T block-coil cross-section (`../block_benchmark`)
 - [ ] BEM-FEM non-linear iron and permanent magnets
 - [ ] Mortar coupling between layers
-- [ ] 2D thermal with multi-node insulation contacts
+- [ ] 2D thermal: `heatfem` in 2D Cartesian and axisymmetric, with resolved insulation layers
+      (`heat_iface` n_layer) tested in 2D (only 3D-tested today); retire `sc2d/thermal2d.py`
 
 ## Phase 3 — 3D core
 - [ ] T-V-ψ 3D, mortar contacts, iron
 - [ ] Reference: FiQuS benchmark (`../fiqus_benchmark`)
-- [ ] 3D thermal; T-ψ bulk eddy currents (check what the old code actually implements first)
+- [ ] 3D thermal; bulk eddy currents with the volume-T formulation (`volT`)
 - [ ] GPU paths for the matvec and near field
 
 ## Phase 4 — Cables and homogenisation
