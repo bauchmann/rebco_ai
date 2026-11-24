@@ -60,7 +60,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `striation/heatmat.py` | 220 | k(T,B), cv(T), enthalpy h(T) for the heat solver | port | |
 | `striation/rebco_thermal.py` | 72 | heat capacity of the RS1 soldered stack, Jc(T) scaling | merge into the above | |
 | `striation/thermal_transport.py` | 83 | k, diffusivity, NZPV | merge | **`k_cu` is Wiedemann-Franz, up to 1.8× too high at 30-80 K**: use the NIST fit only |
-| Robinson Research Institute (RRI) HTS-database datasets | | 13708690 (SuperOx/FFJ, the general-purpose fit) and 23536374 (FFJ "best ever" tape, 0.5 mm bridge, 20–85 K, ≤ 8 T, n included; the HTS14 Fleiter fit was made to it at 20 K) | **data**, private | raw data in `../23536374/` and `rebco_ai_private_data/robinson_all.npy`; never in git |
+| Robinson Research Institute (RRI) HTS-database datasets | | figshare 13708690 (SuperOx YBCO, the general-purpose fit) and 23536374 (Faraday Factory Japan "best ever" tape, 0.5 mm bridge, 20–85 K, ≤ 8 T, n included; the HTS14 Fleiter fit was made to it at 20 K) | **data, in the repository** (D9) | both CC BY 4.0: the "All data" tables (~1 MB each) and our fitted coefficients go in with attribution; plots and IV-curve archives do not |
 | `striation/fit_mem.py`, `fit_sst_mem.py`, `plot_mem_fit.py` | 62 + … | Senatore maximum-entropy decomposition: Ic(θ) = two Lorentzians (ab plane) + one Gaussian (c axis), fitted per (T, B); used on the RRI data and on the SST data from the Senatore presentation | port the fitter as a library function; fitted tables as **data** | the "Gaussian/Lorentzian fit" used across applications |
 | B-H curves (in `sc2d/iron.py`, `iron3d.py`) | | ROXIE B-H table, packing factor | move here | B_eff = f·B(H) + (1−f)·μ0H, f = 0.985 |
 
@@ -88,7 +88,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `sc2d/iron.py` | 652 | P1 FEM + collocation BEM iron, nonlinear | port | `tests/test_iron.py`, `test_iron_axi.py`, D1, D2, D7 |
 | `sc2d/circuit.py` | 100 | circuit networks (`step_net`) | port | `tests/test_narsil.py`, `test_rs1_esc.py` |
 | `striation/mdi_block.py`, `tile_correct.py`, `mdi_plateau_block.py` | 245 + 95 | screening currents in the 8278-turn FCC-ee MDI solenoid by overlapping blocks (core + halo), with the transport-current field imposed externally as a ring sum | no: application, goes to the MDI session | the idea (split the long-range transport field from the short-range magnetisation coupling) may return as a generic feature if H-matrices/GPU are not enough |
-| `striation/thinfilm.py`, `fastfilm.py`, `decay.py` | 356 + 495 | in-plane thin-film codes: current in the plane of ONE flat tape (stream function), striated or meandered, in a perpendicular field; `fastfilm` uses an FFT block-Toeplitz kernel along a long tape | **?** — see findings below | B1 (`val_surfT`, `val_strip2d`) |
+| `striation/thinfilm.py`, `fastfilm.py`, `decay.py` | 356 + 495 | in-plane thin-film codes: current in the plane of ONE flat tape (stream function), striated or meandered, in a perpendicular field; `fastfilm` uses an FFT block-Toeplitz kernel along a long tape | no (decided 2026-11-24); `fastfilm`'s converged B1 result kept as reference data | B1 (`val_surfT`, `val_strip2d`) |
 | `striation/norris_1d.py` | | Norris transport loss | merge into tests | analytic reference |
 | `striation/rs1_2d.py`, `esc_2d.py` | | superseded by sc2d (reproduced to all digits) | no | |
 
@@ -165,7 +165,7 @@ Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the entha
    magnet studies live in their own sessions, versioned elsewhere if needed, and use this package. Their
    geometry and design code (`rs2_*`, `cct_*`, `tools/ffq_*`, ~4000 lines) is not ported here. Benchmarks
    with confirmed results (HTS14, PSI stack, FiQuS Pancake3D, TEAM 7) stay as reference tests.
-2. **Thin-film codes:** see the findings below; decision pending.
+2. **Thin-film codes:** not ported (findings below). Their B1 result stays as reference data.
 3. **RRI data** is the Robinson Research Institute database (`../23536374`); the fits are the Senatore
    Lorentzian/Gaussian decomposition. Both rows are in the materials table.
 4. **Multi-node thermal contact** exists (`heat_iface.Interface(n_layer=n)`); the first draft of this map
@@ -176,7 +176,7 @@ Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the entha
    the MDI session.
 8. **Cluster:** a new EOS-based job flow replaces the ssh bridge (Phase 1).
 
-## Findings on the thin-film codes (for decision)
+## Findings on the thin-film codes (decided: not ported)
 
 There is no switch in the code that marks a module as retired. Two modules carry a `SUPERSEDED` docstring
 (`rs1_2d`, `esc_2d`, both replaced by sc2d with tests that reproduce them). For the rest, usage has to be

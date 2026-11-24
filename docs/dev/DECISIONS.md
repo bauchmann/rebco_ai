@@ -55,6 +55,17 @@ Benchmarks with confirmed results stay here as reference tests.
 Consequence: when an application needs a missing feature, the feature is built here, generically, with a
 test; the application keeps only its own definitions.
 
+## D9 — Public conductor data in the repository (2026-11-24, B. Auchmann)
+The two Robinson Research Institute datasets are public under CC BY 4.0 and go into the repository with
+their fits, so the package works without the private data folder:
+- Pantoja, Wimbush, Strickland (2023), Faraday Factory Japan YBCO 2G, doi:10.6084/m9.figshare.23536374.v4
+- SuperOx YBCO 2G, doi:10.6084/m9.figshare.13708690.v1
+Included: each dataset's "All data" table and `Description.txt`, unmodified, plus our fitted coefficient
+tables, each with a README giving the citation, DOI and licence (CC BY requires attribution, and that
+changes are stated). Not included: the per-condition plots and the IV-curve archives. CC BY data can sit
+beside GPL code; the data keeps its own licence, stated in `THIRD_PARTY.md`.
+Private data (measurements from magnet tests, data received under no public licence) stays out.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,
