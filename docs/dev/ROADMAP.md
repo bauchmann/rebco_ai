@@ -7,7 +7,7 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [x] Repository, CLAUDE.md, docs skeleton, CI with unit and reference tiers
 - [x] Licence: GPL-3.0-or-later, Copyright CERN (D6)
 - [ ] EOS reference-data area and CI account (D4); first reference bundle uploaded
-- [ ] Migration map: every old module → new home, or "not ported" with a reason (`MIGRATION_MAP.md`)
+- [~] Migration map: draft done (`MIGRATION_MAP.md`), 8 open questions
 
 ## Phase 1 — Foundations
 - [ ] Run-report library (D3): provenance capture (inputs, versions, git state, runtime, peak memory),
