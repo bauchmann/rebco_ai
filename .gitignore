@@ -1,0 +1,14 @@
+__pycache__/
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+
+# run outputs and fetched reference data never go into git
+/runs/
+/reference_data/
+*.npz
+*.h5

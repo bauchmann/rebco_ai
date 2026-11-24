@@ -1,0 +1,40 @@
+[build-system]
+# Pure Python for now. When the first C++/CUDA kernel lands, switch to scikit-build-core + nanobind
+# (docs/dev/DECISIONS.md, D2).
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rebco_ai"
+version = "0.0.1"
+description = "Screening currents, coupling currents, AC loss and heat transport in REBCO tapes, cables and magnets"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Bernhard Auchmann" }]
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "numba>=0.58",
+    "plotly>=5.20",
+    "psutil>=5.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6"]
+mesh = ["gmsh"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rebco_ai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "reference: simulation compared against a confirmed result (minutes; needs reference data)",
+    "gpu: needs a CUDA device",
+]
+addopts = "-m 'not reference and not gpu'"
+filterwarnings = ["ignore::scipy.linalg.LinAlgWarning"]
+
+[tool.ruff]
+line-length = 110
+src = ["src", "tests"]

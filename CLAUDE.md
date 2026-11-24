@@ -1,0 +1,59 @@
+# Working in this repository
+
+`rebco_ai` on gitlab.cern.ch: the refactored, tested and optimised successor of the solvers in the
+parent folder (`../striation`, `../sc2d`). Screening currents, coupling currents, AC loss and heat
+transport in REBCO tapes, cables and magnets, 2D and 3D. Owner: Bernhard Auchmann (CERN).
+
+**Read first:** `README.md` (layout), `docs/dev/ROADMAP.md` (what is being built, in what order),
+`docs/dev/DECISIONS.md` (what has been decided and why). Users of the code read `docs/user/` instead.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `src/rebco_ai/` | The package. Python API and drivers; hot kernels in C++/CUDA once they exist (see DECISIONS D2). |
+| `tests/unit/` | Fast tests, run on every push. Seconds each. |
+| `tests/reference/` | Simulations with confirmed results, compared with tolerances. Run on merge requests and nightly. |
+| `docs/user/` | What a session USING the code reads: capabilities, usage, known issues, documentation standard. |
+| `docs/dev/` | Roadmap, decisions, migration map from the old code, test policy. |
+| `ci/` | Scripts the GitLab pipeline calls. |
+| `../striation`, `../sc2d` | The old code. **Read-only reference.** Never edit it from a session working here. |
+| `../<use case folders>` | ROCCO, RS1, RS2, NARSIL, ... studies run with the old code. Source of reference cases. |
+| `~/Documents/rebco_ai_private_data/` | Private measurement and reference data. Never commit it here. |
+
+The parent folder's `CLAUDE.md` holds years of hard-won solver knowledge (its "Known weaknesses and
+traps" section). **Read the relevant part before porting a module**; every trap listed there must
+either be fixed in the port or carried over into `docs/user/KNOWN_ISSUES.md`.
+
+## House rules
+
+- **No `#` comments inside shell commands.** Put the explanation in prose.
+- **Reference tests are the contract.** A port of an old module lands together with the reference test
+  that shows it reproduces the old result (or a documented, explained difference). No numerical change
+  without a test that exercises it.
+- **Tolerances are explicit and justified.** Never compare floats for equality. Each reference test states
+  rtol/atol per quantity and why (see `docs/dev/TESTING.md`). The Mac is ARM, CI and lxplus are x86_64:
+  results are not bit-identical, and a test that only passes on one platform is a broken test.
+- **Speed is a requirement.** Every port records its runtime against the old code on the same case in
+  `docs/dev/PERFORMANCE.md`. A slowdown needs a stated reason.
+- **Halt before a hard formulation step** and agree it with the user rather than guessing.
+- **Every computation produces its run report** (`docs/user/DOCUMENTATION_STANDARD.md`). Code that runs
+  a simulation without one is incomplete.
+- **Commit messages are the lab notebook.** State the finding, not the diff; say what was wrong before.
+- **Record decisions** in `docs/dev/DECISIONS.md` when the user makes one, with the reason.
+- **Never block on a long computation.** Long runs go to lxplus/HTCondor or a background job.
+
+## Reusing other code
+
+- **Project-Rat** (gitlab.com/Project-Rat): MIT licensed. Copying or linking is allowed; keep the
+  copyright notice in copied files and list them in `THIRD_PARTY.md`. Snapshots are in `../striation/rat-*`.
+- **CERNGetDP, FiQuS** (gitlab.cern.ch/steam): check the licence before copying any code. GPL code must
+  not be copied into this repository unless the user decides to license it under the GPL. Using them as
+  external tools and benchmark references is always fine.
+
+## Git and CI
+
+- This is a local checkout on the Mac. Commit here and push to `origin` (gitlab.cern.ch over Kerberos
+  HTTPS, so a valid `kinit` is needed; `klist` shows it). Default branch: `master`.
+- The pipeline is `.gitlab-ci.yml`: unit tests on every push, reference tests on merge requests and on
+  the nightly schedule. Reference data comes from EOS (`ci/fetch_reference_data.sh`).

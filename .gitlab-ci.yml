@@ -1,0 +1,63 @@
+# Two tiers (docs/dev/TESTING.md):
+#   unit       every push, minutes
+#   reference  merge requests to master, the nightly schedule, or on demand; simulations against
+#              confirmed results, reading private reference data from EOS
+
+stages:
+  - lint
+  - test
+  - reference
+
+default:
+  image: python:3.12-slim
+  interruptible: true
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  NUMBA_NUM_THREADS: "1"   # see the parent repo's CLAUDE.md: more threads are SLOWER on small shared runners
+  REBCO_REFERENCE_DATA: "$CI_PROJECT_DIR/reference_data"
+
+cache:
+  key: pip-$CI_COMMIT_REF_SLUG
+  paths: [.cache/pip]
+
+.install: &install
+  - pip install --quiet -e ".[dev]"
+
+lint:
+  stage: lint
+  script:
+    - pip install --quiet ruff
+    - ruff check src tests
+
+unit:
+  stage: test
+  script:
+    - *install
+    - pytest -q --timeout=600 --junitxml=report-unit.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report-unit.xml
+
+reference:
+  stage: reference
+  image: gitlab-registry.cern.ch/linuxsupport/alma9-base:latest
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master"
+    - if: $CI_PIPELINE_SOURCE == "web"
+  timeout: 3h
+  before_script:
+    - dnf install -y -q python3.12 python3.12-pip krb5-workstation xrootd-client
+    - python3.12 -m venv /venv && source /venv/bin/activate
+    - bash ci/fetch_reference_data.sh
+  script:
+    - pip install --quiet -e ".[dev]"
+    - pytest -q -m reference --timeout=10800 --junitxml=report-reference.xml
+  artifacts:
+    when: always
+    paths: [runs/]
+    expire_in: 30 days
+    reports:
+      junit: report-reference.xml
