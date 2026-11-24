@@ -49,6 +49,10 @@ pip install -e ".[dev]"
 pytest
 ```
 
+## Licence
+
+MIT, Copyright (c) 2026 CERN. See `LICENSE`; third-party code is listed in `THIRD_PARTY.md`.
+
 ## Provenance
 
 Code and analysis are written with Claude (Anthropic) in Claude Code sessions, directed by Bernhard

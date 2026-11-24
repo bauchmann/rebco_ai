@@ -29,5 +29,15 @@ After the scaffold: the 2D (sc2d) core first, Cartesian and axisymmetric, with t
 14 T block-coil cross-section as reference tests. See `ROADMAP.md`.
 
 ## D6 — Licence (2026-11-24, B. Auchmann)
-Open source; the licence itself is not chosen yet. Rat is MIT, which allows any choice. Copying from
-GPL code (if CERNGetDP or FiQuS are GPL) would force GPL; until decided, none is copied.
+MIT, "Copyright (c) 2026 CERN". Same licence as Project-Rat, so Rat code can be reused with its notice.
+
+Licences of the STEAM projects (gitlab.cern.ch/steam, checked 2026-11-24):
+
+| Project | Licence | Consequence here |
+|---|---|---|
+| fiqus | GPL-3.0 | Never copy code. Use as an external tool and benchmark only. |
+| cerngetdp | GPL-2.0 or later | Same. |
+| steam_sdk, steam_models, steam-material-library | no licence file (all rights reserved by default) | Do not copy until the STEAM team grants it in writing. The material library matters most (cp, k, ρ): the alternative is to reimplement from the published fits it cites. |
+
+Reimplementing a published formulation or material fit from the paper is always fine; copying code is
+what the licence governs.

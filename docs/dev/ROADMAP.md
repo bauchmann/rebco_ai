@@ -5,7 +5,7 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 
 ## Phase 0 — Scaffold
 - [x] Repository, CLAUDE.md, docs skeleton, CI with unit and reference tiers
-- [ ] Choose the licence (D6)
+- [x] Licence: MIT, Copyright CERN (D6)
 - [ ] EOS reference-data area and CI account (D4); first reference bundle uploaded
 - [ ] Migration map: every old module → new home, or "not ported" with a reason (`MIGRATION_MAP.md`)
 
