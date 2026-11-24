@@ -10,7 +10,7 @@ The old code stays where it is, read-only, as the reference.
 
 ## D2 — Language architecture (2026-11-24, B. Auchmann)
 Python API, drivers and run reports; performance kernels in C++ with CUDA, bound with nanobind
-(build: scikit-build-core + CMake), reusing Project-Rat code where it fits (MIT). Until the first
+(build: scikit-build-core + CMake), reusing Project-Rat code where it fits (MIT, compatible with our GPL). Until the first
 kernel lands the package is pure Python (numba allowed) so CI stays simple.
 Consequences: the Mac has no CUDA (Apple GPU), so every kernel needs a CPU path that is tested on every
 push. CUDA paths are tested with `-m gpu` on a machine that has one (lxplus GPU nodes / HTCondor).
@@ -29,14 +29,18 @@ After the scaffold: the 2D (sc2d) core first, Cartesian and axisymmetric, with t
 14 T block-coil cross-section as reference tests. See `ROADMAP.md`.
 
 ## D6 — Licence (2026-11-24, B. Auchmann)
-MIT, "Copyright (c) 2026 CERN". Same licence as Project-Rat, so Rat code can be reused with its notice.
+**GPL-3.0-or-later, "Copyright (C) 2026 CERN".** Chosen for compatibility with the STEAM codes, so that
+code can move between this repository and FiQuS/CERNGetDP in both directions.
+*Superseded the same day:* MIT was chosen first (commit b495d33), to match Project-Rat. MIT code can
+still be copied in here, so Rat remains reusable; the cost of GPL is that our code can no longer go
+into closed or MIT-only projects.
 
 Licences of the STEAM projects (gitlab.cern.ch/steam, checked 2026-11-24):
 
 | Project | Licence | Consequence here |
 |---|---|---|
-| fiqus | GPL-3.0 | Never copy code. Use as an external tool and benchmark only. |
-| cerngetdp | GPL-2.0 or later | Same. |
+| fiqus | GPL-3.0 | Compatible: may be copied or adapted, keeping its notices. |
+| cerngetdp | GPL-2.0 or later | Compatible, same. |
 | steam_sdk, steam_models, steam-material-library | no licence file (all rights reserved by default) | Do not copy until the STEAM team grants it in writing. The material library matters most (cp, k, ρ): the alternative is to reimplement from the published fits it cites. |
 
 Reimplementing a published formulation or material fit from the paper is always fine; copying code is

@@ -47,9 +47,10 @@ either be fixed in the port or carried over into `docs/user/KNOWN_ISSUES.md`.
 
 - **Project-Rat** (gitlab.com/Project-Rat): MIT licensed. Copying or linking is allowed; keep the
   copyright notice in copied files and list them in `THIRD_PARTY.md`. Snapshots are in `../striation/rat-*`.
-- **This repository is MIT, Copyright CERN.** Only MIT/BSD/Apache-compatible code may be copied in.
-- **FiQuS (GPL-3.0) and CERNGetDP (GPL-2.0+)**: never copy their code. Using them as external tools and
-  benchmark references is fine.
+- **This repository is GPL-3.0-or-later, Copyright CERN.** Code under MIT, BSD, Apache-2.0, LGPL,
+  GPL-2.0-or-later or GPL-3.0 may be copied in, keeping its notices. GPL-2.0-only code may not.
+- **FiQuS (GPL-3.0) and CERNGetDP (GPL-2.0+)**: compatible. Copying or adapting their code is allowed;
+  keep their copyright notices in the file, mark it as modified, and list it in `THIRD_PARTY.md`.
 - **steam_sdk, steam_models, steam-material-library**: no licence, so no copying without written permission
   from the STEAM team. Reimplementing a published fit from its paper is fine. Details: DECISIONS D6.
 
