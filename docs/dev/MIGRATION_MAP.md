@@ -106,7 +106,15 @@ the total potential; the applied field must reach the iron; B from P1 ψ near th
 | `striation/surfT_pc.py` | 493 | periodic multi-strand cables | port | G1–G7 |
 | `striation/iron3d.py`, `surfT_iron.py` | 608 + 111 | 3D FEM-BEM iron (total scalar potential) and coupling | port | `tests/test_iron3d.py` |
 | `striation/halbach.py` | 149 | permanent magnets as remanence | port | `tests/test_pm3d.py` |
-| `striation/volT.py`, `volT_fast.py`, `volT_circuit.py` | 534 + 140 + 162 | volume eddy currents, T with Whitney edges, holes, coils in circuits | port | TEAM 7 (`team7.py`) |
+| `striation/volT.py`, `volT_fast.py`, `volT_circuit.py` | 534 + 140 + 162 | volume eddy currents, T with Whitney edges, holes, coils in circuits; a clean-room reproduction of RAT-EC | **?** port, or use RAT-EC (`rat-dynamic`, MIT) | sphere, ring, TEAM 7 (`team7.py`, `val_sphere_fast.py`, `val_ring.py`) |
+
+**volT against RAT-EC** (`../docs/projects/ec3d-volume-T.md`, 2026-10-23). The two agree in accuracy on all the
+published cases (TEAM 7 within 2.2 % RMS of RAT-EC at 50 Hz). volT is far slower in the time domain: about
+20–30 min for a 42k-unknown discharge against RAT-EC's 30 s on an H200 GPU, roughly 50×. RAT-EC was then run
+CPU-only on lxplus in its own container for a same-hardware comparison (`striation/ratec_job.py`, 2026-10-27):
+ring 529 s, sphere 1263 s and TEAM 7 9571 s wall time, in `~/Documents/surfT/results/ratec/`. The matching volT
+timings on the same node and a written comparison were not found. **To do before deciding:** run volT on the
+same cases on a comparable node, then choose between porting volT and building on rat-dynamic.
 | `striation/ec3d_op.py`, `ec3d_couple.py`, `ec3d_contact.py` | 315 + 270 + 421 | one operator for sheets + volumes + circuits; current transfer (NI/MI) | port | `val_contact_flat.py`, `val_ec3d_*` |
 | `striation/ac_tools.py` | 68 | linear frequency response, coupling time constants | port | |
 | `striation/drt3d_law.py`, `esc3d_law.py` | | magnet-specific sheet laws | case | |
