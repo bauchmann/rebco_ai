@@ -2,10 +2,10 @@
 # Fetch the private reference data from EOS into $REBCO_REFERENCE_DATA.
 #
 # Needs these masked, protected CI/CD variables in the GitLab project:
-#   KRB_USERNAME   service account (or user) name, without @CERN.CH
+#   KRB_USERNAME   rebcoai (the service account, without @CERN.CH)
 #   KRB_PASSWORD   its password
-#   REF_EOS_PATH   e.g. /eos/user/a/auchmann/rebco_ai_reference/v1
-# Not tested end to end until the service account exists (docs/dev/DECISIONS.md, D4).
+#   REF_EOS_PATH   /eos/user/a/auchmann/rebco_ai_reference   (shared read-only with rebcoai)
+# Not tested end to end yet (docs/dev/DECISIONS.md, D4).
 set -euo pipefail
 
 : "${REBCO_REFERENCE_DATA:?set REBCO_REFERENCE_DATA}"

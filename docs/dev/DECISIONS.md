@@ -22,7 +22,10 @@ Spec: `docs/user/DOCUMENTATION_STANDARD.md`.
 
 ## D4 — Reference data in CI (2026-11-24, B. Auchmann)
 Private reference data stays on EOS. CI reads it with a Kerberos login from masked CI variables
-(`ci/fetch_reference_data.sh`). Open: which account (a service account is preferable to a personal one).
+(`ci/fetch_reference_data.sh`). Account: the CERN service account `rebcoai` (available 2026-11-24).
+The reference folder is `~/Documents/rebco_ai_reference/` on the Mac, synced by CERNbox to
+`/eos/user/a/auchmann/rebco_ai_reference/`, and shared read-only with `rebcoai`. Public data does not
+go there: it ships with the package (D9).
 
 ## D5 — Order of work (2026-11-24, B. Auchmann)
 After the scaffold: the 2D (sc2d) core first, Cartesian and axisymmetric, with the 5-turn coils and the
