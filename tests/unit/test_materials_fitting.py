@@ -201,3 +201,34 @@ def test_sst_full_width_data_from_the_paper():
     assert np.isnan(R.ic(40.0, 7.5, 10)) and 1.5 < R.temp(4.2, 20.0, 90.0, 10) < 2.2
     tab = json.loads((DATA_DIR / "babouche2026" / "sst_yp506_tables.json").read_text())
     assert tab["table1"]["Ic_77K_sf_A"] == 171 and tab["table2"]["19T_20K"]["L2"] == [3.325, 0.75, 0]
+
+
+def test_sst_model_parameters_from_the_paper():
+    """Fig. 8 of Babouche et al. (2026), tape SST YP-506, against the numbers the paper prints in its table 2.
+    Data of the paper, not a law of this package."""
+    tab = fitting.mem_table_sst_yp506()
+    assert sorted(tab) == [5.0, 10.0, 20.0, 40.0, 55.0]
+    how = [h for comps in tab.values() for rows in comps.values() for r in rows for h in r[3:]]
+    assert how.count("pixel") == 168 and how.count("hand") == 28
+    printed = json.loads((DATA_DIR / "babouche2026" / "sst_yp506_tables.json").read_text())["table2"]
+    for key, (B, T) in (("19T_20K", (19.0, 20.0)), ("10T_55K", (10.0, 55.0))):
+        for comp, (I0, G, _) in printed[key].items():
+            row = next(r for r in tab[T][comp] if r[0] == B)
+            np.testing.assert_allclose(row[2], G, rtol=0.03, err_msg=f"{key} {comp} Gamma")
+            if (key, comp) == ("10T_55K", "L1"):
+                np.testing.assert_allclose(row[1], I0 / 10.0, rtol=0.06)  # the table's factor-10 misprint
+            elif (key, comp) == ("10T_55K", "G1"):
+                np.testing.assert_allclose(row[1], I0, rtol=0.12)  # printed to one digit: 0.005
+            else:
+                np.testing.assert_allclose(row[1], I0, rtol=0.04, err_msg=f"{key} {comp} I0")
+    th = np.array([0.0, 30.0, 60.0, 90.0])
+    c = fitting.mem_curve(tab, 20.0, 19.0, th)
+    assert c[0] > 3.8 * c[3] and np.all(c > 0)  # the paper: ab peak / perpendicular above 3.8 at 19 T
+    with pytest.raises(ValueError):
+        fitting.mem_curve(tab, 20.0, 7.5, th)
+    # the paper's two measurements of this tape disagree: its model lies above its full-width data at 80-90 deg
+    R = fitting.RatioData.babouche_sst_yp506()
+    for T in (20.0, 40.0):
+        for B in (10.0, 19.0):
+            r = 171.0 * fitting.mem_curve(tab, T, B, np.array([80.0, 90.0])) / np.array([R.ic(T, 80.0, B), R.ic(T, 90.0, B)])
+            assert 1.05 < r[1] < 1.35 and 1.25 < r[0] < 1.50, (T, B, r)

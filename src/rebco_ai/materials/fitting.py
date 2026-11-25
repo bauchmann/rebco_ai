@@ -235,6 +235,33 @@ class RatioData:
         return float(np.exp((1 - w) * np.log(self.field(a, ang, B, B_ref)) + w * np.log(self.field(b, ang, B, B_ref))))
 
 
+def mem_table_sst_yp506():
+    """Maximum-entropy-model parameters of tape SST YP-506 from fig. 8 of Babouche et al. (2026):
+    {T (K): {component: [[B, I0 / Ic(77 K, s.f.), Gamma, how I0 was read, how Gamma was read], ...]}}.
+    Data of the paper, not a law of this package: see ``data/README.md``."""
+    from . import DATA_DIR
+
+    d = json.loads((DATA_DIR / "babouche2026" / "sst_yp506_mem_fig8.json").read_text())["data"]
+    return {float(T): comps for T, comps in d.items()}
+
+
+def mem_curve(table, T, B, th_surf_deg):
+    """The paper's model curve Ic / Ic(77 K, s.f.) at one of its measured (T, B) points: Lorentzians centred at
+    0 degrees, Gaussians at 90 degrees from the tape surface. Raises if (T, B) is not a point of the table."""
+    from .senatore import gaussian, lorentzian
+
+    x = np.radians(np.asarray(th_surf_deg, float))
+    out, n = np.zeros_like(x), 0
+    for comp, rows in table[float(T)].items():
+        for b, I0, G, *_ in rows:
+            if b == float(B):
+                out = out + (lorentzian(x, I0, G) if comp[0] == "L" else gaussian(x - np.pi / 2, I0, G))
+                n += 1
+    if n == 0:
+        raise ValueError(f"no model parameters at T = {T} K, B = {B} T in this table")
+    return out
+
+
 def _signed(angles):
     """The other tape's angles carry no sign; a single tape is not mirror symmetric. Use both orientations."""
     out = []

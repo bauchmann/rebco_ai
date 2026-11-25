@@ -86,3 +86,29 @@ self-field values read off fig. 1.
 **This is data, not a critical-current law.** There is no SST law in the package (DECISIONS D11): the paper's
 angular measurements (microbridges, 5-55 K, its figs. 3, 5 and 8) are not included, nothing here is below 2 T
 except the self-field points, and nothing is above 40 K. Use: `fitting.RatioData.babouche_sst_yp506()`.
+
+## `babouche2026/sst_yp506_mem_fig8.json` — the paper's angular model for SST YP-506
+
+Fig. 8 of the same paper: the parameters of its maximum-entropy model (two Lorentzians at 0 degrees, one to
+three Gaussians at 90 degrees from the tape surface) fitted by the authors to their microbridge angular scans,
+at 5, 10, 20, 40 and 55 K and 1-24 T: 98 (T, B, component) points, two parameters each. The authors state the
+model follows their data within +-5 %.
+
+196 values. 168 were read by marker colour on a 600 dpi render (2026-11-25). 28 belong to markers hidden behind
+others (mostly the width of the second Lorentzian, where all temperatures lie between 0.7 and 1) and are taken
+from the research code's hand digitisation, flagged `hand` in the file. Checks:
+- against the values the paper PRINTS in its table 2 (two field/temperature points, 16 values): within 2 % for
+  12 of them, +2.6 % and +3.9 % for two, one printed to a single digit (0.005, read 0.0055), and one misprint:
+- table 2's first Lorentzian amplitude at 10 T, 55 K is printed as 0.182; the figure gives 0.019. Two
+  independent readings agree on that, so the table has a factor-10 misprint;
+- against the hand digitisation where both exist (168 values): rms 2.4 % (amplitudes) and 2.2 % (widths),
+  largest difference 11 %.
+
+**Why the raw angular scans are not here.** They are plotted in the paper's figs. 3 and 5 as small star markers,
+all fields in nearly the same colour, overlapping each other and (fig. 5) lying under the fit lines. A reading
+by marker detection found between half and all of the expected points depending on a threshold, which is not
+a reading. The model parameters are what the paper itself offers as its result.
+
+**Caution, measured here:** this model (microbridge, normalised with 171 A) lies above the same paper's
+full-width data by 11-30 % at 90 degrees and 14-43 % at 80 degrees (mostly 33-43 %) at 20 and 40 K, and scatters
+between -27 % and +42 % at 0 degrees. Use `fitting.mem_table_sst_yp506()` and `fitting.mem_curve()`.
