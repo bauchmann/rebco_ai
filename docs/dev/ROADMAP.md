@@ -12,7 +12,8 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 ## Phase 1 — Foundations
 - [ ] Run-report library (D3): provenance capture (inputs, versions, git state, runtime, peak memory),
       HTML writer with embedded interactive plots
-- [ ] Materials: Ic fits (Fleiter with the low-field fix, Senatore Lorentzian/Gaussian fitter, RRI datasets
+- [~] Materials (first stage done 2026-11-25: Kc models, sheet laws, SuperOx fit evaluation, copper and
+      thermal laws; open: fitter and loader, FFJ fit, SST, Ic above 85 K). Scope: Ic fits (Fleiter with the low-field fix, Senatore Lorentzian/Gaussian fitter, RRI datasets
       13708690 and 23536374, SST, SuperPower), cp, k, ρ — each with
       its data source and validity range recorded in the report
 - [x] Profiling study of the old 2D code (`PROFILE_2D.md`): 80-90 % dense linear algebra, kernels < 1 %;

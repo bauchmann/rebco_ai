@@ -1,0 +1,73 @@
+"""Copper: electrical resistivity, heat capacity and thermal conductivity as plain functions.
+
+Ported from ``striation/cu_props.py`` and ``striation/heatmat.py``; reproduces them to round-off
+(``tests/unit/test_materials_thermal.py``). The Wiedemann-Franz conductivity of the old
+``thermal_transport.k_cu`` is deliberately NOT ported: with the Sommerfeld Lorenz number it overestimates k
+by up to 1.8x between 30 and 80 K (RRR 100: 3287 against 2143 W/mK at 30 K). Use ``k_cu_nist``.
+"""
+
+import numpy as np
+
+from .provenance import Source
+
+RHO_CU_SOURCE = Source(
+    "Matula-type fit as used in CUDI/STEAM (rho0 = 1.553e-8/RRR, phonon term, Matthiessen deviation) with the "
+    "Kohler magnetoresistance of NIST (McDonald fit)",
+    "T >= 1 K (clamped below); B any",
+)
+CV_CU_SOURCE = Source("NIST cp(T) polynomial in log10 T for OFHC copper, density 8960 kg/m^3", "4-300 K, clamped outside")
+K_CU_SOURCE = Source(
+    "NIST OFHC copper k(T), rational fit in sqrt(T) at RRR 50, 100, 150, 300, 500; other RRR by linear "
+    "interpolation of log k in log RRR",
+    "4-300 K (clamped outside), RRR 50-500 (clamped outside), 1-2 %",
+    url="https://trc.nist.gov/cryogenics/materials/materialproperties.htm",
+)
+
+DENSITY_CU = 8960.0  # kg/m^3
+
+
+def rho_cu(T, RRR=100.0, B=0.0):
+    """Electrical resistivity of copper, Ohm m. T in K, B in T."""
+    T = np.maximum(np.asarray(T, float), 1.0)
+    rho0 = 1.553e-8 / RRR
+    P1, P2, P3, P4, P5, P6, P7 = 1.171e-17, 4.49, 3.841e10, -1.14, 50.0, 6.428, 0.4531
+    rhoi = P1 * T**P2 / (1 + P1 * P3 * T ** (P2 + P4) * np.exp(-((P5 / T) ** P6)))
+    rhoi0 = P7 * rhoi * rho0 / (rhoi + rho0)
+    rho = rho0 + rhoi + rhoi0
+    B = np.abs(np.asarray(B, float))
+    with np.errstate(divide="ignore"):
+        a = np.log10(np.maximum(1.553e-8 * B / rho, 1e-3))
+    mr = 10 ** (-2.662 + 0.3168 * a + 0.6229 * a**2 - 0.1839 * a**3 + 0.01827 * a**4)
+    return rho * (1 + np.where(B > 1e-6, mr, 0.0))
+
+
+def cv_cu(T):
+    """Volumetric heat capacity of copper, J/(m^3 K)."""
+    T = np.clip(np.asarray(T, float), 4.0, 300.0)
+    c = [-1.91844, -0.15973, 8.61013, -18.996, 21.9661, -12.7328, 3.54322, -0.3797]
+    lt = np.log10(T)
+    return DENSITY_CU * 10 ** sum(ci * lt**i for i, ci in enumerate(c))
+
+
+_CU_K = {50: [1.8743, -0.41538, -0.6018, 0.13294, 0.26426, -0.0219, -0.051276, 0.0014871, 0.003723],
+         100: [2.2154, -0.47461, -0.88068, 0.13871, 0.29505, -0.02043, -0.04831, 0.001281, 0.003207],
+         150: [2.3797, -0.4918, -0.98615, 0.13942, 0.30475, -0.019713, -0.046897, 0.0011969, 0.0029988],
+         300: [1.357, 0.3981, 2.669, -0.1346, -0.6683, 0.01342, 0.05773, 0.0002147, 0.0],
+         500: [2.8075, -0.54074, -1.2777, 0.15362, 0.36444, -0.02105, -0.051727, 0.0012226, 0.0030964]}  # fmt: skip
+
+
+def k_cu_nist(T, RRR=100.0):
+    """Thermal conductivity of OFHC copper at zero field, W/(m K)."""
+    T = np.clip(np.asarray(T, float), 4.0, 300.0)
+
+    def one(R):
+        a, b, c, d, e, f, g, h, i = _CU_K[R]
+        s = np.sqrt(T)
+        return 10.0 ** ((a + c * s + e * T + g * T * s + i * T * T) / (1 + b * s + d * T + f * T * s + h * T * T))
+
+    Rs = np.array(sorted(_CU_K))
+    R = float(np.clip(RRR, Rs[0], Rs[-1]))
+    j = min(np.searchsorted(Rs, R, side="right") - 1, len(Rs) - 2)
+    r0, r1 = Rs[j], Rs[j + 1]
+    w = (np.log(R) - np.log(r0)) / (np.log(r1) - np.log(r0))
+    return np.exp((1 - w) * np.log(one(r0)) + w * np.log(one(r1)))

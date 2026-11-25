@@ -13,6 +13,10 @@ planned features are marked as such.
 | 3D T-V-ψ | planned | | FiQuS benchmark |
 | T-ψ bulk eddy currents | planned | | |
 | Cable generator (stack, Roebel, T², DTM, SCSC, oblong SCSC) | planned | | |
-| Ic fits (Fleiter, Senatore; RRI data) | planned | | |
+| Critical current: constant, Kim, Fleiter (with low-field repair), tables | available | 0.1.0 | `tests/unit/test_materials_ic.py` |
+| Critical current and n from RRI dataset 13708690 (SuperOx), Senatore decomposition, 15-85 K, 0-8 T | available | 0.1.0 | same |
+| Sheet laws: power law (constant or fitted n), power law with parallel copper, ohmic | available | 0.1.0 | same |
+| Copper rho(T, RRR, B), k, cv; Hastelloy, G-10, 316 stainless, Kapton; multilayer layups | available | 0.1.0 | `tests/unit/test_materials_thermal.py` |
+| Fitting new Ic datasets (Senatore fitter); RRI dataset 23536374 (FFJ) fit; SST tape | planned | | |
 | Homogenised cable models | planned | | |
 | GPU (CUDA) kernels | planned | | |

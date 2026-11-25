@@ -1,0 +1,270 @@
+"""Thermal material laws: k(T, B), cv(T) and the enthalpy h(T), all volumetric.
+
+cv in J/(m^3 K), h in J/m^3, k in W/(m K). Arrays in, arrays out.
+
+A heat solver in enthalpy form needs h(T) = int cv dT and its derivative to agree exactly, or Newton
+converges to a state whose energy is not the energy that went in. So cv is tabulated once on a fine grid
+(log-spaced, 1-1000 K, 4000 points) and interpolated linearly, and h is the exact integral of that
+interpolant: dh/dT == cv(T) to rounding. Outside the table cv is held constant. Book thermal energy from
+h(T), never from a sum of cv dT.
+
+Ported from ``striation/heatmat.py`` and ``striation/rebco_thermal.py``; reproduces them to round-off
+(``tests/unit/test_materials_thermal.py``).
+"""
+
+import numpy as np
+
+from .copper import CV_CU_SOURCE, K_CU_SOURCE, RHO_CU_SOURCE, cv_cu, k_cu_nist, rho_cu
+from .provenance import Documented, Source
+
+T_TAB = np.geomspace(1.0, 1000.0, 4000)
+
+
+def _logpoly(c, T):
+    x = np.log10(np.maximum(np.asarray(T, float), 1e-3))
+    return 10.0 ** np.polyval(c[::-1], x)
+
+
+class Law(Documented):
+    """Base class. Subclasses define ``_cv(T)`` (volumetric) and ``k(T, B)``, and call ``_setup()``."""
+
+    name = "law"
+
+    def _setup(self):
+        T = T_TAB
+        self._T = T
+        self._c = np.asarray(self._cv(T), float) * np.ones_like(T)
+        self._dT = np.diff(T)
+        self._h = np.concatenate([[0.0], np.cumsum(0.5 * (self._c[1:] + self._c[:-1]) * self._dT)])
+
+    def cv(self, T):
+        return np.interp(np.asarray(T, float), self._T, self._c)
+
+    def h(self, T):
+        """Enthalpy relative to 1 K, J/m^3: the exact integral of cv()."""
+        T = np.asarray(T, float)
+        Tc = np.clip(T, self._T[0], self._T[-1])
+        j = np.clip(np.searchsorted(self._T, Tc, side="right") - 1, 0, len(self._T) - 2)
+        s = Tc - self._T[j]
+        c0 = self._c[j]
+        c1 = self._c[j + 1]
+        out = self._h[j] + c0 * s + 0.5 * (c1 - c0) * s * s / self._dT[j]
+        out = out + np.where(T < self._T[0], (T - self._T[0]) * self._c[0], 0.0)
+        out = out + np.where(T > self._T[-1], (T - self._T[-1]) * self._c[-1], 0.0)
+        return out
+
+    def T_of_h(self, h):
+        """Inverse of h()."""
+        h = np.asarray(h, float)
+        T = np.interp(h, self._h, self._T)
+        for _ in range(3):
+            T = T - (self.h(T) - h) / np.maximum(self.cv(T), 1e-30)
+        return T
+
+    def params(self):
+        return {**super().params(), "name": self.name}
+
+
+class Const(Law):
+    source = Source("constant, user input", "any")
+
+    def __init__(self, k=1.0, cv=1.0, name="const"):
+        self.k0, self.c0, self.name = float(k), float(cv), name
+        self._setup()
+
+    def _cv(self, T):
+        return self.c0 + 0 * T
+
+    def k(self, T, B=0.0):
+        return self.k0 + 0 * np.asarray(T, float)
+
+
+class Debye3(Law):
+    """cv = a T^3 with constant k: a test law whose enthalpy is known, h = a (T^4 - 1) / 4."""
+
+    source = Source("analytic test law", "any")
+
+    def __init__(self, a=1.0, k=1.0, name="debye3"):
+        self.a, self.k0, self.name = float(a), float(k), name
+        self._setup()
+
+    def _cv(self, T):
+        return self.a * T**3
+
+    def h_exact(self, T):
+        return self.a * (np.asarray(T, float) ** 4 - 1.0) / 4.0
+
+    def k(self, T, B=0.0):
+        return self.k0 + 0 * np.asarray(T, float)
+
+
+class Copper(Law):
+    """OFHC copper. k(T, B) = k_NIST(T) rho(T, 0) / rho(T, B): the magnetoresistance is carried over to the
+    thermal conductivity. Exact where conduction is electronic (low T); above ~60 K it overstates the
+    reduction, where the magnetoresistance is small anyway. cv is linear in T below 4 K (electronic)."""
+
+    source = Source(
+        f"k: {K_CU_SOURCE.citation}. cv: {CV_CU_SOURCE.citation}. rho: {RHO_CU_SOURCE.citation}",
+        "k and cv 4-300 K; RRR 50-500 for k",
+        url=K_CU_SOURCE.url,
+        notes="Do not use Wiedemann-Franz with L0 for bulk copper: up to 1.8x too high at 30-80 K.",
+    )
+
+    def __init__(self, RRR=100.0, name=None):
+        self.RRR = float(RRR)
+        self.name = name or f"Cu RRR{RRR:g}"
+        self._setup()
+
+    def _cv(self, T):
+        return cv_cu(np.clip(T, 4.0, 300.0)) * np.where(T < 4.0, T / 4.0, 1.0)
+
+    def k(self, T, B=0.0):
+        T = np.asarray(T, float)
+        k0 = k_cu_nist(T, self.RRR)
+        B = np.abs(np.asarray(B, float))
+        if np.all(B < 1e-6):
+            return k0
+        return k0 * rho_cu(T, self.RRR, 0.0) / rho_cu(T, self.RRR, B)
+
+    def rho(self, T, B=0.0):
+        return rho_cu(T, self.RRR, B)
+
+
+# ---------------------------------------------------------------- Hastelloy C-276
+# Lu, Choi, Zhou, J. Appl. Phys. 103, 064908 (2008): Cp = gamma T + A T^3 between 15 and 40 K, with an upturn
+# of Cp/T below ~10 K (their fig. 5b, digitised below 17 K). Above 17 K: gamma T + Debye(371 K).
+DENSITY_HASTELLOY = 8890.0
+_T_LU = np.array([2, 3, 4, 5, 7, 10, 12, 14, 17.0])
+_CT_LU = np.array([0.38, 0.32, 0.30, 0.28, 0.265, 0.25, 0.255, 0.26, 0.283])  # Cp/T, J/(kg K^2)
+_G, _A, _TH = 0.133, 5.99e-4, 371.0  # J/(kg K^2), J/(kg K^4), K
+_3NK = 3 * _A * _TH**3 * 5 / (12 * np.pi**4)
+
+
+def _debye(T):
+    T = np.atleast_1d(np.asarray(T, float))
+    out = np.zeros_like(T)
+    x = np.linspace(1e-6, 1.0, 400)
+    for i, t in enumerate(T):
+        xx = x * (_TH / t)
+        with np.errstate(over="ignore", invalid="ignore"):
+            f = np.nan_to_num(xx**4 * np.exp(xx) / np.expm1(xx) ** 2)
+        out[i] = _3NK * 3 * (t / _TH) ** 3 * np.trapezoid(f, xx)
+    return out
+
+
+_TT = np.concatenate([np.linspace(1.0, 17.0, 33), np.linspace(17.5, 400, 200)])
+_CP_H = np.where(_TT <= 17, _TT * np.interp(_TT, _T_LU, _CT_LU), _G * _TT + _debye(_TT))
+
+
+def cv_hastelloy(T):
+    """Volumetric heat capacity of Hastelloy C-276, J/(m^3 K). Tabulated 1-400 K, held outside."""
+    return DENSITY_HASTELLOY * np.interp(T, _TT, _CP_H)
+
+
+class Hastelloy(Law):
+    name = "Hastelloy C-276"
+    source = Source(
+        "cv: Lu, Choi, Zhou, J. Appl. Phys. 103, 064908 (2008), density 8890 kg/m^3. k: 0.1 T W/mK below 30 K, "
+        "then a linear ramp to ~10 W/mK at 300 K",
+        "cv 2-400 K. k is literature level only",
+        notes="Refine k before a through-thickness result depends on it. Along a tape it is negligible beside copper.",
+    )
+
+    def __init__(self):
+        self._setup()
+
+    def _cv(self, T):
+        return cv_hastelloy(np.clip(T, 2.0, 400.0))
+
+    def k(self, T, B=0.0):
+        T = np.asarray(T, float)
+        return np.where(T < 30.0, 0.1 * T, 3.0 + (T - 30.0) * (10.0 - 3.0) / 270.0)
+
+
+class NistPoly(Law):
+    """A NIST cryogenic-material fit: log10 k and log10 cp as polynomials in log10 T, 4-300 K. k is clamped
+    to that range; cp is continued as T^3 below 4 K."""
+
+    def __init__(self, name, k_coef, cp_coef, density, cp_coef_hi=None, T_split=None, source=None):
+        self.name, self._kc, self._cc, self.density = name, np.array(k_coef), np.array(cp_coef), float(density)
+        self._cc_hi, self.T_split = (None if cp_coef_hi is None else np.array(cp_coef_hi)), T_split
+        self.source = source
+        self._setup()
+
+    def _cv(self, T):
+        Tc = np.clip(T, 4.0, 300.0)
+        cp = _logpoly(self._cc, Tc)
+        if self._cc_hi is not None:
+            cp = np.where(Tc < self.T_split, cp, _logpoly(self._cc_hi, Tc))
+        cp = cp * np.where(T < 4.0, (np.maximum(T, 1e-3) / 4.0) ** 3, 1.0)
+        return self.density * cp
+
+    def k(self, T, B=0.0):
+        return _logpoly(self._kc, np.clip(np.asarray(T, float), 4.0, 300.0))
+
+
+_NIST = "NIST Cryogenic Material Properties, log-polynomial fits"
+NIST_URL = "https://trc.nist.gov/cryogenics/materials/materialproperties.htm"
+
+
+def G10(direction="normal"):
+    """G-10 CR glass-epoxy; k normal to the cloth or along the warp."""
+    k = {"normal": [-4.1236, 13.788, -26.068, 26.272, -14.663, 4.4954, -0.6905, 0.0397, 0],
+         "warp": [-2.64827, 8.80228, -24.8998, 41.1625, -39.8754, 23.1778, -7.95635, 1.48806, -0.11701]}[direction]  # fmt: skip
+    return NistPoly(
+        f"G-10 CR {direction}", k, [-2.4083, 7.6006, -8.2982, 7.3301, -4.2386, 1.4294, -0.24396, 0.015236, 0], 1850.0,
+        source=Source(f"{_NIST}: G-10 CR", "4-300 K, 2-5 %; k quoted from 10 K (normal) / 12 K (warp), extrapolated below",
+                      url=NIST_URL,
+                      notes="Density 1850 kg/m^3 is assumed, not from NIST."),
+    )  # fmt: skip
+
+
+def SS316():
+    return NistPoly(
+        "316 stainless", [-1.4087, 1.3982, 0.2543, -0.6260, 0.2334, 0.4256, -0.4658, 0.1650, -0.0199],
+        [12.2486, -80.6422, 218.743, -308.854, 239.5296, -89.9982, 3.15315, 8.44996, -1.91368], 7990.0,
+        cp_coef_hi=[-1879.464, 3643.198, 76.70125, -6176.028, 7437.6247, -4305.7217, 1382.4627, -237.22704, 17.05262],
+        T_split=50.0,
+        source=Source(f"{_NIST}: 316 stainless steel", "4-300 K, 2-5 %",
+                      url=NIST_URL,
+                      notes="Density 7990 kg/m^3 is assumed, not from NIST."),
+    )  # fmt: skip
+
+
+def Kapton():
+    return NistPoly(
+        "polyimide (Kapton)", [5.73101, -39.5199, 79.9313, -83.8572, 50.9157, -17.9835, 3.42413, -0.27133, 0],
+        [-1.3684, 0.65892, 2.8719, 0.42651, -3.0088, 1.9558, -0.51998, 0.051574, 0], 1420.0,
+        source=Source(f"{_NIST}: polyimide (Kapton)", "4-300 K, 2-5 %",
+                      url=NIST_URL,
+                      notes="Density 1420 kg/m^3 is assumed, not from NIST."),
+    )  # fmt: skip
+
+
+class Layup(Law):
+    """A thin multilayer (tape, cable, co-wind) as one medium. layers = [(thickness in m, Law), ...].
+
+    k() is the in-plane value (layers in parallel), k_perp() the through-thickness one (in series), cv the
+    thickness average. B is passed to every layer.
+    """
+
+    def __init__(self, layers, name="layup"):
+        self.layers = [(float(t), m) for t, m in layers]
+        self.t = sum(t for t, _ in self.layers)
+        self.name = name
+        self.source = Source("thickness-weighted mixture of the layer laws", "the intersection of the layers' ranges")
+        self._setup()
+
+    def _cv(self, T):
+        return sum(t * m.cv(T) for t, m in self.layers) / self.t
+
+    def k(self, T, B=0.0):
+        return sum(t * m.k(T, B) for t, m in self.layers) / self.t
+
+    def k_perp(self, T, B=0.0):
+        return self.t / sum(t / np.maximum(m.k(T, B), 1e-30) for t, m in self.layers)
+
+    def info(self):
+        d = super().info()
+        d["layers"] = [dict(thickness_m=t, **m.info()) for t, m in self.layers]
+        return d

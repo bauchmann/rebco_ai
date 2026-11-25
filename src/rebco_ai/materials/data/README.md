@@ -37,6 +37,9 @@ commit 6a8a4fa (github.com/bauchmann/rebco_ai, 2026-10-08):
 | `pert2_fit.json` | `striation/fit_pert2.py`, λ = 0.3 | Senatore maximum-entropy decomposition of Ic/w(B, θ) per temperature (15–85 K): 25 coefficients per T, regularised in T so they can be interpolated; rms and median residual per T |
 | `n_fit.json` | `striation/fit_n.py` | n(B, θ, T) tied to Ic: n = 1 + N(T)(Ic/I_ref)^β(T), Tc = 88.2 K |
 
+The c-axis component of this fit is a Lorentzian, not Senatore's Gaussian (`fit_pert.C_KIND = "L"`, the old
+code's default; the file does not record it and `SenatoreFit` assumes it). Width ranges are in the file (`GR`).
+
 The weight of the Senatore 10 T anchor in `fit_pert2.py` is not recorded in the file; the script's default
 is 0 (pure fit to the dataset). The fits will be regenerated and checked against these files when the
 fitter is ported (`docs/dev/MIGRATION_MAP.md`).

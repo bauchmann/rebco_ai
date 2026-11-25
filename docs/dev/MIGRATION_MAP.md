@@ -64,6 +64,23 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `striation/fit_mem.py`, `fit_sst_mem.py`, `plot_mem_fit.py` | 62 + … | Senatore maximum-entropy decomposition: Ic(θ) = two Lorentzians (ab plane) + one Gaussian (c axis), fitted per (T, B); used on the RRI data and on the SST data from the Senatore presentation | port the fitter as a library function; fitted tables as **data** | the "Gaussian/Lorentzian fit" used across applications |
 | B-H curves (in `sc2d/iron.py`, `iron3d.py`) | | ROXIE B-H table, packing factor | move here | B_eff = f·B(H) + (1−f)·μ0H, f = 0.985 |
 
+**Status 2026-11-25: first stage ported**, each module reproducing the old code to 1e-10
+(`tests/unit/test_materials_ic.py`, `test_materials_thermal.py`; reference values from old-code commit 291f50c).
+
+| New module | From | Not carried over |
+|---|---|---|
+| `materials/critical_current.py` | `sc2d/materials.py` (KcConst, KcKim, KcFleiter, KcTable) | — |
+| `materials/sheet.py` | `sc2d/materials.py` (PowerLaw, PowerLawCu, Ohmic), `mdi_jcn.py` (variable-n law, now `PowerLawFitN`) | `mdi_jcn`'s path hacks |
+| `materials/senatore.py` | `jc_fit.py`, `fit_pert.py` (model only), `fit_n.py` (model only), `mdi_jcn.calibrate_sT` | module globals `GR`, `C_KIND`; the silent hold of Ic above 85 K (now an error unless asked for) |
+| `materials/copper.py` | `cu_props.py`, `heatmat.k_cu_nist` | `thermal_transport.k_cu` (Wiedemann-Franz, up to 1.8x high) |
+| `materials/thermal.py` | `heatmat.py`, `rebco_thermal.cv_hast` | `rebco_thermal.cv_stack`, `JcTScale` (RS1-specific: applications) |
+
+Still to port: the dataset loader and the fitter (`fit_pert`, `fit_pert2`, `fit_n`), with a regeneration check
+of the shipped coefficients; `sc2d/sst.py` (digitised from a published paper); `rs1_jc.JcModel` (tables straight
+from the dataset); `thermal_transport` (NZPV, contact conductance). Blocked: `jc_superpower.py` was transcribed
+from the STEAM material library, which has no licence (D6); `sst_lift.py` and `sst_angular.py` use data that is
+not public.
+
 ## Geometry and cable generator (`rebco_ai.geometry`)
 
 | Old module | Lines | Purpose | Status | Reference test |

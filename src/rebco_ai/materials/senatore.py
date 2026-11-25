@@ -1,0 +1,189 @@
+"""Ic(B, theta, T) and n of a REBCO tape from a Senatore-type angular decomposition fitted to measured data.
+
+Model (per temperature; theta = angle between B and the tape SURFACE, signed, in radians):
+
+    Ic/w = L(I1, G1; th - th_ab) + L(I2, G2; th - th_ab - d2) + C(I3, G3; th - th_ab - 90 deg - dc)
+    L(I, G; x) = I / (pi G) / (cos^2 x + sin^2 x / G^2)                       (Lorentzian in tan x)
+    I_k = A_k (1 + Beff/B0_k)^(-alpha_k) (1 - B/Birr_k)_+^q,   Beff = sqrt(B^2 + Bsf^2)
+    G_k = Gmin_k + (Gmax_k - Gmin_k) sigmoid(s0_k + s1_k ln Beff)
+    th_ab = th_inf + dth / (1 + Beff/Bth)
+
+The first two components are the sharp and the broad ab-plane peaks. The c-axis component C is a
+Lorentzian (``c_kind="L"``, the shipped fit) or Senatore's Gaussian (``"G"``). The decomposition follows
+C. Senatore et al. (HiTAT 2025) and Babouche et al., Supercond. Sci. Technol. 39 085021 (2026); the closed
+form in B and the fit are ours.
+
+n-value, tied to Ic:  n - 1 = exp(n0 + n1 t + n2 t^2) (Ic / Iref)^(b0 + b1 t + b2 t^2),
+                      Iref = 1000 A/cm (1 - t)^1.35,  t = T / Tc_n.
+
+Ported from ``striation/jc_fit.py``, ``fit_pert.py`` and ``fit_n.py``; reproduces them to round-off
+(``tests/unit/test_materials_ic.py``). Two deliberate differences from the old code:
+  * the width ranges and the c-axis kind are per-fit data, not module globals mutated on load;
+  * above the highest fitted temperature the old code silently held Ic at its last value (non-zero at Tc)
+    and its n diverged, then turned complex. Here that range raises unless ``t_high="hold"`` is asked for.
+"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+from . import DATA_DIR
+from .provenance import Documented, Source
+
+D2R = np.pi / 180
+_TN = ["lBsf", "th_inf", "dth", "lBth", "d2", "dc", "q"]
+_KN = ["lA", "lB0", "alpha", "lBirr", "s0", "s1"]
+NAMES = _TN + [f"{n}{k}" for k in (1, 2, 3) for n in _KN]
+
+
+def lorentzian(x, I0, G):
+    return I0 / (np.pi * G) / (np.cos(x) ** 2 + np.sin(x) ** 2 / G**2)
+
+
+def gaussian(x, I0, G):
+    c2 = np.maximum(np.cos(x) ** 2, 1e-12)
+    return I0 / (np.sqrt(2 * np.pi) * G) / c2 * np.exp(-np.minimum(np.tan(x) ** 2 / (2 * G**2), 700))
+
+
+def _sigmoid(z):
+    return 0.5 * (1 + np.tanh(0.5 * z))
+
+
+def components(P, B, th, width_ranges, c_kind="L"):
+    """The three components of Ic/w (A/cm) at |B| (T) and surface angle th (rad). P: dict keyed by NAMES."""
+    Beff = np.sqrt(B**2 + np.exp(P["lBsf"]) ** 2)
+    thab = P["th_inf"] + P["dth"] / (1 + Beff / np.exp(P["lBth"]))
+    out = []
+    for k, ctr in zip((1, 2, 3), (0.0, P["d2"], 90 * D2R + P["dc"])):
+        I = (
+            np.exp(P[f"lA{k}"])
+            * (1 + Beff / np.exp(P[f"lB0{k}"])) ** (-P[f"alpha{k}"])
+            * np.clip(1 - B / np.exp(P[f"lBirr{k}"]), 0, None) ** P["q"]
+        )
+        g0, g1 = width_ranges[k - 1]
+        G = g0 + (g1 - g0) * _sigmoid(P[f"s0{k}"] + P[f"s1{k}"] * np.log(Beff))
+        x = th - thab - ctr
+        out.append(lorentzian(x, I, G) if (k < 3 or c_kind == "L") else gaussian(x, I, G))
+    return out
+
+
+def n_model(p, T, Ic, Tc):
+    """n(T, Ic/w in A/cm). Valid for T < Tc only: Iref -> 0 at Tc."""
+    t = T / Tc
+    return 1 + np.exp(p[0] + p[1] * t + p[2] * t**2) * (Ic / (1000 * (1 - t) ** 1.35)) ** (p[3] + p[4] * t + p[5] * t**2)
+
+
+SUPEROX_13708690 = Source(
+    "Our fit (fit_pert2, 25 coefficients per temperature) to: S. Wimbush, N. Strickland, A. Pantoja (2021), "
+    "'Critical current characterisation of SuperOx YBCO 2G HTS superconducting wire', Robinson Research "
+    "Institute, figshare dataset",
+    "data: 15-85 K, 0-8 T, all angles; Ic/w and n. Extrapolated: B > 8 T by a power law in B, T < 15 K by the "
+    "15-20 K log-rate. Not valid above 85 K.",
+    url="https://doi.org/10.6084/m9.figshare.13708690.v1",
+    notes="Fit residual (rms in ln Ic): 1.4-4.2 % at 15-70 K, 8-10 % at 75-85 K. One sample (SOX021, 1 mm bridge). Scale to the actual conductor with s_T (calibrate_sT). The fitted "
+    "ab peak stays flat in B at 15-30 K; the high-field extrapolation imposes a minimum slope.",
+)
+
+
+class SenatoreFit(Documented):
+    """Ic/w, sheet Kc and n at one temperature, from a fit file.
+
+    T          temperature (K)
+    s_T        scale factor from the database tape to the actual conductor
+    n_layers   REBCO layers one sheet stands for
+    f2f        True: average of the two mirror orientations (face-to-face tape pairs)
+    t_extrap   below the lowest fitted T: "rate" continues the log-slope of the two lowest nodes, "clamp" holds
+    t_high     above the highest fitted T: "raise" (default) or "hold" (the old code's behaviour: Ic stays at
+               its last value and does NOT go to zero at Tc)
+    Bmax       upper end of the fitted field range (T); above it Ic = Ic(Bmax) (B/Bmax)^-m(theta)
+    """
+
+    def __init__(self, T=77.5, s_T=1.0, n_layers=1, f2f=False, fit_file=None, n_file=None, t_extrap="rate",
+                 t_high="raise", Bmax=8.0, source=SUPEROX_13708690):  # fmt: skip
+        d = json.loads(Path(fit_file or DATA_DIR / "fits" / "pert2_fit.json").read_text())
+        dn = json.loads(Path(n_file or DATA_DIR / "fits" / "n_fit.json").read_text())
+        self._GR = [tuple(g) for g in d["GR"]]
+        self.c_kind = d.get("c_kind", "L")
+        self._Tg = np.array(d["T"])
+        self._P = [dict(zip(NAMES, np.array(p))) for p in d["p"]]
+        self._pn = np.array(dn["p"])
+        self.Tc_n = float(dn["Tc"])
+        self.T, self.s_T, self.nl, self.f2f, self.Bmax = float(T), s_T, n_layers, f2f, Bmax
+        self.t_extrap, self.t_high = t_extrap, t_high
+        self.source = source
+        if T > self._Tg[-1] and t_high != "hold":
+            raise ValueError(
+                f"T = {T} K is above the fitted range ({self._Tg[-1]:g} K). The fit has no approach to Tc: "
+                "pass t_high='hold' to keep Ic at its last fitted value (the old code's silent behaviour), or "
+                "model the range up to Tc explicitly."
+            )
+        self._dT_low = max(self._Tg[0] - T, 0.0) if t_extrap == "rate" else 0.0
+        Tc = min(max(T, self._Tg[0]), self._Tg[-1])
+        i = min(np.searchsorted(self._Tg, Tc, side="right") - 1, len(self._Tg) - 2)
+        self._i, self._w = i, (Tc - self._Tg[i]) / (self._Tg[i + 1] - self._Tg[i])
+        self._Tn = min(max(self.T, self._Tg[0]), self._Tg[-1])  # the n model is used inside the fitted range only
+
+    def params(self):
+        return dict(T=self.T, s_T=self.s_T, n_layers=self.nl, f2f=self.f2f, t_extrap=self.t_extrap,
+                    t_high=self.t_high, Bmax=self.Bmax, c_kind=self.c_kind,
+                    T_fit_range=f"{self._Tg[0]:g}-{self._Tg[-1]:g} K")  # fmt: skip
+
+    def _lnic(self, B, th):
+        f = lambda P: np.log(sum(components(P, B, th, self._GR, self.c_kind)))
+        if self._w == 0.0:
+            v = f(self._P[self._i])
+        else:
+            v = (1 - self._w) * f(self._P[self._i]) + self._w * f(self._P[self._i + 1])
+        if self._dT_low > 0:
+            v = v + self._dT_low * (f(self._P[0]) - f(self._P[1])) / (self._Tg[1] - self._Tg[0])
+        return v
+
+    def ic(self, B, th_surf_deg):
+        """Ic/w in A/cm at |B| (T) and the signed angle with the tape surface (deg)."""
+        B = np.asarray(B, float)
+        thd = np.broadcast_to(np.asarray(th_surf_deg, float), B.shape)
+        th = np.radians(thd)
+        hi = B > self.Bmax
+        if not hi.any():
+            return np.exp(self._lnic(B, th))
+        v = self._lnic(np.minimum(B, self.Bmax), th)
+        v1 = self._lnic(np.full(B.shape, 0.9 * self.Bmax), th)
+        m_loc = -(v - v1) / np.log(1 / 0.9)
+        ts = (thd + 90.0) % 180.0 - 90.0
+        m_floor = 0.75 - 0.5 / (1 + (ts / 10.0) ** 2)
+        m = np.maximum(m_loc, m_floor)
+        return np.exp(np.where(hi, v - m * np.log(np.maximum(B, 1e-9) / self.Bmax), v))
+
+    def sigma_c(self, B, theta_deg):
+        """Sheet Kc (A/m) at |B| (T) and the unsigned angle from the tape NORMAL (deg)."""
+        B = np.asarray(B, float)
+        ts = 90.0 - np.abs(np.asarray(theta_deg, float)) % 180.0
+        ts = np.where(ts < -90, ts + 180, ts)
+        v = 0.5 * (self.ic(B, ts) + self.ic(B, -ts)) if self.f2f else self.ic(B, ts)
+        return self.nl * self.s_T * 100.0 * v
+
+    def sigma_c_signed(self, Bv, n, w):
+        """Sheet Kc (A/m) of single tapes: field vectors Bv (N, 3), REBCO-side normals n and width directions w."""
+        Bv = np.atleast_2d(Bv)
+        Bm = np.linalg.norm(Bv, axis=1)
+        ts = np.degrees(np.arctan2(np.einsum("ij,ij->i", Bv, n), np.einsum("ij,ij->i", Bv, w)))
+        ts = (ts + 90.0) % 180.0 - 90.0
+        return self.nl * self.s_T * 100.0 * self.ic(Bm, ts)
+
+    def n_from_sigma(self, sigma_c):
+        """n from a sheet Kc already evaluated with this fit (avoids evaluating Ic twice)."""
+        ic_per_w = np.asarray(sigma_c, float) / (self.nl * self.s_T * 100.0)
+        return n_model(self._pn, self._Tn, ic_per_w, self.Tc_n)
+
+    def n_value(self, B, theta_deg):
+        """n at |B| (T) and the angle from the tape normal (deg)."""
+        return self.n_from_sigma(self.sigma_c(B, theta_deg))
+
+
+def calibrate_sT(fit, Ic_target, width, B, theta_deg):
+    """s_T that puts the fit's Ic at (B, theta from normal) onto Ic_target (A) for a tape of ``width`` (m).
+    Ic is linear in s_T, so this is a division. Returns (s_T, Kc before, Kc target)."""
+    kc0 = float(np.atleast_1d(fit.sigma_c(np.atleast_1d(B), np.atleast_1d(theta_deg)))[0])
+    kc_t = float(Ic_target) / float(width)
+    return fit.s_T * kc_t / kc0, kc0, kc_t
