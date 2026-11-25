@@ -1,0 +1,100 @@
+{
+ "source": "Babouche et al., Supercond. Sci. Technol. 39 085021 (2026), tables 2 and 3, tape SST YP-506; typed from the paper",
+ "note": "I0 is normalised to Ic(77 K, self field). Angles in degrees from the tape surface. Table 3 is the paper's own interpolation, not a fit to data at those points. Table 2's L1 amplitude at 10 T, 55 K (0.182) is ten times what the paper's figs. 6 and 8 show (0.018): reproduced here as printed.",
+ "table2": {
+  "10T_55K": {
+   "L1": [
+    0.182,
+    0.017,
+    0
+   ],
+   "L2": [
+    0.894,
+    0.844,
+    0
+   ],
+   "G1": [
+    0.005,
+    0.1,
+    92
+   ],
+   "G2": [
+    0.055,
+    2.5,
+    90
+   ],
+   "G3": [
+    0.072,
+    1.493,
+    90
+   ]
+  },
+  "19T_20K": {
+   "L1": [
+    0.826,
+    0.043,
+    0
+   ],
+   "L2": [
+    3.325,
+    0.75,
+    0
+   ],
+   "G1": [
+    0.055,
+    0.25,
+    93
+   ]
+  }
+ },
+ "table3": {
+  "14T_5K": {
+   "L1": [
+    3.5,
+    0.13,
+    0
+   ],
+   "L2": [
+    6.78,
+    0.84,
+    0
+   ],
+   "G1": [
+    0.21,
+    0.29,
+    90
+   ]
+  },
+  "7.5T_20K": {
+   "L1": [
+    1.4,
+    0.08,
+    0
+   ],
+   "L2": [
+    6.13,
+    0.84,
+    0
+   ],
+   "G1": [
+    0.11,
+    0.25,
+    90
+   ]
+  }
+ },
+ "self_field_full_width_A": {
+  "4.2": 1936.0,
+  "20": 1066.0,
+  "40": null
+ },
+ "self_field_note": "read off fig. 1 at B = 0 (one marker per temperature). At 40 K three markers overlap at B = 0 (701-923 A): not resolved.",
+ "table1": {
+  "Ic_77K_sf_A": 171,
+  "Ic_19T_90deg_20K_A": 136,
+  "width_mm": 4,
+  "REBCO": "EuBCO, 2 um, BHO columns",
+  "Hastelloy_um": 50,
+  "Cu_per_side_um": 10
+ }
+}

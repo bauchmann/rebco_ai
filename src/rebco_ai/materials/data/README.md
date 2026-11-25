@@ -68,3 +68,21 @@ Markers hidden behind others are missing. Used only through ratios (`fitting.Rat
 The RRI fits above, extended by `fitting.constrain_with_ratios` with the table above: a node at 4.2 K, and
 8-19 T at the nodes up to 40 K. The `constraint` entry records what was borrowed and all residuals.
 `tests/unit/test_materials_fitting.py` regenerates them.
+
+## `babouche2026/sst_yp506_fig1.json`, `sst_yp506_tables.json` — Shanghai Superconductor tape YP-506
+
+Same paper (CC BY 4.0), same reading method, fig. 1 left column: full-width Ic (A) of the 4 mm SST tape at
+4.2, 20 and 40 K, 2-19 T, at 0, 7.5, 15, 80 and 90 degrees from the tape surface; 214 points. Each angle is a
+separate sample. Checks: 1467 A read against 1444 A stated in the text (4.2 K, 19 T, 0 deg), 214 against 210 A
+(40 K, 19 T, 0 deg), 137 against 136 A (20 K, 19 T, 90 deg, table 1); and against the research code's
+independent hand digitisation of the same figure (`sc2d/sst.py`, 2026-10-28): mean +0.3 %, rms 0.7 %, largest
+difference 2.3 % over all 214 points. Missing, because the markers are hidden behind others: 7.5 degrees at
+40 K (all but 2 T), 15 degrees at 40 K below 7 T, 80 degrees at 40 K and 7-8 T, 80 degrees at 4.2 K and 2 T.
+
+`sst_yp506_tables.json`: the numbers the paper prints for this tape: table 1 (tape data), tables 2 and 3
+(maximum-entropy-model parameters at two measured and two interpolated field/temperature points), and the
+self-field values read off fig. 1.
+
+**This is data, not a critical-current law.** There is no SST law in the package (DECISIONS D11): the paper's
+angular measurements (microbridges, 5-55 K, its figs. 3, 5 and 8) are not included, nothing here is below 2 T
+except the self-field points, and nothing is above 40 K. Use: `fitting.RatioData.babouche_sst_yp506()`.

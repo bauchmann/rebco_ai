@@ -187,3 +187,17 @@ def test_extended_fit_range_and_provenance():
         with pytest.raises(ValueError, match="fitted range"):
             bad()
     assert senatore.ffj(4.2, extended=True).ic(B, 90.0)[3] > 0
+
+
+def test_sst_full_width_data_from_the_paper():
+    """Tape SST YP-506, fig. 1 of Babouche et al. (2026), read off the figure: checked against the three values
+    the paper states in words or in table 1. Data only: there is no SST law (DECISIONS D11)."""
+    R = fitting.RatioData.babouche_sst_yp506()
+    assert R.T == [4.2, 20.0, 40.0] and R.angles == [0.0, 7.5, 15.0, 80.0, 90.0]
+    assert sum(len(v) for d in R.t.values() for v in d.values()) == 214
+    np.testing.assert_allclose(R.ic(4.2, 0.0, 19), 1444.0, rtol=0.025)  # text of section 3.1
+    np.testing.assert_allclose(R.ic(40.0, 0.0, 19), 210.0, rtol=0.025)
+    np.testing.assert_allclose(R.ic(20.0, 90.0, 19), 136.0, rtol=0.025)  # table 1
+    assert np.isnan(R.ic(40.0, 7.5, 10)) and 1.5 < R.temp(4.2, 20.0, 90.0, 10) < 2.2
+    tab = json.loads((DATA_DIR / "babouche2026" / "sst_yp506_tables.json").read_text())
+    assert tab["table1"]["Ic_77K_sf_A"] == 171 and tab["table2"]["19T_20K"]["L2"] == [3.325, 0.75, 0]

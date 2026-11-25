@@ -206,6 +206,13 @@ class RatioData:
 
         return cls(json.loads((DATA_DIR / "babouche2026" / "ffj3155_fig1.json").read_text()))
 
+    @classmethod
+    def babouche_sst_yp506(cls):
+        """Full-width Ic of tape SST YP-506 (EuBCO, BHO columns), same figure and reading method."""
+        from . import DATA_DIR
+
+        return cls(json.loads((DATA_DIR / "babouche2026" / "sst_yp506_fig1.json").read_text()))
+
     def ic(self, T, ang, B):
         return self.t[T][ang].get(float(B), np.nan)
 
