@@ -204,6 +204,37 @@ class SenatoreFit(Documented):
         return self.n_from_sigma(self.sigma_c(B, theta_deg))
 
 
+FFJ_23536374 = Source(
+    "Our fit (rebco_ai.materials.fitting, 25 coefficients per temperature) to: A. Pantoja, S. Wimbush, "
+    "N. Strickland (2023), 'Critical current characterisation of Faraday Factory Japan YBCO 2G HTS "
+    "superconducting wire', Robinson Research Institute, figshare dataset",
+    "data: 20-85 K, 0-8 T, all angles; Ic/w and n. Extrapolated: B > 8 T by a power law in B, T < 20 K by the "
+    "20-25 K log-rate, 85 K to Tc = 88.2 K by a power law through the measured self-field points.",
+    url="https://doi.org/10.6084/m9.figshare.23536374.v4",
+    notes="Fit residual (rms in ln Ic): 1.2-4.8 % at 20-70 K, 8-10 % at 75-85 K. One sample (FDY003, 0.5 mm "
+    "bridge), described by the database as a 'best ever' tape: scale to the actual conductor with s_T. "
+    "4.2 K is an extrapolation over 16 K.",
+)
+
+
+def superox(T, **kw):
+    """SenatoreFit of RRI dataset 13708690 (SuperOx YBCO 2G): the general-purpose fit of the research code."""
+    return SenatoreFit(T=T, **kw)
+
+
+def ffj(T, **kw):
+    """SenatoreFit of RRI dataset 23536374 (Faraday Factory Japan YBCO 2G).
+
+    Approach to Tc: self-field Ic/w is 118.6 A/cm at 85 K, 5.7 at 87.5 K and 0.1 at 90 K. With Tc = 88.2 K
+    (not determined independently: two points fix one of Tc and the exponent) the exponent is 2.0.
+    """
+    kw.setdefault("fit_file", DATA_DIR / "fits" / "ffj_23536374_ic.json")
+    kw.setdefault("n_file", DATA_DIR / "fits" / "ffj_23536374_n.json")
+    kw.setdefault("p_tc", 2.0)
+    kw.setdefault("source", FFJ_23536374)
+    return SenatoreFit(T=T, **kw)
+
+
 def calibrate_sT(fit, Ic_target, width, B, theta_deg):
     """s_T that puts the fit's Ic at (B, theta from normal) onto Ic_target (A) for a tape of ``width`` (m).
     Ic is linear in s_T, so this is a division. Returns (s_T, Kc before, Kc target)."""

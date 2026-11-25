@@ -17,6 +17,8 @@ planned features are marked as such.
 | Critical current and n from RRI dataset 13708690 (SuperOx), Senatore decomposition, 15-85 K, 0-8 T, with an approach to Tc (88.2 K) | available | 0.1.0 | same |
 | Sheet laws: power law (constant or fitted n), power law with parallel copper, ohmic | available | 0.1.0 | same |
 | Copper rho(T, RRR, B), k, cv; Hastelloy, G-10, 316 stainless, Kapton; multilayer layups | available | 0.1.0 | `tests/unit/test_materials_thermal.py` |
-| Fitting new Ic datasets (Senatore fitter); RRI dataset 23536374 (FFJ) fit; SST tape | planned | | |
+| Critical current and n from RRI dataset 23536374 (Faraday Factory Japan), 20-85 K, 0-8 T | available | 0.2.0 | `tests/unit/test_materials_fitting.py` |
+| Fitting a new Ic(B, θ, T) dataset (loader for RRI workbooks, Senatore fitter, n fit) | available | 0.2.0 | `tests/reference/test_ic_fit_regeneration.py` |
+| SST tape (from the published paper); SuperPower | planned | | |
 | Homogenised cable models | planned | | |
 | GPU (CUDA) kernels | planned | | |

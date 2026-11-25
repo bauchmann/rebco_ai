@@ -14,6 +14,13 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   ohmic or copper-parallel law (`PowerLawCu`) before they reach Tc.
 - **Between the fit's temperature nodes ln Ic is interpolated linearly**, which is low where Ic(T) falls
   steeply: at 82.5 K and self field the fit gives 202 A/cm against 234 measured (-14 %).
+- **`sigma_c` and the sheet laws take an unsigned field angle, but a single tape is not mirror symmetric.**
+  Its ab peak is tilted, so the two mirror orientations differ: 12 % at 15 K, 1 T, 45° for the SuperOx tape.
+  With `f2f=False` one orientation is used everywhere (the dataset's 180° − θ); `f2f=True` gives the mean,
+  exact for face-to-face pairs. A model in which the orientation of single tapes matters must use
+  `sigma_c_signed`. This is inherited from the old code and applies to every 2D model built on `KcFromFit`.
+- **Both RRI fits are extrapolations at 4.2 K**: 11 K below the SuperOx data, 16 K below the FFJ data.
+- **The FFJ tape is the database's 'best ever' sample** (Ic/w 9190 A/cm at 20 K self field). Scale it.
 - **The same fit is weaker at 75-85 K**: rms residual 8-10 % in ln Ic, against 1.4-4 % at 15-70 K.
 - **Below 15 K and above 8 T the fit extrapolates** (log-rate in T; power law in B with a minimum slope).
   4.2 K values are an extrapolation over 11 K. Calibrate with `calibrate_sT` against a measured point.

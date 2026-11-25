@@ -75,8 +75,12 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `materials/copper.py` | `cu_props.py`, `heatmat.k_cu_nist` | `thermal_transport.k_cu` (Wiedemann-Franz, up to 1.8x high) |
 | `materials/thermal.py` | `heatmat.py`, `rebco_thermal.cv_hast` | `rebco_thermal.cv_stack`, `JcTScale` (RS1-specific: applications) |
 
-Still to port: the dataset loader and the fitter (`fit_pert`, `fit_pert2`, `fit_n`), with a regeneration check
-of the shipped coefficients; `sc2d/sst.py` (digitised from a published paper); `rs1_jc.JcModel` (tables straight
+**Second stage, 2026-11-25:** `materials/rri.py` (loader, identical to the old `robinson_all.npy`) and
+`materials/fitting.py` (`fit_pert`, `fit_pert2`, `fit_n`; regenerates the shipped SuperOx fit to 7e-6 in Ic), and a
+new fit to dataset 23536374 (`senatore.ffj`). The Senatore-anchor option of `fit_pert2` was not ported: it used
+non-public data and the shipped fit never used it.
+
+Still to port: `sc2d/sst.py` (digitised from a published paper); `rs1_jc.JcModel` (tables straight
 from the dataset); `thermal_transport` (NZPV, contact conductance). Blocked: `jc_superpower.py` was transcribed
 from the STEAM material library, which has no licence (D6); `sst_lift.py` and `sst_angular.py` use data that is
 not public.

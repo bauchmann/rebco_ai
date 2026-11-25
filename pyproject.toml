@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rebco_ai"
-version = "0.1.0"
+version = "0.2.0"
 description = "Screening currents, coupling currents, AC loss and heat transport in REBCO tapes, cables and magnets"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,7 +22,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "openpyxl>=3.1"]
+fit = ["openpyxl>=3.1"]  # reading the RRI workbooks, to fit new Ic laws
 mesh = ["gmsh"]
 
 [tool.hatch.build.targets.wheel]

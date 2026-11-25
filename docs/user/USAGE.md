@@ -34,3 +34,18 @@ law.info()        # source, validity range and parameters, as the run report pri
 Angles: the sheet laws take the field as components, `Bt` in the sheet plane and `Bn` along its normal (the
 c-axis). `SenatoreFit.sigma_c` takes the angle from the tape normal; `SenatoreFit.ic` the signed angle with the
 tape surface.
+
+### Fitting a dataset
+
+```python
+from rebco_ai.materials import rri, fitting, senatore
+
+data = rri.load("23536374")                      # needs: pip install 'rebco_ai[fit]'
+fit = fitting.fit_ic(data, verbose=True)         # about 30 s
+nfit = fitting.fit_n(data, Tc=88.2)
+fitting.save(fit, "ic.json"); fitting.save(nfit, "n.json")
+law = senatore.SenatoreFit(T=20.0, fit_file="ic.json", n_file="n.json")
+```
+
+The shipped fits are `senatore.superox(T)` and `senatore.ffj(T)`. Check `fit["rms"]` per temperature before
+using a new fit, and compare it with measured points at the fields and angles that matter for the study.

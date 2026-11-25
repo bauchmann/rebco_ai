@@ -40,6 +40,13 @@ commit 6a8a4fa (github.com/bauchmann/rebco_ai, 2026-10-08):
 The c-axis component of this fit is a Lorentzian, not Senatore's Gaussian (`fit_pert.C_KIND = "L"`, the old
 code's default; the file does not record it and `SenatoreFit` assumes it). Width ranges are in the file (`GR`).
 
-The weight of the Senatore 10 T anchor in `fit_pert2.py` is not recorded in the file; the script's default
-is 0 (pure fit to the dataset). The fits will be regenerated and checked against these files when the
-fitter is ported (`docs/dev/MIGRATION_MAP.md`).
+`rebco_ai.materials.fitting` regenerates both files from the shipped dataset: Ic within 7e-6 and the n
+coefficients to six digits (2026-11-25; `tests/reference/test_ic_fit_regeneration.py`). That also settles how
+they were made: penalty λ = 0.3, six starts with seed 1, c-axis Lorentzian, and no anchor to other data.
+
+## `fits/ffj_23536374_*.json` — our fits to dataset 23536374
+
+Derived from the Faraday Factory Japan dataset above (CC BY 4.0, attribution as above). Produced by
+`rebco_ai.materials.fitting` on 2026-11-25 with the same settings; the files record them under `provenance`.
+Ic: 15 temperatures, 20–85 K, rms residual in ln Ic 1.2–4.8 % up to 70 K and 8–10 % at 75–85 K.
+n: Tc = 88.2 K assumed, rms 14 % in ln n. Use through `senatore.ffj(T)`.
