@@ -8,9 +8,15 @@ stages:
   - test
   - reference
 
+# Every job runs on CERN's own AlmaLinux 9 image. Docker Hub images (python:3.12-slim) fail on the
+# shared runners with "429 Too Many Requests": all of them pull from Docker Hub anonymously and share
+# its rate limit (pipelines 16503873 and 16503878).
 default:
-  image: python:3.12-slim
+  image: gitlab-registry.cern.ch/linuxsupport/alma9-base:latest
   interruptible: true
+  before_script:
+    - dnf install -y -q python3.12 python3.12-pip
+    - python3.12 -m venv /venv && source /venv/bin/activate
 
 variables:
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
@@ -42,7 +48,6 @@ unit:
 
 reference:
   stage: reference
-  image: gitlab-registry.cern.ch/linuxsupport/alma9-base:latest
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master"
