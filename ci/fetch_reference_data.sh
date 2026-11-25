@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fetch the private reference data from EOS into $REBCO_REFERENCE_DATA.
 #
-# Needs these masked, protected CI/CD variables in the GitLab project:
+# Needs these CI/CD variables in the GitLab project:
 #   KRB_USERNAME   rebcoai (the service account, without @CERN.CH)
-#   KRB_PASSWORD   its password
+#   KRB_PASSWORD   its password (masked)
 #   REF_EOS_PATH   /eos/user/a/auchmann/rebco_ai_reference   (shared read-only with rebcoai)
-# Not tested end to end yet (docs/dev/DECISIONS.md, D4).
+# Needs kinit (krb5-workstation) and xrdcp (xrootd-client, from EPEL on AlmaLinux 9).
 set -euo pipefail
 
 : "${REBCO_REFERENCE_DATA:?set REBCO_REFERENCE_DATA}"
@@ -14,8 +14,26 @@ if [[ -z "${KRB_USERNAME:-}" || -z "${KRB_PASSWORD:-}" || -z "${REF_EOS_PATH:-}"
     exit 0
 fi
 
-echo "${KRB_PASSWORD}" | kinit "${KRB_USERNAME}@CERN.CH" >/dev/null
+# A generic AlmaLinux image has no CERN Kerberos configuration. Use a private one, found through DNS.
+export KRB5_CONFIG="$(mktemp)"
+cat > "${KRB5_CONFIG}" <<'EOF'
+[libdefaults]
+    default_realm = CERN.CH
+    dns_lookup_kdc = true
+    dns_lookup_realm = false
+    rdns = false
+    forwardable = true
+[domain_realm]
+    .cern.ch = CERN.CH
+EOF
+export KRB5CCNAME="FILE:$(mktemp)"
+
+echo "kinit as ${KRB_USERNAME}@CERN.CH"
+printf '%s\n' "${KRB_PASSWORD}" | kinit "${KRB_USERNAME}@CERN.CH" >/dev/null
+klist | sed -n '1,3p'
+
 mkdir -p "${REBCO_REFERENCE_DATA}"
-xrdcp --recursive --force --silent "root://eosuser.cern.ch/${REF_EOS_PATH}/" "${REBCO_REFERENCE_DATA}/"
+echo "copying root://eosuser.cern.ch/${REF_EOS_PATH}/"
+xrdcp --recursive --force "root://eosuser.cern.ch/${REF_EOS_PATH}/" "${REBCO_REFERENCE_DATA}/"
 kdestroy
-ls -la "${REBCO_REFERENCE_DATA}"
+find "${REBCO_REFERENCE_DATA}" -maxdepth 2 | head -50

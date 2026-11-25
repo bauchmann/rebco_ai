@@ -49,12 +49,16 @@ reference:
     - if: $CI_PIPELINE_SOURCE == "web"
   timeout: 3h
   before_script:
+    - dnf install -y -q epel-release
     - dnf install -y -q python3.12 python3.12-pip krb5-workstation xrootd-client
     - python3.12 -m venv /venv && source /venv/bin/activate
     - bash ci/fetch_reference_data.sh
   script:
     - pip install --quiet -e ".[dev]"
-    - pytest -q -m reference --timeout=10800 --junitxml=report-reference.xml
+    - mkdir -p runs
+    # pytest exits 5 when it collects no test: not a failure while no reference test exists yet
+    - rc=0; pytest -q -m reference --timeout=10800 --junitxml=report-reference.xml || rc=$?
+    - if [ "$rc" -eq 5 ]; then echo "no reference tests collected"; rc=0; fi; exit "$rc"
   artifacts:
     when: always
     paths: [runs/]
