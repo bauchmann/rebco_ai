@@ -6,7 +6,7 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 ## Phase 0 — Scaffold
 - [x] Repository, CLAUDE.md, docs skeleton, CI with unit and reference tiers
 - [x] Licence: GPL-3.0-or-later, Copyright CERN (D6)
-- [ ] EOS reference-data area and CI account (D4); first reference bundle uploaded
+- [x] EOS reference-data area and CI account (D4): `rebcoai` reads `rebco_ai_reference`, tested 2026-11-25
 - [x] Migration map (`MIGRATION_MAP.md`); one item left open: volT vs RAT-EC, after a same-node timing comparison
 
 ## Phase 1 — Foundations

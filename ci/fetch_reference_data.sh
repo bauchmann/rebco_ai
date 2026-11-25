@@ -32,8 +32,15 @@ echo "kinit as ${KRB_USERNAME}@CERN.CH"
 printf '%s\n' "${KRB_PASSWORD}" | kinit "${KRB_USERNAME}@CERN.CH" >/dev/null
 klist | sed -n '1,3p'
 
-mkdir -p "${REBCO_REFERENCE_DATA}"
 echo "copying root://eosuser.cern.ch/${REF_EOS_PATH}/"
-xrdcp --recursive --force "root://eosuser.cern.ch/${REF_EOS_PATH}/" "${REBCO_REFERENCE_DATA}/"
+# xrdcp --recursive recreates the source folder inside the target (job 87627846 got
+# reference_data/rebco_ai_reference/README.md), so copy to a staging folder and lift its content.
+stage="$(mktemp -d)"
+xrdcp --recursive --force "root://eosuser.cern.ch/${REF_EOS_PATH}/" "${stage}/"
+src="${stage}/$(basename "${REF_EOS_PATH%/}")"
+[[ -d "${src}" ]] || src="${stage}"
+mkdir -p "${REBCO_REFERENCE_DATA}"
+cp -a "${src}/." "${REBCO_REFERENCE_DATA}/"
+rm -rf "${stage}"
 kdestroy
 find "${REBCO_REFERENCE_DATA}" -maxdepth 2 | head -50
