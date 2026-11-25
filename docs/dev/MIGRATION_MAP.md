@@ -53,7 +53,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `striation/jc_fit.py` + `fit_n.py` + `fit_pert.py` + `robinson.py` | 76 + 26 + 117 + 33 | smooth Jc(B,T,θ) and n of the Robinson dataset (SuperOx/FFJ) | port the evaluation; **data** for coefficients | Robinson raw data is private (`rebco_ai_private_data`) |
 | `striation/fit_global*.py`, `fit_mem.py`, `fit_pert2.py` | | fitting scripts | data / no | keep the results, archive the scripts in the old repo |
 | `striation/rs1_jc.py` | 57 | RS1 conductor Jc(B,θ) from Robinson tables | merge into the Robinson module | |
-| `sc2d/sst.py`, `striation/sst_lift.py`, `striation/sst_angular.py` | 262 + 47 + 91 | Shanghai SC tape Ic(B,θ,T): Babouche et al.; Peixoto lift factors | port | SST fit JSONs are private |
+| `sc2d/sst.py`, `striation/sst_lift.py`, `striation/sst_angular.py` | 262 + 47 + 91 | Shanghai SC tape Ic(B,θ,T): Babouche et al.; Peixoto lift factors | **not ported** (D11: no coherent dataset) | |
 | `striation/mdi_jcn.py` | 140 | Kc and n per sheet element from the Robinson fit | merge | |
 | `striation/jc_superpower.py` | 57 | STEAM library's SuperPower fit, re-implemented | port, cite the source fit | STEAM material library has no licence: keep it a reimplementation |
 | `striation/cu_props.py` | 31 | ρ_Cu(T, RRR, B), cv (NIST/CUDI) | port | |
@@ -80,7 +80,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 new fit to dataset 23536374 (`senatore.ffj`). The Senatore-anchor option of `fit_pert2` was not ported: it used
 non-public data and the shipped fit never used it.
 
-Ported 2026-11-25 (0.3.0): `sc2d/sst.py` -> `materials/sst.py`, identical output; its estimate above 55 K was found to be wrong in field by large factors and was NOT ported: the law refuses above 55 K (D11). Still to port: `rs1_jc.JcModel` (tables straight
+NOT ported: `sc2d/sst.py` (ported as 0.3.0, withdrawn in 0.3.2: no coherent SST dataset, DECISIONS D11). Still to port: `rs1_jc.JcModel` (tables straight
 from the dataset); `thermal_transport` (NZPV, contact conductance). Blocked: `jc_superpower.py` was transcribed
 from the STEAM material library, which has no licence (D6); `sst_lift.py` and `sst_angular.py` use data that is
 not public.

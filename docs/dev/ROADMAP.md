@@ -14,8 +14,8 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       HTML writer with embedded interactive plots
 - [~] Materials (first stage done 2026-11-25: Kc models, sheet laws, SuperOx fit evaluation, copper and
       thermal laws; second stage same day: loader, fitter, FFJ fit, approach to Tc;
-      SST tape law 0.3.0; open: D11 audit of the remaining extrapolations (RRI fits below 15/20 K and above 8 T, in field above 85 K; Fleiter low-field repair; Hastelloy k; assumed densities; silent clamps outside 4-300 K; SST below 2 T and at 55 K below 1 T), SST data above 55 K, a refit using the single self-field points between and above the temperature nodes). Scope: Ic fits (Fleiter with the low-field fix, Senatore Lorentzian/Gaussian fitter, RRI datasets
-      13708690 and 23536374, SST, SuperPower), cp, k, ρ — each with
+      SST tape law withdrawn (D11); open: D11 audit of the remaining extrapolations (RRI fits below 15/20 K and above 8 T, in field above 85 K; Fleiter low-field repair; Hastelloy k; assumed densities; silent clamps outside 4-300 K), a refit using the single self-field points between and above the temperature nodes). Scope: Ic fits (Fleiter with the low-field fix, Senatore Lorentzian/Gaussian fitter, RRI datasets
+      13708690 and 23536374, SuperPower), cp, k, ρ — each with
       its data source and validity range recorded in the report
 - [x] Profiling study of the old 2D code (`PROFILE_2D.md`): 80-90 % dense linear algebra, kernels < 1 %;
       2D stays in Python, C++/CUDA is a 3D matter

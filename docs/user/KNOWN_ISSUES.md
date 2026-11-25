@@ -4,18 +4,12 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.3.1 (SST tape law)
+## 0.3.2
 
-- **The SST law stops at 55 K** and raises above it: the paper has no data there. 0.3.0 carried the old code's
-  estimate up to Tc with a warning; it was six times too high at 77 K and 1 T and has been removed
-  (DECISIONS D11). A model that heats an SST conductor through 55 K has no critical-current law in this
-  package yet. Old-code results that used `sc2d/sst.py` in field above 55 K are affected.
-- **At 55 K below 1 T the field dependence is borrowed from the 40 K curve** (the paper's full-width data
-  stop at 40 K), so it is weaker than at 40 K, the reverse of the real trend.
-- **The SST law sits on the microbridge level, 15-20 % above the paper's own full-width tape at 4.2 K**
-  (4-10 % at 80°, 16-24 % at 90°, 12-31 % at 0°; at 20 K 29-38 % at 80°). Scaling by Ic(77 K, s.f.) alone
-  does not remove this; use `s_T` if the conductor was characterised at full width.
-- **The SST law is symmetric in angle and has no n-value.** Use a constant n.
+- **There is no SST tape law.** Versions 0.3.0 and 0.3.1 shipped `materials/sst.py`; it was withdrawn in 0.3.2
+  because it does not rest on a coherent dataset (DECISIONS D11 has the reasons). Do not use those two
+  versions for SST conductors. For a generic REBCO tape use the RRI fits (`senatore.superox`, `senatore.ffj`),
+  scaled with `s_T`; they are not a description of an SST tape.
 
 ## 0.1.0 (materials only; no solver yet)
 

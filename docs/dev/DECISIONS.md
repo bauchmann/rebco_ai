@@ -86,9 +86,25 @@ To be replaced by a refit that includes those points once the fitter is ported.
 "I want this new code repository to be a stable source, so we cannot include models or material data that we
 cannot stand behind. Other people will use it." A law is shipped only over the range where it rests on
 data or a published source; an estimate of the research code is not carried over just because results exist
-that used it. First consequence: the SST law (`materials/sst.py`) refuses above 55 K. The research code's
-continuation to Tc had no irreversibility line and was six times too high at 77 K and 1 T; it is not in the
-package, and neither is a replacement borrowed from another tape, until SST data above 55 K can be cited.
+that used it. 
+**SST tape law withdrawn (same day).** The research code's `sc2d/sst.py` was ported as 0.3.0, cut at 55 K in
+0.3.1 and removed in 0.3.2 after B. Auchmann: "If that does not constitute a coherent SST dataset, then we
+better let it be." What exists publicly: Babouche et al., Supercond. Sci. Technol. 39 085021 (2026),
+doi:10.1088/1361-6668/ae940e, CC BY 4.0 (checked), and Senatore's HiTAT 2025 slides, which show a subset.
+Why it is not a dataset we can stand behind:
+- No numbers are published. The law was read off figures at their pixel limit (~5 %); the first reading was
+  8-14 % off at 90 degrees and had to be corrected.
+- The angular data start at 10 T (5 K), 7 T (10 K), 5 T (20 K) and 1 T (40-55 K). Everything below, which is
+  where screening currents live, was our own construction from five full-width curves, each a different
+  sample, with no 55 K curve.
+- The paper's two measurements of the same tape disagree: microbridge 15-30 % above full width.
+- Nothing above 55 K, no n-values; the slides label the tape YP-509, the paper YP-506, and show a factor 2
+  between SST batches at 4.2 K, 19 T.
+- A published comment disputes the reproducibility of the paper's SST fit (SSRN 10.2139/ssrn.7389178; found
+  in Crossref, not read).
+What would change this: the authors' tabulated data (Ic versus B, angle and T, with low-field points), which
+could then be fitted with `materials.fitting` like the RRI datasets. The RRI datasets remain the standard:
+full numeric tables, Ic and n, 15-85 K, 0-8 T, all angles.
 Open (Claude's audit of 2026-11-25, to be decided item by item, see `ROADMAP.md`): the extrapolations that
 remain in the shipped laws.
 
