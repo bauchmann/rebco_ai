@@ -18,6 +18,11 @@ Ported from ``sc2d/model.py`` of the research code: the Cartesian, dense, curren
 with it to solver tolerance (``tests/unit/test_em2d_model.py``). Not yet ported: the axisymmetric metric,
 iron, circuits with free currents, H-matrix compression (docs/dev/MIGRATION_MAP.md).
 
+The Newton systems are not solved as in the research code (a dense solve per iteration) but by GMRES on the
+exact Jacobian with a kept single-precision inverse as preconditioner: see ``_lin_solve``, and
+docs/dev/PROFILE_2D.md for the measurements and for the failure that fixed the design. ``linear = "direct"``
+is the dense cross-check.
+
 Things that are expensive to rediscover (from the research code's notes):
   * A fine record grid pins the step size and undoes plateau growth. Record corners, not a dense grid.
   * dI_max is the cost invariant on a ramp, not dt.
@@ -28,15 +33,17 @@ Things that are expensive to rediscover (from the research code's notes):
 """
 
 import time
+import warnings
 
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
-from scipy.sparse.linalg import LinearOperator, gmres
 
 from ..kernels import log2d
+from ..linalg.gmres import fgmres
 from ..linalg.stepctl import LTEController
 from ..materials import sheet as _sheet
+from ._assemble import newton_matrix
 
 MU0 = 4e-7 * np.pi
 
@@ -58,20 +65,6 @@ class Cartesian:
 
     def A_uniform(self, B1, B2, xc, yc):
         return B1 * yc - B2 * xc  # A_z of the uniform field (Bx, By)
-
-
-def _equilibrate(A, iters=3):
-    """Symmetric Ruiz scaling in place: A <- D A D with rows and columns of max-norm ~1; returns diag(D).
-    The Newton matrices mix M/dt with power-law tangents up to ~1e13 larger; unscaled, LAPACK reports
-    rcond ~1e-17 and the solution depends on the BLAS."""
-    d = np.ones(A.shape[0])
-    for _ in range(iters):
-        r = np.sqrt(np.max(np.abs(A), axis=1))
-        r[r == 0] = 1.0
-        A /= r[:, None]
-        A /= r[None, :]
-        d /= r
-    return d
 
 
 class Sheet:
@@ -201,7 +194,10 @@ class Model2D:
         self.aux = np.zeros(self.Ne)  # second per-element material parameter (e.g. stack Cu conductance)
         self.Bext = None  # callable t -> (Bx, By) uniform applied field
         self.aext = aext
-        self.direct_max = 2000  # dense solve up to this size, stale LU + GMRES above
+        # Newton systems: "krylov" = GMRES on the exact Jacobian, preconditioned by a single-precision inverse
+        # that is kept until it has cost ``budget`` extra iterations; "direct" = a dense solve per iteration
+        self.linear = "krylov"
+        self.krylov = dict(eta=1e-6, m_max=40, k_ok=8, budget=50)
         self.jc_newton = True  # Kc(B(K)) in the Newton Jacobian; False: Kc lagged (the kappa_iters Picard loop)
 
         def _fd(law):
@@ -214,8 +210,15 @@ class Model2D:
         # differentiates the self field only
         self.jc_field_dep = bool(field_ops) and any(_fd(self.law_of[k]) for k in self.law_elems)
         self.T = None  # optional temperature per element
-        self.stats = dict(newton=0, factorisations=0, gmres=0, linear_solves=0, kc_jacobians=0)
-        self._lu = None
+        self.stats = dict(newton=0, linear_solves=0, gmres=0, factorisations=0, preconditioners=0, direct_solves=0,
+                          poor_preconditioners=0, kc_jacobians=0)  # fmt: skip
+        self._Cd = self.C.toarray()
+        self._Dx2T = self.Dx.multiply(self.Dx).T.tocsr()  # (Dx^T diag(hd) Dx)_ii = (Dx2T hd)_i
+        self._Mdiag = np.diag(self.M).copy()
+        self._self_field = None  # (x, bx, by) of the last evaluation
+        self._pc = None  # (P, d): single-precision inverse of the scaled Newton matrix it was built from, and the scaling
+        self._pc_fresh, self._pc_extra, self._pc_its0 = False, 0, 0
+        self._skip, self._backoff = 0, 1
         self.update_kc(np.zeros(self.N), 0.0)
         self.setup_s = time.time() - tw
         if verbose:
@@ -241,14 +244,18 @@ class Model2D:
         """(Bx, By) at the element centres: self field (average of both sides of the sheet) + uniform applied
         field. The field of ``aext`` is NOT included: a model driven through ``aext`` with a field-dependent
         Kc sees only its self field in Kc (as in the research code)."""
-        K = self.Dx @ x
-        bx = self.Bxo @ K
-        by = self.Byo @ K
+        c = self._self_field
+        if c is not None and np.array_equal(c[0], x):  # the residual and the Kc Jacobian ask at the same x
+            bx, by = c[1], c[2]
+        else:
+            K = self.Dx @ x
+            bx = self.Bxo @ K
+            by = self.Byo @ K
+            self._self_field = (x.copy(), bx, by)
         if self.Bext is not None:
             Bx, By = self.Bext(t)
-            bx = bx + Bx
-            by = by + By
-        return bx, by
+            return bx + Bx, by + By
+        return bx.copy(), by.copy()  # never hand out the cached arrays
 
     def update_kc(self, x, t):
         bx, by = self.fields(x, t)
@@ -333,8 +340,9 @@ class Model2D:
         return x, u, dict(newton=nN, ok=ok)
 
     def _kc_jacobian(self, x, t, dE):
-        """Dense element-space term of the Jacobian from Kc(B(K)): R = diag(h dE/dkc) dkc/dB . dB/dK (self
-        field; the applied field is not differentiated). E depends on K/kc only: dE/dkc = -(K/kc) dE/dK."""
+        """Element-space term of the Jacobian from Kc(B(K)): R = diag(h dE/dkc) dkc/dB . dB/dK (self field; the
+        applied field is not differentiated). E depends on K/kc only: dE/dkc = -(K/kc) dE/dK.
+        Returns (cx, cy) with R = diag(cx) Bxo + diag(cy) Byo; the dense R is never formed."""
         bx, by = self.fields(x, t)
         Bt = bx * self.t[:, 0] + by * self.t[:, 1]
         Bn = bx * self.n[:, 0] + by * self.n[:, 1]
@@ -354,58 +362,123 @@ class Model2D:
         cx = w * (dkt * self.t[:, 0] + dkn * self.n[:, 0])
         cy = w * (dkt * self.t[:, 1] + dkn * self.n[:, 1])
         self.stats["kc_jacobians"] += 1
-        return cx[:, None] * self.Bxo + cy[:, None] * self.Byo
+        return cx, cy
+
+    def _scaling(self, dt, hd):
+        """Symmetric scaling d of the Newton matrix: unit diagonal on the stream-function rows, largest entry 1
+        on the group rows. The matrix mixes M/dt with power-law tangents many decades larger; unscaled, LAPACK
+        reports rcond ~1e-17. Scaled, the condition number is ~1e3 at a converged state."""
+        d = np.empty(self.N + self.ng)
+        d[: self.N] = 1.0 / np.sqrt(self._Mdiag / dt + self._Dx2T @ hd)
+        d[self.N :] = 1.0 / np.max(self._Cd * d[None, : self.N], axis=1)
+        return d
+
+    def _newton_matrix(self, dt, hd, R, d, dtype):
+        """Dense d [J C^T; C 0] d in the given precision."""
+        N, n = self.N, self.N + self.ng
+        A = np.empty((n, n), dtype)
+        if R is None:
+            z1, z2 = np.zeros(1), np.zeros((1, 1))
+            newton_matrix(A, self.M, 1.0 / dt, hd, d, self.Dx.indptr, self.Dx.indices, self.Dx.data, False, z1, z1, z2, z2, z1, z1)
+        else:
+            newton_matrix(A, self.M, 1.0 / dt, hd, d, self.Dx.indptr, self.Dx.indices, self.Dx.data, True, R[0], R[1],
+                          self.Bxo, self.Byo, np.empty(self.Ne), np.empty(N))  # fmt: skip
+        cs = d[N:, None] * self._Cd * d[None, :N]
+        A[N:, :N] = cs
+        A[:N, N:] = cs.T
+        A[N:, N:] = 0.0
+        return A
 
     def _lin_solve(self, dt, dE, rhs, R=None):
-        """Newton system [J C^T; C 0] d = rhs, J = M/dt + Dx^T diag(h dE) Dx (+ the Kc(B) term).
-        Up to ``direct_max`` unknowns: dense solve. Above: GMRES preconditioned by a stale LU of the same
-        matrix, refactored when dt changed by more than 30 %, when GMRES does not converge (its ``info`` is
-        never discarded) or when it needs more than 30 iterations."""
-        N, n = self.N, self.N + self.ng
+        """Newton system [J C^T; C 0] d = rhs, J = M/dt + Dx^T diag(h dE) Dx (+ the Kc(B) term, R = (cx, cy)).
+
+        ``linear == "krylov"`` (default): flexible GMRES (``linalg.gmres``) on the exact Jacobian, applied
+        matrix-free in double precision, to a relative TRUE residual ``eta`` in the scaled system. The
+        preconditioner is the inverse of an earlier Newton matrix, computed and applied in single precision and
+        kept across Newton iterations and time steps. It is rebuilt when it has cost ``budget`` more iterations
+        than it needed when new, or when GMRES does not converge in ``m_max``. A new preconditioner that LAPACK
+        flags as ill-conditioned, or that needs more than ``k_ok`` iterations, is not trusted: single precision
+        cannot invert that matrix (condition number above ~1e5-1e7, which happens at Newton iterates far above
+        Kc). That system is solved directly in double precision instead, and the next few as well (back-off
+        1, 2, 4, ... 16 solves while it keeps happening).
+        The update keeps the group currents to the residual, not exactly; the next iteration corrects it.
+        ``linear == "direct"``: every system by a dense double-precision solve, as in the research code."""
+        N = self.N
         hd = self.hw * dE
-        self.stats["linear_solves"] += 1
+        st, kr = self.stats, self.krylov
+        st["linear_solves"] += 1
 
-        def dense():
-            A = np.zeros((n, n))
-            A[:N, :N] = self.M / dt + (self.DxT @ sp.diags(hd) @ self.Dx).toarray()
-            if R is not None:
-                A[:N, :N] += np.asarray(self.DxT @ np.asarray(self.DxT @ R.T).T)
-            A[:N, N:] = self.C.T.toarray()
-            A[N:, :N] = self.C.toarray()
-            return A
+        def direct():
+            d = self._scaling(dt, hd)
+            A = self._newton_matrix(dt, hd, R, d, np.float64)
+            st["factorisations"] += 1
+            st["direct_solves"] += 1
+            try:
+                return d * sla.solve(A, d * rhs, assume_a="gen", check_finite=False, overwrite_a=True)
+            except (sla.LinAlgError, ValueError):  # singular or not finite: the step is rejected upstream
+                return np.full(len(rhs), np.nan)
 
-        def refactor():
-            A = dense()
-            d = _equilibrate(A)
-            self._lu = (*sla.lu_factor(A, overwrite_a=True, check_finite=False), dt, d)
-            self.stats["factorisations"] += 1
-            return d * sla.lu_solve(self._lu[:2], d * rhs, check_finite=False)
+        if self.linear == "direct":
+            return direct()
+        if self.linear != "krylov":
+            raise ValueError(f"Model2D.linear must be 'krylov' or 'direct', not {self.linear!r}")
+        if not np.isfinite(hd.sum()):
+            return np.full(len(rhs), np.nan)
+        if self._skip > 0:
+            self._skip -= 1
+            return direct()
 
-        if n <= self.direct_max:
-            A = dense()
-            d = _equilibrate(A)  # power-law tangents span ~1e13: scale before the LU
-            self.stats["factorisations"] += 1
-            return d * sla.solve(A, d * rhs, assume_a="gen", check_finite=False, overwrite_a=True)
-        lu = self._lu
-        if lu is None or lu[0].shape[0] != n or abs(dt / lu[2] - 1.0) > 0.3:
-            return refactor()
+        def build():
+            d = self._scaling(dt, hd)
+            A = self._newton_matrix(dt, hd, R, d, np.float32)
+            st["factorisations"] += 1
+            st["preconditioners"] += 1
+            self._pc_fresh, self._pc_extra = True, 0
+            with warnings.catch_warnings():  # LAPACK's own verdict (condition number above ~1e7) counts as failure
+                warnings.simplefilter("error", sla.LinAlgWarning)
+                try:
+                    self._pc = (sla.inv(A, check_finite=False, overwrite_a=True), d)
+                except (sla.LinAlgError, sla.LinAlgWarning, ValueError):
+                    self._pc = None
 
-        def mv(v):
+        Dx, DxT, C, CT, Mm = self.Dx, self.DxT, self.C, self.C.T, self.M
+        inv_dt = 1.0 / dt
+
+        def jac(v):
             vx = v[:N]
-            y = self.M @ vx / dt + self.DxT @ (hd * (self.Dx @ vx)) + self.C.T @ v[N:]
+            Kv = Dx @ vx
+            e = hd * Kv
             if R is not None:
-                y = y + self.DxT @ (R @ (self.Dx @ vx))
-            return np.concatenate([y, self.C @ vx])
+                e += R[0] * (self.Bxo @ Kv) + R[1] * (self.Byo @ Kv)
+            y = np.empty_like(v)
+            y[:N] = Mm @ vx
+            y[:N] *= inv_dt
+            y[:N] += DxT @ e + CT @ v[N:]
+            y[N:] = C @ vx
+            return y
 
-        A = LinearOperator((n, n), matvec=mv)
-        Pm = LinearOperator((n, n), matvec=lambda v: lu[3] * sla.lu_solve(lu[:2], lu[3] * v, check_finite=False))
-        its = [0]
-        sol, info = gmres(A, rhs, rtol=1e-10, restart=40, maxiter=1, M=Pm, callback=lambda r: its.__setitem__(0, its[0] + 1),
-                          callback_type="pr_norm")  # fmt: skip
-        self.stats["gmres"] += its[0]
-        if info != 0 or its[0] > 30:
-            return refactor()
-        return sol
+        if self._pc is None or self._pc_extra >= kr["budget"]:
+            build()
+        for _attempt in range(2):
+            if self._pc is not None:
+                P, d = self._pc
+                y, its, ok, _ = fgmres(lambda v: d * jac(d * v), lambda v: P @ v.astype(np.float32), d * rhs, kr["eta"], kr["m_max"])  # noqa: B023
+                st["gmres"] += its
+            else:
+                ok, its = False, 0
+            if self._pc_fresh:
+                if ok and its <= kr["k_ok"]:
+                    self._pc_fresh, self._pc_its0, self._backoff = False, its, 1
+                    return d * y
+                self._pc = None
+                self._skip, self._backoff = self._backoff, min(2 * self._backoff, 16)
+                st["poor_preconditioners"] += 1
+                return direct()
+            if ok:
+                self._pc_extra += max(0, its - self._pc_its0)
+                return d * y
+            build()  # the stale preconditioner did not converge in m_max: one attempt with a new one
+        raise AssertionError("unreachable: a new preconditioner either converges or hands over to the direct solve")
 
     def _project_currents(self, x, I_groups):
         """Add the missing group currents as uniform current-density increments (equal share per sheet)."""
@@ -621,8 +694,11 @@ class Model2D:
             time_integration="implicit Euler", nonlinear="Newton with backtracking line search, step capped at |dK| <= 2 Kc",
             critical_current_field_dependence=("in the Newton Jacobian (self field)" if self.jc_newton and self.jc_field_dep
                                                else "lagged, fixed-point iteration per step" if self.jc_field_dep else "none"),
-            linear_solver="dense LU with symmetric equilibration" if self.N + self.ng <= self.direct_max
-            else "GMRES preconditioned by a stale dense LU (refactored on a 30 % change of dt, on non-convergence, or above 30 iterations)",
+            linear_solver="dense double-precision solve of the scaled Newton matrix, every iteration" if self.linear == "direct"
+            else "flexible GMRES on the exact Jacobian (matrix-free, double precision) to a relative true residual eta, "
+            "preconditioned by a single-precision inverse of an earlier Newton matrix; dense double-precision solve where "
+            "single precision cannot invert the matrix (counters: direct_solves, poor_preconditioners)",
+            linear_solver_settings=dict(self.krylov, linear=self.linear),
             newton_tolerance="max |dx| < 1e-8 of the current scale", stepping=stepping or {}, setup_time_s=round(self.setup_s, 3)))  # fmt: skip
 
     def report_results(self, rep, trace, x, u, nsteps, nrej, stats0, partial=False):

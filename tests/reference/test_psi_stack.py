@@ -3,10 +3,12 @@ current, loss of the second cycle. Cases E1-E3 of the research code's reference 
 
 Two kinds of reference:
 
-1. The research code (sc2d, old-code commit 291f50c, macOS arm64, 2026-11-25), same mesh and steps. The port
-   reproduces it bit for bit on that machine. Tolerance 1e-5 relative on the loss: on another platform the
-   dense solves differ in the last bits and ~2500-7000 Newton iterations carry that to about 1e-8 of the state;
-   1e-5 leaves three orders of margin and is still a hundred times tighter than any physical agreement.
+1. The research code (sc2d, old-code commit 291f50c, macOS arm64, 2026-11-25), same mesh and steps. The first
+   port (0.7.0) reproduced it bit for bit on that machine. Since 0.8.0 the Newton systems are solved iteratively
+   to 1e-6 of their residual; measured agreement of the loss on that machine is 1e-13 to 1e-14 in all four
+   cases, with the same number of steps. Tolerance 1e-5 relative: on another platform the last bits differ and
+   ~2500-7000 Newton iterations carry that to about 1e-8 of the state; 1e-5 leaves three orders of margin and
+   is still a hundred times tighter than any physical agreement.
 
 2. GetDP (T-A formulation, FiQuS-style model of the benchmark), an independent code:
      E1  insulated, 500 A total         1.370 mJ/m at ny = 100; 1.311 mJ/m with a converged gap mesh (nx_gap = 6)
@@ -34,7 +36,7 @@ CASES = {
 
 
 @pytest.mark.parametrize("name", CASES)
-@pytest.mark.filterwarnings("ignore:An ill-conditioned matrix")  # E3, fully penetrated tapes: KNOWN_ISSUES 0.7.0
+@pytest.mark.filterwarnings("error::scipy.linalg.LinAlgWarning")  # E3 raised them until 0.8.0: KNOWN_ISSUES
 def test_loss_of_the_second_cycle(name):
     kw, q_old, q_getdp, tol_getdp = CASES[name]
     res = psi_stack.run(**kw)

@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.8.0 (2D solver: Newton-Krylov linear solves)
+
+- **Results changed at the level of the solver tolerance, not beyond.** The Newton systems are now solved by
+  GMRES to 1e-6 of their residual instead of by a dense solve. Losses of the PSI stack cases agree with 0.7.0
+  to 1e-13 or better and the step sequences are identical, but states are no longer equal bit for bit.
+- **Group currents are kept to the solver residual, not exactly.** An iterative update satisfies the current
+  constraint to 1e-6 of the residual and the next Newton iteration corrects it. A current that should be zero
+  comes out as ~1e-23 A instead of 0; a prescribed 100 A is right to better than 1e-9.
+- **`Model2D.krylov["eta"]` must not be loosened.** With 1e-4 or 1e-3 the strained PSI case (E3) rejects
+  steps and its loss moves by 4e-5. 1e-6 is the tested value. `budget` (5 to 200 tested) only changes run time.
+- **`Model2D.linear = "direct"` is the cross-check, not the fast path**: one dense double-precision solve per
+  Newton iteration, 3-5x slower. Use it when a result is in doubt; the two must agree to the Newton tolerance.
+- **`Model2D.direct_max` is gone**, and `stats` has new counters: `preconditioners` (single-precision inverses
+  built), `direct_solves`, `poor_preconditioners` (inverses rejected because the matrix was too
+  ill-conditioned for single precision). `factorisations` is the sum of the O(N^3) operations.
+- **Speed above N ~ 1000 is bound by memory traffic** (3.5 N^2 doubles per GMRES iteration); the gain is 3.5-4x
+  at N = 2000-4000 against 5.6x at N = 500-1000. Models with iron (HTS14) are not measured: iron is not ported.
+- **The first linear solve compiles the assembly kernel** (numba, cached on disk afterwards): 0.4 s, once.
+- Fixed from 0.7.0: no speed-up; LAPACK ill-conditioning warnings on case E3 (the new scaling of the Newton
+  matrix removes them on both solver paths; a reference test now fails if one appears).
+
 ## 0.7.0 (first solver: 2D Cartesian)
 
 - **Only the Cartesian, dense, current-driven core of the 2D solver is ported.** Not yet: axisymmetry, iron,
@@ -11,11 +32,13 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   such arguments yet.
 - **No speed-up yet.** The port is the old algorithm line for line: same results to the last bit, same run
   time. Every Newton iteration assembles and factorises the dense matrix (2400-6800 factorisations per PSI
-  stack run). The measures of `docs/dev/PROFILE_2D.md` come next.
+  stack run). *Fixed in 0.8.0: 3.2-5.7x faster.*
 - **Fully penetrated tapes give ill-conditioned Newton matrices.** PSI case E3 (500 A per tape) raises
   LAPACK's ill-conditioning warning (rcond 1e-16 to 1e-18) on some steps and needs 8.5 Newton iterations per
   step against 3 for E1. The result reproduces the old code, and is within 3 % of GetDP, but the warning is
-  real. It shows in the run report.
+  real. It shows in the run report. *Since 0.8.0 the warning is gone (better scaling). The 8.5 iterations per
+  step are not: intermediate iterates still reach condition numbers of 1e9-1e13, and 2-6 % of the systems are
+  solved directly for that reason.*
 - **Mesh dependence of case E3 is not settled.** The research code's notes quote 1.186 / 1.203 J/m at
   ne = 200; this code and the old one give 1.145 / 1.164 J/m at ne = 100, a 3.5 % change, where case E1
   changes by 0.6 %. Not investigated.

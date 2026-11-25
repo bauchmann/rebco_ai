@@ -150,3 +150,7 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
 - Symmetry: `images=Images.quarter_odd()` and the like. It forces some field harmonics to zero whatever the
   conductor does (`Model2D.harmonics` lists which).
 - The ready-made benchmark: `rebco_ai.benchmarks.psi_stack.run(ne=100, circuit="INS")`.
+- Linear solver: nothing to set. To cross-check a result, set `model.linear = "direct"` before `run` (a dense
+  double-precision solve per Newton iteration, 3-5x slower); the two must agree to the Newton tolerance.
+  `model.stats` counts the work; `direct_solves` and `poor_preconditioners` above a few percent of
+  `linear_solves` mean the run passes through ill-conditioned states (currents far above Ic).

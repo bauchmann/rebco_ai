@@ -106,3 +106,69 @@ a measurement on an lxplus GPU node once 1–3 are in.
   lxplus (step 3 of that document's plan) was never run and is the next measurement to make before Phase 3.
 - **The volume eddy-current solver** is the one place where a GPU gain is already measured: RAT-EC ~50×
   faster than `volT` (`MIGRATION_MAP.md`).
+
+## What was built from this (0.8.0, 2026-11-25)
+
+Options 1-3 were taken together, in a different form than the table proposes, because two of its estimates did
+not survive measurement.
+
+**What the measurements changed.**
+
+- *Option 1 as written loses.* A double-precision inverse costs about three factorisations (474 ms against
+  173 ms at N = 4000), and saves 4.6 ms per GMRES iteration. With the old refresh rule a preconditioner lived
+  for ~20 iterations; it would have had to live for 70 to pay for itself.
+- *A single-precision inverse costs one double-precision factorisation* (166 ms at N = 4000, 1.0 ms at 500)
+  and is applied as one product, 13x cheaper than the two triangular solves (0.4 against 5.4 ms). The scaled
+  Newton matrix has a condition number of ~1e3 at a converged state, so the single-precision inverse is good
+  to ~5e-4 and GMRES needs 2-3 iterations with a new one.
+- *A preconditioner lives far longer than the old rule let it.* The old rule refactored on a 30 % change of
+  dt or above 30 iterations, and solved to 1e-10. Kept until it has cost 50 extra iterations, one inverse now
+  serves 10-25 Newton iterations: 110 inverses for 2428 Newton iterations on PSI E1, where 0.7.0 factorised
+  2426 times.
+- *The dense Jacobian is never needed between refreshes.* GMRES applies M, the tangent and the Kc(B) term
+  matrix-free; the dense Kc(B) matrix R (three passes over Ne x Ne per Newton iteration) is no longer formed.
+- *Assembly (option 3)* is one compiled pass that writes the scaled matrix directly in the precision wanted
+  (`em2d/_assemble.py`), and the scaling is computed from the diagonals instead of by three passes over the
+  matrix.
+
+**What went wrong on the way, and decides the design.** The first version used left preconditioning and
+stopped on |P (b - A y)|, an estimate of the error of the update. On PSI E1 it was right to 11 digits. On E3
+(500 A per tape) a slightly different refresh budget gave 3-41 rejected steps and losses off by 1e-5 to 1e-4.
+Cause: intermediate Newton iterates far above Kc have scaled condition numbers of 1e9 to 5e13. There a
+single-precision inverse is meaningless and a stale one misjudges the error by the ratio of old to new
+tangents; GMRES reported six digits in 3-6 iterations on updates that were wrong by 65-110 % of their size, and
+Newton stalled on the same state until it ran out of iterations. Refreshing more often made it worse, because
+more preconditioners were then built at such iterates. This is the research code's "never discard GMRES's
+info" trap in a different coat: the flag was read, but it certified the wrong quantity.
+
+The version that shipped stops on the true residual (flexible GMRES, `linalg/gmres.py`), distrusts a new
+preconditioner that LAPACK flags or that needs more than 8 iterations, and solves such systems directly in
+double precision. Checked on E1, E3 and E3-NI against a direct solve of every system (3300-3450 solves per
+case): the Newton convergence decision was the same in every one of the 400 steps, and at the solves that
+declared convergence the update differed from the direct one by at most 3e-3 of the Newton tolerance. Budgets
+from 5 to 200 give no rejected step and losses equal to 1e-12.
+
+**A relative residual looser than 1e-6 is not safe.** With 1e-4 or 1e-3 one of the two E3 cases rejects 1-2
+steps and its loss moves by 4e-5. The default stays at 1e-6.
+
+**Result** (PSI stack, MacBook Pro M5 Pro, default threads, wall time of the whole run):
+
+| Case | N | 0.7.0 (old algorithm) | 0.8.0 | Speed-up | Loss, relative difference |
+|---|---|---|---|---|---|
+| E1, insulated | 500 | 6.7 s | 1.19 s | 5.6 | 3e-14 |
+| E2, joined | 500 | 6.3 s | 1.11 s | 5.7 | 5e-14 |
+| E3, insulated, 500 A per tape | 500 | 19.2 s | 5.0 s | 3.8 | 3e-15 |
+| E3, joined | 500 | 18.3 s | 5.7 s | 3.2 | 5e-14 |
+| E1, ne 200 | 1000 | 37.5 s | 6.8 s | 5.6 | 5e-14 |
+| E1, ne 400 | 2000 | 137 s | 39 s | 3.5 | 3e-14 against `linear = "direct"` (the 0.7.0 loss at ne 400 was not recorded) |
+| E1, ne 800, one cycle | 4000 | 582 s | 145 s | 4.0 | 5e-14 |
+
+From N ~ 1000 the run is bound by memory traffic: each GMRES iteration reads M, the two field operators and
+the preconditioner once (3.5 N^2 doubles). At N = 1000 the four matrices (8 MB each) no longer stay in cache
+together: the four products of one iteration cost 264 us, against 78 us when each is timed in a loop of its
+own. At N = 2000 and above a single product is memory-bound already. Stacking the operators into one array
+does not help (measured: 253 against 264 us). What would: fewer iterations per solve (5.8 at N = 2000, 7.0 at
+4000, against 3.9 at 500), or a GPU (option 4).
+
+**Not measured: HTS14.** The 547 s `dev_par` baseline needs iron, which is not ported. Its matrix is of the
+size of the last row; the gain there is an expectation, not a result.

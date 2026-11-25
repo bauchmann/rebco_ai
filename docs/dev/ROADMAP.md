@@ -25,8 +25,9 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 ## Phase 2 — 2D core (D5)
 - [~] T-V-ψ thin-sheet: Cartesian dense core ported 2026-11-25 (0.7.0, bit-identical to the old code on the PSI stack);
       open: axisymmetric metric (`kernels_axi`), circuits with free currents, compression
-- [ ] Solver options 1-3 of `PROFILE_2D.md` (explicit-inverse preconditioner, fewer factorisations,
-      assembly overhead), each measured against the baselines in `PERFORMANCE.md`
+- [x] Solver options 1-3 of `PROFILE_2D.md`, taken together as a Newton-Krylov solve with a kept
+      single-precision inverse (0.8.0, 2026-11-25): 3.2-5.7x on the PSI stack at N = 500-4000, losses equal to
+      1e-13. Open: HTS14-size timing (needs iron); GPU dense back-end (option 4) only if that is not enough
 - [~] Reference: PSI 5-tape straight stack (E1–E3) done (`tests/reference/test_psi_stack.py`); 14 T block-coil
       cross-section (`../block_benchmark`) needs iron
 - [ ] BEM-FEM non-linear iron and permanent magnets

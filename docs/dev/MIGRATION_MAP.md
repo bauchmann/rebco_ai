@@ -224,5 +224,12 @@ read off the import graph and the job records:
 | `em2d/model.py` | `sc2d/model.py`: `Sheet`, `Model2D` Cartesian dense core (`step`, `run`, books, `harmonics`, `moment`, `shielded_state`, `inductance_uniform`) | bit for bit on seven small runs and on PSI E1-E3 | `Axisymmetric`, `CompressedM`/`CompressedOp`, iron hooks, `step_circ`, `step_net`, the axisymmetric post-processing; the `SC2D_NO_EQUIL` switch (dropped) |
 | `benchmarks/psi_stack.py` | `sc2d/models/psi_stack.py` | bit for bit | — |
 
+**0.8.0: the linear solve is no longer the research code's.** `Model2D._lin_solve` was a dense solve per
+Newton iteration (stale-LU GMRES above 2000 unknowns); it is now flexible GMRES on the matrix-free Jacobian
+with a kept single-precision inverse (`linalg/gmres.py`, `em2d/_assemble.py`; reasons and measurements in
+`PROFILE_2D.md`). `linear = "direct"` keeps a dense solve for cross-checks; with it the old results are
+reproduced to 1e-14 on the loss (the scaling differs from the old three-pass equilibration). `_kc_jacobian` returns the
+two element vectors (cx, cy) instead of the dense matrix R.
+
 Benchmark definitions live in `rebco_ai.benchmarks` (shipped, so that anyone can run them), not in `examples/`
 as first planned.

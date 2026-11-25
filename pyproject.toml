@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rebco_ai"
-version = "0.7.0"
+version = "0.8.0"
 description = "Screening currents, coupling currents, AC loss and heat transport in REBCO tapes, cables and magnets"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -36,7 +36,6 @@ markers = [
     "gpu: needs a CUDA device",
 ]
 addopts = "-m 'not reference and not gpu'"
-filterwarnings = ["ignore::scipy.linalg.LinAlgWarning"]
 
 [tool.ruff]
 line-length = 110
