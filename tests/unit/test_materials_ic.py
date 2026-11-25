@@ -103,13 +103,39 @@ def test_superox_fit_extrapolation_options():
     close(senatore.SenatoreFit(T=30.0).sigma_c_signed(np.array(r["Bv"]), n, w), r["out"])
 
 
-def test_above_the_fitted_temperature_range_is_refused_by_default():
-    """The old code held Ic at its 85 K value up to and beyond Tc, and its n diverged at 88.2 K and was complex
-    above. A quench model would have kept a superconductor at 95 K."""
-    with pytest.raises(ValueError, match="above the fitted range"):
-        senatore.SenatoreFit(T=88.0)
-    n = senatore.SenatoreFit(T=95.0, t_high="hold").n_value(np.array([1.0]), np.array([30.0]))
+def test_ic_goes_to_zero_at_tc_through_the_measured_self_field_points():
+    """Dataset 13708690, self field, Ic/w in A/cm: 110.6 at 85.0 K, 9.15 at 87.48 K, measurement floor (0.4)
+    from 90 K. The fit never saw the points above 85 K. The approach to Tc is pinned to the RATIO of the two,
+    so compare ratios: the fit's own 85 K self-field value is 4 % off the measured one."""
+    sf = lambda T, **kw: float(senatore.SenatoreFit(T=T, **kw).ic(np.array([0.0]), 0.0)[0])
+    close(sf(85.0), 110.6, rtol=0.08)  # the fit's residual at 85 K
+    close(sf(87.48) / sf(85.0), 9.15 / 110.6, rtol=0.05)  # exponent 1.64 was rounded from these two points
+    assert sf(88.2) == 0.0 and sf(90.0) == 0.0 and sf(300.0) == 0.0
+    # continuous at 85 K, monotonic, and in field too
+    close(sf(85.0 + 1e-9), sf(85.0), rtol=1e-8)
+    f = [float(senatore.SenatoreFit(T=T).sigma_c(np.array([0.3]), 20.0)[0]) for T in (84.0, 85.0, 86.0, 87.0, 88.0, 88.2)]
+    assert np.all(np.diff(f) < 0) and f[-1] == 0.0
+
+
+def test_n_above_the_fitted_range_is_held_then_ohmic():
+    """The old n model diverged at 88.2 K and returned complex numbers above it."""
+    B, th = np.array([0.0, 0.3]), np.array([0.0, 20.0])
+    n85 = senatore.SenatoreFit(T=85.0).n_value(B, th)
+    close(senatore.SenatoreFit(T=87.0).n_value(B, th), n85)
+    for T in (88.2, 95.0):
+        n = senatore.SenatoreFit(T=T).n_value(B, th)
+        assert np.isrealobj(n) and np.all(n == 1.0)
+    n = senatore.SenatoreFit(T=95.0, t_high="hold").n_value(B, th)
     assert np.isrealobj(n) and np.all(np.isfinite(n))
+
+
+def test_t_high_options():
+    with pytest.raises(ValueError, match="above the fitted range"):
+        senatore.SenatoreFit(T=86.0, t_high="raise")
+    with pytest.raises(ValueError, match="t_high must be"):
+        senatore.SenatoreFit(T=20.0, t_high="linear")
+    close(senatore.SenatoreFit(T=86.0, Tc=91.0, p_tc=1.0).ic(np.array([0.0]), 0.0),
+          senatore.SenatoreFit(T=85.0).ic(np.array([0.0]), 0.0) * 5.0 / 6.0)  # fmt: skip
 
 
 def test_shipped_fit_reproduces_the_data_it_was_fitted_to():

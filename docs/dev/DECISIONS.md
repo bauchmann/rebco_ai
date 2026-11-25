@@ -75,6 +75,13 @@ changes are stated). Not included: the per-condition plots and the IV-curve arch
 beside GPL code; the data keeps its own licence, stated in `THIRD_PARTY.md`.
 Private data (measurements from magnet tests, data received under no public licence) stays out.
 
+## D10 — Ic of the SuperOx fit between 85 K and Tc (2026-11-25, B. Auchmann)
+Ic(B, θ, T) = Ic(B, θ, 85 K) · ((Tc − T)/(Tc − 85))^1.64 with Tc = 88.2 K, zero above. Chosen after looking at
+the dataset's self-field points above the fitted range (111 A/cm at 85 K, 9.2 at 87.5 K, measurement floor
+from 90 K), which the fit never used: the exponent is set by the first two, and Tc agrees with the n fit's.
+A linear approach was considered first and is 2.6× too high at 87.5 K. In field the factor is an assumption.
+To be replaced by a refit that includes those points once the fitter is ported.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

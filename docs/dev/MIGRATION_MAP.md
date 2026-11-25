@@ -71,7 +71,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 |---|---|---|
 | `materials/critical_current.py` | `sc2d/materials.py` (KcConst, KcKim, KcFleiter, KcTable) | — |
 | `materials/sheet.py` | `sc2d/materials.py` (PowerLaw, PowerLawCu, Ohmic), `mdi_jcn.py` (variable-n law, now `PowerLawFitN`) | `mdi_jcn`'s path hacks |
-| `materials/senatore.py` | `jc_fit.py`, `fit_pert.py` (model only), `fit_n.py` (model only), `mdi_jcn.calibrate_sT` | module globals `GR`, `C_KIND`; the silent hold of Ic above 85 K (now an error unless asked for) |
+| `materials/senatore.py` | `jc_fit.py`, `fit_pert.py` (model only), `fit_n.py` (model only), `mdi_jcn.calibrate_sT` | module globals `GR`, `C_KIND`; the silent hold of Ic above 85 K (replaced by D10: power law to zero at Tc) |
 | `materials/copper.py` | `cu_props.py`, `heatmat.k_cu_nist` | `thermal_transport.k_cu` (Wiedemann-Franz, up to 1.8x high) |
 | `materials/thermal.py` | `heatmat.py`, `rebco_thermal.cv_hast` | `rebco_thermal.cv_stack`, `JcTScale` (RS1-specific: applications) |
 

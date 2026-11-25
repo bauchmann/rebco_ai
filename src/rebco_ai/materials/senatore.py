@@ -19,8 +19,9 @@ n-value, tied to Ic:  n - 1 = exp(n0 + n1 t + n2 t^2) (Ic / Iref)^(b0 + b1 t + b
 Ported from ``striation/jc_fit.py``, ``fit_pert.py`` and ``fit_n.py``; reproduces them to round-off
 (``tests/unit/test_materials_ic.py``). Two deliberate differences from the old code:
   * the width ranges and the c-axis kind are per-fit data, not module globals mutated on load;
-  * above the highest fitted temperature the old code silently held Ic at its last value (non-zero at Tc)
-    and its n diverged, then turned complex. Here that range raises unless ``t_high="hold"`` is asked for.
+  * above the highest fitted temperature (85 K) the old code silently held Ic at its last value, non-zero at
+    Tc, and its n diverged, then turned complex. Here Ic goes to zero at Tc by a power law pinned to the
+    dataset's own self-field points (``t_high="tc"``, see SenatoreFit); ``"hold"`` gives the old behaviour.
 """
 
 import json
@@ -79,7 +80,7 @@ SUPEROX_13708690 = Source(
     "'Critical current characterisation of SuperOx YBCO 2G HTS superconducting wire', Robinson Research "
     "Institute, figshare dataset",
     "data: 15-85 K, 0-8 T, all angles; Ic/w and n. Extrapolated: B > 8 T by a power law in B, T < 15 K by the "
-    "15-20 K log-rate. Not valid above 85 K.",
+    "15-20 K log-rate, 85 K to Tc = 88.2 K by a power law through the measured self-field points.",
     url="https://doi.org/10.6084/m9.figshare.13708690.v1",
     notes="Fit residual (rms in ln Ic): 1.4-4.2 % at 15-70 K, 8-10 % at 75-85 K. One sample (SOX021, 1 mm bridge). Scale to the actual conductor with s_T (calibrate_sT). The fitted "
     "ab peak stays flat in B at 15-30 K; the high-field extrapolation imposes a minimum slope.",
@@ -94,13 +95,20 @@ class SenatoreFit(Documented):
     n_layers   REBCO layers one sheet stands for
     f2f        True: average of the two mirror orientations (face-to-face tape pairs)
     t_extrap   below the lowest fitted T: "rate" continues the log-slope of the two lowest nodes, "clamp" holds
-    t_high     above the highest fitted T: "raise" (default) or "hold" (the old code's behaviour: Ic stays at
-               its last value and does NOT go to zero at Tc)
+    t_high     above the highest fitted T (T_fit = 85 K for the shipped fit):
+               "tc" (default): Ic(B, th, T) = Ic(B, th, T_fit) ((Tc - T) / (Tc - T_fit))^p_tc, zero from Tc up.
+                    Tc = 88.2 K and p_tc = 1.64 put the curve through the dataset's self-field points at 85 K
+                    (111 A/cm) and 87.5 K (9.2 A/cm); Ic is at the measurement floor from 90 K. In field the
+                    same factor is an ASSUMPTION, of little weight: at 85 K Ic is already below 1 A/cm at 1 T.
+                    n is held at its T_fit value up to Tc and is 1 (ohmic) from Tc up.
+               "hold": the old code's behaviour, Ic stays at its T_fit value and does NOT go to zero at Tc.
+               "raise": refuse T > T_fit.
+    Tc, p_tc   override the two numbers above (Tc defaults to the n fit's Tc)
     Bmax       upper end of the fitted field range (T); above it Ic = Ic(Bmax) (B/Bmax)^-m(theta)
     """
 
     def __init__(self, T=77.5, s_T=1.0, n_layers=1, f2f=False, fit_file=None, n_file=None, t_extrap="rate",
-                 t_high="raise", Bmax=8.0, source=SUPEROX_13708690):  # fmt: skip
+                 t_high="tc", Tc=None, p_tc=1.64, Bmax=8.0, source=SUPEROX_13708690):  # fmt: skip
         d = json.loads(Path(fit_file or DATA_DIR / "fits" / "pert2_fit.json").read_text())
         dn = json.loads(Path(n_file or DATA_DIR / "fits" / "n_fit.json").read_text())
         self._GR = [tuple(g) for g in d["GR"]]
@@ -112,12 +120,19 @@ class SenatoreFit(Documented):
         self.T, self.s_T, self.nl, self.f2f, self.Bmax = float(T), s_T, n_layers, f2f, Bmax
         self.t_extrap, self.t_high = t_extrap, t_high
         self.source = source
-        if T > self._Tg[-1] and t_high != "hold":
-            raise ValueError(
-                f"T = {T} K is above the fitted range ({self._Tg[-1]:g} K). The fit has no approach to Tc: "
-                "pass t_high='hold' to keep Ic at its last fitted value (the old code's silent behaviour), or "
-                "model the range up to Tc explicitly."
-            )
+        self.Tc = float(self.Tc_n if Tc is None else Tc)
+        self.p_tc = float(p_tc)
+        T_fit = float(self._Tg[-1])
+        if t_high not in ("tc", "hold", "raise"):
+            raise ValueError(f"t_high must be 'tc', 'hold' or 'raise', not {t_high!r}")
+        if T > T_fit and t_high == "raise":
+            raise ValueError(f"T = {T} K is above the fitted range ({T_fit:g} K) and t_high='raise'")
+        # factor on Ic above the fitted range: 1 inside it, and for "hold"
+        self._f_high = 1.0
+        if T > T_fit and t_high == "tc":
+            if self.Tc <= T_fit:
+                raise ValueError(f"Tc = {self.Tc} K must lie above the fitted range ({T_fit:g} K)")
+            self._f_high = max((self.Tc - T) / (self.Tc - T_fit), 0.0) ** self.p_tc
         self._dT_low = max(self._Tg[0] - T, 0.0) if t_extrap == "rate" else 0.0
         Tc = min(max(T, self._Tg[0]), self._Tg[-1])
         i = min(np.searchsorted(self._Tg, Tc, side="right") - 1, len(self._Tg) - 2)
@@ -126,7 +141,7 @@ class SenatoreFit(Documented):
 
     def params(self):
         return dict(T=self.T, s_T=self.s_T, n_layers=self.nl, f2f=self.f2f, t_extrap=self.t_extrap,
-                    t_high=self.t_high, Bmax=self.Bmax, c_kind=self.c_kind,
+                    t_high=self.t_high, Tc=self.Tc, p_tc=self.p_tc, Bmax=self.Bmax, c_kind=self.c_kind,
                     T_fit_range=f"{self._Tg[0]:g}-{self._Tg[-1]:g} K")  # fmt: skip
 
     def _lnic(self, B, th):
@@ -144,6 +159,11 @@ class SenatoreFit(Documented):
         B = np.asarray(B, float)
         thd = np.broadcast_to(np.asarray(th_surf_deg, float), B.shape)
         th = np.radians(thd)
+        if self._f_high != 1.0:
+            return self._f_high * self._ic_fit(B, thd, th)
+        return self._ic_fit(B, thd, th)
+
+    def _ic_fit(self, B, thd, th):
         hi = B > self.Bmax
         if not hi.any():
             return np.exp(self._lnic(B, th))
@@ -173,7 +193,10 @@ class SenatoreFit(Documented):
 
     def n_from_sigma(self, sigma_c):
         """n from a sheet Kc already evaluated with this fit (avoids evaluating Ic twice)."""
-        ic_per_w = np.asarray(sigma_c, float) / (self.nl * self.s_T * 100.0)
+        sigma_c = np.asarray(sigma_c, float)
+        if self._f_high == 0.0:  # at or above Tc: normal state
+            return np.ones_like(sigma_c)
+        ic_per_w = sigma_c / (self.nl * self.s_T * 100.0 * self._f_high)  # n is held at its T_fit value
         return n_model(self._pn, self._Tn, ic_per_w, self.Tc_n)
 
     def n_value(self, B, theta_deg):

@@ -6,9 +6,14 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## 0.1.0 (materials only; no solver yet)
 
-- **The SuperOx fit stops at 85 K.** `SenatoreFit(T > 85)` raises. With `t_high="hold"` it reproduces the old
-  code: Ic stays at its 85 K value and does not go to zero at Tc. Do not use that in a quench or thermal run
-  without deciding how Ic should approach Tc.
+- **Between 85 K and Tc the SuperOx Ic is an extrapolation.** Ic = Ic(85 K) ((88.2 - T)/3.2)^1.64, zero from
+  88.2 K. It passes through the dataset's self-field points at 85 and 87.5 K; in field the same factor is an
+  assumption (at 85 K Ic is already below 1 A/cm at 1 T). n is held at its 85 K value, and is 1 from Tc up.
+  `t_high="hold"` reproduces the old code, where Ic stayed at its 85 K value and never reached zero.
+- **Kc is exactly zero from Tc up.** `PowerLaw.E` divides by Kc: a solver must switch such elements to an
+  ohmic or copper-parallel law (`PowerLawCu`) before they reach Tc.
+- **Between the fit's temperature nodes ln Ic is interpolated linearly**, which is low where Ic(T) falls
+  steeply: at 82.5 K and self field the fit gives 202 A/cm against 234 measured (-14 %).
 - **The same fit is weaker at 75-85 K**: rms residual 8-10 % in ln Ic, against 1.4-4 % at 15-70 K.
 - **Below 15 K and above 8 T the fit extrapolates** (log-rate in T; power law in B with a minimum slope).
   4.2 K values are an extrapolation over 11 K. Calibrate with `calibrate_sT` against a measured point.
