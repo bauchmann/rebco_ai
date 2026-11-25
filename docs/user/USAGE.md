@@ -22,7 +22,7 @@ law = sheet.PowerLawFitN(fit)                     # Kc(B, theta) and n(B, theta)
 kc = law.kc(np.array([0.5]), np.array([2.0]))     # Bt, Bn in tesla -> A/m
 
 # or the HTS14 benchmark law
-law = sheet.PowerLaw(cc.KcFleiter(T=20.0, layers=15), n=30)
+law = sheet.PowerLaw(cc.KcFleiter.hts14(T=20.0, layers=15), n=30)  # benchmark set: 20 K only
 
 cu = thermal.Copper(RRR=58)
 tape = thermal.Layup([(40e-6, cu), (60e-6, thermal.Hastelloy())])
@@ -49,3 +49,23 @@ law = senatore.SenatoreFit(T=20.0, fit_file="ic.json", n_file="n.json")
 
 The shipped fits are `senatore.superox(T)` and `senatore.ffj(T)`. Check `fit["rms"]` per temperature before
 using a new fit, and compare it with measured points at the fields and angles that matter for the study.
+
+## The Fleiter law, for codes that accept nothing else
+
+```python
+from rebco_ai.materials import critical_current as cc, fitting, rri
+
+cc.KcFleiter.fujikura_2014(T=4.2)          # the original note's fit: Fujikura tape, 4.2-77 K, 0.5-17 T
+cc.KcFleiter.hts14(T=20.0)                 # HTS14 benchmark set: a fit to 20 K data ONLY, warns at any other T
+
+fit = fitting.fit_fleiter(rri.load("23536374"), dataset="23536374")   # or your own array: T, B, angle, Ic/w
+fit["rms"], fit["rms_by_T"], fit["at_bound"]                           # look at these before using it
+fitting.save(fit, "my_fleiter.json")
+law = cc.KcFleiter.from_fit("my_fleiter.json", T=30.0)                 # warns outside the fitted T range
+law.ic(B, angle_from_surface_deg)                                      # A/cm, same convention as SenatoreFit.ic
+```
+
+The law is symmetric in angle and has one irreversibility field per direction. On the two shipped datasets it
+fits a single temperature to 4-7 % and all temperatures together to 17-18 % (the Senatore-type fit: 1-10 %).
+`fit["p"]` holds the parameters in the note's notation, with alpha in A T/m^2 for the thickness `fit["delta"]`.
+As published the law diverges towards zero field: without `Beps` it refuses fields below 0.5 T.

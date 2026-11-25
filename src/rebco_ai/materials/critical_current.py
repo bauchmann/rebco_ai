@@ -8,6 +8,8 @@ Ported from ``sc2d/materials.py`` of the research code; reproduces it to round-o
 (``tests/unit/test_materials_ic.py``).
 """
 
+import warnings
+
 import numpy as np
 
 from .provenance import Documented, Source
@@ -44,54 +46,154 @@ class KcKim(Documented):
         return self.Jc0 / (1.0 + Bm / self.B0) ** self.alpha * self.delta * self.layers
 
 
-FLEITER = dict(Tc0=93.0, n=1.0, n1=1.4, n2=4.45, pab=1.0, qab=3.0, Bi0ab=250.0, a=0.1, gab=1.63, aab=1.6e14,
-               pc=0.5, qc=2.5, Bi0c=140.0, gc=2.44, ac=7.2e12, g0=0.1, g1=0.25, g2=0.06, g3=0.058, nu=1.85)  # fmt: skip
+# Parameter sets of the Fleiter-Ballarino law. alpha in A T/m^2 (1 MA T/mm^2 = 1e12), fields in T, Tc0 in K.
+# The note's own fit (its table 2), to a Fujikura tape, for a REBCO layer taken as 2 um thick:
+FLEITER_FUJIKURA_2014 = dict(Tc0=93.0, n=1.0, n1=1.4, n2=4.45, pab=1.0, qab=5.0, Bi0ab=250.0, a=0.1, gab=1.63,
+                             aab=68.3e12, pc=0.5, qc=2.5, Bi0c=140.0, gc=2.44, ac=1.86e12, g0=0.03, g1=0.25, g2=0.06,
+                             g3=0.058, nu=1.85)  # fmt: skip
+# The HTS14 block-coil benchmark's refit AT 20 K ONLY to RRI dataset 23536374 (used with delta = 1.9 um):
+FLEITER_HTS14_20K = dict(Tc0=93.0, n=1.0, n1=1.4, n2=4.45, pab=1.0, qab=3.0, Bi0ab=250.0, a=0.1, gab=1.63, aab=1.6e14,
+                         pc=0.5, qc=2.5, Bi0c=140.0, gc=2.44, ac=7.2e12, g0=0.1, g1=0.25, g2=0.06, g3=0.058, nu=1.85)  # fmt: skip
+FLEITER = FLEITER_HTS14_20K  # the name used by the research code
+
+_NOTE = (
+    "J. Fleiter, A. Ballarino, 'Parameterization of the critical surface of REBCO conductors from Fujikura', "
+    "CERN TE-MSC Internal Note 2014-24, EDMS 1426239 (2014)"
+)
+FLEITER_SOURCES = {
+    "fujikura_2014": Source(
+        f"{_NOTE}: functional form and parameters (table 2)",
+        "Fujikura tape (manufacturer data): 0.5-17 T, 4.2-77 K, all angles. Typical error 5 %, up to 20-30 % at "
+        "50-77 K (the note's table 3)",
+        notes="Symmetric about the perpendicular and parallel directions. Diverges as 1/B towards zero field: "
+        "the note excluded B < 0.5 T. Jc refers to a 2 um REBCO layer.",
+    ),
+    "hts14_20K": Source(
+        f"Functional form: {_NOTE}. PARAMETERS: NOT the note's. Those of the HTS14 block-coil benchmark (GetDP "
+        "model coil_ta.pro), refitted at 20 K to Robinson Research Institute dataset 23536374, with the "
+        "benchmark's low-field treatment (Beps, cap)",
+        "20 K ONLY, 0-8 T: within 8 % of dataset 23536374 there. At other temperatures the law does NOT follow "
+        "that dataset (+56 % at 40 K, up to a factor 3 at 77.5 K)",
+        notes="Differs from the note's table 2 in g0 (0.1, note 0.03), qab (3, note 5), ac (7.2e12, note 1.86e12 "
+        "A T/m^2), aab (1.6e14, note 6.83e13) and delta (1.9 um, note 2 um). delta is the effective REBCO "
+        "thickness: it sets the loss amplitude strongly (1.35 -> 2.7 um nearly halves it).",
+    ),
+    "user": Source(f"Functional form: {_NOTE}. Parameters supplied by the user", "as stated by the user"),
+}
+
+
+def fleiter_jc(p, Bm, th_c, T, cap=False):
+    """The Fleiter-Ballarino formula: Jc (A/m^2) at field Bm (T), angle th_c from the c-axis (rad, 0..pi/2) and
+    temperature T (K); all broadcast. ``p`` is a parameter dict like ``FLEITER_FUJIKURA_2014``."""
+    t = T / p["Tc0"]
+    Bic = p["Bi0c"] * (1 - t ** p["n"])
+    fab = (1 - t ** p["n1"]) ** p["n2"] + p["a"] * (1 - t ** p["n"])
+    Biab = p["Bi0ab"] * fab
+    bc = np.minimum(Bm / Bic, 0.999999)
+    bab = np.minimum(Bm / Biab, 0.999999)
+    Jcc = p["ac"] / Bm * bc ** p["pc"] * (1 - bc) ** p["qc"] * (1 - t ** p["n"]) ** p["gc"]
+    Jcab = p["aab"] / Bm * bab ** p["pab"] * (1 - bab) ** p["qab"] * fab ** p["gab"]
+    g = p["g0"] + p["g1"] * np.exp(-p["g2"] * np.exp(p["g3"] * T) * Bm)
+    J = Jcc + (Jcab - Jcc) / (1 + np.abs((th_c - np.pi / 2) / g) ** p["nu"])
+    return np.minimum(J, Jcab) if cap else J
 
 
 class KcFleiter(Documented):
-    """Fleiter-Ballarino Jc(B, theta, T) with the two low-field repairs of the HTS14 benchmark.
+    """Fleiter-Ballarino law Jc(B, theta, T); Kc = Jc delta layers. The temperature is fixed at construction.
 
-    The original c-axis term goes as 1/B and is 24 times the data at 0.1 T. Screening currents live in
-    low-field regions, so the law is used with |B|_eff = sqrt(B^2 + Beps^2) (Beps = 0.6 T) and capped at the
-    ab-plane value, Jc <= Jc,ab (``cap``). Kc = Jc delta layers. The temperature is fixed at construction.
+        Jc = Jc,c + (Jc,ab - Jc,c) / (1 + |(theta - pi/2) / g|^nu),   theta from the c-axis
+        Jc,c  = ac / B  b_c^pc  (1 - b_c)^qc  (1 - t^n)^gc,                      b_c  = B / (Bi0c (1 - t^n))
+        Jc,ab = aab / B b_ab^pab (1 - b_ab)^qab f^gab,  f = (1 - t^n1)^n2 + a (1 - t^n),  b_ab = B / (Bi0ab f)
+        g = g0 + g1 exp(-g2 exp(g3 T) B),   t = T / Tc0
+
+    Three ways to get one:
+        KcFleiter.fujikura_2014(T)    the original note's fit to a Fujikura tape, 4.2-77 K, 0.5-17 T
+        KcFleiter.hts14(T=20)         the HTS14 benchmark's parameters: a fit to 20 K data ONLY, warns elsewhere
+        KcFleiter.from_fit(fit, T)    your own parameters from ``fitting.fit_fleiter`` on your own dataset
+    ``KcFleiter(T, ...)`` with no ``p`` is the benchmark set, as in the research code.
+
+    Low field: the c-axis term goes as 1/B; unrepaired, the benchmark set is 2.4 times the data at 0.1 T.
+    ``Beps`` > 0 evaluates the law at |B|_eff = sqrt(B^2 + Beps^2) and ``cap`` limits Jc to the ab-plane value.
+    Both are additions of the benchmark, NOT part of the note. With Beps = 0 the law refuses fields below
+    ``B_min`` (0.5 T, the note's lower limit) instead of returning a diverging value.
     """
 
     field_dependent = True
-    source = Source(
-        "Functional form: J. Fleiter, A. Ballarino, 'Parameterization of the critical surface of REBCO conductors "
-        "from Fujikura', CERN TE-MSC Internal Note 2014-24, EDMS 1426239. PARAMETERS: NOT the note's. Those of "
-        "the HTS14 block-coil benchmark (GetDP model coil_ta.pro), refitted at 20 K to Robinson Research "
-        "Institute dataset 23536374, with the benchmark's low-field treatment (Beps, cap)",
-        "20 K only, 0-8 T: within 8 % of dataset 23536374 there. At other temperatures the law does NOT follow "
-        "that dataset (+56 % at 40 K, up to a factor 3 at 77.5 K)",
-        notes="Differs from the note's table 2 in g0 (0.1, note 0.03), qab (3, note 5), ac (7.2e12, note 1.86e12 "
-        "A T/m^2), aab (1.6e14, note 6.83e13 A T/m^2) and delta (1.9 um, note 2 um). The note's own fit is to a "
-        "Fujikura tape, 0.5-17 T, 4.2-77 K. Without Beps and cap the law diverges below ~1 T. delta is the "
-        "effective REBCO thickness: it sets the loss amplitude strongly (1.35 -> 2.7 um nearly halves it).",
-    )
 
-    def __init__(self, T=20.0, delta=1.9e-6, Beps=0.6, layers=1.0, p=FLEITER, cap=True):
-        self.T, self.delta, self.Beps, self.layers, self.p, self.cap = T, delta, Beps, layers, dict(p), cap
+    def __init__(self, T=20.0, delta=1.9e-6, Beps=0.6, layers=1.0, p=None, cap=True, origin=None, B_min=0.5,
+                 source=None, T_fit=None):  # fmt: skip
+        if p is None:
+            p, origin, T_fit = FLEITER_HTS14_20K, "hts14_20K", (20.0, 20.0)
+        self.T, self.delta, self.Beps, self.layers, self.p, self.cap = float(T), delta, Beps, layers, dict(p), cap
+        self.origin = origin or ("hts14_20K" if self.p == FLEITER_HTS14_20K else "user")
+        if self.origin == "hts14_20K":
+            T_fit = (20.0, 20.0)
+        self.B_min = float(B_min)
+        self.source = source or FLEITER_SOURCES[self.origin]
+        self.T_fit = T_fit
+        if T_fit is not None and not (T_fit[0] - 1e-9 <= self.T <= T_fit[1] + 1e-9):
+            rng = f"{T_fit[0]:g} K only" if T_fit[0] == T_fit[1] else f"{T_fit[0]:g}-{T_fit[1]:g} K"
+            warnings.warn(
+                f"KcFleiter ({self.origin}) at T = {self.T:g} K: these parameters are a fit to data at {rng}. "
+                "Outside that the law's temperature terms are unchecked"
+                + (" (HTS14 set: +56 % at 40 K, a factor 3 at 77.5 K against its dataset)." if self.origin == "hts14_20K" else "."),
+                stacklevel=3,
+            )
+
+    @classmethod
+    def hts14(cls, T=20.0, delta=1.9e-6, Beps=0.6, layers=1.0, cap=True):
+        """The HTS14 benchmark law. Its parameters are a fit to 20 K data only: any other T warns."""
+        return cls(T, delta, Beps, layers, FLEITER_HTS14_20K, cap, origin="hts14_20K")
+
+    @classmethod
+    def fujikura_2014(cls, T, layers=1.0, Beps=0.0, cap=False, delta=2e-6):
+        """The note's own fit (table 2) for a Fujikura tape. As published: no low-field repair, so it refuses
+        B < 0.5 T unless Beps > 0 is set (a modification the note does not contain). Fitted on 4.2-77 K."""
+        return cls(T, delta, Beps, layers, FLEITER_FUJIKURA_2014, cap, origin="fujikura_2014", T_fit=(4.2, 77.0))
+
+    @classmethod
+    def from_fit(cls, fit, T, layers=1.0, Beps=None, cap=None):
+        """From the result of ``fitting.fit_fleiter`` (a dict, or the path of its saved JSON)."""
+        if not isinstance(fit, dict):
+            import json
+            from pathlib import Path
+
+            fit = json.loads(Path(fit).read_text())
+        prov = fit.get("provenance", {})
+        src = Source(
+            f"Functional form: {_NOTE}. Parameters: fit by rebco_ai.materials.fitting.fit_fleiter to dataset "
+            f"{prov.get('dataset') or '(not named)'}, {prov.get('fitted', '')}",
+            f"{fit['T_range'][0]:g}-{fit['T_range'][1]:g} K, {fit['B_range'][0]:g}-{fit['B_range'][1]:g} T; rms residual "
+            f"{100 * fit['rms']:.1f} % in ln Ic",
+        )
+        return cls(T, fit["delta"], fit["Beps"] if Beps is None else Beps, layers, fit["p"],
+                   fit["cap"] if cap is None else cap, origin="user", B_min=fit["B_range"][0], source=src,
+                   T_fit=tuple(fit["T_range"]))  # fmt: skip
+
+    def params(self):
+        return dict(T=self.T, delta=self.delta, Beps=self.Beps, layers=self.layers, cap=self.cap, origin=self.origin,
+                    **{f"p_{k}": v for k, v in self.p.items()})  # fmt: skip
 
     def jc(self, Bm, th_c):
         """Jc in A/m^2 at |B|_eff = Bm (T) and angle th_c (rad) between B and the c-axis."""
-        p = self.p
-        t = self.T / p["Tc0"]
-        Bic = p["Bi0c"] * (1 - t ** p["n"])
-        fab = (1 - t ** p["n1"]) ** p["n2"] + p["a"] * (1 - t ** p["n"])
-        Biab = p["Bi0ab"] * fab
-        bc = np.minimum(Bm / Bic, 0.999999)
-        bab = np.minimum(Bm / Biab, 0.999999)
-        Jcc = p["ac"] / Bm * bc ** p["pc"] * (1 - bc) ** p["qc"] * (1 - t ** p["n"]) ** p["gc"]
-        Jcab = p["aab"] / Bm * bab ** p["pab"] * (1 - bab) ** p["qab"] * fab ** p["gab"]
-        g = p["g0"] + p["g1"] * np.exp(-p["g2"] * np.exp(p["g3"] * self.T) * Bm)
-        J = Jcc + (Jcab - Jcc) / (1 + np.abs((th_c - np.pi / 2) / g) ** p["nu"])
-        return np.minimum(J, Jcab) if self.cap else J
+        return fleiter_jc(self.p, Bm, th_c, self.T, self.cap)
 
     def __call__(self, Bt, Bn, T=None):
+        if self.Beps == 0.0 and np.any(Bt**2 + Bn**2 < self.B_min**2 * (1 - 1e-9)):
+            raise ValueError(
+                f"KcFleiter with Beps = 0 evaluated below {self.B_min:g} T: the law diverges as 1/B and was not "
+                "fitted there. Set Beps > 0 (and cap=True) to use the benchmark's low-field repair."
+            )
         Bm = np.sqrt(Bt**2 + Bn**2 + self.Beps**2)
         th_c = np.arctan2(np.abs(Bt), np.abs(Bn) + 1e-12)
         return self.jc(Bm, th_c) * self.delta * self.layers
+
+    def ic(self, B, th_surf_deg):
+        """Ic/w in A/cm per layer-group at |B| (T) and the angle with the tape surface (deg): the convention of
+        ``senatore.SenatoreFit.ic``, for cross-checks."""
+        B = np.asarray(B, float)
+        th = np.radians(np.asarray(th_surf_deg, float))
+        return 0.01 * self(B * np.cos(th), B * np.sin(th))
 
 
 class KcTable(Documented):

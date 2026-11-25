@@ -152,6 +152,72 @@ def fit_n(data, Tc, T_max=85.0, dataset=""):
                 provenance=dict(dataset=dataset, fitted=time.strftime("%Y-%m-%d"), residual="ln n"))  # fmt: skip
 
 
+FLEITER_FREE_ALL = ("ac", "aab", "Bi0c", "Bi0ab", "pc", "qc", "pab", "qab", "gc", "gab", "n1", "n2", "a", "g0", "g1",
+                    "g2", "g3")  # fmt: skip
+FLEITER_FREE_ONE_T = ("ac", "aab", "pc", "qc", "pab", "qab", "g0", "g1", "g2")
+_FLEITER_BOUNDS = dict(Bi0c=(20.0, 1000.0), Bi0ab=(20.0, 2000.0), ac=(1e9, 1e16), aab=(1e9, 1e17), a=(1e-4, 10.0),
+                       g0=(1e-4, 3.0), g1=(1e-4, 10.0), g2=(1e-4, 10.0), g3=(1e-3, 0.5), Tc0=(80.0, 100.0))  # fmt: skip
+
+
+def fit_fleiter(data, p0=None, free=None, delta=2e-6, Beps=0.0, cap=False, B_min=0.5, ic_min=1.0, T_range=None,
+                dataset="", max_nfev=400):  # fmt: skip
+    """Fit the Fleiter-Ballarino law (``critical_current.KcFleiter``) to a measured Ic(B, theta, T) dataset.
+
+    For codes that accept only this law, and for cross-checks against them. ``data`` is an array as from
+    ``rri.load``: columns T (K), B (T), angle from the tape normal (deg), Ic per width (A/cm).
+
+    p0       starting parameters (default: the note's Fujikura set); parameters not in ``free`` keep these values
+    free     names of the parameters to fit. Default: all field, angle and temperature terms except Tc0, n and nu
+             if the data hold three or more temperatures; with fewer, the temperature terms cannot be
+             determined and only the field and angle terms are fitted (``FLEITER_FREE_ONE_T``)
+    delta    REBCO thickness (m) that turns Jc into Ic per width. Only the products alpha * delta matter
+    Beps, cap   the benchmark's low-field repair, applied inside the fit if set. With Beps = 0 points below
+             ``B_min`` are left out, as in the note (the law diverges as 1/B)
+    ic_min   points with Ic/w below this (A/cm) are left out
+    T_range  (Tmin, Tmax) to restrict the fit
+
+    The law is symmetric about the normal and the tape plane, so the angle is folded: a tape whose ab peak is
+    tilted is fitted by the mean of its two sides. Returns a dict for ``KcFleiter.from_fit`` and ``save``:
+    parameters, rms residual in ln Ic overall and per temperature, and the range of the data used.
+    """
+    from .critical_current import FLEITER_FUJIKURA_2014, fleiter_jc
+
+    t0 = time.time()
+    p0 = dict(FLEITER_FUJIKURA_2014 if p0 is None else p0)
+    d = data[(data[:, 3] > ic_min) & (data[:, 1] >= (B_min if Beps == 0.0 else 0.0))]
+    if T_range is not None:
+        d = d[(d[:, 0] >= T_range[0]) & (d[:, 0] <= T_range[1])]
+    if len(d) == 0:
+        raise ValueError("fit_fleiter: no data points left after the selection")
+    T, B, y = d[:, 0], d[:, 1], d[:, 3]
+    th = np.radians(d[:, 2])
+    th_c = np.arctan2(np.abs(np.sin(th)), np.abs(np.cos(th)))
+    Bm = np.sqrt(B**2 + Beps**2)
+    Ts = np.unique(T)
+    if free is None:
+        free = FLEITER_FREE_ALL if len(Ts) >= 3 else FLEITER_FREE_ONE_T
+    free = tuple(free)
+    lo = np.log([_FLEITER_BOUNDS.get(k, (0.05, 20.0))[0] for k in free])
+    hi = np.log([_FLEITER_BOUNDS.get(k, (0.05, 20.0))[1] for k in free])
+
+    def model(x):
+        p = {**p0, **dict(zip(free, np.exp(x)))}
+        return 0.01 * delta * fleiter_jc(p, Bm, th_c, T, cap)
+
+    res = lambda x: np.log(np.maximum(model(x), 0.0) + EPS) - np.log(y + EPS)
+    x0 = np.clip(np.log([p0[k] for k in free]), lo + 1e-9, hi - 1e-9)
+    r = least_squares(res, x0, bounds=(lo, hi), x_scale="jac", max_nfev=max_nfev)
+    e = res(r.x)
+    p = {**p0, **{k: float(v) for k, v in zip(free, np.exp(r.x))}}
+    return dict(law="Fleiter-Ballarino", p=p, free=list(free), delta=delta, Beps=Beps, cap=cap,
+                T_range=[float(Ts[0]), float(Ts[-1])], B_range=[float(B.min()), float(B.max())],
+                rms=float(np.sqrt(np.mean(e**2))), npts=len(y),
+                rms_by_T={f"{Tk:g}": float(np.sqrt(np.mean(e[T == Tk] ** 2))) for Tk in Ts},
+                at_bound=[k for k, v, a, b in zip(free, r.x, lo, hi) if min(v - a, b - v) < 1e-6],
+                provenance=dict(dataset=dataset, fitted=time.strftime("%Y-%m-%d"), wall_s=round(time.time() - t0, 1),
+                                residual="ln(Ic + 1 A/cm)", converged=bool(r.success)))  # fmt: skip
+
+
 def save(fit, path):
     with open(path, "w") as fh:
         json.dump(fit, fh, indent=1)

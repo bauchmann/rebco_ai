@@ -13,7 +13,8 @@ planned features are marked as such.
 | 3D T-V-ψ | planned | | FiQuS benchmark |
 | T-ψ bulk eddy currents | planned | | |
 | Cable generator (stack, Roebel, T², DTM, SCSC, oblong SCSC) | planned | | |
-| Critical current: constant, Kim, Fleiter (with low-field repair), tables | available | 0.1.0 | `tests/unit/test_materials_ic.py` |
+| Critical current: constant, Kim, tables | available | 0.1.0 | `tests/unit/test_materials_ic.py` |
+| Fleiter-Ballarino law: the original note's parameters (Fujikura tape, 4.2-77 K, 0.5-17 T); the HTS14 benchmark set (20 K only); a fitter for your own dataset (`fitting.fit_fleiter`) | available | 0.4.0 | `tests/unit/test_materials_ic.py`, `test_materials_fitting.py` |
 | Critical current and n from RRI dataset 13708690 (SuperOx), Senatore decomposition, 15-85 K, 0-8 T, with an approach to Tc (88.2 K) | available | 0.1.0 | same |
 | Sheet laws: power law (constant or fitted n), power law with parallel copper, ohmic | available | 0.1.0 | same |
 | Copper rho(T, RRR, B), k, cv; Hastelloy, G-10, 316 stainless, Kapton; multilayer layups | available | 0.1.0 | `tests/unit/test_materials_thermal.py` |

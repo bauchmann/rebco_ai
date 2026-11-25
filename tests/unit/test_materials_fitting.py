@@ -86,3 +86,54 @@ def test_ffj_goes_to_zero_through_its_measured_self_field_points(ffj):
     np.testing.assert_allclose(ic(87.5) / ic(85.0), sf(87.5) / sf(85.0), rtol=0.02)
     assert ic(88.2) == 0.0 and sf(90.0) < 0.5
     assert senatore.ffj(20.0).info()["source"]["url"].endswith("23536374.v4")
+
+
+def _fleiter_grid(Ts, p, delta=2e-6):
+    """Synthetic dataset in the rri.load layout from a Fleiter parameter set."""
+    from rebco_ai.materials import critical_current as cc
+
+    T, B, ang = (a.ravel() for a in np.meshgrid(Ts, [0.5, 1.0, 2.0, 5.0, 8.0, 12.0, 17.0], np.arange(0.0, 181.0, 7.5), indexing="ij"))
+    th = np.radians(ang)
+    ic = 0.01 * delta * cc.fleiter_jc(p, B, np.arctan2(np.abs(np.sin(th)), np.abs(np.cos(th))), T)
+    out = np.zeros((len(T), 8))
+    out[:, 0], out[:, 1], out[:, 2], out[:, 3] = T, B, ang, ic
+    return out
+
+
+def test_fleiter_fit_recovers_a_known_parameter_set():
+    """Data generated from the note's parameters, fit started from a perturbed set: Ic is recovered. (The
+    parameters themselves are not all unique: only products like alpha * Bi0^-p are determined by the data.)"""
+    from rebco_ai.materials import critical_current as cc
+
+    ref = cc.FLEITER_FUJIKURA_2014
+    data = _fleiter_grid([4.2, 20.0, 40.0, 65.0, 77.0], ref)
+    start = {**ref, "ac": 1.4 * ref["ac"], "aab": 0.7 * ref["aab"], "qab": 4.0, "qc": 3.0, "g0": 0.05, "gc": 2.0, "n2": 4.0}
+    fit = fitting.fit_fleiter(data, p0=start, ic_min=0.0)
+    assert fit["rms"] < 2e-3 and fit["T_range"] == [4.2, 77.0] and fit["B_range"] == [0.5, 17.0]
+    law = cc.KcFleiter.from_fit(fit, T=30.0)
+    B = np.array([1.0, 6.0, 15.0])
+    for th in (0.0, 20.0, 90.0):
+        np.testing.assert_allclose(law.ic(B, th), cc.KcFleiter.fujikura_2014(30.0).ic(B, th), rtol=1e-2)
+    with pytest.warns(UserWarning, match="4.2-77 K"):
+        cc.KcFleiter.from_fit(fit, T=85.0)
+
+
+def test_fleiter_fit_to_a_shipped_dataset(ffj, tmp_path):
+    """On the FFJ dataset: one temperature fits to ~4 % (and confirms that the HTS14 benchmark set is such a
+    20 K fit); all temperatures together only to ~18 %, against 1-10 % for the Senatore-type fit. That is the
+    price of the law, and the user of a Fleiter-only code should know it."""
+    from rebco_ai.materials import critical_current as cc
+
+    one = fitting.fit_fleiter(ffj, T_range=(20.0, 20.0), dataset="23536374")
+    assert one["free"] == list(fitting.FLEITER_FREE_ONE_T) and 0.03 < one["rms"] < 0.06
+    every = fitting.fit_fleiter(ffj, T_range=(20.0, 77.5), dataset="23536374")
+    assert every["free"] == list(fitting.FLEITER_FREE_ALL) and 0.12 < every["rms"] < 0.25
+    assert every["rms_by_T"]["77.5"] > 2 * every["rms_by_T"]["40"]
+    fitting.save(one, tmp_path / "fleiter.json")
+    law = cc.KcFleiter.from_fit(tmp_path / "fleiter.json", T=20.0)
+    assert "23536374" in law.info()["source"]["citation"] and law.origin == "user"
+    d = ffj[(ffj[:, 0] == 20.0) & (ffj[:, 1] >= 0.5)]
+    ts = 90.0 - np.degrees(np.arctan2(np.abs(np.sin(np.radians(d[:, 2]))), np.abs(np.cos(np.radians(d[:, 2])))))
+    rms = lambda k: float(np.sqrt(np.mean(np.log(k.ic(d[:, 1], ts) / d[:, 3]) ** 2)))
+    assert abs(rms(law) - one["rms"]) < 2e-3  # the saved fit evaluates as it was fitted
+    assert rms(cc.KcFleiter.hts14()) < 0.07  # the benchmark set is a fit of this dataset at 20 K (5.9 % from 0.5 T)

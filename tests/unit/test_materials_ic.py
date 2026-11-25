@@ -35,9 +35,9 @@ def test_kc_models_match_the_old_code():
 def test_fleiter_low_field_repair_caps_at_the_ab_plane_value():
     """The trap from the old CLAUDE.md: without the cap the c-axis term exceeds the ab-plane value at low field."""
     B = np.array([0.02, 0.05, 0.1])
-    capped = cc.KcFleiter(T=20.0, Beps=0.0)(np.zeros(3), B)
-    raw = cc.KcFleiter(T=20.0, Beps=0.0, cap=False)(np.zeros(3), B)
-    in_plane = cc.KcFleiter(T=20.0, Beps=0.0)(B, np.zeros(3))
+    capped = cc.KcFleiter(T=20.0, Beps=1e-9)(np.zeros(3), B)
+    raw = cc.KcFleiter(T=20.0, Beps=1e-9, cap=False)(np.zeros(3), B)
+    in_plane = cc.KcFleiter(T=20.0, Beps=1e-9)(B, np.zeros(3))
     assert np.all(raw > 2 * capped)
     close(capped, in_plane, rtol=1e-6)
 
@@ -173,3 +173,51 @@ def test_every_law_documents_its_source():
         src = info.get("source") or info["fit"]["source"]
         assert src["citation"] and src["validity"], type(law).__name__
         json.dumps(info)  # the run report needs it serialisable
+
+
+def test_fleiter_note_parameters_and_formula():
+    """Table 2 of the note (TE-MSC Internal Note 2014-24), and its formula written out independently with the
+    numbers of that table, in perpendicular and in parallel field."""
+    p = cc.FLEITER_FUJIKURA_2014
+    assert (p["g0"], p["g1"], p["g2"], p["g3"], p["Tc0"]) == (0.03, 0.25, 0.06, 0.058, 93.0)
+    assert (p["pc"], p["qc"], p["Bi0c"], p["gc"], p["ac"]) == (0.5, 2.5, 140.0, 2.44, 1.86e12)
+    assert (p["n1"], p["n2"], p["pab"], p["qab"], p["Bi0ab"], p["a"], p["gab"], p["aab"]) == (1.4, 4.45, 1.0, 5.0, 250.0, 0.1, 1.63, 68.3e12)
+    assert (p["n"], p["nu"]) == (1.0, 1.85)
+    for T, B in ((4.2, 5.0), (20.0, 10.0), (50.0, 5.0), (77.0, 1.0)):
+        t = T / 93.0
+        bc = B / (140.0 * (1 - t))
+        jc_c = 1.86e12 / B * bc**0.5 * (1 - bc) ** 2.5 * (1 - t) ** 2.44
+        f = (1 - t**1.4) ** 4.45 + 0.1 * (1 - t)
+        bab = B / (250.0 * f)
+        jc_ab = 68.3e12 / B * bab * (1 - bab) ** 5 * f**1.63
+        g = 0.03 + 0.25 * np.exp(-0.06 * np.exp(0.058 * T) * B)
+        jc_perp = jc_c + (jc_ab - jc_c) / (1 + (np.pi / 2 / g) ** 1.85)  # theta = 0: not exactly the c-axis term
+        law = cc.KcFleiter.fujikura_2014(T)
+        close(law.ic(np.array([B]), 90.0), jc_perp * 2e-6 * 0.01, rtol=1e-9)  # A per cm width, 2 um layer
+        close(law.ic(np.array([B]), 0.0), jc_ab * 2e-6 * 0.01, rtol=1e-6)
+        close(law(np.array([0.0]), np.array([B])), jc_perp * 2e-6, rtol=1e-9)
+    assert 1100 < cc.KcFleiter.fujikura_2014(4.2).ic(np.array([5.0]), 90.0)[0] < 1400  # the note's fig. 1 scale
+    assert "1426239" in cc.KcFleiter.fujikura_2014(20.0).info()["source"]["citation"]
+
+
+def test_fleiter_refuses_or_warns_outside_what_it_was_fitted_on():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cc.KcFleiter()  # the benchmark set at its 20 K
+        cc.KcFleiter.hts14()
+        cc.KcFleiter.fujikura_2014(4.2)
+        cc.KcFleiter.fujikura_2014(77.0)
+    for make in (lambda: cc.KcFleiter(T=4.5), lambda: cc.KcFleiter.hts14(40.0), lambda: cc.KcFleiter(T=77.0, p=cc.FLEITER)):
+        with pytest.warns(UserWarning, match="20 K only"):
+            make()
+    with pytest.warns(UserWarning, match="4.2-77 K"):
+        cc.KcFleiter.fujikura_2014(85.0)
+    assert cc.KcFleiter().origin == "hts14_20K" and "NOT the note's" in cc.KcFleiter().info()["source"]["citation"]
+    # as published the law has no low-field repair and diverges as 1/B: refuse below the note's 0.5 T
+    law = cc.KcFleiter.fujikura_2014(20.0)
+    law(np.array([0.5]), np.array([0.0]))
+    with pytest.raises(ValueError, match="below 0.5 T"):
+        law(np.array([0.1]), np.array([0.2]))
+    assert np.isfinite(cc.KcFleiter.fujikura_2014(20.0, Beps=0.6, cap=True)(np.array([0.0]), np.array([0.0]))[0])

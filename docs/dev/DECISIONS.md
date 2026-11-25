@@ -108,6 +108,22 @@ full numeric tables, Ic and n, 15-85 K, 0-8 T, all angles.
 Open (Claude's audit of 2026-11-25, to be decided item by item, see `ROADMAP.md`): the extrapolations that
 remain in the shipped laws.
 
+## D12 — Extrapolation rule and the Fleiter law (2026-11-25, B. Auchmann)
+Agreed after the D11 audit:
+- A law states the range its data cover. Outside it an Ic law refuses by default; a documented continuation
+  is opt-in and shows in the run report. Thermal laws do not refuse (a Newton iterate that overshoots would
+  kill a valid run): they hold or continue, and the run report flags it.
+- RRI fits below their lowest temperature and above 8 T: to be constrained by the FFJ/SuperOx tape of
+  Babouche et al. (2026), which has 4.2 K and 19 T data, AFTER an overlap check at 20 and 40 K, 1-8 T shows the
+  two tapes have the same shape. "The fit parameters are tuned to the RRI data and their qualitative behaviour
+  beyond 8 T and below 15 K is borrowed from the Senatore data."
+- In field between 85 K and Tc the RRI fits keep the D10 factor.
+- **Fleiter law.** Three forms: the note's own parameters (verified against the note, supplied by B. Auchmann);
+  the HTS14 benchmark set, which is a fit to 20 K data only and must say so; and a fitter, so that users can
+  fit the law to their own datasets. Reason: "some software will only accept Fleiter, and for cross-checking
+  purposes we must allow that a Fleiter fit is used."
+- Hastelloy k from Lu et al. (2008); densities kept with a citation.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

@@ -4,6 +4,19 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.4.0
+
+- **`KcFleiter()` and `KcFleiter.hts14()` are a fit to 20 K data only**, not the original Fleiter-Ballarino fit.
+  Up to 0.3.3 the package described them as the note's law with its 4.2-77 K range. Against the dataset they
+  were fitted to they are within 8 % at 20 K, 56 % off at 40 K and a factor 3 at 77.5 K. They now warn at any
+  other temperature. The note's own parameters are `KcFleiter.fujikura_2014`. Old-code results that used
+  `KcFleiter` away from 20 K (its default there was the same set) are affected.
+- **The published Fleiter law has no low-field repair.** `fujikura_2014` and fits made with `Beps=0` refuse
+  B < 0.5 T. A screening-current model always has such fields, so it needs `Beps > 0` and `cap=True`, which are
+  the benchmark's additions, or a different law.
+- **A Fleiter fit over all temperatures of a dataset is poor** (17-18 % rms on both RRI datasets, 37-43 % at
+  77.5 K with Tc0 = 93 K left at the note's value). Check `rms_by_T` and `at_bound` of the fit.
+
 ## 0.3.2
 
 - **There is no SST tape law.** Versions 0.3.0 and 0.3.1 shipped `materials/sst.py`; it was withdrawn in 0.3.2
