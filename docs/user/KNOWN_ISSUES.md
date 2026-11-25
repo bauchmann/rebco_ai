@@ -4,15 +4,12 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.3.0 (SST tape law)
+## 0.3.1 (SST tape law)
 
-- **The SST law is not usable in field above 55 K.** The paper has no data there; the estimate inherited from
-  the old code continues a power law in (Tc − T) and has no irreversibility line. At 77.5 K it gives
-  Ic(1 T perpendicular)/Ic(self field) = 0.93, and 0.34 at 5 T, where the two measured RRI tapes have 0.13-0.15
-  and 0.006-0.007. `SSTFit` and `sst.kc_table` warn above 55 K. Use it there at self field only. A quench
-  model that takes this law through 55-93 K in field gets a current-sharing temperature that is far too high.
-- **Its zero-field lift at 77 K is 0.988, not 1** (linear interpolation between the 75 and 80 K table nodes),
-  and between 92 K and Tc = 93 K the 92 K value is held before dropping to zero.
+- **The SST law stops at 55 K** and raises above it: the paper has no data there. 0.3.0 carried the old code's
+  estimate up to Tc with a warning; it was six times too high at 77 K and 1 T and has been removed
+  (DECISIONS D11). A model that heats an SST conductor through 55 K has no critical-current law in this
+  package yet. Old-code results that used `sc2d/sst.py` in field above 55 K are affected.
 - **At 55 K below 1 T the field dependence is borrowed from the 40 K curve** (the paper's full-width data
   stop at 40 K), so it is weaker than at 40 K, the reverse of the real trend.
 - **The SST law sits on the microbridge level, 15-20 % above the paper's own full-width tape at 4.2 K**

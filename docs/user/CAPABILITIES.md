@@ -19,7 +19,7 @@ planned features are marked as such.
 | Copper rho(T, RRR, B), k, cv; Hastelloy, G-10, 316 stainless, Kapton; multilayer layups | available | 0.1.0 | `tests/unit/test_materials_thermal.py` |
 | Critical current and n from RRI dataset 23536374 (Faraday Factory Japan), 20-85 K, 0-8 T | available | 0.2.0 | `tests/unit/test_materials_fitting.py` |
 | Fitting a new Ic(B, θ, T) dataset (loader for RRI workbooks, Senatore fitter, n fit) | available | 0.2.0 | `tests/reference/test_ic_fit_regeneration.py` |
-| Critical current of the SST (Shanghai Superconductor) tape from Babouche et al. 2026: lift factor on Ic(77 K, s.f.), 4.2-55 K, 0-24 T, all angles; no n. Above 55 K self field only | available | 0.3.0 | `tests/unit/test_materials_sst.py` |
+| Critical current of the SST (Shanghai Superconductor) tape from Babouche et al. 2026: lift factor on Ic(77 K, s.f.), 4.2-55 K, 0-24 T, all angles; no n. Refuses above 55 K (no data) | available | 0.3.1 | `tests/unit/test_materials_sst.py` |
 | SuperPower | planned (needs a licensed or published source) | | |
 | Homogenised cable models | planned | | |
 | GPU (CUDA) kernels | planned | | |

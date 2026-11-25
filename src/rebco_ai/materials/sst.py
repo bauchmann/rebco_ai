@@ -21,17 +21,15 @@ ln B within a temperature and linearly in T between temperatures, because the co
 nodes (at 40 K, G1 is a broad shoulder at 5 T and a 90-deg peak at 10 T), which makes parameter interpolation
 unsafe.
 
-Estimates, not data
+Range: 4.2-55 K. ABOVE 55 K THE LAW REFUSES (ValueError). The paper has no data there, and the only fact is
+the normalisation itself, lift = 1 at 77 K and zero field. The research code continued a power law in (Tc - T)
+through that point; it has no irreversibility line and at 77.5 K gave Ic(1 T perpendicular) / Ic(s.f.) = 0.93
+where measured tapes have 0.13-0.15. That estimate is not in this package (docs/dev/DECISIONS.md D11).
+
+Estimates inside the range, not data
   * 4.2 K: the 10 -> 5 K slope of ln Ic continued to 4.2 K (2-3 %). Below 4.2 K the 4.2 K value is held.
   * B -> 0: below the lowest fig.-1 field, Ic = A (B^2 + Bc^2)^(-alpha/2) through the self-field point (taken
     at B = 0) and the lowest two in-field points of the same angle; isotropic at B = 0.
-  * above 55 K: ln Ic continues its 40 -> 55 K slope in ln(Tc - T), Tc = 93 K (EuBCO), with the exponent
-    shifted so that the zero-field lift passes through 1 at 77 K. NO measured point lies between 55 K and that
-    normalisation, and IN FIELD THIS ESTIMATE IS WRONG BY LARGE FACTORS: it has no irreversibility line. At
-    77.5 K it gives Ic(1 T perpendicular) / Ic(s.f.) = 0.93 and 0.34 at 5 T, where the two measured tapes of
-    ``senatore.py`` have 0.13-0.15 and 0.006-0.007. Use it above 55 K only at self field; ``SSTFit`` and
-    ``kc_table`` warn. (The table interpolates linearly between 75 and 80 K, so the zero-field lift at 77 K is
-    0.988, not 1; between 92 K and Tc the 92 K value is held and then drops to zero.)
   * 55 K below 1 T: fig. 1 has no 55 K curve, so the 40 K shape and self-field value are used. The field
     dependence at 55 K below 1 T is therefore weaker than at 40 K, the reverse of the real trend.
   * above 24 T: the 24 T value is held (above the highest node of a temperature: its last ln-ln slope).
@@ -53,7 +51,6 @@ theta is the angle between B and the tape SURFACE in ``lift`` and ``SSTFit.ic``,
 NORMAL in ``SSTFit.sigma_c``, as in ``senatore.SenatoreFit``.
 """
 
-import warnings
 from functools import lru_cache
 
 import numpy as np
@@ -66,14 +63,12 @@ BABOUCHE_2026 = Source(
     "critical current anisotropy in commercial REBCO coated conductors for high field applications', Supercond. "
     "Sci. Technol. 39 085021 (2026); figs. 1 and 8 digitised, tape SST YP-506",
     "data: 5-55 K, from 1-10 T up to 12-24 T (MEM, all angles); 4.2-40 K, 2-19 T at five angles (shape in B "
-    "below the MEM fields). Estimated: 4.2 K, B < 2 T, everything above 55 K (to Tc = 93 K), B > 24 T held.",
+    "below the MEM fields). Estimated: 4.2 K, B < 2 T, 55 K below 1 T; B > 24 T held. Refuses above 55 K.",
     notes="Lift factor relative to Ic(77 K, self field), which the user supplies. Microbridge level: 15-20 % "
-    "above the paper's full-width tape at 4.2 K. Symmetric in angle. No n-value. ABOVE 55 K THE IN-FIELD "
-    "VALUES ARE AN ESTIMATE WITHOUT AN IRREVERSIBILITY LINE, too high by a factor ~6 at 77 K and 1 T.",
+    "above the paper's full-width tape at 4.2 K. Symmetric in angle. No n-value.",
 )
 
 # fmt: off
-TC = 93.0
 # fig. 8, SST YP-506: {T: {component: [(B, I0*, Gamma), ...]}}
 _MEM = {
     5: {"L1": [(10, 4.419, 0.156), (12, 3.522, 0.132), (16, 3.328, 0.132), (19, 2.971, 0.104), (24, 2.807, 0.132)],
@@ -152,17 +147,15 @@ TH = np.unique(np.concatenate([np.linspace(0, 1, 11), np.linspace(1, 3, 9), np.l
 BG = np.array([0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 8,
                9, 10, 11, 12, 14, 16, 19, 24])  # fmt: skip
 T_DATA = (5, 10, 20, 40, 55)
-TG = np.array([4.2, 5, 10, 20, 40, 55, 60, 65, 70, 75, 80, 85, 88, 90, 92])
-FLOOR = -30.0  # ln-lift floor (lift ~ 1e-13) approaching Tc
-T_MEASURED = 55.0  # K, the highest temperature with data
+TG = np.array([4.2, 5, 10, 20, 40, 55])
+T_MAX = 55.0  # K, the highest temperature with data
 
 
 def _check_T(T):
-    if T > T_MEASURED:
-        warnings.warn(
-            f"SST law at T = {T:g} K: above {T_MEASURED:g} K there is no data and the in-field estimate is too high "
-            "by large factors (no irreversibility line); trust it at self field only. See rebco_ai.materials.sst.",
-            stacklevel=3,
+    if np.any(np.asarray(T) > T_MAX):
+        raise ValueError(
+            f"SST law: T = {np.max(T):g} K is above {T_MAX:g} K, the highest temperature with data. No law is "
+            "provided there (rebco_ai.materials.sst, DECISIONS D11)."
         )
 
 
@@ -276,16 +269,8 @@ def table():
     tab = np.empty((len(TG), len(BG), len(TH)))
     s = (rows[5] - rows[10]) / 5.0
     tab[0] = rows[5] + 0.8 * np.maximum(s, 0.0)
-    for T in T_DATA:
-        tab[list(TG).index(T)] = rows[T]
-    x55 = np.log((TC - 55.0) / (TC - 40.0))
-    x77 = np.log((TC - 77.0) / (TC - 55.0))
-    p = (rows[55] - rows[40]) / x55  # 40 -> 55 K slope in ln(Tc - T) ...
-    p = p + (-rows[55][0] / x77 - p[0])[None, :]  # ... shifted so that lift(0, th, 77 K) = 1
-    p = np.maximum(p, 0.5)
-    for i, T in enumerate(TG):
-        if T > 55:
-            tab[i] = np.maximum(rows[55] + p * np.log((TC - T) / (TC - 55.0)), FLOOR)
+    for i, T in enumerate(T_DATA, start=1):
+        tab[i] = rows[T]
     tab.setflags(write=False)
     return tab
 
@@ -298,7 +283,8 @@ def _idx(grid, v):
 
 def lift(B, th_deg, T=20.0):
     """Ic(B, theta, T) / Ic(77 K, s.f.). th_deg from the tape surface; B (T), th_deg and T (K) broadcast.
-    Trilinear in ln lift on the table; held below 4.2 K and above 24 T; zero from Tc = 93 K."""
+    Trilinear in ln lift on the table; held below 4.2 K and above 24 T. Raises above 55 K."""
+    _check_T(T)
     B, th, T = np.broadcast_arrays(np.abs(np.asarray(B, float)), np.asarray(th_deg, float), np.asarray(T, float))
     a = np.mod(np.abs(th), 180.0)
     a = np.where(a > 90.0, 180.0 - a, a)
@@ -311,18 +297,18 @@ def lift(B, th_deg, T=20.0):
         for db, fb in ((0, 1 - wb), (1, wb)):
             for da, fa in ((0, 1 - wa), (1, wa)):
                 out = out + ft * fb * fa * tab[it + dt, ib + db, ia + da]
-    return np.where(T >= TC, 0.0, np.exp(out))
+    return np.exp(out)
 
 
 class SSTFit(Documented):
     """The SST law at one temperature, scaled to a conductor, with the interface of ``senatore.SenatoreFit``.
 
-    T         temperature (K)
+    T         temperature (K), at most 55
     kc77      the conductor's Ic(77 K, self field) per unit width, in A/m (e.g. 171 A / 4 mm = 42750 A/m)
     s_T       further scale factor (e.g. microbridge level to a full-width characterisation)
     n_layers  REBCO layers one sheet stands for
 
-    Above 55 K a warning is raised: the in-field values there are not usable (module docstring).
+    T above 55 K raises ValueError: there is no data (module docstring).
     There is no n model: use ``sheet.PowerLaw(sheet.KcFromFit(fit), n=...)`` with a constant n.
     """
 
@@ -333,7 +319,7 @@ class SSTFit(Documented):
         _check_T(self.T)
 
     def params(self):
-        return dict(T=self.T, kc77_A_per_m=self.kc77, s_T=self.s_T, n_layers=self.nl, Tc=TC)
+        return dict(T=self.T, kc77_A_per_m=self.kc77, s_T=self.s_T, n_layers=self.nl)
 
     def ic(self, B, th_surf_deg):
         """Ic/w in A/cm at |B| (T) and the angle with the tape surface (deg)."""

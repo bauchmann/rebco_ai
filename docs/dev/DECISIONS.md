@@ -82,6 +82,16 @@ from 90 K), which the fit never used: the exponent is set by the first two, and 
 A linear approach was considered first and is 2.6× too high at 87.5 K. In field the factor is an assumption.
 To be replaced by a refit that includes those points once the fitter is ported.
 
+## D11 — Only models and data we can stand behind (2026-11-25, B. Auchmann)
+"I want this new code repository to be a stable source, so we cannot include models or material data that we
+cannot stand behind. Other people will use it." A law is shipped only over the range where it rests on
+data or a published source; an estimate of the research code is not carried over just because results exist
+that used it. First consequence: the SST law (`materials/sst.py`) refuses above 55 K. The research code's
+continuation to Tc had no irreversibility line and was six times too high at 77 K and 1 T; it is not in the
+package, and neither is a replacement borrowed from another tape, until SST data above 55 K can be cited.
+Open (Claude's audit of 2026-11-25, to be decided item by item, see `ROADMAP.md`): the extrapolations that
+remain in the shipped laws.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

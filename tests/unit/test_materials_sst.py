@@ -5,7 +5,6 @@ Tolerance against the old code: same formulas in the same order, so rtol 1e-10 (
 """
 
 import json
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -19,16 +18,20 @@ Bt, Bn = np.array(REF["Bt"]), np.array(REF["Bn"])
 
 
 def test_lift_matches_the_old_code():
-    g = np.meshgrid(REF["B"], REF["th"], REF["T"], indexing="ij")
-    np.testing.assert_allclose(sst.lift(*g), REF["lift"], rtol=RTOL, atol=0.0)
+    T = np.array(REF["T"])
+    ok = T <= 55.0  # above that the old code's estimate was not ported (DECISIONS D11)
+    g = np.meshgrid(REF["B"], REF["th"], T[ok], indexing="ij")
+    np.testing.assert_allclose(sst.lift(*g), np.array(REF["lift"])[:, :, ok], rtol=RTOL, atol=0.0)
+    assert ok.sum() == 12
     for key, val in REF["mem_node"].items():
         T, B = key.split("_")
         np.testing.assert_allclose(sst.mem_node(int(T), float(B), REF["th"]), val, rtol=RTOL)
 
 
-@pytest.mark.filterwarnings("ignore:SST law")
 def test_kc_table_matches_the_old_code():
     for T, val in REF["KcSST"].items():
+        if float(T) > 55.0:
+            continue
         np.testing.assert_allclose(sst.kc_table(42750.0, T=float(T))(Bt, Bn), val, rtol=RTOL)
     np.testing.assert_allclose(sst.kc_table(42750.0, T=4.2, Bmax=20.0)(Bt, Bn), REF["KcSST_Bmax20"], rtol=RTOL)
 
@@ -49,11 +52,10 @@ def test_limits():
     for T in (4.2, 20.0, 40.0, 55.0):
         v = sst.lift(0.0, th, T)
         np.testing.assert_allclose(v, v[0], rtol=1e-12)  # isotropic at zero field
-    np.testing.assert_allclose(sst.lift(0.0, th, 77.0), 0.988, rtol=1e-3)  # 1 at 77 K up to the T grid: KNOWN_ISSUES
-    assert np.all(sst.lift([0.0, 5.0], 45.0, [93.0, 120.0]) == 0.0)
+    np.testing.assert_allclose(sst.lift(5.0, th, 1.9), sst.lift(5.0, th, 4.2), rtol=1e-12)  # held below 4.2 K
     np.testing.assert_allclose(sst.lift(3.0, [-20.0, 160.0, 200.0], 20.0), sst.lift(3.0, 20.0, 20.0), rtol=1e-12)
     np.testing.assert_allclose(sst.lift(40.0, th, 10.0), sst.lift(24.0, th, 10.0), rtol=1e-12)  # held above 24 T
-    T = np.array([4.2, 5, 10, 20, 30, 40, 55, 70, 85, 92])
+    T = np.array([4.2, 5, 10, 20, 30, 40, 55])
     for B, a in ((0.0, 0.0), (2.0, 90.0), (10.0, 0.0), (10.0, 90.0), (19.0, 45.0)):
         assert np.all(np.diff(sst.lift(B, a, T)) < 0), (B, a)  # falls with temperature
 
@@ -89,18 +91,18 @@ def test_fit_interface_and_provenance():
     bt, bn = np.array([0.5, 3.0, 0.0, 8.0]), np.array([0.5, 0.2, 2.0, 8.0])
     np.testing.assert_allclose(tab(bt, bn), law.kc(bt, bn), rtol=0.02)
     info = law.info()["kc_model"]["fit"]
-    assert info["law"] == "SSTFit" and "085021" in info["source"]["citation"] and info["parameters"]["Tc"] == 93.0
+    assert info["law"] == "SSTFit" and "085021" in info["source"]["citation"]
 
 
-def test_above_55_K_warns_and_is_not_usable_in_field():
-    """No data above 55 K. The estimate there has no irreversibility line: at 77.5 K its Ic(1 T perpendicular) /
-    Ic(self field) is 0.93, six times that of either measured tape in senatore.py. Self field only."""
-    with pytest.warns(UserWarning, match="above 55 K"):
-        fit = sst.SSTFit(77.5, kc77=42750.0)
-    with pytest.warns(UserWarning, match="above 55 K"):
-        sst.kc_table(42750.0, T=60.0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        sst.SSTFit(55.0, kc77=42750.0)
+def test_refuses_above_55_K():
+    """No data above 55 K, so no law (DECISIONS D11). The old code's estimate there had no irreversibility line:
+    its 77 K table (in sst_reference.json) has Ic(1 T perpendicular) / Ic(self field) = 0.91, six times that of
+    either measured tape in senatore.py."""
+    sst.SSTFit(55.0, kc77=42750.0)
+    for call in (lambda: sst.SSTFit(55.1, kc77=42750.0), lambda: sst.kc_table(42750.0, T=77.0), lambda: sst.lift(1.0, 0.0, [20.0, 60.0])):
+        with pytest.raises(ValueError, match="above 55 K"):
+            call()
+    T, B, th = (np.array(REF[k]) for k in ("T", "B", "th"))
+    old = np.array(REF["lift"])[:, th == 90.0, T == 77.0].ravel()
     ratio = lambda f: float(f.ic(np.array([1.0]), 90.0)[0] / f.ic(np.array([0.0]), 90.0)[0])
-    assert ratio(fit) > 0.9 and ratio(senatore.superox(77.5)) < 0.16 and ratio(senatore.ffj(77.5)) < 0.16
+    assert old[B == 1.0] / old[B == 0.0] > 0.9 and ratio(senatore.superox(77.0)) < 0.16 and ratio(senatore.ffj(77.0)) < 0.16
