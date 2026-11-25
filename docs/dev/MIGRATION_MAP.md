@@ -80,7 +80,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 new fit to dataset 23536374 (`senatore.ffj`). The Senatore-anchor option of `fit_pert2` was not ported: it used
 non-public data and the shipped fit never used it.
 
-Still to port: `sc2d/sst.py` (digitised from a published paper); `rs1_jc.JcModel` (tables straight
+Ported 2026-11-25 (0.3.0): `sc2d/sst.py` -> `materials/sst.py`, identical output; its estimate above 55 K was found to be wrong in field by large factors (KNOWN_ISSUES 0.3.0) and now warns. Still to port: `rs1_jc.JcModel` (tables straight
 from the dataset); `thermal_transport` (NZPV, contact conductance). Blocked: `jc_superpower.py` was transcribed
 from the STEAM material library, which has no licence (D6); `sst_lift.py` and `sst_angular.py` use data that is
 not public.

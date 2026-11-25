@@ -47,5 +47,5 @@ fitting.save(fit, "ic.json"); fitting.save(nfit, "n.json")
 law = senatore.SenatoreFit(T=20.0, fit_file="ic.json", n_file="n.json")
 ```
 
-The shipped fits are `senatore.superox(T)` and `senatore.ffj(T)`. Check `fit["rms"]` per temperature before
+The shipped fits are `senatore.superox(T)` and `senatore.ffj(T)`. The SST tape is a lift-factor law from a paper, not a fit of ours: `sst.SSTFit(T, kc77=Ic77 / width)` has the same `ic` / `sigma_c` interface (no n-value), and `sst.kc_table(kc77, T)` is the faster tabulated form for a 2D solve; valid in field up to 55 K only. Check `fit["rms"]` per temperature before
 using a new fit, and compare it with measured points at the fields and angles that matter for the study.

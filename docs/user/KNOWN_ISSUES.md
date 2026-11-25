@@ -4,6 +4,22 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.3.0 (SST tape law)
+
+- **The SST law is not usable in field above 55 K.** The paper has no data there; the estimate inherited from
+  the old code continues a power law in (Tc − T) and has no irreversibility line. At 77.5 K it gives
+  Ic(1 T perpendicular)/Ic(self field) = 0.93, and 0.34 at 5 T, where the two measured RRI tapes have 0.13-0.15
+  and 0.006-0.007. `SSTFit` and `sst.kc_table` warn above 55 K. Use it there at self field only. A quench
+  model that takes this law through 55-93 K in field gets a current-sharing temperature that is far too high.
+- **Its zero-field lift at 77 K is 0.988, not 1** (linear interpolation between the 75 and 80 K table nodes),
+  and between 92 K and Tc = 93 K the 92 K value is held before dropping to zero.
+- **At 55 K below 1 T the field dependence is borrowed from the 40 K curve** (the paper's full-width data
+  stop at 40 K), so it is weaker than at 40 K, the reverse of the real trend.
+- **The SST law sits on the microbridge level, 15-20 % above the paper's own full-width tape at 4.2 K**
+  (4-10 % at 80°, 16-24 % at 90°, 12-31 % at 0°; at 20 K 29-38 % at 80°). Scaling by Ic(77 K, s.f.) alone
+  does not remove this; use `s_T` if the conductor was characterised at full width.
+- **The SST law is symmetric in angle and has no n-value.** Use a constant n.
+
 ## 0.1.0 (materials only; no solver yet)
 
 - **Between 85 K and Tc the SuperOx Ic is an extrapolation.** Ic = Ic(85 K) ((88.2 - T)/3.2)^1.64, zero from
