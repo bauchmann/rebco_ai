@@ -58,13 +58,16 @@ class KcFleiter(Documented):
 
     field_dependent = True
     source = Source(
-        "J. Fleiter, A. Ballarino, 'Parameterization of the critical surface of REBCO conductors from Fujikura', "
-        "CERN internal note (2014); parameters and low-field treatment of the HTS14 block-coil "
-        "benchmark (GetDP model coil_ta.pro)",
-        "fitted at 20 K on Robinson Research Institute dataset 23536374 for the benchmark; other T by the law's "
-        "own temperature terms",
-        notes="Without Beps and cap the law diverges below ~1 T. delta is the effective REBCO thickness: it sets "
-        "the loss amplitude strongly (1.35 -> 2.7 um nearly halves it).",
+        "Functional form: J. Fleiter, A. Ballarino, 'Parameterization of the critical surface of REBCO conductors "
+        "from Fujikura', CERN TE-MSC Internal Note 2014-24, EDMS 1426239. PARAMETERS: NOT the note's. Those of "
+        "the HTS14 block-coil benchmark (GetDP model coil_ta.pro), refitted at 20 K to Robinson Research "
+        "Institute dataset 23536374, with the benchmark's low-field treatment (Beps, cap)",
+        "20 K only, 0-8 T: within 8 % of dataset 23536374 there. At other temperatures the law does NOT follow "
+        "that dataset (+56 % at 40 K, up to a factor 3 at 77.5 K)",
+        notes="Differs from the note's table 2 in g0 (0.1, note 0.03), qab (3, note 5), ac (7.2e12, note 1.86e12 "
+        "A T/m^2), aab (1.6e14, note 6.83e13 A T/m^2) and delta (1.9 um, note 2 um). The note's own fit is to a "
+        "Fujikura tape, 0.5-17 T, 4.2-77 K. Without Beps and cap the law diverges below ~1 T. delta is the "
+        "effective REBCO thickness: it sets the loss amplitude strongly (1.35 -> 2.7 um nearly halves it).",
     )
 
     def __init__(self, T=20.0, delta=1.9e-6, Beps=0.6, layers=1.0, p=FLEITER, cap=True):

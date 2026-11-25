@@ -35,7 +35,9 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   Use tape n for field drift, never cable n.
 - **`KcFleiter` needs its low-field repair** (`Beps = 0.6`, `cap=True`, the defaults). Without it the c-axis
   term diverges below ~1 T.
-- **Hastelloy k is literature level** (0.1 T W/mK below 30 K). It only matters through a tape's thickness.
+- **Hastelloy k was an unsourced ramp** (0.1 T W/mK below 30 K), half the measured value at 20 K and 30-45 % low
+  up to 200 K. Fixed in 0.3.3: measured values of Lu et al. (2008), 4-200 K, ±20 %. Above 200 K the 200 K value
+  is held, because there is no measurement.
 - **Copper k is clamped to RRR 50-500 and 4-300 K.** A stabiliser with RRR 30 gets the RRR 50 curve.
 - **Densities of G-10, 316 and Kapton are assumed**, not from NIST.
 

@@ -161,14 +161,43 @@ def cv_hastelloy(T):
     return DENSITY_HASTELLOY * np.interp(T, _TT, _CP_H)
 
 
+# Thermal conductivity of Hastelloy C-276, W/(m K): total kappa of fig. 6 of Lu, Choi, Zhou (2008), read off the
+# figure on 2026-11-25 (marker centres above 40 K; below, the upper envelope of the overlapping markers corrected
+# for the marker radius). Reading error ~2 %; the authors estimate their measurement error at 20 %.
+_T_K_LU = np.array([4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 48.8, 52.8, 57.8, 63.4,
+                    69.8, 77.4, 85.7, 95.0, 105.3, 117.2, 130.8, 144.3, 158.0, 171.7, 185.5, 199.2])  # fmt: skip
+_K_LU = np.array([0.82, 1.02, 1.27, 1.81, 2.28, 2.75, 3.31, 4.16, 4.84, 5.55, 5.91, 6.34, 6.63, 6.93, 7.03, 7.20, 7.42,
+                  7.84, 7.76, 7.76, 8.21, 8.42, 8.60, 8.92, 9.24, 9.56, 9.81, 10.23, 10.62])  # fmt: skip
+_L0, _RHO_HAST_LOW_T = 2.44e-8, 1.228e-6  # W Ohm / K^2; Ohm m at 4-20 K (their fig. 4)
+
+
+def k_hastelloy(T):
+    """Thermal conductivity of Hastelloy C-276, W/(m K). Measured 4-200 K (table above, linear interpolation).
+
+    Below 4 K: the paper's own description, electronic part L0 T / rho plus a phonon part ~ T^1.2, matched to
+    the table at 4 K (the table itself gives the exponent 1.16 between 5 and 10 K). Above 200 K there is no
+    measurement (radiation losses in their setup): the 200 K value is HELD, which is low by an unknown amount,
+    since both the paper's electronic part and its total are still rising at 200 K.
+    """
+    T = np.asarray(T, float)
+    ke = lambda t: _L0 * t / _RHO_HAST_LOW_T
+    low = ke(T) + (_K_LU[0] - ke(_T_K_LU[0])) * (np.maximum(T, 1e-6) / _T_K_LU[0]) ** 1.2
+    return np.where(T < _T_K_LU[0], low, np.interp(T, _T_K_LU, _K_LU))
+
+
 class Hastelloy(Law):
     name = "Hastelloy C-276"
     source = Source(
-        "cv: Lu, Choi, Zhou, J. Appl. Phys. 103, 064908 (2008), density 8890 kg/m^3. k: 0.1 T W/mK below 30 K, "
-        "then a linear ramp to ~10 W/mK at 300 K",
-        "cv 2-400 K. k is literature level only",
-        notes="Refine k before a through-thickness result depends on it. Along a tape it is negligible beside copper.",
+        "J. Lu, E. S. Choi, H. D. Zhou, 'Physical properties of Hastelloy C-276 at cryogenic temperatures', "
+        "J. Appl. Phys. 103, 064908 (2008): cv from their specific heat, k from their fig. 6 (digitised), "
+        "density 8890 kg/m^3",
+        "cv 2-400 K. k measured 4-200 K, +-20 % (authors' estimate); below 4 K the paper's T^1.2 phonon law; "
+        "above 200 K the 200 K value is held (no data)",
+        url="https://doi.org/10.1063/1.2899058",
+        notes="The research code used k = 0.1 T below 30 K and a ramp to 10 W/mK at 300 K, with no source: half "
+        "the measured value at 20 K and 30-45 % low from 30 to 200 K.",
     )
+    k_range = (4.0, 200.0)
 
     def __init__(self):
         self._setup()
@@ -177,8 +206,7 @@ class Hastelloy(Law):
         return cv_hastelloy(np.clip(T, 2.0, 400.0))
 
     def k(self, T, B=0.0):
-        T = np.asarray(T, float)
-        return np.where(T < 30.0, 0.1 * T, 3.0 + (T - 30.0) * (10.0 - 3.0) / 270.0)
+        return k_hastelloy(T)
 
 
 class NistPoly(Law):

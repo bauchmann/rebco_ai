@@ -42,11 +42,12 @@ def test_thermal_laws_match_the_old_code(name):
     law, r = LAWS[name](), REF["thermal"][name]
     close(law.cv(T), r["cv"])
     close(law.h(T), r["h"])
-    close(law.k(T) * np.ones_like(T), r["k0"])
-    close(law.k(T, 5.0) * np.ones_like(T), r["k5"])
+    if name not in ("Hastelloy", "Layup"):  # Hastelloy k is now the measured one: test_hastelloy_k_is_the_measured_one
+        close(law.k(T) * np.ones_like(T), r["k0"])
+        close(law.k(T, 5.0) * np.ones_like(T), r["k5"])
+        if "k_perp" in r:
+            close(law.k_perp(T, 5.0), r["k_perp"])
     close(law.T_of_h(np.array(r["h"])), r["T_of_h"])
-    if "k_perp" in r:
-        close(law.k_perp(T, 5.0), r["k_perp"])
     if "rho5" in r:
         close(law.rho(T, 5.0), r["rho5"])
 
@@ -97,3 +98,22 @@ def test_every_thermal_law_documents_its_source():
         info = make().info()
         assert info["source"]["citation"] and info["source"]["validity"], name
         json.dumps(info)
+
+
+def test_hastelloy_k_is_the_measured_one():
+    """k of Hastelloy C-276 from fig. 6 of Lu, Choi, Zhou, J. Appl. Phys. 103, 064908 (2008), replacing the
+    research code's unsourced ramp (still in the reference file as r["k0"]), which was low throughout."""
+    k = thermal.Hastelloy().k
+    for Tq, kq in ((4.0, 0.82), (10.0, 2.28), (20.0, 4.16), (40.0, 6.34), (77.4, 7.76), (199.2, 10.62)):
+        np.testing.assert_allclose(k(Tq), kq, rtol=1e-12)
+    Tm = np.linspace(2.0, 199.0, 400)
+    assert np.all(np.diff(k(Tm)) > -0.02)  # rising, up to the scatter of the measured points near 80 K
+    np.testing.assert_allclose(k(4.0 - 1e-9), k(4.0), rtol=1e-6)  # continuous into the T^1.2 law
+    kg = lambda t: k(t) - 2.44e-8 * t / 1.228e-6
+    assert 1.1 < np.log(kg(10.0) / kg(5.0)) / np.log(2.0) < 1.3  # the paper states T^1.2 below 10 K
+    assert k(300.0) == k(199.2) and thermal.Hastelloy.k_range == (4.0, 200.0)  # held above the data
+    old = np.array(REF["thermal"]["Hastelloy"]["k0"])
+    m = (T >= 20.0) & (T <= 200.0)
+    ratio = old[m] / k(T[m])
+    assert 0.45 < ratio.min() < 0.56 and ratio.max() < 0.75
+    assert "064908" in thermal.Hastelloy().info()["source"]["citation"]
