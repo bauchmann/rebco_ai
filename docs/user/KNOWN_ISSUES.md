@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.7.0 (first solver: 2D Cartesian)
+
+- **Only the Cartesian, dense, current-driven core of the 2D solver is ported.** Not yet: axisymmetry, iron,
+  circuits with free currents (voltage sources, resistors, diodes), H-matrix compression. `Model2D` has no
+  such arguments yet.
+- **No speed-up yet.** The port is the old algorithm line for line: same results to the last bit, same run
+  time. Every Newton iteration assembles and factorises the dense matrix (2400-6800 factorisations per PSI
+  stack run). The measures of `docs/dev/PROFILE_2D.md` come next.
+- **Fully penetrated tapes give ill-conditioned Newton matrices.** PSI case E3 (500 A per tape) raises
+  LAPACK's ill-conditioning warning (rcond 1e-16 to 1e-18) on some steps and needs 8.5 Newton iterations per
+  step against 3 for E1. The result reproduces the old code, and is within 3 % of GetDP, but the warning is
+  real. It shows in the run report.
+- **Mesh dependence of case E3 is not settled.** The research code's notes quote 1.186 / 1.203 J/m at
+  ne = 200; this code and the old one give 1.145 / 1.164 J/m at ne = 100, a 3.5 % change, where case E1
+  changes by 0.6 %. Not investigated.
+- **The field of `aext` does not enter Kc.** A model driven through an applied potential with a field-dependent
+  critical current sees only its self field (and a uniform `Bext`) in Kc.
+- **`harmonics` refuses a model with an applied field**, and a mirror symmetry forces some harmonics to zero.
+  The research code's notes state the forced zeros of `quarter_odd` "about the magnet axis" as b2, b4, b6, a3,
+  a5. Tested here, that set belongs to `half_odd_x`; with `quarter_odd` and the aperture at the centre only
+  a2, a4, a6 survive. Whoever compares harmonics of ROCCO, HTS14 or RS1 should check which symmetry and
+  aperture position those models use.
+
 ## 0.6.0
 
 - **An editable install reports the version it had when it was installed.** `pip install -e .` is not rerun when

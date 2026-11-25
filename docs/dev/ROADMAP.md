@@ -23,10 +23,12 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [ ] Cluster job flow (D8): EOS drop box + scheduled job on lxplus, replacing the ssh bridge
 
 ## Phase 2 — 2D core (D5)
-- [ ] T-V-ψ thin-sheet, Cartesian and axisymmetric
+- [~] T-V-ψ thin-sheet: Cartesian dense core ported 2026-11-25 (0.7.0, bit-identical to the old code on the PSI stack);
+      open: axisymmetric metric (`kernels_axi`), circuits with free currents, compression
 - [ ] Solver options 1-3 of `PROFILE_2D.md` (explicit-inverse preconditioner, fewer factorisations,
       assembly overhead), each measured against the baselines in `PERFORMANCE.md`
-- [ ] Reference: PSI 5-tape straight stack (E1–E3); 14 T block-coil cross-section (`../block_benchmark`)
+- [~] Reference: PSI 5-tape straight stack (E1–E3) done (`tests/reference/test_psi_stack.py`); 14 T block-coil
+      cross-section (`../block_benchmark`) needs iron
 - [ ] BEM-FEM non-linear iron and permanent magnets
 - [ ] Mortar coupling between layers
 - [ ] 2D thermal: `heatfem` in 2D Cartesian and axisymmetric, with resolved insulation layers

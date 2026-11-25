@@ -120,3 +120,33 @@ Python and the numerical packages; the git commit of `rebco_ai` and of the drive
 diff if either had uncommitted changes; wall and CPU time, peak memory; every warning raised. The file is
 written also when the run fails. A section that received nothing is marked MISSING. Size: about 5 MB, of which
 4.7 MB is the plotting library, so that the file needs no network.
+
+## A 2D screening-current model
+
+```python
+import numpy as np
+from rebco_ai.em2d import Model2D, Sheet
+from rebco_ai.kernels.log2d import Images
+from rebco_ai.materials import senatore, sheet
+from rebco_ai.report import RunReport
+
+fit = senatore.superox(20.0, n_layers=1)
+law = sheet.PowerLawFitN(fit)                       # Kc(B, angle) and n(B, angle) from the fit
+tapes = [Sheet((x, -2e-3), (x, 2e-3), law, group=k, ne=60, grade=0.7, tag=f"tape {k}") for k, x in enumerate((0.0, 1e-4))]
+model = Model2D(tapes, groups=[dict(circuit=0, weight=0.5)] * 2)          # two insulated tapes sharing the current
+current = lambda t: np.array([min(t, 10.0) * 20.0])                     # A, per circuit
+
+with RunReport("two_tapes", purpose="ramp to 200 A and hold", path="runs/two_tapes.html") as rep:
+    out = model.run(current, t_end=60.0, breakpoints=[10.0], record=[10.0, 60.0], dI_max=2.0, dt_max=10.0, report=rep)
+out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
+```
+
+- A sheet is a straight line of elements; `group` says which tapes are joined at their ends (one group) or
+  insulated (one group each); `weight` is the share of the circuit current a group carries.
+- `record` and `breakpoints` are times the steps land on. Record corners, not a dense grid: every record time
+  pins the step size. On a ramp `dI_max` sets the cost; on a plateau the step grows up to `dt_max`.
+- `Q` is implicit Euler's own loss book, `Qtr` the trapezoid one. Quote `Qtr`. Quote a cycle loss from a
+  settled cycle, never from the first.
+- Symmetry: `images=Images.quarter_odd()` and the like. It forces some field harmonics to zero whatever the
+  conductor does (`Model2D.harmonics` lists which).
+- The ready-made benchmark: `rebco_ai.benchmarks.psi_stack.run(ne=100, circuit="INS")`.

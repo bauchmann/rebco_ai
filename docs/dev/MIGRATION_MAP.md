@@ -214,3 +214,15 @@ read off the import graph and the job records:
 - **Recommendation:** do not port them as solvers. Keep `fastfilm`'s converged B1 result as reference data
   for the 3D tests. If striated-tape studies later need a much faster special-case solver, `fastfilm`'s FFT
   block-Toeplitz approach is the template.
+
+## 2D core, status 2026-11-25 (0.7.0)
+
+| New module | From | Agreement with the old code | Not carried over yet |
+|---|---|---|---|
+| `kernels/log2d.py` | `sc2d/kernels.py`, complete | 1e-10 (and independent quadrature tests) | — |
+| `linalg/stepctl.py` | `striation/stepctl.py`, complete | used inside the model runs below | — |
+| `em2d/model.py` | `sc2d/model.py`: `Sheet`, `Model2D` Cartesian dense core (`step`, `run`, books, `harmonics`, `moment`, `shielded_state`, `inductance_uniform`) | bit for bit on seven small runs and on PSI E1-E3 | `Axisymmetric`, `CompressedM`/`CompressedOp`, iron hooks, `step_circ`, `step_net`, the axisymmetric post-processing; the `SC2D_NO_EQUIL` switch (dropped) |
+| `benchmarks/psi_stack.py` | `sc2d/models/psi_stack.py` | bit for bit | — |
+
+Benchmark definitions live in `rebco_ai.benchmarks` (shipped, so that anyone can run them), not in `examples/`
+as first planned.
