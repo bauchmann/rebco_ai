@@ -32,3 +32,10 @@ result.
 - Inputs are recorded as they were USED (after defaults and unit conversion), not as typed.
 - A run that fails or is killed still writes a partial report with what it had.
 - Reports are archived next to the results (EOS for cluster runs).
+
+## How it is done
+
+`rebco_ai.report.RunReport` (see `USAGE.md`). In addition to the nine sections it writes **How to reproduce**:
+the commands to get the code at the recorded commit, the embedded input files and driver script (downloadable
+from the page), the command line, and all inputs as used. The whole record is also embedded as JSON
+(`rebco_ai.report.load`), so a report can be read by a program as well as by a person.

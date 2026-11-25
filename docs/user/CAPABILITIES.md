@@ -25,3 +25,4 @@ planned features are marked as such.
 | SuperPower | planned (needs a licensed or published source) | | |
 | Homogenised cable models | planned | | |
 | GPU (CUDA) kernels | planned | | |
+| Run reports: one self-contained HTML file per computation (inputs, geometry and material viewers, versions, git state, machine, run statistics, embedded input files and driver, machine-readable record) | available | 0.6.0 | `tests/unit/test_report.py`, `examples/hot_spot_report.py` |

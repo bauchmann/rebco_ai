@@ -31,12 +31,16 @@ class Law(Documented):
     name = "law"
     T_range = (0.0, np.inf)  # K: where k and cv rest on their source; outside they are held or continued
 
-    def in_range(self, T):
-        """True where T lies inside ``T_range``. k() and cv() do not refuse outside it (a Newton iterate that
-        overshoots must not kill a run): a solver calls this on its converged temperatures and the run report
-        flags any that fall outside (DECISIONS D12)."""
+    T_range_cv = None  # K: range of cv alone, where it is wider than that of k (None: same as T_range)
+
+    def in_range(self, T, what="all"):
+        """True where T lies inside the law's range: ``what`` = "all" (``T_range``) or "cv" (heat capacity
+        and enthalpy only, for an adiabatic balance). k() and cv() do not refuse outside it (a Newton iterate
+        that overshoots must not kill a run): a solver calls this on its converged temperatures and the run
+        report flags any that fall outside (DECISIONS D12)."""
         T = np.asarray(T, float)
-        return (T >= self.T_range[0]) & (T <= self.T_range[1])
+        lo, hi = (self.T_range_cv or self.T_range) if what == "cv" else self.T_range
+        return (T >= lo) & (T <= hi)
 
     def _setup(self):
         T = T_TAB
@@ -206,7 +210,8 @@ class Hastelloy(Law):
         notes="The research code used k = 0.1 T below 30 K and a ramp to 10 W/mK at 300 K, with no source: half "
         "the measured value at 20 K and 30-45 % low from 30 to 200 K.",
     )
-    T_range = (4.0, 200.0)  # set by k; cv is measured 2-400 K
+    T_range = (4.0, 200.0)  # set by k
+    T_range_cv = (2.0, 400.0)
 
     def __init__(self):
         self._setup()
@@ -293,6 +298,8 @@ class Layup(Law):
         self.name = name
         self.source = Source("thickness-weighted mixture of the layer laws", "the intersection of the layers' ranges")
         self.T_range = (max(m.T_range[0] for _, m in self.layers), min(m.T_range[1] for _, m in self.layers))
+        cvr = [m.T_range_cv or m.T_range for _, m in self.layers]
+        self.T_range_cv = (max(r[0] for r in cvr), min(r[1] for r in cvr))
         self._setup()
 
     def _cv(self, T):

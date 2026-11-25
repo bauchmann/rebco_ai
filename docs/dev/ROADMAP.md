@@ -10,7 +10,7 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [x] Migration map (`MIGRATION_MAP.md`); one item left open: volT vs RAT-EC, after a same-node timing comparison
 
 ## Phase 1 — Foundations
-- [ ] Run-report library (D3): provenance capture (inputs, versions, git state, runtime, peak memory),
+- [x] Run-report library (D3), 0.6.0: `rebco_ai.report`; the solvers of Phase 2 must fill it. Was:: provenance capture (inputs, versions, git state, runtime, peak memory),
       HTML writer with embedded interactive plots
 - [~] Materials (first stage done 2026-11-25: Kc models, sheet laws, SuperOx fit evaluation, copper and
       thermal laws; second stage same day: loader, fitter, FFJ fit, approach to Tc;

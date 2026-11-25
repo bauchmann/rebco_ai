@@ -12,3 +12,6 @@ dist/
 /reference_data/
 *.npz
 *.h5
+
+# local preview configuration
+/.claude/

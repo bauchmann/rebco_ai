@@ -86,3 +86,37 @@ parts of the RRI data and rebuilding them this way gives 5-7 % rms in temperatur
 (`tests/reference/test_ic_constrained_fit.py`). It is a constrained estimate, not a measurement of this tape:
 calibrate the level against your conductor with `calibrate_sT`, and prefer `superox` over `ffj` here.
 To extend your own fit with your own ratio table: `fitting.constrain_with_ratios(fit, fitting.RatioData(table))`.
+
+## Run reports
+
+Every computation writes one HTML file that opens offline and contains what is needed to understand and rerun
+it (`DOCUMENTATION_STANDARD.md`). A driver fills it like this; `examples/hot_spot_report.py` is a complete one.
+
+```python
+from rebco_ai.report import RunReport, load, extract_files
+
+with RunReport("my_run", purpose="one sentence: what and why", path="runs/my_run.html") as rep:
+    rep.add_inputs(dict(I_max=1000.0, ramp_rate=100.0))      # as USED, after defaults and unit conversion
+    rep.attach_file("coil.geo")                               # embedded in the report; the driver script is automatic
+    rep.add_geometry_2d({"tapes": segments}, params=geom)     # or add_mesh_3d(nodes, triangles)
+    rep.add_material(fit, role="REBCO critical current")      # plots Ic(B), Ic(angle), n; prints source and range
+    rep.add_material(thermal.Copper(100), role="stabiliser", T=(4, 300))
+    rep.add_excitation(t, {"I (A)": current})
+    rep.add_solver_settings(settings)
+    for step in steps:
+        ...
+        rep.count(steps=1, newton=its)
+        rep.checkpoint()                                      # now and then: a killed run then leaves a report
+    rep.add_result("Loss", t, {"Q (J/m)": Q}, xlabel="t (s)")
+    rep.add_scalar("loss per cycle", Q_cycle, "J/m")
+    rep.add_data_file("runs/my_run.npz", where="/eos/.../my_run.npz")
+
+record = load("runs/my_run.html")             # everything in the report, as a dict
+extract_files("runs/my_run.html", "rerun/")   # the embedded input files and driver, checksums verified
+```
+
+Captured without being asked: date, user, host, OS, CPU, cores, memory, GPU, thread settings, BLAS; versions of
+Python and the numerical packages; the git commit of `rebco_ai` and of the driver's own repository, with the
+diff if either had uncommitted changes; wall and CPU time, peak memory; every warning raised. The file is
+written also when the run fails. A section that received nothing is marked MISSING. Size: about 5 MB, of which
+4.7 MB is the plotting library, so that the file needs no network.

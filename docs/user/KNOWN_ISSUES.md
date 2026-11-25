@@ -4,6 +4,15 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.6.0
+
+- **An editable install reports the version it had when it was installed.** `pip install -e .` is not rerun when
+  `pyproject.toml` changes, so `rebco_ai.__version__` can be stale (it said 0.2.0 at 0.5.2). The run report
+  reads the source tree's version and says when the two differ; the git commit is the real identity of a run.
+- **The run report has no solver-specific content yet** (current distributions, harmonics): there is no solver.
+  A report of a 2D cross-section shows it at true aspect ratio, so a thin stack needs zooming.
+- **A file larger than 20 MB cannot be embedded** in a report; it is recorded by name, checksum and location.
+
 ## 0.5.0
 
 - **`extended=True` is a constrained estimate below 15/20 K and above 8 T, not data of that tape.** The ratios
