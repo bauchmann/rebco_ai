@@ -110,11 +110,12 @@ class SenatoreFit(Documented):
                "hold": the old code's behaviour, Ic stays at its T_fit value and does NOT go to zero at Tc.
                "raise": refuse T > T_fit.
     Tc, p_tc   override the two numbers above (Tc defaults to the n fit's Tc)
-    Bmax       upper end of the fitted field range (T); above it Ic = Ic(Bmax) (B/Bmax)^-m(theta)
+    Bmax       upper end of the fitted field range (T); default 8 T, or what an extended fit file states for
+               this temperature. Above it (with extrapolate=True) Ic = Ic(Bmax) (B/Bmax)^-m(theta)
     """
 
     def __init__(self, T=77.5, s_T=1.0, n_layers=1, f2f=False, fit_file=None, n_file=None, t_extrap="rate",
-                 t_high="tc", Tc=None, p_tc=1.64, Bmax=8.0, source=SUPEROX_13708690, extrapolate=False):  # fmt: skip
+                 t_high="tc", Tc=None, p_tc=1.64, Bmax=None, source=SUPEROX_13708690, extrapolate=False):  # fmt: skip
         d = json.loads(Path(fit_file or DATA_DIR / "fits" / "pert2_fit.json").read_text())
         dn = json.loads(Path(n_file or DATA_DIR / "fits" / "n_fit.json").read_text())
         self._GR = [tuple(g) for g in d["GR"]]
@@ -123,7 +124,11 @@ class SenatoreFit(Documented):
         self._P = [dict(zip(NAMES, np.array(p))) for p in d["p"]]
         self._pn = np.array(dn["p"])
         self.Tc_n = float(dn["Tc"])
-        self.T, self.s_T, self.nl, self.f2f, self.Bmax = float(T), s_T, n_layers, f2f, Bmax
+        if Bmax is None:  # a fit extended with borrowed ratios reaches higher fields at its lower temperatures
+            Bmax = next((b for t, b in d.get("Bmax_by_T", []) if T <= t), 8.0)
+        self.T, self.s_T, self.nl, self.f2f, self.Bmax = float(T), s_T, n_layers, f2f, float(Bmax)
+        self.constraint = d.get("constraint")
+        self.T_data_min = float(d.get("T_data_min", self._Tg[0]))
         self.t_extrap, self.t_high, self.extrapolate = t_extrap, t_high, bool(extrapolate)
         if T < self._Tg[0] and not self.extrapolate:
             raise ValueError(
@@ -149,11 +154,14 @@ class SenatoreFit(Documented):
         Tc = min(max(T, self._Tg[0]), self._Tg[-1])
         i = min(np.searchsorted(self._Tg, Tc, side="right") - 1, len(self._Tg) - 2)
         self._i, self._w = i, (Tc - self._Tg[i]) / (self._Tg[i + 1] - self._Tg[i])
-        self._Tn = min(max(self.T, self._Tg[0]), self._Tg[-1])  # the n model is used inside the fitted range only
+        # the n model is used inside the range of the n DATA only: below it, its temperature terms are held
+        self._Tn = min(max(self.T, self.T_data_min), self._Tg[-1])
 
     def params(self):
         return dict(T=self.T, s_T=self.s_T, n_layers=self.nl, f2f=self.f2f, extrapolate=self.extrapolate,
                     extrapolated_in_T=bool(self.T < self._Tg[0]), t_extrap=self.t_extrap,
+                    borrowed_below_K=self.T_data_min if self.constraint else None,
+                    borrowed_above_T=float(self.constraint["B_ref"]) if self.constraint else None,
                     t_high=self.t_high, Tc=self.Tc, p_tc=self.p_tc, Bmax=self.Bmax, c_kind=self.c_kind,
                     T_fit_range=f"{self._Tg[0]:g}-{self._Tg[-1]:g} K")  # fmt: skip
 
@@ -236,21 +244,52 @@ FFJ_23536374 = Source(
 )
 
 
-def superox(T, **kw):
-    """SenatoreFit of RRI dataset 13708690 (SuperOx YBCO 2G): the general-purpose fit of the research code."""
+_BORROWED = (
+    " EXTENDED beyond the dataset with field and temperature RATIOS of another tape of the same family (FFJ/SuperOx "
+    "#3155, full width, five angles; R. Babouche et al., Supercond. Sci. Technol. 39 085021 (2026), "
+    "doi:10.1088/1361-6668/ae940e, fig. 1, digitised)"
+)
+_BORROWED_VALIDITY = (
+    " Borrowed, not measured on this tape: 4.2 K to the lowest dataset temperature, and 8-19 T up to 40 K. "
+    "Error measured by hiding dataset nodes and rebuilding them the same way (tests/reference/"
+    "test_ic_constrained_fit.py): in temperature, over a 20 K step, 5-7 % rms with a bias within 6 % at all "
+    "fields, worst single points 18 %; in field, from 4 to 8 T, 6-11 % rms with a bias down to -9 %, worst 24 %."
+)
+_BORROWED_NOTES = (
+    " The other tape's LEVEL and ANISOTROPY do not transfer and were not used. At 4.2 K the angular shape between "
+    "15 and 80 degrees and everything below 2-7 T rest on the lowest measured temperature of the dataset. n below "
+    "the dataset's lowest temperature: the n model's temperature terms are held there."
+)
+
+
+def _extended(src):
+    return Source(src.citation + "." + _BORROWED, src.validity + _BORROWED_VALIDITY, url=src.url, notes=src.notes + _BORROWED_NOTES)
+
+
+def superox(T, extended=False, **kw):
+    """SenatoreFit of RRI dataset 13708690 (SuperOx YBCO 2G): the general-purpose fit of the research code.
+
+    extended=True: the same fit extended to 4.2 K and, up to 40 K, to 19 T with ratios borrowed from another
+    tape (``fitting.constrain_with_ratios``, DECISIONS D12). Read its ``info()`` before quoting a number.
+    """
+    if extended:
+        kw.setdefault("fit_file", DATA_DIR / "fits" / "superox_13708690_extended_ic.json")
+        kw.setdefault("source", _extended(SUPEROX_13708690))
     return SenatoreFit(T=T, **kw)
 
 
-def ffj(T, **kw):
+def ffj(T, extended=False, **kw):
     """SenatoreFit of RRI dataset 23536374 (Faraday Factory Japan YBCO 2G).
 
     Approach to Tc: self-field Ic/w is 118.6 A/cm at 85 K, 5.7 at 87.5 K and 0.1 at 90 K. With Tc = 88.2 K
     (not determined independently: two points fix one of Tc and the exponent) the exponent is 2.0.
+    extended=True: as for ``superox``. The tape the ratios come from is much further from this one in level
+    and anisotropy (0.32-0.67 of its lift factor) than from the SuperOx tape.
     """
-    kw.setdefault("fit_file", DATA_DIR / "fits" / "ffj_23536374_ic.json")
+    kw.setdefault("fit_file", DATA_DIR / "fits" / ("ffj_23536374_extended_ic.json" if extended else "ffj_23536374_ic.json"))
     kw.setdefault("n_file", DATA_DIR / "fits" / "ffj_23536374_n.json")
     kw.setdefault("p_tc", 2.0)
-    kw.setdefault("source", FFJ_23536374)
+    kw.setdefault("source", _extended(FFJ_23536374) if extended else FFJ_23536374)
     return SenatoreFit(T=T, **kw)
 
 

@@ -21,6 +21,7 @@ planned features are marked as such.
 | Critical current and n from RRI dataset 23536374 (Faraday Factory Japan), 20-85 K, 0-8 T | available | 0.2.0 | `tests/unit/test_materials_fitting.py` |
 | Fitting a new Ic(B, θ, T) dataset (loader for RRI workbooks, Senatore fitter, n fit) | available | 0.2.0 | `tests/reference/test_ic_fit_regeneration.py` |
 | SST (Shanghai Superconductor) tape | not shipped: no coherent public dataset (DECISIONS D11); 0.3.0-0.3.1 carried a law that was withdrawn | | |
+| RRI fits extended to 4.2 K and (up to 40 K) to 19 T with field and temperature ratios borrowed from another tape: `senatore.superox(T, extended=True)`, `senatore.ffj(T, extended=True)`. Tested error 5-11 % rms; read KNOWN_ISSUES 0.5.0 | available | 0.5.0 | `tests/reference/test_ic_constrained_fit.py`, `tests/unit/test_materials_fitting.py` |
 | SuperPower | planned (needs a licensed or published source) | | |
 | Homogenised cable models | planned | | |
 | GPU (CUDA) kernels | planned | | |

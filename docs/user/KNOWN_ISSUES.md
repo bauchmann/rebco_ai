@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.5.0
+
+- **`extended=True` is a constrained estimate below 15/20 K and above 8 T, not data of that tape.** The ratios
+  come from one full-width tape (FFJ/SuperOx #3155) at five angles, read off a published figure (1-2 %).
+  Tested by hiding and rebuilding RRI data: temperature, over 20 K, 5-7 % rms, bias within 6 %, worst point
+  18 %; field, 4 to 8 T, 6-11 % rms, bias down to -9 %, worst 24 %. The real steps are 11-16 K and 8 to 19 T.
+- **In field the borrowing is no better on average than the fit's own continuation** (it only removes the
+  worst outliers). Its value is at 4.2 K, where it halves the error and removes a +10 % bias.
+- **At 4.2 K nothing is borrowed below 2 T (15 and 80 degrees), 4 T (90 degrees) or 6-7 T (0 and 7.5 degrees)**:
+  the other tape has no data there. Those fields use the dataset's own trend in T, shifted to meet the
+  borrowed values. That is the screening-current region; the hidden-data test gives 5-7 % rms there too, but
+  over a different temperature interval.
+- **Artefact: at 4.2 K in the tape plane the extended fits are not monotonic in field below 6 T**: Ic rises by
+  5 % (SuperOx) and 12 % (FFJ) between 1 and 4 T. The zero-field value depends on the angle by +-2 %.
+- **The ratio tape is far from the RRI FFJ tape** in level and anisotropy (0.32-0.67 of its lift factor) and
+  closer to the SuperOx tape (0.60-1.00). Prefer `superox(T, extended=True)`.
+- **n below the dataset's lowest temperature**: the n model's temperature terms are held at that temperature.
+- **Above 40 K the extended fits still stop at 8 T**, and they still stop at 4.2 K at the lower end.
+
 ## 0.4.0
 
 - **`KcFleiter()` and `KcFleiter.hts14()` are a fit to 20 K data only**, not the original Fleiter-Ballarino fit.
@@ -17,8 +36,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **The RRI fits now refuse below their lowest temperature (15 K SuperOx, 20 K FFJ) and above 8 T.** Up to
   0.3.3 they extrapolated silently, and 4.2 K values were always too high: measured by hiding nodes, +4 % over
   10 K and +7 to +8 % over 15 K on average, +12 to +14 % in the ab plane. `extrapolate=True` restores the old
-  behaviour and is recorded in `info()`. **The package therefore has no data-backed Ic law at 4.2 K yet**; a
-  fit constrained by published 4.2 K data is planned (DECISIONS D12).
+  behaviour and is recorded in `info()`. Since 0.5.0 `extended=True` is the supported way to 4.2 K and 19 T.
 - **Thermal laws are held or continued outside 4-300 K (Hastelloy k: 4-200 K), without an error.** Use
   `law.in_range(T)` on the solution. A quench that exceeds 300 K runs on held values.
 - **Densities of G-10 (1850), 316 steel (7990) and Kapton (1420 kg/m^3) are handbook values without a cited

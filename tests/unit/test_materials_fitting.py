@@ -137,3 +137,53 @@ def test_fleiter_fit_to_a_shipped_dataset(ffj, tmp_path):
     rms = lambda k: float(np.sqrt(np.mean(np.log(k.ic(d[:, 1], ts) / d[:, 3]) ** 2)))
     assert abs(rms(law) - one["rms"]) < 2e-3  # the saved fit evaluates as it was fitted
     assert rms(cc.KcFleiter.hts14()) < 0.07  # the benchmark set is a fit of this dataset at 20 K (5.9 % from 0.5 T)
+
+
+@pytest.mark.parametrize("key, base, ext, T_low", [("superox", "pert2_fit.json", "superox_13708690_extended_ic.json", 15.0),
+                                                   ("ffj", "ffj_23536374_ic.json", "ffj_23536374_extended_ic.json", 20.0)])  # fmt: skip
+def test_extended_fit_regenerates_and_keeps_the_data(key, base, ext, T_low, request):
+    """The shipped extended fit is what constrain_with_ratios makes of the shipped fit, dataset and ratio table
+    (tolerance as in test_ic_fit_regeneration: an optimiser result). Inside the dataset it still follows the
+    data; how good the borrowed part is, is measured in tests/reference/test_ic_constrained_fit.py."""
+    data = request.getfixturevalue(key)
+    fit = json.loads((DATA_DIR / "fits" / base).read_text())
+    ref = json.loads((DATA_DIR / "fits" / ext).read_text())
+    new = fitting.constrain_with_ratios(fit, fitting.RatioData.babouche_ffj3155(), data=data)
+    assert new["T"] == ref["T"] == [4.2, *fit["T"]] and new["Bmax_by_T"] == ref["Bmax_by_T"] == [[40.0, 19.0], [1e9, 8.0]]
+    GR = [tuple(g) for g in fit["GR"]]
+    B, th = (a.ravel() for a in np.meshgrid([0.0, 1.0, 5.0, 8.0, 12.0, 19.0], np.radians(np.linspace(-90, 90, 13))))
+    for pn, pr in zip(new["p"][:7], ref["p"][:7]):
+        np.testing.assert_allclose(fitting._ic_model(pn, B, th, GR, "L"), fitting._ic_model(pr, B, th, GR, "L"), rtol=1e-3)
+    for k, node in ref["constraint"]["nodes"].items():
+        assert node["rms_targets"] < 0.08, k  # the fit follows the borrowed ratios
+        if node["rms_data"] is not None:  # ... at little cost to the dataset: at most 1.0 point (FFJ, 40 K)
+            assert node["rms_data"] < fit["rms"][fit["T"].index(float(k))] + 0.012, k
+    make = getattr(senatore, key)
+    Bd = np.array([0.0, 0.5, 2.0, 8.0])
+    for T in (T_low, 40.0, 77.5):  # inside the dataset the extended fit is the plain fit to within the residual
+        np.testing.assert_allclose(make(T, extended=True).ic(Bd, 60.0), make(T).ic(Bd, 60.0), rtol=0.06)
+
+
+def test_extended_fit_range_and_provenance():
+    B = np.array([0.0, 1.0, 8.0, 19.0])
+    f = senatore.superox(4.2, extended=True)
+    ic = f.ic(B, 90.0)
+    assert np.all(np.diff(ic) < 0) and f.Bmax == 19.0 and f.T_data_min == 15.0
+    z = f.ic(np.zeros(4), np.array([0.0, 15.0, 45.0, 90.0]))
+    assert z.max() / z.min() < 1.06  # zero field: no dependence on the angle
+    assert 1.3 < ic[2] / senatore.superox(15.0).ic(B[:3], 90.0)[2] < 2.0  # lift from 15 K to 4.2 K at 8 T
+    # the lift is the other tape's ratio applied to this tape's 20 K value
+    R = fitting.RatioData.babouche_ffj3155()
+    lift = f.ic(np.array([10.0]), 90.0)[0] / senatore.superox(20.0, extended=True).ic(np.array([10.0]), 90.0)[0]
+    np.testing.assert_allclose(lift, R.temp(4.2, 20.0, 90.0, 10.0), rtol=0.08)
+    info = f.info()
+    assert info["parameters"]["borrowed_below_K"] == 15.0 and info["parameters"]["borrowed_above_T"] == 8.0
+    assert "085021" in info["source"]["citation"] and "Borrowed, not measured" in info["source"]["validity"]
+    assert senatore.superox(20.0).info()["parameters"]["borrowed_below_K"] is None
+    assert np.all(np.isfinite(f.n_value(B, 0.0))) and np.all(f.n_value(B, 0.0) > 5)
+    assert senatore.superox(40.0, extended=True).Bmax == 19.0 and senatore.superox(45.0, extended=True).Bmax == 8.0
+    for bad in (lambda: senatore.superox(4.0, extended=True), lambda: f.ic(np.array([19.5]), 0.0),
+                lambda: senatore.superox(45.0, extended=True).ic(np.array([9.0]), 0.0), lambda: senatore.superox(4.2)):  # fmt: skip
+        with pytest.raises(ValueError, match="fitted range"):
+            bad()
+    assert senatore.ffj(4.2, extended=True).ic(B, 90.0)[3] > 0

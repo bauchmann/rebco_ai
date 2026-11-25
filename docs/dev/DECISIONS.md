@@ -124,6 +124,17 @@ Agreed after the D11 audit:
   purposes we must allow that a Fleiter fit is used."
 - Hastelloy k from Lu et al. (2008); densities kept with a citation.
 
+**D12, built (same day).** The overlap check passed for the dependence on B and T at fixed angle (7-8 % rms,
+no bias in T) and failed for level and anisotropy, which are therefore not borrowed
+(`overlap_check_babouche/`). B. Auchmann, told that the result would reach about 10-15 %: "Yes, build it."
+Built as `fitting.constrain_with_ratios`; shipped as `senatore.superox(T, extended=True)` and
+`senatore.ffj(T, extended=True)`; the plain fits stay as they are and stay the default. Two choices made by
+Claude while building, both forced by the hidden-data test: (1) below the other tape's lowest field nothing
+can be borrowed, and tying those fields to the lowest measured node alone was 16-18 % high, so the dataset's
+own continuation in T is used there, shifted to meet the borrowed values; (2) that shift is made independent
+of the angle at zero field, since Ic at zero field cannot depend on it. Measured error: 5-7 % rms in T,
+6-11 % in B. In B the borrowing is not better on average than the fit's own continuation.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

@@ -69,3 +69,20 @@ The law is symmetric in angle and has one irreversibility field per direction. O
 fits a single temperature to 4-7 % and all temperatures together to 17-18 % (the Senatore-type fit: 1-10 %).
 `fit["p"]` holds the parameters in the note's notation, with alpha in A T/m^2 for the thickness `fit["delta"]`.
 As published the law diverges towards zero field: without `Beps` it refuses fields below 0.5 T.
+
+## Critical current at 4.2 K and above 8 T
+
+The RRI datasets stop at 15 K (SuperOx) or 20 K (FFJ) and at 8 T, and the plain fits refuse outside that.
+
+```python
+fit = senatore.superox(4.2, extended=True)     # 4.2-85 K; up to 19 T for T <= 40 K, 8 T above
+fit.ic(B, angle_from_surface_deg)              # as before
+fit.info()["source"]["validity"]               # what is measured and what is borrowed, with the tested error
+```
+
+`extended=True` keeps the coefficients fitted to the RRI data and adds what that data cannot say from the
+ratios Ic(B)/Ic(8 T) and Ic(4.2 K)/Ic(20 K) of another tape of the same family (Babouche et al. 2026). Hiding
+parts of the RRI data and rebuilding them this way gives 5-7 % rms in temperature and 6-11 % in field
+(`tests/reference/test_ic_constrained_fit.py`). It is a constrained estimate, not a measurement of this tape:
+calibrate the level against your conductor with `calibrate_sT`, and prefer `superox` over `ffj` here.
+To extend your own fit with your own ratio table: `fitting.constrain_with_ratios(fit, fitting.RatioData(table))`.

@@ -50,3 +50,21 @@ Derived from the Faraday Factory Japan dataset above (CC BY 4.0, attribution as 
 `rebco_ai.materials.fitting` on 2026-11-25 with the same settings; the files record them under `provenance`.
 Ic: 15 temperatures, 20–85 K, rms residual in ln Ic 1.2–4.8 % up to 70 K and 8–10 % at 75–85 K.
 n: Tc = 88.2 K assumed, rms 14 % in ln n. Use through `senatore.ffj(T)`.
+
+## `babouche2026/ffj3155_fig1.json` — full-width Ic of tape FFJ/SuperOx #3155
+
+R. Babouche, D. Zurmuehle, T. Okada, Y. Tsuchiya, S. Awaji, C. Senatore, *Practical scaling parameters for
+critical current anisotropy in commercial REBCO coated conductors for high field applications*, Supercond.
+Sci. Technol. 39 085021 (2026), https://doi.org/10.1088/1361-6668/ae940e — licence **CC BY 4.0**.
+
+Not the authors' numbers: the paper gives this data as a figure only (fig. 1, right column). The values were
+read off a 600 dpi render of the published PDF on 2026-11-25 by marker colour and position, and agree with the
+three values the paper states in words to 1-2 %. Layout: `{T (K): {angle from the tape surface (deg): [[B (T),
+Ic (A), marker height (px)], ...]}}`, 4 mm tape, 4.2 / 20 / 40 K, 0-19 T, angles 0, 7.5, 15, 80, 90 degrees.
+Markers hidden behind others are missing. Used only through ratios (`fitting.RatioData`), never as a level.
+
+## `fits/*_extended_ic.json`
+
+The RRI fits above, extended by `fitting.constrain_with_ratios` with the table above: a node at 4.2 K, and
+8-19 T at the nodes up to 40 K. The `constraint` entry records what was borrowed and all residuals.
+`tests/unit/test_materials_fitting.py` regenerates them.

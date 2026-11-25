@@ -152,6 +152,188 @@ def fit_n(data, Tc, T_max=85.0, dataset=""):
                 provenance=dict(dataset=dataset, fitted=time.strftime("%Y-%m-%d"), residual="ln n"))  # fmt: skip
 
 
+def _ic_model(p, B, th, GR, c_kind):
+    return sum(components(_unpack(np.asarray(p, float)), B, th, GR, c_kind))
+
+
+def fit_node(start, GR, c_kind, data=None, targets=None, tie=None, lam=0.3, w_target=2.0, max_nfev=3000):
+    """Least squares for the 25 coefficients of ONE temperature node.
+
+    data     (B, th, y): measured points of that temperature (th: signed angle with the surface, rad), or None
+    targets  (B, th, y): further points the node should pass through, weighted ``w_target`` each. These are
+             not measurements of this tape; see ``constrain_with_ratios``
+    tie      coefficient vector the solution is tied to by the same penalty ``lam`` as the temperature
+             continuation of ``fit_ic``. With few targets and no data it is what determines the node
+    Returns (coefficients, rms on data or nan, rms on targets or nan).
+    """
+    lo, hi = _bounds()
+    SC = _scales()
+    n = (0 if data is None else len(data[2])) + (0 if targets is None else len(targets[2]))
+
+    def f(p):
+        r = []
+        if data is not None:
+            r.append(_residual(p, *data, GR, c_kind))
+        if targets is not None:
+            r.append(w_target * _residual(p, *targets, GR, c_kind))
+        if tie is not None:
+            r.append(np.sqrt(n) * lam * 0.01 * (p - tie) / SC)
+        return np.concatenate(r)
+
+    r = least_squares(f, np.clip(start, lo + 1e-9, hi - 1e-9), bounds=(lo, hi), x_scale="jac", max_nfev=max_nfev)
+    rms = lambda d: float(np.sqrt(np.mean(_residual(r.x, *d, GR, c_kind) ** 2))) if d is not None else float("nan")
+    return r.x, rms(data), rms(targets)
+
+
+class RatioData:
+    """Ic of ANOTHER tape of the same family at a few fixed angles, used only through ratios.
+
+    ``table`` is {T: {angle from the surface (deg): [[B, Ic, ...], ...]}} as in
+    ``data/babouche2026/ffj3155_fig1.json``. Two ratios are formed, in which the other tape's level cancels:
+        field(T, ang, B, B_ref)   Ic(B) / Ic(B_ref) at one temperature and angle
+        temp(T, T_ref, ang, B)    Ic(B, T) / Ic(B, T_ref) at one field and angle
+    Where a marker is missing the ratio is nan.
+    """
+
+    def __init__(self, table):
+        self.t = {float(T): {float(a): {float(r[0]): float(r[1]) for r in rows} for a, rows in d.items()} for T, d in table.items()}
+        self.T = sorted(self.t)
+        self.angles = sorted(next(iter(self.t.values())))
+
+    @classmethod
+    def babouche_ffj3155(cls):
+        from . import DATA_DIR
+
+        return cls(json.loads((DATA_DIR / "babouche2026" / "ffj3155_fig1.json").read_text()))
+
+    def ic(self, T, ang, B):
+        return self.t[T][ang].get(float(B), np.nan)
+
+    def field(self, T, ang, B, B_ref):
+        return self.ic(T, ang, B) / self.ic(T, ang, B_ref)
+
+    def temp(self, T, T_ref, ang, B):
+        return self.ic(T, ang, B) / self.ic(T_ref, ang, B)
+
+    def field_at(self, T, ang, B, B_ref):
+        """field() at a temperature between two of the table's, ln-linear in T; nan outside them."""
+        if T in self.t:
+            return self.field(T, ang, B, B_ref)
+        lo = [x for x in self.T if x < T]
+        hi = [x for x in self.T if x > T]
+        if not lo or not hi:
+            return np.nan
+        a, b = lo[-1], hi[0]
+        w = (T - a) / (b - a)
+        return float(np.exp((1 - w) * np.log(self.field(a, ang, B, B_ref)) + w * np.log(self.field(b, ang, B, B_ref))))
+
+
+def _signed(angles):
+    """The other tape's angles carry no sign; a single tape is not mirror symmetric. Use both orientations."""
+    out = []
+    for a in angles:
+        out += [a] if a in (0.0, 90.0) else [a, -a]
+    return out
+
+
+def constrain_with_ratios(fit, ratios, B_ref=8.0, B_high=None, T_new=4.2, T_anchor=20.0, T_high_max=40.0, lam=None,
+                          w_target=2.0, data=None, verbose=False, low_field_grid=(0.0, 0.1, 0.3, 0.6, 1.0, 1.5, 3.0, 5.0)):  # fmt: skip
+    """Extend a fit beyond its dataset with the field and temperature RATIOS of another tape (DECISIONS D12).
+
+    The fitted coefficients stay tuned to the dataset; only what the dataset cannot say is borrowed:
+      1. Above the dataset's top field, at every node from the lowest up to ``T_high_max``: the node must pass
+         through  Ic_fit(B_ref, th) * ratios.field(T, th, B, B_ref)  for the fields ``B_high`` (default: the
+         other tape's fields above B_ref). Between the other tape's temperatures its ratio is interpolated.
+      2. A new node at ``T_new``, below the dataset: it must pass through
+         Ic_fit(B, th, T_anchor) * ratios.temp(T_new, T_anchor, th, B)  at the other tape's fields and angles,
+         and is otherwise tied to the lowest node of the dataset (``lam``, default the fit's own), so angles
+         the other tape did not measure keep the shape of the lowest measured temperature. Below the other
+         tape's lowest field (2-7 T, depending on the angle) there is nothing to borrow: there the dataset's
+         own continuation in T is used, shifted to meet the borrowed values (``low_field_grid``).
+    ``data``, if given (array as from ``rri.load``), keeps the dataset's own points in step 1; without it the
+    refitted nodes are tied to their original coefficients instead.
+    Returns a new fit dict with ``Bmax_by_T``, ``T_data_min`` and a ``constraint`` record with all residuals.
+    """
+    GR = [tuple(g) for g in fit["GR"]]
+    ck = fit.get("c_kind", "L")
+    lam = fit.get("lam", 0.3) if lam is None else lam
+    Ts = [float(T) for T in fit["T"]]
+    P = {T: np.array(p, float) for T, p in zip(Ts, fit["p"])}
+    angs = _signed(ratios.angles)
+    all_B = sorted({B for T in ratios.T for a in ratios.angles for B in ratios.t[T][a]})
+    B_high = [B for B in all_B if B > B_ref] if B_high is None else list(B_high)
+    rec = dict(B_ref=B_ref, B_high=B_high, T_new=T_new, T_anchor=T_anchor, T_high_max=T_high_max, w_target=w_target,
+               nodes={})  # fmt: skip
+    # 1. high field
+    for T in [T for T in Ts if T <= T_high_max and B_high]:
+        tb, tt, ty = [], [], []
+        for a in angs:
+            ref = float(_ic_model(P[T], np.array([B_ref]), np.array([a * D2R]), GR, ck)[0])
+            for B in B_high:
+                r = ratios.field_at(T, abs(a), B, B_ref)
+                if np.isfinite(r):
+                    tb.append(B), tt.append(a * D2R), ty.append(ref * r)
+        if not ty:
+            continue
+        d = select(data, T) if data is not None else None
+        p, rd, rt = fit_node(P[T], GR, ck, data=d, targets=tuple(map(np.array, (tb, tt, ty))),
+                             tie=None if data is not None else P[T], lam=lam, w_target=w_target)  # fmt: skip
+        P[T] = p
+        rec["nodes"][f"{T:g}"] = dict(rms_data=rd, rms_targets=rt, n_targets=len(ty))
+        if verbose:
+            print(f"T = {T:5.1f} K: {len(ty)} high-field targets, rms data {100 * rd:5.2f} %, targets {100 * rt:5.2f} %", flush=True)
+    out = {k: v for k, v in fit.items() if k not in ("T", "p", "rms", "med", "npts")}
+    out["constraint"] = rec
+    if B_high:
+        out["Bmax_by_T"] = [[T_high_max, float(max(B_high))], [1e9, B_ref]]
+    if T_new is None:
+        out["T"], out["p"] = Ts, [[float(v) for v in P[T]] for T in Ts]
+        out.update({k: fit[k] for k in ("rms", "med", "npts") if k in fit})
+        return out
+    # 2. the new low-temperature node
+    mod = lambda p, B, a: _ic_model(p, np.atleast_1d(np.asarray(B, float)), np.atleast_1d(np.asarray(a, float)) * D2R, GR, ck)
+    tb, tt, ty = [], [], []
+    for a in angs:
+        for B in all_B:
+            r = ratios.temp(T_new, T_anchor, abs(a), B)
+            if np.isfinite(r) and B > 0:
+                tb.append(B), tt.append(a), ty.append(float(mod(P[T_anchor], B, a)[0]) * r)
+    tb, tt, ty = map(np.array, (tb, tt, ty))
+    # Below the other tape's lowest field there is nothing to borrow. There the dataset's own trend is used:
+    # ln Ic continued from its two lowest nodes ("rate"), shifted by the correction the borrowed ratio imposes
+    # on that same continuation at the lowest borrowed field of the angle. Tested by hiding nodes: see
+    # tests/reference/test_ic_constrained_fit.py.
+    rate = lambda B, a: np.exp(np.log(mod(P[Ts[0]], B, a)) + (Ts[0] - T_new) * (np.log(mod(P[Ts[0]], B, a)) - np.log(mod(P[Ts[1]], B, a))) / (Ts[1] - Ts[0]))  # fmt: skip
+    A = np.array(ratios.angles)
+    B_lo = np.array([tb[np.abs(tt) == a].min() for a in A])
+    corr = np.array([np.log(ty[(np.abs(tt) == a) & (tb == bl)][0] / float(rate(bl, a)[0])) for a, bl in zip(A, B_lo)])
+    gb, ga = (x.ravel() for x in np.meshgrid(low_field_grid, np.arange(-90.0, 90.1, 7.5)))
+    keep = gb < np.interp(np.abs(ga), A, B_lo)
+    gb, ga = gb[keep], ga[keep]
+    # at zero field Ic cannot depend on the angle: the shift goes from one common value at B = 0 (its mean over
+    # the angle) linearly to the angle's own value at its lowest borrowed field
+    c0 = float(np.mean(np.interp(np.linspace(0.0, 90.0, 91), A, corr)))
+    ca, bl = np.interp(np.abs(ga), A, corr), np.interp(np.abs(ga), A, B_lo)
+    gy = rate(gb, ga) * np.exp(c0 + (ca - c0) * gb / bl)
+    targets = (np.concatenate([tb, gb]), np.concatenate([tt, ga]) * D2R, np.concatenate([ty, gy]))
+    p, _, _ = fit_node(P[Ts[0]], GR, ck, targets=targets, tie=P[Ts[0]], lam=lam, w_target=w_target)
+    res = lambda B, a, y: float(np.sqrt(np.mean(np.log(mod(p, B, a) / y) ** 2)))
+    rec["nodes"][f"{T_new:g}"] = dict(rms_data=None, rms_targets=res(tb, tt, ty), n_targets=len(ty), tied_to=Ts[0],
+                                      rms_low_field=res(gb, ga, gy), n_low_field=len(gy),
+                                      lowest_borrowed_field={f"{a:g}": float(b) for a, b in zip(A, B_lo)},
+                                      rate_correction_ln={f"{a:g}": float(c) for a, c in zip(A, corr)}, rate_correction_B0=c0)  # fmt: skip
+    if verbose:
+        print(f"T = {T_new:5.1f} K (new): {len(ty)} ratio targets rms {100 * res(tb, tt, ty):5.2f} %, "
+              f"{len(gy)} low-field targets rms {100 * res(gb, ga, gy):5.2f} %", flush=True)  # fmt: skip
+    out["T"] = [T_new, *Ts]
+    out["p"] = [[float(v) for v in p]] + [[float(v) for v in P[T]] for T in Ts]
+    for k in ("rms", "med", "npts"):
+        if k in fit:
+            out[k] = [None, *fit[k]]
+    out["T_data_min"] = Ts[0]
+    return out
+
+
 FLEITER_FREE_ALL = ("ac", "aab", "Bi0c", "Bi0ab", "pc", "qc", "pab", "qab", "gc", "gab", "n1", "n2", "a", "g0", "g1",
                     "g2", "g3")  # fmt: skip
 FLEITER_FREE_ONE_T = ("ac", "aab", "pc", "qc", "pab", "qab", "g0", "g1", "g2")
