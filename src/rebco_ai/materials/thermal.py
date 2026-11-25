@@ -29,6 +29,14 @@ class Law(Documented):
     """Base class. Subclasses define ``_cv(T)`` (volumetric) and ``k(T, B)``, and call ``_setup()``."""
 
     name = "law"
+    T_range = (0.0, np.inf)  # K: where k and cv rest on their source; outside they are held or continued
+
+    def in_range(self, T):
+        """True where T lies inside ``T_range``. k() and cv() do not refuse outside it (a Newton iterate that
+        overshoots must not kill a run): a solver calls this on its converged temperatures and the run report
+        flags any that fall outside (DECISIONS D12)."""
+        T = np.asarray(T, float)
+        return (T >= self.T_range[0]) & (T <= self.T_range[1])
 
     def _setup(self):
         T = T_TAB
@@ -109,6 +117,7 @@ class Copper(Law):
         url=K_CU_SOURCE.url,
         notes="Do not use Wiedemann-Franz with L0 for bulk copper: up to 1.8x too high at 30-80 K.",
     )
+    T_range = (4.0, 300.0)
 
     def __init__(self, RRR=100.0, name=None):
         self.RRR = float(RRR)
@@ -197,7 +206,7 @@ class Hastelloy(Law):
         notes="The research code used k = 0.1 T below 30 K and a ramp to 10 W/mK at 300 K, with no source: half "
         "the measured value at 20 K and 30-45 % low from 30 to 200 K.",
     )
-    k_range = (4.0, 200.0)
+    T_range = (4.0, 200.0)  # set by k; cv is measured 2-400 K
 
     def __init__(self):
         self._setup()
@@ -212,6 +221,8 @@ class Hastelloy(Law):
 class NistPoly(Law):
     """A NIST cryogenic-material fit: log10 k and log10 cp as polynomials in log10 T, 4-300 K. k is clamped
     to that range; cp is continued as T^3 below 4 K."""
+
+    T_range = (4.0, 300.0)
 
     def __init__(self, name, k_coef, cp_coef, density, cp_coef_hi=None, T_split=None, source=None):
         self.name, self._kc, self._cc, self.density = name, np.array(k_coef), np.array(cp_coef), float(density)
@@ -281,6 +292,7 @@ class Layup(Law):
         self.t = sum(t for t, _ in self.layers)
         self.name = name
         self.source = Source("thickness-weighted mixture of the layer laws", "the intersection of the layers' ranges")
+        self.T_range = (max(m.T_range[0] for _, m in self.layers), min(m.T_range[1] for _, m in self.layers))
         self._setup()
 
     def _cv(self, T):

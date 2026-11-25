@@ -14,6 +14,17 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **The published Fleiter law has no low-field repair.** `fujikura_2014` and fits made with `Beps=0` refuse
   B < 0.5 T. A screening-current model always has such fields, so it needs `Beps > 0` and `cap=True`, which are
   the benchmark's additions, or a different law.
+- **The RRI fits now refuse below their lowest temperature (15 K SuperOx, 20 K FFJ) and above 8 T.** Up to
+  0.3.3 they extrapolated silently, and 4.2 K values were always too high: measured by hiding nodes, +4 % over
+  10 K and +7 to +8 % over 15 K on average, +12 to +14 % in the ab plane. `extrapolate=True` restores the old
+  behaviour and is recorded in `info()`. **The package therefore has no data-backed Ic law at 4.2 K yet**; a
+  fit constrained by published 4.2 K data is planned (DECISIONS D12).
+- **Thermal laws are held or continued outside 4-300 K (Hastelloy k: 4-200 K), without an error.** Use
+  `law.in_range(T)` on the solution. A quench that exceeds 300 K runs on held values.
+- **Densities of G-10 (1850), 316 steel (7990) and Kapton (1420 kg/m^3) are handbook values without a cited
+  source** in this package; G-10 varies by a few percent between products.
+- **The copper resistivity fit is cited only as 'as used in CUDI/STEAM'**; its primary publication has not
+  been traced.
 - **A Fleiter fit over all temperatures of a dataset is poor** (17-18 % rms on both RRI datasets, 37-43 % at
   77.5 K with Tc0 = 93 K left at the note's value). Check `rms_by_T` and `at_bound` of the fit.
 

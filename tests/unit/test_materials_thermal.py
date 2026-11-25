@@ -111,9 +111,20 @@ def test_hastelloy_k_is_the_measured_one():
     np.testing.assert_allclose(k(4.0 - 1e-9), k(4.0), rtol=1e-6)  # continuous into the T^1.2 law
     kg = lambda t: k(t) - 2.44e-8 * t / 1.228e-6
     assert 1.1 < np.log(kg(10.0) / kg(5.0)) / np.log(2.0) < 1.3  # the paper states T^1.2 below 10 K
-    assert k(300.0) == k(199.2) and thermal.Hastelloy.k_range == (4.0, 200.0)  # held above the data
+    assert k(300.0) == k(199.2) and thermal.Hastelloy.T_range == (4.0, 200.0)  # held above the data
     old = np.array(REF["thermal"]["Hastelloy"]["k0"])
     m = (T >= 20.0) & (T <= 200.0)
     ratio = old[m] / k(T[m])
     assert 0.45 < ratio.min() < 0.56 and ratio.max() < 0.75
     assert "064908" in thermal.Hastelloy().info()["source"]["citation"]
+
+
+def test_laws_state_their_range_and_flag_what_lies_outside():
+    """Thermal laws hold or continue outside their data instead of refusing; in_range() is what the run report
+    uses to say so (DECISIONS D12)."""
+    Tq = np.array([1.9, 4.0, 150.0, 250.0, 400.0])
+    assert thermal.Copper(100.0).in_range(Tq).tolist() == [False, True, True, True, False]
+    assert thermal.Hastelloy().in_range(Tq).tolist() == [False, True, True, False, False]
+    assert thermal.Kapton().T_range == (4.0, 300.0)
+    lay = thermal.Layup([(40e-6, thermal.Copper(58.0)), (60e-6, thermal.Hastelloy())])
+    assert lay.T_range == (4.0, 200.0) and thermal.Const().in_range(Tq).all()

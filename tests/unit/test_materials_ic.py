@@ -87,20 +87,20 @@ GB, GTS, GTN = np.array(G["B"]), np.array(G["th_surf"]), np.array(G["th_norm"])
 @pytest.mark.parametrize("T", [4.5, 10.0, 15.0, 17.3, 20.0, 42.0, 77.5, 85.0])
 def test_superox_fit_matches_the_old_code(T):
     r = REF["robinson"][f"{T:g}"]
-    f = senatore.SenatoreFit(T=T)
+    f = senatore.SenatoreFit(T=T, extrapolate=True)  # the grid reaches 20 T and 4.5 K, as the old code allowed
     close(f.ic(GB, GTS), r["ic"])
     close(f.sigma_c(GB, GTN), r["sigma_c"])
-    close(senatore.SenatoreFit(T=T, f2f=True, n_layers=8, s_T=0.83).sigma_c(GB, GTN), r["sigma_c_f2f"])
+    close(senatore.SenatoreFit(T=T, f2f=True, n_layers=8, s_T=0.83, extrapolate=True).sigma_c(GB, GTN), r["sigma_c_f2f"])
     close(f.n_value(GB, GTN), r["n"])
 
 
 def test_superox_fit_extrapolation_options():
-    close(senatore.SenatoreFit(T=4.5, t_extrap="clamp").ic(GB, GTS), REF["robinson"]["4.5_clamp"]["ic"])
-    close(senatore.SenatoreFit(T=90.0, t_high="hold").ic(GB, GTS), REF["robinson"]["90"]["ic"])
+    close(senatore.SenatoreFit(T=4.5, t_extrap="clamp", extrapolate=True).ic(GB, GTS), REF["robinson"]["4.5_clamp"]["ic"])
+    close(senatore.SenatoreFit(T=90.0, t_high="hold", extrapolate=True).ic(GB, GTS), REF["robinson"]["90"]["ic"])
     r = REF["robinson_signed"]
     n = np.tile([0.0, 1.0, 0.0], (20, 1))
     w = np.tile([1.0, 0.0, 0.0], (20, 1))
-    close(senatore.SenatoreFit(T=30.0).sigma_c_signed(np.array(r["Bv"]), n, w), r["out"])
+    close(senatore.SenatoreFit(T=30.0, extrapolate=True).sigma_c_signed(np.array(r["Bv"]), n, w), r["out"])
 
 
 def test_ic_goes_to_zero_at_tc_through_the_measured_self_field_points():
@@ -150,7 +150,7 @@ def test_shipped_fit_reproduces_the_data_it_was_fitted_to():
 
 def test_power_law_with_fitted_n():
     r = REF["PowerLawJcN"]
-    fit = senatore.SenatoreFit(T=40.0, s_T=0.9, n_layers=2)
+    fit = senatore.SenatoreFit(T=40.0, s_T=0.9, n_layers=2, extrapolate=True)  # the field grid reaches 19 T
     close(sheet.KcFromFit(fit)(Bt, Bn), r["KcJcFit"])
     law = sheet.PowerLawFitN(fit)
     with pytest.raises(RuntimeError):
@@ -221,3 +221,22 @@ def test_fleiter_refuses_or_warns_outside_what_it_was_fitted_on():
     with pytest.raises(ValueError, match="below 0.5 T"):
         law(np.array([0.1]), np.array([0.2]))
     assert np.isfinite(cc.KcFleiter.fujikura_2014(20.0, Beps=0.6, cap=True)(np.array([0.0]), np.array([0.0]))[0])
+
+
+def test_rri_fits_refuse_outside_their_data_unless_asked():
+    """DECISIONS D12. Below the lowest fitted temperature and above 8 T there is no data: the default refuses,
+    extrapolate=True continues as the old code did, and info() says so for the run report."""
+    B = np.array([1.0, 8.0])
+    for make, T_low in ((senatore.superox, 15.0), (senatore.ffj, 20.0)):
+        make(T_low).ic(B, 30.0)
+        with pytest.raises(ValueError, match="below the fitted range"):
+            make(4.2)
+        with pytest.raises(ValueError, match="above the fitted range"):
+            make(T_low).ic(np.array([1.0, 8.5]), 30.0)
+        with pytest.raises(ValueError, match="above the fitted range"):
+            make(T_low).sigma_c(np.array([12.0]), 0.0)
+        f = make(4.2, extrapolate=True)
+        assert np.all(np.isfinite(f.ic(np.array([1.0, 19.0]), 30.0)))
+        assert f.info()["parameters"]["extrapolate"] and f.info()["parameters"]["extrapolated_in_T"]
+        assert not make(T_low).info()["parameters"]["extrapolated_in_T"]
+    senatore.superox(88.0).ic(B, 0.0)  # between 85 K and Tc the D10 factor stays on

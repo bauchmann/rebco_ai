@@ -94,6 +94,12 @@ class SenatoreFit(Documented):
     s_T        scale factor from the database tape to the actual conductor
     n_layers   REBCO layers one sheet stands for
     f2f        True: average of the two mirror orientations (face-to-face tape pairs)
+    extrapolate  False (default): the fit covers its data only. A temperature below the lowest fitted one, or
+               a field above Bmax, raises ValueError. True: use the continuations below; ``info()`` then
+               reports it. Measured on the data by hiding nodes and predicting them: over 10 K downwards
+               +4 % on average (+7 % in the ab plane, single points +20 to +26 %), over 15 K +7 to +8 %
+               (+12 to +14 % in the ab plane), always too HIGH; from 3 T to 8 T (the same ratio as 8 T to
+               21 T) -17 to -22 % in perpendicular field at 20-40 K and +25 to +39 % at 65 K.
     t_extrap   below the lowest fitted T: "rate" continues the log-slope of the two lowest nodes, "clamp" holds
     t_high     above the highest fitted T (T_fit = 85 K for the shipped fit):
                "tc" (default): Ic(B, th, T) = Ic(B, th, T_fit) ((Tc - T) / (Tc - T_fit))^p_tc, zero from Tc up.
@@ -108,7 +114,7 @@ class SenatoreFit(Documented):
     """
 
     def __init__(self, T=77.5, s_T=1.0, n_layers=1, f2f=False, fit_file=None, n_file=None, t_extrap="rate",
-                 t_high="tc", Tc=None, p_tc=1.64, Bmax=8.0, source=SUPEROX_13708690):  # fmt: skip
+                 t_high="tc", Tc=None, p_tc=1.64, Bmax=8.0, source=SUPEROX_13708690, extrapolate=False):  # fmt: skip
         d = json.loads(Path(fit_file or DATA_DIR / "fits" / "pert2_fit.json").read_text())
         dn = json.loads(Path(n_file or DATA_DIR / "fits" / "n_fit.json").read_text())
         self._GR = [tuple(g) for g in d["GR"]]
@@ -118,7 +124,13 @@ class SenatoreFit(Documented):
         self._pn = np.array(dn["p"])
         self.Tc_n = float(dn["Tc"])
         self.T, self.s_T, self.nl, self.f2f, self.Bmax = float(T), s_T, n_layers, f2f, Bmax
-        self.t_extrap, self.t_high = t_extrap, t_high
+        self.t_extrap, self.t_high, self.extrapolate = t_extrap, t_high, bool(extrapolate)
+        if T < self._Tg[0] and not self.extrapolate:
+            raise ValueError(
+                f"T = {T:g} K is below the fitted range ({self._Tg[0]:g}-{self._Tg[-1]:g} K). There is no data "
+                "there. extrapolate=True continues the fit downwards (too high by ~4 % over 10 K and ~8 % over "
+                "15 K on average, more in the ab plane); see SenatoreFit."
+            )
         self.source = source
         self.Tc = float(self.Tc_n if Tc is None else Tc)
         self.p_tc = float(p_tc)
@@ -140,7 +152,8 @@ class SenatoreFit(Documented):
         self._Tn = min(max(self.T, self._Tg[0]), self._Tg[-1])  # the n model is used inside the fitted range only
 
     def params(self):
-        return dict(T=self.T, s_T=self.s_T, n_layers=self.nl, f2f=self.f2f, t_extrap=self.t_extrap,
+        return dict(T=self.T, s_T=self.s_T, n_layers=self.nl, f2f=self.f2f, extrapolate=self.extrapolate,
+                    extrapolated_in_T=bool(self.T < self._Tg[0]), t_extrap=self.t_extrap,
                     t_high=self.t_high, Tc=self.Tc, p_tc=self.p_tc, Bmax=self.Bmax, c_kind=self.c_kind,
                     T_fit_range=f"{self._Tg[0]:g}-{self._Tg[-1]:g} K")  # fmt: skip
 
@@ -167,6 +180,12 @@ class SenatoreFit(Documented):
         hi = B > self.Bmax
         if not hi.any():
             return np.exp(self._lnic(B, th))
+        if not self.extrapolate:
+            raise ValueError(
+                f"|B| = {B.max():g} T is above the fitted range (0-{self.Bmax:g} T). There is no data there. "
+                "extrapolate=True continues the fit by a power law in B (errors of 20-40 % over a factor 2.7 "
+                "in field); see SenatoreFit."
+            )
         v = self._lnic(np.minimum(B, self.Bmax), th)
         v1 = self._lnic(np.full(B.shape, 0.9 * self.Bmax), th)
         m_loc = -(v - v1) / np.log(1 / 0.9)
