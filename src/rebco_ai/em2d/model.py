@@ -1,5 +1,6 @@
-"""Model2D: thin superconducting or normal sheets in a 2D cross-section (current along z), integral method,
-implicit Euler, Newton.
+"""Model2D: thin superconducting or normal sheets in a 2D cross-section, integral method, implicit Euler,
+Newton. Cartesian (current along z, everything per unit length) or axisymmetric (current along theta, the
+cross-section revolved about the axis, totals); see ``Cartesian`` and ``Axisymmetric``.
 
 Unknowns
   x = [g at the interior nodes of all sheets, I_s (net current of every sheet)],  u_g (voltage per length of
@@ -11,11 +12,13 @@ with Dx: element sheet current density K = dg/ds, P the Galerkin log-kernel matr
 element lengths and C the group-sum matrix (C[g, s] = 1 for sheet s in group g). The end row of sheet s returns
 -u: u = dphi/dz (V/m), E_z = -dA/dt - u.
 
-All quantities SI and per unit length. The model covers the fundamental domain; ``n_copies`` is the number of
-images (full cross-section), and Q, W, Wsrc of a record are for the full cross-section.
+All quantities SI; per unit length in the Cartesian metric, totals in the axisymmetric one (u in V instead of
+V/m, M in H instead of H/m, energies in J instead of J/m). The model covers the fundamental domain;
+``n_copies`` is the number of images (full cross-section), and Q, W, Wsrc of a record are for the full
+cross-section.
 
-Ported from ``sc2d/model.py`` of the research code: the Cartesian, dense, current-driven core. Results agree
-with it to solver tolerance (``tests/unit/test_em2d_model.py``). Not yet ported: the axisymmetric metric,
+Ported from ``sc2d/model.py`` of the research code: the dense, current-driven core in both metrics. Results
+agree with it to solver tolerance (``tests/unit/test_em2d_model.py``, ``test_em2d_axi.py``). Not yet ported:
 iron, circuits with free currents, H-matrix compression (docs/dev/MIGRATION_MAP.md).
 
 The Newton systems are not solved as in the research code (a dense solve per iteration) but by GMRES on the
@@ -39,7 +42,7 @@ import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
 
-from ..kernels import log2d
+from ..kernels import log2d, ring
 from ..linalg.gmres import fgmres
 from ..linalg.stepctl import LTEController
 from ..materials import sheet as _sheet
@@ -66,6 +69,75 @@ class Cartesian:
     def A_uniform(self, B1, B2, xc, yc):
         return B1 * yc - B2 * xc  # A_z of the uniform field (Bx, By)
 
+    def check_mesh(self, E, images):
+        return None
+
+
+class Axisymmetric:
+    """Revolve the cross-section about the x axis, read as the machine axis z, with y read as the radius r.
+    A sheet is then a conical band carrying an azimuthal current; (Bx, By) reads (Bz, Br).
+
+    The equations do not change. Faraday around a ring of radius r gives 2 pi r (E_theta + dA_theta/dt) = U, so
+    what is constant along a sheet is 2 pi r (E + A-dot), not E + A-dot: the circumference goes on the test
+    function, the unknown stays the stream function g (K = dg/ds, net current g(L) - g(0)). That is the entire
+    difference, and it appears in exactly two places:
+
+      the potential matrix     mu0 P (log kernel)   ->   mu0 P (ring kernel, ``kernels.ring``): H instead of H/m
+      a per-element weight     1                    ->   2 pi r, on every voltage and flux the sheets
+                               contribute: h E, Aext and the end-of-step power.
+
+    Everything downstream converts itself: u in V, the residual in V, M in H, the energy book in J.
+
+    Mirror symmetry: about z = 0 only (``log2d.Images.half_even_x()`` for a solenoid, ``half_odd_x()`` for a
+    pair driven in opposition). The axis is the coordinate singularity, not a mirror plane.
+    Field harmonics and the per-unit-length moment have no meaning here; use ``Model2D.bz_axis``, ``field_at``,
+    ``psi_at``, ``moment_z``.
+
+    ``order``: Gauss order of the ring-kernel element integrals of near pairs (8 already saturates; 12 as in the
+    research code). ``graded``: distant pairs get the lower order they need (``ring.potential_matrix_axi``,
+    ``field_matrix_axi``), which makes the setup six times cheaper and changes the entries by 1e-14 relative;
+    False integrates every pair at ``order``, as the research code did."""
+
+    axisym = True
+    name = "axi"
+
+    def __init__(self, order=12, graded=True):
+        self.order, self.graded = int(order), bool(graded)
+
+    def weight(self, xc, yc):
+        if np.any(yc <= 0.0):
+            raise ValueError("axisymmetric sheets must lie at r > 0 (y is the radius)")
+        return 2.0 * np.pi * yc
+
+    def P(self, E, images):
+        return ring.potential_matrix_axi(E, order=self.order, images=images, graded=self.graded)
+
+    def B(self, px, py, E, images):
+        return ring.field_matrix_axi(px, py, E, order=min(self.order, 8), images=images, graded=self.graded)
+
+    def A_uniform(self, B1, B2, xc, yc):
+        """A_theta of a uniform axial field B_z. A uniform B_r is not solenoidal in axisymmetry, so it is
+        refused rather than dropped: for anything but a uniform axial field, pass ``aext``."""
+        if np.any(np.asarray(B2) != 0.0):
+            raise ValueError("a uniform radial field is not solenoidal in axisymmetry; use aext=")
+        return 0.5 * B1 * yc
+
+    def check_mesh(self, E, images):
+        """Sheets must lie at r >= 0. With a mirror about z = 0 the fundamental domain is z >= 0, and a band
+        lying in the plane would be counted twice: a silent factor of two on its current and self inductance."""
+        if np.any(E[:, [1, 3]] < 0.0):
+            raise ValueError("axisymmetric sheets must lie at r >= 0 (y is the radius)")
+        if len(ring.axi_terms(images)) == 1:
+            return
+        z = E[:, [0, 2]]
+        if np.any(z < 0.0):
+            raise ValueError("with a mirror about z = 0 every sheet must lie at z >= 0")
+        if np.any(np.all(z == 0.0, axis=1)):
+            raise ValueError("a sheet element lying in the mirror plane z = 0 would be counted twice; move it off the plane or drop the mirror")
+
+
+_METRICS = {"cart": Cartesian, "axi": Axisymmetric}
+
 
 class Sheet:
     """Straight sheet p1 -> p2 (m) with ``ne`` elements. ``grade`` in [0, 1) refines towards both edges.
@@ -84,18 +156,29 @@ class Sheet:
 
 
 class Model2D:
-    def __init__(self, sheets, groups, images=None, aperture=None, verbose=False, field_ops=True, aext=None):
+    def __init__(self, sheets, groups, images=None, aperture=None, verbose=False, field_ops=True, aext=None, metric="cart"):
         """groups: list of dicts {circuit: int, weight: float} -> I_group = weight * I_circuit(t).
         images: ``kernels.log2d.Images`` (mirror symmetry); default none.
-        aperture: dict(x0, y0, R_ref, npts) for field harmonics.
+        aperture: dict(x0, y0, R_ref, npts) for field harmonics (Cartesian only).
         field_ops: False builds no self-field operators (Kc is then evaluated without the self field).
-        aext: optional callable (t, xc, yc) -> applied potential A_z at the element centres, added to the
-        uniform ``self.Bext`` contribution. This is how an external coil set enters."""
+        aext: optional callable (t, xc, yc) -> applied potential at the element centres (A_z, or A_theta in the
+        axisymmetric metric, where the arguments read (t, z, r)), added to the uniform ``self.Bext``
+        contribution. This is how an external coil set enters.
+        metric: "cart" (per unit length, current along z), "axi" (revolved about x = z, with y = r), or an
+        instance of ``Cartesian`` / ``Axisymmetric``; see ``Axisymmetric`` for what changes."""
         tw = time.time()
         images = log2d.NO_IMAGES if images is None else images
         self.sheets, self.groups, self.images = sheets, groups, images
-        self.metric = Cartesian()
+        if isinstance(metric, str):
+            if metric not in _METRICS:
+                raise ValueError(f"metric must be 'cart' or 'axi', not {metric!r}")
+            metric = _METRICS[metric]()
+        self.metric = metric
         self.n_copies = len(images.terms)
+        if self.metric.axisym:
+            ring.axi_terms(images)  # refuses a mirror in r
+            if aperture is not None:
+                raise ValueError("field harmonics have no meaning in axisymmetry; use bz_axis / field_at")
         ns = len(sheets)
         self.ns = ns
         # ---------------------------------------------------------------- elements and unknown numbering
@@ -138,7 +221,8 @@ class Model2D:
         self.Ne = len(self.h)
         self.xc = 0.5 * (self.E[:, 0] + self.E[:, 2])
         self.yc = 0.5 * (self.E[:, 1] + self.E[:, 3])
-        self.w = self.metric.weight(self.xc, self.yc)
+        self.metric.check_mesh(self.E, images)
+        self.w = self.metric.weight(self.xc, self.yc)  # 1, or the circumference 2 pi r
         self.hw = self.h * self.w  # what multiplies E and Aext; == self.h when Cartesian
         self.Dx = sp.csr_matrix((vals, (rows, cols)), shape=(self.Ne, self.N))
         # ---------------------------------------------------------------- groups
@@ -192,7 +276,7 @@ class Model2D:
             if hasattr(sh.law, "n") or isinstance(sh.law, _sheet.PowerLaw):
                 self.pl_mask[self.esheet == k] = True
         self.aux = np.zeros(self.Ne)  # second per-element material parameter (e.g. stack Cu conductance)
-        self.Bext = None  # callable t -> (Bx, By) uniform applied field
+        self.Bext = None  # callable t -> (Bx, By) uniform applied field; axisymmetric: (Bz, 0)
         self.aext = aext
         # Newton systems: "krylov" = GMRES on the exact Jacobian, preconditioned by a single-precision inverse
         # that is kept until it has cost ``budget`` extra iterations; "direct" = a dense solve per iteration
@@ -229,7 +313,8 @@ class Model2D:
         return self.Dx @ x
 
     def Aext_int(self, t):
-        """Element integrals of the applied potential: h * A, with A = Bx y - By x plus the ``aext`` hook."""
+        """Weighted element integrals of the applied potential: hw * A, with A = Bx y - By x (Cartesian) or
+        B_z r / 2 (axisymmetric), plus the ``aext`` hook."""
         if self.Bext is None and self.aext is None:
             return np.zeros(self.Ne)
         A = np.zeros(self.Ne)
@@ -241,9 +326,9 @@ class Model2D:
         return self.hw * A
 
     def fields(self, x, t):
-        """(Bx, By) at the element centres: self field (average of both sides of the sheet) + uniform applied
-        field. The field of ``aext`` is NOT included: a model driven through ``aext`` with a field-dependent
-        Kc sees only its self field in Kc (as in the research code)."""
+        """(Bx, By) at the element centres, (Bz, Br) in the axisymmetric metric: self field (average of both
+        sides of the sheet) + uniform applied field. The field of ``aext`` is NOT included: a model driven
+        through ``aext`` with a field-dependent Kc sees only its self field in Kc (as in the research code)."""
         c = self._self_field
         if c is not None and np.array_equal(c[0], x):  # the residual and the Kc Jacobian ask at the same x
             bx, by = c[1], c[2]
@@ -681,7 +766,9 @@ class Model2D:
             key = f"group {sh.group}" + (f" ({type(sh.law).__name__})" if len(self.law_of) > 1 else "")
             sheets.setdefault(key, []).append(self.E[el].reshape(-1, 2, 2))
         sheets = {k: np.concatenate(v) for k, v in sheets.items()}
-        rep.add_geometry_2d(sheets, title="Cross-section: fundamental domain", params=dict(
+        axi = self.metric.axisym
+        rep.add_geometry_2d(sheets, title="Meridional section (x = z, y = r): fundamental domain" if axi else "Cross-section: fundamental domain", params=dict(
+            metric=self.metric.name, **(dict(ring_kernel_gauss_order=self.metric.order, ring_kernel_graded=self.metric.graded) if axi else {}),
             sheets=[dict(tag=sh.tag, p1=sh.p1, p2=sh.p2, ne=sh.ne, grade=sh.grade, group=sh.group, law=type(sh.law).__name__) for sh in self.sheets[:400]],
             sheets_listed=min(len(self.sheets), 400), sheets_total=len(self.sheets), groups=self.groups,
             images=[list(tm) for tm in self.images.terms], aperture=None if self.ap is None else {k: self.ap[k] for k in ("x0", "y0", "R_ref")}))  # fmt: skip
@@ -689,7 +776,9 @@ class Model2D:
             n_el = len(self.law_elems[id(law)])
             rep.add_material(law, role=f"sheet law of {n_el} elements")
         rep.add_solver_settings(dict(
-            formulation="thin sheets, stream function per sheet (K = dg/ds), Galerkin log-kernel integral equation, per unit length",
+            formulation="thin conical bands revolved about the axis, stream function per band (K = dg/ds), Galerkin ring-kernel integral "
+            "equation with the circumference 2 pi r as element weight; totals (V, H, J)" if axi
+            else "thin sheets, stream function per sheet (K = dg/ds), Galerkin log-kernel integral equation, per unit length",
             unknowns=self.N, elements=self.Ne, sheets=self.ns, groups=self.ng, images=self.n_copies,
             time_integration="implicit Euler", nonlinear="Newton with backtracking line search, step capped at |dK| <= 2 Kc",
             critical_current_field_dependence=("in the Newton Jacobian (self field)" if self.jc_newton and self.jc_field_dep
@@ -710,8 +799,8 @@ class Model2D:
         rep.add_excitation(t, {f"circuit {c} (A)": Ic[:, c] for c in range(Ic.shape[1])}, title="Circuit currents")
         if self.Bext is not None:
             Bx, By = np.array([self.Bext(tt) for tt in t]).T
-            rep.add_excitation(t, {"Bx (T)": Bx, "By (T)": By}, title="Uniform applied field")
-        unit = "J/m, full cross-section"
+            rep.add_excitation(t, {"Bz (T)": Bx} if self.metric.axisym else {"Bx (T)": Bx, "By (T)": By}, title="Uniform applied field")
+        unit = "J, full magnet" if self.metric.axisym else "J/m, full cross-section"
         rep.add_result("Loss", t, {"Qtr: trapezoid book (quote this)": trace["Qtr"], "Q: implicit Euler's own book": trace["Q"]},
                        xlabel="t (s)", ylabel=unit, note="The two differ by the time-discretisation error of the loss.")  # fmt: skip
         rep.add_result("Magnetic energy of the sheet currents", t, {"W": trace["W"]}, xlabel="t (s)", ylabel=unit)
@@ -726,12 +815,13 @@ class Model2D:
                        dict(data=tr, layout=dict(xaxis=dict(title="position along the sheet (0..1)"), yaxis=dict(title="K / Kc"), height=420)))  # fmt: skip
         rep.rec["counters"] = dict(steps=nsteps, rejected_steps=nrej, **{k: self.stats[k] - stats0[k] for k in self.stats})
         rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[model] ")]
-        rep.add_scalar("[model] loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J/m")
+        rep.add_scalar("[model] loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J" if self.metric.axisym else "J/m")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")
 
     # ------------------------------------------------------------------------------------------- post
     def energy(self, x):
-        """Magnetic energy per unit length of the full cross-section."""
+        """Magnetic energy of the full cross-section: per unit length (J/m), or of the whole magnet (J) in the
+        axisymmetric metric."""
         return 0.5 * float(x @ (self.M @ x)) * self.n_copies
 
     def shielded_state(self, I_groups):
@@ -744,7 +834,8 @@ class Model2D:
         return sla.solve(A, rhs, check_finite=False, overwrite_a=True)[: self.N]
 
     def inductance_uniform(self, chunk_bytes=2e8):
-        """Energy-consistent circuit inductances (H/m, times the groups' ``ell``) of uniform sheet currents:
+        """Energy-consistent circuit inductances (H/m, times the groups' ``ell``; H in the axisymmetric metric,
+        where ``ell`` stays 1) of uniform sheet currents:
         L[c, c'] = sum_{s in c} ell_s w_s profile_s^T M x_c', x_c' = uniform profiles of the sheets of c'
         carrying w I_c' = 1 A. Fundamental domain only (multiply by ``n_copies`` for the full cross-section)."""
         sg = self.sheet_group
@@ -772,6 +863,8 @@ class Model2D:
           half_even_x, aperture on the mirror plane    a1, b2, a3, b4, ... survive; b1, a2, b3, a4, ... vanish
           quarter_odd, aperture at the centre          only a2, a4, a6, ... survive
           quarter_odd, aperture on y = 0 off-centre    all a_n survive, every b_n vanishes"""
+        if self.metric.axisym:
+            raise NotImplementedError("harmonics are Cartesian; use bz_axis / field_at / psi_at")
         if self.ap is None:
             raise ValueError("harmonics need an aperture: Model2D(..., aperture=dict(x0, y0, R_ref, npts))")
         if self.Bext is not None or self.aext is not None:
@@ -788,6 +881,8 @@ class Model2D:
 
     def moment(self, x):
         """Magnetic moment per unit length (A m) of the full cross-section: m = (int y J, -int x J)."""
+        if self.metric.axisym:
+            raise NotImplementedError("the moment per unit length is Cartesian; use moment_z (A m^2)")
         K = self.Dx @ x
         mx = 0.0
         my = 0.0
@@ -795,3 +890,54 @@ class Model2D:
             mx += sg * np.sum(sy * self.yc * K * self.h)
             my += -sg * np.sum(sx * self.xc * K * self.h)
         return np.array([mx, my])
+
+    # ------------------------------------------------------------------------- axisymmetric post-processing
+    # What is measured on a solenoid instead of harmonics: the field on the axis, the field at a point, the flux
+    # function, the total moment. The operators are built per call (a handful of points), not kept.
+    def _require_axi(self, what):
+        if not self.metric.axisym:
+            raise NotImplementedError(f"{what} is axisymmetric; this model was built with metric='cart'")
+
+    def field_at(self, x, pz, pr, t=None):
+        """(Bz, Br) at arbitrary points (T): the field of the sheet currents and, if a time ``t`` is given, the
+        applied field at that time (``Bext``, and ``aext`` differentiated numerically). Points on the axis
+        are allowed (pr = 0); there the field of ``aext`` is not added (it is formed as (1/r) d(r A)/dr)."""
+        self._require_axi("field_at")
+        pz, pr = np.broadcast_arrays(np.atleast_1d(np.asarray(pz, float)), np.atleast_1d(np.asarray(pr, float)))
+        shape = pz.shape
+        pz, pr = pz.ravel(), pr.ravel()
+        bz, br = ring.field_matrix_axi(pz, pr, self.E, images=self.images)
+        K = self.Dx @ x
+        Bz = MU0 * (bz @ K)
+        Br = MU0 * (br @ K)
+        if t is not None:
+            if self.Bext is not None:
+                Bz = Bz + self.Bext(t)[0]
+            if self.aext is not None:  # B_z = (1/r) dpsi/dr, B_r = -(1/r) dpsi/dz by central differences
+                d = 1e-6 * max(1.0, float(np.max(pr)))
+                psi = lambda z, r: r * np.asarray(self.aext(t, z, r), float)
+                rr = np.where(pr > 0.0, pr, 1.0)
+                Bz = Bz + np.where(pr > 0.0, (psi(pz, rr + d) - psi(pz, rr - d)) / (2 * d) / rr, 0.0)
+                Br = Br - np.where(pr > 0.0, (psi(pz + d, rr) - psi(pz - d, rr)) / (2 * d) / rr, 0.0)
+        return Bz.reshape(shape), Br.reshape(shape)
+
+    def bz_axis(self, x, z, t=None):
+        """B_z (T) on the axis: what a Hall probe in the bore of a solenoid reads."""
+        z = np.atleast_1d(np.asarray(z, float))
+        return self.field_at(x, z, np.zeros_like(z), t=t)[0]
+
+    def psi_at(self, x, pz, pr):
+        """psi = r A_theta (T m^2 per radian) of the sheet currents: its contours are the field lines, and
+        2 pi psi is the flux through the circle of radius pr at pz."""
+        self._require_axi("psi_at")
+        pz, pr = np.broadcast_arrays(np.atleast_1d(np.asarray(pz, float)), np.atleast_1d(np.asarray(pr, float)))
+        P = ring.psi_points_axi(pz.ravel(), pr.ravel(), self.E, images=self.images)
+        return (MU0 * (P @ (self.Dx @ x))).reshape(pz.shape)
+
+    def moment_z(self, x):
+        """Axial magnetic moment (A m^2) of the FULL magnet: m_z = int pi r^2 dI = sum pi r_c^2 K h. A total,
+        not a density. A mirror in z does not change r, so the images contribute sum(sign) times the moment of
+        the fundamental domain: 2 for half_even_x, 0 for half_odd_x (a pair driven in opposition has none)."""
+        self._require_axi("moment_z")
+        sg = sum(g for _, g in ring.axi_terms(self.images))
+        return sg * float(np.sum(np.pi * self.yc**2 * (self.Dx @ x) * self.h))

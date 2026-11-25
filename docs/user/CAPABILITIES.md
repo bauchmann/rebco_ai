@@ -5,8 +5,6 @@ planned features are marked as such.
 
 | Feature | Status | Since | Reference test |
 |---|---|---|---|
-| 2D T-V-ψ, Cartesian | planned | | 5-turn coils, 14 T block coil |
-| 2D T-V-ψ, axisymmetric | planned | | |
 | 2D/3D BEM-FEM iron and permanent magnets | planned | | |
 | Mortar coupling between layers | planned | | |
 | 2D/3D thermal, multi-node insulation contacts | planned | | |
@@ -27,5 +25,6 @@ planned features are marked as such.
 | GPU (CUDA) kernels | planned | | |
 | Run reports: one self-contained HTML file per computation (inputs, geometry and material viewers, versions, git state, machine, run statistics, embedded input files and driver, machine-readable record) | available | 0.6.0 | `tests/unit/test_report.py`, `examples/hot_spot_report.py` |
 | 2D thin-sheet screening currents, Cartesian: transport current and uniform applied field, parallel groups (insulated or joined tapes), mirror symmetry, field-dependent Kc in the Newton Jacobian or lagged, fixed or error-driven steps, loss and energy books, harmonics, moment (`em2d.Model2D`). Since 0.8.0 3-6x faster than the research code on the PSI stack (Newton-Krylov; `Model2D.linear = "direct"` is the dense cross-check) | available | 0.7.0, 0.8.0 | `tests/unit/test_em2d_model.py`, `test_gmres.py`, `tests/reference/test_psi_stack.py` |
-| 2D: axisymmetric metric, iron (FEM-BEM), circuits with free currents, H-matrix compression | planned (in the research code, not yet ported) | | |
-| 2D log-kernel integrals (`kernels.log2d`), error-driven step control (`linalg.stepctl`), flexible GMRES (`linalg.gmres`) | available | 0.7.0, 0.8.0 | `tests/unit/test_kernels_log2d.py`, `test_stepctl.py`, `test_gmres.py` |
+| 2D thin-sheet screening currents, axisymmetric (solenoids, pancakes): the same solver with `metric="axi"`, sheets as conical bands about the axis, totals in V, H and J; uniform axial field or any applied potential (`aext`); mirror about z = 0; field on the axis and at points, flux function, axial moment (`bz_axis`, `field_at`, `psi_at`, `moment_z`) | available | 0.9.0 | `tests/unit/test_em2d_axi.py`, `test_kernels_ring.py` |
+| 2D: iron (FEM-BEM), circuits with free currents (finite contact resistance, decays), H-matrix compression | planned (in the research code, not yet ported) | | |
+| 2D log-kernel integrals (`kernels.log2d`), ring-kernel integrals (`kernels.ring`: mutual inductance of rings accurate to 1e-13 at any separation, Galerkin, field, flux function, double layer), error-driven step control (`linalg.stepctl`), flexible GMRES (`linalg.gmres`) | available | 0.7.0, 0.8.0, 0.9.0 | `tests/unit/test_kernels_log2d.py`, `test_kernels_ring.py`, `test_stepctl.py`, `test_gmres.py` |

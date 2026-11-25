@@ -20,8 +20,15 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-25 | PSI stack E1 INS ne 400 (N 2000) | same | 137 s | 39 s | 3.5 | memory-bound: 5.8 GMRES iterations per solve, 3.5 N^2 doubles each |
 | 2026-11-25 | PSI stack E1 INS ne 800 (N 4000), one cycle | same | not run; 0.7.0: 582 s | 145 s | 4.0 against 0.7.0 | 0.7.0 run from `git archive c81ba53`; loss equal to 5e-14 |
 | 2026-11-25 | same cases, `linear = "direct"` | same | — | E1 5.9 s, E3 15.5 s, ne 400 207 s | — | the cross-check path: a dense solve per Newton iteration. Slower than 0.7.0 above N 2000, where 0.7.0 switched to its stale-LU GMRES |
+| 2026-11-25 | Axisymmetric double pancake, 10 turns x 50 elements (N 500), ramp to 300 A + hold, 200 steps; setup + run | same, quiet, default threads | 1.87 + 2.68 = 4.6 s | 0.34 + 0.57 = 0.91 s (0.9.0) | 5.0 | loss equal to 1e-14; setup is the ring-kernel matrices |
+| 2026-11-25 | same, 20 turns x 50 (N 1000) | same | 7.55 + 17.2 = 24.8 s | 1.23 + 3.63 = 4.9 s | 5.1 | 60 % of the in-field critical current |
+| 2026-11-25 | same, 20 turns x 100 (N 2000) | same | 30.3 + 97.3 = 128 s | 4.34 + 27.3 = 31.6 s | 4.0 | 62 of 1672 systems solved directly |
+| 2026-11-25 | same, 20 turns x 200 (N 4000) | same | 109 + 644 = 753 s | 15.8 + 350 = 366 s | 2.1 | 619 of 2336 systems solved directly, 11.7 Newton iterations per step: see below |
+| 2026-11-25 | same, `Axisymmetric(graded=False)` | same | — | setup 2.04 s (N 500), 8.10 s (N 1000); run unchanged | — | the research code's uniform Gauss order: setup 6x slower |
+| 2026-11-25 | same, `linear = "direct"` | same | — | run 1.90 s (N 500), 13.0 s (N 1000) | — | the cross-check path |
 
-Reproduce a row with `python docs/dev/profile_2d/time_psi.py CASE [krylov|direct]`.
+Reproduce a PSI row with `python docs/dev/profile_2d/time_psi.py CASE [krylov|direct]`, an axisymmetric one
+with `python docs/dev/profile_2d/time_axi.py NT NE [graded=0] [linear=direct] [old=/path/to/research/code]`.
 
 **Caveat on the 2026-11-25 rows at N = 4000.** A video call started on the machine during that afternoon. The
 0.8.0 times up to N = 2000 were reproduced several times before and during it and agree. The 0.7.0 time at
@@ -29,3 +36,43 @@ N = 4000 (582 s) and the last 0.8.0 time (145 s; 158-164 s for two earlier varia
 during the call but before it loaded the machine visibly. Later the same afternoon the load multiplied every
 time by 4-6 (E1: 7.1 s instead of 1.19 s, code unchanged), which shows how much a busy machine can distort a
 BLAS-bound run. Treat "4.0" as "about 4"; re-measure both on a quiet machine before quoting it.
+
+## Axisymmetric setup: Gauss order graded by distance (0.9.0)
+
+In the Cartesian metric the element integrals are closed forms and the setup is negligible (0.1 s for the
+potential matrix at 1000 elements). In the axisymmetric one every pair needs a quadrature over the ring kernel,
+and the research code used 12 x 13 points for every pair: 6.6 s at 1000 elements with one mirror image, more
+than the run itself once the solver was fast.
+
+Measured on 4000 random pairs per class (element lengths 1e-5 to 1e-2 m, radii from half a length to 3000
+lengths, any orientation), the largest relative error of an n x n rule against order 24, by
+q = (distance to the nearest singularity of the kernel) / (length of the longer element), where the
+singularities are the other element and its image in the axis:
+
+| q | n = 2 | 3 | 4 | 5 | 6 | 7 | 8 | used |
+|---|---|---|---|---|---|---|---|---|
+| 2-3 | 1e-3 | 2e-5 | 2e-7 | 3e-10 | 2e-11 | 4e-13 | 1e-14 | 8 |
+| 3-4 | 6e-4 | 1e-6 | 1e-8 | 5e-11 | 2e-13 | 1e-14 | | 7 |
+| 4-6 | 3e-4 | 6e-7 | 2e-9 | 3e-12 | 1e-14 | | | 6 |
+| 6-20 | 1e-4 | 3e-8 | 6e-11 | 4e-14 | | | | 5 |
+| 20-200 | 2e-6 | 2e-10 | 3e-14 | | | | | 4 |
+| above 200 | 3e-8 | 5e-14 | | | | | | 3 |
+
+(The floor of 1e-14 to 5e-14 is the rounding of the kernel's elliptic branch.) Pairs with q <= 2 keep the full
+order with the singular split. On a tightly wound pancake (10 turns x 50 elements, one image) the potential
+matrix takes 0.26 s instead of 1.84 s and the two field operators 0.30 s instead of 0.73 s (at 1000 elements);
+entries agree with the uniform rule to 2e-14 and 5e-14.
+
+This table could only be measured after the kernel itself was repaired: with the research code's
+elliptic-integral form at every modulus the floor of the same table was 1e-11 to 1e-10 at q = 10-50, 1e-9 at
+50-200, 1e-8 at 200-1000 and 1e-2 beyond: the kernel's own cancellation (`MIGRATION_MAP.md`, 0.9.0).
+
+## Fine meshes on a self-field-limited coil (0.9.0, open)
+
+The double pancake at 200 elements per turn (N 4000) needs 11.7 Newton iterations per step (6.2 at 50 elements
+per turn) and 26 % of its Newton systems go to the direct double-precision solve because the single-precision
+inverse is rejected (208 times). That is the behaviour of PSI case E3, here at 60 % of the critical current,
+and it makes the run 13x slower than at N 2000 for the same number of steps (the research code: 6.6x); on the PSI stack (case E1, no
+fallbacks) the same doubling cost 7x per step. Not investigated: whether it is the 6 um edge elements (their tangents span more decades), the strong Kc(B)
+coupling of a coil (0.35 T of self field, Kc down by 4 to 5), or both. Loss differences between the meshes:
+8e-4 from 50 to 100 elements per turn, 4e-4 from 100 to 200, so the fine mesh buys little here.

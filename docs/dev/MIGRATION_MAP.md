@@ -27,7 +27,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | Old module | Lines | Purpose | Status | Reference test (old) | Traps to carry (parent CLAUDE.md) |
 |---|---|---|---|---|---|
 | `sc2d/kernels.py` | 274 | 2D log kernel: segment–segment Galerkin, potential and field at points, images | port | `tests/test_kernels.py` | |
-| `sc2d/kernels_axi.py` | 526 | ring kernel analogue | port | `tests/test_kernels_axi.py` | double subtraction on the diagonal; switch the singular split off in the far field; self-term cross-check |
+| `sc2d/kernels_axi.py` | 526 | ring kernel analogue | **ported 0.9.0** (`kernels/ring.py`), except `dl_linear_axi` (the iron's double layer: with the iron, see below) | `tests/test_kernels_axi.py`, ported to `tests/unit/test_kernels_ring.py` | all three fixed in the old code already and carried as tests: double subtraction on the diagonal; singular split off in the far field; self-term cross-check |
 | `striation/nearfield_nb.py` | 122 | exact near-field Galerkin integrals on triangles (numba) | port → C++ | `tests/test_surfT_solver.py` | |
 | `striation/bsfield.py` | 225 | Biot-Savart of surface currents on triangles, tree code | port, or replace by Rat MLFMM | — | centroid point sources wrong near thin triangles: always with `bsnear` |
 | `striation/bsnear.py` | 98 | exact near field for `bsfield` | merge into the above | `tests/test_bsnear.py` | |
@@ -221,7 +221,8 @@ read off the import graph and the job records:
 |---|---|---|---|
 | `kernels/log2d.py` | `sc2d/kernels.py`, complete | 1e-10 (and independent quadrature tests) | — |
 | `linalg/stepctl.py` | `striation/stepctl.py`, complete | used inside the model runs below | — |
-| `em2d/model.py` | `sc2d/model.py`: `Sheet`, `Model2D` Cartesian dense core (`step`, `run`, books, `harmonics`, `moment`, `shielded_state`, `inductance_uniform`) | bit for bit on seven small runs and on PSI E1-E3 | `Axisymmetric`, `CompressedM`/`CompressedOp`, iron hooks, `step_circ`, `step_net`, the axisymmetric post-processing; the `SC2D_NO_EQUIL` switch (dropped) |
+| `em2d/model.py` | `sc2d/model.py`: `Sheet`, `Model2D` dense core in both metrics (`step`, `run`, books, `harmonics`, `moment`, `shielded_state`, `inductance_uniform`; since 0.9.0 `Axisymmetric`, `field_at`, `bz_axis`, `psi_at`, `moment_z`) | bit for bit on seven small runs and on PSI E1-E3 (0.7.0); six axisymmetric runs to 1e-14 with the direct solve, 1e-13 with the default (0.9.0) | `CompressedM`/`CompressedOp` and the metric's `pair_kernel`s, iron hooks and `bem_pot`, `step_circ`, `step_net`; the `SC2D_NO_EQUIL` switch (dropped) |
+| `kernels/ring.py` | `sc2d/kernels_axi.py`: filament kernel, Galerkin, field and flux function of a band, their matrices | 1e-10 where the old code was accurate; documented differences in the far field, below | `dl_linear_axi` (with the iron) |
 | `benchmarks/psi_stack.py` | `sc2d/models/psi_stack.py` | bit for bit | — |
 
 **0.8.0: the linear solve is no longer the research code's.** `Model2D._lin_solve` was a dense solve per
@@ -233,3 +234,39 @@ two element vectors (cx, cy) instead of the dense matrix R.
 
 Benchmark definitions live in `rebco_ai.benchmarks` (shipped, so that anyone can run them), not in `examples/`
 as first planned.
+
+**0.9.0: the axisymmetric metric.** `kernels/ring.py` and the `Axisymmetric` metric of `Model2D`, with the old
+tests ported (`test_kernels_ring.py`, `test_em2d_axi.py`). Three things are not the research code's, all in the
+far field:
+
+- `m_ring` and `ring_b` sum power series for k^2 < 0.2 instead of using elliptic integrals at every modulus.
+  The old forms are exact but cancel: m loses 16 eps / k^4 of relative accuracy (two terms of size 1/k cancel
+  to k^3: 2e-12 for rings ten radii apart, everything at 1e4 radii), B_r 30 eps / k^4, B_z 4 eps / k^2. The
+  absolute error was always small against the near terms, so no dense result of the old code is affected, but
+  it is a relative noise floor under the distant entries of a long solenoid's matrices, the kind that defeats
+  low-rank compression (the old notes record exactly that failure for the singular split). Checked against
+  60-digit arithmetic: 1e-15 on the series, 9e-14 on the elliptic branch. Two entries of the reference set
+  differ from the old code for this reason (1.1e-10 in m, 4.8e-9 in B_r), within the old code's own bound.
+- `seg_field_axi` drops the line-current split away from the band (the old code gated only the second
+  subtraction): far away the split adds and removes (d/a)^2 times the answer.
+- `potential_matrix_axi` and `field_matrix_axi` grade the Gauss order by distance (3 to 8 points per segment
+  for distant pairs; the full order with the singular split for near ones) instead of the full order
+  everywhere: P 7x and the field operators 2.4x faster to assemble, entries equal to 5e-14 relative.
+  `graded=False` is the old rule.
+
+**Defect found in the old `dl_linear_axi`, not ported.** The field of the double layer (the gradient of the
+boundary representation the iron coupling uses) is wrong next to the axis: for an edge 1.25 edge lengths from
+the axis and a point as far from the edge, B_z is off by 44 % at r = 2.5e-4 edge lengths, by 1e-4 at 2.5e-3 and
+right (3e-8) from 2.5e-2. The value D itself is right (1e-10 against brute-force quadrature). Cause: the
+remainder is differentiated by central differences with coefficients that go like sqrt(r); their truncation
+error, divided by r, swamps the answer. The on-axis branch (2 D / ha^2 at ha = 0.05 edge lengths) is off by
+1e-3 for the same edge, not the 1e-6 its docstring states, because D is r^2 only well inside the edge's own
+radius. Fix when porting the iron: difference the remainder with the coefficients frozen and add their
+derivative analytically, acting on (closed form - Gauss) of the two subtracted pieces; then take the axis value
+at a tiny radius. This matters for a field point within 1 % of an edge length of the axis and within two edge
+lengths of iron, so the old ball benchmark and the screening-solenoid yoke were probably not affected; nobody
+has checked.
+
+Old tests not carried: the two that step a free decay through `step_circ` (the L/R ring and the four-pancake
+spectrum). The same L-R network is tested through prescribed currents and the voltages they return
+(`test_coupled_rings_return_the_voltages_of_their_L_R_network`); the decay tests come back with the circuits.

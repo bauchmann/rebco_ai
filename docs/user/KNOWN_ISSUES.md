@@ -4,6 +4,50 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.9.0 (2D solver: axisymmetric metric)
+
+- **Axisymmetric results are totals, not per unit length.** With `metric="axi"` a group voltage is the turn
+  voltage in V, `M` is in H, and `Q`, `Qtr`, `W`, `Wsrc`, `inductance_uniform` are for the whole magnet in J and
+  H. The Cartesian metric is unchanged (V/m, H/m, J/m). Mixing the two up is a factor of a circumference.
+- **Still not ported: circuits with free currents, iron, compression.** In axisymmetry that means: every turn
+  carries a prescribed current (series), or turns of one group share it freely (parallel, zero resistance
+  between them). A finite turn-to-turn contact resistance, a discharge, a decay or a quench cannot be computed
+  yet. Models with more than a few thousand unknowns need compression.
+- **The field of `aext` does not enter Kc** (as in 0.7.0), and here it matters more: a coil inside the field of
+  another coil that is given as a potential sees only its OWN field in Kc(B). A uniform axial background field
+  (`Bext`) does enter. Until this is closed, put the other coil into the model as sheets, or use a law whose Kc
+  is evaluated at the known background field.
+- **`field_at(..., t=...)` does not add the field of `aext` on the axis** (it is formed as (1/r) d(r A)/dr);
+  evaluate a small radius away. The field of the sheet currents and of `Bext` is exact on the axis.
+- **A group voltage is only as accurate as the linear solve when Newton has nothing to iterate on.** With one
+  element per sheet and prescribed currents the state is fixed by the constraint, and the voltage comes from a
+  single GMRES solve: 1e-6 of the largest voltage (measured 4e-8 to 9e-8), not 1e-12. Same in the Cartesian
+  metric since 0.8.0. `linear = "direct"` gives rounding accuracy.
+- **Finely meshed, strongly self-field-limited coils make the linear solver fall back often.** On the test
+  double pancake (20 turns at 60 % of the in-field critical current) 0, 4 and 26 % of the Newton systems were
+  solved directly with 50, 100 and 200 elements per turn (1000, 2000, 4000 unknowns; elements refined to 6 um
+  at the tape edges at the finest), and the Newton iterations per step grew from 6.2 to 8.4 to 11.7. The
+  results are unaffected (losses agree with the old code to 1e-14 at every size) but the run at 4000
+  unknowns took 350 s where 2000 took 27 s, and the gain over the research code shrank from 5x to 2x. Watch `stats["direct_solves"]`, and do not refine beyond need:
+  going from 50 to 100 elements per turn changed the loss by 8e-4, from 100 to 200 by 4e-4.
+- **The far-field entries of the ring matrices are not those of the research code**, where they differ by
+  more than rounding it is the research code that was off: its mutual inductance lost 16 eps / k^4 of relative
+  accuracy for rings far apart compared with their radius (2e-12 at ten radii, 2e-8 at a hundred), its radial
+  field twice that. Model results agree with the research code to 1e-13 (the error was never large against the
+  near terms). `Axisymmetric(graded=False)` restores its uniform Gauss order, not its rounding.
+- **Relative accuracy of the ring kernels: 1e-13 on the elliptic branch (k^2 >= 0.2), 1e-15 on the series.**
+  B_z changes sign on a cone around every ring; relative accuracy means nothing there.
+- **The graded Gauss order was measured for element lengths of 1e-5 to 1e-2 m and radii from half an element
+  length upward** (largest error 5e-14 against order 24). An element closer to the axis than twice its length
+  is integrated at the full order. A sheet may end on the axis but may not lie on it; a sheet ending on the
+  axis is not covered by a test.
+- **The iron's double-layer kernel (`dl_linear_axi`) is not in this release**, and the research code's version
+  has a defect next to the axis: its field is wrong by 44 % at 2.5e-4 edge lengths from the axis, 1e-4 at
+  2.5e-3, right from 2.5e-2 (for an edge about one length from the axis and a point as far from the edge); the
+  on-axis value is off by 1e-3, not 1e-6. Anyone using the research code's axisymmetric iron should not read
+  the iron's field contribution that close to the axis. Details and the fix: `docs/dev/MIGRATION_MAP.md`.
+- **Harmonics and `moment` raise in axisymmetry**; use `bz_axis`, `field_at`, `psi_at`, `moment_z`.
+
 ## 0.8.0 (2D solver: Newton-Krylov linear solves)
 
 - **Results changed at the level of the solver tolerance, not beyond.** The Newton systems are now solved by
@@ -27,7 +71,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## 0.7.0 (first solver: 2D Cartesian)
 
-- **Only the Cartesian, dense, current-driven core of the 2D solver is ported.** Not yet: axisymmetry, iron,
+- **Only the Cartesian, dense, current-driven core of the 2D solver is ported.** (Axisymmetry: 0.9.0.) Not yet: axisymmetry, iron,
   circuits with free currents (voltage sources, resistors, diodes), H-matrix compression. `Model2D` has no
   such arguments yet.
 - **No speed-up yet.** The port is the old algorithm line for line: same results to the last bit, same run

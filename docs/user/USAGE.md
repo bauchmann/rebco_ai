@@ -1,6 +1,6 @@
 # Usage
 
-To be written as the first solver is ported. It will cover:
+Still to be written:
 
 - installation (Mac, lxplus with the LCG view, a GPU node);
 - the structure of a study: geometry → conductor and material laws → excitation → solver settings →
@@ -154,3 +154,37 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
   double-precision solve per Newton iteration, 3-5x slower); the two must agree to the Newton tolerance.
   `model.stats` counts the work; `direct_solves` and `poor_preconditioners` above a few percent of
   `linear_solves` mean the run passes through ill-conditioned states (currents far above Ic).
+
+## The same model in axisymmetry (solenoids, pancakes)
+
+```python
+from rebco_ai.em2d import Model2D, Sheet
+from rebco_ai.kernels.log2d import Images
+
+# x is read as the machine axis z, y as the radius r. A turn wound face-on is a sheet along z at its radius.
+turns = [Sheet((0.2e-3, 0.02 + j * 0.15e-3), (4.2e-3, 0.02 + j * 0.15e-3), law, group=j, ne=50, grade=0.7) for j in range(20)]
+model = Model2D(turns, groups=[dict(circuit=0, weight=1.0)] * 20, metric="axi", images=Images.half_even_x())
+out = model.run(current, t_end=200.0, breakpoints=[100.0], record=[100.0, 200.0], dI_max=5.0, dt_max=50.0, report=rep)
+
+x = out[-1]["x"]
+model.bz_axis(x, [0.0, 0.01])                 # T on the axis: what a Hall probe in the bore reads
+model.field_at(x, z, r)                       # (Bz, Br) anywhere, the axis included
+model.psi_at(x, z, r)                         # r A_theta; its contours are the field lines
+model.moment_z(x)                             # A m^2 of the whole magnet
+```
+
+- **Units become totals.** A group voltage `u` is the turn voltage in V (not V/m), `M` is in H, and `Q`, `Qtr`,
+  `W`, `Wsrc` are in J for the whole magnet (not J/m). Nothing has to be multiplied by a length.
+- **Each turn is a closed ring.** Turns in series are one group each with `weight=1.0`, as above: they carry the
+  same current and each returns its own voltage. One group for several turns means they are joined in parallel.
+  A finite turn-to-turn contact resistance needs circuits with free currents, which are not ported yet.
+- **Symmetry: a mirror about z = 0 only.** `Images.half_even_x()` for a solenoid about its midplane (model the
+  half at z > 0), `Images.half_odd_x()` for two coils in opposition. The axis is not a mirror plane. A sheet
+  must not lie in the mirror plane or cross it. Records are for both halves; `u` is the full turn voltage.
+- **Applied field:** `model.Bext = lambda t: (Bz, 0.0)` is a uniform axial field; a uniform radial field does not
+  exist in axisymmetry and is refused. Anything else enters as a potential, `Model2D(..., aext=f)` with
+  `f(t, z, r)` returning A_theta at the element centres, for instance of an outer coil:
+  `MU0 * I(t) * ring.ring_a_theta(a, z_coil, r, z)` from `rebco_ai.kernels.ring`.
+- **No harmonics.** `harmonics` and `moment` are Cartesian and raise here; the four functions above replace them.
+- `metric=Axisymmetric(order=12, graded=False)` (from `rebco_ai.em2d`) integrates every pair of elements at
+  the full Gauss order, as the research code did: six times slower to set up, same result to 1e-13.
