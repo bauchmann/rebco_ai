@@ -1,0 +1,30 @@
+         4206828 function calls (4203852 primitive calls) in 39.508 seconds
+
+   Ordered by: internal time
+   List reduced from 277 to 22 due to restriction <22>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     2848   20.413    0.007   20.413    0.007 {built-in method scipy.linalg._batched_linalg._solve}
+     2848    5.227    0.002    6.063    0.002 sc2d/model.py:156(_equilibrate)
+     2848    3.124    0.001    8.349    0.003 sc2d/model.py:865(dense)
+    14249    2.303    0.000    2.303    0.000 {method 'ravel' of 'numpy.ndarray' objects}
+     2848    2.228    0.001    2.717    0.001 sc2d/model.py:751(_kc_jacobian)
+     5696    1.396    0.000    1.396    0.000 {built-in method scipy.sparse._sparsetools.csr_matvecs}
+     6498    0.874    0.000    0.926    0.000 sc2d/model.py:492(fields)
+    24767    0.815    0.000    0.815    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+    62128    0.605    0.000    0.605    0.000 {built-in method numpy.zeros}
+     3648    0.265    0.000    0.558    0.000 sc2d/model.py:525(residual)
+    15042    0.154    0.000    0.154    0.000 sc2d/materials.py:36(__call__)
+    38638    0.114    0.000    0.172    0.000 scipy/sparse/_sputils.py:263(get_index_dtype)
+      800    0.096    0.000   39.347    0.049 sc2d/model.py:534(step)
+     4449    0.094    0.000    0.094    0.000 sc2d/materials.py:106(E)
+24391/21543    0.063    0.000    0.555    0.000 scipy/sparse/_compressed.py:30(__init__)
+     3650    0.054    0.000    0.685    0.000 sc2d/model.py:505(update_kc)
+     2848    0.052    0.000    0.192    0.000 scipy/sparse/_construct.py:319(diags_array)
+     2848    0.048    0.000   20.601    0.007 scipy/linalg/_basic.py:57(solve)
+     2848    0.047    0.000   35.063    0.012 sc2d/model.py:853(_lin_solve)
+     5696    0.044    0.000    0.044    0.000 {built-in method scipy.sparse._sparsetools.csr_matmat}
+    27586    0.041    0.000    0.135    0.000 scipy/sparse/_compressed.py:387(_matmul_vector)
+    24391    0.040    0.000    0.136    0.000 scipy/sparse/_compressed.py:166(check_format)
+
+

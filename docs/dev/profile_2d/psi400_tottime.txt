@@ -1,0 +1,30 @@
+         15292226 function calls (15291552 primitive calls) in 137.132 seconds
+
+   Ordered by: internal time
+   List reduced from 315 to 22 due to restriction <22>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+    42322   65.705    0.002   65.766    0.002 scipy/linalg/_decomp_lu.py:193(_lu_solve)
+    38148   18.829    0.000   21.607    0.001 sc2d/model.py:887(mv)
+      594   15.284    0.026   15.285    0.026 scipy/linalg/_decomp_lu.py:19(lu_factor)
+     3581   10.800    0.003   12.773    0.004 sc2d/model.py:751(_kc_jacobian)
+      594    4.521    0.008    5.271    0.009 sc2d/model.py:156(_equilibrate)
+     7973    3.807    0.000    3.866    0.000 sc2d/model.py:492(fields)
+    89431    3.467    0.000    3.467    0.000 {method 'ravel' of 'numpy.ndarray' objects}
+      594    2.566    0.004    7.943    0.013 sc2d/model.py:865(dense)
+     3580    1.485    0.000   81.371    0.023 scipy/sparse/linalg/_isolve/iterative.py:592(gmres)
+     1188    1.327    0.001    1.327    0.001 {built-in method scipy.sparse._sparsetools.csr_matvecs}
+     4390    1.091    0.000    1.476    0.000 sc2d/model.py:525(residual)
+    21541    0.782    0.000    0.782    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+   309148    0.540    0.000    0.540    0.000 {built-in method numpy.zeros}
+   215446    0.479    0.000    0.479    0.000 {built-in method scipy.sparse._sparsetools.csr_matvec}
+   262374    0.321    0.000    1.243    0.000 scipy/sparse/_compressed.py:387(_matmul_vector)
+    18716    0.294    0.000    0.294    0.000 sc2d/materials.py:36(__call__)
+    42916    0.248    0.000   81.573    0.002 scipy/_lib/_util.py:1102(wrapper)
+    53476    0.230    0.000    0.344    0.000 scipy/sparse/_sputils.py:263(get_index_dtype)
+    41728    0.212    0.000   65.466    0.002 sc2d/model.py:973(<lambda>)
+        1    0.206    0.206  136.803  136.803 sc2d/model.py:995(run)
+    79876    0.205    0.000   87.816    0.001 scipy/sparse/linalg/_interface.py:312(_shared_matvec)
+     5191    0.168    0.000    0.168    0.000 sc2d/materials.py:106(E)
+
+

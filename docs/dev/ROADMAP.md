@@ -15,12 +15,15 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [ ] Materials: Ic fits (Fleiter with the low-field fix, Senatore Lorentzian/Gaussian fitter, RRI datasets
       13708690 and 23536374, SST, SuperPower), cp, k, ρ — each with
       its data source and validity range recorded in the report
-- [ ] Profiling study on the 2D reference cases: where does the time go in the old code; which kernels
-      go to C++/CUDA, and what can Rat supply (H-matrix/MLFMM, Biot-Savart)
+- [x] Profiling study of the old 2D code (`PROFILE_2D.md`): 80-90 % dense linear algebra, kernels < 1 %;
+      2D stays in Python, C++/CUDA is a 3D matter
+- [ ] Rat MLFMM GPU benchmark on lxplus against the H-matrix (open since `PROFILE_3D.md`), before Phase 3
 - [ ] Cluster job flow (D8): EOS drop box + scheduled job on lxplus, replacing the ssh bridge
 
 ## Phase 2 — 2D core (D5)
 - [ ] T-V-ψ thin-sheet, Cartesian and axisymmetric
+- [ ] Solver options 1-3 of `PROFILE_2D.md` (explicit-inverse preconditioner, fewer factorisations,
+      assembly overhead), each measured against the baselines in `PERFORMANCE.md`
 - [ ] Reference: PSI 5-tape straight stack (E1–E3); 14 T block-coil cross-section (`../block_benchmark`)
 - [ ] BEM-FEM non-linear iron and permanent magnets
 - [ ] Mortar coupling between layers

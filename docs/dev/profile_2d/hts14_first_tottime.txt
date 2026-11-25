@@ -1,0 +1,30 @@
+         17653047 function calls (17634017 primitive calls) in 540.713 seconds
+
+   Ordered by: internal time
+   List reduced from 345 to 22 due to restriction <22>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      718  185.487    0.258  185.489    0.258 scipy/linalg/_decomp_lu.py:19(lu_factor)
+    19807  157.913    0.008  157.955    0.008 scipy/linalg/_decomp_lu.py:193(_lu_solve)
+    83745   45.239    0.001   45.239    0.001 {method 'ravel' of 'numpy.ndarray' objects}
+    17849   43.649    0.002   45.745    0.003 sc2d/model.py:887(mv)
+      718   21.892    0.030   78.557    0.109 sc2d/model.py:865(dense)
+      718   18.802    0.026   23.609    0.033 sc2d/model.py:156(_equilibrate)
+     1243   15.295    0.012   19.124    0.015 sc2d/model.py:751(_kc_jacobian)
+     4560   12.407    0.003   12.407    0.003 {built-in method scipy.sparse.linalg._dsolve._superlu.gstrf}
+     2679    9.570    0.004    9.570    0.004 {built-in method scipy.sparse._sparsetools.csr_matvecs}
+     2681    6.362    0.002    6.793    0.003 sc2d/model.py:492(fields)
+   248820    5.058    0.000    5.058    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+   180296    2.435    0.000    2.435    0.000 {built-in method numpy.zeros}
+     1437    1.732    0.001    2.134    0.001 sc2d/model.py:525(residual)
+     1240    1.450    0.001  187.477    0.151 scipy/sparse/linalg/_isolve/iterative.py:592(gmres)
+    18240    0.945    0.000    0.945    0.000 {built-in method numpy._core._multiarray_umath.c_einsum}
+     4692    0.754    0.000    0.754    0.000 {method 'solve' of 'SuperLU' objects}
+     4560    0.654    0.000    0.654    0.000 {built-in method scipy.sparse._sparsetools.csr_sort_indices}
+     6410    0.647    0.000    0.647    0.000 sc2d/materials.py:51(jc)
+   103482    0.454    0.000    0.454    0.000 {built-in method scipy.sparse._sparsetools.csr_matvec}
+     4560    0.437    0.000    3.334    0.001 sc2d/iron.py:353(_fem)
+   149867    0.425    0.000    0.705    0.000 scipy/sparse/_sputils.py:263(get_index_dtype)
+     9122    0.418    0.000    0.418    0.000 {built-in method scipy.sparse._sparsetools.coo_tocsr}
+
+

@@ -1,0 +1,30 @@
+         11312855 function calls (11311683 primitive calls) in 176.759 seconds
+
+   Ordered by: internal time
+   List reduced from 378 to 22 due to restriction <22>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+    96488  121.596    0.001  121.654    0.001 sc2d/../striation/hmat.py:480(apply)
+    24281   36.615    0.002   36.615    0.002 {method 'solve' of 'SuperLU' objects}
+       87   10.738    0.123  173.615    1.996 scipy/sparse/linalg/_isolve/iterative.py:592(gmres)
+    23947    2.150    0.000  125.564    0.005 sc2d/model.py:887(mv)
+      244    0.899    0.004    0.899    0.004 {built-in method scipy.sparse.linalg._dsolve._superlu.gstrf}
+   120656    0.475    0.000    0.475    0.000 {built-in method scipy.sparse._sparsetools.csr_matvec}
+    24070    0.373    0.000  122.494    0.005 sc2d/model.py:250(__matmul__)
+   147941    0.313    0.000    0.313    0.000 {built-in method numpy.zeros}
+  1740416    0.313    0.000    0.313    0.000 {method 'conj' of 'numpy.generic' objects}
+   144939    0.203    0.000    1.145    0.000 scipy/sparse/_compressed.py:387(_matmul_vector)
+    47981    0.161    0.000  162.839    0.003 scipy/sparse/linalg/_interface.py:312(_shared_matvec)
+    24034    0.151    0.000   36.733    0.002 sc2d/model.py:947(<lambda>)
+    30870    0.146    0.000    0.229    0.000 scipy/sparse/_sputils.py:263(get_index_dtype)
+    48155    0.093    0.000    0.209    0.000 numpy/linalg/_linalg.py:2615(norm)
+   146151    0.093    0.000    0.197    0.000 numpy/_core/numeric.py:1911(isscalar)
+25664/25650    0.085    0.000    0.741    0.000 scipy/sparse/_compressed.py:30(__init__)
+    48155    0.078    0.000    0.078    0.000 {method 'dot' of 'numpy.ndarray' objects}
+  1764087    0.077    0.000    0.077    0.000 numpy/_core/multiarray.py:751(dot)
+   636713    0.076    0.000    0.142    0.000 {built-in method builtins.isinstance}
+   145129    0.072    0.000    1.396    0.000 scipy/sparse/_base.py:875(_matmul_dispatch)
+    47981    0.067    0.000    0.122    0.000 scipy/_external/array_api_extra/_lib/_funcs.py:223(broadcast_shapes)
+    24372    0.063    0.000    0.784    0.000 scipy/sparse/_csr.py:22(transpose)
+
+

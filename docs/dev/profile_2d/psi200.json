@@ -1,0 +1,17 @@
+{
+ "case": "psi",
+ "params": {
+  "ne": "200"
+ },
+ "wall_s": 39.68525314331055,
+ "setup_s": 0.08717489242553711,
+ "N": 1000,
+ "Ne": 1000,
+ "n_factor": 0,
+ "n_gmres": 0,
+ "peak_rss_GB": 0.32284672,
+ "machine": "arm64",
+ "numba_threads": null,
+ "veclib_threads": null,
+ "Q": 0.0012767798532273842
+}

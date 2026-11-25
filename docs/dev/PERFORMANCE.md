@@ -6,3 +6,6 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 
 | Date | Case | Machine | Old code | New code | Speed-up | Notes |
 |---|---|---|---|---|---|---|
+| 2026-11-25 | PSI stack INS ne 200 (N 1000) | MacBook Pro M5 Pro, default threads | 40 s (lxplus record: 315 s) | — | — | baseline for the port; `PROFILE_2D.md` |
+| 2026-11-25 | PSI stack INS ne 400 (N 2000) | same | 137 s (lxplus: 529 s) | — | — | baseline |
+| 2026-11-25 | HTS14 `dev_par`, first ramp + plateau (N 4560) | same | 547 s (lxplus: 2713 s) | — | — | baseline; ramp loss 102.92 kJ/m |
