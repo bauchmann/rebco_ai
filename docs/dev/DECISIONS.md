@@ -15,6 +15,12 @@ kernel lands the package is pure Python (numba allowed) so CI stays simple.
 Consequences: the Mac has no CUDA (Apple GPU), so every kernel needs a CPU path that is tested on every
 push. CUDA paths are tested with `-m gpu` on a machine that has one (lxplus GPU nodes / HTCondor).
 
+**Refined 2026-11-25 (B. Auchmann), after `PROFILE_2D.md`:** the 2D core (`em2d`) stays in Python/NumPy.
+Its time is 80–90 % dense linear algebra already running in LAPACK/BLAS, and kernel integrals are under 1 %,
+so compiled 2D kernels would gain nothing. C++/CUDA is reserved for 3D (`em3d`, volume eddy currents),
+where the matrix–vector product dominates. A GPU dense back-end for the largest 2D models remains an
+option to be measured, not a plan.
+
 ## D3 — Run reports (2026-11-24, B. Auchmann)
 Every computation writes one self-contained, offline HTML file: inputs, material laws, Ic fit,
 thermal and electrical properties, runtime, memory, code versions and first interactive plots.
