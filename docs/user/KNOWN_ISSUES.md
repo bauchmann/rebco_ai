@@ -46,17 +46,27 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   `growth=1.1`, 2.8 % with 1.05, 0.8 % with 1.02 from 0.2 ms; `lte=dict(rtol=1e-3)` 1.8 %, `rtol=1e-4` 1.0 %.
   The turns ended at 27.8 K instead of 28.4 K (from 20 K). **How to recognise it:** compare the change of
   `Dnum` over the discharge with the change of `W`. **Workaround:** `growth` near 1 or `lte` when the
-  temperature matters; `Enet` (the trapezoid book of the same contact power) was within 0.2 to 6 % of the
-  released energy on the same runs. **Adding `Dnum` to the heat is not the remedy** (examined 2026-11-26,
+  temperature matters. `Enet` (the trapezoid book of the same contact power) is as far off in the other
+  direction (+17 %, +10 %, +3 % where the heat is -13 %, -7.5 %, -2.8 %); an earlier version of this entry
+  said it was within 0.2 to 6 %, which was an accident of a terminal current that jumped (next entry but
+  one). **Adding `Dnum` to the heat is not the remedy** (examined 2026-11-26,
   `../dev/PROFILE_2D.md`, "Which loss book"): it is exact on a free decay and wrong by factors whenever a
   supply is connected (heat +70 % while charging through contacts, loss x 3.3 on a current ramp), because
   there it is the error of Euler's book of the supply's work, not heat.
 - **No loss book is the right one everywhere.** On a superconducting current ramp at 10 steps Euler's own
   book (`Q`) was 2.8 % high and the trapezoid book (`Qtr`) 14.5 % low (0.6 % and 3.2 % at 50 steps); on a
-  decay it is the other way round (Euler -12.7 %, trapezoid +0.4 %). The advice "quote `Qtr`" came from a
-  decay. **How to recognise a step that is too long:** the two books differ. On the 14 T block coil with
+  decay Euler's is 12.7 % low and the trapezoid book 17.3 % high; while charging through contacts both are
+  low. The advice "quote `Qtr`" does not hold in general. **How to recognise a step that is too long:** the
+  two books differ. On the 14 T block coil with
   every tape resolved they differ by 8 % at 200 s (593 against 549 J/m, steps of 10 s). Quote a loss with
-  the difference of the two as its uncertainty, or refine the steps until they agree.
+  the difference of the two as its uncertainty, or refine the steps until they agree. A second-order
+  integrator (BDF2) with the trapezoid book was closer by factors of 2 to 20 in a prototype; it is not built
+  (`../dev/PROFILE_2D.md`, "A second-order integrator").
+- **A terminal current that jumps must be an event, not a discontinuous function.** With
+  `I_T = lambda t: 150.0 if t <= 3.0 else 0.0` the trapezoid books (`Qtr`, `Enet`) take the power just before
+  the jump as the start of the first step after it and miss half of that step's heat. `run_circuit(events=
+  {3.0: f})` with `f` switching the network (`net.supply(...)` or `net.extract(...)`) restarts the books with
+  the power after the switch. The Euler books and the states are not affected.
 - **Contact heat is spread uniformly over the surface of the turn that the contact shunts.** Where within
   one turn pitch it belongs is below what a ladder resolves: the ladder has one contact per turn, a winding
   of N turns has N - 1 layers between turns. `contact_heat="split"` (half into each of two neighbours, as

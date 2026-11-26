@@ -52,8 +52,10 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       retired. Electro-thermal coupling (quench): done 0.13.0 (`em2d.quench`, adiabatic and with conduction).
       Joule heat of turn-to-turn contacts into both variants: 0.15.0. The implicit-Euler heat source
       under-books a discharge by its numerical dissipation; adding that term, or a trapezoid source, was
-      examined and rejected (`PROFILE_2D.md`, "Which loss book"). Open: a second-order damped integrator
-      (BDF2 / TR-BDF2) for currents and heat, not examined. Contact resistance as a function of the
+      examined and rejected (`PROFILE_2D.md`, "Which loss book"). A second-order integrator (BDF2) was
+      prototyped outside the solver: with the trapezoid book 2 to 20 times closer on ramp, charge and
+      discharge, no better on the relaxation after a corner (`PROFILE_2D.md`). Open, to be agreed: building it
+      into the solver (yoke, Kc(B), thermal coupling, error-driven steps). Contact resistance as a function of the
       temperature: 0.16.0
 
 ## Phase 3 — 3D core

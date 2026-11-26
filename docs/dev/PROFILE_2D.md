@@ -259,9 +259,9 @@ a physical quantity, and which of the other terms it "belongs" to depends on the
 
 | case | steps | Euler | Euler + Dnum | trapezoid |
 |---|---|---|---|---|
-| discharge, terminals open (only the winding can take the energy) | 22 (growth 1.3) | -12.7 % | 0.00 % | +0.4 % |
-| | 28 (growth 1.3, finer start) | -7.5 % | 0.00 % | +6.3 % |
-| | 97 (growth 1.05) | -2.8 % | 0.00 % | -0.4 % |
+| discharge, terminals open (only the winding can take the energy) | 22 (growth 1.3) | -12.7 % | 0.00 % | +17.3 % |
+| | 28 (growth 1.3, finer start) | -7.5 % | 0.00 % | +9.7 % |
+| | 97 (growth 1.05) | -2.8 % | 0.00 % | +3.0 % |
 | charging through the contacts, 0.8 s | 28 | -0.8 % | +70 % | -1.9 % |
 | | 125 | -0.1 % | +21 % | -0.4 % |
 | turns in series, current ramp to 0.75 Ic: loss at the end of the ramp | 10 | +2.8 % | +234 % | -14.5 % |
@@ -275,12 +275,59 @@ a physical quantity, and which of the other terms it "belongs" to depends on the
   the supply never delivered. Adding it to the heat multiplies the loss by 3.3.
 - **A book from the energy balance** (trapezoid book of the supply's work minus the stored energy) is no
   better than the trapezoid loss book on the ramp (-15.2 %) and as bad as Euler + Dnum after the hold (+151 %).
-- **No book is right in every regime.** On a ramp Euler's own book was the closest of the three, on a decay
-  the farthest. The rule "quote the trapezoid book" came from an ohmic transient (a decay) and does not hold
-  on the superconducting ramp tested here. Why the trapezoid book is low there has not been investigated.
+- **No book is right in every regime, and neither of Euler's two books is reliably the closer one.** On the
+  ramp Euler's own book was +2.8 % and the trapezoid book -14.5 %; on the decay -12.7 % and +17.3 %; while
+  charging both are low. Where the two differ the steps are too long for the loss; they do not always
+  bracket the answer. Why the trapezoid book is low on the ramp has not been investigated.
+- **Correction (same day).** The first version of this table gave the trapezoid book on the discharge as
+  +0.4 %, +6.3 %, -0.4 %, and the text concluded that the trapezoid book is the one for decays. Those numbers
+  were an accident: the terminal current was a function that jumped at the opening, and the book took the
+  power just BEFORE the jump as the start of the first step, so half of that step's heat was missing and
+  cancelled the book's real excess. With the discharge's own start power it is +17.3 %, +9.7 %, +3.0 %.
+  **A terminal current that jumps must be an event of `run_circuit`** (the books are restarted after an
+  event), not a discontinuous function; the unit tests that use such a function for a discharge
+  (`test_energy_books_of_a_charge_and_a_discharge_close`, 3 %) pass with the help of the same accident.
 
 Consequence for the thermal coupling: its heat source stays Euler's book. Dnum is NOT added: right on a free
 decay, wrong by factors whenever a supply is connected, and with a dump resistor there is no telling which part
 of it belongs to the winding. On a discharge the remedy is the step size; `Dnum` against the change of the
 magnetic energy is the indicator. A second-order, damped time integrator for currents and heat together
 (BDF2 or TR-BDF2) is what would reduce all of these at once; it has not been examined.
+
+## A second-order integrator (examined 2026-11-26, not built)
+
+BDF2 with variable steps, prototyped OUTSIDE the solver (`profile_2d/second_order.py`: a BDF2 step is an
+implicit-Euler step of length dt / a0 from a combination of the last two states, so `Model2D.step` and
+`step_net` do it unchanged), an Euler step after every corner of the excitation. Same pancake, same
+references, same steps for both schemes; books "rectangle" (dt x power at the end of the step) and "trapezoid".
+
+| case | steps | Euler rectangle | Euler trapezoid | BDF2 rectangle | BDF2 trapezoid |
+|---|---|---|---|---|---|
+| current ramp to 0.75 Ic, loss at the end | 10 | +2.7 % | -14.5 % | +17.9 % | -1.5 % |
+| | 20 | +1.4 % | -7.9 % | +9.5 % | -0.3 % |
+| | 50 | +0.5 % | -3.3 % | +3.9 % | 0.00 % |
+| charging through the contacts | 16 | -2.9 % | -3.0 % | +0.8 % | +0.7 % |
+| | 80 | -0.9 % | -0.9 % | +0.2 % | +0.2 % |
+| discharge, terminals open | 22 (growth 1.3 from 5 ms) | -12.7 % | +17.3 % | -23.8 % | +4.6 % |
+| | 28 (growth 1.3 from 1 ms) | -7.5 % | +9.7 % | -15.6 % | +0.5 % |
+| | 97 (growth 1.05) | -2.8 % | +3.0 % | -5.6 % | +0.2 % |
+| relaxation in the 1 s after the ramp, uniform steps | 10 | -10.1 % | +21.9 % | -14.1 % | +22.2 % |
+| the same, the hold started with 1/20 of the step, growing by 1.3 | 18 | -8.0 % | +0.6 % | -11.2 % | -2.3 % |
+| | 28 | -4.4 % | +2.2 % | -7.9 % | -1.3 % |
+| | 58 | -1.9 % | +2.1 % | -4.6 % | -0.5 % |
+
+- **BDF2 with the trapezoid book is the closest on the ramp, the charge and the discharge**, by factors of 2
+  to 20 at equal steps, and it converges at second order (the ramp: -1.5 %, -0.3 %, 0.00 %).
+- **On the relaxation after a corner it is no better than Euler at coarse steps.** Uniform steps are wrong by
+  20 % in every scheme: the relaxation is fastest just after the corner and needs short steps there. With
+  them BDF2 converges steadily (-2.3, -1.3, -0.5 %); Euler's trapezoid book is closer at the coarsest steps
+  (+0.6 %) but does not improve (+2.2, +2.1 %), which says the +0.6 % is a cancellation.
+- **BDF2's rectangle book is useless** (the end-of-step power of a second-order state is not a first-order
+  integral of it): with BDF2 the trapezoid book is the only one.
+- **Cost:** the same number of Newton iterations on the ramp and the charge, fewer on the discharge
+  (45 against 64; 471 against 1449 at the finest steps). One more state vector to keep.
+- **Not examined, so not known:** BDF2 with the yoke (its reaction potential needs the same two-level
+  difference), with Kc(B), with an applied field and lumped inductances; with the thermal coupling (the heat
+  source would be the trapezoid of the powers); stability with n = 30 on a real ramp (BDF2 is damped at
+  infinity but less than Euler; step ratios must stay below 2.4); what replaces the error estimate of the
+  error-driven steps. A one-step alternative (TR-BDF2) would not need the Euler step after corners; not tried.

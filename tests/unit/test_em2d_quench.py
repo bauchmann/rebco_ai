@@ -324,9 +324,9 @@ def test_every_turn_stores_its_own_loss_and_its_share_of_the_contacts(where):
     assert released == pytest.approx(heat + lost, rel=1e-7)
     # ... 11 % of the released energy with these steps (growing by 1.2 from 5 ms on time constants of
     # milliseconds), 0.8 % with steps growing by 1.02 from 0.2 ms: the turns end 0.5 K colder than they should.
-    # The trapezoid book of the same contact power (Enet) does not have this defect:
+    # (Enet, the trapezoid book, is no witness here: the terminal current of this test jumps at 0.8 s, and a
+    # trapezoid book across a jump misses half a step. See KNOWN_ISSUES, 0.15.0.)
     assert 0.05 < lost / released < 0.15
-    assert end["Enet"]["contacts"] - charged["Enet"]["contacts"] == pytest.approx(released, rel=0.05)
     if where == "turn":  # the last contact heats the last turn only: with "split" that turn has half of its neighbour's heat as well
         assert stored[-1] == pytest.approx(book["sheet"][-1] + c[-1], rel=1e-9)
 

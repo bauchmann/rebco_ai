@@ -378,7 +378,10 @@ def test_energy_books_of_a_charge_and_a_discharge_close():
     charged, end = out
     assert end["W"] < 0.02 * charged["W"]
     released = (end["Enet"]["contacts"] - charged["Enet"]["contacts"]) + (end["Qtr"] - charged["Qtr"])
-    assert released == pytest.approx(charged["W"] - end["W"], rel=0.03)  # trapezoid books of a first-order scheme
+    # trapezoid books of a first-order scheme, and of a terminal current that jumps at 3 s: the book of the
+    # first step after the jump starts from the power before it, which hides part of the book's excess on a
+    # decay (KNOWN_ISSUES, 0.15.0). With the switch as an event this would not hold to 3 %.
+    assert released == pytest.approx(charged["W"] - end["W"], rel=0.03)
     assert m.energy_circuits(charged["x"], charged["I"]) * 2 == pytest.approx(charged["W"])
     assert m.energy(charged["x"]) == pytest.approx(charged["W"], rel=1e-12)  # ell = 1: the mirror image is the copy
 

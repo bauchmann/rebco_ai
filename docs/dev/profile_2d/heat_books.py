@@ -30,8 +30,12 @@ def pancake(series=False, ne=8):
 
 
 def ladder(t_end, t0=0.0, state=None, **kw):
+    """state None: charging. With a state: the terminals are open from the first instant, so that the power at
+    the start of the discharge, which the trapezoid book uses, is the discharge's (with a terminal current that
+    jumps at t0 it would be the power just BEFORE the jump, and the book of the first step half missing)."""
     m = pancake()
-    net = TurnLadder(m.nc, range(NT), turn_contact_resistance(1e-8, W, 2 * np.pi * RAD), mult=2, I_T=lambda t: 150.0 * min(t / 0.5, 1.0) if t <= 0.8 else 0.0)
+    I_T = (lambda t: 150.0 * min(t / 0.5, 1.0)) if state is None else (lambda t: 0.0)
+    net = TurnLadder(m.nc, range(NT), turn_contact_resistance(1e-8, W, 2 * np.pi * RAD), mult=2, I_T=I_T)
     out = m.run_circuit(net, t_end, t_start=t0, state=state, breakpoints=[0.5, 0.8], record=[t_end], **kw)[-1]
     contacts = float(sum(dt * P["contacts"] for dt, P in zip(m.trace["dt"][1:], m.trace["P"][1:], strict=True)))
     return dict(euler=out["Q"] + contacts, euler_dnum=out["Q"] + contacts + out["Dnum"], trapezoid=out["Qtr"] + out["Enet"]["contacts"], W=out["W"],
