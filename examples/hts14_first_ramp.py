@@ -9,7 +9,9 @@ appended to a CSV file as it is made and the state is saved with it, so a run th
 lines x ne: lines per cable (15 = every tape) and elements across the 12 mm. 3 x 20 is the development mesh
 (4560 unknowns, 2.5 minutes, dense); 15 x 40 has every tape (45 600 unknowns: hours, compressed, about 7 GB).
 Dense matrices are used up to 10 000 unknowns, or with dense=1; compressed operators above, or with compress=1.
-scheme=bdf2: second-order time integration (the output names then end in _bdf2); dt: the step (s).
+scheme=bdf2: second-order time integration (the output names then end in _bdf2); dt: the step (s). With bdf2
+the flat top starts with a twentieth of the step, growing by 1.3 (the relaxation behind the corner needs short
+steps); with euler the steps are uniform, as in the benchmark's reference values.
 Output: runs/hts14_first_ramp_L<lines>_ne<ne>.html (the run report), .csv (the records), _state.npz (t and x at
 the last record).
 restart=1 continues from that state: the records are appended to the same CSV file with the loss books carried
@@ -77,7 +79,8 @@ if x0 is not None:
 with RunReport(stem.split("/")[1] + ("_restart" if x0 is not None else ""), purpose=purpose, path=stem + ("_restart" if x0 is not None else "") + ".html") as rep:
     rep.add_inputs(dict(p, cable=hts14.CABLE, blocks=hts14.BLOCKS, y_aperture=hts14.Y_AP, r_ref=hts14.R_REF, yoke_geometry=hts14.YOKE), group="benchmark")
     out = model.run(current, t_end, t_start=t_start, x0=x0, breakpoints=[0.0, t_ramp, t_end], record=record, dt_max=p["dt_max"],
-                    dt_plateau=(p["dt_max"], 1.0), kappa_iters=3, on_record=on_record, report=rep, scheme=p["scheme"])  # fmt: skip
+                    dt_plateau=(p["dt_max"], 1.0) if p["scheme"] == "euler" else (p["dt_max"] / 20.0, 1.3), kappa_iters=3,
+                    on_record=on_record, report=rep, scheme=p["scheme"])  # fmt: skip
     I = np.array([current(r["t"])[0] for r in out])
     mp = [hts14.multipoles(r["C"]) for r in out]
     geo = [hts14.geometric(model, i) for i in I]  # the same currents without screening currents
