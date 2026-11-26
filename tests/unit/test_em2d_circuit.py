@@ -166,16 +166,17 @@ def test_ladder_rows_have_the_jacobians_they_return(mode):
         TurnLadder(3, [0, 1], 1e-6, loops=[1])
 
 
-def test_contact_heat_of_the_ladder_goes_to_the_turns_on_both_sides_of_the_contact():
-    """R_k (I_T - I_k)^2 of ONE copy: by default half into turn k and half into the next turn of the ladder,
-    the last contact into its own turn. Loops and other circuits get nothing; nothing is lost or made."""
+def test_contact_heat_of_the_ladder_goes_to_the_turn_or_is_split_with_the_next_one():
+    """R_k (I_T - I_k)^2 of ONE copy: by default into turn k; "split": half into turn k and half into the next
+    turn of the ladder, the last contact into its own turn. Loops and other circuits get nothing; nothing is
+    lost or made."""
     I, R, turns = np.array([1.0, 2.0, 0.5, 4.0, 9.0]), np.array([1e-6, 2e-6, 3e-6]), [0, 1, 3]
     mk = lambda **kw: TurnLadder(5, turns, R, loops=[4], mult=2, I_T=lambda t: 7.0 * t, **kw)
     P = R * (7.0 - I[turns]) ** 2
-    np.testing.assert_allclose(mk().heat(1.0, I, []), [P[0] / 2, P[0] / 2 + P[1] / 2, 0.0, P[1] / 2 + P[2], 0.0], rtol=1e-14)
-    np.testing.assert_allclose(mk(contact_heat="turn").heat(1.0, I, []), [P[0], P[1], 0.0, P[2], 0.0], rtol=1e-14)
+    np.testing.assert_allclose(mk(contact_heat="split").heat(1.0, I, []), [P[0] / 2, P[0] / 2 + P[1] / 2, 0.0, P[1] / 2 + P[2], 0.0], rtol=1e-14)
+    np.testing.assert_allclose(mk().heat(1.0, I, []), [P[0], P[1], 0.0, P[2], 0.0], rtol=1e-14)
     assert mk(contact_heat=None).heat(1.0, I, []) is None
-    for kw in ({}, dict(contact_heat="turn")):
+    for kw in ({}, dict(contact_heat="split")):
         assert 2 * mk(**kw).heat(1.0, I, []).sum() == pytest.approx(mk().power(1.0, I, [])["contacts"], rel=1e-14)  # power: both copies
     share = np.zeros((3, 5))
     share[:, 2], share[0, 0] = 0.25, 0.5  # a quarter of every contact into circuit 2, half of the first into turn 0
@@ -183,7 +184,7 @@ def test_contact_heat_of_the_ladder_goes_to_the_turns_on_both_sides_of_the_conta
     net = mk()
     net.extract(0.3)
     assert net.heat(0.0, I, [5.0]).sum() == pytest.approx(float(np.sum(R * (5.0 - I[turns]) ** 2)))  # the terminal current is z
-    assert mk().describe()["contact_heat"] == "split" and mk(contact_heat=None).describe()["contact_heat"] == "none"
+    assert mk().describe()["contact_heat"] == "turn" and mk(contact_heat=None).describe()["contact_heat"] == "none"
     assert mk(contact_heat=share).describe()["contact_heat"] == "array"
     with pytest.raises(ValueError, match="'split', 'turn', None or an array"):
         mk(contact_heat="next")

@@ -33,7 +33,8 @@ two (a fast and a slow part) cannot be fitted by it: expect about 10 % on the ea
 
 Joule heat. A network may have ``heat(t, I, z)``: the power (W, in ONE copy of the modelled circuits) that its
 elements deposit in the conductor of each circuit. A run with a thermal model (``em2d.quench``) adds it to the
-heat source of that circuit's sheets, uniformly over their surface. ``TurnLadder`` has it for its contacts;
+heat source of that circuit's sheets, uniformly over their surface. ``TurnLadder`` has it for its contacts
+(each contact into the turn it shunts, unless told otherwise);
 what a dump resistor, a diode string or a ``Diagonal`` row dissipates is outside the winding and heats nothing.
 
 Ported from ``sc2d/circuit.py`` of the research code. Not there either: node-based networks with capacitors,
@@ -110,13 +111,17 @@ class TurnLadder:
     ``mult``: identical copies in series that a turn circuit stands for (a model of one of two pancakes with the
     other as its mirror image: 2).
     ``contact_heat``: where the Joule heat R_k (I_T - I_k)^2 of contact k goes when the run has a thermal model.
-      "split"  half into turn k and half into the next turn of ``turns`` (the contact lies between the two);
-               the last contact, which has no next turn, into its own turn. The default.
-      "turn"   all of it into turn k
+      "turn"   all of it into turn k, the turn that the contact shunts. The default.
+      "split"  half into turn k and half into the next turn of ``turns``, the last contact (no next turn) into
+               its own turn; ``turns`` must then be in winding order. The contact as a layer between two
+               turns. But the ladder has one contact per turn where a winding of N turns has N - 1 layers, so
+               the turns at the two ends receive a half and one and a half contacts' heat: a difference
+               between them that the model makes, not the winding.
       None     nowhere: the contacts stay cold (what this package did up to 0.14.0)
       array    (len(turns), nc): the share of contact k that goes into the conductor of circuit c. Rows may sum
                to less than 1: the rest heats something that is not modelled (a co-wound tape, a former).
-    ``turns`` must then be in winding order, neighbours next to each other.
+    Where within one turn pitch the heat belongs is below what a ladder resolves; conduction between the turns
+    (``quench.Conduction`` with their insulation) evens it out either way.
 
     Terminal, by mode:
       supply   I_T(t) prescribed (callable), no extra unknown
@@ -126,7 +131,7 @@ class TurnLadder:
     (``Model2D.run_circuit`` does it through an event). ``terminal_voltage(V)`` is the coil-side voltage
     mult * sum_k V_k, ``power`` the dissipation per element."""
 
-    def __init__(self, nc, turns, R, loops=(), mult=1, I_T=None, contact_heat="split"):
+    def __init__(self, nc, turns, R, loops=(), mult=1, I_T=None, contact_heat="turn"):
         self.nc = int(nc)
         self.turns = [int(c) for c in turns]
         self.R = np.broadcast_to(np.asarray(R, float), (len(self.turns),)).copy()

@@ -1295,7 +1295,7 @@ class Model2D:
         rep.add_scalar("[thermal] heat stored", float(th.energy["stored"]), unit)
         rep.add_scalar("[thermal] dissipated in sheets without a thermal model", float(th.energy["unheated"]), unit)
         if th.energy.get("network", 0.0) != 0.0:
-            rep.add_scalar("[thermal] of the heat put in or lost in unmodelled sheets: Joule heat of the circuit network (contacts)", float(th.energy["network"]), unit)
+            rep.add_scalar("[thermal] Joule heat of the circuit network (contacts), part of the heat above", float(th.energy["network"]), unit)
         if not partial and hasattr(th, "heat") and th.snaps:
             fig = th.heat.temperature_figure(th.snaps, int(self.report_options.get("frames", 12)))
             if fig is not None:

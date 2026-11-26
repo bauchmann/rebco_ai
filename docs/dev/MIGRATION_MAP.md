@@ -387,7 +387,8 @@ spectrum). The same L-R network is tested through prescribed currents and the vo
 **0.15.0: Joule heat of turn-to-turn contacts.** Not a port of a module. The research code had it in one
 magnet's driver (`drivers/hts14_mi_abort.py`: contact powers into `sc2d/thermal2d.py` through `face_source`,
 half into each of the two turns a contact joins, untested). Here: `TurnLadder.heat` (shares per contact and
-circuit, default the same half-and-half), `Model2D.network_heat` (W per circuit to element powers, uniform
+circuit; by default each contact into the turn it shunts, because half-and-half on a ladder with one contact
+per turn heats the two end turns unequally, 0.5 and 1.5 contacts: an artefact), `Model2D.network_heat` (W per circuit to element powers, uniform
 over the circuit's surface, lumped turn lengths respected) and a `network` book in both thermal variants.
 A network of one's own takes part by having `heat(t, I, z)`.
 Finding on the way: the heat source of the 0.13.0 coupling is implicit Euler's book, so a discharge deposits

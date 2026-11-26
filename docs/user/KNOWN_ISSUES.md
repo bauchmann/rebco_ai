@@ -17,10 +17,13 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   temperature matters; `Enet` (the trapezoid book of the same contact power) was within 0.2 to 6 % of the
   released energy on the same runs and is the number to quote for the energy. A second-order heat source
   (trapezoid) would remove the defect; it is not built.
-- **Contact heat is spread uniformly over the surface of the turns it goes to** (by default half into the
-  turn that the contact shunts and half into the next turn of the ladder; the last contact into its own
-  turn). `TurnLadder(turns=...)` must therefore list the turns in winding order. A contact that heats a
-  co-wound tape or anything else that is not a sheet of the model: give `contact_heat` as an array of shares.
+- **Contact heat is spread uniformly over the surface of the turn that the contact shunts.** Where within
+  one turn pitch it belongs is below what a ladder resolves: the ladder has one contact per turn, a winding
+  of N turns has N - 1 layers between turns. `contact_heat="split"` (half into each of two neighbours, as
+  the first 0.15.0 commit had by default and as the research code's driver did) gives the two end turns a
+  half and one and a half contacts' heat: on the example pancake the innermost turn ended at 26 K and the
+  outermost at 30 K with 28 K between, a difference made by the model. A contact that heats a co-wound tape
+  or anything else that is not a sheet of the model: give `contact_heat` as an array of shares.
 - **The contact resistance does not depend on the temperature.** A contact that warms keeps its `R`.
 - **Only `TurnLadder` deposits heat.** The dump resistor and the diodes are outside the winding. A `Diagonal`
   row heats nothing, and its `power` reads the row as a resistor in series with a source, P = (beta/alpha) I^2:
@@ -32,8 +35,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **Not covered by a test:** contact heat together with iron, with compressed operators, or with a law that
   follows the temperature in a `run_circuit` (the fixed point between currents and temperatures is the one
   of 0.13.0, tested there with prescribed currents and with a shorted ring).
-- **No research-code reference.** One of its drivers put contact heat into its finite-volume heat code the
-  same way (half into each of the two turns); nothing was tested there. The tests here are a closed form
+- **No research-code reference.** One of its drivers put contact heat into its finite-volume heat code
+  (half into each of the two turns of a contact); nothing was tested there. The tests here are a closed form
   (one turn discharging through its contact) and energy identities per turn.
 
 ## 0.14.0 (2D solver: compressed operators for large models)

@@ -1,6 +1,6 @@
 """A no-insulation double pancake in axisymmetry, with its run report: charge through the turn-to-turn contacts,
 hold, then open the supply into a dump resistor. The terminal current after the switch is a result, and so is
-the temperature of every turn: the contacts' Joule heat warms the two turns they join.
+the temperature of every turn: the Joule heat of its contact warms it.
 
     python examples/ni_pancake_discharge_report.py       # writes runs/ni_pancake_discharge.html, about 10 s
 
@@ -64,7 +64,7 @@ with RunReport("ni_pancake_discharge", purpose="no-insulation double pancake: ch
     rep.add_scalar("energy dissipated in the dump resistor", last["Enet"]["ee"], "J")
     rep.add_scalar("loss in the tapes, whole run", last["Qtr"], "J")
     rep.add_result("Temperature of the turns at the end", np.arange(1, p["turns"] + 1), {"T (K)": th.T}, xlabel="turn (1 = innermost)", ylabel="K",
-                   note="Every contact heats the turn it shunts and the next one, half each; the outermost turn has its own contact to itself.")  # fmt: skip
+                   note="Every contact heats the turn it shunts; the tapes' own loss comes on top. Nothing conducts between the turns here.")  # fmt: skip
     rep.add_scalar("contact heat put into the turns, both pancakes (implicit-Euler book)", 2 * th.energy["network"], "J")
     rep.add_scalar("warmest turn at the end", float(th.T.max()), "K")
     np.savetxt("runs/ni_pancake_discharge_bore.csv", np.column_stack([t, b, it]), header="t_s, Bz_centre_T, terminal_current_A", delimiter=",")
