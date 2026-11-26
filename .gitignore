@@ -9,6 +9,7 @@ dist/
 
 # run outputs and fetched reference data never go into git
 /runs/
+/*.html
 /reference_data/
 *.npz
 # ... except data that belongs to a benchmark definition in the package

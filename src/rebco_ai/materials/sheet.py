@@ -165,3 +165,57 @@ class PowerLawFitN(PowerLaw):
 
     def params(self):
         return dict(Ec=self.Ec, nmin=self.nmin, nmax=self.nmax, n_clipped=self.n_clipped, n_seen=self.n_seen)
+
+
+# ------------------------------------------------------------------------- laws that follow the temperature
+# ``Model2D.T`` holds a temperature per element when a thermal model is coupled (``em2d.quench``); these laws
+# use it. Without a temperature they evaluate at their reference temperature T0.
+class OhmicT(Documented):
+    """Normal-conducting sheet whose resistivity follows temperature and field: E = rho(T, |B|) / thickness K.
+    ``rho``: a callable (T, B) -> Ohm m; ``copper(thickness, RRR, T0)`` builds one for copper."""
+
+    field_dependent = True  # through the magnetoresistance
+    source = Source("linear resistor with the resistivity function given by the user", "that of the function")
+
+    def __init__(self, thickness, rho, T0, name="normal sheet"):
+        self.thickness, self.rho_of, self.T0, self.name = float(thickness), rho, float(T0), name
+
+    @classmethod
+    def copper(cls, thickness, RRR, T0):
+        from .copper import RHO_CU_SOURCE, rho_cu
+
+        obj = cls(thickness, lambda T, B: rho_cu(T, RRR, B), T0, name=f"copper sheet, RRR {RRR:g}")
+        obj.source, obj.RRR = RHO_CU_SOURCE, float(RRR)
+        return obj
+
+    def kc(self, Bt, Bn, T=None):
+        return np.ones(np.shape(Bt))
+
+    def aux(self, Bt, Bn, T=None):
+        T = np.full(np.shape(Bt), self.T0) if T is None else T
+        return self.rho_of(T, np.hypot(Bt, Bn)) / self.thickness
+
+    def E(self, K, kc, aux=None):
+        r = self.rho_of(self.T0, 0.0) / self.thickness if aux is None else aux
+        return r * K, np.broadcast_to(r, np.shape(K)).astype(float)
+
+
+class Stabilised(PowerLawCu):
+    """REBCO power law in parallel with its copper, both following the temperature: the critical current
+    through ``kc_model(Bt, Bn, T)`` (``critical_current.KcLinearT``, ``KcOfT``), the copper's sheet conductance
+    as t_cu / rho_cu(T, RRR, |B|). What a tape does when it quenches: the current moves into the copper as Kc
+    falls, and the copper heats.
+    ``t_cu``: total copper thickness of the sheet (m); for a line standing for several tapes, of all of them."""
+
+    def __init__(self, kc_model, n, t_cu, RRR, T0, Ec=EC):
+        super().__init__(kc_model, n, 0.0, Ec)
+        self.t_cu, self.RRR, self.T0 = float(t_cu), float(RRR), float(T0)
+
+    def kc(self, Bt, Bn, T=None):
+        return self.kc_model(Bt, Bn, T)
+
+    def aux(self, Bt, Bn, T=None):
+        from .copper import rho_cu
+
+        T = np.full(np.shape(Bt), self.T0) if T is None else T
+        return self.t_cu / rho_cu(T, self.RRR, np.hypot(Bt, Bn))

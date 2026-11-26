@@ -225,3 +225,71 @@ class KcTable(Documented):
             (1 - wt) * self.tab[i + 1, j] + wt * self.tab[i + 1, j + 1]
         )
         return self.layers * self.s_T * v
+
+
+# ------------------------------------------------------------------------- temperature dependence for quench
+class KcLinearT(Documented):
+    """Kc(B, T) = Kc(B) (Tc - T) / (Tc - T0) between T0 and Tc: the linear approximation of the critical
+    current against temperature at fixed field, from which the current-sharing temperature
+    T_cs = T0 + (Tc - T0) (1 - I / Ic) follows. Held at Kc(B) below T0, and at ``floor`` times Kc(B) from Tc on
+    (not zero: a power law divides by Kc; above Tc the current must have a parallel normal path, as in
+    ``sheet.Stabilised``).
+
+    A textbook approximation, not a fit: it is exact at T0 and at Tc and nowhere else, and REBCO's Ic(T) is
+    concave below it at high field. For numbers that matter take the temperature dependence from data (``KcOfT``).
+    ``Tc`` is the temperature at which Ic vanishes AT THE FIELD of interest, not the zero-field Tc."""
+
+    field_dependent = True
+    source = Source("linear interpolation of Ic between the reference temperature and Tc (textbook approximation)",
+                    "T0 to Tc; exact only at the two ends")  # fmt: skip
+
+    def __init__(self, kc_model, T0, Tc, floor=1e-4):
+        if not Tc > T0:
+            raise ValueError("Tc must lie above T0")
+        self.kc_model, self.T0, self.Tc, self.floor = kc_model, float(T0), float(Tc), float(floor)
+        self.field_dependent = getattr(kc_model, "field_dependent", True)
+
+    def ratio(self, T):
+        return np.clip((self.Tc - np.asarray(T, float)) / (self.Tc - self.T0), self.floor, 1.0)
+
+    def __call__(self, Bt, Bn, T=None):
+        k = self.kc_model(Bt, Bn)
+        return k if T is None else k * self.ratio(T)
+
+    def info(self):
+        d = super().info()
+        d["kc_at_T0"] = self.kc_model.info() if hasattr(self.kc_model, "info") else type(self.kc_model).__name__
+        return d
+
+
+class KcOfT(Documented):
+    """Kc(B, T) interpolated linearly in T between models given at several temperatures, {T: kc_model}: the way
+    to carry a measured temperature dependence (for instance ``sheet.KcFromFit(senatore.superox(T))`` at a few
+    T). Held at the first model below the lowest temperature and at the last above the highest; put a model
+    that is (nearly) zero at the top if the conductor is to lose its critical current there."""
+
+    field_dependent = True
+    source = Source("linear interpolation in temperature between the models given", "the temperatures given; held outside")
+
+    def __init__(self, models, T0=None):
+        self.Ts = np.array(sorted(models), float)
+        if len(self.Ts) < 2:
+            raise ValueError("KcOfT needs models at two temperatures at least")
+        self.models = [models[T] for T in sorted(models)]
+        self.T0 = float(self.Ts[0] if T0 is None else T0)
+
+    def __call__(self, Bt, Bn, T=None):
+        Bt, Bn = np.asarray(Bt, float), np.asarray(Bn, float)
+        T = np.clip(np.full(Bt.shape, self.T0) if T is None else np.asarray(T, float), self.Ts[0], self.Ts[-1])
+        j = np.clip(np.searchsorted(self.Ts, T, side="right") - 1, 0, len(self.Ts) - 2)
+        out = np.empty(Bt.shape)
+        for i in np.unique(j):
+            sel = j == i
+            w = (T[sel] - self.Ts[i]) / (self.Ts[i + 1] - self.Ts[i])
+            out[sel] = (1.0 - w) * self.models[i](Bt[sel], Bn[sel]) + w * self.models[i + 1](Bt[sel], Bn[sel])
+        return out
+
+    def info(self):
+        d = super().info()
+        d["temperatures_K"] = self.Ts.tolist()
+        return d

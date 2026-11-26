@@ -573,24 +573,13 @@ class HeatModel:
             robin=[dict(nodes=len(rb.nodes), area=float(rb.area.sum()), T_ext=rb.T_ext, h="function of T" if callable(rb.h) else rb.h) for rb in self.robin],
             stepping=stepping or {}))  # fmt: skip
 
-    def report_results(self, rep, T, stats0=None, snaps=None, frames=12):
-        """Temperature extremes and the energy book against time, the temperatures at the nodes (to scale; a
-        slider through up to ``frames`` times of ``snaps`` = [(t, T)]), the work counters."""
-        tr = self.trace
-        exc = {"heat load (W), mean over each step": tr["load"][1:]}
-        if self.robin:
-            exc["convective cooling (W)"] = tr["cooling"][1:]
-        rep.add_excitation(tr["t"][1:], exc, title="Heat load" + (" and cooling" if self.robin else ""))
-        if np.any(np.isfinite(tr["T_held"])):
-            rep.add_excitation(tr["t"][1:], {"mean temperature of the held nodes (K)": tr["T_held"][1:]}, title="Held (Dirichlet) nodes")
-        rep.add_result("Temperature extremes", tr["t"], {"T max (K)": tr["Tmax"], "T min (K)": tr["Tmin"]}, xlabel="t (s)", ylabel="K")
-        unit = "J" if (self.axisym or self.dim == 3) else "J per unit of the weights' depth"
-        rep.add_result("Energy book", tr["t"], {k: tr[k] for k in ("stored", "source", "robin", "dirichlet", "residual")}, xlabel="t (s)", ylabel=unit,
-                       note="stored = source - robin + dirichlet + residual. 'dirichlet' is the heat the held nodes absorbed or supplied; "
-                       "'residual' is what Newton left unconverged.")  # fmt: skip
-        if self.dim == 2:
+    def temperature_figure(self, snaps, frames=12):
+        """A plotly figure (dict) of the nodal temperatures, to scale, with a slider through up to ``frames``
+        of ``snaps`` = [(t, T)]. None for a model that is not 2D."""
+        if self.dim != 2:
+            return None
+        if True:
             p = self.p[: self.N_given]
-            snaps = snaps or [(tr["t"][-1], T)]
             snaps = [sn for i, sn in enumerate(snaps) if i == 0 or sn[0] != snaps[i - 1][0]]
             keep = np.unique(np.linspace(0, len(snaps) - 1, min(len(snaps), frames)).round().astype(int))
             Tmin, Tmax = min(float(snaps[i][1].min()) for i in keep), max(float(snaps[i][1].max()) for i in keep)
@@ -609,7 +598,26 @@ class HeatModel:
                 lay["updatemenus"] = [dict(type="buttons", showactive=False, x=0.0, y=-0.14, xanchor="left", buttons=[
                     dict(label="play", method="animate", args=[None, dict(frame=dict(duration=500, redraw=True), fromcurrent=False, transition=dict(duration=0))])])]  # fmt: skip
                 lay["height"] = 650
-            rep.add_figure("Temperature at the nodes, to scale" + (" (move the slider through the run)" if len(keep) > 1 else ""), fig,
+            return fig
+
+    def report_results(self, rep, T, stats0=None, snaps=None, frames=12):
+        """Temperature extremes and the energy book against time, the temperatures at the nodes (to scale; a
+        slider through up to ``frames`` times of ``snaps`` = [(t, T)]), the work counters."""
+        tr = self.trace
+        exc = {"heat load (W), mean over each step": tr["load"][1:]}
+        if self.robin:
+            exc["convective cooling (W)"] = tr["cooling"][1:]
+        rep.add_excitation(tr["t"][1:], exc, title="Heat load" + (" and cooling" if self.robin else ""))
+        if np.any(np.isfinite(tr["T_held"])):
+            rep.add_excitation(tr["t"][1:], {"mean temperature of the held nodes (K)": tr["T_held"][1:]}, title="Held (Dirichlet) nodes")
+        rep.add_result("Temperature extremes", tr["t"], {"T max (K)": tr["Tmax"], "T min (K)": tr["Tmin"]}, xlabel="t (s)", ylabel="K")
+        unit = "J" if (self.axisym or self.dim == 3) else "J per unit of the weights' depth"
+        rep.add_result("Energy book", tr["t"], {k: tr[k] for k in ("stored", "source", "robin", "dirichlet", "residual")}, xlabel="t (s)", ylabel=unit,
+                       note="stored = source - robin + dirichlet + residual. 'dirichlet' is the heat the held nodes absorbed or supplied; "
+                       "'residual' is what Newton left unconverged.")  # fmt: skip
+        fig = self.temperature_figure(snaps or [(tr["t"][-1], T)], frames)
+        if fig is not None:
+            rep.add_figure("Temperature at the nodes, to scale" + (" (move the slider through the run)" if "frames" in fig else ""), fig,
                            note="One colour scale for all times. Internal nodes of resolved insulation layers are not drawn.")  # fmt: skip
         s0 = stats0 or dict.fromkeys(self.stats, 0)
         rep.rec["counters"] = {**rep.rec.get("counters", {}), **{f"heat_{k}": self.stats[k] - s0[k] for k in self.stats}}

@@ -153,6 +153,16 @@ Not ported: `hts14_yoke_mesh`, `rect_yoke_mesh`, `rocco_yoke_mesh` (magnet-speci
 free-constant branch of the solve. New: `disc_mesh` (structured, no gmsh), `Iron.B_iron`, `Model2D.iron_state`,
 the iron in `bz_axis` / `field_at` / `psi_at`, the iron's share of `Dnum`, the run report's iron section.
 
+**Quench, 0.13.0 (2026-11-26).** New as a solver: `em2d/quench.py` (`Adiabatic`, `Conduction`) hooked into
+`Model2D.run` and `run_circuit`, with the fixed-point step of the research code's coupled 3D drivers
+(`docs/THERMAL3D.md` 7.2). What the research code had in 2D was the adiabatic heating inside
+`sc2d/models/rs1_esc.py` (`T += dt q / (A cv(T))`, the lagged update that does not conserve energy) with its
+RS1-specific laws; ported from it as generic laws: `sheet.Stabilised` (its `RebcoStack`) and `sheet.OhmicT`
+(its `CuWire`). Not ported: `rebco_thermal.JcTScale` and `cv_stack` (RS1 data); `KcOfT` takes any models.
+**`cu_props.rho_cu` was wrong at low field** (see `KNOWN_ISSUES.md` 0.13.0) and `materials/copper.py`, a
+faithful port since 0.1.0, with it; the old-code comparison of `rho_cu` now holds only where the Kohler fit is
+inside its range, which the test states.
+
 **HTS14 benchmark, 0.12.1 (2026-11-26, D13).** `sc2d/models/hts14.py` (build, turns, geometric field) and
 `iron.hts14_yoke_mesh` ported as `benchmarks/hts14.py` with the B-H table and two yoke meshes as package data.
 Not ported: its `split`, `per_turn` and metal-insulation helpers (studies, D7). The old slow tests

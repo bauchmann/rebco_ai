@@ -30,7 +30,12 @@ LAWS = dict(
 def test_copper_functions_match_the_old_code():
     for key, v in REF["rho_cu"].items():
         R, B = map(float, key.split("_"))
-        close(copper.rho_cu(T, R, B), v)
+        got, v = copper.rho_cu(T, R, B), np.asarray(v)
+        inside = 1.553e-8 * B / copper.rho_cu(T, R, 0.0) >= 10.0**copper._KOHLER_AMIN  # where the Kohler fit is used as it is
+        close(got[inside], v[inside])
+        # below the fit's minimum the old code followed the polynomial up again; there this code is lower, by little here
+        assert np.all(got[~inside] <= v[~inside] * (1 + 1e-12)) and np.all(got[~inside] > 0.99 * v[~inside])
+        assert inside.any() or B == 0.0 or R < 60.0
     close(copper.cv_cu(T), REF["cv_cu"])
     for key, v in REF["k_cu_nist"].items():
         close(copper.k_cu_nist(T, float(key)), v)
@@ -128,3 +133,20 @@ def test_laws_state_their_range_and_flag_what_lies_outside():
     assert thermal.Kapton().T_range == (4.0, 300.0)
     lay = thermal.Layup([(40e-6, thermal.Copper(58.0)), (60e-6, thermal.Hastelloy())])
     assert lay.T_range == (4.0, 200.0) and thermal.Const().in_range(Tq).all()
+
+
+def test_copper_magnetoresistance_goes_to_zero_with_the_field():
+    """Kohler's rule with NIST's polynomial, which has a minimum at x = 1.553e-8 B / rho = 0.59 and rises again
+    below it: the research code followed it there and returned 100 times the resistivity at 1 mT, 80 K, and 2000
+    times at 100 K. Now quadratic below the minimum: monotone in B, continuous, zero at zero field."""
+    for Tk in (20.0, 80.0, 100.0, 300.0):
+        B = np.concatenate([[0.0], np.geomspace(1e-7, 20.0, 400)])
+        r = copper.rho_cu(Tk, 50.0, B)
+        assert np.all(np.diff(r) >= 0.0) and r[1] / r[0] - 1 < 1e-9
+        assert np.max(np.diff(r) / r[:-1]) < 0.05  # no jump between neighbouring fields
+    assert copper.rho_cu(100.0, 50.0, 1e-3) / copper.rho_cu(100.0, 50.0, 0.0) - 1 < 1e-6
+    x_min = 10.0**copper._KOHLER_AMIN
+    Bm = x_min * copper.rho_cu(80.0, 50.0, 0.0) / 1.553e-8
+    lo, hi = copper.rho_cu(80.0, 50.0, Bm * (1 - 1e-6)), copper.rho_cu(80.0, 50.0, Bm * (1 + 1e-6))
+    assert hi / lo - 1 < 1e-7  # continuous where the two forms meet
+    assert copper.rho_cu(80.0, 50.0, 0.5 * Bm) / copper.rho_cu(80.0, 50.0, 0.0) - 1 == pytest.approx(0.25 * (copper.rho_cu(80.0, 50.0, Bm) / copper.rho_cu(80.0, 50.0, 0.0) - 1), rel=1e-6)

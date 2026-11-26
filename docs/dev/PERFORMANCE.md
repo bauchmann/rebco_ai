@@ -88,13 +88,24 @@ fallbacks) the same doubling cost 7x per step. Not investigated: whether it is t
 coupling of a coil (0.35 T of self field, Kc down by 4 to 5), or both. Loss differences between the meshes:
 8e-4 from 50 to 100 elements per turn, 4e-4 from 100 to 200, so the fine mesh buys little here.
 
-## With iron (0.12.0)
+## With iron (0.12.0; profiled 2026-11-26)
 
-On HTS14 the sheet solver's gain carries over: the dense factorisations fall from 718 (research code) to 148
-single-precision inverses for the same 194 steps and 1244 Newton iterations. What does not shrink is the iron:
-it is solved to convergence at every residual evaluation (1439 solves, 3.2 Newton iterations each), every
-iteration a sparse factorisation of the coupled FEM-BEM matrix whose boundary block is dense. That part is the
-research code's algorithm unchanged. Its share of the 136 s has not been measured (profile before optimising).
-Candidates if it turns out to matter: keep the factorisation across iron Newton iterations (chord steps), eliminate the
-boundary unknowns once (the boundary operators do not change), reuse the iron state between line-search
-evaluations of the sheet solver.
+Does the iron need acceleration? Not now. Profile of the HTS14 ramp (130 s, `cProfile`):
+
+| Part | Time | Share |
+|---|---|---|
+| single-precision inverses of the sheet solver's Newton matrix (148 of them, 4636 x 4636) | 41.7 s | 32 % |
+| matrix-free Jacobian products in GMRES (10745, each a dense 4560 x 4560 product) | 39.4 s | 30 % |
+| **iron: 1439 nonlinear solves** | **20.0 s** | **15 %** |
+| ... of which sparse factorisations (4562) | 12.5 s | 10 % |
+| ... of which finite-element assembly (6001) | 4.3 s | 3 % |
+| assembling the scaled Newton matrix (148) | 10.1 s | 8 % |
+| applying the preconditioner (10745) | 8.3 s | 6 % |
+| sheet fields for Kc(B) (2683) | 3.9 s | 3 % |
+
+The iron is 15 % of the run. The sheet solver is 80 %, and its numbers differ from the PSI stack's: 8.6 GMRES
+iterations per Newton system (2 to 3 there) and a new preconditioner every 1.3 steps. Halving either would
+gain more than removing the iron's cost altogether. Not investigated: whether the staleness comes from the
+iron's term in the Jacobian, from Kc(B) at 14 T, or from the 10 s steps. Candidates for the iron itself, if it
+ever matters: chord steps (keep the factorisation across its Newton iterations), eliminating the boundary
+unknowns once.

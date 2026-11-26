@@ -4,6 +4,28 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.13.0 (quench in 2D)
+
+- **A 2D quench has no propagation along the conductor.** Every turn is in one state over its whole length:
+  the whole turn shares current with its copper at once. The time to the hot-spot limit and the voltage are
+  those of a turn quenched everywhere, not of a normal zone that grows from a point.
+- **`rho_cu` was wrong at small fields in the research code and in this package up to 0.12.2.** Its
+  magnetoresistance polynomial was evaluated below the minimum of its range and returned up to 100 times the
+  resistivity at 1 mT and 80 K, 2000 times at 100 K (wherever B < 0.03 rho / 1.553e-8, a few millitesla above
+  50 K), with a jump at 1e-6 T. Fixed: quadratic below the fit's minimum, zero at zero field. Affected: any
+  computation with warm copper next to a field zero, which is where a tape's self field changes sign. In this
+  package it stalled the Newton iteration of the first conduction test at 80 K; that is how it was found.
+- **Joule heat of contacts and other network elements does not enter the thermal model.** `TurnLadder`'s
+  contact loss is booked (`Enet`) but not deposited as heat: a no-insulation coil's contacts stay cold here.
+- **`KcLinearT` is a textbook approximation**, exact at T0 and at Tc only; its `Tc` is the temperature at which
+  Ic vanishes at the field of interest. For numbers that matter build a `KcOfT` from fits at several
+  temperatures. Above Tc a power law needs a parallel normal path (`Stabilised`): alone it is left with a
+  floor of 1e-4 of its critical current.
+- **A tape is isothermal through its thickness**, and with `Adiabatic(cells="sheet")` also along its width.
+- **Not covered by a test:** quench together with iron; quench with error-driven steps (`lte`).
+- **No research-code reference exists for this**: its adiabatic update was written into one magnet's driver,
+  with the heat capacity lagged a step. The tests here are against ODEs and energy identities.
+
 ## 0.12.0 and 0.12.1 (2D solver: nonlinear iron; the 14 T block-coil benchmark)
 
 - **Field maps in the run report (0.12.2) are for looking, not for reading numbers off.** The grid is bounded

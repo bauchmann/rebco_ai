@@ -321,3 +321,37 @@ np.sqrt(st["b2"])                    # |B| per iron triangle; model.iron.B_point
   `hts14.build(n_lines=3, ne=20)`, `hts14.geometric(model, 27485.0)` for the field of uniform turn currents,
   `hts14.first_ramp(report=rep)` for the screening-current ramp.
 - Example with its report: `examples/pancake_in_iron_report.py`.
+
+## Quench: the conductor's temperature coupled to the currents
+
+```python
+from rebco_ai.em2d.quench import Adiabatic, Conduction
+from rebco_ai.materials.critical_current import KcLinearT, KcOfT
+from rebco_ai.materials.sheet import Stabilised
+
+law = Stabilised(KcLinearT(kc_at_T0, T0=20.0, Tc=80.0), n=30.0, t_cu=20e-6, RRR=50.0, T0=20.0)   # REBCO || its copper
+model = Model2D([Sheet(p1, p2, law, group=j, ne=12) ...], groups, metric="axi")
+
+th = Adiabatic(model, tape_layup, thickness=tape_layup.t, T0=20.0, cells="sheet", T_stop=250.0)   # fast, conservative
+#    Conduction(model, heat_model, {sheet index: its Block}, T0=20.0, T_stop=250.0)               # with heat conduction
+out = model.run(current, t_end, thermal=th, report=rep)        # or model.run_circuit(net, t_end, thermal=th, ...)
+out[-1]["T"]            # K per element; model.trace["Tmax"]; model.stopped if T_stop was reached
+```
+
+- **Two variants, one interface.** `Adiabatic`: no heat leaves a cell (an element, a sheet or a parallel group,
+  your choice); exact in energy; the conservative estimate of the hot spot. `Conduction`: a
+  `thermal.HeatModel` in which each sheet is a line block with the sheet's own elements (`thermal.mesh.line`
+  with the same end points, `ne` and `grade`), plus whatever insulation, interfaces and cooling you give it.
+  The example `examples/quench_pancake_report.py` runs both from the same start: adiabatically the hot turn
+  reaches 250 K in 48 ms; with conduction to its neighbours it recovers.
+- **Laws that follow the temperature:** `sheet.Stabilised` (power law in parallel with copper of rho(T, B));
+  `sheet.OhmicT` (a normal sheet); `critical_current.KcLinearT` (Ic linear from T0 to Tc: a textbook
+  approximation, labelled as one) and `KcOfT({T: kc_model})` (interpolation between models at several
+  temperatures, the way to carry measured data).
+- **How it is coupled:** every step solves currents and temperatures at the same new time by a fixed point
+  (at most 4 passes, converged to 0.05 K); a step that moves a temperature by more than twice `dT_max` is
+  redone shorter. The loss book `Q` of a step is exactly the heat put into the thermal model.
+- **`T_stop`** ends the run at the hot-spot limit. Without it a runaway is followed to temperatures at which
+  no material law means anything.
+- **What 2D cannot do:** a cross-section has no direction along the conductor. Every turn is at one state along
+  its whole length, so there is no normal-zone propagation along the tape and no quench that starts at a point.

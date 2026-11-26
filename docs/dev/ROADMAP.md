@@ -41,7 +41,7 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [ ] Mortar coupling between layers
 - [x] 2D thermal (0.11.0, 2026-11-26): `heatfem` and the 2D part of `heat_iface` ported as `rebco_ai.thermal`,
       Cartesian and axisymmetric, resolved insulation layers now tested in 2D in both; `sc2d/thermal2d.py`
-      retired. Open: electro-thermal coupling in one time loop (quench)
+      retired. Electro-thermal coupling (quench): done 0.13.0 (`em2d.quench`, adiabatic and with conduction)
 
 ## Phase 3 — 3D core
 - [ ] T-V-ψ 3D, mortar contacts, iron

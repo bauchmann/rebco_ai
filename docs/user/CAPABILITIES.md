@@ -10,7 +10,8 @@ planned features are marked as such.
 | 3D BEM-FEM iron; permanent magnets (2D and 3D) | planned | | |
 | Mortar coupling between layers | planned | | |
 | Heat conduction in 2D, Cartesian (per unit length) and axisymmetric: lines and triangles with a shared nodal temperature, anisotropic layups, enthalpy form (energy exact for any step), temperature-dependent k in a full Newton, thin insulation layers between non-matching meshes as a law or resolved through their thickness, convective cooling, held nodes, lumped links, adaptive or error-driven steps, energy book, run report (`rebco_ai.thermal`) | available | 0.11.0 | `tests/unit/test_thermal.py`, `examples/pancake_heat_pulse_report.py` |
-| 3D thermal (face-to-face and edge-to-face interfaces), electro-thermal coupling (quench) | planned | | |
+| Quench in 2D, both metrics: the conductor's temperature stepped with the currents (implicit, fixed point per step) and fed back into Kc(B, T) and the copper's rho(T, B); adiabatic (per element, sheet or group) or with the heat-conduction model; with prescribed currents or a circuit; stop at a hot-spot limit; sheet laws `Stabilised`, `OhmicT`, `KcLinearT`, `KcOfT` (`em2d.quench`) | available | 0.13.0 | `tests/unit/test_em2d_quench.py`, `examples/quench_pancake_report.py` |
+| 3D thermal (face-to-face and edge-to-face interfaces), quench in 3D with propagation along the conductor | planned | | |
 | 3D T-V-ψ | planned | | FiQuS benchmark |
 | T-ψ bulk eddy currents | planned | | |
 | Cable generator (stack, Roebel, T², DTM, SCSC, oblong SCSC) | planned | | |

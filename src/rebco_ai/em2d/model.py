@@ -314,7 +314,7 @@ class Model2D:
         self.jc_field_dep = bool(field_ops) and any(_fd(self.law_of[k]) for k in self.law_elems)
         self.T = None  # optional temperature per element
         self.stats = dict(newton=0, linear_solves=0, gmres=0, factorisations=0, preconditioners=0, direct_solves=0,
-                          poor_preconditioners=0, ill_conditioned=0, kc_jacobians=0)  # fmt: skip
+                          poor_preconditioners=0, ill_conditioned=0, kc_jacobians=0, thermal_iterations=0)  # fmt: skip
         self._Cd = self.C.toarray()
         self._Dx2T = self.Dx.multiply(self.Dx).T.tocsr()  # (Dx^T diag(hd) Dx)_ii = (Dx2T hd)_i
         self._Mdiag = np.diag(self.M).copy()
@@ -587,6 +587,33 @@ class Model2D:
                                             u0=u0, I_guess=I_guess, tol=tol, maxit=maxit, Ar_old=Ar_old)  # fmt: skip
         return x, u, I, V, info
 
+    def _coupled(self, th, do_step, x, t, t1):
+        """An electromagnetic step with the thermal fixed point of ``em2d.quench``: do_step() is the step
+        (its result's first entry the new x, its last the info). Returns its result and whether the
+        temperatures moved acceptably."""
+        dt = t1 - t
+        Ts = th.predict(dt)
+        res, move = None, 0.0
+        for _ in range(th.couple_it):
+            self.T = Ts
+            self.update_kc(x, t)  # Kc and the copper's conductance at the predicted temperatures
+            res = do_step()
+            if not res[-1]["ok"]:
+                return res, False
+            K = self.Dx @ res[0]
+            E, _ = self.Efield(K)
+            Tn, move = th.try_step(t, dt, self.hw * E * K)
+            change = float(np.max(np.abs(Tn - Ts)))
+            Ts = Tn
+            self.stats["thermal_iterations"] += 1
+            if change < th.couple_tol:
+                break
+        return res, move <= 2.0 * th.dT_max
+
+    def _thermal_reject(self, th, x, t):
+        self.T = th.T_elem.copy()
+        self.update_kc(x, t)
+
     def _kc_jacobian(self, x, t, dE, iron_state=None):
         """Element-space term of the Jacobian from Kc(B(K)): R = diag(h dE/dkc) dkc/dB . dB/dK (self field; the
         iron's and the applied field are not differentiated). E depends on K/kc only: dE/dkc = -(K/kc) dE/dK.
@@ -805,7 +832,7 @@ class Model2D:
 
     def run(self, currents, t_end, t_start=0.0, breakpoints=(), dt_max=10.0, dI_max=None, dt_min=1e-9,
             dt_plateau=(1.0, 1.25), record=None, record_all=False, kappa_iters=3, x0=None, verbose=False,
-            callback=None, on_record=None, progress_s=300.0, lte=None, report=None):  # fmt: skip
+            callback=None, on_record=None, progress_s=300.0, lte=None, report=None, thermal=None):  # fmt: skip
         """currents: t -> array of circuit currents (A). Steps land on ``breakpoints`` and ``record`` times.
         dI_max: largest change of any circuit current per step (A); on plateaus (no change) steps grow
         geometrically from dt_plateau[0] by dt_plateau[1] up to dt_max. on_record(r) is called with each record
@@ -817,6 +844,8 @@ class Model2D:
         do not, and a step cut short to land on one does not shrink the next.
         report: a ``rebco_ai.report.RunReport``; the model describes itself, counts its work and adds the
         excitation and first results to it (``report_setup``, ``report_results``).
+        thermal: an ``em2d.quench.Adiabatic`` or ``Conduction``: the conductor's temperature is stepped with the
+        currents and enters the sheet laws; records then carry the element temperatures ``T``.
         Returns a list of records."""
         tw = time.time()
         bps = sorted(set([t_start, t_end] + [b for b in breakpoints if t_start < b < t_end]
@@ -826,6 +855,9 @@ class Model2D:
         t = t_start
         Ig = self.group_currents(currents(t))
         x = self._project_currents(x, Ig)
+        self.thermal, self.stopped = thermal, None
+        if thermal is not None:
+            thermal.begin(self)
         self.update_kc(x, t)
         Ar = None
         if self.iron is not None:
@@ -843,6 +875,8 @@ class Model2D:
         out = []
         u = np.zeros(self.ng)
         trace = dict(t=[t], I=[np.asarray(currents(t), float).copy()], Q=[0.0], Qtr=[0.0], W=[self.energy(x)])
+        if thermal is not None:
+            trace.update(Tmax=[float(thermal.T_elem.max())], Tmean=[float(np.average(thermal.T_elem, weights=self.hw))])
         stats0 = dict(self.stats)
 
         snaps = []  # (t, x) at the records: frames of the report's field map
@@ -912,10 +946,13 @@ class Model2D:
             if x_prev is not None:
                 guess = x + (x - x_prev) * min(dt / dt_prev, 2.0)
             kc_save = self.kc.copy()
-            xn, un, info = self.step(x, t, t1, Ig1, kappa_iters=kappa_iters, x_guess=guess, u0=u, Ar_old=Ar)
+            do_step = lambda: self.step(x, t, t1, Ig1, kappa_iters=kappa_iters, x_guess=guess, u0=u, Ar_old=Ar)  # noqa: B023
+            (xn, un, info), th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1)
             nnewt += info["newton"]
-            if not info["ok"] and dt > dt_min:
+            if not (info["ok"] and th_ok) and dt > dt_min:
                 self.kc = kc_save
+                if thermal is not None:
+                    self._thermal_reject(thermal, x, t)
                 nrej += 1
                 dt_cap = 0.5 * dt
                 dt = dt_cap
@@ -926,6 +963,8 @@ class Model2D:
                 r_lte = ctl.ratio(dict(x=xn), t1 - t)
                 if r_lte is not None and r_lte > 1.0 and t1 - t > dt_min:
                     self.kc = kc_save
+                    if thermal is not None:
+                        self._thermal_reject(thermal, x, t)
                     nrej += 1
                     dt_lte = ctl.retry_dt(t1 - t, r_lte)
                     continue
@@ -949,6 +988,11 @@ class Model2D:
                 Ar = Ar_new
             x_prev, dt_prev = x, dt
             x, u, t = xn, un, t1
+            if thermal is not None:
+                thermal.commit()
+                self.T = thermal.T_elem.copy()
+                trace["Tmax"].append(float(self.T.max()))
+                trace["Tmean"].append(float(np.average(self.T, weights=self.hw)))
             nsteps += 1
             if land:
                 ib += 1
@@ -975,6 +1019,11 @@ class Model2D:
                 t_last_ckpt = time.time()
                 self.report_results(report, trace, x, u, nsteps, nrej, stats0, partial=True)
                 report.checkpoint()
+            if thermal is not None and thermal.T_stop is not None and trace["Tmax"][-1] >= thermal.T_stop:
+                if not (record_all or round(t, 9) in rec_set):
+                    rec()
+                self.stopped = dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
+                break
             # plateau growth
             if ctl is None and (dI_max is None or np.max(np.abs(np.asarray(currents(min(t + 1e-6, t_end))) - np.asarray(currents(t)))) < 1e-12):
                 dt = dt * dt_plateau[1]
@@ -988,6 +1037,39 @@ class Model2D:
             self.report_results(report, trace, x, u, nsteps, nrej, stats0)
             self.report_field_map(report, [*snaps, (t, x)])
         return out
+
+    def _report_thermal(self, rep, trace, partial=False):
+        """The thermal coupling in the report: how it is set up, the conductor's temperature against time and
+        along the sheets, the heat book against the loss book, and for the conduction variant the temperature
+        field of the heat model as a movie."""
+        th = getattr(self, "thermal", None)
+        if th is None or "Tmax" not in trace:
+            return
+        t = np.array(trace["t"])
+        rep.rec["inputs"]["thermal coupling"] = th.info()
+        if not any(mt["role"].startswith("thermal:") for mt in rep.rec["materials"]):
+            laws = list(th.laws.values()) if hasattr(th, "laws") else list({id(b.law): b.law for b in th.heat.blocks}.values())
+            for law in laws:
+                rep.add_material(law, role=f"thermal: {getattr(law, 'name', type(law).__name__)}", T=(float(np.min(trace["Tmax"])), max(float(np.max(trace["Tmax"])), 30.0)))
+        rep.add_result("Temperature of the conductor", t, {"highest element (K)": trace["Tmax"], "mean over the conductor (K)": trace["Tmean"]}, xlabel="t (s)", ylabel="K")
+        s_mid = np.concatenate([0.5 * (sh.s[:-1] + sh.s[1:]) for sh in self.sheets])
+        hot = np.argsort([-float(np.max(self.T[self.esheet == k])) for k in range(self.ns)])[:12]
+        rep.add_figure("Temperature along the hottest sheets at the last time", dict(
+            data=[dict(type="scatter", mode="lines", x=s_mid[self.esheet == k], y=self.T[self.esheet == k], name=self.sheets[k].tag or f"sheet {k}") for k in hot],
+            layout=dict(xaxis=dict(title="position along the sheet (0..1)"), yaxis=dict(title="T (K)"), height=380)))  # fmt: skip
+        unit = "J" if self.metric.axisym else "J/m"
+        rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[thermal] ")]
+        rep.add_scalar("[thermal] highest temperature reached", float(np.max(trace["Tmax"])), "K")
+        if getattr(self, "stopped", None):
+            rep.note(f"The run ended at t = {self.stopped['t']:.6g} s: {self.stopped['reason']}.")
+        rep.add_scalar("[thermal] heat put into the thermal model (fundamental domain)", float(th.energy["source"]), unit)
+        rep.add_scalar("[thermal] heat stored", float(th.energy["stored"]), unit)
+        rep.add_scalar("[thermal] dissipated in sheets without a thermal model", float(th.energy["unheated"]), unit)
+        if not partial and hasattr(th, "heat") and th.snaps:
+            fig = th.heat.temperature_figure(th.snaps, int(self.report_options.get("frames", 12)))
+            if fig is not None:
+                rep.add_figure("Temperature in the heat model, to scale (move the slider through the run)", fig,
+                               note="One colour scale for all times. Internal nodes of resolved insulation layers are not drawn.")  # fmt: skip
 
     def report_field_map(self, rep, snaps):
         """|B| with field lines across conductor and iron, to scale, at up to ``report_options["frames"]`` of
@@ -1034,7 +1116,7 @@ class Model2D:
 
     def run_circuit(self, net, t_end, t_start=0.0, currents=None, state=None, breakpoints=(), events=None, record=None,
                     record_all=False, dt0=1e-3, dt_max=np.inf, growth=1.3, dt_min=1e-9, lte=None, callback=None,
-                    on_record=None, verbose=False, report=None):  # fmt: skip
+                    on_record=None, verbose=False, report=None, thermal=None):  # fmt: skip
         """Time loop with a circuit network (``em2d.circuit``): charging through contacts, discharges, decays.
 
         net: the network closing the circuits in ``net.free``. currents: t -> (nc,) currents of the other
@@ -1079,6 +1161,9 @@ class Model2D:
             z = np.array(state.get("z", np.zeros(net.nz)), float).reshape(-1)
         if len(z) != net.nz:
             raise ValueError(f"the network has {net.nz} unknowns z, the state has {len(z)}")
+        self.thermal, self.stopped = thermal, None
+        if thermal is not None and getattr(thermal, "model", None) is not self:
+            thermal.begin(self)  # a thermal state that this model has stepped before is continued, not restarted
         self.update_kc(x, t)
         Ar = None
         if self.iron is not None:
@@ -1102,6 +1187,8 @@ class Model2D:
         term = hasattr(net, "terminal_current") and hasattr(net, "terminal_voltage")
         trace = dict(t=[t], dt=[0.0], I=[I.copy()], V=[V.copy()], z=[z.copy()], Q=[0.0], Qtr=[0.0], Wsrc=[0.0], Dnum=[0.0],
                      W=[mult * self.energy_circuits(x, I)], P=[dict(P_prev)])  # fmt: skip
+        if thermal is not None:
+            trace.update(Tmax=[float(thermal.T_elem.max())], Tmean=[float(np.average(thermal.T_elem, weights=self.hw))])
         if term:  # as the network's mode at that time defines them
             trace.update(IT=[net.terminal_current(t, z)], U=[net.terminal_voltage(V)])
         stats0 = dict(self.stats)
@@ -1112,6 +1199,8 @@ class Model2D:
             snaps.append((t, x.copy()))
             r = dict(t=t, x=x.copy(), u=u.copy(), I=I.copy(), z=z.copy(), V=V.copy(), Q=Q, Qtr=Qtr, Wsrc=Wsrc, Dnum=Dnum,
                      W=mult * self.energy_circuits(x, I), Enet=dict(Enet), P=dict(P_prev))  # fmt: skip
+            if thermal is not None:
+                r["T"] = thermal.T_elem.copy()
             out.append(r)
             if on_record is not None:
                 on_record(r)
@@ -1151,10 +1240,13 @@ class Model2D:
                 f = min(h / dt_prev, 2.0)
                 xg, Ig = x + (x - x_prev) * f, I + (I - I_prev) * f
             kc_save = self.kc.copy()
-            xn, un, In, zn, Vn, info = self.step_net(x, t, t1, Ip, net, I, z, x_guess=xg, u0=u, I_guess=Ig, Ar_old=Ar)
+            do_step = lambda: self.step_net(x, t, t1, Ip, net, I, z, x_guess=xg, u0=u, I_guess=Ig, Ar_old=Ar)  # noqa: B023
+            (xn, un, In, zn, Vn, info), th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1)
             nnewt += info["newton"]
-            if not info["ok"]:
+            if not (info["ok"] and th_ok):
                 self.kc = kc_save
+                if thermal is not None:
+                    self._thermal_reject(thermal, x, t)
                 nrej += 1
                 dt = 0.5 * h
                 if dt < dt_min:
@@ -1166,6 +1258,8 @@ class Model2D:
                 r_lte = ctl.ratio(dict(x=xn, I=In), h)
                 if r_lte is not None and r_lte > 1.0 and h > dt_min:
                     self.kc = kc_save
+                    if thermal is not None:
+                        self._thermal_reject(thermal, x, t)
                     nrej += 1
                     dt = ctl.retry_dt(h, r_lte)
                     continue
@@ -1184,6 +1278,11 @@ class Model2D:
             Dnum += mult * (0.5 * float((self.ell_x * dxn) @ (self.M @ dxn)) + 0.5 * float(dIn @ (self.Llump @ dIn)))
             x_prev, I_prev, dt_prev = x, I, h
             x, u, I, z, V, t, P_prev = xn, un, In, zn, Vn, t1, P
+            if thermal is not None:
+                thermal.commit()
+                self.T = thermal.T_elem.copy()
+                trace["Tmax"].append(float(self.T.max()))
+                trace["Tmean"].append(float(np.average(self.T, weights=self.hw)))
             nsteps += 1
             restart = False
             if land:
@@ -1221,6 +1320,11 @@ class Model2D:
                 trace["U"].append(net.terminal_voltage(V))
             if callback is not None:
                 callback(self, dict(x=x, u=u, I=I, z=z, V=V, t=t))
+            if thermal is not None and thermal.T_stop is not None and trace["Tmax"][-1] >= thermal.T_stop:
+                if not (record_all or round(t, 9) in rec_set):
+                    rec()
+                self.stopped = dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
+                break
             if report is not None and time.time() - t_last_ckpt > 120.0:
                 t_last_ckpt = time.time()
                 self.report_circuit_results(report, net, trace, x, nsteps, nrej, stats0, partial=True)
@@ -1266,12 +1370,15 @@ class Model2D:
         rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[model] ")]
         rep.add_scalar("[model] sheet loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")
+        self._report_thermal(rep, trace, partial)
 
     def record(self, x, t, u, Q, Qel, Wsrc):
         r = dict(t=t, x=x.copy(), u=u.copy(), I=x[self.n_int :].copy(), Q=Q * self.n_copies, Qel=Qel.copy(),
                  Wsrc=Wsrc * self.n_copies, W=self.energy(x))  # fmt: skip
         if self.iron is not None:  # the state of the step just accepted
             r["Wtot"] = self.energy_total(x, self.iron.state)
+        if getattr(self, "thermal", None) is not None:
+            r["T"] = self.thermal.T_elem.copy()
         if self.ap is not None:
             r["C"] = self.harmonics(x, iron_state=None if self.iron is None else self.iron.state)
         return r
@@ -1367,6 +1474,7 @@ class Model2D:
         rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[model] ")]
         rep.add_scalar("[model] loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J" if self.metric.axisym else "J/m")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")
+        self._report_thermal(rep, trace, partial)
 
     # ------------------------------------------------------------------------------------------- post
     def energy(self, x):

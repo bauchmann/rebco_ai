@@ -1,7 +1,8 @@
 """Copper: electrical resistivity, heat capacity and thermal conductivity as plain functions.
 
 Ported from ``striation/cu_props.py`` and ``striation/heatmat.py``; reproduces them to round-off
-(``tests/unit/test_materials_thermal.py``). The Wiedemann-Franz conductivity of the old
+(``tests/unit/test_materials_thermal.py``), except the magnetoresistance at low field, which was wrong there
+(``rho_cu``). The Wiedemann-Franz conductivity of the old
 ``thermal_transport.k_cu`` is deliberately NOT ported: with the Sommerfeld Lorenz number it overestimates k
 by up to 1.8x between 30 and 80 K (RRR 100: 3287 against 2143 W/mK at 30 K). Use ``k_cu_nist``.
 """
@@ -12,7 +13,7 @@ from .provenance import Source
 
 RHO_CU_SOURCE = Source(
     "Matula-type fit as used in CUDI/STEAM (rho0 = 1.553e-8/RRR, phonon term, Matthiessen deviation) with the "
-    "Kohler magnetoresistance of NIST (McDonald fit)",
+    "Kohler magnetoresistance of NIST (McDonald fit), continued quadratically below the fit's minimum at x = 0.59",
     "T >= 1 K (clamped below); B any",
 )
 CV_CU_SOURCE = Source("NIST cp(T) polynomial in log10 T for OFHC copper, density 8960 kg/m^3", "4-300 K, clamped outside")
@@ -26,19 +27,31 @@ K_CU_SOURCE = Source(
 DENSITY_CU = 8960.0  # kg/m^3
 
 
+_KOHLER = (-2.662, 0.3168, 0.6229, -0.1839, 0.01827)  # log10 of the relative magnetoresistance against log10(x)
+_KOHLER_AMIN = float(min(np.roots([4 * _KOHLER[4], 3 * _KOHLER[3], 2 * _KOHLER[2], _KOHLER[1]]).real, key=lambda a: abs(a + 0.23)))
+
+
 def rho_cu(T, RRR=100.0, B=0.0):
-    """Electrical resistivity of copper, Ohm m. T in K, B in T."""
+    """Electrical resistivity of copper, Ohm m. T in K, B in T.
+
+    Magnetoresistance by Kohler's rule: rho(B) = rho(0) (1 + m(x)), x = 1.553e-8 B / rho(0), with NIST's
+    polynomial for log10 m in log10 x. That polynomial has its minimum at x = 0.59 (m = 0.2 %) and RISES again
+    below it, to m = 100 at x = 0.006 and 10^8 at x = 0.001: outside its range. Below the minimum m is
+    therefore continued as m_min (x / x_min)^2, the low-field form of the rule, which goes to zero with the
+    field. The research code evaluated the polynomial down to x = 0.001 and returned a resistivity up to 2000
+    times too high for 1 mT at 100 K (anywhere B < 0.03 rho / 1.553e-8: a few millitesla above 50 K), with a
+    jump at B = 1e-6 T."""
     T = np.maximum(np.asarray(T, float), 1.0)
     rho0 = 1.553e-8 / RRR
     P1, P2, P3, P4, P5, P6, P7 = 1.171e-17, 4.49, 3.841e10, -1.14, 50.0, 6.428, 0.4531
     rhoi = P1 * T**P2 / (1 + P1 * P3 * T ** (P2 + P4) * np.exp(-((P5 / T) ** P6)))
     rhoi0 = P7 * rhoi * rho0 / (rhoi + rho0)
     rho = rho0 + rhoi + rhoi0
-    B = np.abs(np.asarray(B, float))
-    with np.errstate(divide="ignore"):
-        a = np.log10(np.maximum(1.553e-8 * B / rho, 1e-3))
-    mr = 10 ** (-2.662 + 0.3168 * a + 0.6229 * a**2 - 0.1839 * a**3 + 0.01827 * a**4)
-    return rho * (1 + np.where(B > 1e-6, mr, 0.0))
+    x = 1.553e-8 * np.abs(np.asarray(B, float)) / rho
+    x_min = 10.0**_KOHLER_AMIN
+    a = np.log10(np.maximum(x, x_min))
+    mr = 10 ** (_KOHLER[0] + _KOHLER[1] * a + _KOHLER[2] * a**2 + _KOHLER[3] * a**3 + _KOHLER[4] * a**4)
+    return rho * (1 + mr * np.minimum(1.0, (x / x_min) ** 2))
 
 
 def cv_cu(T):
