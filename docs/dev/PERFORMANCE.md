@@ -26,9 +26,14 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-25 | same, 20 turns x 200 (N 4000) | same | 109 + 644 = 753 s | 15.8 + 350 = 366 s | 2.1 | 619 of 2336 systems solved directly, 11.7 Newton iterations per step: see below |
 | 2026-11-25 | same, `Axisymmetric(graded=False)` | same | — | setup 2.04 s (N 500), 8.10 s (N 1000); run unchanged | — | the research code's uniform Gauss order: setup 6x slower |
 | 2026-11-25 | same, `linear = "direct"` | same | — | run 1.90 s (N 500), 13.0 s (N 1000) | — | the cross-check path |
+| 2026-11-26 | No-insulation double pancake with contact resistance (every turn a free circuit), 10 turns x 50 (N 500): charge, hold, open terminals; 172 steps; setup + run | same, default threads | 1.77 + 2.79 = 4.6 s | 0.37 + 0.83 = 1.2 s (0.10.0) | 3.8 | turn currents equal to 1e-15; `time_circuit.py` |
+| 2026-11-26 | same, 20 turns x 50 (N 1000) | same | 7.35 + 16.7 = 24.0 s | 1.26 + 4.97 = 6.2 s | 3.9 | 10 GMRES iterations per Newton system (tolerance 1e-10 for circuit systems), 167 preconditioners |
+| 2026-11-26 | same, 20 turns x 100 (N 2000) | same | 31.7 + 102.7 = 134 s | 4.83 + 31.8 = 36.6 s | 3.7 | 12 GMRES iterations per system, 258 preconditioners for 172 steps: the step grows by 1.3 each time, which ages the preconditioner |
+| 2026-11-26 | same, N 1000, `linear = "direct"` | same | — | run 12.9 s | — | the cross-check path; currents equal to 1e-15 |
 
 Reproduce a PSI row with `python docs/dev/profile_2d/time_psi.py CASE [krylov|direct]`, an axisymmetric one
-with `python docs/dev/profile_2d/time_axi.py NT NE [graded=0] [linear=direct] [old=/path/to/research/code]`.
+with `python docs/dev/profile_2d/time_axi.py NT NE [graded=0] [linear=direct] [old=/path/to/research/code]`, a
+circuit one with `python docs/dev/profile_2d/time_circuit.py NT NE [linear=direct] [old=...]`.
 
 **Caveat on the 2026-11-25 rows at N = 4000.** A video call started on the machine during that afternoon. The
 0.8.0 times up to N = 2000 were reproduced several times before and during it and agree. The 0.7.0 time at

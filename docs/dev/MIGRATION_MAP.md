@@ -107,7 +107,7 @@ not public.
 |---|---|---|---|---|
 | `sc2d/model.py` | 1262 | `Model2D`: sheets, groups, circuits, implicit Euler, Newton, harmonics, energy, axisymmetric branch | port, split into model / solver / post | `tests/test_sheets.py`, `test_sc2d_axi.py`, `test_rs1_port.py`, E1–E3, D4–D7 |
 | `sc2d/iron.py` | 652 | P1 FEM + collocation BEM iron, nonlinear | port | `tests/test_iron.py`, `test_iron_axi.py`, D1, D2, D7 |
-| `sc2d/circuit.py` | 100 | circuit networks (`step_net`) | port | `tests/test_narsil.py`, `test_rs1_esc.py` |
+| `sc2d/circuit.py` | 100 | circuit networks (`step_net`) | **ported 0.10.0** (`em2d/circuit.py`; `Model2D.step_net`, `step_circ`, and a new `run_circuit`) | `tests/test_narsil.py`, `test_rs1_esc.py`, the two decay tests of `test_sc2d_axi.py`: ported to `tests/unit/test_em2d_circuit.py` |
 | `striation/mdi_block.py`, `tile_correct.py`, `mdi_plateau_block.py` | 245 + 95 | screening currents in the 8278-turn FCC-ee MDI solenoid by overlapping blocks (core + halo), with the transport-current field imposed externally as a ring sum | no: application, goes to the MDI session | the idea (split the long-range transport field from the short-range magnetisation coupling) may return as a generic feature if H-matrices/GPU are not enough |
 | `striation/thinfilm.py`, `fastfilm.py`, `decay.py` | 356 + 495 | in-plane thin-film codes: current in the plane of ONE flat tape (stream function), striated or meandered, in a perpendicular field; `fastfilm` uses an FFT block-Toeplitz kernel along a long tape | no (decided 2026-11-24); `fastfilm`'s converged B1 result kept as reference data | B1 (`val_surfT`, `val_strip2d`) |
 | `striation/norris_1d.py` | | Norris transport loss | merge into tests | analytic reference |
@@ -116,6 +116,17 @@ not public.
 Traps to carry: per-unit-length 2D cannot represent a finite ρ_c (lumped turn length can); `Model2D.M` is per
 unit length; `Images.quarter_odd()` forces terms to zero, differently on and off axis; `iron.solve()["A"]` is
 the total potential; the applied field must reach the iron; B from P1 ψ near the axis is noise.
+
+**Circuits, 0.10.0 (2026-11-26).** `step_circ` and `step_net` were two copies of one Newton loop in the research
+code; here `step_circ` calls `step_net` with a `Diagonal` network. New, because the research code had no time
+loop for circuits (four drivers each wrote their own): `Model2D.run_circuit`, with breakpoints, events that
+switch the network, geometric or error-driven steps, energy books and the run report. Differences from the
+research code, all in `KNOWN_ISSUES.md` 0.10.0: the Newton systems are solved iteratively to 1e-10 (at the
+1e-6 of the prescribed-current solver Newton stalls on micro-ohm contacts); the line search treats the linear
+constraints as closed at the solver's accuracy, not at 1e-9 of the current scale; `TurnLadder(mult=1)` by
+default. Not ported: the magnet models that used circuits (`sc2d/models/narsil.py`, `rs1_esc.py`, `hts14.py`
+MI abort: applications, D7); the generic content of their tests is carried (lumped length with the return leg as
+an image, ladder against rows, diode slope).
 
 ## 3D electromagnetics (`rebco_ai.em3d`, Phase 3)
 

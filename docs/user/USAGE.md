@@ -177,7 +177,7 @@ model.moment_z(x)                             # A m^2 of the whole magnet
   `W`, `Wsrc` are in J for the whole magnet (not J/m). Nothing has to be multiplied by a length.
 - **Each turn is a closed ring.** Turns in series are one group each with `weight=1.0`, as above: they carry the
   same current and each returns its own voltage. One group for several turns means they are joined in parallel.
-  A finite turn-to-turn contact resistance needs circuits with free currents, which are not ported yet.
+  A finite turn-to-turn contact resistance needs circuits with free currents: next section.
 - **Symmetry: a mirror about z = 0 only.** `Images.half_even_x()` for a solenoid about its midplane (model the
   half at z > 0), `Images.half_odd_x()` for two coils in opposition. The axis is not a mirror plane. A sheet
   must not lie in the mirror plane or cross it. Records are for both halves; `u` is the full turn voltage.
@@ -188,3 +188,47 @@ model.moment_z(x)                             # A m^2 of the whole magnet
 - **No harmonics.** `harmonics` and `moment` are Cartesian and raise here; the four functions above replace them.
 - `metric=Axisymmetric(order=12, graded=False)` (from `rebco_ai.em2d`) integrates every pair of elements at
   the full Gauss order, as the research code did: six times slower to set up, same result to 1e-13.
+
+## Circuits with free currents (contact resistance, discharges, decays)
+
+`Model2D.run` prescribes every circuit current. When a current is a RESULT (a no-insulation winding charging
+through its contacts, a coil discharging into a dump resistor, a shorted ring decaying), a circuit network
+closes the terminals and `run_circuit` steps field and network together:
+
+```python
+from rebco_ai.em2d.circuit import TurnLadder, turn_contact_resistance
+
+# every turn its own circuit, as in the model above but with one circuit per group
+model = Model2D(turns, [dict(circuit=j, weight=1.0) for j in range(20)], metric="axi", images=Images.half_even_x())
+R = turn_contact_resistance(rho_ct=1e-8, width=4e-3, perimeter=2 * np.pi * r_turns)     # Ohm per turn
+net = TurnLadder(model.nc, turns=range(20), R=R, mult=2, I_T=lambda t: 300.0 * min(t / 10.0, 1.0))
+
+def open_supply(state):                       # an event: the supply is replaced by a dump resistor
+    net.extract(R_ee=2e-4)                    # optionally diode=DiodeString(m, I_s)
+    return [300.0]                            # the terminal current, now an unknown, starts from the supply's value
+
+out = model.run_circuit(net, t_end=60.0, breakpoints=[10.0], events={30.0: open_supply}, record=[10.0, 30.0],
+                        dt0=1e-2, dt_max=1.0, report=rep)
+model.trace["I"], model.trace["IT"], model.trace["U"]     # turn currents, terminal current and voltage per step
+model.last["Enet"]                                        # J dissipated in contacts, dump resistor, diodes
+```
+
+- **Networks** (`rebco_ai.em2d.circuit`): `TurnLadder` (turn-level ladder of a metal- or no-insulation winding:
+  each turn shunted by its contact, V_k = R_k (I_T - I_k); terminal driven by a supply or closed through a
+  resistor and a diode string), `Diagonal` (independent rows alpha V + beta I + gamma = 0 per circuit: a short
+  is `(1, 0, 0)`, a resistor `(1, R, 0)`). Your own network is a class with `free`, `nz` and
+  `rows(t, dt, V, I, z, z_old)` returning the residual rows and their three Jacobians.
+- **A finite contact resistance needs a turn length.** In the axisymmetric metric the perimeter is
+  2 pi r. In the Cartesian metric the model is per unit length and has no equation a contact resistance
+  could enter, unless the turn length is lumped: `groups=[dict(circuit=k, weight=1.0, ell=P_k), ...]` makes the
+  circuit voltage `ell` times the voltage per length (with the return leg as a mirror image, `ell` is the
+  length of the whole turn, both legs). `model.Llump` (H, circuits x circuits) adds a lumped inductance, for
+  coil ends or leads.
+- **Books are totals of the network**: the modelled circuits times `net.mult` (2 when the model is one of two
+  identical pancakes in series). Quote `Qtr` and `Enet` (trapezoid books).
+- **Steps**: `dt0` after every breakpoint or event, growing by `growth` (1.3) to `dt_max` (a number or a
+  function of t); halved when Newton fails. `lte=dict(rtol=1e-3)` chooses them by the error instead, which is
+  the better choice for a decay with several time constants.
+- **Continue from a ramp**: `model.run(...)` then `model.run_circuit(net, t_end, t_start=..., state=model.last)`.
+- One step at a time: `model.step_net(...)`, or `model.step_circ(...)` for `Diagonal` rows.
+- Example with its report: `examples/ni_pancake_discharge_report.py`.

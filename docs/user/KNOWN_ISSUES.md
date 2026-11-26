@@ -4,15 +4,44 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.10.0 (2D solver: circuits with free currents)
+
+- **The turn-level ladder has ONE contact per turn, so one family of time constants.** A measured
+  no-insulation discharge with a fast and a slow part cannot be fitted by it: in the research code's comparison
+  with a metal-insulated racetrack, one contact resistivity fitted the first 0.2 s within about 10 % and then
+  decayed too fast, another fitted the tail and overshot the start by 50 %. Quote such a model for the early
+  discharge only.
+- **A per-unit-length Cartesian model cannot carry a finite contact resistance.** Each tape's current is a
+  constant of that problem; only "insulated" (one group per turn) and "zero resistance" (one group for all)
+  exist. Lump the turn length (`ell` in the groups) or use the axisymmetric metric. With lumped lengths that
+  differ from turn to turn the inductance matrix `inductance_uniform` is not symmetric and the energy identity
+  `Wsrc = Q + W + Dnum` holds only approximately; it is exact for a uniform `ell` and in axisymmetry.
+- **`M`, `energy` and `inductance_uniform` do not know about `net.mult`.** The records of `run_circuit` are
+  multiplied by it; anything you compute from the model yourself is for the modelled circuits.
+- **`run_circuit` does not locate a switching instant inside a step.** Events happen at times you give. A
+  diode that starts to conduct in the middle of a step is resolved by Newton at the end of that step, to first
+  order in the step.
+- **With `jc_newton = False` the critical current lags the field by one step in `run_circuit`** (there is no
+  fixed-point loop as in `run`). The default, Kc(B) in the Jacobian, has no lag.
+- **Circuit systems are solved to 1e-10, not 1e-6** (`krylov["eta_circuit"]`), which costs 8-12 GMRES
+  iterations per Newton system instead of 2-3. At 1e-6 the circuit rows stay open by more than Newton's
+  tolerance when contact resistances are micro-ohms, and Newton stalls. Not optimised further.
+- **LAPACK's ill-conditioning warning is now counted, not printed** (`stats["ill_conditioned"]`, in the run
+  report's counters). It occurs when a system at a Newton iterate far above Kc goes to the direct solve; the
+  step is protected by Newton's convergence test. On the example discharge: 0 rejected steps, 248 of 1211
+  systems solved directly.
+- **Not ported from the research code's plans because it never existed there either:** node-based networks
+  with capacitors, switches and varistors; quench (needs the thermal model coupled in).
+- **The research code's `TurnLadder` defaulted to `mult=2`; here the default is 1.** Pass it.
+
 ## 0.9.0 (2D solver: axisymmetric metric)
 
 - **Axisymmetric results are totals, not per unit length.** With `metric="axi"` a group voltage is the turn
   voltage in V, `M` is in H, and `Q`, `Qtr`, `W`, `Wsrc`, `inductance_uniform` are for the whole magnet in J and
   H. The Cartesian metric is unchanged (V/m, H/m, J/m). Mixing the two up is a factor of a circumference.
-- **Still not ported: circuits with free currents, iron, compression.** In axisymmetry that means: every turn
-  carries a prescribed current (series), or turns of one group share it freely (parallel, zero resistance
-  between them). A finite turn-to-turn contact resistance, a discharge, a decay or a quench cannot be computed
-  yet. Models with more than a few thousand unknowns need compression.
+- **Still not ported: iron, compression.** (Circuits with free currents, and with them finite turn-to-turn
+  contact resistance, discharges and decays: 0.10.0.) A quench cannot be computed yet. Models with more than a
+  few thousand unknowns need compression.
 - **The field of `aext` does not enter Kc** (as in 0.7.0), and here it matters more: a coil inside the field of
   another coil that is given as a potential sees only its OWN field in Kc(B). A uniform axial background field
   (`Bext`) does enter. Until this is closed, put the other coil into the model as sheets, or use a law whose Kc

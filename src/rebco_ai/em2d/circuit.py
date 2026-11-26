@@ -1,0 +1,184 @@
+"""Circuit networks for ``Model2D.step_net`` and ``Model2D.run_circuit``: what closes the terminals of the
+circuits of the field model when their currents are not prescribed.
+
+The field model has ``nc`` circuits. Circuit c carries the current I_c and has the terminal voltage
+
+    V_c = - sum_{g in c} ell_g w_g u_g  +  sum_c' Llump[c, c'] dI_c'/dt
+
+(positive V_c I_c is power INTO the field model; u_g is the group's voltage multiplier, ell_g its lumped length,
+1 in the axisymmetric metric). A network supplies, every Newton iteration, residual rows
+
+    r(V, I, z) = 0        with their Jacobians dr/dV, dr/dI, dr/dz,
+
+one row per free circuit and one per extra network unknown z (a terminal current, a node potential). The rows
+join the field equations in one bordered Newton system, so that diodes and switches are solved WITH the field,
+not lagged behind it.
+
+Here:
+  ``Diagonal``     independent rows alpha V_c + beta I_c + gamma = 0: a short (1, 0, 0), a resistor (1, R, 0),
+                   a turn of a no-insulation winding fed by a known terminal current (1, R, -R I_T)
+  ``TurnLadder``   a metal- or no-insulation winding in the turn-level ladder model, its terminal either driven
+                   by a current source or closed through an energy-extraction resistor and a diode string
+  ``DiodeString``  the forward characteristic used by the ladder
+
+The ladder model, and the one thing that decides whether it applies. Every turn is a circuit of the field model,
+shunted by its turn-to-turn contact: the part of the terminal current that does not follow the turn crosses to
+the next turn, driven by the turn voltage, V_k = R_k (I_T - I_k). That needs a definite contact resistance per
+turn, R_k = rho_ct / (w P_k) for a contact resistivity rho_ct (Ohm m^2), tape width w and turn perimeter P_k,
+so it needs a definite turn LENGTH. The axisymmetric metric has one (P_k = 2 pi r_k); a Cartesian model has one
+only if the turn length is lumped in the groups' ``ell``. A per-unit-length Cartesian model has no equation for
+a finite contact resistance to enter: only "insulated" and "zero resistance" are reachable there.
+With ONE contact per turn the model has one family of time constants. A measured no-insulation discharge with
+two (a fast and a slow part) cannot be fitted by it: expect about 10 % on the early part only.
+
+Ported from ``sc2d/circuit.py`` of the research code. Not there either: node-based networks with capacitors,
+switches and varistors, and the localisation of switching events inside a step.
+"""
+
+import numpy as np
+
+
+def turn_contact_resistance(rho_ct, width, perimeter):
+    """Resistance (Ohm) of the contact between a turn and the next: rho_ct (Ohm m^2) over the contact area
+    width x perimeter. In the axisymmetric metric perimeter = 2 pi r of the turn."""
+    return float(rho_ct) / (float(width) * np.asarray(perimeter, float))
+
+
+class Diagonal:
+    """Independent rows alpha V_c + beta I_c + gamma = 0 for the circuits in ``free`` = {c: (alpha, beta, gamma)}.
+    No extra unknowns. ``mult``: identical copies of the modelled circuits that the magnet consists of (the books
+    of ``run_circuit`` are multiplied by it)."""
+
+    nz = 0
+
+    def __init__(self, free, nc, mult=1):
+        self.rows_of = {int(c): tuple(float(v) for v in abg) for c, abg in free.items()}
+        self.free = sorted(self.rows_of)
+        self.nc, self.mult = int(nc), mult
+
+    def rows(self, t, dt, V, I, z, z_old):
+        n = len(self.free)
+        r = np.zeros(n)
+        jV = np.zeros((n, self.nc))
+        jI = np.zeros((n, self.nc))
+        for i, c in enumerate(self.free):
+            a, b, g = self.rows_of[c]
+            r[i] = a * V[c] + b * I[c] + g
+            jV[i, c] = a
+            jI[i, c] = b
+        return r, jV, jI, np.zeros((n, 0))
+
+    def describe(self):
+        return dict(rows={str(c): list(self.rows_of[c]) for c in self.free[:200]}, rows_listed=min(len(self.free), 200))
+
+    def power(self, t, I, z):
+        """W dissipated in the resistors of the rows (beta / alpha, where alpha is not zero), all copies."""
+        p = 0.0
+        for c in self.free:
+            a, b, _ = self.rows_of[c]
+            if a != 0.0:
+                p += b / a * I[c] ** 2
+        return dict(resistors=self.mult * p)
+
+
+class DiodeString:
+    """Forward characteristic of a string of diodes, V(I) = m ln(1 + I / I_s) for I >= 0, with
+    m = (number in series) x (ideality factor) x kT/q; continued for I < 0 as a straight line with the slope at
+    0 (blocking: a conductance I_s / m). ``V(I)`` returns the voltage and dV/dI."""
+
+    def __init__(self, m=0.049, I_s=1.5e-9):
+        self.m, self.I_s = float(m), float(I_s)
+
+    def V(self, I):
+        if I >= 0.0:
+            return self.m * np.log1p(I / self.I_s), self.m / (self.I_s + I)
+        return self.m * I / self.I_s, self.m / self.I_s
+
+
+class TurnLadder:
+    """Turn-level ladder of a metal- or no-insulation winding. Turn circuit k (one of ``turns``) carries I_k; its
+    contact R_k (Ohm) carries the rest of the terminal current: V_k = R_k (I_T - I_k).
+    ``loops``: circuits closed on themselves (V = 0), such as separate copper rings.
+    ``mult``: identical copies in series that a turn circuit stands for (a model of one of two pancakes with the
+    other as its mirror image: 2).
+
+    Terminal, by mode:
+      supply   I_T(t) prescribed (callable), no extra unknown
+      extract  z[0] = I_T is an unknown; the terminal is closed through R_ee and an optional ``DiodeString``:
+               mult * sum_k V_k + R_ee I_T + V_diode(I_T) = 0
+    ``extract(R_ee, diode)`` switches the mode; the terminal current at the switch is the caller's to hand over
+    (``Model2D.run_circuit`` does it through an event). ``terminal_voltage(V)`` is the coil-side voltage
+    mult * sum_k V_k, ``power`` the dissipation per element."""
+
+    def __init__(self, nc, turns, R, loops=(), mult=1, I_T=None):
+        self.nc = int(nc)
+        self.turns = [int(c) for c in turns]
+        self.R = np.broadcast_to(np.asarray(R, float), (len(self.turns),)).copy()
+        self.loops = [int(c) for c in loops]
+        self.mult, self.I_T = mult, I_T
+        self.R_ee, self.diode = None, None
+        self.free = sorted(self.turns + self.loops)
+        if len(set(self.free)) != len(self.free):
+            raise ValueError("a circuit can be a turn or a loop of the ladder only once")
+        self.pos = {c: i for i, c in enumerate(self.free)}
+        self.mode = "supply"
+        self.nz = 0
+
+    def extract(self, R_ee, diode=None):
+        self.mode, self.R_ee, self.diode, self.nz = "extract", float(R_ee), diode, 1
+
+    def supply(self, I_T):
+        self.mode, self.I_T, self.nz = "supply", I_T, 0
+
+    def terminal_current(self, t, z):
+        if self.mode == "extract":
+            return float(z[0])
+        if self.I_T is None:
+            raise ValueError("TurnLadder in supply mode needs I_T, a callable t -> terminal current (A)")
+        return float(self.I_T(t))
+
+    def rows(self, t, dt, V, I, z, z_old):
+        nf = len(self.free)
+        nr = nf + self.nz
+        r = np.zeros(nr)
+        jV = np.zeros((nr, self.nc))
+        jI = np.zeros((nr, self.nc))
+        jz = np.zeros((nr, self.nz))
+        IT = self.terminal_current(t, z)
+        for k, c in enumerate(self.turns):
+            i = self.pos[c]
+            r[i] = V[c] + self.R[k] * (I[c] - IT)
+            jV[i, c] = 1.0
+            jI[i, c] = self.R[k]
+            if self.mode == "extract":
+                jz[i, 0] = -self.R[k]
+        for c in self.loops:
+            i = self.pos[c]
+            r[i] = V[c]
+            jV[i, c] = 1.0
+        if self.mode == "extract":
+            vd, gd = self.diode.V(IT) if self.diode is not None else (0.0, 0.0)
+            r[nf] = self.mult * sum(V[c] for c in self.turns) + self.R_ee * IT + vd
+            for c in self.turns:
+                jV[nf, c] = self.mult
+            jz[nf, 0] = self.R_ee + gd
+        return r, jV, jI, jz
+
+    def terminal_voltage(self, V):
+        return self.mult * float(sum(V[c] for c in self.turns))
+
+    def describe(self):
+        return dict(mode=self.mode, turns=len(self.turns), loops=len(self.loops), contact_resistance_min_ohm=float(self.R.min()),
+                    contact_resistance_max_ohm=float(self.R.max()), R_ee_ohm=self.R_ee,
+                    diode=None if self.diode is None else dict(m=self.diode.m, I_s=self.diode.I_s))  # fmt: skip
+
+    def power(self, t, I, z):
+        """W: contacts (all copies), extraction resistor, diodes."""
+        IT = self.terminal_current(t, z)
+        Ic = np.array([I[c] for c in self.turns])
+        out = dict(contacts=self.mult * float(np.sum(self.R * (IT - Ic) ** 2)), ee=0.0, diode=0.0)
+        if self.mode == "extract":
+            out["ee"] = self.R_ee * IT**2
+            if self.diode is not None:
+                out["diode"] = self.diode.V(IT)[0] * IT
+        return out

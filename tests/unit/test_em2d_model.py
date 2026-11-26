@@ -151,10 +151,10 @@ def test_newton_matrix_assembly_matches_the_formula():
             J += m.DxT @ (m.DxT @ (cx[:, None] * m.Bxo + cy[:, None] * m.Byo).T).T
         A = np.zeros((n, n))
         A[:N, :N], A[:N, N:], A[N:, :N] = J, m.C.T.toarray(), m.C.toarray()
-        d = m._scaling(dt, hd)
+        d, _ = m._scaling(dt, hd)
         want = d[:, None] * A * d[None, :]
-        np.testing.assert_allclose(m._newton_matrix(dt, hd, R, d, np.float64), want, rtol=1e-12, atol=1e-14)
-        A32 = m._newton_matrix(dt, hd, R, d, np.float32)
+        np.testing.assert_allclose(m._newton_matrix(dt, hd, R, d, d, np.float64), want, rtol=1e-12, atol=1e-14)
+        A32 = m._newton_matrix(dt, hd, R, d, d, np.float32)
         assert A32.dtype == np.float32
         np.testing.assert_allclose(A32, want, rtol=1e-5, atol=1e-6)
         np.testing.assert_allclose(np.diag(want)[:N], 1.0, rtol=0.05 if R is not None else 1e-12)

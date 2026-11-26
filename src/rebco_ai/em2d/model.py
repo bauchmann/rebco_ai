@@ -17,9 +17,10 @@ V/m, M in H instead of H/m, energies in J instead of J/m). The model covers the 
 ``n_copies`` is the number of images (full cross-section), and Q, W, Wsrc of a record are for the full
 cross-section.
 
-Ported from ``sc2d/model.py`` of the research code: the dense, current-driven core in both metrics. Results
-agree with it to solver tolerance (``tests/unit/test_em2d_model.py``, ``test_em2d_axi.py``). Not yet ported:
-iron, circuits with free currents, H-matrix compression (docs/dev/MIGRATION_MAP.md).
+Ported from ``sc2d/model.py`` of the research code: the dense core in both metrics, with prescribed circuit
+currents (``run``) or free ones closed by a network (``step_net``, ``run_circuit``, ``em2d.circuit``). Results
+agree with it to solver tolerance (``tests/unit/test_em2d_model.py``, ``test_em2d_axi.py``,
+``test_em2d_circuit.py``). Not yet ported: iron, H-matrix compression (docs/dev/MIGRATION_MAP.md).
 
 The Newton systems are not solved as in the research code (a dense solve per iteration) but by GMRES on the
 exact Jacobian with a kept single-precision inverse as preconditioner: see ``_lin_solve``, and
@@ -235,6 +236,15 @@ class Model2D:
         self.nc = int(self.gc.max()) + 1 if ng else 0
         self.sheet_group = np.array([sh.group for sh in sheets])
         self.group_size = np.bincount(self.sheet_group, minlength=ng).astype(float)
+        # circuits: I_group = Wgc I_circuit; circuit voltage V = Vu u + Llump dI/dt (see em2d.circuit)
+        self.Wgc = np.zeros((ng, self.nc))
+        self.Wgc[np.arange(ng), self.gc] = self.gw
+        self.Vu = -(self.gell * self.gw)[None, :] * (self.gc[None, :] == np.arange(self.nc)[:, None])
+        self.Llump = np.zeros((self.nc, self.nc))  # lumped circuit inductance (H): coil ends, leads, stray
+        self.ell_e = self.gell[self.sheet_group][self.esheet]  # lumped length per element (1 unless set)
+        self.ell_x = np.ones(self.N)  # ... and per unknown
+        for k in range(ns):
+            self.ell_x[self.node_x[k][1:]] = self.gell[self.sheet_group[k]]
         self.DxT = self.Dx.T.tocsr()
         ui, uj, uv = [], [], []
         for k, sh in enumerate(sheets):  # uniform-K profile of a unit current in sheet k
@@ -281,7 +291,7 @@ class Model2D:
         # Newton systems: "krylov" = GMRES on the exact Jacobian, preconditioned by a single-precision inverse
         # that is kept until it has cost ``budget`` extra iterations; "direct" = a dense solve per iteration
         self.linear = "krylov"
-        self.krylov = dict(eta=1e-6, m_max=40, k_ok=8, budget=50)
+        self.krylov = dict(eta=1e-6, eta_circuit=1e-10, m_max=40, k_ok=8, budget=50)
         self.jc_newton = True  # Kc(B(K)) in the Newton Jacobian; False: Kc lagged (the kappa_iters Picard loop)
 
         def _fd(law):
@@ -295,12 +305,12 @@ class Model2D:
         self.jc_field_dep = bool(field_ops) and any(_fd(self.law_of[k]) for k in self.law_elems)
         self.T = None  # optional temperature per element
         self.stats = dict(newton=0, linear_solves=0, gmres=0, factorisations=0, preconditioners=0, direct_solves=0,
-                          poor_preconditioners=0, kc_jacobians=0)  # fmt: skip
+                          poor_preconditioners=0, ill_conditioned=0, kc_jacobians=0)  # fmt: skip
         self._Cd = self.C.toarray()
         self._Dx2T = self.Dx.multiply(self.Dx).T.tocsr()  # (Dx^T diag(hd) Dx)_ii = (Dx2T hd)_i
         self._Mdiag = np.diag(self.M).copy()
         self._self_field = None  # (x, bx, by) of the last evaluation
-        self._pc = None  # (P, d): single-precision inverse of the scaled Newton matrix it was built from, and the scaling
+        self._pc = None  # (P, dr, dc): single-precision inverse of the scaled Newton matrix it was built from, and the scaling
         self._pc_fresh, self._pc_extra, self._pc_its0 = False, 0, 0
         self._skip, self._backoff = 0, 1
         self.update_kc(np.zeros(self.N), 0.0)
@@ -424,6 +434,102 @@ class Model2D:
         self.stats["newton"] += nN
         return x, u, dict(newton=nN, ok=ok)
 
+    # ------------------------------------------------------------------------- steps with free circuits
+    def circuit_voltage(self, u, I, I_old, dt):
+        """Terminal voltage (V) of every circuit, V_c = -sum_g ell_g w_g u_g + Llump (I - I_old) / dt.
+        V_c I_c is the power into the field model."""
+        return self.Vu @ u + self.Llump @ (np.asarray(I, float) - I_old) / dt
+
+    def step_net(self, x_old, t_old, t, I_presc, net, I_old, z_old, x_guess=None, u0=None, I_guess=None,
+                 z_guess=None, tol=1e-8, maxit=60):  # fmt: skip
+        """Implicit Euler step t_old -> t with a circuit network (``em2d.circuit``) closing the circuits in
+        ``net.free``; the others carry ``I_presc`` (nc,), whose entries for the free circuits are ignored.
+        ``net.nz`` extra network unknowns z; ``net.rows(t, dt, V, I, z, z_old)`` -> r (len(free) + nz,),
+        dr/dV (., nc), dr/dI (., nc), dr/dz (., nz), which may be nonlinear (diodes). V are the circuit
+        voltages (``circuit_voltage``). I_old (nc,), z_old (nz,): the values at t_old.
+
+        One Newton system for the field, the group voltages, the free currents and z. Kc(B) is in the Jacobian
+        when ``jc_newton`` is set; otherwise Kc stays at its last ``update_kc`` (no fixed-point loop here).
+        Returns x, u, I (nc,), z, V (nc,), info."""
+        dt = t - t_old
+        fc = list(net.free)
+        nfc, nz = len(fc), int(net.nz)
+        I_old = np.asarray(I_old, float)
+        I = np.array(I_presc, float)
+        I[fc] = (I_old if I_guess is None else np.asarray(I_guess, float))[fc]
+        if not np.all(np.isfinite(I)):
+            raise ValueError("I_presc must be finite for every circuit that the network does not close")
+        z_old = np.asarray(z_old, float).reshape(nz)
+        z = np.array(z_old if z_guess is None else z_guess, float).reshape(nz)
+        x = self._project_currents((x_old if x_guess is None else x_guess).copy(), self.Wgc @ I)
+        u = np.zeros(self.ng) if u0 is None else u0.copy()
+        Dx = self.Dx
+        N, ng = self.N, self.ng
+        scale = max(np.max(np.abs(I), initial=0.0), np.max(np.abs(z), initial=0.0), float(np.max(self.kc * self.h)), 1e-3)
+        A0 = np.zeros((ng, nfc + nz))
+        A0[:, :nfc] = -self.Wgc[:, fc]
+        jcn = self.jc_newton and self.jc_field_dep
+
+        def res(xx, uu, II, zz):
+            if jcn:
+                self.update_kc(xx, t)
+            a, dE = self.residual(xx, x_old, dt, t, t_old)
+            r3, jV, jI, jz = net.rows(t, dt, self.circuit_voltage(uu, II, I_old, dt), II, zz, z_old)
+            return a + self.C.T @ uu, self.C @ xx - self.Wgc @ II, r3, (jV, jI, jz), dE
+
+        r1, r2, r3, J3, dE = res(x, u, I, z)
+        f0 = np.linalg.norm(r1)
+        # The linear constraints (group currents, circuit rows) are "open" until a full Newton step has closed
+        # them; while they are, the step is taken as it is and the line search, which watches the field
+        # equations only, stays out. Closed means to the accuracy of the linear solver.
+        slack = 10.0 * min(self.krylov["eta"], self.krylov["eta_circuit"]) if self.linear == "krylov" else 0.0
+        thr2 = max(1e-9, slack) * scale
+        thr3 = max(1e-9 * scale, 1e-4 * np.max(np.abs(r3), initial=0.0))
+        nN = 0
+        ok = True
+        for _it in range(maxit):
+            R = self._kc_jacobian(x, t, dE) if jcn else None
+            jV, jI, jz = J3
+            ext = (A0, jV @ self.Vu, np.hstack([jI[:, fc] + jV @ self.Llump[:, fc] / dt, jz]))
+            d = self._lin_solve(dt, dE, -np.concatenate([r1, r2, r3]), R, ext)
+            dx, du = d[:N], d[N : N + ng]
+            dI = np.zeros(self.nc)
+            dI[fc] = d[N + ng : N + ng + nfc]
+            dz = d[N + ng + nfc :]
+            small = max(np.max(np.abs(dx)), np.max(np.abs(dI), initial=0.0), np.max(np.abs(dz), initial=0.0))
+            if small < tol * scale:  # converged: take the (tiny) full step
+                x, u, I, z = x + dx, u + du, I + dI, z + dz
+                nN += 1
+                r1, r2, r3, J3, dE = res(x, u, I, z)
+                break
+            ratio = np.max(np.abs(Dx @ dx)[self.pl_mask] / self.kc[self.pl_mask], initial=0.0)
+            lam = 1.0 if ratio < 2.0 else 2.0 / ratio
+            lin_open = np.max(np.abs(r2), initial=0.0) > thr2 or np.max(np.abs(r3), initial=0.0) > thr3
+            for ls in range(12):
+                xt, ut, It, zt = x + lam * dx, u + lam * du, I + lam * dI, z + lam * dz
+                r1t, r2t, r3t, J3t, dEt = res(xt, ut, It, zt)
+                ft = np.linalg.norm(r1t)
+                if lin_open or ft <= (1.0 - 1e-4 * lam) * f0 or ls == 11:
+                    break
+                lam *= 0.5
+            x, u, I, z, r1, r2, r3, J3, dE, f0 = xt, ut, It, zt, r1t, r2t, r3t, J3t, dEt, ft
+            nN += 1
+        else:
+            ok = False
+        ok = ok and bool(np.all(np.isfinite(x)))
+        self.stats["newton"] += nN
+        V = self.circuit_voltage(u, I, I_old, dt)
+        return x, u, I, z, V, dict(newton=nN, ok=ok, r3=float(np.max(np.abs(r3), initial=0.0)))
+
+    def step_circ(self, x_old, t_old, t, I_presc, free, I_old, x_guess=None, u0=None, I_guess=None, tol=1e-8, maxit=60):
+        """``step_net`` for independent circuit rows: free = {c: (alpha, beta, gamma)} with
+        alpha V_c + beta I_c + gamma = 0 (``circuit.Diagonal``). Returns x, u, I, V, info."""
+        from .circuit import Diagonal
+
+        x, u, I, _, V, info = self.step_net(x_old, t_old, t, I_presc, Diagonal(free, self.nc), I_old, np.zeros(0), x_guess=x_guess,
+                                            u0=u0, I_guess=I_guess, tol=tol, maxit=maxit)  # fmt: skip
+        return x, u, I, V, info
+
     def _kc_jacobian(self, x, t, dE):
         """Element-space term of the Jacobian from Kc(B(K)): R = diag(h dE/dkc) dkc/dB . dB/dK (self field; the
         applied field is not differentiated). E depends on K/kc only: dE/dkc = -(K/kc) dE/dK.
@@ -449,18 +555,41 @@ class Model2D:
         self.stats["kc_jacobians"] += 1
         return cx, cy
 
-    def _scaling(self, dt, hd):
-        """Symmetric scaling d of the Newton matrix: unit diagonal on the stream-function rows, largest entry 1
-        on the group rows. The matrix mixes M/dt with power-law tangents many decades larger; unscaled, LAPACK
-        reports rcond ~1e-17. Scaled, the condition number is ~1e3 at a converged state."""
-        d = np.empty(self.N + self.ng)
-        d[: self.N] = 1.0 / np.sqrt(self._Mdiag / dt + self._Dx2T @ hd)
-        d[self.N :] = 1.0 / np.max(self._Cd * d[None, : self.N], axis=1)
-        return d
+    def _scaling(self, dt, hd, ext=None):
+        """Scaling (dr, dc) of the Newton matrix, rows and columns. On the field part it is symmetric (dr = dc):
+        unit diagonal on the stream-function rows, largest entry 1 on the group rows. The matrix mixes M/dt with
+        power-law tangents many decades larger; unscaled, LAPACK reports rcond ~1e-17. Scaled, the condition
+        number is ~1e3 at a converged state.
+        With a circuit border (``ext``) the extra rows (volts) and columns (amperes) are equilibrated
+        separately, by a few Ruiz sweeps over the border blocks."""
+        N, ng = self.N, self.ng
+        nq = 0 if ext is None else ext[0].shape[1]
+        d = np.empty(N + ng + nq)
+        d[:N] = 1.0 / np.sqrt(self._Mdiag / dt + self._Dx2T @ hd)
+        d[N : N + ng] = 1.0 / np.max(self._Cd * d[None, :N], axis=1)
+        if not nq:
+            return d, d
+        dg = d[N : N + ng]
+        top = np.abs(dg[:, None] * ext[0])  # group rows x extra columns
+        low = np.abs(ext[1] * dg[None, :])  # extra rows x group columns
+        D = np.abs(ext[2])
+        cq, rq = np.ones(nq), np.ones(nq)
+        for _ in range(4):
+            cm = np.maximum((top * cq[None, :]).max(axis=0, initial=0.0), (rq[:, None] * D * cq[None, :]).max(axis=0, initial=0.0))
+            cq /= np.sqrt(np.where(cm > 0.0, cm, 1.0))
+            rm = np.maximum((rq[:, None] * low).max(axis=1, initial=0.0), (rq[:, None] * D * cq[None, :]).max(axis=1, initial=0.0))
+            rq /= np.sqrt(np.where(rm > 0.0, rm, 1.0))
+        dr, dc = d, d.copy()
+        dr[N + ng :], dc[N + ng :] = rq, cq
+        return dr, dc
 
-    def _newton_matrix(self, dt, hd, R, d, dtype):
-        """Dense d [J C^T; C 0] d in the given precision."""
-        N, n = self.N, self.N + self.ng
+    def _newton_matrix(self, dt, hd, R, dr, dc, dtype, ext=None):
+        """Dense dr [J C^T 0; C 0 A0; 0 B1 D] dc in the given precision; (A0, B1, D) = ``ext``, the circuit
+        border, absent for prescribed currents."""
+        N, ng = self.N, self.ng
+        nf = N + ng
+        n = nf + (0 if ext is None else ext[0].shape[1])
+        d = dr[:nf]
         A = np.empty((n, n), dtype)
         if R is None:
             z1, z2 = np.zeros(1), np.zeros((1, 1))
@@ -469,13 +598,21 @@ class Model2D:
             newton_matrix(A, self.M, 1.0 / dt, hd, d, self.Dx.indptr, self.Dx.indices, self.Dx.data, True, R[0], R[1],
                           self.Bxo, self.Byo, np.empty(self.Ne), np.empty(N))  # fmt: skip
         cs = d[N:, None] * self._Cd * d[None, :N]
-        A[N:, :N] = cs
-        A[:N, N:] = cs.T
-        A[N:, N:] = 0.0
+        A[N:nf, :N] = cs
+        A[:N, N:nf] = cs.T
+        A[N:nf, N:nf] = 0.0
+        if n > nf:
+            A[:N, nf:] = 0.0
+            A[nf:, :N] = 0.0
+            A[N:nf, nf:] = d[N:, None] * ext[0] * dc[None, nf:]
+            A[nf:, N:nf] = dr[nf:, None] * ext[1] * d[None, N:]
+            A[nf:, nf:] = dr[nf:, None] * ext[2] * dc[None, nf:]
         return A
 
-    def _lin_solve(self, dt, dE, rhs, R=None):
+    def _lin_solve(self, dt, dE, rhs, R=None, ext=None):
         """Newton system [J C^T; C 0] d = rhs, J = M/dt + Dx^T diag(h dE) Dx (+ the Kc(B) term, R = (cx, cy)).
+        ``ext`` = (A0, B1, D) borders it with the free circuit currents and network unknowns q:
+        [J C^T 0; C 0 A0; 0 B1 D] [dx; du; dq] = rhs (``step_net``).
 
         ``linear == "krylov"`` (default): flexible GMRES (``linalg.gmres``) on the exact Jacobian, applied
         matrix-free in double precision, to a relative TRUE residual ``eta`` in the scaled system. The
@@ -487,21 +624,33 @@ class Model2D:
         Kc). That system is solved directly in double precision instead, and the next few as well (back-off
         1, 2, 4, ... 16 solves while it keeps happening).
         The update keeps the group currents to the residual, not exactly; the next iteration corrects it.
+        With a circuit border the tolerance is ``eta_circuit`` (1e-10) instead: the circuit rows are linear
+        constraints that a Newton step must CLOSE, and with contact resistances of micro-ohms a row left open
+        at 1e-6 of the residual is a current error above Newton's tolerance. Measured on a no-insulation
+        pancake: at 1e-6 Newton stalls (60 iterations, steps rejected), at 1e-8 and below it takes the direct
+        solve's 3.7 iterations per step.
         ``linear == "direct"``: every system by a dense double-precision solve, as in the research code."""
-        N = self.N
+        N, nf = self.N, self.N + self.ng
         hd = self.hw * dE
         st, kr = self.stats, self.krylov
+        eta = kr["eta"] if ext is None else min(kr["eta"], kr["eta_circuit"])
         st["linear_solves"] += 1
 
         def direct():
-            d = self._scaling(dt, hd)
-            A = self._newton_matrix(dt, hd, R, d, np.float64)
+            dr, dc = self._scaling(dt, hd, ext)
+            A = self._newton_matrix(dt, hd, R, dr, dc, np.float64, ext)
             st["factorisations"] += 1
             st["direct_solves"] += 1
-            try:
-                return d * sla.solve(A, d * rhs, assume_a="gen", check_finite=False, overwrite_a=True)
-            except (sla.LinAlgError, ValueError):  # singular or not finite: the step is rejected upstream
-                return np.full(len(rhs), np.nan)
+            # LAPACK's warning of a matrix singular to working precision is counted, not printed: it happens at
+            # Newton iterates far above Kc, and what protects the result is Newton's own convergence test.
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", sla.LinAlgWarning)
+                try:
+                    y = dc * sla.solve(A, dr * rhs, assume_a="gen", check_finite=False, overwrite_a=True)
+                except (sla.LinAlgError, ValueError):  # singular or not finite: the step is rejected upstream
+                    y = np.full(len(rhs), np.nan)
+            st["ill_conditioned"] += any(issubclass(w.category, sla.LinAlgWarning) for w in caught)
+            return y
 
         if self.linear == "direct":
             return direct()
@@ -514,15 +663,15 @@ class Model2D:
             return direct()
 
         def build():
-            d = self._scaling(dt, hd)
-            A = self._newton_matrix(dt, hd, R, d, np.float32)
+            dr, dc = self._scaling(dt, hd, ext)
+            A = self._newton_matrix(dt, hd, R, dr, dc, np.float32, ext)
             st["factorisations"] += 1
             st["preconditioners"] += 1
             self._pc_fresh, self._pc_extra = True, 0
             with warnings.catch_warnings():  # LAPACK's own verdict (condition number above ~1e7) counts as failure
                 warnings.simplefilter("error", sla.LinAlgWarning)
                 try:
-                    self._pc = (sla.inv(A, check_finite=False, overwrite_a=True), d)
+                    self._pc = (sla.inv(A, check_finite=False, overwrite_a=True), dr, dc)
                 except (sla.LinAlgError, sla.LinAlgWarning, ValueError):
                     self._pc = None
 
@@ -538,30 +687,35 @@ class Model2D:
             y = np.empty_like(v)
             y[:N] = Mm @ vx
             y[:N] *= inv_dt
-            y[:N] += DxT @ e + CT @ v[N:]
-            y[N:] = C @ vx
+            y[:N] += DxT @ e + CT @ v[N:nf]
+            y[N:nf] = C @ vx
+            if ext is not None:
+                y[N:nf] += ext[0] @ v[nf:]
+                y[nf:] = ext[1] @ v[N:nf] + ext[2] @ v[nf:]
             return y
 
+        if self._pc is not None and self._pc[0].shape[0] != len(rhs):  # the network changed its unknowns
+            self._pc = None
         if self._pc is None or self._pc_extra >= kr["budget"]:
             build()
         for _attempt in range(2):
             if self._pc is not None:
-                P, d = self._pc
-                y, its, ok, _ = fgmres(lambda v: d * jac(d * v), lambda v: P @ v.astype(np.float32), d * rhs, kr["eta"], kr["m_max"])  # noqa: B023
+                P, dr, dc = self._pc
+                y, its, ok, _ = fgmres(lambda v: dr * jac(dc * v), lambda v: P @ v.astype(np.float32), dr * rhs, eta, kr["m_max"])  # noqa: B023
                 st["gmres"] += its
             else:
                 ok, its = False, 0
             if self._pc_fresh:
                 if ok and its <= kr["k_ok"]:
                     self._pc_fresh, self._pc_its0, self._backoff = False, its, 1
-                    return d * y
+                    return dc * y
                 self._pc = None
                 self._skip, self._backoff = self._backoff, min(2 * self._backoff, 16)
                 st["poor_preconditioners"] += 1
                 return direct()
             if ok:
                 self._pc_extra += max(0, its - self._pc_its0)
-                return d * y
+                return dc * y
             build()  # the stale preconditioner did not converge in m_max: one attempt with a new one
         raise AssertionError("unreachable: a new preconditioner either converges or hands over to the direct solve")
 
@@ -744,11 +898,244 @@ class Model2D:
             print(f"  run {t_start:g} -> {t_end:g} s: {nsteps} steps, {nnewt} Newton, {nrej} rejected, {time.time() - tw:.1f} s"
                   + (" (error-driven steps)" if ctl is not None else ""), flush=True)  # fmt: skip
         self.nsteps, self.nrej = nsteps, nrej
-        self.last = dict(x=x, t=t, u=u, Q=Q, Qel=Qel, Wsrc=Wsrc, Dnum=Dnum, Wext=Wext)
+        self.last = dict(x=x, t=t, u=u, I=np.asarray(currents(t), float).copy(), Q=Q, Qel=Qel, Wsrc=Wsrc, Dnum=Dnum, Wext=Wext)
         self.trace = {k: np.array(v) for k, v in trace.items()}
         if report is not None:
             self.report_results(report, trace, x, u, nsteps, nrej, stats0)
         return out
+
+    def energy_circuits(self, x, I=None):
+        """Magnetic energy (J) of the modelled circuits with their lumped lengths: 1/2 sum_sheets ell int A K ds
+        (+ 1/2 I Llump I). With ``ell`` = 1 this is ``energy`` of the fundamental domain. Where the return
+        conductor of a circuit is an image, ``ell`` counts its length, so the images are NOT counted again."""
+        W = 0.5 * float((self.ell_x * x) @ (self.M @ x))
+        if I is not None:
+            W += 0.5 * float(np.asarray(I) @ (self.Llump @ np.asarray(I)))
+        return W
+
+    def run_circuit(self, net, t_end, t_start=0.0, currents=None, state=None, breakpoints=(), events=None, record=None,
+                    record_all=False, dt0=1e-3, dt_max=np.inf, growth=1.3, dt_min=1e-9, lte=None, callback=None,
+                    on_record=None, verbose=False, report=None):  # fmt: skip
+        """Time loop with a circuit network (``em2d.circuit``): charging through contacts, discharges, decays.
+
+        net: the network closing the circuits in ``net.free``. currents: t -> (nc,) currents of the other
+        circuits (default zero). state: dict(x, u, I, z) to continue from, e.g. ``self.last`` of an earlier
+        ``run`` or ``run_circuit`` (default: the virgin state).
+        events: {t: f(state)}: when the run lands on t, f may change the network (open a switch:
+        ``net.extract(...)``) and return the new network unknowns z, or None. Event times and ``breakpoints``
+        restart the step at dt0; ``record`` times are landed on without a restart.
+        Steps: dt0 after a restart, then growing by ``growth`` per step up to ``dt_max`` (a number, or a
+        callable t -> cap); halved when Newton fails. lte: error-driven steps instead (``linalg.stepctl``), a
+        dict with rtol (default 1e-3) and atol (A; default 1e-4 of the largest current), on x and the circuit
+        currents.
+
+        Records (and ``self.trace``, one entry per step) are totals of the network: the books of the modelled
+        circuits times ``net.mult``.
+          Q, Qtr   loss in the sheets (J), sum of ell h w E K: implicit Euler's own book and the trapezoid
+                   book. Quote Qtr.
+          W        magnetic energy (``energy_circuits``)
+          Wsrc     energy that entered the field model through its terminals, sum_c V_c I_c dt (Euler book)
+          Dnum     implicit Euler's numerical dissipation: Wsrc = Q + (W - W_0) + Dnum when ``ell`` is uniform
+          Enet     energy dissipated in the network elements by name (trapezoid book), from ``net.power``
+          I, V, z, P (W, by name, with "sheets")
+        The trace also holds the network's terminal current and voltage (IT, U) where it has a terminal.
+        Returns the list of records."""
+        tw = time.time()
+        events = dict(events or {})
+        hard = sorted(set([b for b in breakpoints if t_start < b < t_end] + [b for b in events if t_start < b < t_end]))
+        bps = sorted(set([t_start, t_end, *hard] + ([r for r in record if t_start < r < t_end] if record is not None else [])))
+        hard_set = set(np.round(hard, 9))
+        rec_set = set(np.round(record, 9)) if record is not None else set()
+        ev = {round(float(k), 9): f for k, f in events.items()}
+        mult = float(getattr(net, "mult", 1))
+        fc = list(net.free)
+        cur = (lambda t_: np.zeros(self.nc)) if currents is None else (lambda t_: np.asarray(currents(t_), float))
+        t = t_start
+        if state is None:
+            x, u, I, z = np.zeros(self.N), np.zeros(self.ng), cur(t).copy(), np.zeros(net.nz)
+            I[fc] = 0.0
+            x = self._project_currents(x, self.Wgc @ I)
+        else:
+            x, u, I = state["x"].copy(), state["u"].copy(), np.array(state["I"], float)
+            z = np.array(state.get("z", np.zeros(net.nz)), float).reshape(-1)
+        if len(z) != net.nz:
+            raise ValueError(f"the network has {net.nz} unknowns z, the state has {len(z)}")
+        self.update_kc(x, t)
+        jcn = self.jc_newton and self.jc_field_dep
+        w_el = self.hw * self.ell_e
+
+        def powers(x_, I_, z_, t_):
+            K = self.Dx @ x_
+            E, _ = self.Efield(K)
+            P = {k: float(v) for k, v in net.power(t_, I_, z_).items()} if hasattr(net, "power") else {}
+            P["sheets"] = mult * float((w_el * E * K).sum())
+            return P
+
+        P_prev = powers(x, I, z, t)
+        Q = Qtr = Wsrc = Dnum = 0.0
+        Enet = {k: 0.0 for k in P_prev if k != "sheets"}
+        V = np.zeros(self.nc)
+        out = []
+        term = hasattr(net, "terminal_current") and hasattr(net, "terminal_voltage")
+        trace = dict(t=[t], dt=[0.0], I=[I.copy()], V=[V.copy()], z=[z.copy()], Q=[0.0], Qtr=[0.0], Wsrc=[0.0], Dnum=[0.0],
+                     W=[mult * self.energy_circuits(x, I)], P=[dict(P_prev)])  # fmt: skip
+        if term:  # as the network's mode at that time defines them
+            trace.update(IT=[net.terminal_current(t, z)], U=[net.terminal_voltage(V)])
+        stats0 = dict(self.stats)
+
+        def rec():
+            r = dict(t=t, x=x.copy(), u=u.copy(), I=I.copy(), z=z.copy(), V=V.copy(), Q=Q, Qtr=Qtr, Wsrc=Wsrc, Dnum=Dnum,
+                     W=mult * self.energy_circuits(x, I), Enet=dict(Enet), P=dict(P_prev))  # fmt: skip
+            out.append(r)
+            if on_record is not None:
+                on_record(r)
+
+        if record is None or round(t_start, 9) in rec_set or record_all:
+            rec()
+        cap = dt_max if callable(dt_max) else (lambda t_: dt_max)
+        ctl = None
+        if lte is not None:
+            lte = dict(lte) if isinstance(lte, dict) else dict(rtol=float(lte))
+            Iscale = max(float(np.max(np.abs(I), initial=0.0)), float(np.max(self.kc * self.h)))
+            a = lte.get("atol", 1e-4 * Iscale)
+            ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=a, I=a), dt_min=dt_min, dt_max=np.inf)
+            ctl.start(dict(x=x, I=I))
+            r_lte = None
+        if report is not None:
+            self.report_setup(report, dict(t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), events=sorted(events), dt0=dt0,
+                                           dt_max=None if callable(dt_max) else dt_max, growth=growth, dt_min=dt_min, lte=lte,
+                                           record=None if record is None else list(record), record_all=record_all))  # fmt: skip
+            report.add_inputs(dict(type=type(net).__name__, free_circuits=len(fc), unknowns_z=int(net.nz), mult=mult,
+                                   **(net.describe() if hasattr(net, "describe") else {})), group="circuit network")  # fmt: skip
+        dt = dt0
+        x_prev = I_prev = dt_prev = None
+        nsteps = nnewt = nrej = 0
+        t_last_ckpt = time.time()
+        ib = 1
+        while t < t_end - 1e-12 * max(1.0, abs(t_end)):
+            tb = bps[ib]
+            dt_try = min(dt, float(cap(t)))
+            nrem = (tb - t) / dt_try
+            land = nrem <= 1.0 + 1e-9
+            t1 = tb if land else (t + 0.5 * (tb - t) if nrem < 2.0 else t + dt_try)
+            h = t1 - t
+            Ip = cur(t1)
+            xg, Ig = x, I
+            if x_prev is not None:
+                f = min(h / dt_prev, 2.0)
+                xg, Ig = x + (x - x_prev) * f, I + (I - I_prev) * f
+            kc_save = self.kc.copy()
+            xn, un, In, zn, Vn, info = self.step_net(x, t, t1, Ip, net, I, z, x_guess=xg, u0=u, I_guess=Ig)
+            nnewt += info["newton"]
+            if not info["ok"]:
+                self.kc = kc_save
+                nrej += 1
+                dt = 0.5 * h
+                if dt < dt_min:
+                    raise RuntimeError(f"run_circuit: the step collapsed at t = {t:.6g} s (Newton fails down to dt = {dt:.3g} s)")
+                if verbose:
+                    print(f"  step {t:.6g} -> {t1:.6g} rejected ({info['newton']} Newton), dt -> {dt:.3g}", flush=True)
+                continue
+            if ctl is not None:
+                r_lte = ctl.ratio(dict(x=xn, I=In), h)
+                if r_lte is not None and r_lte > 1.0 and h > dt_min:
+                    self.kc = kc_save
+                    nrej += 1
+                    dt = ctl.retry_dt(h, r_lte)
+                    continue
+            if not jcn:
+                self.update_kc(xn, t1)  # Kc lags the field by one step
+            P = powers(xn, In, zn, t1)
+            Q += h * P["sheets"]
+            Qtr += 0.5 * h * (P_prev["sheets"] + P["sheets"])
+            for k in Enet:
+                Enet[k] += 0.5 * h * (P_prev.get(k, 0.0) + P[k])
+            Wsrc += h * mult * float(Vn @ In)
+            dxn, dIn = xn - x, In - I
+            Dnum += mult * (0.5 * float((self.ell_x * dxn) @ (self.M @ dxn)) + 0.5 * float(dIn @ (self.Llump @ dIn)))
+            x_prev, I_prev, dt_prev = x, I, h
+            x, u, I, z, V, t, P_prev = xn, un, In, zn, Vn, t1, P
+            nsteps += 1
+            restart = False
+            if land:
+                ib += 1
+                key = round(t, 9)
+                if key in ev:
+                    st = dict(x=x, u=u, I=I, z=z, V=V, t=t)
+                    znew = ev[key](st)
+                    if znew is not None:
+                        z = np.array(znew, float).reshape(-1)
+                    if len(z) != net.nz:
+                        raise ValueError(f"after the event at t = {t:g} s the network has {net.nz} unknowns z, but {len(z)} were handed over")
+                    P_prev = powers(x, I, z, t)
+                    for k in P_prev:
+                        if k != "sheets":
+                            Enet.setdefault(k, 0.0)
+                restart = key in hard_set
+            if restart:
+                dt = dt0
+                x_prev = I_prev = dt_prev = None
+                if ctl is not None:
+                    ctl.reset(dict(x=x, I=I))
+            elif ctl is not None:
+                ctl.accept(dict(x=x, I=I), h)
+                dt = ctl.next_dt(h, r_lte, dt_try if h < dt_try else None)
+            else:
+                dt = dt_try * growth  # also after a step cut short to land: the proposal is what grows
+            if record_all or round(t, 9) in rec_set:
+                rec()
+            for k, v in (("t", t), ("dt", h), ("I", I.copy()), ("V", V.copy()), ("z", z.copy()), ("Q", Q), ("Qtr", Qtr),
+                         ("Wsrc", Wsrc), ("Dnum", Dnum), ("W", mult * self.energy_circuits(x, I)), ("P", dict(P_prev))):  # fmt: skip
+                trace[k].append(v)
+            if term:
+                trace["IT"].append(net.terminal_current(t, z))
+                trace["U"].append(net.terminal_voltage(V))
+            if callback is not None:
+                callback(self, dict(x=x, u=u, I=I, z=z, V=V, t=t))
+            if report is not None and time.time() - t_last_ckpt > 120.0:
+                t_last_ckpt = time.time()
+                self.report_circuit_results(report, net, trace, x, nsteps, nrej, stats0, partial=True)
+                report.checkpoint()
+        if verbose:
+            print(f"  run_circuit {t_start:g} -> {t_end:g} s: {nsteps} steps, {nnewt} Newton, {nrej} rejected, {time.time() - tw:.1f} s", flush=True)
+        self.nsteps, self.nrej = nsteps, nrej
+        self.last = dict(x=x, t=t, u=u, I=I, z=z, V=V, Q=Q, Qtr=Qtr, Wsrc=Wsrc, Dnum=Dnum, Enet=dict(Enet))
+        self.trace = {k: (v if k in ("P", "z") else np.array(v)) for k, v in trace.items()}
+        if report is not None:
+            self.report_circuit_results(report, net, trace, x, nsteps, nrej, stats0)
+        return out
+
+    def report_circuit_results(self, rep, net, trace, x, nsteps, nrej, stats0, partial=False):
+        """Currents, voltages, powers and energy books of a ``run_circuit`` against time."""
+        t = np.array(trace["t"])
+        Ic = np.array(trace["I"])
+        Vc = np.array(trace["V"])
+        rep.rec["excitation"] = []
+        rep.rec["results"] = []
+        show = np.unique(np.linspace(0, self.nc - 1, min(self.nc, 12)).round().astype(int))
+        some = "" if len(show) == self.nc else f" ({len(show)} of {self.nc})"
+        fixed = [c for c in range(self.nc) if c not in set(net.free)]
+        if "IT" in trace:
+            rep.add_excitation(t, {"terminal current (A)": np.array(trace["IT"])},
+                               title="Terminal current of the network (prescribed while a supply drives it, a result otherwise)")  # fmt: skip
+        if fixed:
+            rep.add_excitation(t, {f"circuit {c} (A)": Ic[:, c] for c in fixed[:12]}, title="Prescribed circuit currents")
+        if "IT" not in trace and not fixed:
+            rep.add_excitation(np.arange(self.nc), {"I (A)": Ic[0]}, title="Nothing is prescribed: the circuit currents at the start", xlabel="circuit")
+        rep.add_result("Circuit currents" + some, t, {f"circuit {c}": Ic[:, c] for c in show}, xlabel="t (s)", ylabel="A")
+        rep.add_result("Circuit voltages" + some, t, {f"circuit {c}": Vc[:, c] for c in show}, xlabel="t (s)", ylabel="V",
+                       note="V I is the power into the field model.")  # fmt: skip
+        if "IT" in trace:
+            rep.add_result("Terminal", t, {"terminal current (A)": np.array(trace["IT"]), "terminal voltage (V)": np.array(trace["U"])}, xlabel="t (s)")
+        names = sorted({k for P in trace["P"] for k in P})
+        rep.add_result("Dissipated power", t, {k: np.array([P.get(k, 0.0) for P in trace["P"]]) for k in names}, xlabel="t (s)", ylabel="W")
+        rep.add_result("Energy books", t, {"sheet loss Qtr (trapezoid: quote this)": trace["Qtr"], "sheet loss Q (implicit Euler)": trace["Q"],
+                                           "magnetic energy W": trace["W"], "through the terminals Wsrc": trace["Wsrc"]},
+                       xlabel="t (s)", ylabel="J", note="Totals of the network (modelled circuits times its multiplicity).")  # fmt: skip
+        rep.rec["counters"] = dict(steps=nsteps, rejected_steps=nrej, **{k: self.stats[k] - stats0[k] for k in self.stats})
+        rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[model] ")]
+        rep.add_scalar("[model] sheet loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J")
+        rep.add_scalar("[model] time reached", float(t[-1]), "s")
 
     def record(self, x, t, u, Q, Qel, Wsrc):
         r = dict(t=t, x=x.copy(), u=u.copy(), I=x[self.n_int :].copy(), Q=Q * self.n_copies, Qel=Qel.copy(),
