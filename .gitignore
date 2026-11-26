@@ -11,6 +11,8 @@ dist/
 /runs/
 /reference_data/
 *.npz
+# ... except data that belongs to a benchmark definition in the package
+!src/rebco_ai/benchmarks/data/**/*.npz
 *.h5
 
 # local preview configuration
