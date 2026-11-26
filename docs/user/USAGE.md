@@ -121,6 +121,14 @@ diff if either had uncommitted changes; wall and CPU time, peak memory; every wa
 written also when the run fails. A section that received nothing is marked MISSING. Size: about 5 MB, of which
 4.7 MB is the plotting library, so that the file needs no network.
 
+### What a 2D report shows without being asked
+
+Geometry to scale in one figure (conductor, iron with its mesh and boundary), and under the results a map of
+|B| with field lines across conductor and iron at up to 12 of the recorded times, with a slider and a play
+button; with iron a second map zoomed on the conductor. Heat runs show the temperature at the nodes the same
+way. `model.report_options = dict(field_map=True, frames=12, field_map_bounds=None)` changes it;
+`rebco_ai.em2d.fieldmap.FieldMap(model).evaluate(x)` gives the arrays behind the picture.
+
 ## A 2D screening-current model
 
 ```python

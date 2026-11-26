@@ -6,6 +6,12 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## 0.12.0 and 0.12.1 (2D solver: nonlinear iron; the 14 T block-coil benchmark)
 
+- **Field maps in the run report (0.12.2) are for looking, not for reading numbers off.** The grid is bounded
+  by cost (105 x 105 on the benchmark's quarter, 7 s). Inside the iron the map shows the finite-element field
+  per triangle, which is first order. Sheets are infinitely thin: the cells next to one show the jump of the
+  field across it. The field of an applied potential (`aext`) is in the field lines but not in |B|. Numbers
+  come from `harmonics`, `field_at`, `iron.B_points`, `FieldMap.evaluate`. Switch the maps off with
+  `model.report_options["field_map"] = False`; a report with them is 5 to 8 MB larger.
 - **No general B-H table is shipped.** A curve belongs to a steel grade; give your own with its source
   (DECISIONS D11). The examples use illustrative points, labelled as such.
 - **The 14 T block-coil benchmark (HTS14) is in the package since 0.12.1** (`benchmarks.hts14`, DECISIONS D13).

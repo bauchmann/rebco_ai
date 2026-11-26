@@ -11,7 +11,8 @@ result.
 2. **Code**: `rebco_ai` version, git commit and whether the tree was dirty (with the diff attached if
    it was), versions of Python, numpy, scipy, numba, and of any external code (GetDP, FiQuS, Rat).
 3. **Geometry**: interactive view of the mesh/geometry, the parameters that generated it, element
-   counts and size statistics.
+   counts and size statistics. **In 2D always to scale, with everything that was computed in ONE figure**:
+   conductor, iron (its mesh, its boundary, its held nodes), heat-conduction blocks.
 4. **Conductor and materials**, each with its source and validity range:
    - critical-current fit (which fit, its parameters, plotted Ic(B, θ, T) over the range used);
    - n-value, and how it was chosen;
@@ -23,7 +24,10 @@ result.
 7. **Computation**: wall time, CPU time, peak memory, number of steps / Newton / Krylov iterations,
    warnings raised during the run.
 8. **Results, first look**: the main outputs plotted interactively (loss against time, magnetisation,
-   field harmonics, current distribution at chosen times, temperatures).
+   field harmonics, current distribution at chosen times, temperatures). **In 2D always a picture of what
+   was computed, to scale**: |B| with field lines across conductor and iron, or the temperature field, at
+   the recorded times with a slider to move through them (D14). A reader must be able to see at a glance
+   whether the computation is the one that was meant.
 9. **Data files**: name and checksum of every output file the report summarises, and where it is stored.
 
 ## Rules

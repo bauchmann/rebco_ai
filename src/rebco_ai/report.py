@@ -274,7 +274,8 @@ class RunReport:
             traces.append(dict(type="scattergl", mode="markers", x=p[:, 0], y=p[:, 1], name=label, marker=dict(size=4, color=COLORS[k % 8])))
             stats[label] = dict(kind="points", count=len(p))
             k += 1
-        layout = dict(xaxis=dict(title=f"x ({unit})"), yaxis=dict(title=f"y ({unit})", scaleanchor="x", scaleratio=1), height=560)
+        layout = dict(xaxis=dict(title=f"x ({unit})", constrain="domain"), yaxis=dict(title=f"y ({unit})", scaleanchor="x", scaleratio=1, constrain="domain"),
+                      height=640, legend=dict(orientation="v", x=1.02, y=1.0), margin=dict(l=70, r=20, t=30, b=55))  # to scale; legend beside, not below
         self.rec["geometry"].append(dict(title=title, params=json.loads(_dumps(params or {})), stats=json.loads(_dumps(stats)), fig=self._fig(traces, layout)))
 
     def add_mesh_3d(self, nodes, triangles, title="Mesh", params=None, unit="m"):
@@ -356,7 +357,7 @@ class RunReport:
     def add_figure(self, title, fig, note=""):
         """Any plotly figure (a ``plotly.graph_objects.Figure`` or its dict) as a result."""
         d = json.loads(_dumps(fig))
-        self.rec["results"].append(dict(title=title, note=note, fig=self._fig(d.get("data", []), d.get("layout", {}))))
+        self.rec["results"].append(dict(title=title, note=note, fig=self._fig(d.get("data", []), d.get("layout", {}), d.get("frames"))))
 
     def add_scalar(self, name, value, unit=""):
         """A headline number of the result (loss per cycle, peak temperature...)."""
@@ -383,11 +384,13 @@ class RunReport:
         self.write()
 
     # ---------------------------------------------------------------- output
-    def _fig(self, traces, layout):
+    def _fig(self, traces, layout, frames=None):
         fid = f"fig{len(self._figs)}"
         lay = dict(margin=dict(l=70, r=20, t=50, b=55), template="plotly_white", legend=dict(orientation="h", y=-0.2))
         lay.update(layout)
         self._figs[fid] = dict(data=traces, layout=lay)
+        if frames:
+            self._figs[fid]["frames"] = frames
         return fid
 
     def _finish_record(self):
@@ -567,7 +570,7 @@ def _render(rec, figs):
     figjson = _dumps(figs).replace("</", "<\\/")
     script = """
 const FIGS = JSON.parse(document.getElementById('figures').textContent);
-for (const [id, f] of Object.entries(FIGS)) { const el = document.getElementById(id); if (el) Plotly.newPlot(el, f.data, f.layout, {responsive: true, displaylogo: false}); }
+for (const [id, f] of Object.entries(FIGS)) { const el = document.getElementById(id); if (el) Plotly.newPlot(el, f.data, f.layout, {responsive: true, displaylogo: false}).then(() => { if (f.frames) Plotly.addFrames(el, f.frames); }); }
 const REC = JSON.parse(document.getElementById('run-record').textContent);
 document.querySelectorAll('a.dl').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); const f = REC.files[+a.dataset.file];
   const bin = atob(f.b64), buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);

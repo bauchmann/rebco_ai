@@ -142,6 +142,14 @@ it". The definition is his (`Benchmark_14T_Block_Coil.rtf`, from a ROXIE design)
 filling factor 0.985, and two yoke meshes), and as tests in both tiers. This is the benchmark, not a magnet
 study (D7 unchanged): no other iron table is shipped, and D11 still holds for iron in general.
 
+## D14 — Reports of 2D computations show the geometry to scale and a field picture (2026-11-26, B. Auchmann)
+"In 2D, always add to-scale 2D geometry and maybe a result / result movie with field across coil and yoke (if
+applicable). possibly field lines. all that gives immediate visual feedback on what was computed which is
+essential for us humans." Prompted by a report in which he could not find the iron: it was in a second,
+separate geometry figure. Built in 0.12.2: one geometry figure for conductor and iron; `em2d.fieldmap` (|B|,
+field lines, a frame per record with slider and play button; a second map around the conductor when it is
+small in the first); a temperature movie in heat reports. On by default (`Model2D.report_options`).
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

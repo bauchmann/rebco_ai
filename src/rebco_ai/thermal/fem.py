@@ -482,6 +482,7 @@ class HeatModel:
             self.report_setup(report, dict(t_start=t_start, t_end=t_end, dt0=dt0, dt_max=dt_max, dT_max=dT_max, dt_min=dt_min, grow=grow, lte=lte,
                                            dirichlet_nodes=0 if fixed is None else len(fixed)))  # fmt: skip
         span = t_end - t_start
+        snaps = [(t, T.copy())]  # for the report's temperature movie: thinned as they accumulate
         while t < t_end - 1e-12 * max(abs(span), abs(t_end)):
             dt = min(dt, dt_max, t_end - t)
             F = F_of_t(t, t + dt) if F_of_t is not None else None
@@ -514,6 +515,10 @@ class HeatModel:
             trace["T_held"].append(np.nan if Tf is None else float(np.mean(Tf)))
             if record is not None:
                 record(t, T, info)
+            if report is not None:
+                snaps.append((t, T.copy()))
+                if len(snaps) > 400:
+                    snaps = snaps[::2]
             if ctl is not None:
                 ctl.accept(dict(T=T), dt)
                 dt = ctl.next_dt(dt, r)
@@ -526,7 +531,7 @@ class HeatModel:
         if self.verbose:
             print(f"  heat run: {self.stats['steps'] - stats0['steps']} steps to t = {t:.4g} s in {time.time() - tw:.1f} s")
         if report is not None:
-            self.report_results(report, T, stats0)
+            self.report_results(report, T, stats0, snaps=[*snaps, (t, T)])
         return T
 
     # ------------------------------------------------------------------ run report
@@ -568,8 +573,9 @@ class HeatModel:
             robin=[dict(nodes=len(rb.nodes), area=float(rb.area.sum()), T_ext=rb.T_ext, h="function of T" if callable(rb.h) else rb.h) for rb in self.robin],
             stepping=stepping or {}))  # fmt: skip
 
-    def report_results(self, rep, T, stats0=None):
-        """Temperature extremes and the energy book against time, the final temperatures, the work counters."""
+    def report_results(self, rep, T, stats0=None, snaps=None, frames=12):
+        """Temperature extremes and the energy book against time, the temperatures at the nodes (to scale; a
+        slider through up to ``frames`` times of ``snaps`` = [(t, T)]), the work counters."""
         tr = self.trace
         exc = {"heat load (W), mean over each step": tr["load"][1:]}
         if self.robin:
@@ -584,11 +590,27 @@ class HeatModel:
                        "'residual' is what Newton left unconverged.")  # fmt: skip
         if self.dim == 2:
             p = self.p[: self.N_given]
-            fig = dict(data=[dict(type="scattergl", mode="markers", x=p[:, 0], y=p[:, 1],
-                                  marker=dict(size=5, color=np.asarray(T[: self.N_given]), colorscale="Inferno", showscale=True, colorbar=dict(title="T (K)")))],
-                       layout=dict(xaxis=dict(title="z (m)" if self.axisym else "x (m)"), yaxis=dict(title="r (m)" if self.axisym else "y (m)", scaleanchor="x", scaleratio=1),
-                                   height=520))  # fmt: skip
-            rep.add_figure("Temperature at the nodes, last time", fig)
+            snaps = snaps or [(tr["t"][-1], T)]
+            snaps = [sn for i, sn in enumerate(snaps) if i == 0 or sn[0] != snaps[i - 1][0]]
+            keep = np.unique(np.linspace(0, len(snaps) - 1, min(len(snaps), frames)).round().astype(int))
+            Tmin, Tmax = min(float(snaps[i][1].min()) for i in keep), max(float(snaps[i][1].max()) for i in keep)
+            size = float(np.clip(260.0 / np.sqrt(max(len(p), 1)), 3.0, 9.0))
+            mk = lambda Tn: dict(type="scattergl", mode="markers", x=p[:, 0] * 1e3, y=p[:, 1] * 1e3, hovertemplate="%{x:.3f}, %{y:.3f} mm: %{marker.color:.3f} K<extra></extra>",
+                                 marker=dict(size=size, color=np.round(np.asarray(Tn[: self.N_given]), 4), colorscale="Inferno", cmin=Tmin, cmax=Tmax, showscale=True,
+                                             colorbar=dict(title="T (K)")))  # fmt: skip
+            lay = dict(xaxis=dict(title="z (mm)" if self.axisym else "x (mm)", constrain="domain"), height=560, showlegend=False,
+                       yaxis=dict(title="r (mm)" if self.axisym else "y (mm)", scaleanchor="x", scaleratio=1, constrain="domain"))  # fmt: skip
+            fig = dict(data=[mk(snaps[keep[-1]][1])], layout=lay)
+            if len(keep) > 1:
+                labs = [f"{snaps[i][0]:.4g} s" for i in keep]
+                fig["frames"] = [dict(name=lab, data=[mk(snaps[i][1])], traces=[0]) for lab, i in zip(labs, keep, strict=True)]
+                step = lambda lab: dict(label=lab, method="animate", args=[[lab], dict(mode="immediate", frame=dict(duration=0, redraw=True), transition=dict(duration=0))])
+                lay["sliders"] = [dict(active=len(labs) - 1, steps=[step(lab) for lab in labs], currentvalue=dict(prefix="t = "), pad=dict(t=45))]
+                lay["updatemenus"] = [dict(type="buttons", showactive=False, x=0.0, y=-0.14, xanchor="left", buttons=[
+                    dict(label="play", method="animate", args=[None, dict(frame=dict(duration=500, redraw=True), fromcurrent=False, transition=dict(duration=0))])])]  # fmt: skip
+                lay["height"] = 650
+            rep.add_figure("Temperature at the nodes, to scale" + (" (move the slider through the run)" if len(keep) > 1 else ""), fig,
+                           note="One colour scale for all times. Internal nodes of resolved insulation layers are not drawn.")  # fmt: skip
         s0 = stats0 or dict.fromkeys(self.stats, 0)
         rep.rec["counters"] = {**rep.rec.get("counters", {}), **{f"heat_{k}": self.stats[k] - s0[k] for k in self.stats}}
         rep.add_scalar("[heat] highest temperature, last time", float(np.max(T)), "K")

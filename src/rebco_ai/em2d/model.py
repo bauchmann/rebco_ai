@@ -323,6 +323,8 @@ class Model2D:
         self._pc_fresh, self._pc_extra, self._pc_its0 = False, 0, 0
         self._skip, self._backoff = 0, 1
         self._iron_G = None  # (U, DU, WD, DU @ WD): the iron's low-rank Jacobian term, kept per linearization
+        # what a run adds to its report beyond numbers: a map of |B| with field lines at up to ``frames`` records
+        self.report_options = dict(field_map=True, frames=12, field_map_bounds=None)
         if iron is not None:
             iron.attach(self)
         self.update_kc(np.zeros(self.N), 0.0)
@@ -843,7 +845,10 @@ class Model2D:
         trace = dict(t=[t], I=[np.asarray(currents(t), float).copy()], Q=[0.0], Qtr=[0.0], W=[self.energy(x)])
         stats0 = dict(self.stats)
 
+        snaps = []  # (t, x) at the records: frames of the report's field map
+
         def rec():
+            snaps.append((t, x.copy()))
             r = self.record(x, t, u, Q, Qel, Wsrc)
             r["Dnum"] = Dnum * self.n_copies
             r["Wext"] = Wext * self.n_copies
@@ -981,7 +986,42 @@ class Model2D:
         self.trace = {k: np.array(v) for k, v in trace.items()}
         if report is not None:
             self.report_results(report, trace, x, u, nsteps, nrej, stats0)
+            self.report_field_map(report, [*snaps, (t, x)])
         return out
+
+    def report_field_map(self, rep, snaps):
+        """|B| with field lines across conductor and iron, to scale, at up to ``report_options["frames"]`` of
+        the states ``snaps`` = [(t, x)] (a slider and a play button when there are several)."""
+        if not self.report_options.get("field_map", True) or not snaps:
+            return
+        from .fieldmap import FieldMap
+
+        uniq = [sn for i, sn in enumerate(snaps) if i == 0 or sn[0] != snaps[i - 1][0]]
+        keep = np.unique(np.linspace(0, len(uniq) - 1, min(len(uniq), int(self.report_options.get("frames", 12)))).round().astype(int))
+        states = [uniq[i] for i in keep]
+        labels = [f"{t:.6g} s" for t, _ in states]
+        irons = [self.iron_state(x, t) for t, x in states] if self.iron is not None else None
+        maps = [("", self.report_options.get("field_map_bounds"))]
+        if self.iron is not None and maps[0][1] is None:  # a second map zoomed on the conductor, if it is small in the first
+            lo, hi = np.minimum(self.E[:, :2], self.E[:, 2:]).min(axis=0), np.maximum(self.E[:, :2], self.E[:, 2:]).max(axis=0)
+            full = np.ptp(np.vstack([self.E[:, :2], self.E[:, 2:], self.iron.mesh.p]), axis=0).max()
+            if (hi - lo).max() < 0.4 * full:
+                pad = 0.35 * (hi - lo).max()
+                x0, y0 = lo - pad
+                x1, y1 = hi + pad
+                if any(sx < 0 for sx, _, _ in self.images):
+                    x0 = max(x0, 0.0)
+                if any(sy < 0 for _, sy, _ in self.images) or self.metric.axisym:
+                    y0 = max(y0, 0.0)
+                maps.append((", around the conductor", (x0, x1, y0, y1)))
+        for suffix, bounds in maps:
+            fm = FieldMap(self, bounds=bounds)
+            frames = list(zip(labels, fm.evaluate_frames(states, irons), strict=True))
+            rep.add_figure(f"Field map{suffix}: |B| and field lines" + (" (move the slider through the records)" if len(frames) > 1 else ""), fm.figure(frames),
+                           note=f"Grid of {fm.nx} x {fm.ny} points" + ("" if suffix else " over the fundamental domain") + ". Field lines are contours of "
+                           + ("psi = r A_theta" if self.metric.axisym else "A_z") + ", the same levels in every frame. Colour scale clipped at the 99.5th percentile."
+                           + (" Inside the iron: the finite-element field per triangle." if self.iron is not None else "")
+                           + (" The field of the applied potential (aext) is in the field lines but not in |B|." if self.aext is not None else ""))  # fmt: skip
 
     def energy_circuits(self, x, I=None):
         """Magnetic energy (J) of the modelled circuits with their lumped lengths: 1/2 sum_sheets ell int A K ds
@@ -1066,7 +1106,10 @@ class Model2D:
             trace.update(IT=[net.terminal_current(t, z)], U=[net.terminal_voltage(V)])
         stats0 = dict(self.stats)
 
+        snaps = []
+
         def rec():
+            snaps.append((t, x.copy()))
             r = dict(t=t, x=x.copy(), u=u.copy(), I=I.copy(), z=z.copy(), V=V.copy(), Q=Q, Qtr=Qtr, Wsrc=Wsrc, Dnum=Dnum,
                      W=mult * self.energy_circuits(x, I), Enet=dict(Enet), P=dict(P_prev))  # fmt: skip
             out.append(r)
@@ -1189,6 +1232,7 @@ class Model2D:
         self.trace = {k: (v if k in ("P", "z") else np.array(v)) for k, v in trace.items()}
         if report is not None:
             self.report_circuit_results(report, net, trace, x, nsteps, nrej, stats0)
+            self.report_field_map(report, [*snaps, (t, x)])
         return out
 
     def report_circuit_results(self, rep, net, trace, x, nsteps, nrej, stats0, partial=False):
@@ -1238,25 +1282,33 @@ class Model2D:
         sheets = {}
         for k, sh in enumerate(self.sheets):
             el = np.nonzero(self.esheet == k)[0]
-            key = f"group {sh.group}" + (f" ({type(sh.law).__name__})" if len(self.law_of) > 1 else "")
+            # a legend entry per group while they are few; otherwise per sheet law
+            key = (f"group {sh.group}" if self.ng <= 12 else f"conductor ({self.ns} sheets in {self.ng} groups)") + (
+                f" ({type(sh.law).__name__})" if len(self.law_of) > 1 else "")
             sheets.setdefault(key, []).append(self.E[el].reshape(-1, 2, 2))
         sheets = {k: np.concatenate(v) for k, v in sheets.items()}
         axi = self.metric.axisym
-        rep.add_geometry_2d(sheets, title="Meridional section (x = z, y = r): fundamental domain" if axi else "Cross-section: fundamental domain", params=dict(
+        polys = points = None
+        iron_params = {}
+        if self.iron is not None:  # conductor and iron in ONE figure, to scale
+            me = self.iron.mesh
+            sheets["iron-air interface (boundary elements)"] = me.p[me.iface]
+            polys = {"iron (finite elements)": list(me.p[me.tri[:20000]])}
+            points = {"held nodes (potential = 0)": me.p[me.dir_nodes]} if len(me.dir_nodes) else None
+            iron_params = dict(iron=dict(metric=self.iron.metric.name, triangles=len(me.tri), nodes=len(me.p), free_nodes=self.iron.nf, interface_edges=self.iron.Nb,
+                                         held_nodes=len(me.dir_nodes), images=[list(tm) for tm in self.iron.images.terms]))  # fmt: skip
+        what = "conductor and iron" if self.iron is not None else "conductor"
+        rep.add_geometry_2d(sheets, polys, points, title=f"Meridional section (x = z, y = r), {what}: fundamental domain, to scale" if axi
+                            else f"Cross-section, {what}: fundamental domain, to scale", params=dict(
             metric=self.metric.name, **(dict(ring_kernel_gauss_order=self.metric.order, ring_kernel_graded=self.metric.graded) if axi else {}),
             sheets=[dict(tag=sh.tag, p1=sh.p1, p2=sh.p2, ne=sh.ne, grade=sh.grade, group=sh.group, law=type(sh.law).__name__) for sh in self.sheets[:400]],
-            sheets_listed=min(len(self.sheets), 400), sheets_total=len(self.sheets), groups=self.groups,
+            sheets_listed=min(len(self.sheets), 400), sheets_total=len(self.sheets), groups=self.groups[:400], **iron_params,
             images=[list(tm) for tm in self.images.terms], aperture=None if self.ap is None else {k: self.ap[k] for k in ("x0", "y0", "R_ref")}))  # fmt: skip
         for law in self.law_of.values():
             n_el = len(self.law_elems[id(law)])
             rep.add_material(law, role=f"sheet law of {n_el} elements")
         if self.iron is not None:
             fe = self.iron
-            me = fe.mesh
-            rep.add_geometry_2d({"iron-air interface (boundary elements)": me.p[me.iface]}, {"iron (finite elements)": list(me.p[me.tri[:20000]])},
-                                points={"held nodes (A = 0)": me.p[me.dir_nodes]} if len(me.dir_nodes) else None,
-                                title="Iron: fundamental domain", params=dict(metric=fe.metric.name, triangles=len(me.tri), nodes=len(me.p), free_nodes=fe.nf,
-                                interface_edges=fe.Nb, held_nodes=len(me.dir_nodes), images=[list(tm) for tm in fe.images.terms]))  # fmt: skip
             rep.add_material(fe.bh, role="iron B-H curve")
             if fe.bh.points is not None:
                 Bp = np.linspace(0.0, max(2.5, 1.1 * fe.bh.points[0][-1]), 300)
