@@ -561,6 +561,15 @@ def test_run_report_describes_the_iron(tmp_path):
     m = quarter_model()
     with RunReport("iron_test", purpose="sheets in a saturating shell", path=tmp_path / "iron.html") as rep:
         m.run(lambda t: np.array([1200.0 * t]), 2.0, record=[2.0], dt_max=0.5, dt_plateau=(0.5, 1.0), report=rep)
-    html = (tmp_path / "iron.html").read_text()
-    assert "Iron: fundamental domain" in html and "iron B-H curve" in html and "iron_newton" in html
-    assert "Field in the iron" in html
+    # from the report's record, not by searching the page: the page embeds the working tree's diff, in which any
+    # string of this repository can occur (a search for a title that no longer existed passed that way)
+    rec = rep.rec
+    geo = rec["geometry"][0]
+    assert len(rec["geometry"]) == 1 and geo["title"] == "Cross-section, conductor and iron: fundamental domain, to scale"
+    assert {"iron-air interface (boundary elements)", "iron (finite elements)", "held nodes (potential = 0)"} <= set(geo["stats"])
+    assert geo["params"]["iron"]["interface_edges"] == m.iron.Nb
+    assert any(mt["role"] == "iron B-H curve" for mt in rec["materials"])
+    assert rec["computation"]["counters"]["iron_newton"] > 0 and rec["solver"]["iron"]["newton_tolerance"] == m.iron.tol
+    titles = [r["title"] for r in rec["results"]]
+    assert "Field in the iron at the last time" in titles and any(t.startswith("Field map") for t in titles)
+    assert all("Data" in s for s in rec["missing_sections"])  # the driver adds data files; the model fills the rest

@@ -524,8 +524,11 @@ def test_run_adapts_its_steps_and_fills_a_report(tmp_path):
     assert T.max() > 4.3 and tr["Tmax"].max() > T.max()  # heated, then cooling
     assert tr["stored"][-1] == pytest.approx(tr["source"][-1] - tr["robin"][-1], rel=1e-8)
     assert tr["source"][-1] == pytest.approx(F.sum() * 0.02, rel=1e-9)
-    html = (tmp_path / "heat.html").read_text()
-    assert "Incomplete report" not in html and "Energy book" in html and "copper ring" in html
+    assert (tmp_path / "heat.html").stat().st_size > 1e5
+    assert rep.rec["missing_sections"] == []
+    titles = [r["title"] for r in rep.rec["results"]]
+    assert "Energy book" in titles and any(t.startswith("Temperature at the nodes, to scale") for t in titles)
+    assert any("copper ring" in mt["role"] for mt in rep.rec["materials"])
     # error-driven steps reach the same state
     m2 = HeatModel(p, [Block(tri, cu, axisym=True)], robin=[Robin(nodes, area, 500.0, 4.2)])
     T2 = m2.run(np.full(m2.N, 4.2), 0.05, 1e-5, dT_max=5.0, F_of_t=pulse, lte=dict(rtol=1e-3, atol=1e-3))

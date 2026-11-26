@@ -90,8 +90,10 @@ def test_run_report_shows_geometry_to_scale_and_a_field_map_with_frames(tmp_path
     with RunReport("map_test", purpose="field map in the report", path=tmp_path / "map.html") as rep:
         m.run(lambda t: np.array([100.0 * t]), 4.0, record=[1.0, 2.0, 3.0, 4.0], dt_max=1.0, dt_plateau=(1.0, 1.0), report=rep)
     html = (tmp_path / "map.html").read_text()
-    assert "Cross-section, conductor and iron: fundamental domain, to scale" in html
-    assert "Field map: |B| and field lines (move the slider through the records)" in html and "Field map, around the conductor" in html
+    assert [g["title"] for g in rep.rec["geometry"]] == ["Cross-section, conductor and iron: fundamental domain, to scale"]
+    titles = [r["title"] for r in rep.rec["results"]]
+    assert "Field map: |B| and field lines (move the slider through the records)" in titles
+    assert "Field map, around the conductor: |B| and field lines (move the slider through the records)" in titles
     figs = [f for f in rep._figs.values() if "frames" in f]
     assert len(figs) == 2 and all(len(f["frames"]) == 3 for f in figs) and "Plotly.addFrames" in html
     assert [fr["name"] for fr in figs[0]["frames"]] == ["1 s", "3 s", "4 s"]
