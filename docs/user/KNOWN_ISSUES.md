@@ -4,14 +4,18 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.12.0 (2D solver: nonlinear iron)
+## 0.12.0 and 0.12.1 (2D solver: nonlinear iron; the 14 T block-coil benchmark)
 
-- **No B-H table is shipped.** A curve belongs to a steel grade; give your own with its source (DECISIONS D11).
-  The examples use illustrative points, labelled as such.
-- **The 14 T block-coil benchmark (HTS14) is not in this repository.** It runs with this code and reproduces the
-  research code to 14 digits (`docs/dev/profile_2d/time_hts14.py`, which reads the benchmark's definition from
-  the research repository), but its geometry, yoke mesh and B-H curve have not been cleared for a public
-  repository. Until they are, there is no reference-tier test with iron; the unit tests cover the solver.
+- **No general B-H table is shipped.** A curve belongs to a steel grade; give your own with its source
+  (DECISIONS D11). The examples use illustrative points, labelled as such.
+- **The 14 T block-coil benchmark (HTS14) is in the package since 0.12.1** (`benchmarks.hts14`, DECISIONS D13).
+  What its reference values are worth: the uniform-current field agrees with the GetDP model of the benchmark
+  to 0.06 % in B1, 0.35 units in b3 and 0.1 % in stored energy; the screening-current ramp on the development
+  mesh (3 lines per cable) agrees with GetDP to 0.1 % in loss and 0.8 units in b3, and that mesh is NOT
+  converged: with all 15 tapes resolved GetDP's loss is 7 % higher and b3 at 2 kA 17 % larger. Nobody has run
+  the converged case with this code (4560 unknowns take 2.5 minutes; 15 lines x 40 elements are 45,600
+  unknowns, which needs compression). No measurement exists: the magnet is a design.
+- **No iron table other than the benchmark's is shipped.**
 - **`solve(...)["A"]` is the TOTAL potential in the iron; `B_points` and `B_sheets` are the REACTION field
   only.** Mixing them cost the research code a 68 % error once. `iron.B_iron(st)` gives the total field per
   iron triangle.

@@ -135,6 +135,13 @@ own continuation in T is used there, shifted to meet the borrowed values; (2) th
 of the angle at zero field, since Ic at zero field cannot depend on it. Measured error: 5-7 % rms in T,
 6-11 % in B. In B the borrowing is not better on average than the fit's own continuation.
 
+## D13 — The 14 T block-coil benchmark is published (2026-11-26, B. Auchmann)
+Asked whether the benchmark's geometry, yoke mesh and B-H curve may go into the public repository: "Yes, add
+it". The definition is his (`Benchmark_14T_Block_Coil.rtf`, from a ROXIE design). In the package as
+`benchmarks.hts14` with its data (`benchmarks/data/hts14`: the B-H table, which is ROXIE's BHiron2 times the
+filling factor 0.985, and two yoke meshes), and as tests in both tiers. This is the benchmark, not a magnet
+study (D7 unchanged): no other iron table is shipped, and D11 still holds for iron in general.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

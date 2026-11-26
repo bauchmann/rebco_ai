@@ -33,11 +33,11 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       1e-13. HTS14-size timing: done with the iron (0.12.0, `PERFORMANCE.md`). Open: GPU dense back-end (option 4)
       only if that is not enough
 - [~] Reference: PSI 5-tape straight stack (E1–E3) done (`tests/reference/test_psi_stack.py`); 14 T block-coil
-      cross-section (`../block_benchmark`): runs and matches (`time_hts14.py`), not yet a test in this repository
+      cross-section done (0.12.1, D13): `benchmarks.hts14`, `tests/reference/test_hts14.py`. Open: the converged
+      mesh (15 lines x 40 elements) needs compression
 - [x] BEM-FEM non-linear iron (0.12.0, 2026-11-26): `em2d.iron`, both metrics, with the axisymmetric
       double-layer kernel corrected; HTS14 reproduced to 14 digits. Open: permanent magnets (not in the research
-      code's 2D solver); the HTS14 benchmark as a reference-tier test (its definition is not cleared for this
-      repository)
+      code's 2D solver)
 - [ ] Mortar coupling between layers
 - [x] 2D thermal (0.11.0, 2026-11-26): `heatfem` and the 2D part of `heat_iface` ported as `rebco_ai.thermal`,
       Cartesian and axisymmetric, resolved insulation layers now tested in 2D in both; `sc2d/thermal2d.py`

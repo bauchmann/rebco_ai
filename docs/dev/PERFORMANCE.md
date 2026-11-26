@@ -39,8 +39,7 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 Reproduce a PSI row with `python docs/dev/profile_2d/time_psi.py CASE [krylov|direct]`, an axisymmetric one
 with `python docs/dev/profile_2d/time_axi.py NT NE [graded=0] [linear=direct] [old=/path/to/research/code]`, a
 circuit one with `python docs/dev/profile_2d/time_circuit.py NT NE [linear=direct] [old=...]`, a thermal one with
-`python docs/dev/profile_2d/time_thermal.py N [axi=1] [old=...]`. The HTS14 rows: `python docs/dev/profile_2d/time_hts14.py
-old=/path/to/research/repo [code=old] [ramp=short]`; the benchmark's definition is read from the research repository.
+`python docs/dev/profile_2d/time_thermal.py N [axi=1] [old=...]`. The HTS14 rows: `python docs/dev/profile_2d/time_hts14.py [ramp=short] [old=/path/to/research/repo]`.
 
 **Caveat on the 2026-11-25 rows at N = 4000.** A video call started on the machine during that afternoon. The
 0.8.0 times up to N = 2000 were reproduced several times before and during it and agree. The 0.7.0 time at

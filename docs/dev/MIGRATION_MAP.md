@@ -153,6 +153,12 @@ Not ported: `hts14_yoke_mesh`, `rect_yoke_mesh`, `rocco_yoke_mesh` (magnet-speci
 free-constant branch of the solve. New: `disc_mesh` (structured, no gmsh), `Iron.B_iron`, `Model2D.iron_state`,
 the iron in `bz_axis` / `field_at` / `psi_at`, the iron's share of `Dnum`, the run report's iron section.
 
+**HTS14 benchmark, 0.12.1 (2026-11-26, D13).** `sc2d/models/hts14.py` (build, turns, geometric field) and
+`iron.hts14_yoke_mesh` ported as `benchmarks/hts14.py` with the B-H table and two yoke meshes as package data.
+Not ported: its `split`, `per_turn` and metal-insulation helpers (studies, D7). The old slow tests
+(`tests/test_iron.py`: geometric field and stored energy against GetDP) run in 2 s here and are in the unit
+tier on the coarse yoke mesh; the reference tier has the fine mesh, all six currents and the first ramp.
+
 **Circuits, 0.10.0 (2026-11-26).** `step_circ` and `step_net` were two copies of one Newton loop in the research
 code; here `step_circ` calls `step_net` with a `Diagonal` network. New, because the research code had no time
 loop for circuits (four drivers each wrote their own): `Model2D.run_circuit`, with breakpoints, events that

@@ -308,5 +308,8 @@ np.sqrt(st["b2"])                    # |B| per iron triangle; model.iron.B_point
 - **The applied field reaches the iron** (`Bext`, `aext`). With one, `field_at` needs the time `t`.
 - **No sheet may lie inside the iron**; the model refuses it.
 - **Cost.** The iron is solved to convergence at every residual evaluation of the sheet solver. On the 14 T
-  block-coil benchmark (4560 unknowns, 3400 iron nodes) that is included in the timings of `PERFORMANCE.md`.
+  block-coil benchmark (4560 unknowns, 1200 iron nodes) that is included in the timings of `PERFORMANCE.md`.
+- **A complete model with iron to start from:** `rebco_ai.benchmarks.hts14` (the 14 T block coil):
+  `hts14.build(n_lines=3, ne=20)`, `hts14.geometric(model, 27485.0)` for the field of uniform turn currents,
+  `hts14.first_ramp(report=rep)` for the screening-current ramp.
 - Example with its report: `examples/pancake_in_iron_report.py`.
