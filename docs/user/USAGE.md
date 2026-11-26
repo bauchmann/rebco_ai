@@ -153,8 +153,20 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
   insulated (one group each); `weight` is the share of the circuit current a group carries.
 - `record` and `breakpoints` are times the steps land on. Record corners, not a dense grid: every record time
   pins the step size. On a ramp `dI_max` sets the cost; on a plateau the step grows up to `dt_max`.
-- `Q` is implicit Euler's own loss book, `Qtr` the trapezoid one. Neither is reliably the closer one (`KNOWN_ISSUES.md`, 0.15.0): where they differ the steps are too long for the loss, and their difference is its uncertainty. Quote a cycle loss from a
-  settled cycle, never from the first.
+- **Time integration: `scheme="bdf2"`** (`run` and `run_circuit`) is second order; the default `"euler"`
+  (implicit Euler) is first order and is the scheme of the reference values. At equal steps BDF2 costs the
+  same number of Newton iterations and its loss is closer by a factor of 4 to 20 (14 T block coil, yoke,
+  Kc(B): -0.4 % at 20 s steps where implicit Euler is -1.8 % or -8.0 %, depending on the book). With
+  `"bdf2"`: quote `Qtr` (and `Enet`), never `Q`; `Dnum` is not defined; a thermal model receives the
+  trapezoid of the powers; the first step, and the one after every breakpoint or event, is an Euler step.
+- **Loss books.** `Q` is the rectangle book (dt x power at the end of the step), `Qtr` the trapezoid book.
+  With implicit Euler neither is reliably the closer one (`KNOWN_ISSUES.md`, 0.15.0): where they differ the
+  steps are too long for the loss, and their difference is its uncertainty. With `"bdf2"` the check is the
+  energy balance, `Wsrctr - (W - W_start) - Qtr` (with a yoke `Wtot` for `W`): the supply's work less what is
+  stored and lost. It is not zero, and it falls with the error of the loss.
+- **A plateau needs short first steps.** The relaxation after a ramp ends is fastest at its start:
+  `dt_plateau=(first step, growth)`. With uniform steps the loss of the first second after a ramp was 20 %
+  off in every scheme. Quote a cycle loss from a settled cycle, never from the first.
 - Symmetry: `images=Images.quarter_odd()` and the like. It forces some field harmonics to zero whatever the
   conductor does (`Model2D.harmonics` lists which).
 - The ready-made benchmark: `rebco_ai.benchmarks.psi_stack.run(ne=100, circuit="INS")`.
@@ -247,6 +259,9 @@ model.last["Enet"]                                        # J dissipated in cont
   of metal of thickness d, then `TurnLadder(nc, turns, R, T0=20.0, ...)`. With `thermal=` each contact has
   the temperature of the turn it heats, at the new time level like the conductor's own laws; without, it
   stays at `T0`. No resistivity law for contacts is shipped: it is yours to supply.
+- **`scheme="bdf2"`** as in `run`: second order, same cost per step. On a discharge switched by an event,
+  steps growing by 1.3 from 5 ms: heat within 4.6 % of the released energy where implicit Euler's two books
+  are -12.7 % and +17.3 %.
 - **Steps**: `dt0` after every breakpoint or event, growing by `growth` (1.3) to `dt_max` (a number or a
   function of t); halved when Newton fails. `lte=dict(rtol=1e-3)` chooses them by the error instead, which is
   the better choice for a decay with several time constants.

@@ -119,6 +119,19 @@ def test_a_compressed_run_matches_the_direct_solve(metric, kind):
     assert st["sparse_factorisations"] <= 3
 
 
+def test_a_second_order_run_matches_the_direct_solve():
+    """``scheme="bdf2"`` is the same step from a combined old state over a shortened interval, so the compressed
+    path takes it as it is: the trajectory equals the dense one, and the preconditioner is not rebuilt more
+    often than for implicit Euler (the shortened interval changes once, after the first step and each corner)."""
+    a, b, e = model("axi", None), model("axi", COMP), model("axi", COMP)
+    ra, rb = ramp(a, scheme="bdf2"), ramp(b, scheme="bdf2")
+    ramp(e)
+    assert a.nsteps == b.nsteps and b.nrej == 0 and b.stats["gmres_failures"] == 0
+    same(ra, rb)
+    assert rb["Qtr"] != pytest.approx(ramp(model("axi", None))["Qtr"], rel=1e-3)  # and it is not the Euler trajectory
+    assert b.stats["sparse_factorisations"] <= e.stats["sparse_factorisations"] + 3
+
+
 @pytest.mark.parametrize("metric,kind", CASES)
 @pytest.mark.parametrize("newton", [True, False])
 def test_a_field_dependent_run_matches_the_direct_solve(metric, kind, newton):

@@ -335,6 +335,7 @@ class Model2D:
         self.krylov_compressed = dict(basis_bytes=4e8, m_min=60, m_max=400, refresh=40, drift=1.6, dt_change=0.3, atol=1e-12,
                                       sheet_modes="auto", sheet_bytes=1.5e9)
         self._Tsheet = None
+        self._heat_prev = self._heat_last = None
         self._lusp, self._lu_tired, self._lu_base, self._rhs_scale = None, False, None, 0.0
         self.jc_newton = True  # Kc(B(K)) in the Newton Jacobian; False: Kc lagged (the kappa_iters Picard loop)
 
@@ -452,16 +453,20 @@ class Model2D:
         return E, dE
 
     # ------------------------------------------------------------------------------------------- one step
-    def residual(self, x, x_old, dt, t, t_old, Ar_old=None, iron_state=None):
+    def residual(self, x, x_old, dt, t, t_old, Ar_old=None, iron_state=None, Aext_old=None):
         K = self.Dx @ x
         E, dE = self.Efield(K)
-        v = self.hw * E + (self.Aext_int(t) - self.Aext_int(t_old)) / dt
+        v = self.hw * E + (self.Aext_int(t) - (self.Aext_int(t_old) if Aext_old is None else Aext_old)) / dt
         if self.iron is not None:
             v += (self.iron.Ar_sheets(iron_state) - (0.0 if Ar_old is None else Ar_old)) / dt
         return self.M @ (x - x_old) / dt + self.Dx.T @ v, dE
 
-    def step(self, x_old, t_old, t, I_groups, kappa_iters=3, kappa_tol=1e-4, tol=1e-8, maxit=60, x_guess=None, u0=None, Ar_old=None):
+    def step(self, x_old, t_old, t, I_groups, kappa_iters=3, kappa_tol=1e-4, tol=1e-8, maxit=60, x_guess=None, u0=None, Ar_old=None,
+             Aext_old=None):  # fmt: skip
         """Implicit Euler step t_old -> t with group currents I_groups(t); returns x, u, info.
+        (A BDF2 step is this step from a combination of the last two states over a shortened interval, see
+        ``_bdf2``: then x_old, Ar_old and Aext_old, the applied potential's ``Aext_int`` in place of its value
+        at t_old, are those combinations.)
         Newton with a backtracking line search on the residual norm; the start value satisfies the group
         currents exactly (current increments added as uniform K), so every Newton update keeps them.
         With iron: Ar_old is its reaction potential on the sheets at t_old (``iron.Ar_sheets``); the iron is
@@ -482,7 +487,7 @@ class Model2D:
             st = self.iron_state(xx, t, warm=iron_state) if self.iron is not None else None
             if jcn:  # Kc consistent with the current iterate
                 self.update_kc(xx, t, st)
-            a, dE = self.residual(xx, x_old, dt, t, t_old, Ar_old, st)
+            a, dE = self.residual(xx, x_old, dt, t, t_old, Ar_old, st, Aext_old)
             return a + self.C.T @ uu, dE, st
 
         for _kit in range(1 if jcn else max(1, kappa_iters)):
@@ -530,7 +535,7 @@ class Model2D:
         return self.Vu @ u + self.Llump @ (np.asarray(I, float) - I_old) / dt
 
     def step_net(self, x_old, t_old, t, I_presc, net, I_old, z_old, x_guess=None, u0=None, I_guess=None,
-                 z_guess=None, tol=1e-8, maxit=60, Ar_old=None):  # fmt: skip
+                 z_guess=None, tol=1e-8, maxit=60, Ar_old=None, Aext_old=None):  # fmt: skip
         """Implicit Euler step t_old -> t with a circuit network (``em2d.circuit``) closing the circuits in
         ``net.free``; the others carry ``I_presc`` (nc,), whose entries for the free circuits are ignored.
         ``net.nz`` extra network unknowns z; ``net.rows(t, dt, V, I, z, z_old)`` -> r (len(free) + nz,),
@@ -565,7 +570,7 @@ class Model2D:
             st = self.iron_state(xx, t, warm=iron_state) if self.iron is not None else None
             if jcn:
                 self.update_kc(xx, t, st)
-            a, dE = self.residual(xx, x_old, dt, t, t_old, Ar_old, st)
+            a, dE = self.residual(xx, x_old, dt, t, t_old, Ar_old, st, Aext_old)
             r3, jV, jI, jz = net.rows(t, dt, self.circuit_voltage(uu, II, I_old, dt), II, zz, z_old)
             return a + self.C.T @ uu, self.C @ xx - self.Wgc @ II, r3, (jV, jI, jz), dE, st
 
@@ -640,6 +645,15 @@ class Model2D:
             raise ValueError("the network deposits heat in a circuit that has no sheets")
         return self.hw * (Pc / np.where(area > 0.0, area, 1.0))[ec]
 
+    @staticmethod
+    def _bdf2(dt, dt_prev):
+        """BDF2 with the step ratio w = dt / dt_prev: d/dt y at the new time = a0 (y_new - y*) / dt with
+        y* = c1 y_n + c2 y_(n-1). Returns c1, c2, a0 (4/3, -1/3, 3/2 for equal steps). So a BDF2 step is an
+        implicit-Euler step of length dt / a0 from y*: of the currents, the yoke's reaction potential, the
+        applied potential and the circuit currents alike, since the equations are d/dt of their sum."""
+        w = dt / dt_prev
+        return (1.0 + w) ** 2 / (1.0 + 2.0 * w), -w * w / (1.0 + 2.0 * w), (1.0 + 2.0 * w) / (1.0 + w)
+
     def circuit_temperatures(self, T=None):
         """Mean conductor temperature of every circuit (nc,), weighted with the sheets' surface; nan for a
         circuit without sheets. T: element temperatures (default ``self.T``)."""
@@ -658,11 +672,13 @@ class Model2D:
         if net is not None and hasattr(net, "set_temperature"):
             net.set_temperature(self.circuit_temperatures(T))
 
-    def _coupled(self, th, do_step, x, t, t1, heat=None):
+    def _coupled(self, th, do_step, x, t, t1, heat=None, trapezoid=False):
         """An electromagnetic step with the thermal fixed point of ``em2d.quench``: do_step() is the step
         (its result's first entry the new x, its last the info). heat(result): further element powers from
-        the step's result (a network's Joule heat), or None. Returns the step's result and whether the
-        temperatures moved acceptably."""
+        the step's result (a network's Joule heat), or None. trapezoid: the heat of the step is the mean of
+        the powers at its two ends (``_heat_prev`` holds those of the last accepted state) instead of the
+        power at its end: the source that belongs to a second-order step. Returns the step's result and
+        whether the temperatures moved acceptably."""
         dt = t1 - t
         Ts = th.predict(dt)
         res, move = None, 0.0
@@ -674,8 +690,15 @@ class Model2D:
                 return res, False
             K = self.Dx @ res[0]
             E, _ = self.Efield(K)
+            p_new = self.hw * E * K
             p_net = heat(res) if heat is not None else None
-            Tn, move = th.try_step(t, dt, self.hw * E * K + (0.0 if p_net is None else p_net), p_net)
+            self._heat_last = (p_new, p_net)
+            if trapezoid and self._heat_prev is not None:
+                p0, n0 = self._heat_prev
+                p_new = 0.5 * (p0 + p_new)
+                if p_net is not None or n0 is not None:
+                    p_net = 0.5 * ((0.0 if n0 is None else n0) + (0.0 if p_net is None else p_net))
+            Tn, move = th.try_step(t, dt, p_new + (0.0 if p_net is None else p_net), p_net)
             change = float(np.max(np.abs(Tn - Ts)))
             Ts = Tn
             self.stats["thermal_iterations"] += 1
@@ -1079,8 +1102,12 @@ class Model2D:
 
     def run(self, currents, t_end, t_start=0.0, breakpoints=(), dt_max=10.0, dI_max=None, dt_min=1e-9,
             dt_plateau=(1.0, 1.25), record=None, record_all=False, kappa_iters=3, x0=None, verbose=False,
-            callback=None, on_record=None, progress_s=300.0, lte=None, report=None, thermal=None):  # fmt: skip
+            callback=None, on_record=None, progress_s=300.0, lte=None, report=None, thermal=None, scheme="euler"):  # fmt: skip
         """currents: t -> array of circuit currents (A). Steps land on ``breakpoints`` and ``record`` times.
+        scheme: "euler" (implicit Euler, first order) or "bdf2" (second order; an Euler step at the start,
+        after every breakpoint and where a step is more than twice the one before). With "bdf2" the loss is
+        the trapezoid book ``Qtr`` (the rectangle book ``Q`` of second-order states is worthless), a thermal
+        model receives the trapezoid of the powers, and ``Dnum`` is not defined (nan).
         dI_max: largest change of any circuit current per step (A); on plateaus (no change) steps grow
         geometrically from dt_plateau[0] by dt_plateau[1] up to dt_max. on_record(r) is called with each record
         as it is made, so a driver can stream its output and a run that is killed still leaves what it had.
@@ -1095,9 +1122,14 @@ class Model2D:
         currents and enters the sheet laws; records then carry the element temperatures ``T``.
         Returns a list of records."""
         tw = time.time()
+        if scheme not in ("euler", "bdf2"):
+            raise ValueError("scheme must be 'euler' or 'bdf2'")
+        bdf = scheme == "bdf2"
+        self.scheme = scheme
         bps = sorted(set([t_start, t_end] + [b for b in breakpoints if t_start < b < t_end]
                          + ([r for r in record if t_start < r < t_end] if record is not None else [])))  # fmt: skip
         rec_set = set(np.round(record, 9)) if record is not None else set()
+        corner_set = set(np.round([b for b in breakpoints if t_start < b < t_end], 9))
         x = np.zeros(self.N) if x0 is None else x0.copy()
         t = t_start
         Ig = self.group_currents(currents(t))
@@ -1116,9 +1148,14 @@ class Model2D:
         Dnum = 0.0
         Wext = 0.0
         Qtr = 0.0  # trapezoid loss over the end-of-step powers (second order)
+        Wsrctr = 0.0  # trapezoid book of the supply's work
+        src_prev = 0.0 if not np.any(Ig) else None  # its power at the start: zero without current, unknown otherwise
         _K0 = self.Dx @ x
         _E0, _ = self.Efield(_K0)
         P_prev = float((self.hw * _E0 * _K0).sum())
+        self._heat_prev = (self.hw * _E0 * _K0, None)
+        Ar_prev = None
+        bdf_ok = False  # two states of one smooth stretch are there
         out = []
         u = np.zeros(self.ng)
         trace = dict(t=[t], I=[np.asarray(currents(t), float).copy()], Q=[0.0], Qtr=[0.0], W=[self.energy(x)])
@@ -1134,6 +1171,7 @@ class Model2D:
             r["Dnum"] = Dnum * self.n_copies
             r["Wext"] = Wext * self.n_copies
             r["Qtr"] = Qtr * self.n_copies
+            r["Wsrctr"] = Wsrctr * self.n_copies
             out.append(r)
             if on_record is not None:
                 on_record(r)
@@ -1155,7 +1193,7 @@ class Model2D:
             dt_lte = restart(t, bps[1])
             r_lte = None
         if report is not None:
-            self.report_setup(report, dict(t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max, dI_max=dI_max,
+            self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max, dI_max=dI_max,
                                            dt_min=dt_min, dt_plateau=list(dt_plateau), kappa_iters=kappa_iters, lte=lte,
                                            record=None if record is None else list(record), record_all=record_all))  # fmt: skip
         x_prev = None
@@ -1193,8 +1231,14 @@ class Model2D:
             if x_prev is not None:
                 guess = x + (x - x_prev) * min(dt / dt_prev, 2.0)
             kc_save = self.kc.copy()
-            do_step = lambda: self.step(x, t, t1, Ig1, kappa_iters=kappa_iters, x_guess=guess, u0=u, Ar_old=Ar)  # noqa: B023
-            (xn, un, info), th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1)
+            xo, to, Aro, Aeo = x, t, Ar, None
+            if bdf and bdf_ok and dt <= 2.0 * dt_prev * (1.0 + 1e-12):
+                c1, c2, a0 = self._bdf2(dt, dt_prev)
+                xo, to = c1 * x + c2 * x_prev, t1 - dt / a0
+                Aro = None if Ar is None else c1 * Ar + c2 * Ar_prev
+                Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - dt_prev)
+            do_step = lambda: self.step(xo, to, t1, Ig1, kappa_iters=kappa_iters, x_guess=x if guess is None else guess, u0=u, Ar_old=Aro, Aext_old=Aeo)  # noqa: B023
+            (xn, un, info), th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1, trapezoid=bdf)
             nnewt += info["newton"]
             if not (info["ok"] and th_ok) and dt > dt_min:
                 self.kc = kc_save
@@ -1224,7 +1268,10 @@ class Model2D:
             Qel += dt * p
             Qtr += 0.5 * dt * (P_prev + p.sum())
             P_prev = p.sum()
-            Wsrc += -dt * float(un @ Ig1)
+            src = -float(un @ Ig1)
+            Wsrc += dt * src
+            Wsrctr += dt * src if src_prev is None else 0.5 * dt * (src_prev + src)  # after a corner the voltage has jumped
+            src_prev = src
             dxn = xn - x
             Dnum += 0.5 * float(dxn @ (self.M @ dxn))  # implicit-Euler numerical dissipation
             Wext += float(K @ (self.Aext_int(t1) - self.Aext_int(t)))
@@ -1232,11 +1279,17 @@ class Model2D:
                 self.iron.state = info["iron"]
                 Ar_new = self.iron.Ar_sheets(info["iron"])
                 Dnum += 0.5 * float((self.Dx @ dxn) @ (Ar_new - Ar))  # the iron's share (exact for linear iron)
-                Ar = Ar_new
+                Ar_prev, Ar = Ar, Ar_new
+            if bdf:
+                Dnum = float("nan")  # the identity it closes is implicit Euler's
             x_prev, dt_prev = x, dt
             x, u, t = xn, un, t1
+            bdf_ok = True
+            if land and round(t, 9) in corner_set:  # the excitation's derivative jumps: the next step starts afresh
+                bdf_ok, src_prev = False, None
             if thermal is not None:
                 thermal.commit()
+                self._heat_prev = self._heat_last
                 self.T = thermal.T_elem.copy()
                 trace["Tmax"].append(float(self.T.max()))
                 trace["Tmean"].append(float(np.average(self.T, weights=self.hw)))
@@ -1278,7 +1331,7 @@ class Model2D:
             print(f"  run {t_start:g} -> {t_end:g} s: {nsteps} steps, {nnewt} Newton, {nrej} rejected, {time.time() - tw:.1f} s"
                   + (" (error-driven steps)" if ctl is not None else ""), flush=True)  # fmt: skip
         self.nsteps, self.nrej = nsteps, nrej
-        self.last = dict(x=x, t=t, u=u, I=np.asarray(currents(t), float).copy(), Q=Q, Qel=Qel, Wsrc=Wsrc, Dnum=Dnum, Wext=Wext)
+        self.last = dict(x=x, t=t, u=u, I=np.asarray(currents(t), float).copy(), Q=Q, Qtr=Qtr, Qel=Qel, Wsrc=Wsrc, Wsrctr=Wsrctr, Dnum=Dnum, Wext=Wext)
         self.trace = {k: np.array(v) for k, v in trace.items()}
         if report is not None:
             self.report_results(report, trace, x, u, nsteps, nrej, stats0)
@@ -1365,8 +1418,10 @@ class Model2D:
 
     def run_circuit(self, net, t_end, t_start=0.0, currents=None, state=None, breakpoints=(), events=None, record=None,
                     record_all=False, dt0=1e-3, dt_max=np.inf, growth=1.3, dt_min=1e-9, lte=None, callback=None,
-                    on_record=None, verbose=False, report=None, thermal=None):  # fmt: skip
+                    on_record=None, verbose=False, report=None, thermal=None, scheme="euler"):  # fmt: skip
         """Time loop with a circuit network (``em2d.circuit``): charging through contacts, discharges, decays.
+        scheme: "euler" or "bdf2", as in ``run``; the Euler steps of "bdf2" are the first one and the one after
+        every breakpoint and event. With "bdf2" quote ``Qtr`` and ``Enet``; ``Q`` and ``Dnum`` mean nothing.
 
         net: the network closing the circuits in ``net.free``. currents: t -> (nc,) currents of the other
         circuits (default zero). state: dict(x, u, I, z) to continue from, e.g. ``self.last`` of an earlier
@@ -1396,6 +1451,10 @@ class Model2D:
         when the temperature matters.
         Returns the list of records."""
         tw = time.time()
+        if scheme not in ("euler", "bdf2"):
+            raise ValueError("scheme must be 'euler' or 'bdf2'")
+        bdf = scheme == "bdf2"
+        self.scheme = scheme
         events = dict(events or {})
         hard = sorted(set([b for b in breakpoints if t_start < b < t_end] + [b for b in events if t_start < b < t_end]))
         bps = sorted(set([t_start, t_end, *hard] + ([r for r in record if t_start < r < t_end] if record is not None else [])))
@@ -1436,12 +1495,15 @@ class Model2D:
             return P
 
         P_prev = powers(x, I, z, t)
-        Q = Qtr = Wsrc = Dnum = 0.0
+        Q = Qtr = Wsrc = Dnum = Wsrctr = 0.0
+        src_prev = Ar_prev = None
+        _K0 = self.Dx @ x
+        self._heat_prev = (self.hw * self.Efield(_K0)[0] * _K0, self.network_heat(net, t, I, z))
         Enet = {k: 0.0 for k in P_prev if k != "sheets"}
         V = np.zeros(self.nc)
         out = []
         term = hasattr(net, "terminal_current") and hasattr(net, "terminal_voltage")
-        trace = dict(t=[t], dt=[0.0], I=[I.copy()], V=[V.copy()], z=[z.copy()], Q=[0.0], Qtr=[0.0], Wsrc=[0.0], Dnum=[0.0],
+        trace = dict(t=[t], dt=[0.0], I=[I.copy()], V=[V.copy()], z=[z.copy()], Q=[0.0], Qtr=[0.0], Wsrc=[0.0], Wsrctr=[0.0], Dnum=[0.0],
                      W=[mult * self.energy_circuits(x, I)], P=[dict(P_prev)])  # fmt: skip
         if thermal is not None:
             trace.update(Tmax=[float(thermal.T_elem.max())], Tmean=[float(np.average(thermal.T_elem, weights=self.hw))])
@@ -1453,7 +1515,7 @@ class Model2D:
 
         def rec():
             snaps.append((t, x.copy()))
-            r = dict(t=t, x=x.copy(), u=u.copy(), I=I.copy(), z=z.copy(), V=V.copy(), Q=Q, Qtr=Qtr, Wsrc=Wsrc, Dnum=Dnum,
+            r = dict(t=t, x=x.copy(), u=u.copy(), I=I.copy(), z=z.copy(), V=V.copy(), Q=Q, Qtr=Qtr, Wsrc=Wsrc, Wsrctr=Wsrctr, Dnum=Dnum,
                      W=mult * self.energy_circuits(x, I), Enet=dict(Enet), P=dict(P_prev))  # fmt: skip
             if thermal is not None:
                 r["T"] = thermal.T_elem.copy()
@@ -1473,7 +1535,7 @@ class Model2D:
             ctl.start(dict(x=x, I=I))
             r_lte = None
         if report is not None:
-            self.report_setup(report, dict(t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), events=sorted(events), dt0=dt0,
+            self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), events=sorted(events), dt0=dt0,
                                            dt_max=None if callable(dt_max) else dt_max, growth=growth, dt_min=dt_min, lte=lte,
                                            record=None if record is None else list(record), record_all=record_all))  # fmt: skip
             report.add_inputs(dict(type=type(net).__name__, free_circuits=len(fc), unknowns_z=int(net.nz), mult=mult,
@@ -1496,9 +1558,16 @@ class Model2D:
                 f = min(h / dt_prev, 2.0)
                 xg, Ig = x + (x - x_prev) * f, I + (I - I_prev) * f
             kc_save = self.kc.copy()
-            do_step = lambda: self.step_net(x, t, t1, Ip, net, I, z, x_guess=xg, u0=u, I_guess=Ig, Ar_old=Ar)  # noqa: B023
+            xo, Io, to, Aro, Aeo = x, I, t, Ar, None
+            if bdf and x_prev is not None and h <= 2.0 * dt_prev * (1.0 + 1e-12):
+                c1, c2, a0 = self._bdf2(h, dt_prev)
+                xo, Io, to = c1 * x + c2 * x_prev, c1 * I + c2 * I_prev, t1 - h / a0
+                Aro = None if Ar is None else c1 * Ar + c2 * Ar_prev
+                Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - dt_prev)
+            do_step = lambda: self.step_net(xo, to, t1, Ip, net, Io, z, x_guess=xg, u0=u, I_guess=Ig, Ar_old=Aro, Aext_old=Aeo)  # noqa: B023
             net_heat = lambda res: self.network_heat(net, t1, res[2], res[3])  # noqa: B023
-            (xn, un, In, zn, Vn, info), th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1, net_heat)
+            (xn, un, In, zn, Vn, info), th_ok = ((do_step(), True) if thermal is None
+                                                 else self._coupled(thermal, do_step, x, t, t1, net_heat, trapezoid=bdf))  # fmt: skip
             nnewt += info["newton"]
             if not (info["ok"] and th_ok):
                 self.kc = kc_save
@@ -1522,7 +1591,7 @@ class Model2D:
                     continue
             if self.iron is not None:
                 self.iron.state = info["iron"]
-                Ar = self.iron.Ar_sheets(info["iron"])
+                Ar_prev, Ar = Ar, self.iron.Ar_sheets(info["iron"])
             if not jcn:
                 self.update_kc(xn, t1)  # Kc lags the field by one step
             P = powers(xn, In, zn, t1)
@@ -1530,13 +1599,19 @@ class Model2D:
             Qtr += 0.5 * h * (P_prev["sheets"] + P["sheets"])
             for k in Enet:
                 Enet[k] += 0.5 * h * (P_prev.get(k, 0.0) + P[k])
-            Wsrc += h * mult * float(Vn @ In)
+            src = mult * float(Vn @ In)
+            Wsrc += h * src
+            Wsrctr += h * src if src_prev is None else 0.5 * h * (src_prev + src)
+            src_prev = src
             dxn, dIn = xn - x, In - I
             Dnum += mult * (0.5 * float((self.ell_x * dxn) @ (self.M @ dxn)) + 0.5 * float(dIn @ (self.Llump @ dIn)))
+            if bdf:
+                Dnum = float("nan")  # the identity it closes is implicit Euler's
             x_prev, I_prev, dt_prev = x, I, h
             x, u, I, z, V, t, P_prev = xn, un, In, zn, Vn, t1, P
             if thermal is not None:
                 thermal.commit()
+                self._heat_prev = self._heat_last
                 self._set_temperature(thermal.T_elem.copy())
                 trace["Tmax"].append(float(self.T.max()))
                 trace["Tmean"].append(float(np.average(self.T, weights=self.hw)))
@@ -1553,13 +1628,14 @@ class Model2D:
                     if len(z) != net.nz:
                         raise ValueError(f"after the event at t = {t:g} s the network has {net.nz} unknowns z, but {len(z)} were handed over")
                     P_prev = powers(x, I, z, t)
+                    self._heat_prev = (self._heat_prev[0], self.network_heat(net, t, I, z))  # the network after the switch
                     for k in P_prev:
                         if k != "sheets":
                             Enet.setdefault(k, 0.0)
                 restart = key in hard_set
             if restart:
                 dt = dt0
-                x_prev = I_prev = dt_prev = None
+                x_prev = I_prev = dt_prev = src_prev = None
                 if ctl is not None:
                     ctl.reset(dict(x=x, I=I))
             elif ctl is not None:
@@ -1570,7 +1646,7 @@ class Model2D:
             if record_all or round(t, 9) in rec_set:
                 rec()
             for k, v in (("t", t), ("dt", h), ("I", I.copy()), ("V", V.copy()), ("z", z.copy()), ("Q", Q), ("Qtr", Qtr),
-                         ("Wsrc", Wsrc), ("Dnum", Dnum), ("W", mult * self.energy_circuits(x, I)), ("P", dict(P_prev))):  # fmt: skip
+                         ("Wsrc", Wsrc), ("Wsrctr", Wsrctr), ("Dnum", Dnum), ("W", mult * self.energy_circuits(x, I)), ("P", dict(P_prev))):  # fmt: skip
                 trace[k].append(v)
             if term:
                 trace["IT"].append(net.terminal_current(t, z))
@@ -1589,7 +1665,7 @@ class Model2D:
         if verbose:
             print(f"  run_circuit {t_start:g} -> {t_end:g} s: {nsteps} steps, {nnewt} Newton, {nrej} rejected, {time.time() - tw:.1f} s", flush=True)
         self.nsteps, self.nrej = nsteps, nrej
-        self.last = dict(x=x, t=t, u=u, I=I, z=z, V=V, Q=Q, Qtr=Qtr, Wsrc=Wsrc, Dnum=Dnum, Enet=dict(Enet))
+        self.last = dict(x=x, t=t, u=u, I=I, z=z, V=V, Q=Q, Qtr=Qtr, Wsrc=Wsrc, Wsrctr=Wsrctr, Dnum=Dnum, Enet=dict(Enet))
         self.trace = {k: (v if k in ("P", "z") else np.array(v)) for k, v in trace.items()}
         if report is not None:
             self.report_circuit_results(report, net, trace, x, nsteps, nrej, stats0)
@@ -1620,9 +1696,14 @@ class Model2D:
             rep.add_result("Terminal", t, {"terminal current (A)": np.array(trace["IT"]), "terminal voltage (V)": np.array(trace["U"])}, xlabel="t (s)")
         names = sorted({k for P in trace["P"] for k in P})
         rep.add_result("Dissipated power", t, {k: np.array([P.get(k, 0.0) for P in trace["P"]]) for k in names}, xlabel="t (s)", ylabel="W")
-        rep.add_result("Energy books", t, {"sheet loss Qtr (trapezoid: quote this)": trace["Qtr"], "sheet loss Q (implicit Euler)": trace["Q"],
-                                           "magnetic energy W": trace["W"], "through the terminals Wsrc": trace["Wsrc"]},
-                       xlabel="t (s)", ylabel="J", note="Totals of the network (modelled circuits times its multiplicity).")  # fmt: skip
+        second = getattr(self, "scheme", "euler") == "bdf2"  # then the rectangle books mean nothing
+        books = {"sheet loss Qtr (trapezoid book)": trace["Qtr"], "magnetic energy W": trace["W"]}
+        if second:
+            books["through the terminals Wsrctr (trapezoid book)"] = trace["Wsrctr"]
+        else:
+            books.update({"sheet loss Q (rectangle book: dt x power at the end of the step)": trace["Q"], "through the terminals Wsrc (rectangle book)": trace["Wsrc"]})
+        rep.add_result("Energy books", t, books, xlabel="t (s)", ylabel="J",
+                       note="Totals of the network (modelled circuits times its multiplicity)." + (" Second-order time integration: trapezoid books only." if second else ""))  # fmt: skip
         rep.rec["counters"] = dict(steps=nsteps, rejected_steps=nrej, **{k: self.stats[k] - stats0[k] for k in self.stats})
         rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[model] ")]
         rep.add_scalar("[model] sheet loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J")
@@ -1717,8 +1798,12 @@ class Model2D:
             Bx, By = np.array([self.Bext(tt) for tt in t]).T
             rep.add_excitation(t, {"Bz (T)": Bx} if self.metric.axisym else {"Bx (T)": Bx, "By (T)": By}, title="Uniform applied field")
         unit = "J, full magnet" if self.metric.axisym else "J/m, full cross-section"
-        rep.add_result("Loss", t, {"Qtr: trapezoid book (quote this)": trace["Qtr"], "Q: implicit Euler's own book": trace["Q"]},
-                       xlabel="t (s)", ylabel=unit, note="The two differ by the time-discretisation error of the loss.")  # fmt: skip
+        if getattr(self, "scheme", "euler") == "bdf2":
+            rep.add_result("Loss", t, {"Qtr: trapezoid book": trace["Qtr"]}, xlabel="t (s)", ylabel=unit,
+                           note="Second-order time integration: the trapezoid book is the loss.")  # fmt: skip
+        else:
+            rep.add_result("Loss", t, {"Qtr: trapezoid book": trace["Qtr"], "Q: rectangle book (dt x power at the end of the step)": trace["Q"]},
+                           xlabel="t (s)", ylabel=unit, note="The two differ where the steps are too long for the loss; neither is reliably the closer one.")  # fmt: skip
         rep.add_result("Magnetic energy of the sheet currents", t, {"W": trace["W"]}, xlabel="t (s)", ylabel=unit)
         K = self.Dx @ x
         s = np.concatenate([0.5 * (sh.s[:-1] + sh.s[1:]) for sh in self.sheets])

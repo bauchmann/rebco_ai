@@ -294,7 +294,7 @@ of it belongs to the winding. On a discharge the remedy is the step size; `Dnum`
 magnetic energy is the indicator. A second-order, damped time integrator for currents and heat together
 (BDF2 or TR-BDF2) is what would reduce all of these at once; it has not been examined.
 
-## A second-order integrator (examined 2026-11-26, not built)
+## A second-order integrator (examined 2026-11-26; built into the solver as `scheme="bdf2"` in 0.17.0)
 
 BDF2 with variable steps, prototyped OUTSIDE the solver (`profile_2d/second_order.py`: a BDF2 step is an
 implicit-Euler step of length dt / a0 from a combination of the last two states, so `Model2D.step` and

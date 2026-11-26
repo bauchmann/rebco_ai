@@ -3,11 +3,13 @@ screening currents and the nonlinear yoke, on a mesh of your choice. Meant for t
 appended to a CSV file as it is made and the state is saved with it, so a run that is killed leaves what it had.
 
     python examples/hts14_first_ramp.py [lines=3] [ne=20] [yoke=h4_16mm] [threads=4] [tol=1e-7] [dense=1] [compress=1] [t_plateau=600]
+                                        [scheme=euler] [dt=10]
     python examples/hts14_first_ramp.py lines=15 ne=40 restart=1      # continue a killed run from its last record
 
 lines x ne: lines per cable (15 = every tape) and elements across the 12 mm. 3 x 20 is the development mesh
 (4560 unknowns, 2.5 minutes, dense); 15 x 40 has every tape (45 600 unknowns: hours, compressed, about 7 GB).
 Dense matrices are used up to 10 000 unknowns, or with dense=1; compressed operators above, or with compress=1.
+scheme=bdf2: second-order time integration (the output names then end in _bdf2); dt: the step (s).
 Output: runs/hts14_first_ramp_L<lines>_ne<ne>.html (the run report), .csv (the records), _state.npz (t and x at
 the last record).
 restart=1 continues from that state: the records are appended to the same CSV file with the loss books carried
@@ -26,13 +28,14 @@ from rebco_ai.report import RunReport
 
 opt = dict(a.split("=", 1) for a in sys.argv[1:])
 p = dict(n_lines=int(opt.get("lines", 3)), ne=int(opt.get("ne", 20)), grade=0.78, circuit="parallel", yoke=opt.get("yoke", "h4_16mm"),
-         ramp_rate=hts14.RAMP_RATE, I_nom=hts14.I_NOM, t_plateau=float(opt.get("t_plateau", 600.0)), dt_max=10.0)  # fmt: skip
+         ramp_rate=hts14.RAMP_RATE, I_nom=hts14.I_NOM, t_plateau=float(opt.get("t_plateau", 600.0)), dt_max=float(opt.get("dt", 10.0)),
+         scheme=opt.get("scheme", "euler"))  # fmt: skip
 n_unknowns = 76 * p["n_lines"] * p["ne"]
 compress = None
 if (n_unknowns > 10000 and not opt.get("dense")) or opt.get("compress"):
     compress = dict(tol=float(opt.get("tol", 1e-7)), threads=int(opt.get("threads", 4)))
 p["compress"] = compress
-stem = f"runs/hts14_first_ramp_L{p['n_lines']}_ne{p['ne']}"
+stem = f"runs/hts14_first_ramp_L{p['n_lines']}_ne{p['ne']}" + ("" if p["scheme"] == "euler" else "_" + p["scheme"])
 
 t0 = time.perf_counter()
 model = hts14.build(n_lines=p["n_lines"], ne=p["ne"], grade=p["grade"], circuit=p["circuit"], yoke=p["yoke"], compress=compress)
@@ -40,7 +43,7 @@ print(f"{model.N} unknowns, set up in {time.perf_counter() - t0:.0f} s", flush=T
 t_ramp = float(round(hts14.I_NOM / hts14.RAMP_RATE))
 t_end = t_ramp + p["t_plateau"]
 current = lambda t: np.array([np.interp(t, [0.0, t_ramp, t_end], [0.0, hts14.I_NOM, hts14.I_NOM])])
-record = [t for t in np.arange(200.0, t_ramp, 200.0)] + [t_ramp] + [t_ramp + f * p["t_plateau"] for f in (0.5, 1.0)]
+record = [t for t in np.arange(100.0, t_ramp, 100.0)] + [t_ramp] + [t_ramp + f * p["t_plateau"] for f in (0.5, 1.0)]
 
 t_start, x0, Q0, Qtr0, wall0 = 0.0, None, 0.0, 0.0, 0.0
 if opt.get("restart"):
@@ -74,7 +77,7 @@ if x0 is not None:
 with RunReport(stem.split("/")[1] + ("_restart" if x0 is not None else ""), purpose=purpose, path=stem + ("_restart" if x0 is not None else "") + ".html") as rep:
     rep.add_inputs(dict(p, cable=hts14.CABLE, blocks=hts14.BLOCKS, y_aperture=hts14.Y_AP, r_ref=hts14.R_REF, yoke_geometry=hts14.YOKE), group="benchmark")
     out = model.run(current, t_end, t_start=t_start, x0=x0, breakpoints=[0.0, t_ramp, t_end], record=record, dt_max=p["dt_max"],
-                    dt_plateau=(p["dt_max"], 1.0), kappa_iters=3, on_record=on_record, report=rep)  # fmt: skip
+                    dt_plateau=(p["dt_max"], 1.0), kappa_iters=3, on_record=on_record, report=rep, scheme=p["scheme"])  # fmt: skip
     I = np.array([current(r["t"])[0] for r in out])
     mp = [hts14.multipoles(r["C"]) for r in out]
     geo = [hts14.geometric(model, i) for i in I]  # the same currents without screening currents

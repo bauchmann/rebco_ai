@@ -396,3 +396,12 @@ less than the field releases, by `Dnum` (13 % with the default step growth on a 
 The research driver had the same property and did not look at it. Recorded in `KNOWN_ISSUES.md`. Adding the
 numerical dissipation to the heat, proposed first, was examined and rejected: exact on a free decay, wrong by
 factors with a supply connected (`PROFILE_2D.md`, "Which loss book").
+
+**0.17.0: second-order time integration (`scheme="bdf2"`).** Not a port: every solver of the research code is
+implicit Euler. A BDF2 step is an implicit-Euler step of length dt / a0 from the combination
+c1 y_n + c2 y_(n-1) of the last two states, for every quantity the equations differentiate (M x, the yoke's
+reaction potential on the sheets, the applied potential, the circuit currents through `Llump`), so `step` and
+`step_net` are unchanged but for one argument (`Aext_old`) and the time loops form the combinations. The
+linear solvers see an ordinary step with a shorter dt. With it: the heat source of the thermal coupling
+becomes the trapezoid of the element powers, and both loops keep a trapezoid book of the supply's work
+(`Wsrctr`). The default stays implicit Euler: the reference tests compare with the research code to 1e-8.

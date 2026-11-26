@@ -54,8 +54,10 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       under-books a discharge by its numerical dissipation; adding that term, or a trapezoid source, was
       examined and rejected (`PROFILE_2D.md`, "Which loss book"). A second-order integrator (BDF2) was
       prototyped outside the solver: with the trapezoid book 2 to 20 times closer on ramp, charge and
-      discharge, no better on the relaxation after a corner (`PROFILE_2D.md`). Open, to be agreed: building it
-      into the solver (yoke, Kc(B), thermal coupling, error-driven steps). Contact resistance as a function of the
+      discharge, no better on the relaxation after a corner (`PROFILE_2D.md`). Built into the solver in
+      0.17.0 as `scheme="bdf2"` (agreed 2026-11-26): yoke, Kc(B), applied field, lumped inductances, thermal
+      source, compressed path. Open: an error estimate of its own for error-driven steps; a second-order
+      heat conduction; whether it becomes the default (the reference values are implicit Euler's). Contact resistance as a function of the
       temperature: 0.16.0
 
 ## Phase 3 — 3D core

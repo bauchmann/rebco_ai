@@ -4,6 +4,34 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.17.0 (second-order time integration, `scheme="bdf2"`)
+
+- **Implicit Euler stays the default.** The reference values of the benchmarks were computed with it and
+  the reference tests compare to 1e-8. `scheme="bdf2"` is asked for explicitly.
+- **With `"bdf2"` the rectangle book `Q` is worthless** (+9 % to +18 % on a ramp where `Qtr` is within
+  1.5 %) and `Dnum` is nan. Quote `Qtr`, `Enet`. A driver or a report that prints `Q` prints a wrong number.
+- **The relaxation right after a corner is not better than with implicit Euler** unless the plateau starts
+  with short steps (`dt_plateau`, or `dt0` in `run_circuit`): +2.8 % after 1 s of hold with 20 uniform steps
+  where implicit Euler's books are -0.9 % and -1.2 % (which is a cancellation: its loss of the hold alone is
+  -5 % and +12 %).
+- **A step more than twice the one before is an Euler step** (BDF2 is not stable for step ratios above 2.4),
+  as are the first step and the step after every breakpoint and event. Steps that land on a record and are
+  followed by a full step can fall under this; a few Euler steps cost little accuracy, many would.
+- **Error-driven steps (`lte`) use implicit Euler's error estimate with `"bdf2"`**: conservative. On an L-R
+  decay at `rtol=1e-3` the steps were the same (49 against 48) and the error 33 times smaller; no estimate
+  that would let BDF2 take the longer steps it could afford is built.
+- **Heat conduction itself is still implicit Euler.** With `"bdf2"` the heat SOURCE is second order (the
+  trapezoid of the powers, so that the thermal book equals `Qtr` and `Enet`); the temperature field of the
+  conduction variant is integrated at first order as before. The adiabatic variant has no time integration
+  of its own.
+- **A network with a time derivative of its own unknowns** (none exists in `em2d.circuit`) would get the
+  shortened step and the last value, not the BDF2 combination, in its `rows`.
+- **Not covered by a test:** `"bdf2"` together with quench AND a yoke; a restart of a run from a saved
+  state (it begins with an Euler step, so it differs from the uninterrupted run by more than the Newton
+  tolerance, unlike implicit Euler); n = 30 on the full benchmark with every tape resolved.
+- **No research-code reference**: its solvers are implicit Euler throughout. Tests: closed forms (L-R decays
+  with field and lumped inductance, a band in a field ramped as t squared), convergence against fine steps.
+
 ## 0.16.0 (contact resistance that follows the temperature)
 
 - **No contact-resistivity law is shipped** (D11): `TurnLadder(R=...)` takes your R(T), or
@@ -59,9 +87,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   low. The advice "quote `Qtr`" does not hold in general. **How to recognise a step that is too long:** the
   two books differ. On the 14 T block coil with
   every tape resolved they differ by 8 % at 200 s (593 against 549 J/m, steps of 10 s). Quote a loss with
-  the difference of the two as its uncertainty, or refine the steps until they agree. A second-order
-  integrator (BDF2) with the trapezoid book was closer by factors of 2 to 20 in a prototype; it is not built
-  (`../dev/PROFILE_2D.md`, "A second-order integrator").
+  the difference of the two as its uncertainty, or refine the steps until they agree. Or use
+  `scheme="bdf2"` (0.17.0), whose trapezoid book is closer by factors of 2 to 20.
 - **A terminal current that jumps must be an event, not a discontinuous function.** With
   `I_T = lambda t: 150.0 if t <= 3.0 else 0.0` the trapezoid books (`Qtr`, `Enet`) take the power just before
   the jump as the start of the first step after it and miss half of that step's heat. `run_circuit(events=

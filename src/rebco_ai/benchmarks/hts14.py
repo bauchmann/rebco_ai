@@ -160,14 +160,16 @@ def geometric(model, current):
     return dict(x=x, iron=st, B1=B1, bn=bn, an=an, W=model.energy_total(x, st))
 
 
-def first_ramp(n_lines=3, ne=20, t_plateau=600.0, dt_max=10.0, report=None, verbose=False, **over):
+def first_ramp(n_lines=3, ne=20, t_plateau=600.0, dt_max=10.0, report=None, verbose=False, scheme="euler", dt_plateau=None, **over):
     """The first ramp to 27485 A at 20.6 A/s and ``t_plateau`` seconds of flat top, in steps of ``dt_max``:
     the development case of the benchmark (3 lines x 20 elements, 4560 unknowns: about 2.5 minutes).
+    scheme: the time integration of ``Model2D.run`` ("euler", the scheme of the reference values, or "bdf2").
+    dt_plateau: (first step, growth) of the flat top; default steps of ``dt_max`` throughout.
     Returns the model, the two records, and for each B1, bn, an."""
     m = build(n_lines=n_lines, ne=ne, **over)
     t_ramp = float(round(I_NOM / RAMP_RATE))
     tr = np.array([[0.0, 0.0], [t_ramp, I_NOM], [t_ramp + t_plateau, I_NOM]])
     cur = lambda t: np.array([np.interp(t, tr[:, 0], tr[:, 1])])
-    out = m.run(cur, tr[-1, 0], breakpoints=list(tr[:, 0]), record=list(tr[1:, 0]), dt_max=dt_max, dt_plateau=(dt_max, 1.0), kappa_iters=3,
-                verbose=verbose, report=report)  # fmt: skip
+    out = m.run(cur, tr[-1, 0], breakpoints=list(tr[:, 0]), record=list(tr[1:, 0]), dt_max=dt_max, dt_plateau=dt_plateau or (dt_max, 1.0),
+                kappa_iters=3, verbose=verbose, report=report, scheme=scheme)  # fmt: skip
     return dict(model=m, records=out, multipoles=[multipoles(r["C"]) for r in out])
