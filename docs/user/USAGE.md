@@ -155,8 +155,9 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
   pins the step size. On a ramp `dI_max` sets the cost; on a plateau the step grows up to `dt_max`.
 - **Time integration: `scheme="bdf2"`** (`run` and `run_circuit`) is second order; the default `"euler"`
   (implicit Euler) is first order and is the scheme of the reference values. At equal steps BDF2 costs the
-  same number of Newton iterations and its loss is closer by a factor of 4 to 20 (14 T block coil, yoke,
-  Kc(B): -0.4 % at 20 s steps where implicit Euler is -1.8 % or -8.0 %, depending on the book). With
+  same number of Newton iterations and its loss is closer by a factor of 4 to 20 (14 T block coil with yoke
+  and Kc(B), ramp loss at steps of 20 s: -0.1 %, where implicit Euler's two books are -0.9 % and -3.0 %; it
+  is closer at 20 s than implicit Euler at 5 s). With
   `"bdf2"`: quote `Qtr` (and `Enet`), never `Q`; `Dnum` is not defined; a thermal model receives the
   trapezoid of the powers; the first step, and the one after every breakpoint or event, is an Euler step.
 - **Loss books.** `Q` is the rectangle book (dt x power at the end of the step), `Qtr` the trapezoid book.

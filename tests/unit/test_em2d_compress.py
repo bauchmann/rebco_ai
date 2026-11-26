@@ -26,10 +26,12 @@ from rebco_ai.em2d import MU0, Model2D, Sheet
 from rebco_ai.em2d.circuit import TurnLadder, turn_contact_resistance
 from rebco_ai.em2d.compressed import CompressedM, CompressedOp
 from rebco_ai.em2d.iron import Iron, axi_torus_mesh
+from rebco_ai.em2d.quench import Adiabatic
 from rebco_ai.kernels.log2d import Images
+from rebco_ai.materials import thermal
 from rebco_ai.materials.bh import BHCurve
-from rebco_ai.materials.critical_current import KcConst, KcKim
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
+from rebco_ai.materials.critical_current import KcConst, KcKim, KcLinearT
+from rebco_ai.materials.sheet import Ohmic, PowerLaw, Stabilised
 
 COMP = dict(tol=1e-10, leaf=32)
 KIM = PowerLaw(KcKim(Jc0=1e11, B0=0.1), n=25.0)  # Kc = 2e5 A/m at zero field
@@ -117,6 +119,26 @@ def test_a_compressed_run_matches_the_direct_solve(metric, kind):
     # with its images; one factorisation for the 30 steps)
     assert st["gmres"] < 25 * st["linear_solves"]
     assert st["sparse_factorisations"] <= 3
+
+
+@pytest.mark.parametrize("scheme", ["euler", "bdf2"])
+def test_a_quench_on_the_compressed_path_matches_the_dense_one(scheme):
+    """Ten tapes ramped to 1.1 Ic with copper in parallel and a critical current that falls with the
+    temperature, each tape adiabatic: they warm by 2 to 3 K. The thermal coupling sits above the linear
+    solver, so the compressed path must give the dense temperatures (measured: to 3e-12 K) and the same books."""
+    law = Stabilised(KcLinearT(KcConst(5e4), T0=20.0, Tc=80.0), n=25.0, t_cu=20e-6, RRR=50.0, T0=20.0)
+    out = []
+    for comp in (None, COMP):
+        m = model("axi", comp, law=law)
+        th = Adiabatic(m, thermal.Copper(50.0), 20e-6, 20.0, cells="sheet", dT_max=5.0)
+        r = m.run(lambda t: np.array([330.0 * min(t / 0.02, 1.0)]), 0.05, record=[0.05], dt_max=1e-3, dt_plateau=(1e-3, 1.0), thermal=th, scheme=scheme)[-1]
+        out.append((r, th, m))
+    (ra, tha, a), (rb, thb, b) = out
+    assert ra["T"].min() - 20.0 > 1.5 and a.nsteps == b.nsteps and b.nrej == 0 and b.stats["gmres_failures"] == 0
+    np.testing.assert_allclose(rb["T"], ra["T"], rtol=0, atol=1e-7)
+    same(ra, rb)
+    assert thb.energy["stored"] == pytest.approx(tha.energy["stored"], rel=1e-8)
+    assert thb.energy["source"] == pytest.approx(rb["Qtr" if scheme == "bdf2" else "Q"] / b.n_copies, rel=1e-9)
 
 
 def test_a_second_order_run_matches_the_direct_solve():

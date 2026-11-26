@@ -331,3 +331,32 @@ references, same steps for both schemes; books "rectangle" (dt x power at the en
   source would be the trapezoid of the powers); stability with n = 30 on a real ramp (BDF2 is damped at
   infinity but less than Euler; step ratios must stay below 2.4); what replaces the error estimate of the
   error-driven steps. A one-step alternative (TR-BDF2) would not need the Euler step after corners; not tried.
+
+### In the solver, on the benchmark (0.17.0, 2026-11-27)
+
+`profile_2d/time_scheme.py`: the 14 T block coil's first ramp and 600 s of flat top on the development mesh
+(3 lines per cable x 20 elements, 4560 unknowns, yoke, Kc(B) in the Jacobian, n = 30), the flat top started
+with a twentieth of the step and growing by 1.3. Reference: BDF2 with steps of 2.5 s (782 steps): ramp loss
+103 417 J/m, with the flat top 119 202 J/m, b3 -27.193 at the end of the ramp and -25.823 at the end of the
+flat top; its energy balance closes to 7e-6 and 2e-4 of the loss.
+
+| step | scheme | steps | Newton iterations | ramp loss | loss with flat top | b3 after the flat top |
+|---|---|---|---|---|---|---|
+| 20 s | implicit Euler | 105 | 1002 | -0.93 % (its own book), -3.00 % (trapezoid) | -1.17 %, -1.23 % | -0.029 units |
+| 20 s | BDF2 | 105 | 1007 | -0.11 % | +0.64 % | -0.001 |
+| 10 s | implicit Euler | 202 | 1244 | -0.48 %, -1.52 % | -0.61 %, -0.64 % | -0.015 |
+| 10 s | BDF2 | 202 | 1244 | -0.02 % | +0.21 % | -0.000 |
+| 5 s | implicit Euler | 397 | 1774 | -0.24 %, -0.77 % | -0.32 %, -0.36 % | -0.007 |
+| 5 s | BDF2 | 397 | 1766 | 0.00 % | +0.01 % | +0.000 |
+
+- **The same number of Newton iterations at every step size, and BDF2 with steps of 20 s is closer on the
+  ramp than implicit Euler with steps of 5 s** (1007 Newton iterations against 1774). On the flat top it
+  takes steps of 10 s to beat Euler's 5 s: the relaxation behind the corner again.
+- **The reference values of the benchmark (implicit Euler, 10 s) are 0.5 to 0.6 % below the time-converged
+  ones on this mesh**: loss 102 924 against 103 417 J/m at the end of the ramp. That is inside the 1 % asked
+  of the comparison with GetDP, and it is now known.
+- **The energy balance of the BDF2 run tracks its error**: -0.02 %, 0.00 %, 0.00 % of the loss at the end of
+  the ramp, -0.77 %, -0.26 %, -0.06 % after the flat top. Implicit Euler's is +5.3 %, +2.6 %, +1.3 %.
+- Larger steps cost more Newton iterations each (9.5 per step at 20 s, 6.2 at 10 s, 4.5 at 5 s, 3.5 at
+  2.5 s), so halving the step is far from doubling the cost: 1002, 1244, 1774, 2700 iterations.
+- Wall times were taken with two other jobs on the machine and are not quoted.

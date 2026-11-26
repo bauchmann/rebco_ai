@@ -8,6 +8,10 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 - **Implicit Euler stays the default.** The reference values of the benchmarks were computed with it and
   the reference tests compare to 1e-8. `scheme="bdf2"` is asked for explicitly.
+- **The benchmark's reference values carry implicit Euler's time error**: on the development mesh the loss of
+  the first ramp at steps of 10 s (102 924 J/m) is 0.48 % below the time-converged value (103 417 J/m, BDF2 at
+  2.5 s), with the flat top 0.61 % below (118 478 against 119 202); b3 after the flat top -25.837 against
+  -25.823. Within the 1 % asked of the comparison with GetDP, whose own time error is not known.
 - **With `"bdf2"` the rectangle book `Q` is worthless** (+9 % to +18 % on a ramp where `Qtr` is within
   1.5 %) and `Dnum` is nan. Quote `Qtr`, `Enet`. A driver or a report that prints `Q` prints a wrong number.
 - **The relaxation right after a corner is not better than with implicit Euler** unless the plateau starts
@@ -162,7 +166,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   vanishes exactly, so a cluster that begins with such elements and continues with others qualifies). Neither
   was seen to affect a result; old results have not been re-checked for it.
 - **Not ported:** the far-field row-sum lumping of the near part (measured in the research code as 2.5 times
-  MORE iterations). **Not covered by a test:** quench (`thermal=`) on the compressed path; error-driven steps.
+  MORE iterations). **Not covered by a test:** error-driven steps on the compressed path. (Quench on the compressed path: tested since 0.17.1, equal to the dense path to 3e-12 K.)
 - **Not available with `compress=`:** `linear = "direct"`, `shielded_state`.
 
 ## 0.13.0 (quench in 2D)
