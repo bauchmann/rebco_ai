@@ -623,9 +623,27 @@ class Model2D:
                                             u0=u0, I_guess=I_guess, tol=tol, maxit=maxit, Ar_old=Ar_old)  # fmt: skip
         return x, u, I, V, info
 
-    def _coupled(self, th, do_step, x, t, t1):
+    def network_heat(self, net, t, I, z):
+        """Element powers (W/m, or W in axisymmetry: the units of hw E K) of the Joule heat that a circuit
+        network deposits in the conductor: ``net.heat(t, I, z)`` (W per circuit, one copy), spread uniformly
+        over the surface of the circuit's sheets, sum_e p_e ell_e = the circuit's heat. None if the network
+        has no ``heat`` or deposits nothing."""
+        Pc = net.heat(t, I, z) if hasattr(net, "heat") else None
+        if Pc is None:
+            return None
+        Pc = np.asarray(Pc, float)
+        if Pc.shape != (self.nc,):
+            raise ValueError(f"net.heat must return one power per circuit ({self.nc}), got the shape {Pc.shape}")
+        ec = self.gc[self.sheet_group][self.esheet]
+        area = np.bincount(ec, weights=self.hw * self.ell_e, minlength=self.nc)  # per circuit: surface (per unit depth) x length
+        if np.any((area <= 0.0) & (Pc != 0.0)):
+            raise ValueError("the network deposits heat in a circuit that has no sheets")
+        return self.hw * (Pc / np.where(area > 0.0, area, 1.0))[ec]
+
+    def _coupled(self, th, do_step, x, t, t1, heat=None):
         """An electromagnetic step with the thermal fixed point of ``em2d.quench``: do_step() is the step
-        (its result's first entry the new x, its last the info). Returns its result and whether the
+        (its result's first entry the new x, its last the info). heat(result): further element powers from
+        the step's result (a network's Joule heat), or None. Returns the step's result and whether the
         temperatures moved acceptably."""
         dt = t1 - t
         Ts = th.predict(dt)
@@ -638,7 +656,8 @@ class Model2D:
                 return res, False
             K = self.Dx @ res[0]
             E, _ = self.Efield(K)
-            Tn, move = th.try_step(t, dt, self.hw * E * K)
+            p_net = heat(res) if heat is not None else None
+            Tn, move = th.try_step(t, dt, self.hw * E * K + (0.0 if p_net is None else p_net), p_net)
             change = float(np.max(np.abs(Tn - Ts)))
             Ts = Tn
             self.stats["thermal_iterations"] += 1
@@ -1275,6 +1294,8 @@ class Model2D:
         rep.add_scalar("[thermal] heat put into the thermal model (fundamental domain)", float(th.energy["source"]), unit)
         rep.add_scalar("[thermal] heat stored", float(th.energy["stored"]), unit)
         rep.add_scalar("[thermal] dissipated in sheets without a thermal model", float(th.energy["unheated"]), unit)
+        if th.energy.get("network", 0.0) != 0.0:
+            rep.add_scalar("[thermal] of the heat put in or lost in unmodelled sheets: Joule heat of the circuit network (contacts)", float(th.energy["network"]), unit)
         if not partial and hasattr(th, "heat") and th.snaps:
             fig = th.heat.temperature_figure(th.snaps, int(self.report_options.get("frames", 12)))
             if fig is not None:
@@ -1350,6 +1371,11 @@ class Model2D:
           Enet     energy dissipated in the network elements by name (trapezoid book), from ``net.power``
           I, V, z, P (W, by name, with "sheets")
         The trace also holds the network's terminal current and voltage (IT, U) where it has a terminal.
+        thermal: an ``em2d.quench.Adiabatic`` or ``Conduction``, as in ``run``. The Joule heat that the network
+        deposits in the conductor (``net.heat``: the contacts of a ``TurnLadder``) is part of its heat source,
+        ``thermal.energy["network"]``, in the implicit-Euler book: on a decay it is short of the released
+        field energy by ``Dnum``, so keep the steps short against the decay (``growth`` near 1, or ``lte``)
+        when the temperature matters.
         Returns the list of records."""
         tw = time.time()
         events = dict(events or {})
@@ -1451,7 +1477,8 @@ class Model2D:
                 xg, Ig = x + (x - x_prev) * f, I + (I - I_prev) * f
             kc_save = self.kc.copy()
             do_step = lambda: self.step_net(x, t, t1, Ip, net, I, z, x_guess=xg, u0=u, I_guess=Ig, Ar_old=Ar)  # noqa: B023
-            (xn, un, In, zn, Vn, info), th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1)
+            net_heat = lambda res: self.network_heat(net, t1, res[2], res[3])  # noqa: B023
+            (xn, un, In, zn, Vn, info), th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1, net_heat)
             nnewt += info["newton"]
             if not (info["ok"] and th_ok):
                 self.kc = kc_save

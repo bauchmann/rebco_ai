@@ -10,7 +10,10 @@ Give either to ``Model2D.run`` or ``run_circuit`` as ``thermal=``. What couples:
 
     heat -> EM    the element temperatures, into the sheet laws: Kc(B, T), the copper's rho(T, B)
                   (``materials.sheet.Stabilised``, ``OhmicT``; ``critical_current.KcLinearT``, ``KcOfT``)
-    EM -> heat    the dissipation of every sheet element over the step, dt x (power at the new state)
+    EM -> heat    the dissipation of every sheet element over the step, dt x (power at the new state); in a
+                  ``run_circuit``, also the Joule heat that the network deposits in the conductor (the
+                  turn-to-turn contacts of a ``circuit.TurnLadder``), spread uniformly over the surface of the
+                  turns it belongs to
 
 One step (the scheme of the research code's coupled 3D drivers): predict the temperatures by linear
 extrapolation; then, at most ``couple_it`` times: electromagnetic step with the materials at the predicted
@@ -18,7 +21,11 @@ temperatures, heat step from the OLD temperatures with that step's dissipation, 
 temperature changed by more than ``couple_tol``. At convergence this is the implicit-Euler solution of the
 coupled problem. The step is redone shorter if a temperature moved by more than 2 ``dT_max``.
 Energy: the electromagnetic loss book (``Q``) of a step is exactly the heat source of the same step, so the
-two books chain: supply = magnetic energy + loss, loss = stored heat + cooling.
+two books chain: supply = magnetic energy + loss, loss = stored heat + cooling. With a network that heats the
+conductor, ``energy["network"]`` is its part of the source, in the same implicit-Euler book (dt x power at the
+new state; the run's ``Enet`` is the trapezoid book of the same power, all copies), so that
+source + unheated = sheet loss of the fundamental domain + network.
+The contact resistance itself does not depend on the temperature here.
 
 Units follow the model: per unit length in the Cartesian metric (W/m, J/m; cell volumes are cross-sections),
 totals in the axisymmetric one.
@@ -96,16 +103,18 @@ class Adiabatic(_Thermal):
         self.T = np.broadcast_to(np.asarray(T0, float), (self.ncell,)).copy()
         self.T_start = self.T.copy()
         self.dT_max, self.couple_tol, self.couple_it, self.T_stop = float(dT_max), float(couple_tol), int(couple_it), T_stop
-        self.energy = dict(stored=0.0, source=0.0, unheated=0.0)
+        self.energy = dict(stored=0.0, source=0.0, unheated=0.0, network=0.0)
         self._prev = self._pending = None
 
     @property
     def T_elem(self):
         return self.T[self.cell]
 
-    def try_step(self, t, dt, p_elem):
-        """Temperatures after a step with the element powers p_elem (W/m or W), not committed. Returns the
-        element temperatures and the largest change of any cell."""
+    def try_step(self, t, dt, p_elem, p_net=None):
+        """Temperatures after a step with the element powers p_elem (W/m or W), not committed. p_net: the part
+        of p_elem that a circuit network deposited (booked as ``network``). Returns the element temperatures
+        and the largest change of any cell."""
+        self._net = 0.0 if p_net is None else float(dt * p_net.sum())
         dH = np.bincount(self.cell, weights=dt * p_elem, minlength=self.ncell)
         Tn = self.T.copy()
         for key, law in self.laws.items():
@@ -121,6 +130,7 @@ class Adiabatic(_Thermal):
         self.T = Tn
         self.energy["source"] += src
         self.energy["unheated"] += lost  # dissipated in sheets that have no thermal law: it leaves the books here
+        self.energy["network"] += self._net
         self.energy["stored"] = self.stored()
 
     def stored(self):
@@ -168,7 +178,7 @@ class Conduction(_Thermal):
         self.T0_elem = np.full(m.Ne, float(np.mean(T0)))
         self.fixed, self.T_fixed, self.qfun, self.F_extra = fixed, T_fixed, qfun, F_extra
         self.dT_max, self.couple_tol, self.couple_it, self.T_stop = float(dT_max), float(couple_tol), int(couple_it), T_stop
-        self.energy = dict(stored=0.0, source=0.0, unheated=0.0, robin=0.0, dirichlet=0.0, residual=0.0)
+        self.energy = dict(stored=0.0, source=0.0, unheated=0.0, robin=0.0, dirichlet=0.0, residual=0.0, network=0.0)
         self._prev = self._pending = None
         self._Ne = m.Ne
         self.snaps = []
@@ -183,7 +193,8 @@ class Conduction(_Thermal):
     def T_elem(self):
         return self._elem(self.Tn)
 
-    def try_step(self, t, dt, p_elem):
+    def try_step(self, t, dt, p_elem, p_net=None):
+        self._net = 0.0 if p_net is None else float(dt * p_net.sum())
         F = np.zeros(self.heat.N)
         heated = np.zeros(self._Ne, bool)
         for k, b in self.blocks.items():
@@ -206,6 +217,7 @@ class Conduction(_Thermal):
         for k in ("stored", "source", "robin", "dirichlet", "residual"):
             self.energy[k] += book[k]
         self.energy["unheated"] += lost
+        self.energy["network"] += self._net
         self.snaps.append((t1, Tn.copy()))
         if len(self.snaps) > 400:
             self.snaps = self.snaps[::2]

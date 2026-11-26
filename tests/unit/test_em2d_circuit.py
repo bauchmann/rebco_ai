@@ -166,6 +166,67 @@ def test_ladder_rows_have_the_jacobians_they_return(mode):
         TurnLadder(3, [0, 1], 1e-6, loops=[1])
 
 
+def test_contact_heat_of_the_ladder_goes_to_the_turns_on_both_sides_of_the_contact():
+    """R_k (I_T - I_k)^2 of ONE copy: by default half into turn k and half into the next turn of the ladder,
+    the last contact into its own turn. Loops and other circuits get nothing; nothing is lost or made."""
+    I, R, turns = np.array([1.0, 2.0, 0.5, 4.0, 9.0]), np.array([1e-6, 2e-6, 3e-6]), [0, 1, 3]
+    mk = lambda **kw: TurnLadder(5, turns, R, loops=[4], mult=2, I_T=lambda t: 7.0 * t, **kw)
+    P = R * (7.0 - I[turns]) ** 2
+    np.testing.assert_allclose(mk().heat(1.0, I, []), [P[0] / 2, P[0] / 2 + P[1] / 2, 0.0, P[1] / 2 + P[2], 0.0], rtol=1e-14)
+    np.testing.assert_allclose(mk(contact_heat="turn").heat(1.0, I, []), [P[0], P[1], 0.0, P[2], 0.0], rtol=1e-14)
+    assert mk(contact_heat=None).heat(1.0, I, []) is None
+    for kw in ({}, dict(contact_heat="turn")):
+        assert 2 * mk(**kw).heat(1.0, I, []).sum() == pytest.approx(mk().power(1.0, I, [])["contacts"], rel=1e-14)  # power: both copies
+    share = np.zeros((3, 5))
+    share[:, 2], share[0, 0] = 0.25, 0.5  # a quarter of every contact into circuit 2, half of the first into turn 0
+    np.testing.assert_allclose(mk(contact_heat=share).heat(1.0, I, []), [P[0] / 2, 0.0, P.sum() / 4, 0.0, 0.0], rtol=1e-14)
+    net = mk()
+    net.extract(0.3)
+    assert net.heat(0.0, I, [5.0]).sum() == pytest.approx(float(np.sum(R * (5.0 - I[turns]) ** 2)))  # the terminal current is z
+    assert mk().describe()["contact_heat"] == "split" and mk(contact_heat=None).describe()["contact_heat"] == "none"
+    assert mk(contact_heat=share).describe()["contact_heat"] == "array"
+    with pytest.raises(ValueError, match="'split', 'turn', None or an array"):
+        mk(contact_heat="next")
+    with pytest.raises(ValueError, match=r"shape \(len\(turns\), nc\) = \(3, 5\)"):
+        mk(contact_heat=np.zeros((5, 3)))
+    with pytest.raises(ValueError, match="at most 1 in sum"):
+        mk(contact_heat=np.full((3, 5), 0.3))
+
+
+def test_network_heat_is_spread_over_the_surface_of_each_circuit():
+    """``Model2D.network_heat``: element powers in the units of the sheet loss (W in axisymmetry, W/m in a
+    Cartesian model), uniform per surface within a circuit, and adding up to what the network deposits there:
+    sum_e p_e ell_e = P_c, with a lumped turn length ell as well as without."""
+
+    class Net:
+        def __init__(self, P):
+            self.P = P
+
+        def heat(self, t, I, z):
+            return self.P
+
+    m, nt, _ = pancake_model()
+    P = np.arange(1.0, nt + 1)
+    P[2] = 0.0
+    p = m.network_heat(Net(P), 0.0, None, None)
+    ec = m.gc[m.sheet_group][m.esheet]
+    np.testing.assert_allclose(np.bincount(ec, weights=p), P, rtol=1e-13)
+    for c in range(nt):
+        assert np.ptp((p / m.hw)[ec == c]) <= 1e-12 * np.max(p / m.hw)  # uniform per surface: hw is 2 pi r h here
+    assert m.network_heat(Net(None), 0.0, None, None) is None and m.network_heat(object(), 0.0, None, None) is None
+    with pytest.raises(ValueError, match=r"one power per circuit \(6\)"):
+        m.network_heat(Net(np.ones(3)), 0.0, None, None)
+    # Cartesian, two turns of different lumped length, the second made of two tapes in parallel
+    law = PowerLaw(KcConst(6e4), n=25.0)
+    sh = [Sheet((0.0, y), (4e-3, y), law, group=g, ne=5, grade=0.5) for y, g in ((0.0, 0), (2e-4, 1), (3e-4, 1))]
+    mc = Model2D(sh, [dict(circuit=0, weight=1.0, ell=0.3), dict(circuit=1, weight=1.0, ell=0.7)])
+    pc = mc.network_heat(Net(np.array([2.0, 5.0])), 0.0, None, None)  # W
+    ecc = mc.gc[mc.sheet_group][mc.esheet]
+    np.testing.assert_allclose(np.bincount(ecc, weights=pc * mc.ell_e), [2.0, 5.0], rtol=1e-13)
+    np.testing.assert_allclose(np.bincount(ecc, weights=pc), [2.0 / 0.3, 5.0 / 0.7], rtol=1e-13)  # W/m of turn
+    assert pc[mc.esheet == 1].sum() == pytest.approx(pc[mc.esheet == 2].sum())  # the two tapes of turn 1 share it
+
+
 def test_contact_resistance_helper():
     assert turn_contact_resistance(1e-8, 4e-3, 2 * np.pi * 0.05) == pytest.approx(1e-8 / (4e-3 * 2 * np.pi * 0.05))
 

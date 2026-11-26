@@ -31,6 +31,11 @@ a finite contact resistance to enter: only "insulated" and "zero resistance" are
 With ONE contact per turn the model has one family of time constants. A measured no-insulation discharge with
 two (a fast and a slow part) cannot be fitted by it: expect about 10 % on the early part only.
 
+Joule heat. A network may have ``heat(t, I, z)``: the power (W, in ONE copy of the modelled circuits) that its
+elements deposit in the conductor of each circuit. A run with a thermal model (``em2d.quench``) adds it to the
+heat source of that circuit's sheets, uniformly over their surface. ``TurnLadder`` has it for its contacts;
+what a dump resistor, a diode string or a ``Diagonal`` row dissipates is outside the winding and heats nothing.
+
 Ported from ``sc2d/circuit.py`` of the research code. Not there either: node-based networks with capacitors,
 switches and varistors, and the localisation of switching events inside a step.
 """
@@ -72,7 +77,10 @@ class Diagonal:
         return dict(rows={str(c): list(self.rows_of[c]) for c in self.free[:200]}, rows_listed=min(len(self.free), 200))
 
     def power(self, t, I, z):
-        """W dissipated in the resistors of the rows (beta / alpha, where alpha is not zero), all copies."""
+        """W dissipated in the resistors of the rows (beta / alpha, where alpha is not zero), all copies: the
+        reading of a row as a resistor in SERIES with a voltage source, P = (beta / alpha) I^2. A row used as a
+        contact in parallel with a current source (1, R, -R I_T) dissipates R (I_T - I)^2 instead, which this
+        does not return: use ``TurnLadder`` for a winding with contacts."""
         p = 0.0
         for c in self.free:
             a, b, _ = self.rows_of[c]
@@ -101,6 +109,14 @@ class TurnLadder:
     ``loops``: circuits closed on themselves (V = 0), such as separate copper rings.
     ``mult``: identical copies in series that a turn circuit stands for (a model of one of two pancakes with the
     other as its mirror image: 2).
+    ``contact_heat``: where the Joule heat R_k (I_T - I_k)^2 of contact k goes when the run has a thermal model.
+      "split"  half into turn k and half into the next turn of ``turns`` (the contact lies between the two);
+               the last contact, which has no next turn, into its own turn. The default.
+      "turn"   all of it into turn k
+      None     nowhere: the contacts stay cold (what this package did up to 0.14.0)
+      array    (len(turns), nc): the share of contact k that goes into the conductor of circuit c. Rows may sum
+               to less than 1: the rest heats something that is not modelled (a co-wound tape, a former).
+    ``turns`` must then be in winding order, neighbours next to each other.
 
     Terminal, by mode:
       supply   I_T(t) prescribed (callable), no extra unknown
@@ -110,10 +126,28 @@ class TurnLadder:
     (``Model2D.run_circuit`` does it through an event). ``terminal_voltage(V)`` is the coil-side voltage
     mult * sum_k V_k, ``power`` the dissipation per element."""
 
-    def __init__(self, nc, turns, R, loops=(), mult=1, I_T=None):
+    def __init__(self, nc, turns, R, loops=(), mult=1, I_T=None, contact_heat="split"):
         self.nc = int(nc)
         self.turns = [int(c) for c in turns]
         self.R = np.broadcast_to(np.asarray(R, float), (len(self.turns),)).copy()
+        nt = len(self.turns)
+        self.contact_heat = contact_heat if contact_heat is None or isinstance(contact_heat, str) else "array"
+        if contact_heat is None:
+            self.heat_to = None
+        elif isinstance(contact_heat, str):
+            if contact_heat not in ("split", "turn"):
+                raise ValueError("contact_heat must be 'split', 'turn', None or an array (len(turns), nc)")
+            self.heat_to = np.zeros((nt, self.nc))
+            for k, c in enumerate(self.turns):
+                nxt = self.turns[k + 1] if contact_heat == "split" and k + 1 < nt else c
+                self.heat_to[k, c] += 0.5
+                self.heat_to[k, nxt] += 0.5
+        else:
+            self.heat_to = np.array(contact_heat, float)
+            if self.heat_to.shape != (nt, self.nc):
+                raise ValueError(f"a contact_heat array must have the shape (len(turns), nc) = ({nt}, {self.nc})")
+            if np.any(self.heat_to < 0.0) or np.any(self.heat_to.sum(axis=1) > 1.0 + 1e-12):
+                raise ValueError("the rows of a contact_heat array are shares: not negative, and at most 1 in sum")
         self.loops = [int(c) for c in loops]
         self.mult, self.I_T = mult, I_T
         self.R_ee, self.diode = None, None
@@ -169,8 +203,15 @@ class TurnLadder:
 
     def describe(self):
         return dict(mode=self.mode, turns=len(self.turns), loops=len(self.loops), contact_resistance_min_ohm=float(self.R.min()),
-                    contact_resistance_max_ohm=float(self.R.max()), R_ee_ohm=self.R_ee,
+                    contact_resistance_max_ohm=float(self.R.max()), R_ee_ohm=self.R_ee, contact_heat=self.contact_heat or "none",
                     diode=None if self.diode is None else dict(m=self.diode.m, I_s=self.diode.I_s))  # fmt: skip
+
+    def heat(self, t, I, z):
+        """W deposited in the conductor of each circuit (nc,) by the contacts of ONE copy; None if nowhere."""
+        if self.heat_to is None:
+            return None
+        IT = self.terminal_current(t, z)
+        return (self.R * (IT - np.array([I[c] for c in self.turns])) ** 2) @ self.heat_to
 
     def power(self, t, I, z):
         """W: contacts (all copies), extraction resistor, diodes."""

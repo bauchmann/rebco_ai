@@ -234,6 +234,11 @@ model.last["Enet"]                                        # J dissipated in cont
   coil ends or leads.
 - **Books are totals of the network**: the modelled circuits times `net.mult` (2 when the model is one of two
   identical pancakes in series). Quote `Qtr` and `Enet` (trapezoid books).
+- **Contact heat.** With `thermal=` (section "Quench in 2D") the Joule heat of the ladder's contacts,
+  R_k (I_T - I_k)^2, warms the turns: by default half into the turn the contact shunts and half into the next
+  one (`contact_heat="split"`; `"turn"`: all into its own turn; `None`: nowhere; an array of shares
+  (turns x circuits) for anything else). List `turns` in winding order. `thermal.energy["network"]` is the
+  heat that arrived (one copy of the circuits).
 - **Steps**: `dt0` after every breakpoint or event, growing by `growth` (1.3) to `dt_max` (a number or a
   function of t); halved when Newton fails. `lte=dict(rtol=1e-3)` chooses them by the error instead, which is
   the better choice for a decay with several time constants.
@@ -378,6 +383,15 @@ out[-1]["T"]            # K per element; model.trace["Tmax"]; model.stopped if T
 - **How it is coupled:** every step solves currents and temperatures at the same new time by a fixed point
   (at most 4 passes, converged to 0.05 K); a step that moves a temperature by more than twice `dT_max` is
   redone shorter. The loss book `Q` of a step is exactly the heat put into the thermal model.
+- **With a circuit (`run_circuit`)** the heat source also holds the Joule heat that the network deposits in
+  the conductor: the turn-to-turn contacts of a `TurnLadder` (previous section). Then
+  `energy["source"] + energy["unheated"]` = sheet loss of one copy + `energy["network"]`.
+  `examples/ni_pancake_discharge_report.py`: a no-insulation double pancake dumped from 300 A, its turns
+  ending between 26 and 30 K from 20 K.
+- **Discharges need short steps for the temperature.** The heat of a step is dt x (power at its end). On a
+  decay this misses what implicit Euler dissipates numerically: 13 % of the released energy with the default
+  step growth of `run_circuit` on a no-insulation discharge, under 3 % with `growth=1.05`, 1 to 2 % with
+  `lte=`. Compare `Dnum` with the change of `W` (`KNOWN_ISSUES.md`, 0.15.0).
 - **`T_stop`** ends the run at the hot-spot limit. Without it a runaway is followed to temperatures at which
   no material law means anything.
 - **What 2D cannot do:** a cross-section has no direction along the conductor. Every turn is at one state along

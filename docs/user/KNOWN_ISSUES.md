@@ -4,13 +4,46 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.15.0 (Joule heat of turn-to-turn contacts in the thermal models)
+
+- **The heat of a discharge is short of the released field energy by implicit Euler's numerical dissipation.**
+  The heat source of a step is dt x (power at the end of the step), for the sheets (since 0.13.0) and for the
+  contacts. On a decaying current that is less than what the field gave up; the difference is `Dnum` of the
+  run. Measured on a no-insulation pancake opened at full current, contact time constants of milliseconds:
+  13 % of the released energy with the default `growth=1.3` from `dt0=5 ms`, 7.5 % from 1 ms, 3.9 % with
+  `growth=1.1`, 2.8 % with 1.05, 0.8 % with 1.02 from 0.2 ms; `lte=dict(rtol=1e-3)` 1.8 %, `rtol=1e-4` 1.0 %.
+  The turns ended at 27.8 K instead of 28.4 K (from 20 K). **How to recognise it:** compare the change of
+  `Dnum` over the discharge with the change of `W`. **Workaround:** `growth` near 1 or `lte` when the
+  temperature matters; `Enet` (the trapezoid book of the same contact power) was within 0.2 to 6 % of the
+  released energy on the same runs and is the number to quote for the energy. A second-order heat source
+  (trapezoid) would remove the defect; it is not built.
+- **Contact heat is spread uniformly over the surface of the turns it goes to** (by default half into the
+  turn that the contact shunts and half into the next turn of the ladder; the last contact into its own
+  turn). `TurnLadder(turns=...)` must therefore list the turns in winding order. A contact that heats a
+  co-wound tape or anything else that is not a sheet of the model: give `contact_heat` as an array of shares.
+- **The contact resistance does not depend on the temperature.** A contact that warms keeps its `R`.
+- **Only `TurnLadder` deposits heat.** The dump resistor and the diodes are outside the winding. A `Diagonal`
+  row heats nothing, and its `power` reads the row as a resistor in series with a source, P = (beta/alpha) I^2:
+  for a row used as a contact fed by a known terminal current, (1, R, -R I_T), that is not the contact's
+  dissipation R (I_T - I)^2. Use `TurnLadder` for windings with contacts.
+- **In a Cartesian model with lumped turn lengths the thermal books are per metre of conductor** (J/m), while
+  the network's are joules: `energy["network"]` is the sum over the circuits of (contact heat / turn length).
+  With one `ell` for all turns it is `Enet["contacts"] / (mult ell)` up to the difference of the two books.
+- **Not covered by a test:** contact heat together with iron, with compressed operators, or with a law that
+  follows the temperature in a `run_circuit` (the fixed point between currents and temperatures is the one
+  of 0.13.0, tested there with prescribed currents and with a shorted ring).
+- **No research-code reference.** One of its drivers put contact heat into its finite-volume heat code the
+  same way (half into each of the two turns); nothing was tested there. The tests here are a closed form
+  (one turn discharging through its contact) and energy identities per turn.
+
 ## 0.14.0 (2D solver: compressed operators for large models)
 
 - **Compression is slower than dense below roughly 10 000 unknowns** (twice at 4560) and faster above
   (15 200: 68 s against 89 s, 2.5 GB against 16.7 GB). Timings: `../dev/PERFORMANCE.md`.
 - **Large is still slow.** The 14 T block coil's converged mesh (45 600 unknowns) takes about 110 s per time
   step on 4 threads: hours for a ramp. Run it as a background or batch job, with a report so that a killed
-  run leaves its records.
+  run leaves its records (`examples/hts14_first_ramp.py lines=15 ne=40` does that for this benchmark: every
+  record goes to a CSV file as it is made).
 - **The iteration count grows with the mesh.** GMRES iterations per Newton system on the 14 T block coil with
   iron and Kc(B): 14 at 4560 unknowns, 39 at 15 200, 91 at 45 600 (6 to 7 on the dense path). The preconditioner holds the
   near field of M and the far field of the uniform sheet currents; what it lacks is the rest of the far field
@@ -62,8 +95,10 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   50 K), with a jump at 1e-6 T. Fixed: quadratic below the fit's minimum, zero at zero field. Affected: any
   computation with warm copper next to a field zero, which is where a tape's self field changes sign. In this
   package it stalled the Newton iteration of the first conduction test at 80 K; that is how it was found.
-- **Joule heat of contacts and other network elements does not enter the thermal model.** `TurnLadder`'s
-  contact loss is booked (`Enet`) but not deposited as heat: a no-insulation coil's contacts stay cold here.
+- **Up to 0.14.0, Joule heat of contacts did not enter the thermal model.** `TurnLadder`'s contact loss was
+  booked (`Enet`) but not deposited as heat: a no-insulation coil's contacts stayed cold. Fixed in 0.15.0;
+  a `run_circuit` with a `TurnLadder` and `thermal=` gives higher temperatures since then
+  (`TurnLadder(contact_heat=None)` restores the old behaviour).
 - **`KcLinearT` is a textbook approximation**, exact at T0 and at Tc only; its `Tc` is the temperature at which
   Ic vanishes at the field of interest. For numbers that matter build a `KcOfT` from fits at several
   temperatures. Above Tc a power law needs a parallel normal path (`Stabilised`): alone it is left with a

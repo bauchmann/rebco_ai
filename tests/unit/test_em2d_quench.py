@@ -16,13 +16,14 @@ from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
 from rebco_ai.em2d import Model2D, Sheet
-from rebco_ai.em2d.circuit import Diagonal
+from rebco_ai.em2d.circuit import Diagonal, TurnLadder, turn_contact_resistance
 from rebco_ai.em2d.quench import Adiabatic, Conduction
+from rebco_ai.kernels import log2d
 from rebco_ai.materials import copper, thermal
 from rebco_ai.materials.critical_current import KcConst, KcLinearT, KcOfT
-from rebco_ai.materials.sheet import OhmicT, Stabilised
+from rebco_ai.materials.sheet import OhmicT, PowerLaw, Stabilised
 from rebco_ai.report import RunReport
-from rebco_ai.thermal import Block, HeatModel, Interface, edge_edge, mesh
+from rebco_ai.thermal import Block, HeatModel, Interface, axi_width, edge_edge, mesh
 
 W, TCU, RRR, T0, I0 = 4e-3, 20e-6, 50.0, 20.0, 400.0
 CU = thermal.Copper(RRR)
@@ -238,3 +239,136 @@ def test_conduction_to_a_neighbour_lowers_the_hot_spot(tmp_path):
     assert rep.rec["inputs"]["thermal coupling"]["variant"] == "Conduction"
     assert any(s["name"] == "[thermal] highest temperature reached" and s["value"] == pytest.approx(m.trace["Tmax"].max()) for s in rep.rec["scalars"])
     assert any(mt["role"].startswith("thermal:") for mt in rep.rec["materials"])
+
+
+# ------------------------------------------------------------------ Joule heat of turn-to-turn contacts
+def ni_pancake(nt=5, ne=8):
+    """half of a 2 x nt-turn no-insulation double pancake, every turn a circuit; superconducting, far below Ic"""
+    w, r0, pitch = 4e-3, 0.02, 0.15e-3
+    r = r0 + np.arange(nt) * pitch
+    law = PowerLaw(KcConst(2e5), n=25.0)
+    sheets = [Sheet((0.2e-3, r[j]), (0.2e-3 + w, r[j]), law, group=j, ne=ne, grade=0.5) for j in range(nt)]
+    m = Model2D(sheets, [dict(circuit=j, weight=1.0) for j in range(nt)], images=log2d.Images.half_even_x(), metric="axi")
+    return m, turn_contact_resistance(1e-8, w, 2 * np.pi * r), r
+
+
+def test_one_turn_discharging_through_its_contact_heats_as_the_closed_form_says():
+    """One superconducting turn carrying 1 kA, its terminals opened: L dI/dt = -R_c I, and the contact's heat
+    R_c I^2 goes into the turn, which nothing cools:
+        h(T(t)) = h(T0) + L I0^2 / 2 (1 - exp(-2 R_c t / L)) / volume.
+    Implicit Euler: the error falls as the step, and is below 1 % at the finer one."""
+    a, w, t_cu, Ia, Rc = 0.05, 4e-3, 50e-6, 1000.0, 2e-6
+    m = Model2D([Sheet((-w / 2, a), (w / 2, a), PowerLaw(KcConst(1e6), n=25.0), group=0, ne=1)], [dict(circuit=0, weight=1.0)], metric="axi")
+    L, vol = float(m.M[0, 0]), 2 * np.pi * a * w * t_cu
+    t_end = L / Rc
+    T_exact = float(CU.T_of_h(CU.h(T0) + 0.5 * L * Ia**2 * (1.0 - np.exp(-2.0)) / vol))
+    assert T_exact - T0 > 5.0
+    err = []
+    for nstep in (100, 200):
+        th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
+        net = TurnLadder(1, [0], [Rc], I_T=lambda t: 0.0)
+        st = dict(x=m.Uinc @ np.array([Ia]), u=np.zeros(1), I=np.array([Ia]))
+        r = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / nstep, growth=1.0, thermal=th)[-1]
+        err.append(((r["T"][0] - T0) / (T_exact - T0) - 1.0, r["I"][0] / (Ia * np.exp(-1.0)) - 1.0))
+        assert r["Q"] < 1e-6 * th.energy["network"]  # the tape itself dissipates nothing to speak of
+        assert th.energy["stored"] == pytest.approx(th.energy["network"] + r["Q"], rel=1e-9)
+        assert 0.5 * L * Ia**2 - r["W"] == pytest.approx(th.energy["network"] + r["Q"] + r["Dnum"], rel=1e-8)  # the field's energy, all of it
+    assert abs(err[1][0]) < 0.01 and abs(err[1][1]) < 0.01
+    assert abs(err[1][0]) < 0.6 * abs(err[0][0])  # first order
+    # without contact heat the turn stays cold (this was the package's behaviour up to 0.14.0)
+    th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
+    r = m.run_circuit(TurnLadder(1, [0], [Rc], I_T=lambda t: 0.0, contact_heat=None), t_end, state=st, record=[t_end], dt0=t_end / 100, growth=1.0, thermal=th)[-1]
+    assert r["T"][0] - T0 < 1e-4 and th.energy["network"] == 0.0
+
+
+@pytest.mark.parametrize("where", ["split", "turn"])
+def test_every_turn_stores_its_own_loss_and_its_share_of_the_contacts(where):
+    """A no-insulation pancake charged through its contacts and then opened, each turn an adiabatic cell. The
+    heat book of every turn is its own sheet loss plus its share of the contact heat, step by step, in the
+    scheme's own (implicit Euler) book: to solver accuracy. In total, the heat stored is the sheet loss of
+    one copy plus the contacts' heat; after the terminals are opened it is the magnetic energy less implicit
+    Euler's numerical dissipation."""
+    m, R, _ = ni_pancake()
+    nt, tcu = len(R), 20e-6
+    IT = lambda t: 150.0 * min(t / 0.5, 1.0) if t <= 0.8 else 0.0
+    net = TurnLadder(m.nc, range(nt), R, mult=2, I_T=IT, contact_heat=where)
+    th = Adiabatic(m, CU, tcu, T0, cells="group", dT_max=20.0)
+    ec = m.gc[m.sheet_group][m.esheet]
+    book = dict(sheet=np.zeros(nt), contact=np.zeros(nt), t=0.0)
+
+    def follow(model, s):
+        dt = s["t"] - book["t"]
+        K = model.Dx @ s["x"]
+        book["sheet"] += dt * np.bincount(ec, weights=model.hw * model.Efield(K)[0] * K, minlength=nt)
+        book["contact"] += dt * R * (IT(s["t"]) - s["I"]) ** 2
+        book["t"] = s["t"]
+        if abs(s["t"] - 0.8) < 1e-9:
+            book["network_when_opened"] = th.energy["network"]
+
+    out = m.run_circuit(net, 3.0, breakpoints=[0.5, 0.8], record=[0.8, 3.0], dt0=5e-3, growth=1.2, dt_max=lambda t: 0.05 if t < 0.8 else 0.2,
+                        thermal=th, callback=follow)  # fmt: skip
+    charged, end = out
+    c = book["contact"]
+    share = c.copy() if where == "turn" else 0.5 * c + 0.5 * np.concatenate([[0.0], c[:-1]]) + np.concatenate([np.zeros(nt - 1), [0.5 * c[-1]]])
+    stored = th.vol * (CU.h(th.T) - CU.h(T0))  # per cell = per turn, J
+    np.testing.assert_allclose(stored, book["sheet"] + share, rtol=1e-9)
+    assert th.energy["network"] == pytest.approx(c.sum(), rel=1e-12) and c.sum() > 20 * book["sheet"].sum()
+    assert th.energy["source"] == pytest.approx(end["Q"] / 2 + th.energy["network"], rel=1e-9) and th.energy["unheated"] == 0.0
+    assert th.energy["stored"] == pytest.approx(th.energy["source"], rel=1e-9)
+    assert end["W"] < 0.02 * charged["W"] and np.all(end["T"] > charged["T"]) and np.all(th.T - T0 > 3.0)
+    # With the terminals open the field's energy can only go into the sheets and the contacts. Implicit Euler
+    # books dt x (power at the end of the step), which on a decay is short by its numerical dissipation Dnum:
+    released = charged["W"] - end["W"]
+    heat = (end["Q"] - charged["Q"]) + 2 * (th.energy["network"] - book["network_when_opened"])  # both copies
+    lost = end["Dnum"] - charged["Dnum"]
+    assert released == pytest.approx(heat + lost, rel=1e-7)
+    # ... 11 % of the released energy with these steps (growing by 1.2 from 5 ms on time constants of
+    # milliseconds), 0.8 % with steps growing by 1.02 from 0.2 ms: the turns end 0.5 K colder than they should.
+    # The trapezoid book of the same contact power (Enet) does not have this defect:
+    assert 0.05 < lost / released < 0.15
+    assert end["Enet"]["contacts"] - charged["Enet"]["contacts"] == pytest.approx(released, rel=0.05)
+    if where == "turn":  # the last contact heats the last turn only: with "split" that turn has half of its neighbour's heat as well
+        assert stored[-1] == pytest.approx(book["sheet"][-1] + c[-1], rel=1e-9)
+
+
+def test_contact_heat_enters_the_conduction_model_and_spreads_to_the_neighbours(tmp_path):
+    """The same pancake with the heat-conduction model: every turn a line of elements, neighbours joined
+    through 50 um of Kapton. What the heat model received is the sheet loss plus the contacts' heat, and it
+    holds all of it; the conduction between the turns evens out what the adiabatic turns keep apart. All
+    contact heat is put into the innermost turn here, an extreme choice that makes the conduction visible."""
+    m, R, r = ni_pancake(nt=4, ne=6)
+    nt, tcu = len(R), 20e-6
+    IT = lambda t: 150.0 * min(t / 0.5, 1.0) if t <= 0.8 else 0.0
+    share = np.zeros((nt, nt))
+    share[:, 0] = 1.0
+    run = lambda mm, th, rep=None: mm.run_circuit(TurnLadder(mm.nc, range(nt), R, mult=2, I_T=IT, contact_heat=share), 3.0, breakpoints=[0.5, 0.8],
+                                                  record=[3.0], dt0=5e-3, growth=1.2, dt_max=0.1, thermal=th, report=rep)[-1]  # fmt: skip
+    tha = Adiabatic(m, CU, tcu, T0, cells="group", dT_max=20.0)
+    ra = run(m, tha)
+    mc, _, _ = ni_pancake(nt=4, ne=6)
+    lines = [mesh.line((0.2e-3, r[j]), (0.2e-3 + 4e-3, r[j]), 6, grade=0.5) for j in range(nt)]
+    off = np.cumsum([0] + [len(p) for p, _ in lines])
+    p = np.vstack([p for p, _ in lines])
+    els = [el + off[j] for j, (_, el) in enumerate(lines)]
+    blocks = [Block(el, CU, weight=tcu, axisym=True, name=f"turn {j + 1}") for j, el in enumerate(els)]
+    pairs = [edge_edge(p, els[j], els[j + 1], gap=0.2e-3) for j in range(nt - 1)]  # below the pitch of 0.15 mm x 2: neighbours only
+    ifaces = [Interface(pr, width=axi_width(pr, p), layer=(50e-6, thermal.Kapton()), name=f"kapton {j + 1}") for j, pr in enumerate(pairs)]
+    heat = HeatModel(p, blocks, interfaces=ifaces)
+    thc = Conduction(mc, heat, dict(enumerate(blocks)), T0, dT_max=20.0)
+    with RunReport("contact_heat_test", purpose="contact heat into the conduction model", path=tmp_path / "contact.html") as rep:
+        rc = run(mc, thc, rep)
+    assert rc["Q"] == pytest.approx(ra["Q"], rel=1e-6)  # the law does not depend on the temperature: the same currents
+    assert thc.energy["network"] == pytest.approx(tha.energy["network"], rel=1e-6)
+    assert heat.energy["source"] == pytest.approx(rc["Q"] / 2 + thc.energy["network"], rel=1e-9)
+    assert heat.energy["stored"] == pytest.approx(heat.energy["source"], rel=1e-6)
+    turn = lambda T, mm: np.array([np.average(T[mm.esheet == j], weights=mm.hw[mm.esheet == j]) for j in range(nt)])
+    Ta, Tc = turn(ra["T"], m), turn(rc["T"], mc)
+    assert Ta[0] - T0 > 2.0 and np.all(Ta[1:] - T0 < 0.05 * (Ta[0] - T0))  # adiabatic: only the heated turn warms
+    # conduction: 50 um of Kapton pass the heat on in much less than the 3 s, the four turns end at one
+    # temperature, and it is the one at which they hold the heat that the adiabatic run kept in one turn
+    assert np.ptp(Tc) < 1e-3 and T0 + 1.0 < Tc[0] < Ta[0] - 5.0
+    assert heat.energy["stored"] == pytest.approx(tha.energy["stored"], rel=1e-6)
+    names = {s_["name"]: s_["value"] for s_ in rep.rec["scalars"]}
+    key = next(k for k in names if "Joule heat of the circuit network" in k)
+    assert names[key] == pytest.approx(thc.energy["network"])
+    assert rep.rec["inputs"]["circuit network"]["contact_heat"] == "array"
