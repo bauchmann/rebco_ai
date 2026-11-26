@@ -25,7 +25,8 @@ two books chain: supply = magnetic energy + loss, loss = stored heat + cooling. 
 conductor, ``energy["network"]`` is its part of the source, in the same implicit-Euler book (dt x power at the
 new state; the run's ``Enet`` is the trapezoid book of the same power, all copies), so that
 source + unheated = sheet loss of the fundamental domain + network.
-The contact resistance itself does not depend on the temperature here.
+A contact resistance given as R(T) (``circuit.TurnLadder``) follows the temperature of the conductor that the
+contact heats, inside the same fixed point as the conductor's own laws.
 
 Units follow the model: per unit length in the Cartesian metric (W/m, J/m; cell volumes are cross-sections),
 totals in the axisymmetric one.

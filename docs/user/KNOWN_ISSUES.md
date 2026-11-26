@@ -4,6 +4,19 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.16.0 (contact resistance that follows the temperature)
+
+- **No contact-resistivity law is shipped** (D11): `TurnLadder(R=...)` takes your R(T), or
+  `turn_contact_resistance` with your rho_ct(T). A contact that is a layer of metal of thickness d has
+  rho_ct = rho_metal(T) d, which is the case the test uses (copper); a pressed contact between surfaces has
+  no law here that we could stand behind.
+- **The temperature of a contact is the mean temperature of the conductor it heats** (its own turn by
+  default), over the whole turn. A contact layer with a temperature of its own, between two turns at
+  different temperatures, is not resolved.
+- **Until a thermal model runs, the contact is at `T0`.** A `run_circuit` without `thermal=` uses R(T0).
+- **Not covered by a test:** R(T) with the conduction variant, with a dump resistor (extract mode), with iron
+  or with compressed operators. Tested: one turn against the coupled ODE (0.2 % at 200 steps), adiabatic.
+
 ## 0.15.1 (continuing a run with a yoke in a new model; Newton iterations and the mesh)
 
 - **Newton needs 7 to 15 iterations per step while tapes are being penetrated (n = 30), and no mesh changes
@@ -51,7 +64,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   half and one and a half contacts' heat: on the example pancake the innermost turn ended at 26 K and the
   outermost at 30 K with 28 K between, a difference made by the model. A contact that heats a co-wound tape
   or anything else that is not a sheet of the model: give `contact_heat` as an array of shares.
-- **The contact resistance does not depend on the temperature.** A contact that warms keeps its `R`.
+- **Up to 0.15.1 the contact resistance did not depend on the temperature**: a contact that warmed kept its
+  `R`. Since 0.16.0 `R` may be a function of the temperature.
 - **Only `TurnLadder` deposits heat.** The dump resistor and the diodes are outside the winding. A `Diagonal`
   row heats nothing, and its `power` reads the row as a resistor in series with a source, P = (beta/alpha) I^2:
   for a row used as a contact fed by a known terminal current, (1, R, -R I_T), that is not the contact's

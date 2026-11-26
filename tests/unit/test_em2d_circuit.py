@@ -194,6 +194,41 @@ def test_contact_heat_of_the_ladder_goes_to_the_turn_or_is_split_with_the_next_o
         mk(contact_heat=np.full((3, 5), 0.3))
 
 
+def test_a_contact_resistance_that_follows_the_temperature():
+    """R(T) per contact; the temperature of a contact is that of the conductor it heats (its own turn, or the
+    mean of the two turns it is split between), handed over per circuit by the time loop."""
+    area = 4e-3 * 2 * np.pi * np.array([0.02, 0.021, 0.022])
+    R = turn_contact_resistance(lambda T: 1e-10 * T, 4e-3, 2 * np.pi * np.array([0.02, 0.021, 0.022]))
+    np.testing.assert_allclose(R(np.array([10.0, 20.0, 40.0])), 1e-10 * np.array([10.0, 20.0, 40.0]) / area, rtol=1e-14)
+    mk = lambda **kw: TurnLadder(5, [0, 1, 3], R, loops=[4], I_T=lambda t: 7.0, **kw)
+    net = mk(T0=20.0)
+    np.testing.assert_allclose(net.R, 2e-9 / area, rtol=1e-14)
+    Tc = np.array([10.0, 30.0, np.nan, 50.0, 99.0])  # circuit 2 has no sheets, circuit 4 is a loop
+    net.set_temperature(Tc)
+    np.testing.assert_allclose(net.T_contact, [10.0, 30.0, 50.0])
+    np.testing.assert_allclose(net.R, 1e-10 * np.array([10.0, 30.0, 50.0]) / area, rtol=1e-14)
+    I = np.array([1.0, 2.0, 0.0, 4.0, 0.0])
+    assert net.power(0.0, I, [])["contacts"] == pytest.approx(float(np.sum(net.R * (7.0 - I[[0, 1, 3]]) ** 2)))
+    split = mk(T0=[20.0, 20.0, 20.0], contact_heat="split")
+    split.set_temperature(Tc)
+    np.testing.assert_allclose(split.T_contact, [20.0, 40.0, 50.0])  # between turns 0 and 1, 1 and 3; the last on its own
+    cold = mk(T0=20.0, contact_heat=None)
+    cold.set_temperature(Tc)
+    np.testing.assert_allclose(cold.T_contact, [10.0, 30.0, 50.0])  # heats nothing, but sits on its turn
+    assert net.describe()["contact_resistance_follows_temperature"] and not TurnLadder(5, [0, 1], 1e-6).describe()["contact_resistance_follows_temperature"]
+    fixed = TurnLadder(5, [0, 1, 3], [1e-6, 2e-6, 3e-6])
+    fixed.set_temperature(Tc)
+    np.testing.assert_allclose(fixed.R, [1e-6, 2e-6, 3e-6])  # a constant R stays what it is
+    with pytest.raises(ValueError, match="needs T0"):
+        mk()
+    with pytest.raises(ValueError, match="one finite, non-negative resistance per turn"):
+        TurnLadder(5, [0, 1, 3], lambda T: np.ones(2), T0=20.0)
+    share = np.zeros((3, 5))
+    share[:, 2] = 1.0
+    with pytest.raises(ValueError, match="a circuit that has no sheets"):
+        mk(T0=20.0, contact_heat=share).set_temperature(Tc)
+
+
 def test_network_heat_is_spread_over_the_surface_of_each_circuit():
     """``Model2D.network_heat``: element powers in the units of the sheet loss (W in axisymmetry, W/m in a
     Cartesian model), uniform per surface within a circuit, and adding up to what the network deposits there:

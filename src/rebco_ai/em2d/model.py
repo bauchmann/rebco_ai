@@ -640,6 +640,24 @@ class Model2D:
             raise ValueError("the network deposits heat in a circuit that has no sheets")
         return self.hw * (Pc / np.where(area > 0.0, area, 1.0))[ec]
 
+    def circuit_temperatures(self, T=None):
+        """Mean conductor temperature of every circuit (nc,), weighted with the sheets' surface; nan for a
+        circuit without sheets. T: element temperatures (default ``self.T``)."""
+        T = self.T if T is None else T
+        ec = self.gc[self.sheet_group][self.esheet]
+        w = self.hw * self.ell_e
+        area = np.bincount(ec, weights=w, minlength=self.nc)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.bincount(ec, weights=w * T, minlength=self.nc) / area
+
+    def _set_temperature(self, T):
+        """Element temperatures for the sheet laws, and through them for a network whose elements follow the
+        conductor's temperature (``net.set_temperature``: the contacts of a ``TurnLadder`` with R(T))."""
+        self.T = T
+        net = getattr(self, "_net", None)
+        if net is not None and hasattr(net, "set_temperature"):
+            net.set_temperature(self.circuit_temperatures(T))
+
     def _coupled(self, th, do_step, x, t, t1, heat=None):
         """An electromagnetic step with the thermal fixed point of ``em2d.quench``: do_step() is the step
         (its result's first entry the new x, its last the info). heat(result): further element powers from
@@ -649,7 +667,7 @@ class Model2D:
         Ts = th.predict(dt)
         res, move = None, 0.0
         for _ in range(th.couple_it):
-            self.T = Ts
+            self._set_temperature(Ts)
             self.update_kc(x, t)  # Kc and the copper's conductance at the predicted temperatures
             res = do_step()
             if not res[-1]["ok"]:
@@ -666,7 +684,7 @@ class Model2D:
         return res, move <= 2.0 * th.dT_max
 
     def _thermal_reject(self, th, x, t):
-        self.T = th.T_elem.copy()
+        self._set_temperature(th.T_elem.copy())
         self.update_kc(x, t)
 
     def _kc_jacobian(self, x, t, dE, iron_state=None):
@@ -1084,7 +1102,7 @@ class Model2D:
         t = t_start
         Ig = self.group_currents(currents(t))
         x = self._project_currents(x, Ig)
-        self.thermal, self.stopped = thermal, None
+        self.thermal, self.stopped, self._net = thermal, None, None
         if thermal is not None:
             thermal.begin(self)
         Ar = None
@@ -1397,9 +1415,11 @@ class Model2D:
             z = np.array(state.get("z", np.zeros(net.nz)), float).reshape(-1)
         if len(z) != net.nz:
             raise ValueError(f"the network has {net.nz} unknowns z, the state has {len(z)}")
-        self.thermal, self.stopped = thermal, None
+        self.thermal, self.stopped, self._net = thermal, None, net
         if thermal is not None and getattr(thermal, "model", None) is not self:
             thermal.begin(self)  # a thermal state that this model has stepped before is continued, not restarted
+        if thermal is not None:
+            self._set_temperature(thermal.T_elem.copy())  # the network's temperature-dependent elements start from it
         Ar = None
         if self.iron is not None:
             self.iron.state = self.iron_state(x, t)
@@ -1517,7 +1537,7 @@ class Model2D:
             x, u, I, z, V, t, P_prev = xn, un, In, zn, Vn, t1, P
             if thermal is not None:
                 thermal.commit()
-                self.T = thermal.T_elem.copy()
+                self._set_temperature(thermal.T_elem.copy())
                 trace["Tmax"].append(float(self.T.max()))
                 trace["Tmean"].append(float(np.average(self.T, weights=self.hw)))
             nsteps += 1

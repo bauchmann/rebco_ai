@@ -241,6 +241,11 @@ model.last["Enet"]                                        # J dissipated in cont
   and whose two end turns then get a half and one and a half contacts; `None`: nowhere; an array of shares
   (turns x circuits) for anything else). `thermal.energy["network"]` is the heat that arrived (one copy of
   the circuits).
+- **Contact resistance that follows the temperature.** Give `R` as a function of the contacts' temperatures:
+  `R = turn_contact_resistance(lambda T: rho_metal(T) * d, width, perimeter)` for a contact that is a layer
+  of metal of thickness d, then `TurnLadder(nc, turns, R, T0=20.0, ...)`. With `thermal=` each contact has
+  the temperature of the turn it heats, at the new time level like the conductor's own laws; without, it
+  stays at `T0`. No resistivity law for contacts is shipped: it is yours to supply.
 - **Steps**: `dt0` after every breakpoint or event, growing by `growth` (1.3) to `dt_max` (a number or a
   function of t); halved when Newton fails. `lte=dict(rtol=1e-3)` chooses them by the error instead, which is
   the better choice for a decay with several time constants.

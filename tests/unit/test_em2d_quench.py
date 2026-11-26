@@ -372,3 +372,45 @@ def test_contact_heat_enters_the_conduction_model_and_spreads_to_the_neighbours(
     key = next(k for k in names if "Joule heat of the circuit network" in k)
     assert names[key] == pytest.approx(thc.energy["network"])
     assert rep.rec["inputs"]["circuit network"]["contact_heat"] == "array"
+
+
+def test_a_contact_that_warms_with_its_turn_follows_the_coupled_ode():
+    """One superconducting turn carrying 3 kA discharging through a contact that is a layer of copper, 20 um
+    thick, at the turn's temperature: L dI/dt = -R(T) I, volume dh/dt = R(T) I^2, R(T) = rho_cu(T) d / (w 2 pi a).
+    The turn goes from 20 K to 55 K and the contact's resistance rises 3.3 times, which shortens the decay: after
+    half the initial time constant the current is 0.31 of its start instead of 0.61. A contact kept at its
+    start value leaves twice the current. First order in the step, 0.2 % at the finer one."""
+    a, w, t_cu, d, Ia = 0.05, 4e-3, 50e-6, 20e-6, 3000.0
+    m = Model2D([Sheet((-w / 2, a), (w / 2, a), PowerLaw(KcConst(2e6), n=25.0), group=0, ne=1)], [dict(circuit=0, weight=1.0)], metric="axi")
+    L, vol = float(m.M[0, 0]), 2 * np.pi * a * w * t_cu
+    R = turn_contact_resistance(lambda T: copper.rho_cu(T, RRR, 0.0) * d, w, 2 * np.pi * a)
+    R0 = float(R(np.array([T0]))[0])
+    t_end = 0.5 * L / R0
+
+    def rhs(t, y):
+        r = float(R(np.array([float(CU.T_of_h(y[1]))]))[0])
+        return [-r * y[0] / L, r * y[0] ** 2 / vol]
+
+    sol = solve_ivp(rhs, (0, t_end), [Ia, float(CU.h(T0))], rtol=1e-10, atol=1e-8)
+    I_ode, T_ode = sol.y[0, -1], float(CU.T_of_h(sol.y[1, -1]))
+    assert T_ode - T0 > 30.0 and float(R(np.array([T_ode]))[0]) > 3.0 * R0 and I_ode < 0.6 * Ia * np.exp(-0.5)
+    st = dict(x=m.Uinc @ np.array([Ia]), u=np.zeros(1), I=np.array([Ia]))
+    err = []
+    for nstep in (100, 200):
+        th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
+        net = TurnLadder(1, [0], R, I_T=lambda t: 0.0, T0=T0)
+        r = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / nstep, growth=1.0, thermal=th)[-1]
+        err.append((r["I"][0] / I_ode - 1.0, (r["T"][0] - T0) / (T_ode - T0) - 1.0))
+        assert net.T_contact[0] == pytest.approx(r["T"][0], abs=1e-9) and net.R[0] == pytest.approx(float(R(r["T"][:1])[0]), rel=1e-12)
+        assert th.energy["stored"] == pytest.approx(th.energy["network"] + r["Q"], rel=1e-9)
+        assert 0.5 * L * Ia**2 - r["W"] == pytest.approx(th.energy["network"] + r["Q"] + r["Dnum"], rel=1e-8)
+    assert abs(err[1][0]) < 0.005 and abs(err[1][1]) < 0.005  # measured 0.16 % and 0.14 %
+    assert abs(err[1][0]) < 0.6 * abs(err[0][0]) and abs(err[1][1]) < 0.6 * abs(err[0][1])  # first order
+    # the same contact frozen at its start temperature: a different answer
+    th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
+    r = m.run_circuit(TurnLadder(1, [0], [R0], I_T=lambda t: 0.0), t_end, state=st, record=[t_end], dt0=t_end / 200, growth=1.0, thermal=th)[-1]
+    assert r["I"][0] > 1.5 * I_ode
+    # and without a thermal model the contact stays at T0
+    net = TurnLadder(1, [0], R, I_T=lambda t: 0.0, T0=T0)
+    r0 = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / 200, growth=1.0)[-1]
+    assert r0["I"][0] == pytest.approx(r["I"][0], rel=1e-12) and net.R[0] == R0

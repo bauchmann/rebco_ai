@@ -150,6 +150,18 @@ separate geometry figure. Built in 0.12.2: one geometry figure for conductor and
 field lines, a frame per record with slider and play button; a second map around the conductor when it is
 small in the first); a temperature movie in heat reports. On by default (`Model2D.report_options`).
 
+## D15 — No model element without a physical reason: no second contact branch (2026-11-26, B. Auchmann)
+"I want to model what I can physically understand. not a fit to measurements I don't understand." Asked about
+a second turn-to-turn contact branch per turn, which would let the ladder model fit a measured metal-insulated
+discharge with a fast and a slow part. Nobody here can say what the second branch IS physically, so it is not
+built: it would be two fit parameters. The ladder keeps one contact per turn, with the known limit (about
+10 % on the early part of such a discharge) stated in `KNOWN_ISSUES.md`. The same rule applies to any new
+element or correction term: say what it is physically and show it against references before it goes in
+(see also the rejected numerical-dissipation heat term, `PROFILE_2D.md`). If a physical cause of the second
+time constant is identified (candidates nobody has examined: current paths that are not uniform around the
+turn, which a 2D model cannot hold; eddy loops in the co-wound tape; contact resistance that differs between
+turns), it is modelled as that cause.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

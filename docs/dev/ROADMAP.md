@@ -40,14 +40,21 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [x] BEM-FEM non-linear iron (0.12.0, 2026-11-26): `em2d.iron`, both metrics, with the axisymmetric
       double-layer kernel corrected; HTS14 reproduced to 14 digits. Open: permanent magnets (not in the research
       code's 2D solver)
-- [ ] Mortar coupling between layers
+- [x] Mortar coupling between layers: nothing to port in 2D (checked 2026-11-26). The research code's mortar
+      (`striation/mortar.py`) is the resistive contact between two sheets whose potentials vary ALONG the
+      conductor, with non-matching meshes: 3D only, used by `surfT_contact` and the cable codes; `sc2d` never
+      used it. A cross-section has one voltage per group, so current transfer between tapes is the lumped
+      contact of `em2d.circuit`. The thermal mortar interfaces between non-matching meshes are in
+      `thermal.Interface` since 0.11.0. Stays on the list of Phase 3
+- [x] A second contact branch per turn: not built (D15)
 - [x] 2D thermal (0.11.0, 2026-11-26): `heatfem` and the 2D part of `heat_iface` ported as `rebco_ai.thermal`,
       Cartesian and axisymmetric, resolved insulation layers now tested in 2D in both; `sc2d/thermal2d.py`
       retired. Electro-thermal coupling (quench): done 0.13.0 (`em2d.quench`, adiabatic and with conduction).
       Joule heat of turn-to-turn contacts into both variants: 0.15.0. The implicit-Euler heat source
       under-books a discharge by its numerical dissipation; adding that term, or a trapezoid source, was
       examined and rejected (`PROFILE_2D.md`, "Which loss book"). Open: a second-order damped integrator
-      (BDF2 / TR-BDF2) for currents and heat, not examined; temperature-dependent contact resistance
+      (BDF2 / TR-BDF2) for currents and heat, not examined. Contact resistance as a function of the
+      temperature: 0.16.0
 
 ## Phase 3 — 3D core
 - [ ] T-V-ψ 3D, mortar contacts, iron

@@ -46,8 +46,14 @@ import numpy as np
 
 def turn_contact_resistance(rho_ct, width, perimeter):
     """Resistance (Ohm) of the contact between a turn and the next: rho_ct (Ohm m^2) over the contact area
-    width x perimeter. In the axisymmetric metric perimeter = 2 pi r of the turn."""
-    return float(rho_ct) / (float(width) * np.asarray(perimeter, float))
+    width x perimeter. In the axisymmetric metric perimeter = 2 pi r of the turn.
+    rho_ct may be a callable of the temperature (K): the result is then a callable R(T) of the contacts'
+    temperatures, one per turn, which ``TurnLadder(R=..., T0=...)`` accepts. Example, a contact that is a
+    layer of metal of thickness d: rho_ct = lambda T: rho_metal(T) * d."""
+    area = float(width) * np.asarray(perimeter, float)
+    if callable(rho_ct):
+        return lambda T: np.asarray(rho_ct(np.asarray(T, float)), float) / area
+    return float(rho_ct) / area
 
 
 class Diagonal:
@@ -107,6 +113,12 @@ class DiodeString:
 class TurnLadder:
     """Turn-level ladder of a metal- or no-insulation winding. Turn circuit k (one of ``turns``) carries I_k; its
     contact R_k (Ohm) carries the rest of the terminal current: V_k = R_k (I_T - I_k).
+    ``R``: one resistance for all contacts, one per turn, or a callable R(T) of the contacts' temperatures
+    (one per turn, K) returning one resistance per turn (``turn_contact_resistance`` with a callable rho_ct
+    makes one). A callable needs ``T0``, the temperature (a number or one per turn) until a thermal model says
+    otherwise. In a run with a thermal model the temperature of contact k is that of the conductor it heats
+    (``contact_heat``; the turn it shunts if None), at the same time level as the conductor's own laws: the
+    resistance is part of the fixed point between currents and temperatures, not lagged a step.
     ``loops``: circuits closed on themselves (V = 0), such as separate copper rings.
     ``mult``: identical copies in series that a turn circuit stands for (a model of one of two pancakes with the
     other as its mirror image: 2).
@@ -131,11 +143,15 @@ class TurnLadder:
     (``Model2D.run_circuit`` does it through an event). ``terminal_voltage(V)`` is the coil-side voltage
     mult * sum_k V_k, ``power`` the dissipation per element."""
 
-    def __init__(self, nc, turns, R, loops=(), mult=1, I_T=None, contact_heat="turn"):
+    def __init__(self, nc, turns, R, loops=(), mult=1, I_T=None, contact_heat="turn", T0=None):
         self.nc = int(nc)
         self.turns = [int(c) for c in turns]
-        self.R = np.broadcast_to(np.asarray(R, float), (len(self.turns),)).copy()
         nt = len(self.turns)
+        self.R_of_T = R if callable(R) else None
+        if self.R_of_T is None:
+            self.R = np.broadcast_to(np.asarray(R, float), (nt,)).copy()
+        elif T0 is None:
+            raise ValueError("a contact resistance that follows the temperature needs T0, the temperature (K) to start from")
         self.contact_heat = contact_heat if contact_heat is None or isinstance(contact_heat, str) else "array"
         if contact_heat is None:
             self.heat_to = None
@@ -153,6 +169,16 @@ class TurnLadder:
                 raise ValueError(f"a contact_heat array must have the shape (len(turns), nc) = ({nt}, {self.nc})")
             if np.any(self.heat_to < 0.0) or np.any(self.heat_to.sum(axis=1) > 1.0 + 1e-12):
                 raise ValueError("the rows of a contact_heat array are shares: not negative, and at most 1 in sum")
+        # whose temperature a contact has: the conductor it heats, the turn it shunts if it heats nothing
+        self.T_from = np.zeros((nt, self.nc))
+        for k, c in enumerate(self.turns):
+            if self.heat_to is not None and self.heat_to[k].sum() > 0.0:
+                self.T_from[k] = self.heat_to[k] / self.heat_to[k].sum()
+            else:
+                self.T_from[k, c] = 1.0
+        self.T_contact = None
+        if self.R_of_T is not None:
+            self._at(np.broadcast_to(np.asarray(T0, float), (nt,)))
         self.loops = [int(c) for c in loops]
         self.mult, self.I_T = mult, I_T
         self.R_ee, self.diode = None, None
@@ -162,6 +188,23 @@ class TurnLadder:
         self.pos = {c: i for i, c in enumerate(self.free)}
         self.mode = "supply"
         self.nz = 0
+
+    def _at(self, T):
+        R = np.asarray(self.R_of_T(T), float)
+        if R.shape != (len(self.turns),) or not np.all(np.isfinite(R)) or np.any(R < 0.0):
+            raise ValueError(f"R(T) must return one finite, non-negative resistance per turn ({len(self.turns)}), got the shape {R.shape}")
+        self.T_contact, self.R = np.array(T, float), R
+
+    def set_temperature(self, T_circuit):
+        """Called by the time loop with the conductor temperature of every circuit (nc,; nan where a circuit
+        has no sheets). Does nothing unless R follows the temperature."""
+        if self.R_of_T is None:
+            return
+        w = np.where(self.T_from > 0.0, self.T_from, 0.0)
+        Tc = np.where(np.isfinite(T_circuit), T_circuit, 0.0)
+        if np.any((w > 0.0) & ~np.isfinite(T_circuit)[None, :]):
+            raise ValueError("a contact takes its temperature from a circuit that has no sheets")
+        self._at(w @ Tc)
 
     def extract(self, R_ee, diode=None):
         self.mode, self.R_ee, self.diode, self.nz = "extract", float(R_ee), diode, 1
@@ -209,6 +252,7 @@ class TurnLadder:
     def describe(self):
         return dict(mode=self.mode, turns=len(self.turns), loops=len(self.loops), contact_resistance_min_ohm=float(self.R.min()),
                     contact_resistance_max_ohm=float(self.R.max()), R_ee_ohm=self.R_ee, contact_heat=self.contact_heat or "none",
+                    contact_resistance_follows_temperature=self.R_of_T is not None,
                     diode=None if self.diode is None else dict(m=self.diode.m, I_s=self.diode.I_s))  # fmt: skip
 
     def heat(self, t, I, z):
