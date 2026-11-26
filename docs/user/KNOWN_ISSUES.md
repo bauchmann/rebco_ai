@@ -4,7 +4,15 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.15.1 (continuing a run with a yoke in a new model)
+## 0.15.1 (continuing a run with a yoke in a new model; Newton iterations and the mesh)
+
+- **Newton needs 7 to 15 iterations per step while tapes are being penetrated (n = 30), and no mesh changes
+  that.** 1 to 3 iterations as long as no element carries its critical current; then the power law makes
+  Newton's first iterations linear (residual / e per iteration), longer for larger n (6, 8, 12 per step at
+  n = 15, 30, 60). A coarse mesh needs fewer only because its elements get there later, and its early-ramp
+  loss is wrong by an order of magnitude (3.4 J/m with 3 lines per cable against 44 with all 15 tapes, at
+  100 s of the 14 T block coil's ramp). Choose the mesh for the result. Table, mechanism and what was tried:
+  `../dev/PROFILE_2D.md`, "Newton iterations per step".
 
 - **Up to 0.15.0, a run with a yoke that was continued in a NEW model started with the wrong Kc(B).**
   `run(x0=..., t_start=...)` and `run_circuit(state=...)` evaluated the first Kc(B) before the model had a
@@ -26,8 +34,16 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   The turns ended at 27.8 K instead of 28.4 K (from 20 K). **How to recognise it:** compare the change of
   `Dnum` over the discharge with the change of `W`. **Workaround:** `growth` near 1 or `lte` when the
   temperature matters; `Enet` (the trapezoid book of the same contact power) was within 0.2 to 6 % of the
-  released energy on the same runs and is the number to quote for the energy. A second-order heat source
-  (trapezoid) would remove the defect; it is not built.
+  released energy on the same runs. **Adding `Dnum` to the heat is not the remedy** (examined 2026-11-26,
+  `../dev/PROFILE_2D.md`, "Which loss book"): it is exact on a free decay and wrong by factors whenever a
+  supply is connected (heat +70 % while charging through contacts, loss x 3.3 on a current ramp), because
+  there it is the error of Euler's book of the supply's work, not heat.
+- **No loss book is the right one everywhere.** On a superconducting current ramp at 10 steps Euler's own
+  book (`Q`) was 2.8 % high and the trapezoid book (`Qtr`) 14.5 % low (0.6 % and 3.2 % at 50 steps); on a
+  decay it is the other way round (Euler -12.7 %, trapezoid +0.4 %). The advice "quote `Qtr`" came from a
+  decay. **How to recognise a step that is too long:** the two books differ. On the 14 T block coil with
+  every tape resolved they differ by 8 % at 200 s (593 against 549 J/m, steps of 10 s). Quote a loss with
+  the difference of the two as its uncertainty, or refine the steps until they agree.
 - **Contact heat is spread uniformly over the surface of the turn that the contact shunts.** Where within
   one turn pitch it belongs is below what a ladder resolves: the ladder has one contact per turn, a winding
   of N turns has N - 1 layers between turns. `contact_heat="split"` (half into each of two neighbours, as

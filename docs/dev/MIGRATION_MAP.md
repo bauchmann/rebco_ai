@@ -393,5 +393,6 @@ over the circuit's surface, lumped turn lengths respected) and a `network` book 
 A network of one's own takes part by having `heat(t, I, z)`.
 Finding on the way: the heat source of the 0.13.0 coupling is implicit Euler's book, so a discharge deposits
 less than the field releases, by `Dnum` (13 % with the default step growth on a no-insulation discharge).
-The research driver had the same property and did not look at it. Recorded in `KNOWN_ISSUES.md`; a trapezoid
-source is the remedy and has not been agreed or built.
+The research driver had the same property and did not look at it. Recorded in `KNOWN_ISSUES.md`. Adding the
+numerical dissipation to the heat, proposed first, was examined and rejected: exact on a free decay, wrong by
+factors with a supply connected (`PROFILE_2D.md`, "Which loss book").

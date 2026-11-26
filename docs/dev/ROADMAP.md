@@ -44,9 +44,10 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [x] 2D thermal (0.11.0, 2026-11-26): `heatfem` and the 2D part of `heat_iface` ported as `rebco_ai.thermal`,
       Cartesian and axisymmetric, resolved insulation layers now tested in 2D in both; `sc2d/thermal2d.py`
       retired. Electro-thermal coupling (quench): done 0.13.0 (`em2d.quench`, adiabatic and with conduction).
-      Joule heat of turn-to-turn contacts into both variants: 0.15.0. Open: a second-order (trapezoid) heat
-      source, since the implicit-Euler one under-books a discharge by its numerical dissipation
-      (`KNOWN_ISSUES.md`, 0.15.0); temperature-dependent contact resistance
+      Joule heat of turn-to-turn contacts into both variants: 0.15.0. The implicit-Euler heat source
+      under-books a discharge by its numerical dissipation; adding that term, or a trapezoid source, was
+      examined and rejected (`PROFILE_2D.md`, "Which loss book"). Open: a second-order damped integrator
+      (BDF2 / TR-BDF2) for currents and heat, not examined; temperature-dependent contact resistance
 
 ## Phase 3 — 3D core
 - [ ] T-V-ψ 3D, mortar contacts, iron

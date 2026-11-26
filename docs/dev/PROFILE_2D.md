@@ -192,3 +192,95 @@ does not help (measured: 253 against 264 us). What would: fewer iterations per s
 
 **Not measured: HTS14.** The 547 s `dev_par` baseline needs iron, which is not ported. Its matrix is of the
 size of the last row; the gain there is an expectation, not a result.
+
+## Newton iterations per step (2026-11-26)
+
+Question: does a kind of mesh make Newton converge faster? Asked because the benchmark's first ramp with every
+tape resolved (15 lines per cable x 20 and x 40 elements, compressed) takes 12 to 15 Newton iterations per step
+in its first minutes (162 over 13 steps, 75 over 5 steps), and the development mesh (3 x 20) had been quoted
+at "about 4". **That comparison was wrong:** 4 is the average over a whole ramp (703 over 194 steps on a 1 x 10
+mesh); at the same early stage the development mesh takes 7 to 8.
+
+Measured (`profile_2d/newton_count.py`; 14 T block coil, yoke, Kc(B) in the Jacobian, n = 30, first 100 s in
+steps of 10 s, dense, MacBook M5 Pro):
+
+| lines x elements | unknowns | Newton iterations in steps 1 to 10 | loss at 100 s (J/m) |
+|---|---|---|---|
+| 1 x 20 | 1520 | 3 1 1 1 1 2 2 2 2 2 | 6e-11 |
+| 3 x 8 | 1824 | 3 1 1 1 1 2 2 2 2 2 | 0.002 |
+| 3 x 20 | 4560 | 3 1 1 1 2 4 8 7 7 7 | 3.35 |
+| 5 x 12 | 4560 | 3 1 1 2 2 5 8 7 7 6 | 6.13 |
+| 5 x 20 | 7600 | 3 1 2 4 9 9 8 7 8 7 | 9.26 |
+| 15 x 2 | 2280 | 3 1 1 2 3 7 7 7 6 6 | 43.5 |
+| 15 x 4 | 4560 | 3 1 2 4 9 8 8 7 10 8 | 44.4 |
+| 15 x 8 | 9120 | 3 2 5 12 10 9 11 11 13 11 | 48.4 |
+
+On 15 x 4: n = 15, 30, 60 give 6, 8, 12 iterations per step once the count has risen (totals 50, 60, 81);
+without the yoke 46 instead of 60; with an exact linear solve (`linear="direct"`) 59 instead of 60; without
+grading towards the tape edges 55. On 3 x 20 without grading the count stays at 2 for the whole 100 s.
+
+What it means:
+
+1. **The count is set by the power law, not by the mesh.** A step needs 1 to 3 iterations as long as no
+   element carries its critical sheet current, and 7 to 13 once some do. The history of such a step (option
+   `history=8`): the residual falls by a factor of about 3 per iteration for three iterations (1.47e-4,
+   5.05e-5, 1.58e-5), then quadratically (3.7e-6, 4.1e-7, 7.3e-9, 2.5e-12). The first phase is Newton's
+   known behaviour on E ~ K^n from a start above the solution: each iteration lowers K by the factor
+   (1 - 1/n), the residual by (1 - 1/n)^n = 1/e. Its length grows with n and with how far the predicted
+   start lies above the solution in the worst element; hence 6, 8, 12 for n = 15, 30, 60.
+2. **A mesh that needs fewer iterations has not reached that state yet, and its loss shows it.** One line per
+   cable, or 3 lines with 8 elements, stay at 2 iterations and report no loss at 100 s; every tape resolved
+   reports 44 to 48 J/m, 3 lines 3.4. The coarse mesh is cheaper per step because it does not see the
+   penetration of the tape edges, which is the physics of the early ramp. Finer meshes (more lines, more
+   elements, grading) reach the critical state earlier and in more elements: more iterations, 8 to 13.
+3. **So there is no mesh to recommend for Newton's sake.** Choose the mesh for the result; budget 7 to 15
+   Newton iterations per step at n = 30 while the tapes are being penetrated, falling later in a ramp (the
+   whole-ramp average on a coarse mesh was 3.6).
+4. **The linear solver is not the cause** (exact solves: one iteration fewer in 60), nor the yoke alone.
+
+Tried and dropped: steps longer than Newton's along the Newton direction (doubling up to 16 times while the
+residual norm fell by 30 % or more). 60 -> 50 iterations on 15 x 4, 41 -> 35 on 3 x 20, results equal to 1e-12,
+no gain in time (each trial costs a residual with a yoke solve). One step length for all elements is held back
+by the elements that are not in the slow phase. Not tried: treating the slow elements one by one (a
+nonlinear elimination per element), a better predictor for elements at their critical current, a looser
+Newton tolerance (1e-8 of the current scale costs the last of the 7 iterations above).
+
+## Which loss book: Euler's, Euler's plus its numerical dissipation, or the trapezoid (2026-11-26)
+
+Implicit Euler's energy identity for a step is
+
+    work of the supply (end-of-step voltage x end-of-step current x dt)
+        = change of the magnetic energy + dt x (dissipated power at the end of the step) + Dnum,
+    Dnum = 1/2 dx^T M dx   (for one coil 1/2 L dI^2: the magnetic energy of the CHANGE of the currents).
+
+Dnum is what the identity needs to close with all three other terms taken at the END of the step. It is not
+a physical quantity, and which of the other terms it "belongs" to depends on the case
+(`profile_2d/heat_books.py`; a no-insulation pancake of 5 turns; deviations from converged references):
+
+| case | steps | Euler | Euler + Dnum | trapezoid |
+|---|---|---|---|---|
+| discharge, terminals open (only the winding can take the energy) | 22 (growth 1.3) | -12.7 % | 0.00 % | +0.4 % |
+| | 28 (growth 1.3, finer start) | -7.5 % | 0.00 % | +6.3 % |
+| | 97 (growth 1.05) | -2.8 % | 0.00 % | -0.4 % |
+| charging through the contacts, 0.8 s | 28 | -0.8 % | +70 % | -1.9 % |
+| | 125 | -0.1 % | +21 % | -0.4 % |
+| turns in series, current ramp to 0.75 Ic: loss at the end of the ramp | 10 | +2.8 % | +234 % | -14.5 % |
+| | 50 | +0.6 % | +47 % | -3.2 % |
+| the same, after 1 s of hold | 20 | -1.6 % | +152 % | -2.2 % |
+
+- **Free decay:** the current was higher during the step than at its end, Euler books the end, and Dnum is
+  exactly the heat it misses (the field's energy can go nowhere else).
+- **Driven by a supply:** the stored energy (1.07 J on the ramp) is 20 times the loss (0.047 J), and Euler's
+  book of the supply's WORK is 9.9 % high at 10 steps (4.9 % at 20, 0.5 % at 200). Dnum is that excess: energy
+  the supply never delivered. Adding it to the heat multiplies the loss by 3.3.
+- **A book from the energy balance** (trapezoid book of the supply's work minus the stored energy) is no
+  better than the trapezoid loss book on the ramp (-15.2 %) and as bad as Euler + Dnum after the hold (+151 %).
+- **No book is right in every regime.** On a ramp Euler's own book was the closest of the three, on a decay
+  the farthest. The rule "quote the trapezoid book" came from an ohmic transient (a decay) and does not hold
+  on the superconducting ramp tested here. Why the trapezoid book is low there has not been investigated.
+
+Consequence for the thermal coupling: its heat source stays Euler's book. Dnum is NOT added: right on a free
+decay, wrong by factors whenever a supply is connected, and with a dump resistor there is no telling which part
+of it belongs to the winding. On a discharge the remedy is the step size; `Dnum` against the change of the
+magnetic energy is the indicator. A second-order, damped time integrator for currents and heat together
+(BDF2 or TR-BDF2) is what would reduce all of these at once; it has not been examined.

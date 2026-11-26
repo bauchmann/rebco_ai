@@ -153,7 +153,7 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
   insulated (one group each); `weight` is the share of the circuit current a group carries.
 - `record` and `breakpoints` are times the steps land on. Record corners, not a dense grid: every record time
   pins the step size. On a ramp `dI_max` sets the cost; on a plateau the step grows up to `dt_max`.
-- `Q` is implicit Euler's own loss book, `Qtr` the trapezoid one. Quote `Qtr`. Quote a cycle loss from a
+- `Q` is implicit Euler's own loss book, `Qtr` the trapezoid one. Neither is the better one everywhere (`Qtr` on decays and transients, `Q` on a superconducting ramp: `KNOWN_ISSUES.md`, 0.15.0): where they differ the steps are too long for the loss, and their difference is its uncertainty. Quote a cycle loss from a
   settled cycle, never from the first.
 - Symmetry: `images=Images.quarter_odd()` and the like. It forces some field harmonics to zero whatever the
   conductor does (`Model2D.harmonics` lists which).
@@ -233,7 +233,8 @@ model.last["Enet"]                                        # J dissipated in cont
   length of the whole turn, both legs). `model.Llump` (H, circuits x circuits) adds a lumped inductance, for
   coil ends or leads.
 - **Books are totals of the network**: the modelled circuits times `net.mult` (2 when the model is one of two
-  identical pancakes in series). Quote `Qtr` and `Enet` (trapezoid books).
+  identical pancakes in series). `Qtr` and `Enet` are trapezoid books, `Q` Euler's own: on a discharge the
+  trapezoid books are the closer ones; where the two differ the steps are too long for the loss.
 - **Contact heat.** With `thermal=` (section "Quench in 2D") the Joule heat of the ladder's contacts,
   R_k (I_T - I_k)^2, warms the turns: by default each contact the turn it shunts (`contact_heat="turn"`;
   `"split"`: half into that turn and half into the next one of `turns`, which then must be in winding order,
@@ -392,7 +393,8 @@ out[-1]["T"]            # K per element; model.trace["Tmax"]; model.stopped if T
 - **Discharges need short steps for the temperature.** The heat of a step is dt x (power at its end). On a
   decay this misses what implicit Euler dissipates numerically: 13 % of the released energy with the default
   step growth of `run_circuit` on a no-insulation discharge, under 3 % with `growth=1.05`, 1 to 2 % with
-  `lte=`. Compare `Dnum` with the change of `W` (`KNOWN_ISSUES.md`, 0.15.0).
+  `lte=`. Compare `Dnum` with the change of `W` (`KNOWN_ISSUES.md`, 0.15.0). `Dnum` is not heat that could
+  simply be added: with a supply connected it is mostly the error of the supply's work book.
 - **`T_stop`** ends the run at the hot-spot limit. Without it a runaway is followed to temperatures at which
   no material law means anything.
 - **What 2D cannot do:** a cross-section has no direction along the conductor. Every turn is at one state along
