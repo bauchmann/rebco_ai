@@ -3,12 +3,17 @@ screening currents and the nonlinear yoke, on a mesh of your choice. Meant for t
 appended to a CSV file as it is made and the state is saved with it, so a run that is killed leaves what it had.
 
     python examples/hts14_first_ramp.py [lines=3] [ne=20] [yoke=h4_16mm] [threads=4] [tol=1e-7] [dense=1] [compress=1] [t_plateau=600]
+    python examples/hts14_first_ramp.py lines=15 ne=40 restart=1      # continue a killed run from its last record
 
 lines x ne: lines per cable (15 = every tape) and elements across the 12 mm. 3 x 20 is the development mesh
 (4560 unknowns, 2.5 minutes, dense); 15 x 40 has every tape (45 600 unknowns: hours, compressed, about 7 GB).
 Dense matrices are used up to 10 000 unknowns, or with dense=1; compressed operators above, or with compress=1.
 Output: runs/hts14_first_ramp_L<lines>_ne<ne>.html (the run report), .csv (the records), _state.npz (t and x at
 the last record).
+restart=1 continues from that state: the records are appended to the same CSV file with the loss books carried
+on, and the report (written to ..._restart.html) covers the continued part only. The state is all that a step
+needs (the yoke and Kc(B) follow from it), so the continued run differs from an uninterrupted one by the
+solver's tolerance only.
 """
 
 import sys
@@ -37,24 +42,39 @@ t_end = t_ramp + p["t_plateau"]
 current = lambda t: np.array([np.interp(t, [0.0, t_ramp, t_end], [0.0, hts14.I_NOM, hts14.I_NOM])])
 record = [t for t in np.arange(200.0, t_ramp, 200.0)] + [t_ramp] + [t_ramp + f * p["t_plateau"] for f in (0.5, 1.0)]
 
-with open(stem + ".csv", "w") as f:
-    f.write("t_s,I_A,loss_euler_J_per_m,loss_trapezoid_J_per_m,energy_J_per_m,B1_T,b3,b5,b7,b9,wall_s\n")
+t_start, x0, Q0, Qtr0, wall0 = 0.0, None, 0.0, 0.0, 0.0
+if opt.get("restart"):
+    st = np.load(stem + "_state.npz")
+    done = np.atleast_2d(np.loadtxt(stem + ".csv", delimiter=",", skiprows=1))
+    last = done[np.argmin(np.abs(done[:, 0] - float(st["t"])))]
+    if abs(last[0] - float(st["t"])) > 1e-6:
+        raise SystemExit(f"the saved state is at t = {float(st['t']):g} s, which is not a record of {stem}.csv")
+    t_start, x0, Q0, Qtr0, wall0 = float(st["t"]), st["x"], last[2], last[3], last[10]
+    record = [t for t in record if t > t_start + 1e-9]
+    p["restarted_from_t"] = t_start
+    print(f"continuing from t = {t_start:g} s", flush=True)
+else:
+    with open(stem + ".csv", "w") as f:
+        f.write("t_s,I_A,loss_euler_J_per_m,loss_trapezoid_J_per_m,energy_J_per_m,B1_T,b3,b5,b7,b9,wall_s\n")
 
 
 def on_record(r):
     B1, bn, _ = hts14.multipoles(r["C"])
-    row = [r["t"], current(r["t"])[0], r["Q"], r["Qtr"], r["Wtot"], B1, bn[2], bn[4], bn[6], bn[8], time.perf_counter() - t0]
+    r["Q"], r["Qtr"] = r["Q"] + Q0, r["Qtr"] + Qtr0  # the books of the run so far
+    row = [r["t"], current(r["t"])[0], r["Q"], r["Qtr"], r["Wtot"], B1, bn[2], bn[4], bn[6], bn[8], wall0 + time.perf_counter() - t0]
     with open(stem + ".csv", "a") as f:
         f.write(",".join(f"{v:.10g}" for v in row) + "\n")
     np.savez(stem + "_state.npz", t=r["t"], x=r["x"])
     print(f"t {r['t']:7.1f} s  I {row[1] / 1e3:6.2f} kA  loss {r['Qtr'] / 1e3:8.3f} kJ/m  B1 {B1:9.4f} T  b3 {bn[2]:8.3f}  wall {row[-1] / 60:6.1f} min", flush=True)
 
 
-with RunReport(stem.split("/")[1], purpose=f"14 T block-coil benchmark: first ramp to 27485 A and {p['t_plateau']:g} s of flat top, {p['n_lines']} lines per cable x {p['ne']} elements",
-               path=stem + ".html") as rep:  # fmt: skip
+purpose = f"14 T block-coil benchmark: first ramp to 27485 A and {p['t_plateau']:g} s of flat top, {p['n_lines']} lines per cable x {p['ne']} elements"
+if x0 is not None:
+    purpose += f"; continued from the record at t = {t_start:g} s of an earlier run, whose loss books are carried on in the scalars and the CSV file"
+with RunReport(stem.split("/")[1] + ("_restart" if x0 is not None else ""), purpose=purpose, path=stem + ("_restart" if x0 is not None else "") + ".html") as rep:
     rep.add_inputs(dict(p, cable=hts14.CABLE, blocks=hts14.BLOCKS, y_aperture=hts14.Y_AP, r_ref=hts14.R_REF, yoke_geometry=hts14.YOKE), group="benchmark")
-    out = model.run(current, t_end, breakpoints=[0.0, t_ramp, t_end], record=record, dt_max=p["dt_max"], dt_plateau=(p["dt_max"], 1.0), kappa_iters=3,
-                    on_record=on_record, report=rep)  # fmt: skip
+    out = model.run(current, t_end, t_start=t_start, x0=x0, breakpoints=[0.0, t_ramp, t_end], record=record, dt_max=p["dt_max"],
+                    dt_plateau=(p["dt_max"], 1.0), kappa_iters=3, on_record=on_record, report=rep)  # fmt: skip
     I = np.array([current(r["t"])[0] for r in out])
     mp = [hts14.multipoles(r["C"]) for r in out]
     geo = [hts14.geometric(model, i) for i in I]  # the same currents without screening currents

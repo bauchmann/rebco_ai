@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.15.1 (continuing a run with a yoke in a new model)
+
+- **Up to 0.15.0, a run with a yoke that was continued in a NEW model started with the wrong Kc(B).**
+  `run(x0=..., t_start=...)` and `run_circuit(state=...)` evaluated the first Kc(B) before the model had a
+  yoke state, so without the yoke's field. With Kc(B) in the Newton Jacobian (the default) the steps
+  themselves were right and only the first half step of the trapezoid loss book was wrong; with Kc lagged the
+  first pass of the first step used it as well. On the 14 T block coil continued at 18.5 kA the trapezoid
+  loss of the continued part was 0.66 % high. Fixed. Continuing on the SAME model object was never affected
+  (it still held the yoke's state), which is what every test and example did; found by killing and
+  restarting a run of `examples/hts14_first_ramp.py`, whose `restart=1` builds a new model.
+
 ## 0.15.0 (Joule heat of turn-to-turn contacts in the thermal models)
 
 - **The heat of a discharge is short of the released field energy by implicit Euler's numerical dissipation.**

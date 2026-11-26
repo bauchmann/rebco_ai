@@ -1087,11 +1087,11 @@ class Model2D:
         self.thermal, self.stopped = thermal, None
         if thermal is not None:
             thermal.begin(self)
-        self.update_kc(x, t)
         Ar = None
         if self.iron is not None:
             self.iron.state = self.iron_state(x, t)
             Ar = self.iron.Ar_sheets(self.iron.state)
+        self.update_kc(x, t, None if self.iron is None else self.iron.state)  # Kc(B) with the yoke's field: it matters when x is not zero
         Q = 0.0
         Qel = np.zeros(self.Ne)
         Wsrc = 0.0
@@ -1400,11 +1400,11 @@ class Model2D:
         self.thermal, self.stopped = thermal, None
         if thermal is not None and getattr(thermal, "model", None) is not self:
             thermal.begin(self)  # a thermal state that this model has stepped before is continued, not restarted
-        self.update_kc(x, t)
         Ar = None
         if self.iron is not None:
             self.iron.state = self.iron_state(x, t)
             Ar = self.iron.Ar_sheets(self.iron.state)
+        self.update_kc(x, t, None if self.iron is None else self.iron.state)  # Kc(B) with the yoke's field: it matters when x is not zero
         jcn = self.jc_newton and self.jc_field_dep
         w_el = self.hw * self.ell_e
 

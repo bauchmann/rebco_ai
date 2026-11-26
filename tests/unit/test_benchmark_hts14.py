@@ -73,3 +73,20 @@ def test_yoke_mesh_convergence_of_the_uniform_current_field():
         a, b = hts14.geometric(fine, current), hts14.geometric(crs, current)
         assert a["B1"] == pytest.approx(b["B1"], rel=3e-4)
         assert abs(a["bn"][2] - b["bn"][2]) < tol and abs(a["bn"][4] - b["bn"][4]) < 0.01
+
+
+def test_a_run_continued_from_a_state_books_the_loss_of_an_uninterrupted_one():
+    """Stop at 18.5 kA, continue from the saved x in a NEW model (a restart after a killed run): the same
+    records as the run that did not stop, to the Newton tolerance. Up to 0.15.0 a new model evaluated the first
+    Kc(B) of a continued run without the yoke's field (the model had no yoke state yet), which put the wrong
+    power into the first half step of the trapezoid book."""
+    cur = lambda t: np.array([hts14.RAMP_RATE * t])
+    kw = dict(dt_max=50.0, dt_plateau=(50.0, 1.0))
+    whole = hts14.build(n_lines=1, ne=8).run(cur, 1200.0, record=[900.0, 1200.0], **kw)
+    first = hts14.build(n_lines=1, ne=8).run(cur, 900.0, record=[900.0], **kw)[-1]
+    second = hts14.build(n_lines=1, ne=8).run(cur, 1200.0, t_start=900.0, x0=first["x"], record=[1200.0], **kw)[-1]
+    assert whole[0]["Qtr"] > 0.0 and whole[1]["Qtr"] > 2 * whole[0]["Qtr"]
+    for k in ("Q", "Qtr"):
+        assert first[k] + second[k] == pytest.approx(whole[1][k], rel=1e-6)
+    np.testing.assert_allclose(second["x"], whole[1]["x"], rtol=0, atol=1e-6 * np.max(np.abs(whole[1]["x"])))
+    np.testing.assert_allclose(second["C"][:5], whole[1]["C"][:5], rtol=0, atol=1e-7 * abs(whole[1]["C"][0]))
