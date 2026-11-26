@@ -20,8 +20,8 @@ cross-section.
 Ported from ``sc2d/model.py`` of the research code: the dense core in both metrics, with prescribed circuit
 currents (``run``) or free ones closed by a network (``step_net``, ``run_circuit``, ``em2d.circuit``), and
 with nonlinear iron (``em2d.iron``). Results agree with it to solver tolerance (``tests/unit/test_em2d_model.py``,
-``test_em2d_axi.py``, ``test_em2d_circuit.py``, ``test_em2d_iron.py``). Not yet ported: H-matrix compression
-(docs/dev/MIGRATION_MAP.md).
+``test_em2d_axi.py``, ``test_em2d_circuit.py``, ``test_em2d_iron.py``). Meshes too large for dense matrices:
+``compress=`` (H-matrices, ``em2d.compressed``; ``test_em2d_compress.py``).
 
 The Newton systems are not solved as in the research code (a dense solve per iteration) but by GMRES on the
 exact Jacobian with a kept single-precision inverse as preconditioner: see ``_lin_solve``, and
@@ -43,6 +43,7 @@ import warnings
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
+import scipy.sparse.linalg as spla
 
 from ..kernels import log2d, ring
 from ..linalg.gmres import fgmres
@@ -67,6 +68,13 @@ class Cartesian:
 
     def B(self, px, py, E, images):
         return log2d.field_matrix(px, py, E, images=images)
+
+    def P_block(self, Ei, Fj):
+        """A block of P between elements Ei and (already mirrored) elements Fj: what an H-matrix samples."""
+        return log2d.potential_matrix(Ei, Fj)
+
+    def B_block(self, px, py, Fj):
+        return log2d.field_matrix(px, py, Fj)
 
     def A_uniform(self, B1, B2, xc, yc):
         return B1 * yc - B2 * xc  # A_z of the uniform field (Bx, By)
@@ -120,6 +128,12 @@ class Axisymmetric:
     def B(self, px, py, E, images):
         return ring.field_matrix_axi(px, py, E, order=min(self.order, 8), images=images, graded=self.graded)
 
+    def P_block(self, Ei, Fj):
+        return ring.potential_matrix_axi(Ei, Fj, order=self.order, graded=self.graded)
+
+    def B_block(self, px, py, Fj):
+        return ring.field_matrix_axi(px, py, Fj, order=min(self.order, 8), graded=self.graded)
+
     def A_uniform(self, B1, B2, xc, yc):
         """A_theta of a uniform axial field B_z. A uniform B_r is not solenoidal in axisymmetry, so it is
         refused rather than dropped: for anything but a uniform axial field, pass ``aext``."""
@@ -164,11 +178,18 @@ class Sheet:
 
 
 class Model2D:
-    def __init__(self, sheets, groups, images=None, aperture=None, verbose=False, field_ops=True, aext=None, metric="cart", iron=None):
+    def __init__(self, sheets, groups, images=None, aperture=None, verbose=False, field_ops=True, aext=None, metric="cart", iron=None,
+                 compress=None):  # fmt: skip
         """groups: list of dicts {circuit: int, weight: float} -> I_group = weight * I_circuit(t).
         images: ``kernels.log2d.Images`` (mirror symmetry); default none.
         iron: an ``em2d.iron.Iron`` (nonlinear FEM-BEM iron), which acts on the sheets through its reaction
         potential and field; it sees the sheet currents and the applied field (``Bext``, ``aext``).
+        compress: None for dense matrices (up to roughly ten thousand unknowns: three (N, N) matrices in double
+        and one in single precision), or a dict of H-matrix options (tol 1e-7, leaf 64, eta 1.5, kmax 96,
+        sym True, threads 1; {} for the defaults): M and the self-field operators are then held compressed and
+        every Newton system is solved by GMRES with a sparse preconditioner (``em2d.compressed``,
+        ``_lin_solve_compressed``, settings in ``krylov_compressed``). Slower than dense where dense fits.
+        ``linear = "direct"`` and ``shielded_state`` are not available then.
         aperture: dict(x0, y0, R_ref, npts) for field harmonics (Cartesian only).
         field_ops: False builds no self-field operators (Kc is then evaluated without the self field).
         aext: optional callable (t, xc, yc) -> applied potential at the element centres (A_z, or A_theta in the
@@ -264,12 +285,20 @@ class Model2D:
                 uv.append(sh.s[nd])
         self.Uinc = sp.csr_matrix((uv, (ui, uj)), shape=(self.N, ns))
         # ---------------------------------------------------------------- operators
-        P = self.metric.P(self.E, images)
-        DP = np.asarray(self.Dx.T @ P)  # (N, Ne) = Dx^T P
-        self.M = MU0 * np.asarray(self.Dx.T @ DP.T)  # Dx^T P Dx  (P symmetric)
-        self.M = 0.5 * (self.M + self.M.T)
-        del P, DP
-        if field_ops:
+        self.compressed = compress is not None
+        if not self.compressed:
+            P = self.metric.P(self.E, images)
+            DP = np.asarray(self.Dx.T @ P)  # (N, Ne) = Dx^T P
+            self.M = MU0 * np.asarray(self.Dx.T @ DP.T)  # Dx^T P Dx  (P symmetric)
+            self.M = 0.5 * (self.M + self.M.T)
+            del P, DP
+        else:
+            from . import compressed as _cmp
+
+            self.M = _cmp.build_M(self, dict(compress), verbose)
+        if field_ops and self.compressed:
+            self.Bxo, self.Byo = _cmp.build_field(self, dict(compress), verbose)
+        elif field_ops:
             bx, by = self.metric.B(self.xc, self.yc, self.E, images)
             self.Bxo, self.Byo = MU0 * bx, MU0 * by
             del bx, by
@@ -301,6 +330,12 @@ class Model2D:
         # that is kept until it has cost ``budget`` extra iterations; "direct" = a dense solve per iteration
         self.linear = "krylov"
         self.krylov = dict(eta=1e-6, eta_circuit=1e-10, m_max=40, k_ok=8, budget=50)
+        # compressed path: Krylov basis by a memory budget (bytes), LU retired past ``refresh`` iterations or 1.6 x
+        # those of a fresh one, absolute floor of the residual relative to the largest right-hand side of the run
+        self.krylov_compressed = dict(basis_bytes=4e8, m_min=60, m_max=400, refresh=40, drift=1.6, dt_change=0.3, atol=1e-12,
+                                      sheet_modes="auto", sheet_bytes=1.5e9)
+        self._Tsheet = None
+        self._lusp, self._lu_tired, self._lu_base, self._rhs_scale = None, False, None, 0.0
         self.jc_newton = True  # Kc(B(K)) in the Newton Jacobian; False: Kc lagged (the kappa_iters Picard loop)
 
         def _fd(law):
@@ -314,10 +349,11 @@ class Model2D:
         self.jc_field_dep = bool(field_ops) and any(_fd(self.law_of[k]) for k in self.law_elems)
         self.T = None  # optional temperature per element
         self.stats = dict(newton=0, linear_solves=0, gmres=0, factorisations=0, preconditioners=0, direct_solves=0,
-                          poor_preconditioners=0, ill_conditioned=0, kc_jacobians=0, thermal_iterations=0)  # fmt: skip
-        self._Cd = self.C.toarray()
+                          poor_preconditioners=0, ill_conditioned=0, kc_jacobians=0, thermal_iterations=0, sparse_factorisations=0,
+                          gmres_failures=0)  # fmt: skip
+        self._Cd = None if self.compressed else self.C.toarray()
         self._Dx2T = self.Dx.multiply(self.Dx).T.tocsr()  # (Dx^T diag(hd) Dx)_ii = (Dx2T hd)_i
-        self._Mdiag = np.diag(self.M).copy()
+        self._Mdiag = self.M.near.diagonal() if self.compressed else np.diag(self.M).copy()  # the diagonal is always "near"
         self._self_field = None  # (x, bx, by) of the last evaluation
         self._pc = None  # (P, dr, dc): single-precision inverse of the scaled Newton matrix it was built from, and the scaling
         self._pc_fresh, self._pc_extra, self._pc_its0 = False, 0, 0
@@ -650,7 +686,10 @@ class Model2D:
         nq = 0 if ext is None else ext[0].shape[1]
         d = np.empty(N + ng + nq)
         d[:N] = 1.0 / np.sqrt(self._Mdiag / dt + self._Dx2T @ hd)
-        d[N : N + ng] = 1.0 / np.max(self._Cd * d[None, :N], axis=1)
+        if self._Cd is not None:
+            d[N : N + ng] = 1.0 / np.max(self._Cd * d[None, :N], axis=1)
+        else:  # compressed: no dense group matrix
+            d[N : N + ng] = 1.0 / (self.C @ sp.diags(d[:N])).max(axis=1).toarray().ravel()
         if not nq:
             return d, d
         dg = d[N : N + ng]
@@ -673,7 +712,7 @@ class Model2D:
         if c is None or c[0] is not UW[0]:
             DU = np.asarray(self.DxT @ UW[0])
             WD = np.asarray(self.Dx.T @ UW[1].T).T
-            c = self._iron_G = (UW[0], DU, WD, DU @ WD)
+            c = self._iron_G = (UW[0], DU, WD, None if self.compressed else DU @ WD)  # (N, N): only where N^2 fits
         return c[1], c[2], c[3]
 
     def _newton_matrix(self, dt, hd, R, dr, dc, dtype, ext=None, G=None):
@@ -725,8 +764,8 @@ class Model2D:
         at 1e-6 of the residual is a current error above Newton's tolerance. Measured on a no-insulation
         pancake: at 1e-6 Newton stalls (60 iterations, steps rejected), at 1e-8 and below it takes the direct
         solve's 3.7 iterations per step.
-        ``linear == "direct"``: every system by a dense double-precision solve, as in the research code."""
-        N, nf = self.N, self.N + self.ng
+        ``linear == "direct"``: every system by a dense double-precision solve, as in the research code.
+        A model built with ``compress=`` has no dense matrices: ``_lin_solve_compressed``."""
         hd = self.hw * dE
         st, kr = self.stats, self.krylov
         eta = kr["eta"] if ext is None else min(kr["eta"], kr["eta_circuit"])
@@ -750,11 +789,15 @@ class Model2D:
             return y
 
         if self.linear == "direct":
+            if self.compressed:
+                raise ValueError("linear = 'direct' needs the dense matrices; a model built with compress= has none")
             return direct()
         if self.linear != "krylov":
             raise ValueError(f"Model2D.linear must be 'krylov' or 'direct', not {self.linear!r}")
         if not np.isfinite(hd.sum()):
             return np.full(len(rhs), np.nan)
+        if self.compressed:
+            return self._lin_solve_compressed(dt, hd, rhs, R, ext, DU, WD, eta)
         if self._skip > 0:
             self._skip -= 1
             return direct()
@@ -772,26 +815,7 @@ class Model2D:
                 except (sla.LinAlgError, sla.LinAlgWarning, ValueError):
                     self._pc = None
 
-        Dx, DxT, C, CT, Mm = self.Dx, self.DxT, self.C, self.C.T, self.M
-        inv_dt = 1.0 / dt
-
-        def jac(v):
-            vx = v[:N]
-            Kv = Dx @ vx
-            e = hd * Kv
-            if R is not None:
-                e += R[0] * (self.Bxo @ Kv) + R[1] * (self.Byo @ Kv)
-            y = np.empty_like(v)
-            y[:N] = Mm @ vx
-            if DU is not None:
-                y[:N] += DU @ (WD @ vx)
-            y[:N] *= inv_dt
-            y[:N] += DxT @ e + CT @ v[N:nf]
-            y[N:nf] = C @ vx
-            if ext is not None:
-                y[N:nf] += ext[0] @ v[nf:]
-                y[nf:] = ext[1] @ v[N:nf] + ext[2] @ v[nf:]
-            return y
+        jac = self._jacobian(dt, hd, R, ext, DU, WD)
 
         if self._pc is not None and self._pc[0].shape[0] != len(rhs):  # the network changed its unknowns
             self._pc = None
@@ -817,6 +841,192 @@ class Model2D:
                 return dc * y
             build()  # the stale preconditioner did not converge in m_max: one attempt with a new one
         raise AssertionError("unreachable: a new preconditioner either converges or hands over to the direct solve")
+
+    def _jacobian(self, dt, hd, R, ext, DU, WD):
+        """v -> [J C^T 0; C 0 A0; 0 B1 D] v, matrix-free: M, the self-field operators and the iron's term enter
+        through products only, so the same code serves dense and compressed operators."""
+        N, nf = self.N, self.N + self.ng
+        Dx, DxT, C, CT, Mm = self.Dx, self.DxT, self.C, self.C.T, self.M
+        inv_dt = 1.0 / dt
+
+        def jac(v):
+            vx = v[:N]
+            Kv = Dx @ vx
+            e = hd * Kv
+            if R is not None:
+                e += R[0] * (self.Bxo @ Kv) + R[1] * (self.Byo @ Kv)
+            y = np.empty_like(v)
+            y[:N] = Mm @ vx
+            if DU is not None:
+                y[:N] += DU @ (WD @ vx)
+            y[:N] *= inv_dt
+            y[:N] += DxT @ e + CT @ v[N:nf]
+            y[N:nf] = C @ vx
+            if ext is not None:
+                y[N:nf] += ext[0] @ v[nf:]
+                y[nf:] = ext[1] @ v[N:nf] + ext[2] @ v[nf:]
+            return y
+
+        return jac
+
+    def _lin_solve_compressed(self, dt, hd, rhs, R, ext, DU, WD, eta):
+        """The Newton system with compressed operators: flexible GMRES on the exact Jacobian (H-matrix
+        products), preconditioned by the same system with M replaced by something that can be factorised:
+
+            [[M~/dt + Dx^T diag(hd) Dx, C^T, 0], [C, 0, A0], [0, B1, D]],
+
+        scaled as in the dense path. M~ is the near field of M (``_near_preconditioner``, a sparse LU), or the
+        near field with the far field of the sheet currents restored (``_sheet_preconditioner``, the default
+        where its memory fits). Left out because they are dense: the rest of the far field of M, the Kc(B)
+        term, the iron's low-rank term. GMRES makes up for them in more iterations. Measured on the block-coil
+        benchmark at 4560 unknowns with iron and Kc(B): 14 iterations per system with the sheet currents, 53
+        with the near field alone, 135 with the near field as the research code truncated it
+        (``em2d.compressed``), and 6 on the dense path.
+
+        The rules, each learned the hard way in the research code:
+          * no restart: the Krylov basis is sized by a memory budget (``krylov_compressed["basis_bytes"]``).
+            Restarting throws away exactly the directions that converge slowly.
+          * the LU is kept while dt stays within 30 % and it has not drifted: its iteration count when new is
+            the baseline, and it is retired, lazily, once a solve needs more than ``drift`` (1.6) times that
+            and more than ``refresh`` (40). The resistive term (hd) does NOT make it stale by itself.
+          * an absolute floor under the residual, relative to the largest right-hand side of the run: on a
+            plateau the Newton residual collapses and a purely relative target falls below rounding.
+          * a solve that does not converge with a LU that HAS converged before (so it has gone stale) gets a
+            new one, once. A LU that is new, or has never converged, and does not converge is a failure:
+            counted (``stats["gmres_failures"]``), warned about, and its inexact correction returned for
+            Newton's line search to judge. Factorising the same matrix again could not help, and in the
+            research code it was most of the cost of a run that was failing for another reason."""
+        st, kc = self.stats, self.krylov_compressed
+        n = len(rhs)
+        jac = self._jacobian(dt, hd, R, ext, DU, WD)
+        m = int(np.clip(kc["basis_bytes"] / (16.0 * n), kc["m_min"], kc["m_max"]))  # 2 (m + 1) vectors are held
+        m = min(m, n)
+        lu = self._lusp
+        fresh = False
+        if lu is None or lu["n"] != n or abs(dt / lu["dt"] - 1.0) > kc["dt_change"] or self._lu_tired:
+            lu = None
+        y = its = None
+        for _attempt in range(2):
+            if lu is None:
+                dr, dc = self._scaling(dt, hd, ext)
+                try:
+                    solve = self._sheet_preconditioner(dt, hd, ext, dr, dc) if self._sheet_modes() else self._near_preconditioner(dt, hd, ext, dr, dc)
+                except (RuntimeError, sla.LinAlgError, ValueError):  # exactly singular: the step is rejected upstream
+                    return np.full(n, np.nan)
+                lu = self._lusp = dict(solve=solve, dr=dr, dc=dc, n=n, dt=dt, good=0)
+                self._lu_tired, self._lu_base, fresh = False, None, True
+                st["sparse_factorisations"] += 1
+            dr, dc = lu["dr"], lu["dc"]
+            b = dr * rhs
+            self._rhs_scale = max(self._rhs_scale, float(np.linalg.norm(b)))
+            y, its, ok, _ = fgmres(lambda v: dr * jac(dc * v), lu["solve"], b, eta, m, atol=kc["atol"] * self._rhs_scale)  # noqa: B023
+            st["gmres"] += its
+            if ok:
+                lu["good"] += 1
+                if self._lu_base is None:
+                    self._lu_base = max(its, 3)
+                elif its > max(kc["refresh"], kc["drift"] * self._lu_base):
+                    self._lu_tired = True  # retired lazily: this solve has converged
+                return dc * y
+            if fresh or not lu["good"]:
+                break
+            lu = None
+        st["gmres_failures"] += 1
+        warnings.warn(f"compressed Newton system: GMRES did not reach {eta:g} in {its} iterations with a new preconditioner; the correction is "
+                      "inexact. Raise krylov_compressed['basis_bytes'] or 'm_max', or widen the near field (larger leaf, smaller eta).", stacklevel=2)  # fmt: skip
+        return dc * y
+
+    def _near_preconditioner(self, dt, hd, ext, dr, dc):
+        """inv of dr [[M_near/dt + Dx^T diag(hd) Dx, C^T, 0], [C, 0, A0], [0, B1, D]] dc, by a sparse LU."""
+        N, ng = self.N, self.ng
+        J = (self.M.near / dt + self.DxT @ sp.diags(hd) @ self.Dx).tocsr()
+        blocks = [[J, self.C.T], [self.C, sp.csr_matrix((ng, ng))]]
+        if ext is not None:
+            nq = ext[0].shape[1]
+            blocks[0].append(sp.csr_matrix((N, nq)))
+            blocks[1].append(sp.csr_matrix(np.asarray(ext[0])))
+            blocks.append([sp.csr_matrix((nq, N)), sp.csr_matrix(np.asarray(ext[1])), sp.csr_matrix(np.asarray(ext[2]))])
+        A = (sp.diags(dr) @ sp.bmat(blocks, format="csr") @ sp.diags(dc)).tocsc()
+        return spla.splu(A).solve
+
+    def _sheet_modes(self):
+        """Whether the preconditioner carries the sheet currents' far field: ``krylov_compressed["sheet_modes"]``
+        True, False, or "auto": if its two (N - ns, ns) single-precision arrays fit ``sheet_bytes``."""
+        kc = self.krylov_compressed
+        if kc["sheet_modes"] == "auto":
+            return 8.0 * (self.N - self.ns) * self.ns <= kc["sheet_bytes"]
+        return bool(kc["sheet_modes"])
+
+    def _sheet_preconditioner(self, dt, hd, ext, dr, dc):
+        """The near-field preconditioner with the far field of the sheet currents restored.
+
+        What the truncation of M loses that matters most is the long range of the net sheet currents (see
+        ``em2d.compressed``). Change the basis of the stream-function unknowns to y, x = T y: the internal
+        nodes of every sheet as they are (dipoles), and per sheet its uniform current distribution Z (the
+        ramp of ``Uinc``) in place of its last node. In that basis the matrix that is inverted here is
+
+            [[A11, A12], [A12^T, A22]]      1: internal unknowns, 2: sheet currents, group voltages, circuit rows
+            A11 = (M_near/dt + R)_ii                              sparse
+            A12 = (M Z)_i / dt + (R Z)_i                          EXACT in M: dense (N - ns, ns)
+            A22 = [[Z^T (M/dt + R) Z, C^T, 0], [C, 0, A0], [0, B1, D]]     exact in M, dense and small
+
+        by block elimination: a sparse LU of A11, W = inv(A11) A12 (ns sparse solves, kept in single
+        precision), and a dense LU of the Schur complement A22 - A12^T W. R = Dx^T diag(hd) Dx.
+        Memory: (M - M_near) Z and W, 4 (N - ns) ns bytes each. Returns the solve of the scaled system
+        diag(dr) A diag(dc), like ``_near_preconditioner``."""
+        N, ng, ns = self.N, self.ng, self.ns
+        ni = N - ns
+        nq = 0 if ext is None else ext[0].shape[1]
+        Z = self.Uinc.tocsc()
+        if self._Tsheet is None:
+            if abs(Z[ni:] - sp.identity(ns)).max() > 1e-12:
+                raise AssertionError("the uniform-current modes are expected to have a unit value at their own sheet unknown")
+            self._Tsheet = sp.bmat([[sp.identity(ni), Z[:ni]], [None, sp.identity(ns)]], format="csc")
+        T = self._Tsheet
+        G = self.M.sheet_far(Z)  # (N, ns) float32, x basis: (M - M_near) Z
+        Jy = (T.T @ (self.M.near / dt + self.DxT @ sp.diags(hd) @ self.Dx) @ T).tocsc()
+        A11, A12s = Jy[:ni, :ni], Jy[:ni, ni:].tocsc()
+        d1 = 1.0 / np.sqrt(np.abs(A11.diagonal()))
+        lu11 = spla.splu((sp.diags(d1) @ A11 @ sp.diags(d1)).tocsc())
+        W = np.empty((ni, ns), np.float32)
+        Gi = G[:ni]
+        inv_dt = np.float32(1.0 / dt)
+        for c0 in range(0, ns, 64):
+            c1 = min(c0 + 64, ns)
+            rhs = A12s[:, c0:c1].toarray() + Gi[:, c0:c1] / dt
+            W[:, c0:c1] = d1[:, None] * lu11.solve(d1[:, None] * rhs)
+        n2 = ns + ng + nq
+        S = np.zeros((n2, n2))
+        Fz = Z[:ni].T @ Gi + G[ni:]  # Z^T (M - M_near) Z
+        S[:ns, :ns] = Jy[ni:, ni:].toarray() + 0.5 * (Fz + Fz.T) / dt - (A12s.T @ W + (Gi.T @ W) / dt)
+        Cz = self.C[:, ni:].toarray()
+        S[:ns, ns : ns + ng], S[ns : ns + ng, :ns] = Cz.T, Cz
+        if nq:
+            S[ns : ns + ng, ns + ng :], S[ns + ng :, ns : ns + ng], S[ns + ng :, ns + ng :] = ext[0], ext[1], ext[2]
+        r2, c2 = np.ones(n2), np.ones(n2)
+        for _ in range(4):  # equilibrate the dense block: its rows are in volts, amperes and whatever the network has
+            r2 /= np.sqrt(np.max(np.abs(r2[:, None] * S * c2[None, :]), axis=1).clip(1e-300))
+            c2 /= np.sqrt(np.max(np.abs(r2[:, None] * S * c2[None, :]), axis=0).clip(1e-300))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", sla.LinAlgWarning)
+            luS = sla.lu_factor(r2[:, None] * S * c2[None, :], check_finite=False)
+        Zi, A12T = Z[:ni].tocsr(), A12s.T.tocsr()
+
+        def solve(v):
+            r = v / dr
+            r1 = r[:ni]
+            b2 = r[ni:].copy()
+            b2[:ns] += Zi.T @ r1  # T^T
+            t1 = d1 * lu11.solve(d1 * r1)
+            b2[:ns] -= A12T @ t1 + (Gi.T @ t1.astype(np.float32)) * inv_dt
+            y2 = c2 * sla.lu_solve(luS, r2 * b2, check_finite=False)
+            y1 = t1 - W @ y2[:ns].astype(np.float32)
+            out = np.empty_like(r)
+            out[:ni] = y1 + Zi @ y2[:ns]  # T
+            out[ni:] = y2
+            return out / dc
+
+        return solve
 
     def _project_currents(self, x, I_groups):
         """Add the missing group currents as uniform current-density increments (equal share per sheet)."""
@@ -1436,6 +1646,13 @@ class Model2D:
             "preconditioned by a single-precision inverse of an earlier Newton matrix; dense double-precision solve where "
             "single precision cannot invert the matrix (counters: direct_solves, poor_preconditioners)",
             linear_solver_settings=dict(self.krylov, linear=self.linear),
+            compression=None if not self.compressed else dict(
+                operators="M and the self-field operators as H-matrices (adaptive cross approximation, near field stored), one per image term",
+                M=self.M.info(), field=None if not hasattr(self.Bxo, "info") else dict(Bxo=self.Bxo.info(), Byo=self.Byo.info()),
+                linear_solver="flexible GMRES on the exact Jacobian (H-matrix products), preconditioned by the system with M replaced by "
+                + ("its near field plus the far field of the uniform sheet currents (sparse LU of the internal unknowns, dense Schur "
+                   "complement of the sheet currents)" if self._sheet_modes() else "its near field (sparse LU)"),
+                sheet_modes_in_preconditioner=self._sheet_modes(), settings=dict(self.krylov_compressed)),
             iron=None if self.iron is None else dict(
                 formulation="P1 finite elements in the iron (total potential, nu(|B|^2)) coupled to collocation boundary elements on the "
                 "iron-air interface; solved to convergence at every residual evaluation of the sheet solver; its linearization is a "
@@ -1485,6 +1702,8 @@ class Model2D:
     def shielded_state(self, I_groups, t=0.0):
         """Fully screened (E = 0) state carrying the group currents: [M C^T; C 0][x; u] = [0; I]. With iron:
         M plus the iron's contribution linearised at zero field (exact for linear iron)."""
+        if self.compressed:
+            raise NotImplementedError("shielded_state forms M densely; with compress= start a run from x0=None, which projects onto the group currents")
         A = np.zeros((self.N + self.ng, self.N + self.ng))
         A[: self.N, : self.N] = self.M
         if self.iron is not None:

@@ -35,11 +35,23 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-26 | same, axisymmetric (r = 30-40 mm) | same | 3.48 s | 2.23 s | 1.6 | same algorithm and the same Newton and factorisation counts as the old code; where the gain comes from was not profiled |
 | 2026-11-26 | HTS14 14 T block coil with nonlinear yoke, 3 lines x 20 (N 4560), first 100 s of the ramp, 10 steps; setup + run | same, default threads | 6.2 + 15.9 = 22.1 s | 6.5 + 3.5 = 10.0 s (0.12.0) | 2.2 (run alone 4.5) | loss, B1, b3 equal to 14 digits; the setup is the iron's boundary operators, unchanged; `time_hts14.py` |
 | 2026-11-26 | same, `dev_par`: first ramp to 27485 A + 600 s plateau, 194 steps | same | 6.4 + 551.6 = 558 s | 6.9 + 135.7 = 143 s | 3.9 (run alone 4.1) | losses 102923.709199222 and 118478.443487272 J/m, B1 -13.8020328727909 T, b3 -25.8373660959325 in both codes (14 digits); 1244 Newton systems, 148 preconditioners, 8.6 GMRES iterations each; 1439 iron solves with 4562 sparse factorisations. Both runs shared the machine with test runs |
+| 2026-11-26 | HTS14 with yoke, 3 lines x 20 (N 4560), first 100 s of the ramp, 10 steps, COMPRESSED (`tol=1e-7`), Kc(B) lagged (the research code's only mode); run | same, quiet; research code with `NUMBA_NUM_THREADS=1` (356 s with numba's default threads) | 114.7 s, 23 671 GMRES | 6.4 s, 1173 GMRES (0.14.0) | 18 | loss equal to 2.5e-11, b3 to 1e-12: the same compressed operators; the gain is the preconditioner (section below). Peak memory 0.73 and 0.75 GB |
+| 2026-11-26 | same, Kc(B) in the Newton Jacobian (not possible in the research code's compressed path) | same | — | 7.0 s, 576 GMRES for 41 systems; 5.6 s with `threads=4` | — | against this code's dense path (3.4 s, 2.2 GB): loss 1.5e-6, b3 9e-8 relative, from the ACA tolerance |
+| 2026-11-26 | same, near-field preconditioner only (`sheet_modes=False`) | same | — | 22.2 s | — | 53 GMRES per system instead of 14 |
+| 2026-11-26 | HTS14 with yoke, 5 lines x 40 (N 15 200), first 50 s, 5 steps, Kc(B) in the Jacobian; setup + run | same, quiet | not run | dense: 63.4 + 89.2 s, 16.7 GB peak. Compressed: 13.7 + 68.0 s, 2.5 GB; 13.6 + 35.3 s with `threads=4` | — | same 35 Newton systems; 39 GMRES per system compressed, 7 dense; loss equal to 6e-7, b3 to 2e-7. Dense: 7 single-precision inverses of 15 276 x 15 276 are most of its run |
+| 2026-11-26 | HTS14 with yoke, the benchmark's converged mesh, 15 lines x 40 (N 45 600), first 20 s, 2 steps, compressed, `threads=4`; setup + run | same | not possible (58 GB dense) | 50.1 + 218.5 s, 7.3 GB peak | — | 25 Newton systems, 91 GMRES per system, one preconditioner. About 110 s per step: the whole first ramp would take hours. Not run further |
 
 Reproduce a PSI row with `python docs/dev/profile_2d/time_psi.py CASE [krylov|direct]`, an axisymmetric one
 with `python docs/dev/profile_2d/time_axi.py NT NE [graded=0] [linear=direct] [old=/path/to/research/code]`, a
 circuit one with `python docs/dev/profile_2d/time_circuit.py NT NE [linear=direct] [old=...]`, a thermal one with
-`python docs/dev/profile_2d/time_thermal.py N [axi=1] [old=...]`. The HTS14 rows: `python docs/dev/profile_2d/time_hts14.py [ramp=short] [old=/path/to/research/repo]`.
+`python docs/dev/profile_2d/time_thermal.py N [axi=1] [old=...]`. The HTS14 rows: `python docs/dev/profile_2d/time_hts14.py [ramp=short] [old=/path/to/research/repo]`. The compressed rows: `python docs/dev/profile_2d/time_compress.py [lines=3] [ne=20] [T=100] [picard=1] [dense=1] [threads=4] [old=...]`.
+
+**Caveat on the 2026-11-26 rows before the compressed ones.** A forgotten background job of the porting session
+(a parameter scan, one core at 100 %) ran from about 09:10 to 14:25 that day, so the circuit, thermal and HTS14
+rows of that date were measured with one of the machine's six performance cores taken, old and new code alike.
+The compressed rows were measured after it was stopped; the dense HTS14 time re-measured then (3.4 s for the
+100 s case) agrees with the earlier 3.5 s, so the effect was small. Ratios stand; treat absolute times of that
+day as up to one core pessimistic.
 
 **Caveat on the 2026-11-25 rows at N = 4000.** A video call started on the machine during that afternoon. The
 0.8.0 times up to N = 2000 were reproduced several times before and during it and agree. The 0.7.0 time at
@@ -109,3 +121,25 @@ gain more than removing the iron's cost altogether. Not investigated: whether th
 iron's term in the Jacobian, from Kc(B) at 14 T, or from the 10 s steps. Candidates for the iron itself, if it
 ever matters: chord steps (keep the factorisation across its Newton iterations), eliminating the boundary
 unknowns once.
+
+## Compressed operators (0.14.0)
+
+Where dense and compressed cross, on the 14 T block coil with its yoke and Kc(B) in the Newton Jacobian:
+
+| Unknowns | Dense: run, peak memory | Compressed: run (1 thread / 4), peak memory | GMRES per Newton system, dense / compressed |
+|---|---|---|---|
+| 4560 | 3.4 s, 2.2 GB | 7.0 / 5.6 s, 0.75 GB | 6 / 14 |
+| 15 200 | 89 s, 16.7 GB | 68 / 35 s, 2.5 GB | 7 / 39 |
+| 45 600 | does not fit (58 GB) | — / 219 s for 2 steps, 7.3 GB | — / 91 |
+
+The crossover is near 10 000 unknowns, in time and long before that in memory. `PROFILE_2D.md` (finding 5) put
+it above 20 000 on the research code's compressed path, which needed 270 iterations per system.
+
+Where the compressed time goes at 15 200 unknowns: 1372 Jacobian products of about 40 ms (M, Bxo and Byo, four
+image terms each: 12 H-matrix products, memory-bound) are 55 of the 68 s. Threads give 1.9. The iteration
+count grows with the mesh (14, 39, 91): that, not the product, is what an H-matrix LU or a better coarse
+space would attack.
+
+What the preconditioner changes bought, same case at 4560 unknowns (GMRES per Newton system; run time):
+the research code's near field 135 (56 s); near field as a truncation of M 53 (22 s); with the far field of
+the sheet currents 14 (7.0 s).

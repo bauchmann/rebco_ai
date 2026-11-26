@@ -109,10 +109,11 @@ def yoke_mesh_gmsh(h_hole=4e-3, h_outer=16e-3):
 
 
 def build(n_lines=15, ne=40, grade=0.78, circuit="parallel", n=30.0, T=20.0, delta=1.9e-6, Beps=0.6, iron=True, yoke="h4_16mm",
-          law=None, npts=128, field_ops=True, verbose=False):  # fmt: skip
+          law=None, npts=128, field_ops=True, compress=None, verbose=False):  # fmt: skip
     """The model. n_lines: lines per cable (15 = every tape); ne, grade: elements across the 12 mm and their
     grading towards the edges; circuit: "parallel" or "ins"; yoke: a shipped mesh name or an ``IronMesh``;
-    iron=False: no yoke; field_ops=False: no self-field operators (enough for the uniform-current field)."""
+    iron=False: no yoke; field_ops=False: no self-field operators (enough for the uniform-current field);
+    compress: H-matrix options for ``Model2D`` (needed beyond roughly 10000 unknowns, e.g. dict(tol=1e-7))."""
     if CABLE["n_tapes"] % n_lines:
         raise ValueError("n_lines must divide 15")
     if circuit not in ("parallel", "ins"):
@@ -135,7 +136,7 @@ def build(n_lines=15, ne=40, grade=0.78, circuit="parallel", n=30.0, T=20.0, del
     if iron:
         fe = Iron(yoke_mesh(yoke) if isinstance(yoke, str) else yoke, bh_curve(), verbose=verbose)
     return Model2D(sheets, groups, images=Images.quarter_odd(), iron=fe, aperture=dict(x0=0.0, y0=Y_AP, R_ref=R_REF, npts=npts),
-                   verbose=verbose, field_ops=field_ops)  # fmt: skip
+                   verbose=verbose, field_ops=field_ops, compress=compress)  # fmt: skip
 
 
 def uniform_state(model, current):

@@ -37,7 +37,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 
 | Old module | Lines | Purpose | Status | Reference test | Traps |
 |---|---|---|---|---|---|
-| `striation/hmat.py` | 515 | ACA H-matrix, two flavours, one cluster tree | port → C++ | `tests/test_hmat.py`, `tests/test_compress.py` | numba thread count makes the matvec slower |
+| `striation/hmat.py` | 515 | ACA H-matrix, two flavours, one cluster tree | `KernelHMatrix` ported 0.14.0 (`linalg/hmat.py`, numba); point-kernel `HMatrix` with the 3D solvers; C++ later | `tests/test_hmat.py`, `tests/test_compress.py` | numba thread count makes the matvec slower: serial by default now |
 | `striation/hmat_img.py` | 246 | H-matrix over image sums | merge into `hmat` | | same |
 | `striation/pcsolve.py` | 282 | sparse factorisation back-ends for the preconditioners | port | | |
 | `striation/coarse.py` | 128 | two-level preconditioner for strand problems | port | | |
@@ -320,6 +320,33 @@ two element vectors (cx, cy) instead of the dense matrix R.
 
 Benchmark definitions live in `rebco_ai.benchmarks` (shipped, so that anyone can run them), not in `examples/`
 as first planned.
+
+**0.14.0: compression.** `linalg/hmat.py` (from `striation/hmat.py`: `KernelHMatrix`; the point-kernel
+`HMatrix` of the 3D solvers comes with them), `em2d/compressed.py` and `Model2D._lin_solve_compressed` (from
+`sc2d/model.py`: `CompressedM`, `CompressedOp`, the compressed branch of `_lin_solve`), with the old tests
+ported (`test_hmat.py`, `test_em2d_compress.py`). The compressed OPERATORS are the research code's, to the ACA
+tolerance. What is not:
+
+- **The near part of M is a truncation of M, not Dx^T (P truncated) Dx.** A stream-function unknown is a
+  dipole; where a cluster boundary separates its two elements, the research code's near part held one of two
+  entries of P that should cancel. Entries of M_near wrong by 0.6 of the largest entry of M, eigenvalues of
+  both signs larger than any M has (test `test_the_near_part_is_a_truncation_of_M_not_of_P`). The parent
+  repo's notes record the symptom ("M_near is indefinite, and that is not the thing to fix") and three
+  repairs that failed; this was the cause. Iterations per Newton system on HTS14 at 4560 unknowns: 135 -> 53.
+- **The far field of the uniform sheet currents is in the preconditioner** (`_sheet_preconditioner`: change of
+  basis, sparse LU of the internal unknowns, dense Schur complement). 53 -> 14 iterations. The research code's
+  attempt at a per-sheet coarse space (additive, on the full Jacobian) made things worse; this one changes
+  the matrix that is factorised instead.
+- **Kc(B) stays in the Newton Jacobian** (matrix-free through the compressed field operators). The research
+  code's compressed path could only lag it.
+- **Flexible GMRES without restart** on the true residual (`linalg/gmres.py`), instead of restarted scipy GMRES;
+  a preconditioner that never converged is not factorised again.
+- **ACA:** a block that stops at the rank limit is stored exactly or refused (it kept its factors); a dead row
+  starts a search on probe columns (after six dead rows the block was declared zero); a block on which the
+  kernel vanishes is not stored.
+- **The product is serial unless asked** (`threads`), and threaded only for large matrices.
+- Not ported: far-field lumping (`lump`), the separate Gauss orders `order` / `near_order` (the ring kernel
+  grades its own order by distance since 0.9.0).
 
 **0.9.0: the axisymmetric metric.** `kernels/ring.py` and the `Axisymmetric` metric of `Model2D`, with the old
 tests ported (`test_kernels_ring.py`, `test_em2d_axi.py`). Three things are not the research code's, all in the

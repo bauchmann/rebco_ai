@@ -1,0 +1,181 @@
+"""The 2D model's operators as H-matrices (``linalg.hmat``), for meshes whose dense matrices do not fit:
+``Model2D(..., compress=dict(...))``.
+
+    M = mu0 Dx^T P Dx     P held as H-matrices, one per image term; ``near`` is the sparse part of M
+    Bxo, Byo              the self-field operators, likewise
+
+One H-matrix PER IMAGE TERM, each with its own tree of the mirrored sources: the image of a near pair can be
+far and the image of a far pair near, so admissibility must be judged on the mirrored positions. Only the
+identity term is symmetric in the stored sense and is held halved.
+
+The kernels are the dense path's own (``Model2D.metric``), block by block, so that with tol -> 0 the compressed
+operators ARE the dense ones.
+
+Why the near part of M matters. At small time steps M/dt dominates the Newton matrix, and a preconditioner
+without it does not converge. ``CompressedM.near`` is what the compressed linear solve factorises.
+
+The near part is a truncation of M, NOT Dx^T (P truncated) Dx. A stream-function unknown is a dipole (opposite
+current densities on two neighbouring elements), and its interaction with a distant element is the small
+difference of two entries of P. Where the cluster boundary runs between the two elements, one of the two
+entries is stored and the other is not, and Dx^T P_near Dx then holds a monopole term in place of the
+difference: eigenvalues 40 times larger than any the exact dipole block has, of both signs. The research code
+factorised that matrix ("M_near is indefinite, and that is not the thing to fix"). Here an entry of M is kept
+only if every pair of elements it is made of is stored (``_consistent``): on the block-coil benchmark at 4560
+unknowns the number of eigenvalues of inv(M_near) M further than 0.5 from 1 falls from 159 to 89.
+
+What is left after that is the long range of the SHEET CURRENTS: the net current of a sheet is a monopole, its
+potential falls off logarithmically, and it drives the screening currents of every other sheet. ``sheet_far``
+gives the part of that interaction the near field has lost, for the preconditioner to restore
+(``Model2D._sheet_preconditioner``): 18 such eigenvalues are left instead of 89.
+
+Ported from ``sc2d/model.py`` of the research code (``CompressedM``, ``CompressedOp``). Not ported: the
+far-field row-sum lumping of the near part (``lump``), measured there as a loss of 2.5 times in iterations.
+"""
+
+import numpy as np
+import scipy.sparse as sp
+
+from ..kernels import ring
+from ..linalg.hmat import KernelHMatrix
+
+MU0 = 4e-7 * np.pi
+_HM_KEYS = ("leaf", "eta", "tol", "kmax", "dense_max", "threads")
+
+
+def _centres(E):
+    return np.column_stack([0.5 * (E[:, 0] + E[:, 2]), 0.5 * (E[:, 1] + E[:, 3])])
+
+
+def _terms(model):
+    """[(mirrored elements, sign, is the identity)] of the model's images."""
+    E = model.E
+    if model.metric.axisym:
+        return [(ring._mirror_z(E, sz), sg, sz == 1.0) for sz, sg in ring.axi_terms(model.images)]
+    return [(E * np.array([sx, sy, sx, sy], float), float(sg), sx == 1 and sy == 1) for sx, sy, sg in model.images]
+
+
+class CompressedM:
+    """M = scale Dx^T P Dx with P as H-matrices. Supports ``@`` on vectors and on (N, k) arrays, which is all the
+    energy and loss books and ``inductance_uniform`` need. ``near``: the sparse part (CSC)."""
+
+    def __init__(self, terms, Dx, DxT, scale):
+        self.terms, self.Dx, self.DxT, self.scale = terms, Dx, DxT, scale
+        self.shape = (Dx.shape[1], Dx.shape[1])
+        near = sp.csr_matrix(self.shape)
+        for sg, hm in terms:
+            near = near + sg * _consistent(hm.near_csr(), Dx, DxT)
+        self.near = (scale * near).tocsc()
+        self._far = None
+        self.storage = sum(h.storage + h.dense_entries for _, h in terms)  # entries of P held
+        self.ranks = np.concatenate([h.ranks for _, h in terms]) if terms else np.zeros(0)
+        self.n_matvec = 0
+
+    def __matmul__(self, v):
+        k = self.Dx @ np.asarray(v)
+        acc = None
+        for sg, hm in self.terms:
+            y = hm.apply(k)
+            acc = sg * y if acc is None else acc + sg * y
+        self.n_matvec += 1
+        return self.scale * (self.DxT @ acc)
+
+    def sheet_far(self, Z, chunk=64):
+        """(M - near) Z in single precision, for Z (N, ns) sparse: what the truncation has taken from the
+        interaction of the columns of Z (uniform sheet currents) with everything. Computed once and kept:
+        ns products with the H-matrices."""
+        if self._far is None:
+            ns = Z.shape[1]
+            G = np.empty((self.shape[0], ns), np.float32)
+            for c0 in range(0, ns, chunk):
+                Zc = Z[:, c0 : c0 + chunk]
+                G[:, c0 : c0 + chunk] = (self @ Zc.toarray()) - self.near @ Zc
+            self._far = G
+        return self._far
+
+    def info(self):
+        n = self.shape[0]
+        return dict(image_terms=len(self.terms), P_MB=round(self.storage * 8 / 1e6, 1), M_near_MB=round(self.near.nnz * 12 / 1e6, 1),
+                    dense_M_MB=round(n * n * 8 / 1e6, 1), mean_rank=float(self.ranks.mean()) if len(self.ranks) else 0.0,
+                    max_rank=int(self.ranks.max()) if len(self.ranks) else 0, blocks_at_kmax=int(sum(h.n_unconverged for _, h in self.terms)),
+                    setup_s=round(sum(h.t_setup for _, h in self.terms), 2))  # fmt: skip
+
+
+class CompressedOp:
+    """One component of the self-field operator as H-matrices, one per image term. ``@`` only: the model's
+    Jacobian is applied matrix-free, so the matrix itself is never needed. Not symmetric: nothing is halved."""
+
+    def __init__(self, terms, scale):
+        self.terms, self.scale = terms, scale
+        n = terms[0][1].N if terms else 0
+        self.shape = (n, n)
+        self.storage = sum(h.storage + h.dense_entries for _, h in terms)
+        self.ranks = np.concatenate([h.ranks for _, h in terms]) if terms else np.zeros(0)
+
+    def __matmul__(self, v):
+        k = np.asarray(v)
+        acc = None
+        for sg, hm in self.terms:
+            y = hm.apply(k)
+            acc = sg * y if acc is None else acc + sg * y
+        return self.scale * acc
+
+    def info(self):
+        n = self.shape[0]
+        return dict(MB=round(self.storage * 8 / 1e6, 1), dense_MB=round(n * n * 8 / 1e6, 1), mean_rank=float(self.ranks.mean()) if len(self.ranks) else 0.0,
+                    setup_s=round(sum(h.t_setup for _, h in self.terms), 2))  # fmt: skip
+
+
+def _consistent(Pn, Dx, DxT):
+    """Dx^T Pn Dx restricted to the entries (i, j) for which Pn holds EVERY pair (e, f) of an element e of
+    unknown i and an element f of unknown j. Pn: the stored near part of one image term (sparse)."""
+    Db = Dx.copy()
+    Db.data = np.ones_like(Db.data)
+    pat = Pn.copy()
+    pat.data = np.ones_like(pat.data)
+    cnt = (Db.T @ pat @ Db).tocoo()
+    nsup = np.asarray(Db.sum(axis=0)).ravel()
+    keep = cnt.data > nsup[cnt.row] * nsup[cnt.col] - 0.5
+    mask = sp.csr_matrix((np.ones(int(keep.sum())), (cnt.row[keep], cnt.col[keep])), shape=cnt.shape)
+    return (DxT @ Pn @ Dx).tocsr().multiply(mask).tocsr()
+
+
+def _hm_options(opt):
+    o = {k: opt[k] for k in _HM_KEYS if k in opt}
+    o.setdefault("tol", 1e-7)
+    unknown = set(opt) - set(_HM_KEYS) - {"sym"}
+    if unknown:
+        raise ValueError(f"unknown compress option(s) {sorted(unknown)}; known: {sorted((*_HM_KEYS, 'sym'))}")
+    return o
+
+
+def build_M(model, opt, verbose=False):
+    """M of the model as a ``CompressedM``. opt: tol (1e-7), leaf (64), eta (1.5), kmax (96), dense_max, sym
+    (True), threads (1)."""
+    o = _hm_options(opt)
+    E, metric = model.E, model.metric
+    Xc = _centres(E)
+    terms = []
+    for Em, sg, ident in _terms(model):
+        kern = lambda I, J, Em=Em: metric.P_block(E[I], Em[J])
+        if ident:
+            hm = KernelHMatrix(Xc, kern, sym=opt.get("sym", True), verbose=verbose, **o)
+        else:
+            hm = KernelHMatrix(Xc, kern, Y=_centres(Em), verbose=verbose, **o)
+        terms.append((float(sg), hm))
+    return CompressedM(terms, model.Dx, model.DxT, MU0)
+
+
+def build_field(model, opt, verbose=False):
+    """(Bxo, Byo) of the model as ``CompressedOp``s: an H-matrix per image term and component."""
+    o = _hm_options(opt)
+    metric = model.metric
+    px, py = model.xc, model.yc
+    X = np.column_stack([px, py])
+    tx, ty = [], []
+    for Em, sg, _ in _terms(model):
+        Y = _centres(Em)
+        for comp, acc in ((0, tx), (1, ty)):
+            kern = lambda I, J, Em=Em, comp=comp: metric.B_block(px[I], py[I], Em[J])[comp]
+            acc.append((float(sg), KernelHMatrix(X, kern, Y=Y, verbose=verbose, **o)))
+    return CompressedOp(tx, MU0), CompressedOp(ty, MU0)
+

@@ -27,14 +27,16 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       axisymmetric metric and ring kernels ported 2026-11-25 (0.9.0: old code reproduced to 1e-13, setup 7x faster);
       circuits with free currents ported 2026-11-26 (0.10.0: networks in the Newton system, finite turn-to-turn
       contact resistance, a time loop with events and energy books; old code reproduced to 1e-15, 4x faster);
-      open: compression
+      compression ported 2026-11-26 (0.14.0: H-matrices with a preconditioner that is not the research code's,
+      see `MIGRATION_MAP.md`); open: an H-matrix LU if the iteration counts at 5e4 unknowns and above hurt
 - [x] Solver options 1-3 of `PROFILE_2D.md`, taken together as a Newton-Krylov solve with a kept
       single-precision inverse (0.8.0, 2026-11-25): 3.2-5.7x on the PSI stack at N = 500-4000, losses equal to
       1e-13. HTS14-size timing: done with the iron (0.12.0, `PERFORMANCE.md`). Open: GPU dense back-end (option 4)
       only if that is not enough
 - [~] Reference: PSI 5-tape straight stack (E1–E3) done (`tests/reference/test_psi_stack.py`); 14 T block-coil
       cross-section done (0.12.1, D13): `benchmarks.hts14`, `tests/reference/test_hts14.py`. Open: the converged
-      mesh (15 lines x 40 elements) needs compression
+      mesh (15 lines x 40 elements, 45 600 unknowns) runs since 0.14.0 (compressed, 7.3 GB, about 110 s
+      per step); its reference values have not been computed (hours: a batch job)
 - [x] BEM-FEM non-linear iron (0.12.0, 2026-11-26): `em2d.iron`, both metrics, with the axisymmetric
       double-layer kernel corrected; HTS14 reproduced to 14 digits. Open: permanent magnets (not in the research
       code's 2D solver)

@@ -322,6 +322,33 @@ np.sqrt(st["b2"])                    # |B| per iron triangle; model.iron.B_point
   `hts14.first_ramp(report=rep)` for the screening-current ramp.
 - Example with its report: `examples/pancake_in_iron_report.py`.
 
+## Large models: compressed operators
+
+```python
+model = Model2D(sheets, groups, images=..., iron=..., compress=dict(tol=1e-7))       # everything else unchanged
+out = model.run(current, t_end, ...)                                               # or run_circuit, with thermal=
+model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["sparse_factorisations"], ["gmres_failures"]
+```
+
+- **When.** The dense path holds three N x N matrices in double precision and one in single: 0.3 GB at 3000
+  unknowns, 6.5 GB at 15 000 (16.7 GB at the peak of the setup), 58 GB at 45 000. Use `compress=` above
+  roughly 10 000 unknowns: below, dense is faster (twice at 4560); at 15 200 compressed is faster and takes
+  2.5 GB; the 14 T block coil's converged mesh (45 600) runs in 7.3 GB (`PERFORMANCE.md`).
+- **What it does.** The inductance matrix and the self-field operators are held as H-matrices (near
+  interactions stored, far ones as low-rank blocks to the tolerance `tol`), and every Newton system is solved
+  by GMRES with a sparse preconditioner. The model, its laws, images, iron, circuits and books are the same.
+- **Options:** `tol` (1e-7), `leaf` (64: largest cluster that is not split), `eta` (1.5: clusters further apart
+  than their size / eta are "far"), `kmax` (96: largest rank tried), `threads` (1). A larger `leaf` or a
+  smaller `eta` stores more near field: more memory, fewer GMRES iterations.
+- **Accuracy.** `tol` is the tolerance of the blocks, not of the result. Measured on the 14 T block coil
+  against the dense path: loss 2e-6, b3 1e-7 relative at `tol=1e-7`. Tighten `tol` to check.
+- **Threads** are off by default (see KNOWN_ISSUES 0.14.0). On a machine of your own, `threads=4` made the
+  run 1.9 times faster at 15 200 unknowns.
+- **Not available:** `linear = "direct"` and `shielded_state` (both need the dense matrix).
+- **What to watch:** `stats["gmres"] / stats["linear_solves"]` (iterations per Newton system: 14 on the block
+  coil at 4560 unknowns, 39 at 15 200, 91 at 45 600) and `stats["gmres_failures"]`, which must be zero; a failure also
+  warns. The run report records all of it.
+
 ## Quench: the conductor's temperature coupled to the currents
 
 ```python

@@ -4,6 +4,53 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.14.0 (2D solver: compressed operators for large models)
+
+- **Compression is slower than dense below roughly 10 000 unknowns** (twice at 4560) and faster above
+  (15 200: 68 s against 89 s, 2.5 GB against 16.7 GB). Timings: `../dev/PERFORMANCE.md`.
+- **Large is still slow.** The 14 T block coil's converged mesh (45 600 unknowns) takes about 110 s per time
+  step on 4 threads: hours for a ramp. Run it as a background or batch job, with a report so that a killed
+  run leaves its records.
+- **The iteration count grows with the mesh.** GMRES iterations per Newton system on the 14 T block coil with
+  iron and Kc(B): 14 at 4560 unknowns, 39 at 15 200, 91 at 45 600 (6 to 7 on the dense path). The preconditioner holds the
+  near field of M and the far field of the uniform sheet currents; what it lacks is the rest of the far field
+  (the magnetisation of one tape acting on distant ones), the Kc(B) term and the iron's term. The remedy that
+  scales, an H-matrix LU, is not built. Lever meanwhile: a wider near field (`leaf=128`, or `eta=0.8`): at
+  15 200 unknowns it halved the iterations (22 to 12 per system, without iron and with Kc lagged) and made the
+  setup and each new preconditioner about three times as expensive, so it pays on long runs only.
+- **With one tape per group (insulated tapes with prescribed currents) the sheet-current part of the
+  preconditioner has nothing to act on**: the net currents are fixed. Such a stack is limited by the coupling
+  of the tapes' magnetisation across a distance of about a tape width; use a `leaf` of several sheets.
+- **The sheet-current part needs 8 (N - ns) ns bytes** (N unknowns, ns sheets) and ns sparse solves for every
+  new preconditioner. Above `krylov_compressed["sheet_bytes"]` (1.5 GB) the model falls back to the near
+  field alone, with about four times the iterations where tapes share groups; the run report says which was used
+  (`sheet_modes_in_preconditioner`). A winding of thousands of single-tape turns is in that case, and by the
+  previous point loses nothing by it.
+- **A new preconditioner is built whenever the time step changes by more than 30 %.** Runs with a fixed step,
+  or with `dI_max` on ramps and a slowly growing plateau step, keep one for many steps. Error-driven steps
+  (`lte`) on the compressed path have not been measured.
+- **`stats["gmres_failures"]` must be zero.** A Newton system that GMRES could not solve to tolerance warns and
+  is counted; its inexact correction is still used, and Newton's own convergence test decides the step. The
+  research code returned such corrections silently, which cost a factor of 35 on the case where it was found.
+- **Threads are off by default, on purpose.** The research code's H-matrix product ran on as many threads as
+  numba had, each with its own output array: on a 2-core cloud container that made the product 3 to 6 times
+  SLOWER and invalidated every timing taken there. `compress=dict(threads=4)` is for a machine of your own;
+  measured gain 1.9 times on the run at 15 200 unknowns on a MacBook (M5 Pro).
+- **`tol` bounds the blocks, not the result**: compare a run at a tighter `tol` before quoting more digits than
+  about ten times `tol`.
+- **A kernel with rounding noise in its far field cannot be compressed below that noise.** The ring kernel's
+  was removed in 0.9.0. If you add a kernel, check its distant entries against a second evaluation: the
+  symptom is blocks at the rank limit (`M.info()["blocks_at_kmax"]`), and memory, not a wrong number. A block
+  that does not reach `tol` within `kmax` is stored exactly if small and refused with an error otherwise.
+- **The research code's compressed matrices could be wrong in two ways that are fixed here.** (1) A far block
+  that reached the rank limit kept its factors without having met the tolerance. (2) A block whose first six
+  sampled rows were exactly zero was stored as zero (the field component along a line of collinear elements
+  vanishes exactly, so a cluster that begins with such elements and continues with others qualifies). Neither
+  was seen to affect a result; old results have not been re-checked for it.
+- **Not ported:** the far-field row-sum lumping of the near part (measured in the research code as 2.5 times
+  MORE iterations). **Not covered by a test:** quench (`thermal=`) on the compressed path; error-driven steps.
+- **Not available with `compress=`:** `linear = "direct"`, `shielded_state`.
+
 ## 0.13.0 (quench in 2D)
 
 - **A 2D quench has no propagation along the conductor.** Every turn is in one state over its whole length:

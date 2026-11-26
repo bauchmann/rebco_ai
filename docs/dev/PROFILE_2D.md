@@ -69,6 +69,11 @@ At this size the compressed path is 8× slower. Two causes: its sparse near-fiel
 1.3 ms each) is slower than a dense BLAS product (1.1 ms). It gives the same answer with a third of the
 memory. It was built for the 10⁵-unknown axisymmetric solenoid, where dense is impossible.
 
+*0.14.0 (2026-11-26):* the 270 iterations per solve had a cause, found while porting: the near part of M was a
+truncation of P, not of M, and the preconditioner lacked the far field of the sheet currents. With both fixed
+the compressed path of this package needs 14 (`PERFORMANCE.md`, `MIGRATION_MAP.md`). Finding 5 below is
+revised by that: dense and compressed now cross near 10 000 unknowns, not above 20 000.
+
 ## Findings
 
 1. **Kernel evaluation is irrelevant in 2D.** All Green-function integrals together are 0.2–1 % of a run.
@@ -106,6 +111,21 @@ a measurement on an lxplus GPU node once 1–3 are in.
   lxplus (step 3 of that document's plan) was never run and is the next measurement to make before Phase 3.
 - **The volume eddy-current solver** is the one place where a GPU gain is already measured: RAT-EC ~50×
   faster than `volT` (`MIGRATION_MAP.md`).
+
+**Amendment, 0.14.0 (2026-11-26). Does "no GPU for 2D" still hold?** For kernels, yes: the setup is seconds.
+For the solve, the picture has two parts now, neither measured on a GPU:
+
+- *Below about 10⁴ unknowns (dense).* The run is single-precision inverses and double-precision dense products
+  (62 % of the HTS14 ramp at 4560 unknowns, `PERFORMANCE.md`; estimated at most of the 89 s at 15 200, where 7
+  inverses of a 15 276² matrix and 244 products of 80 ms are done). That is GPU work, and since 0.8.0 the
+  inverse no longer needs float64. A CUDA dense back-end (CuPy) would have a window from a few thousand to
+  roughly 25 000 unknowns (a 24 GB card), with a gain bounded by the rest of the run (iron, assembly, Python):
+  at most 3 at 4560, more above. On the Mac only the inverse could move (Metal has no float64 for the
+  products).
+- *Above 10⁴ unknowns (compressed).* 80 % of the run is H-matrix products: the cost structure of 3D. A GPU
+  product built for 3D would serve large 2D models unchanged; nothing 2D-specific is worth building.
+  The iteration count (39 at 15 200, 91 at 45 600) is the other half of the cost and is an algorithmic
+  matter (H-matrix LU or a better coarse space), not a hardware one.
 
 ## What was built from this (0.8.0, 2026-11-25)
 
