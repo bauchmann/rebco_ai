@@ -4,6 +4,44 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.11.0 (heat conduction in 2D)
+
+- **Not coupled to the electromagnetic solver.** There is no time loop that steps `Model2D` and `HeatModel`
+  together, so no quench. Each side has its hook (`Model2D.T`, `Block.load`).
+- **The research code's axisymmetric interface footprint was wrong, and is not reproduced.** Its `axi_width`
+  divided each pair's integral of r by the TOTAL overlap length instead of the pair's own, so every pair's
+  footprint, and with it the conductance and the capacity of the layer, was too small by (pair length / total
+  length): 16 times on a 16-pair interface. It had no test. Here the footprint is 2 pi r at the centroid of
+  each overlap, on the layer's mid-surface, and is tested (annulus area to rounding; cylindrical layer to
+  (t/r)^2/12). Anyone holding a result of the research code with an axisymmetric `Interface` should recompute
+  it. No such result is recorded in its notes.
+- **A tape as a line block is isothermal through its thickness.** Only the insulation between tapes can be
+  resolved (`n_layer`).
+- **When to resolve an insulation layer.** As a law (`n_layer=1`) the layer conducts as if it had no thermal
+  inertia inside and puts half its heat capacity on the hot side at once. On 150 um of Kapton between copper
+  sheets pulsed for 2 ms at 4.2 K the heated side was 1.7 K (11 % of its rise) low; 4 sub-layers were within
+  0.25 K, 8 within 0.07 K (second order). No conduction ALONG the layer is modelled.
+- **The interface is a midpoint rule along the circumference** in axisymmetry: first order in (overlap length
+  / radius) entry by entry. Energy conservation is exact regardless.
+- **`edge_edge` pairs everything within `gap`.** Too large a gap in a stack pairs a tape with its second
+  neighbour as well; too small a gap (below the distance between the edges) gives no pairs, which `Interface`
+  refuses.
+- **Material laws are held or continued outside their range without an error** (as since 0.1.0). The run
+  report states how many nodes of each block ended outside; `HeatModel.in_range(T)` gives the same.
+- **Hastelloy's conductivity is not the research code's** (replaced in 0.4.0 by measured data: it was half the
+  measured value at 20 K). A heat computation with Hastelloy does not reproduce a research-code result.
+- **A step that Newton cannot converge even at `dt_min` is accepted with a warning**, counted in
+  `stats["unconverged_steps"]`, its energy defect in `energy["residual"]`. `step()` returns `info["ok"]`;
+  check it when you step yourself.
+- **SuperLU only.** The research code used CHOLMOD when it was installed; for large 3D meshes that will
+  matter, for 2D it does not (23 000 nodes: 2.2 s for 40 steps).
+- **Helium is a convective boundary with h(T) you supply**; no boiling curve is shipped, and no radiation.
+- **The research code's `Interface.area` was not an area** (the total overlap length times every pair's
+  width). Here it is the area per pair.
+- **Not ported: face-to-face and edge-to-face interfaces** (3D; with the 3D solvers), and
+  `sc2d/thermal2d.py` (a finite-volume code with the heat capacity lagged one step, which does not conserve
+  energy; this solver replaces it).
+
 ## 0.10.0 (2D solver: circuits with free currents)
 
 - **The turn-level ladder has ONE contact per turn, so one family of time constants.** A measured

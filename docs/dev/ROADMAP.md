@@ -35,8 +35,9 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       cross-section (`../block_benchmark`) needs iron
 - [ ] BEM-FEM non-linear iron and permanent magnets
 - [ ] Mortar coupling between layers
-- [ ] 2D thermal: `heatfem` in 2D Cartesian and axisymmetric, with resolved insulation layers
-      (`heat_iface` n_layer) tested in 2D (only 3D-tested today); retire `sc2d/thermal2d.py`
+- [x] 2D thermal (0.11.0, 2026-11-26): `heatfem` and the 2D part of `heat_iface` ported as `rebco_ai.thermal`,
+      Cartesian and axisymmetric, resolved insulation layers now tested in 2D in both; `sc2d/thermal2d.py`
+      retired. Open: electro-thermal coupling in one time loop (quench)
 
 ## Phase 3 — 3D core
 - [ ] T-V-ψ 3D, mortar contacts, iron

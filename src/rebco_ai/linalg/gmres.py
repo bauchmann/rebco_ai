@@ -19,11 +19,13 @@ import numpy as np
 from scipy.linalg import solve_triangular
 
 
-def fgmres(op, pre, b, eta=1e-6, m=40):
+def fgmres(op, pre, b, eta=1e-6, m=40, atol=0.0):
     """Solve A y = b by flexible GMRES from a zero start, without restart.
 
     op(v): A v, in double precision.  pre(v): an approximation of inv(A) v; any precision, need not be linear.
-    Stops when the residual |b - A y|_2 <= eta |b|_2, or after m iterations.
+    Stops when the residual |b - A y|_2 <= max(eta |b|_2, atol), or after m iterations. Give ``atol`` wherever
+    b can be a residual that is already converged: a purely relative target is then an absolute one below the
+    rounding floor of op, which no iteration count reaches.
     Returns (y, iterations, converged, relative residual). ``converged`` False is a real failure: the caller
     must act on it (a discarded flag is how an inexact correction goes unnoticed).
     Arnoldi with two Gram-Schmidt passes, so the recursive residual is the true one to rounding.
@@ -35,7 +37,9 @@ def fgmres(op, pre, b, eta=1e-6, m=40):
         return np.zeros(n), 0, True, 0.0
     if not np.isfinite(beta):
         return np.full(n, np.nan), 0, False, np.nan
-    target = eta * beta
+    target = max(eta * beta, atol)
+    if beta <= atol:
+        return np.zeros(n), 0, True, 1.0
     V = np.empty((m + 1, n))
     Z = np.empty((m, n))
     H = np.zeros((m + 1, m))

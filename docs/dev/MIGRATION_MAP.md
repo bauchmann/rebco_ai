@@ -159,15 +159,38 @@ the best preconditioner; Toeplitz long straights only with a uniform shear; stre
 
 | Old module | Lines | Purpose | Status | Reference test |
 |---|---|---|---|---|
-| `striation/heatfem.py` | 443 | P1 FEM, enthalpy form, implicit Euler, Newton, anisotropic, axisymmetric | port | `tests/test_heatfem.py`, `test_heatfem_axi.py`, `val_heatfem.py` |
-| `striation/heat_iface.py` | 442 | mortar interfaces between non-matching meshes: face-face, edge-face, edge-edge. **`Interface(n_layer=n)` resolves an insulation layer through its thickness with n − 1 internal temperatures** (since 2026-10-28, 60d34fc) | port | `tests/test_heatfem.py` (150 µm Kapton between copper shells: n_layer 1 is 1.7 K off, resolved layer converges at 2nd order), `val_heatfem.py` step 9 |
-| `sc2d/thermal2d.py` | 134 | separate 2D finite-volume code for the MI abort, properties lagged one step | no: replaced by `heatfem` in 2D | its lagged-cv update is the non-conserving scheme the parent CLAUDE.md warns about |
+| `striation/heatfem.py` | 443 | P1 FEM, enthalpy form, implicit Euler, Newton, anisotropic, axisymmetric | **ported 0.11.0** (`thermal/fem.py`; tests in `tests/unit/test_thermal.py`) | `tests/test_heatfem.py`, `test_heatfem_axi.py`, `val_heatfem.py` |
+| `striation/heat_iface.py` | 442 | mortar interfaces between non-matching meshes: face-face, edge-face, edge-edge. **`Interface(n_layer=n)` resolves an insulation layer through its thickness with n − 1 internal temperatures** (since 2026-10-28, 60d34fc) | **ported 0.11.0 in part** (`thermal/interface.py`: `Interface`, `edge_edge`, `axi_width`); face-face and edge-face with 3D | `tests/test_heatfem.py` (150 µm Kapton between copper shells: n_layer 1 is 1.7 K off, resolved layer converges at 2nd order), `val_heatfem.py` step 9 |
+| `sc2d/thermal2d.py` | 134 | separate 2D finite-volume code for the MI abort, properties lagged one step | no: replaced by `thermal.fem` in 2D (retired 0.11.0) | its lagged-cv update is the non-conserving scheme the parent CLAUDE.md warns about |
 
 **The multi-node contact in 2D.** `heatfem` is dimension-agnostic: a 2D cross-section is the same code with
 z = 0 (tapes as line blocks), and axisymmetry is `Block(axisym=True)`. Facing tapes in 2D pair through
 `edge_edge`, which feeds the same `Interface`, so `n_layer` should work in 2D already. It is only **tested** on
 3D shells. The port adds 2D Cartesian and axisymmetric tests of the resolved layer against a 1D line-element
 reference.
+
+**Thermal, 0.11.0 (2026-11-26).** Reference: four runs of the old code with every ingredient at once (two blocks
+on non-matching meshes across Kapton as a law and resolved, an anisotropic layup, a tape sharing nodes, a
+T-dependent link, cooling with h(T), a held edge, a load), Cartesian and axisymmetric: temperatures agree to
+1e-6 K over 12 steps, operators to 1e-12. Differences from the old code:
+- **`axi_width` was wrong in the old code** (each pair's integral of r divided by the total overlap length,
+  not the pair's: footprints too small by pair length / total length). Fixed, and moved to the layer's
+  mid-surface (second order in t/r instead of first). The reference runs pass the old widths in as numbers.
+  The old function had no caller and no test in the old repository.
+- **GMRES's convergence flag is checked.** The old `step` did `dx, _ = gmres(...)` with `atol=0.0`: both of the
+  parent CLAUDE.md's GMRES rules broken in one line. Now: an absolute floor tied to Newton's own residual
+  tolerance; a stale factorisation is rebuilt once; if GMRES still fails the exact Jacobian (with the dk/dT
+  term, assembled sparse) is factorised. Never triggered in the tests (`stats["exact_factorisations"]`).
+- A step is rejected when Newton does not converge, not only when a node moves too far.
+- The reference case uses stainless steel, not Hastelloy, in its layup: Hastelloy's k was replaced in 0.4.0.
+- `Interface.area` is now the area per pair; `HeatModel` refuses blocks that disagree on `axisym`; `Interface`
+  refuses an empty pair list; `mesh.edge_areas` gives the exact lumped boundary areas of revolved edges.
+- CHOLMOD (through `pcsolve`) is not used; SuperLU only.
+The old tests on 3D shells and tetrahedra (`val_heatfem.py`: sphere, cube, face-face, edge-face) are not
+carried: they come with the 3D solvers. Their 2D counterparts are (eigenvalues, time order, enthalpy, Robin,
+annulus with Kirchhoff transform, Wilson front, edge-edge overlap and equilibration, layer capacity, resolved
+layer), plus all seven axisymmetric tests.
+
 | `*_heat.py` (pancake3d, drt3d, esc3d) | | magnet-specific heat models | case | FiQuS Pancake3D, `tests/test_pancake3d.py` |
 
 Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the enthalpy, never Σ cv ΔT.

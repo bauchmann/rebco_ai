@@ -232,3 +232,48 @@ model.last["Enet"]                                        # J dissipated in cont
 - **Continue from a ramp**: `model.run(...)` then `model.run_circuit(net, t_end, t_start=..., state=model.last)`.
 - One step at a time: `model.step_net(...)`, or `model.step_circ(...)` for `Diagonal` rows.
 - Example with its report: `examples/ni_pancake_discharge_report.py`.
+
+## Heat conduction in 2D (Cartesian and axisymmetric)
+
+```python
+from rebco_ai.materials import thermal
+from rebco_ai.thermal import Block, HeatModel, Interface, Robin, axi_width, edge_edge, mesh
+
+tape = thermal.Layup([(20e-6, thermal.Copper(50.0)), (50e-6, thermal.Hastelloy())])
+pa, ea = mesh.line((0.0, 0.0200), (4e-3, 0.0200), 24)            # two turns seen edge-on: lines along z at their radius
+pb, eb = mesh.line((0.0, 0.02015), (4e-3, 0.02015), 24)
+p, eb = np.vstack([pa, pb]), eb + len(pa)
+pairs = edge_edge(p, ea, eb, gap=0.2e-3)                         # the two lines face each other
+kapton = Interface(pairs, layer=(80e-6, thermal.Kapton()), n_layer=4, width=axi_width(pairs, p))
+model = HeatModel(p, [Block(ea, tape, weight=tape.t, axisym=True), Block(eb, tape, weight=tape.t, axisym=True)],
+                  interfaces=[kapton], robin=[Robin(nodes, areas, h=2000.0, T_ext=20.0)])
+F = model.blocks[0].load(P_e, model.N)                           # W per element -> nodal load
+T = model.run(np.full(model.N, 20.0), t_end=0.5, dt0=1e-4, dT_max=1.0, F_of_t=lambda t0, t1: F, report=rep)
+model.energy                                                     # stored, source, robin, dirichlet, residual (J)
+```
+
+- **Blocks and weights.** A block is a set of lines, triangles (or tetrahedra) with one material law and a
+  weight that makes the element measure a volume. 2D Cartesian: triangles `weight=depth` (1 gives W/m and J/m),
+  a tape seen edge-on is a line block with `weight=thickness * depth`. Axisymmetric (`axisym=True`, coordinates
+  (z, r)): triangles 1, lines the thickness; the circumference is applied for you and results are totals.
+  Blocks that share nodes share temperatures. `axis=` gives a direction per element along which `law.k_perp`
+  applies (the through-thickness direction of a `Layup`).
+- **Insulation between non-matching meshes** is an `Interface` built from `edge_edge` pairs: `h=` a conductance
+  per area (a number or a function of T, for instance `thermal.contact_conductance_wf(rho_ct)` from a measured
+  contact resistivity), or `layer=(thickness, law)`. `width` is the depth of a Cartesian model and
+  `axi_width(pairs, p)` in axisymmetry. `n_layer > 1` resolves the layer through its thickness; do that when
+  its diffusion time t^2 cv / k is not short against what you look at (KNOWN_ISSUES 0.11.0 has numbers).
+  Choose the `gap` of `edge_edge` above the layer thickness and below the distance to the next-nearest edge.
+- **Boundary conditions**: adiabatic by default; `Robin(nodes, areas, h, T_ext)` with `mesh.edge_areas(p, edges,
+  axisym=...)` for the areas; held nodes through `fixed=` and `T_fixed_of_t=`.
+- **Sources**: `F_of_t(t0, t1)` returns the nodal load in W averaged over the step; `qfun(T)` a
+  temperature-dependent one with its derivative. `Block.load` shares an element's power out to its nodes with
+  the same shares as the heat capacity; do not split it equally yourself in axisymmetry.
+- **Steps**: redone at half length when a node moves more than `dT_max`, growing otherwise; or
+  `lte=dict(rtol, atol)`. One step: `model.step(T, dt, F=...)`.
+- **Energy** is booked from the enthalpy: `stored = source - robin + dirichlet + residual` holds to rounding,
+  and `residual` (what Newton left) should be negligible.
+- Not yet: coupling to `Model2D` in one time loop (a quench). The pieces exist on both sides: `Model2D.T` takes
+  a temperature per element, and the loss per element goes into `Block.load`.
+- Example with its report: `examples/pancake_heat_pulse_report.py`. `mesh.line` with the `ne` and `grade` of an
+  `em2d.Sheet` gives the same elements as the electromagnetic model.

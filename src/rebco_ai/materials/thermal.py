@@ -315,3 +315,18 @@ class Layup(Law):
         d = super().info()
         d["layers"] = [dict(thickness_m=t, **m.info()) for t, m in self.layers]
         return d
+
+
+def contact_conductance_wf(rho_ct):
+    """Thermal conductance per unit area (W/m^2 K) of a metallic contact with the areal electrical resistivity
+    rho_ct (Ohm m^2), by Wiedemann-Franz: h = L0 T / rho_ct with L0 = 2.44e-8 W Ohm / K^2. Returns a callable of
+    T, which ``thermal.Interface(h=...)`` and ``thermal.Robin(h=...)`` accept: a measured contact resistivity
+    gives the thermal contact directly.
+
+    An estimate good to a factor, not to a percent. The objection to Wiedemann-Franz for BULK copper (up to
+    1.8 times too high at 30-80 K, phonon-limited scattering in a thick conductor) does not carry over: a
+    contact is a constriction and an interface layer, for which this is the standard estimate and there is no
+    fit to put in its place. It makes the contact more conductive at higher temperature, which for a quench is
+    the unfavourable direction to be wrong in."""
+    rho_ct = float(rho_ct)
+    return lambda T: _L0 * np.asarray(T, float) / rho_ct

@@ -30,10 +30,14 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-26 | same, 20 turns x 50 (N 1000) | same | 7.35 + 16.7 = 24.0 s | 1.26 + 4.97 = 6.2 s | 3.9 | 10 GMRES iterations per Newton system (tolerance 1e-10 for circuit systems), 167 preconditioners |
 | 2026-11-26 | same, 20 turns x 100 (N 2000) | same | 31.7 + 102.7 = 134 s | 4.83 + 31.8 = 36.6 s | 3.7 | 12 GMRES iterations per system, 258 preconditioners for 172 steps: the step grows by 1.3 each time, which ages the preconditioner |
 | 2026-11-26 | same, N 1000, `linear = "direct"` | same | — | run 12.9 s | — | the cross-check path; currents equal to 1e-15 |
+| 2026-11-26 | Heat conduction, copper square 50 x 50 cells (2601 nodes), heated corner, cooled side, 40 steps | same, default threads | 0.38 s | 0.26 s (0.11.0) | 1.5 | Tmax equal to 1e-12; one factorisation for the run, 6 GMRES iterations per Newton system; `time_thermal.py` |
+| 2026-11-26 | same, 150 x 150 (22801 nodes) | same | 3.47 s | 2.23 s | 1.6 | |
+| 2026-11-26 | same, axisymmetric (r = 30-40 mm) | same | 3.48 s | 2.23 s | 1.6 | same algorithm and the same Newton and factorisation counts as the old code; where the gain comes from was not profiled |
 
 Reproduce a PSI row with `python docs/dev/profile_2d/time_psi.py CASE [krylov|direct]`, an axisymmetric one
 with `python docs/dev/profile_2d/time_axi.py NT NE [graded=0] [linear=direct] [old=/path/to/research/code]`, a
-circuit one with `python docs/dev/profile_2d/time_circuit.py NT NE [linear=direct] [old=...]`.
+circuit one with `python docs/dev/profile_2d/time_circuit.py NT NE [linear=direct] [old=...]`, a thermal one with
+`python docs/dev/profile_2d/time_thermal.py N [axi=1] [old=...]`.
 
 **Caveat on the 2026-11-25 rows at N = 4000.** A video call started on the machine during that afternoon. The
 0.8.0 times up to N = 2000 were reproduced several times before and during it and agree. The 0.7.0 time at

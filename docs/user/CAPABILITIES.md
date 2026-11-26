@@ -7,7 +7,8 @@ planned features are marked as such.
 |---|---|---|---|
 | 2D/3D BEM-FEM iron and permanent magnets | planned | | |
 | Mortar coupling between layers | planned | | |
-| 2D/3D thermal, multi-node insulation contacts | planned | | |
+| Heat conduction in 2D, Cartesian (per unit length) and axisymmetric: lines and triangles with a shared nodal temperature, anisotropic layups, enthalpy form (energy exact for any step), temperature-dependent k in a full Newton, thin insulation layers between non-matching meshes as a law or resolved through their thickness, convective cooling, held nodes, lumped links, adaptive or error-driven steps, energy book, run report (`rebco_ai.thermal`) | available | 0.11.0 | `tests/unit/test_thermal.py`, `examples/pancake_heat_pulse_report.py` |
+| 3D thermal (face-to-face and edge-to-face interfaces), electro-thermal coupling (quench) | planned | | |
 | 3D T-V-ψ | planned | | FiQuS benchmark |
 | T-ψ bulk eddy currents | planned | | |
 | Cable generator (stack, Roebel, T², DTM, SCSC, oblong SCSC) | planned | | |
