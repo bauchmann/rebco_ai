@@ -18,9 +18,10 @@ V/m, M in H instead of H/m, energies in J instead of J/m). The model covers the 
 cross-section.
 
 Ported from ``sc2d/model.py`` of the research code: the dense core in both metrics, with prescribed circuit
-currents (``run``) or free ones closed by a network (``step_net``, ``run_circuit``, ``em2d.circuit``). Results
-agree with it to solver tolerance (``tests/unit/test_em2d_model.py``, ``test_em2d_axi.py``,
-``test_em2d_circuit.py``). Not yet ported: iron, H-matrix compression (docs/dev/MIGRATION_MAP.md).
+currents (``run``) or free ones closed by a network (``step_net``, ``run_circuit``, ``em2d.circuit``), and
+with nonlinear iron (``em2d.iron``). Results agree with it to solver tolerance (``tests/unit/test_em2d_model.py``,
+``test_em2d_axi.py``, ``test_em2d_circuit.py``, ``test_em2d_iron.py``). Not yet ported: H-matrix compression
+(docs/dev/MIGRATION_MAP.md).
 
 The Newton systems are not solved as in the research code (a dense solve per iteration) but by GMRES on the
 exact Jacobian with a kept single-precision inverse as preconditioner: see ``_lin_solve``, and
@@ -73,6 +74,9 @@ class Cartesian:
     def check_mesh(self, E, images):
         return None
 
+    def bem_pot(self, A, yc):
+        return A  # the iron's unknown is A_z
+
 
 class Axisymmetric:
     """Revolve the cross-section about the x axis, read as the machine axis z, with y read as the radius r.
@@ -123,6 +127,9 @@ class Axisymmetric:
             raise ValueError("a uniform radial field is not solenoidal in axisymmetry; use aext=")
         return 0.5 * B1 * yc
 
+    def bem_pot(self, A, yc):
+        return yc * A  # the iron's unknown is psi = r A_theta
+
     def check_mesh(self, E, images):
         """Sheets must lie at r >= 0. With a mirror about z = 0 the fundamental domain is z >= 0, and a band
         lying in the plane would be counted twice: a silent factor of two on its current and self inductance."""
@@ -157,9 +164,11 @@ class Sheet:
 
 
 class Model2D:
-    def __init__(self, sheets, groups, images=None, aperture=None, verbose=False, field_ops=True, aext=None, metric="cart"):
+    def __init__(self, sheets, groups, images=None, aperture=None, verbose=False, field_ops=True, aext=None, metric="cart", iron=None):
         """groups: list of dicts {circuit: int, weight: float} -> I_group = weight * I_circuit(t).
         images: ``kernels.log2d.Images`` (mirror symmetry); default none.
+        iron: an ``em2d.iron.Iron`` (nonlinear FEM-BEM iron), which acts on the sheets through its reaction
+        potential and field; it sees the sheet currents and the applied field (``Bext``, ``aext``).
         aperture: dict(x0, y0, R_ref, npts) for field harmonics (Cartesian only).
         field_ops: False builds no self-field operators (Kc is then evaluated without the self field).
         aext: optional callable (t, xc, yc) -> applied potential at the element centres (A_z, or A_theta in the
@@ -169,7 +178,7 @@ class Model2D:
         instance of ``Cartesian`` / ``Axisymmetric``; see ``Axisymmetric`` for what changes."""
         tw = time.time()
         images = log2d.NO_IMAGES if images is None else images
-        self.sheets, self.groups, self.images = sheets, groups, images
+        self.sheets, self.groups, self.images, self.iron = sheets, groups, images, iron
         if isinstance(metric, str):
             if metric not in _METRICS:
                 raise ValueError(f"metric must be 'cart' or 'axi', not {metric!r}")
@@ -313,6 +322,9 @@ class Model2D:
         self._pc = None  # (P, dr, dc): single-precision inverse of the scaled Newton matrix it was built from, and the scaling
         self._pc_fresh, self._pc_extra, self._pc_its0 = False, 0, 0
         self._skip, self._backoff = 0, 1
+        self._iron_G = None  # (U, DU, WD, DU @ WD): the iron's low-rank Jacobian term, kept per linearization
+        if iron is not None:
+            iron.attach(self)
         self.update_kc(np.zeros(self.N), 0.0)
         self.setup_s = time.time() - tw
         if verbose:
@@ -335,9 +347,29 @@ class Model2D:
             A = A + np.asarray(self.aext(t, self.xc, self.yc), float)
         return self.hw * A
 
-    def fields(self, x, t):
+    def _iron_applied(self, t):
+        """The applied potential at the iron's collocation points, in the iron's own unknown (A_z, or
+        psi = r A_theta). Without it the iron would respond to the sheet currents only."""
+        if self.iron is None or (self.Bext is None and self.aext is None):
+            return None
+        px, py = self.iron.xm[:, 0], self.iron.xm[:, 1]
+        A = np.zeros(len(px))
+        if self.Bext is not None:
+            B1, B2 = self.Bext(t)
+            A = A + self.metric.A_uniform(B1, B2, px, py)
+        if self.aext is not None:
+            A = A + np.asarray(self.aext(t, px, py), float)
+        return self.metric.bem_pot(A, py)
+
+    def iron_state(self, x, t=0.0, warm=None):
+        """The iron's magnetostatic state for the sheet currents x and the applied field at time t. The iron
+        has no memory, so this can be evaluated for any recorded x."""
+        return self.iron.solve(self.Dx @ x, warm=warm, A_ext_coll=self._iron_applied(t))
+
+    def fields(self, x, t, iron_state=None):
         """(Bx, By) at the element centres, (Bz, Br) in the axisymmetric metric: self field (average of both
-        sides of the sheet) + uniform applied field. The field of ``aext`` is NOT included: a model driven
+        sides of the sheet) + the iron's reaction field (at ``iron_state``, default the state of the last
+        accepted step) + uniform applied field. The field of ``aext`` is NOT included: a model driven
         through ``aext`` with a field-dependent Kc sees only its self field in Kc (as in the research code)."""
         c = self._self_field
         if c is not None and np.array_equal(c[0], x):  # the residual and the Kc Jacobian ask at the same x
@@ -347,13 +379,21 @@ class Model2D:
             bx = self.Bxo @ K
             by = self.Byo @ K
             self._self_field = (x.copy(), bx, by)
+        bx, by = bx.copy(), by.copy()  # never hand out the cached arrays
+        if self.iron is not None:
+            st = iron_state if iron_state is not None else self.iron.state
+            if st is not None:
+                bxi, byi = self.iron.B_sheets(st)
+                bx += bxi
+                by += byi
         if self.Bext is not None:
             Bx, By = self.Bext(t)
-            return bx + Bx, by + By
-        return bx.copy(), by.copy()  # never hand out the cached arrays
+            bx += Bx
+            by += By
+        return bx, by
 
-    def update_kc(self, x, t):
-        bx, by = self.fields(x, t)
+    def update_kc(self, x, t, iron_state=None):
+        bx, by = self.fields(x, t, iron_state)
         Bt = bx * self.t[:, 0] + by * self.t[:, 1]
         Bn = bx * self.n[:, 0] + by * self.n[:, 1]
         kc_old = self.kc.copy()
@@ -374,16 +414,21 @@ class Model2D:
         return E, dE
 
     # ------------------------------------------------------------------------------------------- one step
-    def residual(self, x, x_old, dt, t, t_old):
+    def residual(self, x, x_old, dt, t, t_old, Ar_old=None, iron_state=None):
         K = self.Dx @ x
         E, dE = self.Efield(K)
-        a = self.M @ (x - x_old) / dt + self.Dx.T @ (self.hw * E + (self.Aext_int(t) - self.Aext_int(t_old)) / dt)
-        return a, dE
+        v = self.hw * E + (self.Aext_int(t) - self.Aext_int(t_old)) / dt
+        if self.iron is not None:
+            v += (self.iron.Ar_sheets(iron_state) - (0.0 if Ar_old is None else Ar_old)) / dt
+        return self.M @ (x - x_old) / dt + self.Dx.T @ v, dE
 
-    def step(self, x_old, t_old, t, I_groups, kappa_iters=3, kappa_tol=1e-4, tol=1e-8, maxit=60, x_guess=None, u0=None):
+    def step(self, x_old, t_old, t, I_groups, kappa_iters=3, kappa_tol=1e-4, tol=1e-8, maxit=60, x_guess=None, u0=None, Ar_old=None):
         """Implicit Euler step t_old -> t with group currents I_groups(t); returns x, u, info.
         Newton with a backtracking line search on the residual norm; the start value satisfies the group
-        currents exactly (current increments added as uniform K), so every Newton update keeps them."""
+        currents exactly (current increments added as uniform K), so every Newton update keeps them.
+        With iron: Ar_old is its reaction potential on the sheets at t_old (``iron.Ar_sheets``); the iron is
+        solved at every residual evaluation and its linearization enters the Jacobian; info["iron"] is its
+        state at the solution."""
         dt = t - t_old
         x = self._project_currents((x_old if x_guess is None else x_guess).copy(), I_groups)
         Dx = self.Dx
@@ -393,46 +438,52 @@ class Model2D:
         scale = max(np.max(np.abs(I_groups)) if len(I_groups) else 0.0, float(np.max(self.kc * self.h)), 1e-3)
         jcn = self.jc_newton and self.jc_field_dep
 
+        iron_state = None
+
         def res(xx, uu):
+            st = self.iron_state(xx, t, warm=iron_state) if self.iron is not None else None
             if jcn:  # Kc consistent with the current iterate
-                self.update_kc(xx, t)
-            a, dE = self.residual(xx, x_old, dt, t, t_old)
-            return a + self.C.T @ uu, dE
+                self.update_kc(xx, t, st)
+            a, dE = self.residual(xx, x_old, dt, t, t_old, Ar_old, st)
+            return a + self.C.T @ uu, dE, st
 
         for _kit in range(1 if jcn else max(1, kappa_iters)):
-            r1, dE = res(x, u)
+            r1, dE, iron_state = res(x, u)
             f0 = np.linalg.norm(r1)
             for _it in range(maxit):
-                R = self._kc_jacobian(x, t, dE) if jcn else None
-                d = self._lin_solve(dt, dE, -np.concatenate([r1, self.C @ x - I_groups]), R)
+                UW = self.iron.linearization(iron_state) if self.iron is not None else None
+                R = self._kc_jacobian(x, t, dE, iron_state) if jcn else None
+                d = self._lin_solve(dt, dE, -np.concatenate([r1, self.C @ x - I_groups]), R, UW=UW)
                 dx, du = d[: self.N], d[self.N :]
                 if np.max(np.abs(dx)) < tol * scale:  # converged: take the (tiny) full step
                     x = x + dx
                     u = u + du
                     nN += 1
-                    r1, dE = res(x, u)
+                    r1, dE, iron_state = res(x, u)
                     break
                 ratio = np.max(np.abs(Dx @ dx)[self.pl_mask] / self.kc[self.pl_mask], initial=0.0)
                 lam = 1.0 if ratio < 2.0 else 2.0 / ratio
                 for ls in range(12):
                     xt = x + lam * dx
                     ut = u + lam * du
-                    r1t, dEt = res(xt, ut)
+                    r1t, dEt, stt = res(xt, ut)
                     ft = np.linalg.norm(r1t)
                     if ft <= (1.0 - 1e-4 * lam) * f0 or ls == 11:
                         break
                     lam *= 0.5
-                x, u, r1, dE, f0 = xt, ut, r1t, dEt, ft
+                x, u, r1, dE, iron_state, f0 = xt, ut, r1t, dEt, stt, ft
                 nN += 1
             else:
                 ok = False
             if kappa_iters <= 1 or jcn:
                 break
-            ch = self.update_kc(x, t)
+            ch = self.update_kc(x, t, iron_state)
             if ch < kappa_tol:
                 break
         self.stats["newton"] += nN
-        return x, u, dict(newton=nN, ok=ok)
+        if iron_state is not None and not iron_state["converged"]:
+            ok = False  # the iron's own Newton did not converge: the step is redone shorter
+        return x, u, dict(newton=nN, ok=ok, iron=iron_state)
 
     # ------------------------------------------------------------------------- steps with free circuits
     def circuit_voltage(self, u, I, I_old, dt):
@@ -441,7 +492,7 @@ class Model2D:
         return self.Vu @ u + self.Llump @ (np.asarray(I, float) - I_old) / dt
 
     def step_net(self, x_old, t_old, t, I_presc, net, I_old, z_old, x_guess=None, u0=None, I_guess=None,
-                 z_guess=None, tol=1e-8, maxit=60):  # fmt: skip
+                 z_guess=None, tol=1e-8, maxit=60, Ar_old=None):  # fmt: skip
         """Implicit Euler step t_old -> t with a circuit network (``em2d.circuit``) closing the circuits in
         ``net.free``; the others carry ``I_presc`` (nc,), whose entries for the free circuits are ignored.
         ``net.nz`` extra network unknowns z; ``net.rows(t, dt, V, I, z, z_old)`` -> r (len(free) + nz,),
@@ -470,14 +521,17 @@ class Model2D:
         A0[:, :nfc] = -self.Wgc[:, fc]
         jcn = self.jc_newton and self.jc_field_dep
 
-        def res(xx, uu, II, zz):
-            if jcn:
-                self.update_kc(xx, t)
-            a, dE = self.residual(xx, x_old, dt, t, t_old)
-            r3, jV, jI, jz = net.rows(t, dt, self.circuit_voltage(uu, II, I_old, dt), II, zz, z_old)
-            return a + self.C.T @ uu, self.C @ xx - self.Wgc @ II, r3, (jV, jI, jz), dE
+        iron_state = None
 
-        r1, r2, r3, J3, dE = res(x, u, I, z)
+        def res(xx, uu, II, zz):
+            st = self.iron_state(xx, t, warm=iron_state) if self.iron is not None else None
+            if jcn:
+                self.update_kc(xx, t, st)
+            a, dE = self.residual(xx, x_old, dt, t, t_old, Ar_old, st)
+            r3, jV, jI, jz = net.rows(t, dt, self.circuit_voltage(uu, II, I_old, dt), II, zz, z_old)
+            return a + self.C.T @ uu, self.C @ xx - self.Wgc @ II, r3, (jV, jI, jz), dE, st
+
+        r1, r2, r3, J3, dE, iron_state = res(x, u, I, z)
         f0 = np.linalg.norm(r1)
         # The linear constraints (group currents, circuit rows) are "open" until a full Newton step has closed
         # them; while they are, the step is taken as it is and the line search, which watches the field
@@ -488,10 +542,11 @@ class Model2D:
         nN = 0
         ok = True
         for _it in range(maxit):
-            R = self._kc_jacobian(x, t, dE) if jcn else None
+            UW = self.iron.linearization(iron_state) if self.iron is not None else None
+            R = self._kc_jacobian(x, t, dE, iron_state) if jcn else None
             jV, jI, jz = J3
             ext = (A0, jV @ self.Vu, np.hstack([jI[:, fc] + jV @ self.Llump[:, fc] / dt, jz]))
-            d = self._lin_solve(dt, dE, -np.concatenate([r1, r2, r3]), R, ext)
+            d = self._lin_solve(dt, dE, -np.concatenate([r1, r2, r3]), R, ext, UW=UW)
             dx, du = d[:N], d[N : N + ng]
             dI = np.zeros(self.nc)
             dI[fc] = d[N + ng : N + ng + nfc]
@@ -500,41 +555,41 @@ class Model2D:
             if small < tol * scale:  # converged: take the (tiny) full step
                 x, u, I, z = x + dx, u + du, I + dI, z + dz
                 nN += 1
-                r1, r2, r3, J3, dE = res(x, u, I, z)
+                r1, r2, r3, J3, dE, iron_state = res(x, u, I, z)
                 break
             ratio = np.max(np.abs(Dx @ dx)[self.pl_mask] / self.kc[self.pl_mask], initial=0.0)
             lam = 1.0 if ratio < 2.0 else 2.0 / ratio
             lin_open = np.max(np.abs(r2), initial=0.0) > thr2 or np.max(np.abs(r3), initial=0.0) > thr3
             for ls in range(12):
                 xt, ut, It, zt = x + lam * dx, u + lam * du, I + lam * dI, z + lam * dz
-                r1t, r2t, r3t, J3t, dEt = res(xt, ut, It, zt)
+                r1t, r2t, r3t, J3t, dEt, stt = res(xt, ut, It, zt)
                 ft = np.linalg.norm(r1t)
                 if lin_open or ft <= (1.0 - 1e-4 * lam) * f0 or ls == 11:
                     break
                 lam *= 0.5
-            x, u, I, z, r1, r2, r3, J3, dE, f0 = xt, ut, It, zt, r1t, r2t, r3t, J3t, dEt, ft
+            x, u, I, z, r1, r2, r3, J3, dE, iron_state, f0 = xt, ut, It, zt, r1t, r2t, r3t, J3t, dEt, stt, ft
             nN += 1
         else:
             ok = False
-        ok = ok and bool(np.all(np.isfinite(x)))
+        ok = ok and bool(np.all(np.isfinite(x))) and (iron_state is None or iron_state["converged"])
         self.stats["newton"] += nN
         V = self.circuit_voltage(u, I, I_old, dt)
-        return x, u, I, z, V, dict(newton=nN, ok=ok, r3=float(np.max(np.abs(r3), initial=0.0)))
+        return x, u, I, z, V, dict(newton=nN, ok=ok, r3=float(np.max(np.abs(r3), initial=0.0)), iron=iron_state)
 
-    def step_circ(self, x_old, t_old, t, I_presc, free, I_old, x_guess=None, u0=None, I_guess=None, tol=1e-8, maxit=60):
+    def step_circ(self, x_old, t_old, t, I_presc, free, I_old, x_guess=None, u0=None, I_guess=None, tol=1e-8, maxit=60, Ar_old=None):
         """``step_net`` for independent circuit rows: free = {c: (alpha, beta, gamma)} with
         alpha V_c + beta I_c + gamma = 0 (``circuit.Diagonal``). Returns x, u, I, V, info."""
         from .circuit import Diagonal
 
         x, u, I, _, V, info = self.step_net(x_old, t_old, t, I_presc, Diagonal(free, self.nc), I_old, np.zeros(0), x_guess=x_guess,
-                                            u0=u0, I_guess=I_guess, tol=tol, maxit=maxit)  # fmt: skip
+                                            u0=u0, I_guess=I_guess, tol=tol, maxit=maxit, Ar_old=Ar_old)  # fmt: skip
         return x, u, I, V, info
 
-    def _kc_jacobian(self, x, t, dE):
+    def _kc_jacobian(self, x, t, dE, iron_state=None):
         """Element-space term of the Jacobian from Kc(B(K)): R = diag(h dE/dkc) dkc/dB . dB/dK (self field; the
-        applied field is not differentiated). E depends on K/kc only: dE/dkc = -(K/kc) dE/dK.
+        iron's and the applied field are not differentiated). E depends on K/kc only: dE/dkc = -(K/kc) dE/dK.
         Returns (cx, cy) with R = diag(cx) Bxo + diag(cy) Byo; the dense R is never formed."""
-        bx, by = self.fields(x, t)
+        bx, by = self.fields(x, t, iron_state)
         Bt = bx * self.t[:, 0] + by * self.t[:, 1]
         Bn = bx * self.n[:, 0] + by * self.n[:, 1]
         dkt = np.zeros(self.Ne)
@@ -583,9 +638,18 @@ class Model2D:
         dr[N + ng :], dc[N + ng :] = rq, cq
         return dr, dc
 
-    def _newton_matrix(self, dt, hd, R, dr, dc, dtype, ext=None):
+    def _iron_term(self, UW):
+        """(DU, WD, DU @ WD) of the iron's Jacobian term Dx^T U W Dx, kept while the linearization is the same."""
+        c = self._iron_G
+        if c is None or c[0] is not UW[0]:
+            DU = np.asarray(self.DxT @ UW[0])
+            WD = np.asarray(self.Dx.T @ UW[1].T).T
+            c = self._iron_G = (UW[0], DU, WD, DU @ WD)
+        return c[1], c[2], c[3]
+
+    def _newton_matrix(self, dt, hd, R, dr, dc, dtype, ext=None, G=None):
         """Dense dr [J C^T 0; C 0 A0; 0 B1 D] dc in the given precision; (A0, B1, D) = ``ext``, the circuit
-        border, absent for prescribed currents."""
+        border, absent for prescribed currents; G: the iron's term Dx^T U W Dx (added to J as G / dt)."""
         N, ng = self.N, self.ng
         nf = N + ng
         n = nf + (0 if ext is None else ext[0].shape[1])
@@ -597,6 +661,8 @@ class Model2D:
         else:
             newton_matrix(A, self.M, 1.0 / dt, hd, d, self.Dx.indptr, self.Dx.indices, self.Dx.data, True, R[0], R[1],
                           self.Bxo, self.Byo, np.empty(self.Ne), np.empty(N))  # fmt: skip
+        if G is not None:
+            A[:N, :N] += (d[:N, None] / dt) * G * d[None, :N]
         cs = d[N:, None] * self._Cd * d[None, :N]
         A[N:nf, :N] = cs
         A[:N, N:nf] = cs.T
@@ -609,8 +675,9 @@ class Model2D:
             A[nf:, nf:] = dr[nf:, None] * ext[2] * dc[None, nf:]
         return A
 
-    def _lin_solve(self, dt, dE, rhs, R=None, ext=None):
-        """Newton system [J C^T; C 0] d = rhs, J = M/dt + Dx^T diag(h dE) Dx (+ the Kc(B) term, R = (cx, cy)).
+    def _lin_solve(self, dt, dE, rhs, R=None, ext=None, UW=None):
+        """Newton system [J C^T; C 0] d = rhs, J = M/dt + Dx^T diag(h dE) Dx (+ the Kc(B) term, R = (cx, cy);
+        + the iron's Dx^T U W Dx / dt, UW = its linearization, of rank = number of interface edges).
         ``ext`` = (A0, B1, D) borders it with the free circuit currents and network unknowns q:
         [J C^T 0; C 0 A0; 0 B1 D] [dx; du; dq] = rhs (``step_net``).
 
@@ -635,10 +702,11 @@ class Model2D:
         st, kr = self.stats, self.krylov
         eta = kr["eta"] if ext is None else min(kr["eta"], kr["eta_circuit"])
         st["linear_solves"] += 1
+        DU, WD, G = self._iron_term(UW) if UW is not None else (None, None, None)
 
         def direct():
             dr, dc = self._scaling(dt, hd, ext)
-            A = self._newton_matrix(dt, hd, R, dr, dc, np.float64, ext)
+            A = self._newton_matrix(dt, hd, R, dr, dc, np.float64, ext, G)
             st["factorisations"] += 1
             st["direct_solves"] += 1
             # LAPACK's warning of a matrix singular to working precision is counted, not printed: it happens at
@@ -664,7 +732,7 @@ class Model2D:
 
         def build():
             dr, dc = self._scaling(dt, hd, ext)
-            A = self._newton_matrix(dt, hd, R, dr, dc, np.float32, ext)
+            A = self._newton_matrix(dt, hd, R, dr, dc, np.float32, ext, G)
             st["factorisations"] += 1
             st["preconditioners"] += 1
             self._pc_fresh, self._pc_extra = True, 0
@@ -686,6 +754,8 @@ class Model2D:
                 e += R[0] * (self.Bxo @ Kv) + R[1] * (self.Byo @ Kv)
             y = np.empty_like(v)
             y[:N] = Mm @ vx
+            if DU is not None:
+                y[:N] += DU @ (WD @ vx)
             y[:N] *= inv_dt
             y[:N] += DxT @ e + CT @ v[N:nf]
             y[N:nf] = C @ vx
@@ -755,6 +825,10 @@ class Model2D:
         Ig = self.group_currents(currents(t))
         x = self._project_currents(x, Ig)
         self.update_kc(x, t)
+        Ar = None
+        if self.iron is not None:
+            self.iron.state = self.iron_state(x, t)
+            Ar = self.iron.Ar_sheets(self.iron.state)
         Q = 0.0
         Qel = np.zeros(self.Ne)
         Wsrc = 0.0
@@ -833,7 +907,7 @@ class Model2D:
             if x_prev is not None:
                 guess = x + (x - x_prev) * min(dt / dt_prev, 2.0)
             kc_save = self.kc.copy()
-            xn, un, info = self.step(x, t, t1, Ig1, kappa_iters=kappa_iters, x_guess=guess, u0=u)
+            xn, un, info = self.step(x, t, t1, Ig1, kappa_iters=kappa_iters, x_guess=guess, u0=u, Ar_old=Ar)
             nnewt += info["newton"]
             if not info["ok"] and dt > dt_min:
                 self.kc = kc_save
@@ -863,6 +937,11 @@ class Model2D:
             dxn = xn - x
             Dnum += 0.5 * float(dxn @ (self.M @ dxn))  # implicit-Euler numerical dissipation
             Wext += float(K @ (self.Aext_int(t1) - self.Aext_int(t)))
+            if self.iron is not None:
+                self.iron.state = info["iron"]
+                Ar_new = self.iron.Ar_sheets(info["iron"])
+                Dnum += 0.5 * float((self.Dx @ dxn) @ (Ar_new - Ar))  # the iron's share (exact for linear iron)
+                Ar = Ar_new
             x_prev, dt_prev = x, dt
             x, u, t = xn, un, t1
             nsteps += 1
@@ -961,6 +1040,10 @@ class Model2D:
         if len(z) != net.nz:
             raise ValueError(f"the network has {net.nz} unknowns z, the state has {len(z)}")
         self.update_kc(x, t)
+        Ar = None
+        if self.iron is not None:
+            self.iron.state = self.iron_state(x, t)
+            Ar = self.iron.Ar_sheets(self.iron.state)
         jcn = self.jc_newton and self.jc_field_dep
         w_el = self.hw * self.ell_e
 
@@ -1025,7 +1108,7 @@ class Model2D:
                 f = min(h / dt_prev, 2.0)
                 xg, Ig = x + (x - x_prev) * f, I + (I - I_prev) * f
             kc_save = self.kc.copy()
-            xn, un, In, zn, Vn, info = self.step_net(x, t, t1, Ip, net, I, z, x_guess=xg, u0=u, I_guess=Ig)
+            xn, un, In, zn, Vn, info = self.step_net(x, t, t1, Ip, net, I, z, x_guess=xg, u0=u, I_guess=Ig, Ar_old=Ar)
             nnewt += info["newton"]
             if not info["ok"]:
                 self.kc = kc_save
@@ -1043,6 +1126,9 @@ class Model2D:
                     nrej += 1
                     dt = ctl.retry_dt(h, r_lte)
                     continue
+            if self.iron is not None:
+                self.iron.state = info["iron"]
+                Ar = self.iron.Ar_sheets(info["iron"])
             if not jcn:
                 self.update_kc(xn, t1)  # Kc lags the field by one step
             P = powers(xn, In, zn, t1)
@@ -1140,8 +1226,10 @@ class Model2D:
     def record(self, x, t, u, Q, Qel, Wsrc):
         r = dict(t=t, x=x.copy(), u=u.copy(), I=x[self.n_int :].copy(), Q=Q * self.n_copies, Qel=Qel.copy(),
                  Wsrc=Wsrc * self.n_copies, W=self.energy(x))  # fmt: skip
+        if self.iron is not None:  # the state of the step just accepted
+            r["Wtot"] = self.energy_total(x, self.iron.state)
         if self.ap is not None:
-            r["C"] = self.harmonics(x)
+            r["C"] = self.harmonics(x, iron_state=None if self.iron is None else self.iron.state)
         return r
 
     # ------------------------------------------------------------------------------------------- run report
@@ -1162,6 +1250,20 @@ class Model2D:
         for law in self.law_of.values():
             n_el = len(self.law_elems[id(law)])
             rep.add_material(law, role=f"sheet law of {n_el} elements")
+        if self.iron is not None:
+            fe = self.iron
+            me = fe.mesh
+            rep.add_geometry_2d({"iron-air interface (boundary elements)": me.p[me.iface]}, {"iron (finite elements)": list(me.p[me.tri[:20000]])},
+                                points={"held nodes (A = 0)": me.p[me.dir_nodes]} if len(me.dir_nodes) else None,
+                                title="Iron: fundamental domain", params=dict(metric=fe.metric.name, triangles=len(me.tri), nodes=len(me.p), free_nodes=fe.nf,
+                                interface_edges=fe.Nb, held_nodes=len(me.dir_nodes), images=[list(tm) for tm in fe.images.terms]))  # fmt: skip
+            rep.add_material(fe.bh, role="iron B-H curve")
+            if fe.bh.points is not None:
+                Bp = np.linspace(0.0, max(2.5, 1.1 * fe.bh.points[0][-1]), 300)
+                rep.add_figure("Iron B-H curve as interpolated", dict(data=[
+                    dict(type="scatter", mode="lines", x=fe.bh.H_of_B(Bp), y=Bp, name="nu(B^2) interpolant"),
+                    dict(type="scatter", mode="markers", x=fe.bh.points[1], y=fe.bh.points[0], name="given points")],
+                    layout=dict(xaxis=dict(title="H (A/m)", type="log"), yaxis=dict(title="B (T)"), height=420)))  # fmt: skip
         rep.add_solver_settings(dict(
             formulation="thin conical bands revolved about the axis, stream function per band (K = dg/ds), Galerkin ring-kernel integral "
             "equation with the circumference 2 pi r as element weight; totals (V, H, J)" if axi
@@ -1175,6 +1277,10 @@ class Model2D:
             "preconditioned by a single-precision inverse of an earlier Newton matrix; dense double-precision solve where "
             "single precision cannot invert the matrix (counters: direct_solves, poor_preconditioners)",
             linear_solver_settings=dict(self.krylov, linear=self.linear),
+            iron=None if self.iron is None else dict(
+                formulation="P1 finite elements in the iron (total potential, nu(|B|^2)) coupled to collocation boundary elements on the "
+                "iron-air interface; solved to convergence at every residual evaluation of the sheet solver; its linearization is a "
+                "low-rank term of the sheet solver's Jacobian", newton_tolerance=self.iron.tol, setup_time_s=round(self.iron.setup_s, 3)),
             newton_tolerance="max |dx| < 1e-8 of the current scale", stepping=stepping or {}, setup_time_s=round(self.setup_s, 3)))  # fmt: skip
 
     def report_results(self, rep, trace, x, u, nsteps, nrej, stats0, partial=False):
@@ -1201,6 +1307,11 @@ class Model2D:
         rep.add_figure("Current density at the last time, K / Kc" + (" (first 40 sheets)" if len(self.sheets) > 40 else ""),
                        dict(data=tr, layout=dict(xaxis=dict(title="position along the sheet (0..1)"), yaxis=dict(title="K / Kc"), height=420)))  # fmt: skip
         rep.rec["counters"] = dict(steps=nsteps, rejected_steps=nrej, **{k: self.stats[k] - stats0[k] for k in self.stats})
+        if self.iron is not None:
+            rep.rec["counters"].update({f"iron_{k}": v for k, v in self.iron.stats.items()})
+            b = np.sqrt(self.iron.state["b2"])
+            rep.add_result("Field in the iron at the last time", np.sort(b), {"|B| per triangle, sorted (T)": np.arange(1, len(b) + 1) / len(b)},
+                           xlabel="|B| (T)", ylabel="fraction of triangles below")  # fmt: skip
         rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[model] ")]
         rep.add_scalar("[model] loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J" if self.metric.axisym else "J/m")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")
@@ -1211,14 +1322,31 @@ class Model2D:
         axisymmetric metric."""
         return 0.5 * float(x @ (self.M @ x)) * self.n_copies
 
-    def shielded_state(self, I_groups):
-        """Fully screened (E = 0) state carrying the group currents: [M C^T; C 0][x; u] = [0; I]."""
+    def shielded_state(self, I_groups, t=0.0):
+        """Fully screened (E = 0) state carrying the group currents: [M C^T; C 0][x; u] = [0; I]. With iron:
+        M plus the iron's contribution linearised at zero field (exact for linear iron)."""
         A = np.zeros((self.N + self.ng, self.N + self.ng))
         A[: self.N, : self.N] = self.M
+        if self.iron is not None:
+            st = self.iron.solve(np.zeros(self.Ne))
+            A[: self.N, : self.N] += self._iron_term(self.iron.linearization(st, rel_change=0.0))[2]
         A[: self.N, self.N :] = self.C.T.toarray()
         A[self.N :, : self.N] = self.C.toarray()
         rhs = np.concatenate([np.zeros(self.N), I_groups])
-        return sla.solve(A, rhs, check_finite=False, overwrite_a=True)[: self.N]
+        x = sla.solve(A, rhs, check_finite=False, overwrite_a=True)[: self.N]
+        if self.iron is not None:
+            self.iron.state = self.iron_state(x, t)
+        return x
+
+    def energy_total(self, x, iron_state=None, t=0.0):
+        """Magnetic energy (full cross-section, or the whole magnet in axisymmetry) including the iron:
+        W = 1/2 int A J, with A including the iron's reaction, + int_iron (w(B) - B.H / 2). Without iron this
+        is ``energy``. Not meaningful with an applied field (its sources are not in the model)."""
+        W = 0.5 * float(x @ (self.M @ x))
+        if self.iron is not None:
+            st = iron_state if iron_state is not None else self.iron_state(x, t)
+            W += 0.5 * float((self.Dx @ x) @ self.iron.Ar_sheets(st)) + self.iron.iron_energy_correction(st)
+        return W * self.n_copies
 
     def inductance_uniform(self, chunk_bytes=2e8):
         """Energy-consistent circuit inductances (H/m, times the groups' ``ell``; H in the axisymmetric metric,
@@ -1238,10 +1366,12 @@ class Model2D:
             L[:, c0 : c0 + cb] = np.asarray(A1.T @ MX)
         return L
 
-    def harmonics(self, x, nmax=15):
+    def harmonics(self, x, nmax=15, iron_state=None):
         """B_n + i A_n (T) at R_ref, n = 1..nmax (European convention B_y + i B_x = sum (B_n + i A_n)
-        (z/R)^(n-1)), of the sheet currents. The applied field is not included, and since a uniform applied
-        field is an n = 1 term that rescales every normalised harmonic, the call is refused when one is set.
+        (z/R)^(n-1)), of the sheet currents and, if the model has iron, of the iron's reaction to them
+        (``iron_state``: its state for x; computed if not given). The applied field is not included, and since
+        a uniform applied field is an n = 1 term that rescales every normalised harmonic, the call is refused
+        when one is set.
 
         Mirror images force terms to zero identically, whatever the conductor does, and which ones depends on
         the symmetry AND on where the aperture sits. Comparing a forced zero with a measurement is not a
@@ -1263,6 +1393,9 @@ class Model2D:
         K = self.Dx @ x
         bx = self.ap["Bx"] @ K
         by = self.ap["By"] @ K
+        if self.iron is not None:
+            bxi, byi = self.iron.B_points(iron_state if iron_state is not None else self.iron_state(x), self.ap["px"], self.ap["py"])
+            bx, by = bx + bxi, by + byi
         c = np.fft.fft(by + 1j * bx) / len(bx)
         return c[:nmax]
 
@@ -1285,10 +1418,19 @@ class Model2D:
         if not self.metric.axisym:
             raise NotImplementedError(f"{what} is axisymmetric; this model was built with metric='cart'")
 
-    def field_at(self, x, pz, pr, t=None):
-        """(Bz, Br) at arbitrary points (T): the field of the sheet currents and, if a time ``t`` is given, the
-        applied field at that time (``Bext``, and ``aext`` differentiated numerically). Points on the axis
-        are allowed (pr = 0); there the field of ``aext`` is not added (it is formed as (1/r) d(r A)/dr)."""
+    def _iron_for_post(self, x, t, iron_state):
+        if iron_state is not None:
+            return iron_state
+        if t is None and (self.Bext is not None or self.aext is not None):
+            raise ValueError("this model has iron and an applied field: give t (the iron's state depends on the applied field) or iron_state")
+        return self.iron_state(x, 0.0 if t is None else t)
+
+    def field_at(self, x, pz, pr, t=None, iron_state=None):
+        """(Bz, Br) at arbitrary points IN THE AIR (T): the field of the sheet currents, of the iron's reaction
+        if the model has iron (at ``iron_state``, computed for x if not given), and, if a time ``t`` is given,
+        the applied field at that time (``Bext``, and ``aext`` differentiated numerically). Points on the
+        axis are allowed (pr = 0); there the field of ``aext`` is not added (it is formed as (1/r) d(r A)/dr).
+        Inside the iron use ``iron.B_iron``."""
         self._require_axi("field_at")
         pz, pr = np.broadcast_arrays(np.atleast_1d(np.asarray(pz, float)), np.atleast_1d(np.asarray(pr, float)))
         shape = pz.shape
@@ -1297,6 +1439,9 @@ class Model2D:
         K = self.Dx @ x
         Bz = MU0 * (bz @ K)
         Br = MU0 * (br @ K)
+        if self.iron is not None:
+            bzi, bri = self.iron.B_points(self._iron_for_post(x, t, iron_state), pz, pr)
+            Bz, Br = Bz + bzi, Br + bri
         if t is not None:
             if self.Bext is not None:
                 Bz = Bz + self.Bext(t)[0]
@@ -1308,18 +1453,24 @@ class Model2D:
                 Br = Br - np.where(pr > 0.0, (psi(pz + d, rr) - psi(pz - d, rr)) / (2 * d) / rr, 0.0)
         return Bz.reshape(shape), Br.reshape(shape)
 
-    def bz_axis(self, x, z, t=None):
+    def bz_axis(self, x, z, t=None, iron_state=None):
         """B_z (T) on the axis: what a Hall probe in the bore of a solenoid reads."""
         z = np.atleast_1d(np.asarray(z, float))
-        return self.field_at(x, z, np.zeros_like(z), t=t)[0]
+        return self.field_at(x, z, np.zeros_like(z), t=t, iron_state=iron_state)[0]
 
-    def psi_at(self, x, pz, pr):
-        """psi = r A_theta (T m^2 per radian) of the sheet currents: its contours are the field lines, and
-        2 pi psi is the flux through the circle of radius pr at pz."""
+    def psi_at(self, x, pz, pr, iron_state=None):
+        """psi = r A_theta (T m^2 per radian) of the sheet currents and of the iron's reaction to them (points
+        in the air): its contours are the field lines, and 2 pi psi is the flux through the circle of radius
+        pr at pz. The applied field is not included."""
         self._require_axi("psi_at")
         pz, pr = np.broadcast_arrays(np.atleast_1d(np.asarray(pz, float)), np.atleast_1d(np.asarray(pr, float)))
         P = ring.psi_points_axi(pz.ravel(), pr.ravel(), self.E, images=self.images)
-        return (MU0 * (P @ (self.Dx @ x))).reshape(pz.shape)
+        psi = MU0 * (P @ (self.Dx @ x))
+        if self.iron is not None:
+            if iron_state is None and (self.Bext is not None or self.aext is not None):
+                raise ValueError("psi_at with iron and an applied field: give iron_state (model.iron_state(x, t))")
+            psi = psi + self.iron.A_points(iron_state if iron_state is not None else self.iron_state(x), pz.ravel(), pr.ravel())
+        return psi.reshape(pz.shape)
 
     def moment_z(self, x):
         """Axial magnetic moment (A m^2) of the FULL magnet: m_z = int pi r^2 dI = sum pi r_c^2 K h. A total,

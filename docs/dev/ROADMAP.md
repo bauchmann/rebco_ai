@@ -30,10 +30,14 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       open: compression
 - [x] Solver options 1-3 of `PROFILE_2D.md`, taken together as a Newton-Krylov solve with a kept
       single-precision inverse (0.8.0, 2026-11-25): 3.2-5.7x on the PSI stack at N = 500-4000, losses equal to
-      1e-13. Open: HTS14-size timing (needs iron); GPU dense back-end (option 4) only if that is not enough
+      1e-13. HTS14-size timing: done with the iron (0.12.0, `PERFORMANCE.md`). Open: GPU dense back-end (option 4)
+      only if that is not enough
 - [~] Reference: PSI 5-tape straight stack (E1–E3) done (`tests/reference/test_psi_stack.py`); 14 T block-coil
-      cross-section (`../block_benchmark`) needs iron
-- [ ] BEM-FEM non-linear iron and permanent magnets
+      cross-section (`../block_benchmark`): runs and matches (`time_hts14.py`), not yet a test in this repository
+- [x] BEM-FEM non-linear iron (0.12.0, 2026-11-26): `em2d.iron`, both metrics, with the axisymmetric
+      double-layer kernel corrected; HTS14 reproduced to 14 digits. Open: permanent magnets (not in the research
+      code's 2D solver); the HTS14 benchmark as a reference-tier test (its definition is not cleared for this
+      repository)
 - [ ] Mortar coupling between layers
 - [x] 2D thermal (0.11.0, 2026-11-26): `heatfem` and the 2D part of `heat_iface` ported as `rebco_ai.thermal`,
       Cartesian and axisymmetric, resolved insulation layers now tested in 2D in both; `sc2d/thermal2d.py`

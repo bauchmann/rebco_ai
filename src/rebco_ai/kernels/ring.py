@@ -475,3 +475,168 @@ def psi_points_axi(pz, pr, F, order=8, chunk=200000, images=None):
         for i0 in range(0, len(pz), rows):
             out[i0 : i0 + rows] += sg * seg_psi_axi(pz[i0 : i0 + rows, None], pr[i0 : i0 + rows, None], Fm[None, :, :], order=order)
     return out
+
+
+# ------------------------------------------------------------------------- double layer (the iron's boundary)
+def _dl_coefficients(pr, rf, nr, near):
+    """Coefficients of the two subtracted pieces at field radius pr: c1 (on the Cartesian double layer) and c2
+    (on the logarithm). Both go like sqrt(pr): d c / d pr = c / (2 pr)."""
+    a0 = np.where(near, np.sqrt(np.where(pr > 0.0, pr, 1.0) * rf), 0.0)
+    return np.where(near, a0 / rf, 0.0), np.where(near, nr * a0 / (2.0 * rf * rf), 0.0)
+
+
+def _dl_graded_rule(pz, pr, f, levels=20, n=8):
+    """Quadrature nodes and weights on [0, 1] per (point, edge) pair, graded geometrically towards the foot of
+    the point on the edge: panels [s0 +- 2^-j, s0 +- 2^-(j+1)], j = 0..levels, n Gauss points each. For an
+    integrand that is smooth on the scale of the distance to the foot. Shapes (npairs, panels * n)."""
+    fz1, fr1, fz2, fr2 = f[..., 0], f[..., 1], f[..., 2], f[..., 3]
+    L2 = (fz2 - fz1) ** 2 + (fr2 - fr1) ** 2
+    s0 = np.clip(((pz - fz1) * (fz2 - fz1) + (pr - fr1) * (fr2 - fr1)) / L2, 0.0, 1.0)
+    off = 0.5 ** np.arange(levels + 1)
+    b = np.sort(np.clip(np.concatenate([s0[:, None] - off[None, :], s0[:, None], s0[:, None] + off[None, :]], axis=1), 0.0, 1.0), axis=1)
+    x, w = _gauss(n)
+    lo, wd = b[:, :-1], np.diff(b, axis=1)
+    U = (lo[:, :, None] + wd[:, :, None] * x[None, None, :]).reshape(len(s0), -1)
+    W = (wd[:, :, None] * w[None, None, :]).reshape(len(s0), -1)
+    return U, W
+
+
+def _dl_gauss(pz, pr, f, nz, nr, rule, c1, c2, want_sub=False):
+    """Quadrature over the edge of N_k times (the ring double-layer kernel minus c1 x the Cartesian double
+    layer minus c2 x (-ln d / 2 pi)). The kernel is (1/r_y) dG/dn_y = -B_r n_z + B_z n_r, B the field at y of the
+    unit ring through the field point. ``rule`` = (U, W): nodes and weights on [0, 1] with the quadrature index
+    LAST (shape (nq,) for one rule for all pairs, or (npairs, nq)). Returns (R1, R2), and with ``want_sub``
+    also the quadratures of the two subtracted integrands alone, (C1, C2) and (L1, L2)."""
+    fz1, fr1, fz2, fr2 = f[..., 0], f[..., 1], f[..., 2], f[..., 3]
+    Lf = np.hypot(fz2 - fz1, fr2 - fr1)
+    shape = np.broadcast(pz, pr, fz1, nz).shape
+    R1, R2 = np.zeros(shape), np.zeros(shape)
+    C1, C2, L1, L2 = (np.zeros(shape) for _ in range(4)) if want_sub else (None,) * 4
+    U, W = rule
+    for iq in range(U.shape[-1]):
+        ui, wi = U[..., iq], W[..., iq]
+        qz = fz1 + ui * (fz2 - fz1)
+        qr = fr1 + ui * (fr2 - fr1)
+        Bz, Br = ring_b(pr, pz, qr, qz)
+        k = -Br * nz + Bz * nr
+        dz = pz - qz
+        dr = pr - qr
+        d2 = dz * dz + dr * dr
+        ok = d2 > 0.0
+        d2s = np.where(ok, d2, 1.0)
+        dcart = np.where(ok, (dz * nz + dr * nr) / d2s / TWO_PI, 0.0)  # Cartesian dG/dn_y
+        lnt = np.where(ok, -0.5 * np.log(d2s) / TWO_PI, 0.0)  # -ln d / 2 pi
+        g = wi * (k - c1 * dcart - c2 * lnt)
+        R1 = R1 + g * (1.0 - ui)
+        R2 = R2 + g * ui
+        if want_sub:
+            C1 = C1 + wi * dcart * (1.0 - ui)
+            C2 = C2 + wi * dcart * ui
+            L1 = L1 + wi * lnt * (1.0 - ui)
+            L2 = L2 + wi * lnt * ui
+    if want_sub:
+        return (R1 * Lf, R2 * Lf), (C1 * Lf, C2 * Lf), (L1 * Lf, L2 * Lf)
+    return R1 * Lf, R2 * Lf
+
+
+def _leaves(t):
+    """the arrays of a nested tuple, in order"""
+    return [a for v in t for a in _leaves(v)] if isinstance(t, tuple) else [t]
+
+
+def dl_linear_axi(pz, pr, f, nz, nr, order=16, near_fac=2.0, fd=1e-6, want_grad=True):
+    """Double layer of the axisymmetric operator on a straight edge f = (z1, r1, z2, r2) with unit normal
+    (nz, nr), for the two P1 shape functions of the edge, at field points (pz, pr):
+
+        D_k = int_f (1/r_y) dG/dn_y N_k ds_y,     G = m_ring / 2 pi      [dimensionless]
+
+    the coefficient of the nodal value of psi = r A_theta in the boundary representation of the iron. Returns
+    (D1, D2) and, with ``want_grad``, the FIELD of that representation, ((B1z, B1r), (B2z, B2r)) with
+    B_z = (1/r) dD/dr, B_r = -(1/r) dD/dz at the field point.
+
+    Near the edge (within ``near_fac`` edge lengths) the kernel's two singular pieces are subtracted and
+    integrated in closed form: c1 x the Cartesian double layer and c2 x the logarithm (``log2d.dl_linear``,
+    ``sl_linear``), with c1 = sqrt(r / r_f), c2 = n_r sqrt(r r_f) / (2 r_f^2), r_f the edge's mean radius. The
+    remainder goes by Gauss. With E_1, E_2 the closed forms minus the same Gauss rule on the subtracted
+    integrands,   D = Gauss[N k] + c1 E_1 + c2 E_2.
+
+    The gradient. The remainder is differenced centrally with the coefficients FROZEN at the field point, the
+    closed forms are differentiated analytically, and the derivative of the coefficients, c / (2 r), acts on
+    E_1 and E_2:   grad D = FD(remainder) + c1 grad D_cart + c2 grad Q + e_r (c1 E_1 + c2 E_2) / (2 r).
+    The research code differenced the remainder with the coefficients moving, so that the truncation error of
+    sqrt(r), divided by r, entered the field: 44 % wrong at 2.5e-4 edge lengths from the axis.
+
+    On the axis (r <= 1e-6 of the distance to the edge) D vanishes like r^2 and B_z = 2 D / r^2, evaluated at
+    r = 1e-5 of that distance by Gauss alone; B_r = 0 there.
+
+    Quadrature of the remainder: Gauss of ``order`` for all pairs; for a point closer to the edge than 3/4 of
+    its length, a rule graded geometrically towards the foot of the point (the remainder is smooth only on the
+    scale of that distance; the research code used the plain rule there and was 7e-4 off at 0.06 edge lengths).
+
+    Accuracy (tests/unit/test_kernels_ring.py): D to 1e-9 of its scale, the field to 3e-7 of its scale, at any
+    radius of the field point. NOT covered by a test: a field point closer to the axis than 1e-3 of its
+    distance to an edge AND closer to that edge than half its length, which needs iron touching the axis next
+    to the point.
+    """
+    f = np.asarray(f, float)
+    pz, pr = np.asarray(pz, float), np.asarray(pr, float)
+    nz, nr = np.asarray(nz, float), np.asarray(nr, float)
+    fz1, fr1, fz2, fr2 = f[..., 0], f[..., 1], f[..., 2], f[..., 3]
+    Lf = np.hypot(fz2 - fz1, fr2 - fr1)
+    rf = 0.5 * (fr1 + fr2)
+    dmin = _seg_point_dist(pz, pr, f)
+    scale = np.maximum(dmin, 1e-3 * Lf)
+    on_axis = pr <= 1e-6 * scale
+    near = (dmin <= near_fac * Lf) & ~on_axis
+    c1, c2 = _dl_coefficients(pr, rf, nr, near)
+    (Dc1, Dc2), ((Dc1z, Dc1r), (Dc2z, Dc2r)) = log2d.dl_linear(pz, pr, fz1, fr1, fz2, fr2, nz, nr)
+    (Q1, Q2), ((Q1z, Q1r), (Q2z, Q2r)) = log2d.sl_linear(pz, pr, fz1, fr1, fz2, fr2)
+    # one Gauss rule for all pairs; for points closer than 3/4 of an edge length a rule graded towards the foot
+    # of the point replaces it: the remainder is smooth only on the scale of the distance to the edge
+    shape = np.broadcast(pz, pr, fz1, nz).shape
+    close = np.broadcast_to(near & (dmin < 0.75 * Lf), shape)
+    plain = _gauss(order)
+    if np.any(close):
+        bc = lambda a: np.broadcast_to(a, shape)[close]
+        fc = np.broadcast_to(f, (*shape, 4))[close]
+        graded = _dl_graded_rule(bc(pz), bc(pr), fc)
+
+    def quad(pz_, pr_, want_sub=False):
+        out = _dl_gauss(pz_, pr_, f, nz, nr, plain, c1, c2, want_sub)
+        if not np.any(close):
+            return out
+        sub = _dl_gauss(bc(pz_), bc(pr_), fc, bc(nz), bc(nr), graded, bc(c1), bc(c2), want_sub)
+        for full, part in zip(_leaves(out), _leaves(sub), strict=True):
+            full[close] = part
+        return out
+
+    (R1, R2), (C1, C2), (L1, L2) = quad(pz, pr, want_sub=True)
+    E11, E12 = Dc1 - C1, Dc2 - C2  # closed form minus Gauss, Cartesian double layer
+    E21, E22 = Q1 - L1, Q2 - L2  # ... and logarithm
+    # R holds Gauss[N (k - c1 dcart - c2 lnt)]; adding c1 Dc + c2 Q gives Gauss[N k] + c1 E1 + c2 E2
+    D1 = R1 + c1 * Dc1 + c2 * Q1
+    D2 = R2 + c1 * Dc2 + c2 * Q2
+    if not want_grad:
+        return (D1, D2), None
+
+    h = fd * np.maximum(Lf, dmin)
+    rs = np.where(on_axis, 1.0, pr)
+    hr = np.minimum(h, 0.49 * rs)
+    Rp, Rm = quad(pz + h, pr), quad(pz - h, pr)
+    R1z, R2z = (Rp[0] - Rm[0]) / (2 * h), (Rp[1] - Rm[1]) / (2 * h)
+    Rp, Rm = quad(pz, rs + hr), quad(pz, rs - hr)
+    R1r, R2r = (Rp[0] - Rm[0]) / (2 * hr), (Rp[1] - Rm[1]) / (2 * hr)
+    g1z = R1z + c1 * Dc1z + c2 * Q1z
+    g2z = R2z + c1 * Dc2z + c2 * Q2z
+    g1r = R1r + c1 * Dc1r + c2 * Q1r + (c1 * E11 + c2 * E21) / (2.0 * rs)
+    g2r = R2r + c1 * Dc2r + c2 * Q2r + (c1 * E12 + c2 * E22) / (2.0 * rs)
+    B1z, B1r, B2z, B2r = g1r / rs, -g1z / rs, g2r / rs, -g2z / rs
+    if np.any(on_axis):
+        eps = np.broadcast_to(1e-5 * scale, np.shape(B1z))
+        zero = np.zeros(np.shape(B1z))
+        A1, A2 = _dl_gauss(np.broadcast_to(pz, np.shape(B1z)), eps, f, nz, nr, plain, zero, zero)
+        B1z = np.where(on_axis, 2.0 * A1 / (eps * eps), B1z)
+        B2z = np.where(on_axis, 2.0 * A2 / (eps * eps), B2z)
+        B1r = np.where(on_axis, 0.0, B1r)
+        B2r = np.where(on_axis, 0.0, B2r)
+    return (D1, D2), ((B1z, B1r), (B2z, B2r))

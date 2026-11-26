@@ -481,3 +481,112 @@ def test_z_mirror_reproduces_the_full_geometry():
         2.0 * ka.potential_matrix_axi(half, images=im).sum(), rel=1e-9)
     with pytest.raises(ValueError):
         ka.axi_terms(kc.Images.quarter_odd())
+
+
+# ------------------------------------------------------------------ the double layer of the iron's boundary
+def _brute_dl(pz, pr, f, nz, nr, k):
+    """D_k by adaptive quadrature of the kernel itself: no split, no closed form"""
+    from scipy.integrate import quad
+
+    L = np.hypot(f[2] - f[0], f[3] - f[1])
+
+    def integrand(u):
+        Bz, Br = ka.ring_b(pr, pz, f[1] + u * (f[3] - f[1]), f[0] + u * (f[2] - f[0]))
+        return (-Br * nz + Bz * nr) * ((1 - u) if k == 0 else u) * L
+
+    s = ((pz - f[0]) * (f[2] - f[0]) + (pr - f[1]) * (f[3] - f[1])) / L**2
+    return quad(integrand, 0, 1, points=[s] if 0 < s < 1 else None, epsabs=1e-15, epsrel=1e-13, limit=400)[0]
+
+
+def _brute_dl_field(pz, pr, f, nz, nr, k, d):
+    """(B_z, B_r) = ((1/r) dD/dr, -(1/r) dD/dz) by Richardson-extrapolated differences of the brute-force D"""
+    der = lambda fun, h: (4 * (fun(h / 2) - fun(-h / 2)) / h - (fun(h) - fun(-h)) / (2 * h)) / 3
+    h = 0.02 * d
+    hr = min(h, 0.45 * pr)
+    return (der(lambda e: _brute_dl(pz, pr + e, f, nz, nr, k), hr) / pr, -der(lambda e: _brute_dl(pz + e, pr, f, nz, nr, k), h) / pr)
+
+
+DL_EDGE = np.array([0.0, 1.0, 0.8, 1.6])  # an edge of unit length, 1 to 1.6 lengths from the axis, slanted
+DL_N = np.array([-0.6, 0.8])
+
+
+@pytest.mark.parametrize("pz,pr", [(0.9, 1.0), (0.3, 1.3), (0.45, 1.25), (0.4, 1.31), (2.5, 0.4), (-0.6, 3.0), (0.9, 0.025), (0.2, 1e-4), (30.0, 12.0)])
+def test_double_layer_value_against_brute_force(pz, pr):
+    """D_1 and D_2 against adaptive quadrature of the kernel, at points far, near (within the split), very near
+    (0.04 edge lengths off the edge), and next to the axis."""
+    (D1, D2), _ = ka.dl_linear_axi(np.array([pz]), np.array([pr]), DL_EDGE, DL_N[0], DL_N[1], want_grad=False)
+    b1, b2 = (_brute_dl(pz, pr, DL_EDGE, DL_N[0], DL_N[1], k) for k in (0, 1))
+    scale = abs(b1) + abs(b2)
+    assert D1[0] == pytest.approx(b1, abs=1e-9 * scale + 1e-18)
+    assert D2[0] == pytest.approx(b2, abs=1e-9 * scale + 1e-18)
+
+
+@pytest.mark.parametrize("pr", [1.0, 0.25, 2.5e-2, 2.5e-3, 2.5e-4, 1e-5])
+def test_double_layer_field_is_right_at_any_radius(pr):
+    """The field of the double layer at a point about 1.3 edge lengths from the edge, from a radius of one edge
+    length down to 1e-5. The research code was 44 % off at 2.5e-4 and returned 3200 instead of -0.09 at 1e-5:
+    it differenced a remainder whose coefficients go like sqrt(r). Reference: differences of the brute-force D,
+    good to about 1e-8 of the field."""
+    pz = 0.9
+    d = float(ka._seg_point_dist(np.array(pz), np.array(pr), DL_EDGE))
+    _, ((B1z, B1r), (B2z, B2r)) = ka.dl_linear_axi(np.array([pz]), np.array([pr]), DL_EDGE, DL_N[0], DL_N[1])
+    for k, (bz, br) in enumerate(((B1z, B1r), (B2z, B2r))):
+        rz, rr = _brute_dl_field(pz, pr, DL_EDGE, DL_N[0], DL_N[1], k, d)
+        scale = np.hypot(rz, rr)
+        assert bz[0] == pytest.approx(rz, abs=3e-7 * scale)
+        assert br[0] == pytest.approx(rr, abs=3e-7 * scale)
+
+
+def test_double_layer_field_on_the_axis_and_just_off_it():
+    """On the axis B_z = 2 D / r^2 and B_r = 0; the value must join the off-axis branch continuously (the
+    research code's on-axis branch was 1e-4 off for this edge)."""
+    pz = np.array([0.9, 0.9, 0.9, -0.5])
+    pr = np.array([0.0, 1e-7, 1e-3, 0.0])
+    _, ((B1z, B1r), (B2z, _)) = ka.dl_linear_axi(pz, pr, DL_EDGE, DL_N[0], DL_N[1])
+    e = 1e-3
+    for i in (0, 3):
+        assert B1z[i] == pytest.approx(2 * _brute_dl(pz[i], e, DL_EDGE, DL_N[0], DL_N[1], 0) / e**2, rel=1e-5)
+        assert B2z[i] == pytest.approx(2 * _brute_dl(pz[i], e, DL_EDGE, DL_N[0], DL_N[1], 1) / e**2, rel=1e-5)
+        assert B1r[i] == 0.0
+    assert B1z[1] == pytest.approx(B1z[0], rel=1e-9) and B1z[2] == pytest.approx(B1z[0], rel=1e-5)
+    assert abs(B1r[2]) < 1e-2 * abs(B1z[2])  # B_r ~ r off the axis
+
+
+def test_double_layer_field_near_the_edge_matches_differences_of_the_value():
+    """Inside the near-field split (0.1 to 1 edge lengths off the edge), where the closed forms carry the field:
+    against central differences of the function's own D, which is validated above."""
+    f, n = DL_EDGE, DL_N
+    t = np.array([0.8, 0.6])
+    for s, v in ((0.5, 0.1), (0.2, 0.3), (0.9, -0.2), (1.2, 0.5)):
+        pz, pr = f[0] + s * t[0] + v * n[0], f[1] + s * t[1] + v * n[1]
+        _, ((B1z, B1r), _) = ka.dl_linear_axi(np.array([pz]), np.array([pr]), f, n[0], n[1])
+        D = lambda z, r: ka.dl_linear_axi(np.array([z]), np.array([r]), f, n[0], n[1], want_grad=False)[0][0][0]
+        h = 1e-4
+        der = lambda fun: (8 * (fun(h) - fun(-h)) - (fun(2 * h) - fun(-2 * h))) / (12 * h)
+        bz, br = der(lambda e: D(pz, pr + e)) / pr, -der(lambda e: D(pz + e, pr)) / pr
+        scale = np.hypot(bz, br)
+        assert B1z[0] == pytest.approx(bz, abs=2e-6 * scale) and B1r[0] == pytest.approx(br, abs=2e-6 * scale)
+
+
+def test_double_layer_self_term_also_on_an_edge_that_ends_on_the_axis():
+    """The collocation point on its own edge: the principal value, where only the logarithm is left. On an edge
+    of an iron ball's surface that ends at the pole the radius varies from zero to twice its mean; the research
+    code's plain Gauss rule was 5e-6 off there (1.3e-4 of the value), and 1e-9 to 4e-8 on ordinary edges."""
+    import warnings
+
+    R, th = 0.05, np.pi / 12
+    cases = (
+        (np.array([-R, 0.0, -R * np.cos(th), R * np.sin(th)]), 1e-9),  # from the pole
+        (np.array([R * np.sin(-th / 2), R * np.cos(th / 2), R * np.sin(th / 2), R * np.cos(th / 2)]), 1e-8),  # at the equator
+        (np.array([-0.12, 0.2, -0.09, 0.2]), 1e-12),  # an axial edge of a barrel
+    )
+    for f, tol in cases:
+        t = np.array([f[2] - f[0], f[3] - f[1]]) / np.hypot(f[2] - f[0], f[3] - f[1])
+        n = np.array([-t[1], t[0]])
+        pz, pr = 0.5 * (f[0] + f[2]), 0.5 * (f[1] + f[3])
+        (D1, D2), _ = ka.dl_linear_axi(np.array([pz]), np.array([pr]), f, n[0], n[1], want_grad=False)
+        with warnings.catch_warnings():  # the adaptive rule reports the logarithm at the break point
+            warnings.simplefilter("ignore")
+            b1, b2 = (_brute_dl(pz, pr, f, n[0], n[1], k) for k in (0, 1))
+        assert D1[0] == pytest.approx(b1, abs=tol * (abs(b1) + abs(b2)) + 1e-15)
+        assert D2[0] == pytest.approx(b2, abs=tol * (abs(b1) + abs(b2)) + 1e-15)

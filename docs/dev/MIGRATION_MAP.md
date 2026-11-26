@@ -62,7 +62,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `striation/thermal_transport.py` | 83 | k, diffusivity, NZPV | merge | **`k_cu` is Wiedemann-Franz, up to 1.8× too high at 30-80 K**: use the NIST fit only |
 | Robinson Research Institute (RRI) HTS-database datasets | | figshare 13708690 (SuperOx YBCO, the general-purpose fit) and 23536374 (Faraday Factory Japan "best ever" tape, 0.5 mm bridge, 20–85 K, ≤ 8 T, n included; the HTS14 Fleiter fit was made to it at 20 K) | **data, in the repository** (D9) | both CC BY 4.0: the "All data" tables (~1 MB each) and our fitted coefficients go in with attribution; plots and IV-curve archives do not |
 | `striation/fit_mem.py`, `fit_sst_mem.py`, `plot_mem_fit.py` | 62 + … | Senatore maximum-entropy decomposition: Ic(θ) = two Lorentzians (ab plane) + one Gaussian (c axis), fitted per (T, B); used on the RRI data and on the SST data from the Senatore presentation | port the fitter as a library function; fitted tables as **data** | the "Gaussian/Lorentzian fit" used across applications |
-| B-H curves (in `sc2d/iron.py`, `iron3d.py`) | | ROXIE B-H table, packing factor | move here | B_eff = f·B(H) + (1−f)·μ0H, f = 0.985 |
+| B-H curves (in `sc2d/iron.py`, `iron3d.py`) | | ROXIE B-H table, packing factor | **`materials/bh.py` 0.12.0** (the curve class; no table shipped, D11) | B_eff = f·B(H) + (1−f)·μ0H, f = 0.985 |
 
 **Status 2026-11-25: first stage ported**, each module reproducing the old code to 1e-10
 (`tests/unit/test_materials_ic.py`, `test_materials_thermal.py`; reference values from old-code commit 291f50c).
@@ -106,7 +106,7 @@ not public.
 | Old module | Lines | Purpose | Status | Reference test |
 |---|---|---|---|---|
 | `sc2d/model.py` | 1262 | `Model2D`: sheets, groups, circuits, implicit Euler, Newton, harmonics, energy, axisymmetric branch | port, split into model / solver / post | `tests/test_sheets.py`, `test_sc2d_axi.py`, `test_rs1_port.py`, E1–E3, D4–D7 |
-| `sc2d/iron.py` | 652 | P1 FEM + collocation BEM iron, nonlinear | port | `tests/test_iron.py`, `test_iron_axi.py`, D1, D2, D7 |
+| `sc2d/iron.py` | 652 | P1 FEM + collocation BEM iron, nonlinear | **ported 0.12.0** (`em2d/iron.py`, `materials/bh.py`; without the magnet-specific yoke meshes) | `tests/test_iron.py`, `test_iron_axi.py`, D1, D2, D7 |
 | `sc2d/circuit.py` | 100 | circuit networks (`step_net`) | **ported 0.10.0** (`em2d/circuit.py`; `Model2D.step_net`, `step_circ`, and a new `run_circuit`) | `tests/test_narsil.py`, `test_rs1_esc.py`, the two decay tests of `test_sc2d_axi.py`: ported to `tests/unit/test_em2d_circuit.py` |
 | `striation/mdi_block.py`, `tile_correct.py`, `mdi_plateau_block.py` | 245 + 95 | screening currents in the 8278-turn FCC-ee MDI solenoid by overlapping blocks (core + halo), with the transport-current field imposed externally as a ring sum | no: application, goes to the MDI session | the idea (split the long-range transport field from the short-range magnetisation coupling) may return as a generic feature if H-matrices/GPU are not enough |
 | `striation/thinfilm.py`, `fastfilm.py`, `decay.py` | 356 + 495 | in-plane thin-film codes: current in the plane of ONE flat tape (stream function), striated or meandered, in a perpendicular field; `fastfilm` uses an FFT block-Toeplitz kernel along a long tape | no (decided 2026-11-24); `fastfilm`'s converged B1 result kept as reference data | B1 (`val_surfT`, `val_strip2d`) |
@@ -116,6 +116,42 @@ not public.
 Traps to carry: per-unit-length 2D cannot represent a finite ρ_c (lumped turn length can); `Model2D.M` is per
 unit length; `Images.quarter_odd()` forces terms to zero, differently on and off axis; `iron.solve()["A"]` is
 the total potential; the applied field must reach the iron; B from P1 ψ near the axis is noise.
+
+**Iron, 0.12.0 (2026-11-26).** `sc2d/iron.py` ported with its coupling into `Model2D` (residual, Jacobian,
+Kc(B), harmonics, energy), now also into `step_net` / `run_circuit`. Reference: static solves and runs of the
+old code in both metrics (a ring, a quarter yoke with held nodes driven to 1.9 T, a barrel, a ball in an applied
+field, a pancake in a ring driven to 1.5 T): Cartesian operators to 1e-12, states and runs to solver tolerance;
+axisymmetric to 1e-8 measured (1e-6 asked), except where the old kernel was wrong. Independent: both BEM
+identities, a cylinder against images, harmonics against the image rule, the ball's closed form, mirror
+symmetry, reciprocity, the energy identity. HTS14 (`docs/dev/profile_2d/time_hts14.py`): losses, B1 and b3 equal
+to the old code's to 14 digits.
+What was wrong before, in the old code:
+- `dl_linear_axi`: the field next to the axis (see the 0.9.0 note below; fixed as planned there: the remainder
+  differenced with frozen coefficients, the coefficients' derivative c / (2 r) applied analytically to
+  (closed form - quadrature), the axis value from a tiny radius).
+- `dl_linear_axi`, found during this port: the remainder was integrated by one plain Gauss rule at any
+  distance. For a point closer to the edge than about 3/4 of its length it is smooth only on the scale of
+  that distance: 7e-4 error at 0.06 edge lengths off the edge, and 1.3e-4 on the self term of an edge that
+  ends on the axis (the radius varies from zero to twice its mean along it), which shifted the state of the
+  validation ball by 1.5e-5. Now a rule graded geometrically towards the foot of the point for those pairs:
+  1e-9 or better against brute-force quadrature everywhere tested, and the identity "double layer of a
+  constant = 1/2" holds to rounding (2e-9 before).
+- A sheet inside the iron was computed without complaint (the old ball tests carried their currentless
+  solenoid inside the ball). Refused now.
+- The iron's Newton was undamped and reported nothing when it ran out of iterations: a ring driven to 2.7 T on
+  a B-H curve with hard kinks did not converge in 30 iterations, from a cold or a warm start (my first
+  reference case was such a state, stored unconverged). Now a solve that plain Newton has not converged in 12
+  iterations starts again with backtracking on the residual norm, the state carries `converged`, and the sheet
+  solver rejects a step whose iron did not converge. (Backtracking from the first iteration was tried and
+  dropped: it converged the hard case but took 18 iterations instead of 8 on the saturated ball, the unscaled
+  residual norm being a poor merit function there.)
+- The state's `b2` and `nu` were those of the previous Newton iterate (zero for linear iron from a cold start).
+What was wrong in this port on the way: my first tuned reference case had the conductor's corner inside the
+iron shell (the inductance came out grossly asymmetric: that is how it was noticed); my first tolerance text
+for the axisymmetric comparison assumed 1e-4 differences that were in fact 1e-8.
+Not ported: `hts14_yoke_mesh`, `rect_yoke_mesh`, `rocco_yoke_mesh` (magnet-specific, need gmsh), the unused
+free-constant branch of the solve. New: `disc_mesh` (structured, no gmsh), `Iron.B_iron`, `Model2D.iron_state`,
+the iron in `bz_axis` / `field_at` / `psi_at`, the iron's share of `Dnum`, the run report's iron section.
 
 **Circuits, 0.10.0 (2026-11-26).** `step_circ` and `step_net` were two copies of one Newton loop in the research
 code; here `step_circ` calls `step_net` with a `Diagonal` network. New, because the research code had no time

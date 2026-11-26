@@ -277,3 +277,36 @@ model.energy                                                     # stored, sourc
   a temperature per element, and the loss per element goes into `Block.load`.
 - Example with its report: `examples/pancake_heat_pulse_report.py`. `mesh.line` with the `ne` and `grade` of an
   `em2d.Sheet` gives the same elements as the electromagnetic model.
+
+## Iron (nonlinear, both metrics)
+
+```python
+from rebco_ai.em2d.iron import Iron, IronMesh, axi_torus_mesh, disc_mesh
+from rebco_ai.materials.bh import BHCurve
+
+bh = BHCurve.from_file("my_steel.txt", pack=0.985, source="supplier data sheet ...")   # two columns: B (T), H (A/m)
+mesh = IronMesh(nodes, triangles, interface_edges, held_nodes)       # or IronMesh.from_gmsh(...), or a structured mesh
+model = Model2D(sheets, groups, images=Images.quarter_odd(), iron=Iron(mesh, bh), aperture=dict(...))
+out = model.run(current, t_end, ...)                                 # unchanged
+out[-1]["C"]                         # harmonics now include the iron's field
+out[-1]["Wtot"]                      # magnetic energy including the iron (J/m; J in axisymmetry)
+st = model.iron_state(out[-1]["x"])  # the iron's state for any recorded x: it has no memory
+np.sqrt(st["b2"])                    # |B| per iron triangle; model.iron.B_points(st, px, py): its field in the air
+```
+
+- **What is meshed.** Only the iron (triangles). The air is not: the iron couples to the sheets through boundary
+  elements on its surface. `interface_edges` are the edges of the iron's boundary that face air, `held_nodes` the
+  nodes where the potential is zero by symmetry (on a mirror line across which the current changes sign). A
+  mirror line across which the current keeps its sign needs nothing: no interface edges, no held nodes.
+- **Axisymmetric:** `Iron(mesh, bh, metric="axi")` with the mesh in (z, r). Nodes on the axis are held (psi = 0
+  there); `axi_ball_mesh` does it for you. `bz_axis`, `field_at` and `psi_at` include the iron.
+- **Meshes without a mesh generator:** `disc_mesh` (disc or ring), `axi_torus_mesh` (a ring of rectangular
+  section), `axi_ball_mesh`. Anything else: build it with gmsh and call `IronMesh.from_gmsh(surface_tag,
+  interface_curve_tags, held_curve_tags)`, or pass arrays.
+- **The B-H curve is yours.** None is shipped. `BHCurve(B, H, source=...)`, `BHCurve.from_file(...)`,
+  `BHCurve.linear(mu_r)`. `pack` folds a lamination packing factor into the curve.
+- **The applied field reaches the iron** (`Bext`, `aext`). With one, `field_at` needs the time `t`.
+- **No sheet may lie inside the iron**; the model refuses it.
+- **Cost.** The iron is solved to convergence at every residual evaluation of the sheet solver. On the 14 T
+  block-coil benchmark (4560 unknowns, 3400 iron nodes) that is included in the timings of `PERFORMANCE.md`.
+- Example with its report: `examples/pancake_in_iron_report.py`.

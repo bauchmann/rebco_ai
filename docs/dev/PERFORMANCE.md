@@ -33,11 +33,14 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-26 | Heat conduction, copper square 50 x 50 cells (2601 nodes), heated corner, cooled side, 40 steps | same, default threads | 0.38 s | 0.26 s (0.11.0) | 1.5 | Tmax equal to 1e-12; one factorisation for the run, 6 GMRES iterations per Newton system; `time_thermal.py` |
 | 2026-11-26 | same, 150 x 150 (22801 nodes) | same | 3.47 s | 2.23 s | 1.6 | |
 | 2026-11-26 | same, axisymmetric (r = 30-40 mm) | same | 3.48 s | 2.23 s | 1.6 | same algorithm and the same Newton and factorisation counts as the old code; where the gain comes from was not profiled |
+| 2026-11-26 | HTS14 14 T block coil with nonlinear yoke, 3 lines x 20 (N 4560), first 100 s of the ramp, 10 steps; setup + run | same, default threads | 6.2 + 15.9 = 22.1 s | 6.5 + 3.5 = 10.0 s (0.12.0) | 2.2 (run alone 4.5) | loss, B1, b3 equal to 14 digits; the setup is the iron's boundary operators, unchanged; `time_hts14.py` |
+| 2026-11-26 | same, `dev_par`: first ramp to 27485 A + 600 s plateau, 194 steps | same | 6.4 + 551.6 = 558 s | 6.9 + 135.7 = 143 s | 3.9 (run alone 4.1) | losses 102923.709199222 and 118478.443487272 J/m, B1 -13.8020328727909 T, b3 -25.8373660959325 in both codes (14 digits); 1244 Newton systems, 148 preconditioners, 8.6 GMRES iterations each; 1439 iron solves with 4562 sparse factorisations. Both runs shared the machine with test runs |
 
 Reproduce a PSI row with `python docs/dev/profile_2d/time_psi.py CASE [krylov|direct]`, an axisymmetric one
 with `python docs/dev/profile_2d/time_axi.py NT NE [graded=0] [linear=direct] [old=/path/to/research/code]`, a
 circuit one with `python docs/dev/profile_2d/time_circuit.py NT NE [linear=direct] [old=...]`, a thermal one with
-`python docs/dev/profile_2d/time_thermal.py N [axi=1] [old=...]`.
+`python docs/dev/profile_2d/time_thermal.py N [axi=1] [old=...]`. The HTS14 rows: `python docs/dev/profile_2d/time_hts14.py
+old=/path/to/research/repo [code=old] [ramp=short]`; the benchmark's definition is read from the research repository.
 
 **Caveat on the 2026-11-25 rows at N = 4000.** A video call started on the machine during that afternoon. The
 0.8.0 times up to N = 2000 were reproduced several times before and during it and agree. The 0.7.0 time at
@@ -85,3 +88,14 @@ and it makes the run 13x slower than at N 2000 for the same number of steps (the
 fallbacks) the same doubling cost 7x per step. Not investigated: whether it is the 6 um edge elements (their tangents span more decades), the strong Kc(B)
 coupling of a coil (0.35 T of self field, Kc down by 4 to 5), or both. Loss differences between the meshes:
 8e-4 from 50 to 100 elements per turn, 4e-4 from 100 to 200, so the fine mesh buys little here.
+
+## With iron (0.12.0)
+
+On HTS14 the sheet solver's gain carries over: the dense factorisations fall from 718 (research code) to 148
+single-precision inverses for the same 194 steps and 1244 Newton iterations. What does not shrink is the iron:
+it is solved to convergence at every residual evaluation (1439 solves, 3.2 Newton iterations each), every
+iteration a sparse factorisation of the coupled FEM-BEM matrix whose boundary block is dense. That part is the
+research code's algorithm unchanged. Its share of the 136 s has not been measured (profile before optimising).
+Candidates if it turns out to matter: keep the factorisation across iron Newton iterations (chord steps), eliminate the
+boundary unknowns once (the boundary operators do not change), reuse the iron state between line-search
+evaluations of the sheet solver.

@@ -4,6 +4,52 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.12.0 (2D solver: nonlinear iron)
+
+- **No B-H table is shipped.** A curve belongs to a steel grade; give your own with its source (DECISIONS D11).
+  The examples use illustrative points, labelled as such.
+- **The 14 T block-coil benchmark (HTS14) is not in this repository.** It runs with this code and reproduces the
+  research code to 14 digits (`docs/dev/profile_2d/time_hts14.py`, which reads the benchmark's definition from
+  the research repository), but its geometry, yoke mesh and B-H curve have not been cleared for a public
+  repository. Until they are, there is no reference-tier test with iron; the unit tests cover the solver.
+- **`solve(...)["A"]` is the TOTAL potential in the iron; `B_points` and `B_sheets` are the REACTION field
+  only.** Mixing them cost the research code a 68 % error once. `iron.B_iron(st)` gives the total field per
+  iron triangle.
+- **The iron's Newton has a damped second attempt; the research code's had none** and ran out of iterations on
+  a ring driven to 2.7 T with a B-H curve that has hard kinks (also from a warm start). Here plain Newton is
+  tried first (unchanged where it converges); if it has not converged after 12 iterations the solve starts
+  again with backtracking on the residual norm. That case, and 5.5 T, then converge. Should a solve still not
+  converge, the sheet solver rejects the step and retries shorter; a direct `iron.solve` returns
+  `converged=False`. Counters: `iron.stats["damped"]`, `["unconverged"]`.
+- **The state's `b2` and `nu` now belong to the returned potential.** The research code returned those of the
+  previous Newton iterate (zero field for linear iron solved from a cold start).
+- **Reciprocity holds only up to the discretisation.** Collocation boundary elements are not symmetric: the
+  iron's contribution to the sheets' inductance was 0.2-0.4 % asymmetric on the coarse test yoke, and the
+  energy identity `Wsrc = Q + Wtot + Dnum` closes to that, not to rounding. Refine the iron's boundary.
+- **`Dnum` now contains the iron's share** (exact for linear iron), so that the identity can be checked; the
+  research code's `Dnum` did not.
+- **Kc(B) sees the iron's field, but the Newton Jacobian does not differentiate it** (nor the applied field).
+  Convergence is unaffected in the tests (the iron's field changes slowly with the sheet currents).
+- **In axisymmetry the field per iron triangle is first order and unreliable on triangles touching the axis**
+  (+-35 % on a test ball while psi was right to 1e-3). Read iron fields a few elements off the axis.
+- **A field point that is BOTH closer to the axis than 1e-3 of its distance to an iron edge AND closer to that
+  edge than half its length is not covered by a test.** That needs iron touching the axis right next to the
+  point (the pole of a ball). Everywhere else the iron's field in the air is tested to 3e-7 of its scale.
+- **Where the research code's axisymmetric iron was wrong, this code differs from it:** the iron's field next
+  to the axis (44 % off at 2.5e-4 edge lengths from it, wrong sign at 1e-5; its on-axis value 1e-4 off); the
+  double layer at a point closer to an edge than 3/4 of its length but not on it (7e-4 off at 0.06 lengths);
+  the self term on an edge that ends on the axis (1.3e-4 off, which shifted the state of a ball by 1.5e-5).
+  Results with a yoke that stays a few edge lengths from the axis and from the conductor agree to 1e-8.
+- **A sheet inside the iron is refused.** The research code computed such a model and returned numbers.
+- **`IronMesh.from_gmsh` is not tested here** (no gmsh in the test environment); it is the research code's
+  reader unchanged.
+- **`energy_total` is not meaningful with an applied field**, whose sources are outside the model.
+- **Circuits with iron** (`run_circuit` with an `iron=` model) are covered by one consistency test only.
+- **Speed with iron is the research code's algorithm**: one sparse factorisation of the coupled FEM-BEM matrix
+  per iron Newton iteration, with the boundary block stored densely. Not optimised.
+- Not in the research code's 2D solver either, so not ported: permanent magnets, hysteresis, eddy currents in
+  the iron.
+
 ## 0.11.0 (heat conduction in 2D)
 
 - **Not coupled to the electromagnetic solver.** There is no time loop that steps `Model2D` and `HeatModel`
@@ -108,7 +154,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   length upward** (largest error 5e-14 against order 24). An element closer to the axis than twice its length
   is integrated at the full order. A sheet may end on the axis but may not lie on it; a sheet ending on the
   axis is not covered by a test.
-- **The iron's double-layer kernel (`dl_linear_axi`) is not in this release**, and the research code's version
+- **The iron's double-layer kernel (`dl_linear_axi`) is not in this release** (it is in 0.12.0, corrected), and the research code's version
   has a defect next to the axis: its field is wrong by 44 % at 2.5e-4 edge lengths from the axis, 1e-4 at
   2.5e-3, right from 2.5e-2 (for an edge about one length from the axis and a point as far from the edge); the
   on-axis value is off by 1e-3, not 1e-6. Anyone using the research code's axisymmetric iron should not read
