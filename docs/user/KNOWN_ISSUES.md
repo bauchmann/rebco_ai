@@ -4,6 +4,36 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.39.0 (with BDF2, short steps after every breakpoint by default)
+
+- **`dt_corner=None`, the default, now means: with `scheme="bdf2"` the step after every breakpoint is a
+  twentieth of the nominal step** (decision D20), in `Model2D.run` and `Model3D.run`. The nominal step is
+  `dt_max`, or in 2D the ramp's step where `dI_max` set it. It grows back by the growth factor of the run or by
+  1.3 per step, whichever is larger, so that a run with uniform steps (`growth=1`, `dt_plateau=(dt, 1.0)`)
+  returns to them. `dt_corner=False` takes no short step; a number is taken at its word, as before (in 3D it
+  is also the first step of the run). **With `scheme="euler"` nothing changes**: no short step unless asked,
+  and the reference values stand. `run_circuit` already restarted at `dt0` after every breakpoint and event.
+- **What it buys, in 3D** (the strip of 0.38.0, loss of ramp and hold against 640 steps):
+
+  | steps asked for (taken) | 10 (19) | 20 (29) | 40 (49) | 80 (89) |
+  |---|---|---|---|---|
+  | BDF2, default | -2.3 % | -0.9 % | -0.4 % | -0.2 % |
+  | BDF2, `dt_corner=False` | +14 % | +7 % | +3 % | +1.1 % |
+  | implicit Euler, default (uniform steps) | -2.4 % | -1.3 % | -0.7 % | -0.4 % |
+
+  The -2.3 % at 10 steps is the ramp's own error with 5 steps (-2.0 %); the hold is right. It costs 9 steps
+  per breakpoint in 3D (growth 1.3), 12 to 13 in 2D with the default plateau growth of 1.25.
+- **Correction to what was reported with 0.38.0:** the -0.3 % quoted there for 10 steps was measured with an
+  explicit `dt_corner`, which in 3D also shortens the first step of the run (28 steps). The default does not
+  touch the start of a run: 19 steps and -2.3 %. A short first step of the run is worth having on a coarse
+  ramp (the ramp's loss +0.15 % instead of -2.0 % at 5 steps): pass `dt_corner=dt_max / 20` for it.
+- **Every breakpoint counts as a corner.** A run driven by a measured record with hundreds of breakpoints
+  takes 9 to 13 more steps for each: pass `dt_corner=False` there, or give only the true corners as
+  breakpoints and the rest as `record` times.
+- **In 2D the lower bound of a plateau's step, `dt_plateau[0]`, is lowered to the corner step** once one has
+  been taken (otherwise the plateau would jump straight back to it).
+- **Not changed:** error-driven steps (`lte=`), which restart after a breakpoint by their own rule.
+
 ## 0.38.0 (BDF2 is the default time integration)
 
 - **`Model2D.run`, `Model2D.run_circuit` and `Model3D.run` now step with `scheme="bdf2"` unless told otherwise**
@@ -35,8 +65,9 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   steeply right after the corner, and the trapezoid over one long step is far too large (the hold's loss
   +80 % with 10 uniform steps, in both schemes). Implicit Euler's ramp loss is as much too small, and the two
   cancelled: its -2.4 % is not accuracy. BDF2 has the ramp right, so the hold's error shows: +14 %. The
-  balance of the trapezoid books gives it away (-14 % of the loss there, 0.2 % with `dt_corner`). **`dt_corner`
-  is not set by default** in either model: an open decision (it costs 18 more steps per corner).
+  balance of the trapezoid books gives it away (-14 % of the loss there, 0.2 % with `dt_corner`). `dt_corner`
+  was not set by default in 0.38.0; since 0.39.0 it is, with BDF2 (see there, also for a correction of the
+  last two rows of the table: they include short steps at the start of the run).
 - **On a smooth linear case BDF2 is second order, and worse than implicit Euler when the steps are long:** an
   ohmic strip with a time constant of 2.5 ms in a field pulse of 20 ms: loss +16 %, +5 %, +1.4 %, +0.4 % with
   10, 20, 40, 80 steps (Euler -9 %, -4 %, -1.6 %, -0.7 %). BDF2 does not damp what it does not resolve.

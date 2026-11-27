@@ -971,7 +971,12 @@ class Model3D:
         the conductor through every electrode that is not grounded, in their order, default zero. Steps of dt_max, landing on ``breakpoints``
         (corners of B(t) and of the currents) and ``record`` times; halved when Newton fails and grown back by
         ``growth``.
-        dt_corner: the first step after every breakpoint (it then grows by ``growth`` up to dt_max).
+        dt_corner: the first step after every breakpoint (it then grows by ``growth`` up to dt_max), and of the
+        run. None (the default): with "bdf2" dt_max / 20 after every breakpoint, growing back by ``growth`` or
+        1.3 per step, whichever is larger; with "euler" no short step (as up to 0.38.0); the run's own first step
+        is dt_max either way. False: never a short step.
+        The relaxation behind a corner is fastest at its start: with long first steps the loss of a hold is
+        far too large in either scheme.
         scheme: "bdf2" (the default since 0.38.0: second order; an Euler step at the start and after every
         breakpoint; quote the trapezoid books, ``Qtr`` and not ``Q``) or "euler" (implicit Euler, first order: the
         scheme of the reference values up to 0.37.0). Records carry t, x, T (nodes), B, K and kc (triangles), the moment m (A m^2), the
@@ -1030,7 +1035,7 @@ class Model3D:
         books = lambda: dict(Q=Q, Qtr=Qtr, Wext=Wext, Wsrc=Wsrc, Dnum=Dnum, Qc=Qc, Qctr=Qctr, Qv=Qv, Qvtr=Qvtr, Wexttr=Wexttr, Wsrctr=Wsrctr)
         if report is not None:
             self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max,
-                                           dt_corner=dt_corner, growth=growth, record=None if record is None else list(record)))  # fmt: skip
+                                           dt_corner=dt_max / 20.0 if bdf and dt_corner is None else dt_corner, growth=growth, record=None if record is None else list(record)))  # fmt: skip
 
         if thermal is not None:
             trace["Tmax"] = [float(thermal.T_elem.max())]
@@ -1048,7 +1053,9 @@ class Model3D:
 
         if record is None or round(t_start, 9) in rec_set or record_all:
             rec()
-        dt = dt_max if dt_corner is None else min(dt_max, dt_corner)
+        explicit_corner = dt_corner is not None and dt_corner is not False
+        corner_recovery = False
+        dt = min(dt_max, dt_corner) if explicit_corner else dt_max
         x_prev = B_prev = S_prev = dt_prev = None
         hist_ok = False
         nsteps = nrej = 0
@@ -1132,13 +1139,19 @@ class Model3D:
             x, t, Bt, St = xn, t1, B1, S1
             hist_ok = True
             nsteps += 1
-            dt = min(dt_max, h * growth) if h < dt_max else dt_max
+            if h >= dt_max:
+                corner_recovery = False
+            # back from a default corner step by at least 1.3 per step, whatever ``growth`` is
+            dt = min(dt_max, h * (max(growth, 1.3) if corner_recovery else growth)) if h < dt_max else dt_max
             if land:
                 ib += 1
                 if round(t, 9) in corner_set:
                     hist_ok = False
-                    if dt_corner is not None:
+                    if explicit_corner:
                         dt = min(dt_max, dt_corner)
+                    elif bdf and dt_corner is None:
+                        dt = min(dt, dt_max / 20.0)  # never longer than the step that would follow anyway
+                        corner_recovery = True
             for k, v in (("t", t), ("B", Bt.copy()), ("Q", Q), ("Qtr", Qtr), ("Qctr", Qctr), ("Qvtr", Qvtr), ("W", self.energy(x)), ("m", self.moment(x)), ("I", x[self.N :].copy()), ("V", V.copy())):
                 trace[k].append(v)
             hot = thermal is not None and thermal.T_stop is not None and float(thermal.T_elem.max()) >= thermal.T_stop

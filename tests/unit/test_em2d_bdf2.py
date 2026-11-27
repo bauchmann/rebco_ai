@@ -81,7 +81,7 @@ def test_current_ramp_of_a_superconducting_pancake():
 
     def run(scheme, n):
         m = pancake(series=True)
-        return m, m.run(cur, 2.0, breakpoints=[1.0], record=[1.0, 2.0], dt_max=1.0 / n, dt_plateau=(1.0 / n, 1.0), scheme=scheme)
+        return m, m.run(cur, 2.0, breakpoints=[1.0], record=[1.0, 2.0], dt_max=1.0 / n, dt_plateau=(1.0 / n, 1.0), scheme=scheme, dt_corner=False)
 
     ref = run("bdf2", 400)[1]
     m20, b20 = run("bdf2", 20)
@@ -92,7 +92,8 @@ def test_current_ramp_of_a_superconducting_pancake():
     assert abs(e(e20)) > 10 * abs(e(b20)) and abs(e20[0]["Q"] / ref[0]["Qtr"] - 1.0) > 4 * abs(e(b20))
     assert m20.nsteps == m_e.nsteps == 40 and abs(m20.stats["newton"] - m_e.stats["newton"]) <= 0.1 * m_e.stats["newton"]  # no dearer
     # After the hold: +2.6 % and +1.0 %. The relaxation behind the corner is fastest at its start and these
-    # steps are uniform: it needs short steps there in any scheme (dt_plateau).
+    # steps are uniform (dt_corner=False): it needs short steps there in any scheme, which BDF2 takes by
+    # default since 0.39.0.
     assert abs(e(b40, 1)) < 0.02 and abs(e(b40, 1)) < abs(e(b20, 1))
     # the energy balance of the second-order books: +0.47 % and +0.10 % of the loss. Euler's rectangle books
     # close exactly by construction (with Dnum), which says nothing about their accuracy.
@@ -109,7 +110,8 @@ def test_a_short_first_step_after_the_corner():
     (the relaxation after the ramp has ended) against 400 steps per second, at 10, 20 and 50 steps per second:
     uniform steps +19 % in either scheme at 10; with a first step of a twentieth, growing by 1.3, BDF2
     -4.6 %, -2.1 %, -0.7 % and implicit Euler's trapezoid book -1.4 %, +1.0 %, +1.6 % (not converging: a
-    cancellation). Without ``dt_corner`` a plateau continues with the ramp's step, whatever dt_plateau says."""
+    cancellation). With ``dt_corner=False`` (and with implicit Euler by default) a plateau continues with the
+    ramp's step, whatever dt_plateau says; BDF2 takes the twentieth by default."""
     cur = lambda t: np.array([600.0 * min(t, 1.0)])
 
     def hold(scheme, n, corner):
@@ -121,9 +123,14 @@ def test_a_short_first_step_after_the_corner():
         return out[1]["Qtr"] - out[0]["Qtr"], d[: k + 1], d[k + 1 :]
 
     ref = hold("bdf2", 400, 0.0025)[0]
-    plain, ramp_steps, hold_steps = hold("bdf2", 10, None)
+    plain, ramp_steps, hold_steps = hold("bdf2", 10, False)
     np.testing.assert_allclose(ramp_steps, 0.1, rtol=1e-9)
     np.testing.assert_allclose(hold_steps, 0.1, rtol=1e-9)  # dt_plateau[0] is not a restart
+    auto, ramp_steps, hold_steps = hold("bdf2", 10, None)  # the default with BDF2 since 0.39.0: a twentieth of the step
+    np.testing.assert_allclose(ramp_steps, 0.1, rtol=1e-9)
+    np.testing.assert_allclose(hold_steps[:3], [0.005, 0.0065, 0.00845], rtol=1e-9)
+    assert hold_steps.max() <= 0.1 + 1e-12 and abs(auto / ref - 1.0) < 0.06
+    np.testing.assert_allclose(hold("euler", 10, None)[2], 0.1, rtol=1e-9)  # implicit Euler keeps its uniform steps
     b10, ramp_steps, hold_steps = hold("bdf2", 10, 0.005)
     np.testing.assert_allclose(ramp_steps, 0.1, rtol=1e-9)  # the run does not start with it
     np.testing.assert_allclose(hold_steps[:3], [0.005, 0.0065, 0.00845], rtol=1e-9)

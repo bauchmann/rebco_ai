@@ -1170,7 +1170,10 @@ class Model2D:
         the RUN and a lower bound afterwards; a plateau that follows a ramp starts with the ramp's step, not with
         dt_plateau[0]. dt_corner: the step right after every breakpoint instead (it then grows by
         dt_plateau[1]); the relaxation behind a corner is fastest at its start and needs it. Where dI_max sets
-        the step (on a ramp) dt_corner has no effect. on_record(r) is called with each record
+        the step (on a ramp) dt_corner has no effect. None (the default): with "bdf2" a twentieth of the
+        nominal step before the breakpoint (the ramp's step where dI_max set it, dt_max otherwise), growing back
+        by dt_plateau[1] or 1.3 per step, whichever is larger, to the step it was cut from; with "euler" no
+        short step (as up to 0.38.0). False: never a short step. on_record(r) is called with each record
         as it is made, so a driver can stream its output and a run that is killed still leaves what it had.
         lte: error-driven steps instead (``linalg.stepctl``), a dict with rtol (default 1e-3), atol (A, on the
         unknowns x; default 1e-4 of the largest circuit current at the breakpoints), dt_restart (after a
@@ -1254,12 +1257,15 @@ class Model2D:
             dt_lte = restart(t, bps[1])
             r_lte = None
         if report is not None:
-            self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max, dI_max=dI_max, dt_corner=dt_corner,
+            self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max, dI_max=dI_max, dt_corner="a twentieth of the nominal step" if bdf and dt_corner is None else dt_corner,
                                            dt_min=dt_min, dt_plateau=list(dt_plateau), kappa_iters=kappa_iters, lte=lte,
                                            record=None if record is None else list(record), record_all=record_all))  # fmt: skip
         x_prev = None
         dt_prev = None
         dt_cap = np.inf  # lowered after a rejected step, relaxed afterwards
+        explicit_corner = dt_corner is not None and dt_corner is not False
+        dt_floor = min(dt_plateau[0], dt_corner) if explicit_corner else dt_plateau[0]  # lower bound of a plateau's step
+        dt_nominal, dt_regrow = dt_max, None
         t_last_print = time.time()
         t_last_ckpt = time.time()
         ib = 1
@@ -1275,8 +1281,10 @@ class Model2D:
             elif dI_max is not None and np.max(np.abs(I1 - I0)) > 1e-9:
                 rate = np.max(np.abs(I1 - I0)) / (tb - t)
                 dt = min(dt_max, dI_max / rate)
+                dt_nominal = dt
             else:
-                dt = min(dt_max, max(dt, dt_plateau[0] if dt_corner is None else min(dt_plateau[0], dt_corner)))
+                dt = min(dt_max, max(dt, dt_floor))
+                dt_nominal = dt_max
             dt = min(dt, dt_cap)
             dt_wanted = dt
             nrem = (tb - t) / dt
@@ -1388,9 +1396,21 @@ class Model2D:
                 break
             # plateau growth
             if ctl is None and (dI_max is None or np.max(np.abs(np.asarray(currents(min(t + 1e-6, t_end))) - np.asarray(currents(t)))) < 1e-12):
-                dt = dt * dt_plateau[1]
-            if at_corner and dt_corner is not None and ctl is None:
-                dt = float(dt_corner)
+                if dt_regrow is not None and dt < dt_regrow:
+                    # back from a default corner step: by at least 1.3 per step, to the step it was cut from
+                    dt = min(dt * max(dt_plateau[1], 1.3), dt_regrow)
+                else:
+                    dt_regrow = None
+                    dt = dt * dt_plateau[1]
+            if at_corner and ctl is None:
+                if explicit_corner:
+                    dt = float(dt_corner)
+                elif bdf and dt_corner is None and np.isfinite(dt_nominal) and dt_nominal / 20.0 < dt:
+                    # a twentieth of the nominal step (the ramp's where dI_max sets it, else dt_max), and never
+                    # longer than the step that would follow anyway
+                    dt_regrow = dt if dt_regrow is None else max(dt_regrow, dt)
+                    dt = dt_nominal / 20.0
+                    dt_floor = min(dt_floor, dt)
         if verbose:
             print(f"  run {t_start:g} -> {t_end:g} s: {nsteps} steps, {nnewt} Newton, {nrej} rejected, {time.time() - tw:.1f} s"
                   + (" (error-driven steps)" if ctl is not None else ""), flush=True)  # fmt: skip

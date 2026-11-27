@@ -155,8 +155,9 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
   pins the step size. On a ramp `dI_max` sets the cost; on a plateau the step grows up to `dt_max`.
 - **Time integration: `scheme="bdf2"`** is second order and the default since 0.38.0 (`run`, `run_circuit`,
   and `Model3D.run`); `"euler"` (implicit Euler, first order) is the scheme of every reference value and
-  documented number up to 0.37.0: name it to reproduce one. Give `dt_corner` whenever a hold follows a ramp
-  (`KNOWN_ISSUES.md`, 0.38.0). At equal steps BDF2 costs the
+  documented number up to 0.37.0: name it to reproduce one. With BDF2 the step after every breakpoint is
+  a twentieth of the nominal one unless `dt_corner` says otherwise (`False`: none; `KNOWN_ISSUES.md`, 0.39.0):
+  give only true corners as `breakpoints`. At equal steps BDF2 costs the
   same number of Newton iterations and its loss is closer by a factor of 4 to 20 (14 T block coil with yoke
   and Kc(B), ramp loss at steps of 20 s: -0.1 %, where implicit Euler's two books are -0.9 % and -3.0 %; it
   is closer at 20 s than implicit Euler at 5 s). With

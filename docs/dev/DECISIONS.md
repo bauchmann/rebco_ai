@@ -178,7 +178,7 @@ contacts, periodic cables, iron and magnets, thermal, volume eddy currents). Ben
   (2026-11-27, "After the big run"). **Done in 0.38.0** (confirmed the same day: "then the 3D heat and BDF2
   default"): `Model2D.run`, `run_circuit`, `Model3D.run`. Everything that had a documented number names
   `scheme="euler"`. Left open and put to the user: whether `dt_corner` gets a default with it (KNOWN_ISSUES
-  0.38.0: without it the loss after a hold is +14 % at 10 steps in 3D, with it -0.3 %).
+  0.38.0: without it the loss after a hold is +14 % at 10 steps in 3D). Answered the same day: D20.
 
 ## D17 — After the review of the 3D benchmarks (2026-11-27, B. Auchmann)
 Answers to the decisions listed in `REVIEW_2026-11-27.md`, section 6:
@@ -224,6 +224,15 @@ with prescribed currents; a grounded electrode fixes the potential.
   the values that are plotted there marked as readings of a plot.
 - **Senatore's HiTAT slides were attached on a misunderstanding** (the SuperPower Jc fit was thought to come
   from them; it comes from FiQuS, D17). Nothing is taken from them, as before.
+
+## D20 — Short steps after a corner by default with BDF2 (2026-11-27, B. Auchmann)
+Asked "Should a hold after a corner start with short steps by default (dt_corner = step/20) under BDF2?":
+"Yes, step/20". In force since 0.39.0: with `scheme="bdf2"` and `dt_corner` not given, the step after every
+breakpoint is a twentieth of the nominal step (`dt_max`; in 2D the ramp's step where `dI_max` set it), growing
+back by at least 1.3 per step. Implicit Euler keeps its steps, so that the reference values stand.
+`dt_corner=False` switches it off. Not covered by the answer and left as it was: the first step of a run.
+The figure given with the question (-0.3 % at 10 steps in 3D) included short steps at the start of the run;
+the default as decided gives -2.3 % there (the ramp's own error) against +14 % without (KNOWN_ISSUES 0.39.0).
 
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
