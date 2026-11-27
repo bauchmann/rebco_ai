@@ -212,7 +212,7 @@ the best preconditioner; Toeplitz long straights only with a uniform shear; stre
 | Old module | Lines | Purpose | Status | Reference test |
 |---|---|---|---|---|
 | `striation/heatfem.py` | 443 | P1 FEM, enthalpy form, implicit Euler, Newton, anisotropic, axisymmetric | **ported 0.11.0** (`thermal/fem.py`; tests in `tests/unit/test_thermal.py`) | `tests/test_heatfem.py`, `test_heatfem_axi.py`, `val_heatfem.py` |
-| `striation/heat_iface.py` | 442 | mortar interfaces between non-matching meshes: face-face, edge-face, edge-edge. **`Interface(n_layer=n)` resolves an insulation layer through its thickness with n − 1 internal temperatures** (since 2026-10-28, 60d34fc) | **ported 0.11.0 in part** (`thermal/interface.py`: `Interface`, `edge_edge`, `axi_width`); the face-face overlap 0.36.0 (`em3d/mortar.py`, for the electric contact; research code to 5e-16); edge-face and the thermal use of face-face with 3D heat | `tests/test_heatfem.py` (150 µm Kapton between copper shells: n_layer 1 is 1.7 K off, resolved layer converges at 2nd order), `val_heatfem.py` step 9 |
+| `striation/heat_iface.py` | 442 | mortar interfaces between non-matching meshes: face-face, edge-face, edge-edge. **`Interface(n_layer=n)` resolves an insulation layer through its thickness with n − 1 internal temperatures** (since 2026-10-28, 60d34fc) | **ported 0.11.0 in part** (`thermal/interface.py`: `Interface`, `edge_edge`, `axi_width`); the face-face overlap 0.36.0 (`em3d/mortar.py`, for the electric contact; research code to 5e-16); `thermal.face_face` and `thermal.edge_face` 0.37.0 (`tests/unit/test_thermal_3d.py`): the module is ported in full | `tests/test_heatfem.py` (150 µm Kapton between copper shells: n_layer 1 is 1.7 K off, resolved layer converges at 2nd order), `val_heatfem.py` step 9 |
 | `sc2d/thermal2d.py` | 134 | separate 2D finite-volume code for the MI abort, properties lagged one step | no: replaced by `thermal.fem` in 2D (retired 0.11.0) | its lagged-cv update is the non-conserving scheme the parent CLAUDE.md warns about |
 
 **The multi-node contact in 2D.** `heatfem` is dimension-agnostic: a 2D cross-section is the same code with
@@ -238,12 +238,13 @@ T-dependent link, cooling with h(T), a held edge, a load), Cartesian and axisymm
 - `Interface.area` is now the area per pair; `HeatModel` refuses blocks that disagree on `axisym`; `Interface`
   refuses an empty pair list; `mesh.edge_areas` gives the exact lumped boundary areas of revolved edges.
 - CHOLMOD (through `pcsolve`) is not used; SuperLU only.
-The old tests on 3D shells and tetrahedra (`val_heatfem.py`: sphere, cube, face-face, edge-face) are not
-carried: they come with the 3D solvers. Their 2D counterparts are (eigenvalues, time order, enthalpy, Robin,
+The old tests on 3D shells and tetrahedra (`val_heatfem.py`: sphere, cube, face-face, edge-face) came with the
+3D solvers in 0.37.0 (`tests/unit/test_thermal_3d.py`). Their 2D counterparts are (eigenvalues, time order, enthalpy, Robin,
 annulus with Kirchhoff transform, Wilson front, edge-edge overlap and equilibration, layer capacity, resolved
 layer), plus all seven axisymmetric tests.
 
 | `*_heat.py` (pancake3d, drt3d, esc3d) | | magnet-specific heat models | case | FiQuS Pancake3D, `tests/test_pancake3d.py` |
+| the coupling scheme of `esc3d_heat.py`, `pancake3d_heat.py`; `val_nzpv_tape.py` | 153 | currents and heat stepped together in 3D (fixed point per step); a normal zone along a tape against 1D | **ported 0.37.0** as `em3d/quench.py` (`Conduction`), `Model3D.run(thermal=)`; the research case reproduced (front at 3 ms 17.84 against 17.83 mm) | `tests/unit/test_em3d_quench.py` |
 
 Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the enthalpy, never Σ cv ΔT.
 

@@ -4,6 +4,74 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.37.0 (3D: heat conduction, and a quench with the currents)
+
+- **Heat conduction in 3D.** `rebco_ai.thermal` was 3D already in its elements (lines, shells on triangles,
+  tetrahedra, one nodal temperature); what was missing were the interfaces between surfaces. `thermal.face_face`
+  (two surfaces across a layer, curved or not, a spiral against its next wrap: the kernel of the electric
+  contacts of 0.36.0) and `thermal.edge_face` (the edges of a shell standing on a surface) are ported from the
+  research code's `heat_iface`, with its checks (`tests/unit/test_thermal_3d.py`): second-order eigenvalues on
+  tetrahedra, with anisotropy, and on a shell on a sphere; overlap integrals exact on non-matching meshes; two
+  bodies equilibrating at the exact implicit-Euler rate; the energy book with copper and a G-10 layer; a heated
+  shell on a block of tetrahedra with a held bottom against its closed form (1e-6).
+- **Quench in 3D: `Model3D.run(thermal=em3d.quench.Conduction(...))`.** The heat model lives on the
+  electromagnetic meshes (a sheet is a shell on its own triangles, the volume conductor its own tetrahedra);
+  `Conduction.on_model` builds it, with the electric contacts as thermal interfaces if asked. Temperatures go
+  into the sheet laws (`Stabilised`, `OhmicT`, `KcLinearT`, `KcOfT`) and, with `rho_volume=`, into the volume's
+  resistivity; the loss of every triangle, every tetrahedron and every contact (half to each side) is the heat
+  source. One step is the fixed point of the 2D quench (`em2d.quench`); `T_stop` ends the run.
+- **Checked:**
+
+  | case | result |
+  |---|---|
+  | normal zone along a 4 mm tape at 0.9 Ic, against the same laws on a line with the same step | front speed 2.7e-5 (2.62 m/s), front position within 6 um on 500 um elements, peak temperature 3 mK |
+  | the same case in the research code (`val_nzpv_tape.py`) | -2.8e-5 against its own line model; front at 3 ms 17.83 mm, here 17.84 (its Hastelloy k is the one replaced in 0.4.0) |
+  | tape on a bar through a contact, all heated | heat source = Q + Qc + Qv to 1e-10 (rectangle books with Euler, trapezoid books with BDF2); stored = source to 1e-9 |
+  | bar at constant current, rho linear in T | the implicit recursion of the coupled step to 1e-5 K, the voltage to 1e-5 |
+
+- **The target case runs** (`docs/dev/profile_3d/quench_block.py`): a 4 mm tape soldered over 20 mm on a copper
+  block with a cold bottom, 720 A (0.9 Ic), a heater of 40 mJ on the free length. The tape passes
+  92 K at about 17.5 ms and reaches 200 K at 23.0 ms with 234 mV across the assembly; 0.56 J are dissipated in the
+  tape, 0.6 mJ in the solder and 1.2 mJ in the block, which stays at 4.5 K (its bottom is held at 4.2 K and
+  takes 11 mJ); the books close to 3e-12. 8310 unknowns and 2025 heat nodes, 67 steps: 72 s. On a mesh twice
+  as coarse the same run ends at 23.8 ms with 0.67 J: the case is not mesh-converged to better than a few
+  per cent in time, 15 % in the loss.
+  At 0.8 Ic the same pulse does not quench: the tape reaches 32 K and recovers through the copper into the
+  block. This is a demonstration that the pieces work together, with a made-up conductor: nothing in it is
+  compared with a measurement.
+- **Newton crawled once the tape was above Tc** (found on that case): the update of an element was measured
+  against its Kc, and capped at twice it. With Kc at its floor above Tc (1e-6 of its cold value) every Newton
+  step was cut to 2e-6 of the current the copper carries: 4348 iterations and 45 redone steps for the run,
+  463 and 12 after the fix. Elements with a power law AND a parallel path are now measured against the
+  current they carry when that is the larger. Laws without a parallel path are untouched.
+- **Dense models above 1500 unknowns keep their factorisation** (`linear = "auto"`, was `"direct"`: an LU at
+  every Newton iteration). On the normal-zone case with 3117 unknowns: 19.0 s before, 2.9 s now (one
+  factorisation, 158 GMRES iterations for 159 Newton systems); results unchanged to the digits printed.
+- **An out-of-date preconditioner is kept until it has cost as much as a new one** (compressed models,
+  `krylov_compressed["patience"]`, 1; 0 is the rule up to 0.36.0). With a volume conductor the near field is
+  three-dimensional and its sparse factorisation costs as much as 130 GMRES iterations (2 s for 8310 unknowns
+  on the quench case; with sheets alone it costs 3 iterations, on a cable 18). It was replaced whenever the
+  step changed by 30 % or the iteration count had drifted by 60 %: 12 factorisations in the 22 steps of the
+  current ramp, 25 of 31 s. Now 11.5 s. The cost is counted in operations, not timed, so that a run does not
+  depend on the load of the machine. Strip and cable benchmarks: unchanged (same counts).
+- **Slower than the research code on the normal-zone case: 2.9 s against 2.0 s** (1204 nodes, 150 steps). The
+  research code feeds the tape through terminals on its long edges (one unknown per node); here the current
+  enters through electrodes, which need psi and V on every node as well (three per node). Terminals on open
+  sheets are the lever; the electrodes are what a joint needs.
+- **What the coupling does not do:** the contact resistance does not follow the temperature; the copper's
+  magnetoresistance is not passed to the heat model's k (its blocks have B = 0) nor to `rho_volume` (a
+  function of T alone); an electrode is ideal and makes no heat; there is no adiabatic variant in 3D (a
+  `Conduction` without interfaces is one per body, with conduction inside it).
+- **The fixed point is accepted as it stands after `couple_it` passes** (4), as in 2D. Near a runaway it may
+  not have converged to `couple_tol`: `model.stats["thermal_unconverged"]` counts those steps (3 of 69 on the
+  quench above). `dT_max` is the only step control from the thermal side.
+- **Not tested:** the thermal coupling with periodic images or with a seam in the mesh (the heat model is of
+  the fundamental domain, its two ends not joined; `on_model` gives the slave nodes of a seam their master's
+  temperature, untested), with Kc(B) in the self field, with coils as sources, with holes.
+- **Not ported:** the research code's magnet drivers (`esc3d_heat`, `pancake3d_heat`: applications, D7). The
+  FiQuS Pancake3D benchmark needs, besides what is here, the spiral winding mesh (`pancake3d_geom`), the
+  SuperPower fit (to be published with that benchmark only) and a supply circuit or terminals for 130 A.
+
 ## 0.36.0 (3D: contacts on curved faces, and of a surface with itself)
 
 - **A contact no longer needs a plane or a chart.** `contacts=[dict(regions=(k, l), rho=rho_c, gap=g)]` takes
@@ -114,7 +182,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **Not tested:** a volume with a hole together with a contact, images together with a volume contact or an
   electrode, a volume of several separate bodies (psi is pinned once for the whole volume: two bodies would
   need two). (Contacts on curved faces of a volume: 0.36.0.)
-- **No heat.** The Joule heat is there per element (tape, contact, bar: `Q`, `Qc`, `Qv` and the fields behind
+- **No heat** (until 0.37.0: `em3d.quench`). The Joule heat is there per element (tape, contact, bar: `Q`, `Qc`, `Qv` and the fields behind
   them), the 3D thermal model that would take it is not. A quench of the tape (Kc falling with temperature)
   can therefore not be run yet; what can be seen is where the current goes for a given state of the tape.
 - **Newton accepts a step whose residual is at rounding**, separately in the rows that are voltages and those

@@ -30,7 +30,7 @@ import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-__all__ = ["face_overlap_matrices", "overlap_matrices", "planar_chart", "smooth_patches", "transfer_density", "vertex_normals"]
+__all__ = ["face_overlap_matrices", "face_pairs", "overlap_matrices", "planar_chart", "smooth_patches", "transfer_density", "vertex_normals"]
 
 
 @nb.njit(cache=True)
@@ -346,22 +346,9 @@ def smooth_patches(p, t, cosmin=0.7):
     return connected_components(g, directed=False)[1]
 
 
-def face_overlap_matrices(p, tA, tB, gap, cosmin=0.7, gap_min=0.0, oneside=False):
-    """Overlap mass matrices of two triangulated surfaces that face each other across a thin layer, curved or
-    not, on meshes that need not match: the triangles tA and tB (node indices into p) closer than ``gap`` along
-    their common normal and parallel within ``cosmin``.
-
-    Each candidate pair is moved to the mid-surface between the two along the vertex normals, projected on its
-    mean tangent plane and intersected there exactly; on the intersection the products of linear functions are
-    integrated exactly. On a curved layer the overlap is thereby measured on the mid-surface (the conductance
-    of a cylindrical layer is right to second order in thickness over radius) and facets of the two sides that
-    do not match neither miss nor count twice.
-
-    A surface in contact with itself (a spiral winding against its next wrap): tA = tB (the same array),
-    gap_min about half the pitch so that a wrap does not pair with itself, and oneside=True so that every pair
-    counts once (B on the side of A's normal: the triangles must be oriented consistently).
-
-    Returns Mkk, Mkl, Mll (sparse on all nodes) and quad as ``overlap_matrices`` does (without positions)."""
+def _face_pass(p, tA, tB, gap, cosmin, gap_min, oneside):
+    """The candidate pairs of two surfaces and their overlap blocks: p, tA, tB (as arrays), n, and the ten lists
+    I, J, Maa, Mab, Mbb, and per quadrature point I, J, weights in A, in B, weight (None without a pair)."""
     p = np.ascontiguousarray(p, float)
     same = tA is tB
     tA, tB = np.ascontiguousarray(tA, np.int64), np.ascontiguousarray(tB, np.int64)
@@ -396,11 +383,45 @@ def face_overlap_matrices(p, tA, tB, gap, cosmin=0.7, gap_min=0.0, oneside=False
         for k, v in enumerate((I, J, Maa, Mab, Mbb, I[qp], J[qp], qla, qlb, qw)):
             acc[k].append(v)
     if not acc[0]:
+        return p, tA, tB, n, None
+    return p, tA, tB, n, [np.concatenate(a) for a in acc]
+
+
+def face_pairs(p, tA, tB, gap, cosmin=0.7, gap_min=0.0, oneside=False):
+    """The pairs of ``face_overlap_matrices`` one by one, as the thermal interfaces take them
+    (``thermal.Interface``): na, nb (np, 3) node indices, Maa, Mab, Mbb (np, 3, 3), length (np,): the overlap
+    area of each pair, measure: their sum. Pairs without an overlap are left out."""
+    _, tA, tB, _, acc = _face_pass(p, tA, tB, gap, cosmin, gap_min, oneside)
+    if acc is None:
+        z = np.zeros((0, 3, 3))
+        return dict(na=np.zeros((0, 3), np.int64), nb=np.zeros((0, 3), np.int64), Maa=z, Mab=z, Mbb=z, length=np.zeros(0), measure=0.0)
+    I, J, Maa, Mab, Mbb = acc[:5]
+    area = Maa.sum(axis=(1, 2))
+    k = area > 0.0
+    return dict(na=tA[I[k]], nb=tB[J[k]], Maa=Maa[k], Mab=Mab[k], Mbb=Mbb[k], length=area[k], measure=float(area[k].sum()))
+
+
+def face_overlap_matrices(p, tA, tB, gap, cosmin=0.7, gap_min=0.0, oneside=False):
+    """Overlap mass matrices of two triangulated surfaces that face each other across a thin layer, curved or
+    not, on meshes that need not match: the triangles tA and tB (node indices into p) closer than ``gap`` along
+    their common normal and parallel within ``cosmin``.
+
+    Each candidate pair is moved to the mid-surface between the two along the vertex normals, projected on its
+    mean tangent plane and intersected there exactly; on the intersection the products of linear functions are
+    integrated exactly. On a curved layer the overlap is thereby measured on the mid-surface (the conductance
+    of a cylindrical layer is right to second order in thickness over radius) and facets of the two sides that
+    do not match neither miss nor count twice.
+
+    A surface in contact with itself (a spiral winding against its next wrap): tA = tB (the same array),
+    gap_min about half the pitch so that a wrap does not pair with itself, and oneside=True so that every pair
+    counts once (B on the side of A's normal: the triangles must be oriented consistently).
+
+    Returns Mkk, Mkl, Mll (sparse on all nodes) and quad as ``overlap_matrices`` does (without positions)."""
+    p, tA, tB, n, acc = _face_pass(p, tA, tB, gap, cosmin, gap_min, oneside)
+    if acc is None:
         z = sp.csr_matrix((n, n))
         return z, z, z, dict(Ek=sp.csr_matrix((0, n)), El=sp.csr_matrix((0, n)), w=np.zeros(0), tk=np.zeros(0, int), tl=np.zeros(0, int))
-    I, J = np.concatenate(acc[0]), np.concatenate(acc[1])
-    Maa, Mab, Mbb = np.concatenate(acc[2]), np.concatenate(acc[3]), np.concatenate(acc[4])
-    qi, qj, qla, qlb, qw = (np.concatenate(acc[k]) for k in range(5, 10))
+    I, J, Maa, Mab, Mbb, qi, qj, qla, qlb, qw = acc
     rr = lambda T, idx: np.repeat(T[idx], 3, axis=1).ravel()
     cc = lambda T, idx: np.tile(T[idx], (1, 3)).ravel()
     Kkk = sp.coo_matrix((Maa.ravel(), (rr(tA, I), cc(tA, I))), shape=(n, n)).tocsr()

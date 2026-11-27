@@ -108,7 +108,9 @@ class Model3D:
         self.SxT = [S_.T.tocsr() for S_ in self.Sx]
         # the linear part that contacts add to the equations: rows of T and psi get int tau . grad V, the rows
         # of V are the conservation of charge, int K . grad phi = (Lc V)_phi with the mortar form Lc
-        self.Lc = self.Lin = self.Rvol = None
+        self.Lc = self.Lin = self.Rvol = self._lin_contacts = None
+        self.T_elem = None  # temperature per triangle (K), set by a thermal coupling: what the laws see
+        self.volume_rho = None  # T per tetrahedron -> resistivity of the volume conductor (a thermal coupling's)
         # per element (triangles, then the volume's tetrahedra) and component: the current density D x, which is
         # what the inductance acts on. Without a volume D = S.
         self.Dx = self.Sx
@@ -119,7 +121,8 @@ class Model3D:
             Dv = [(pad(volume.W[c], self.vol0) + Gv[c] @ self.Ppsi_v).tocsr() for c in range(3)]  # J = curl T + grad psi
             self.Dv = Dv
             self.Dx = [sp.vstack([self.Sx[c], Dv[c]]).tocsr() for c in range(3)]
-            self.Rvol = sum(D_.T @ sp.diags(volume.rho * volume.vol) @ D_ for D_ in Dv).tocsr()  # the volume's ohmic term, linear
+            self._Dstack = sp.vstack(Dv).tocsr()
+            self.Rvol = self._volume_ohmic()  # the volume's ohmic term, linear
             self.Lin = self.Rvol
         if self.nV or self.npsi:
             # int tau . grad V over the sheets and the volume, and the contact form on all potentials
@@ -129,6 +132,7 @@ class Model3D:
             PVall = sp.vstack([self.PV, self.PV_v]).tocsr()
             self.Lc = (PVall.T @ Lc @ PVall).tocsr()
             lin = (DV + DV.T - self.Lc).tocsr()
+            self._lin_contacts = lin
             self.Lin = lin if self.Lin is None else (self.Lin + lin).tocsr()
         self.LinN = None if self.Lin is None else self.Lin[: self.N][:, : self.N].tocsr()
         self._absLin = None if self.Lin is None else abs(self.Lin).tocsr()
@@ -209,18 +213,25 @@ class Model3D:
         self.newton = "primal"  # or "pd": the hybrid primal-dual Newton of ``linalg.pdnewton``
         self.pd_threshold = 1.1
         self.stiff = np.zeros(mesh.Ne, bool)  # elements with a power law (the only ones linearised through the inverse law)
+        self.shunted = np.zeros(mesh.Ne, bool)  # of those, the ones with a temperature-dependent parallel conductance
         for r, lw in self.laws.items():
             self.stiff[self.rsel[r]] = isinstance(lw, PowerLaw)
-        self.linear = "direct"  # a dense solve at every Newton iteration; "krylov": GMRES with a kept factorisation (no faster at 900 unknowns)
+            self.shunted[self.rsel[r]] = isinstance(lw, PowerLaw) and hasattr(lw, "aux")
+        # dense models: "direct", a dense solve at every Newton iteration; "krylov", GMRES with a kept
+        # factorisation; "auto", direct below ``linear_auto`` unknowns (no faster at 900) and krylov above
+        # (seven times faster at 3100)
+        self.linear, self.linear_auto = "auto", 1500
         self.krylov = dict(eta=1e-9, m=30, refresh=10)
         # compressed path: forcing by Eisenstat-Walker's second choice, eta_0 at the first Newton iteration of a step, then
         # clip(gamma (|r_k| / |r_k-1|)^2, eta_min, eta_max) with its safeguard (the research code's measured setting); the
         # Krylov basis; and when the sparse factorisation is replaced: when GMRES needs more than max(refresh, drift x what
         # it needed with that factorisation when new), or dt has changed by dt_change
         self.krylov_compressed = dict(eta_0=1e-2, eta_max=0.1, eta_min=1e-7, gamma=0.9, m=200, refresh=15, drift=1.6, dt_change=0.3, floor=1e-13,
-                                      always=False, ordering=None)  # fmt: skip
+                                      always=False, ordering=None, patience=1.0)  # fmt: skip
         self._scale = 0.0  # size of the terms of the residual at the current iterate (set by the Newton loops)
         self._slu = None
+        self._lu_cost = self._lu_waste = self._it_cost = 0.0
+        self._op_cost = 3.0 * self.cop.megabytes() * 1e6 / 8.0 if self.compressed else 0.0  # entries of the stored operator, three components
         self._eta = None
         self._lu = None
         self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0, dual_elements=0, kc_passes=0)
@@ -317,7 +328,8 @@ class Model3D:
             sk = np.unique(sheet[tk])
             involved[sk] = involved[sl] = True
             edges += [(int(sk[0]), int(b_)) for b_ in np.concatenate([sk, sl])]
-            self.contacts.append(dict(regions=(k, l_), rho=float(c["rho"]), area=float(quad["w"].sum()), quad=quad))
+            self.contacts.append(dict(regions=(k, l_), rho=float(c["rho"]), area=float(quad["w"].sum()), quad=quad, tk=tk, tl=tl, gap=c.get("gap"),
+                                      cosmin=float(c.get("cosmin", 0.7)), gap_min=float(c.get("gap_min", 0.0)), oneside=bool(c.get("oneside", False))))  # fmt: skip
         # ---- electrodes: node sets at one potential
         def pick(sel, pts):
             if callable(sel):
@@ -450,12 +462,81 @@ class Model3D:
                 out = out + cur * src.B(X)
         return out if B is None else out + np.asarray(B, float)[None, :]
 
+    def _volume_ohmic(self):
+        w = self.vol.rho * self.vol.vol
+        return (self._Dstack.T @ sp.diags(np.tile(w, 3)) @ self._Dstack).tocsr()
+
+    def set_temperature(self, T):
+        """Element temperatures (K) from a thermal coupling: per triangle, then per tetrahedron of the volume
+        conductor. The sheet laws see the triangles' at the next ``update_kc``; the volume's resistivity
+        follows its tetrahedra's through ``volume_rho`` (if set), and with it the linear part of the equations."""
+        T = np.asarray(T, float)
+        self.T_elem = T[: self.mesh.Ne].copy()
+        if self.vol is not None and self.volume_rho is not None:
+            rho = np.asarray(self.volume_rho(T[self.mesh.Ne :]), float)
+            if np.max(np.abs(rho - self.vol.rho) / self.vol.rho) > 1e-9:
+                self.vol.rho = rho.copy()
+                self.Rvol = self._volume_ohmic()
+                self.Lin = self.Rvol if self._lin_contacts is None else (self.Rvol + self._lin_contacts).tocsr()
+                self.LinN = self.Lin[: self.N][:, : self.N].tocsr()
+                self._absLin = abs(self.Lin).tocsr()
+                self.stats["volume_resistivity_updates"] = self.stats.get("volume_resistivity_updates", 0) + 1
+
+    def heat_sources(self, x, E=None, s=None):
+        """The dissipation of the state x as a thermal model takes it (W): per triangle, per tetrahedron of the
+        volume conductor (None without one), and per node (the sheets', then the volume's) from the contacts:
+        int (V_k - V_l)^2 / rho_c, half to each side, at the nodes whose functions the integrand is taken
+        with (None without contacts)."""
+        if E is None:
+            _, _, s, E = self.resistive(x)
+        p_tri = self.mesh.area * E * s
+        p_tet = p_node = None
+        if self.vol is not None:
+            J = self.volume_current(x)
+            p_tet = self.vol.rho * np.sum(J * J, axis=1) * self.vol.vol
+        if self.contacts:
+            pot = self.PV @ x if self.vol is None else np.concatenate([self.PV @ x, self.PV_v @ x])
+            p_node = np.zeros(len(pot))
+            for c in self.contacts:
+                q = c["quad"]
+                dv = q["Ek"] @ pot - q["El"] @ pot
+                pq = q["w"] * dv * dv / c["rho"]
+                p_node += 0.5 * (q["Ek"].T @ pq + q["El"].T @ pq)
+        return p_tri, p_tet, p_node
+
+    def _coupled(self, th, do_step, x_old, t, h, trapezoid):
+        """An electromagnetic step with the thermal fixed point of ``em3d.quench``. do_step() -> (x, info).
+        trapezoid: the heat of the step is the mean of the powers at its two ends (second-order steps).
+        Returns x, info and whether the temperatures moved acceptably."""
+        Ts = th.predict(h)
+        xn, info, move = None, None, 0.0
+        for _ in range(th.couple_it):
+            self.set_temperature(Ts)
+            xn, info = do_step()
+            if not info["ok"]:
+                return xn, info, False
+            new = self.heat_sources(xn, info["E"], info["s"])
+            self._heat_last = new
+            if trapezoid and self._heat_prev is not None:
+                new = tuple(None if b_ is None else 0.5 * ((0.0 if a_ is None else a_) + b_) for a_, b_ in zip(self._heat_prev, new, strict=True))
+            Tn, move = th.try_step(t, h, *new)
+            change = float(np.max(np.abs(Tn - Ts)))
+            Ts = Tn
+            self.stats["thermal_iterations"] = self.stats.get("thermal_iterations", 0) + 1
+            if change < th.couple_tol:
+                break
+        else:
+            self.stats["thermal_unconverged"] = self.stats.get("thermal_unconverged", 0) + 1  # accepted as it is
+        return xn, info, move <= 2.0 * th.dT_max
+
     def update_kc(self, B, T=None, x=None, source_currents=None):
         """Kc per triangle from the field at its centroid (normal component along the triangle's normal,
-        tangential component its magnitude) and the element temperatures. The field is the applied uniform
+        tangential component its magnitude) and the element temperatures (T, or those a thermal coupling has
+        set). The field is the applied uniform
         one, B (3,) in tesla, plus that of the ``sources`` at the given currents, plus, with ``self_field``
         and a state x, that of the sheet currents. Returns the largest relative change of Kc."""
         m = self.mesh
+        T = self.T_elem if T is None else T
         B = np.asarray(B, float)[None, :]
         if source_currents is not None and len(self.sources):
             B = B + np.einsum("k,kec->ec", np.asarray(source_currents, float), self.src_B)
@@ -696,7 +777,13 @@ class Model3D:
         was used for both, so that every step was cut to 2 A/m in copper and converged to 1e-8 A/m."""
         d = np.linalg.norm(dg, axis=1)
         st = self.stiff
-        cap = float((d[st] / self.kc[st]).max(initial=0.0))
+        scale = self.kc
+        if self.shunted.any():
+            # a power law with a parallel path (the tape's copper) carries more than Kc once Kc has fallen, and
+            # is then as linear as the copper: the scale of its update is the current it carries. Measured
+            # against a Kc at its floor above Tc, every step was cut to 2e-6 of the current (0.37.0).
+            scale = np.where(self.shunted, np.maximum(self.kc, np.linalg.norm(self.g(x), axis=1)), self.kc)
+        cap = float((d[st] / scale[st]).max(initial=0.0))
         if st.all():
             return cap, cap
         ref = float(self.kc[st].max()) if st.any() else max(float(np.linalg.norm(self.g(x), axis=1).max(initial=0.0)), float(d.max(initial=0.0)), 1e-300)
@@ -756,10 +843,21 @@ class Model3D:
             return self.Mv(pad)[:N] / dt + J @ v
 
         def factor():
-            self._slu = [spla.splu((self.Mn / dt + J).tocsc(), permc_spec=kr["ordering"] or ("COLAMD" if self.nV else "MMD_AT_PLUS_A")), dt, None]
+            lu = spla.splu((self.Mn / dt + J).tocsc(), permc_spec=kr["ordering"] or ("COLAMD" if self.nV else "MMD_AT_PLUS_A"))
+            self._slu = [lu, dt, None]
+            # what it cost and what an iteration with it costs, in multiply-adds (counted, not timed, so that a
+            # run does not depend on the load of the machine): sum over the pivots of (column of L) x (row of U);
+            # two triangular solves and one product with the compressed operator
+            self._lu_cost = float(np.diff(lu.L.indptr) @ np.bincount(lu.U.indices, minlength=N))
+            self._it_cost = 2.0 * (lu.L.nnz + lu.U.nnz) + self._op_cost
+            self._lu_waste = 0.0
             self.stats["factorisations"] += 1
 
-        if self._slu is None or abs(dt / self._slu[1] - 1.0) > kr["dt_change"] or kr["always"]:
+        # a factorisation that is out of date (another dt, or iteration counts that have drifted) is replaced
+        # only once the extra iterations it has cost add up to the work of a new one (``patience`` times it):
+        # with a volume conductor a factorisation costs as much as hundreds of iterations, with sheets alone a few
+        worn = lambda: self._lu_waste >= kr["patience"] * self._lu_cost
+        if self._slu is None or kr["always"] or (abs(dt / self._slu[1] - 1.0) > kr["dt_change"] and worn()):
             factor()
         # the floor of the residual is the rounding of its terms, which cancel: it scales with them and not with
         # a right-hand side that Newton has already driven to zero
@@ -769,7 +867,9 @@ class Model3D:
         self.stats["gmres"] += its
         if first_use:
             self._slu[2] = max(its, 3)  # what this factorisation needs when new
-        elif not ok or its > max(kr["refresh"], kr["drift"] * self._slu[2]):
+        else:
+            self._lu_waste += max(its - self._slu[2], 0) * self._it_cost
+        if not first_use and (not ok or (its > max(kr["refresh"], kr["drift"] * self._slu[2]) and worn())):
             factor()  # it has drifted: the next system gets a new one
             if not ok:
                 y, its, ok, _ = solve()
@@ -795,7 +895,7 @@ class Model3D:
             self._lu = sla.lu_factor(self.M / dt + J.toarray(), check_finite=False)
             self.stats["factorisations"] += 1
 
-        if self.linear == "direct" or self._lu is None:
+        if self.linear == "direct" or (self.linear == "auto" and self.N < self.linear_auto) or self._lu is None:
             factor()
             return sla.lu_solve(self._lu, rhs, check_finite=False)
         kr = self.krylov
@@ -864,7 +964,7 @@ class Model3D:
     # ------------------------------------------------------------------------------------------- time loop
     def run(self, B, t_end, t_start=0.0, breakpoints=(), record=None, record_all=False, dt_max=1.0, dt_min=1e-12, dt_corner=None, growth=1.3,
             x0=None, scheme="euler", on_record=None, callback=None, report=None, verbose=False, currents=None, source_currents=None,
-            electrode_currents=None):  # fmt: skip
+            electrode_currents=None, thermal=None):  # fmt: skip
         """B: t -> applied field (3,) in tesla, uniform in space (None: no field). currents: t -> the transport
         current of every terminal (A), default zero. source_currents: t -> the current (A) of every source
         given to the model (``sources=``: coils), default zero. electrode_currents: t -> the current (A) into
@@ -881,6 +981,10 @@ class Model3D:
           Qc, Qctr loss in the contacts (J), int (V_k - V_l)^2 / rho_c: rectangle and trapezoid books (0 without contacts)
           Qv, Qvtr loss in the volume conductor (J): rectangle and trapezoid books (0 without one)
           Dnum     implicit Euler's numerical dissipation: Wext + Wsrc = Q + Qc + Qv + (W - W_0) + Dnum (nan with bdf2)
+        thermal: an ``em3d.quench.Conduction``: the temperature is stepped with the currents and fed back into
+        the laws. Records then carry ``temperature`` (per triangle), ``temperature_volume`` (per tetrahedron)
+        and ``temperature_nodes`` (the heat model's); ``self.thermal.energy`` is the heat book. With
+        ``T_stop`` set the run ends when an element reaches it (``self.stopped``).
         Returns the list of records."""
         if scheme not in ("euler", "bdf2"):
             raise ValueError("scheme must be 'euler' or 'bdf2'")
@@ -906,7 +1010,11 @@ class Model3D:
         Bt = Bf(t)
         St = Sf(t)
         x[self.N :] = If(t)
+        self.thermal, self.stopped = thermal, None
+        if thermal is not None:
+            thermal.begin(self)
         self.update_kc(Bt, x=x, source_currents=St)
+        self._heat_prev = self.heat_sources(x) if thermal is not None else None
         _, _, s, E = self.resistive(x)
         P_prev = float((self.mesh.area * E * s).sum())
         Q = Qtr = Wext = Wsrc = Dnum = Qc = Qctr = Qv = Qvtr = 0.0
@@ -920,10 +1028,16 @@ class Model3D:
             self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max,
                                            dt_corner=dt_corner, growth=growth, record=None if record is None else list(record)))  # fmt: skip
 
+        if thermal is not None:
+            trace["Tmax"] = [float(thermal.T_elem.max())]
+
         def rec():
             r = self.record(x, t, Bt, books(), V)
             if ns:
                 r["source_currents"] = St.copy()
+            if thermal is not None:
+                Te = thermal.T_elem
+                r["temperature"], r["temperature_volume"], r["temperature_nodes"] = Te[: self.mesh.Ne], Te[self.mesh.Ne :], thermal.Tn.copy()
             out.append(r)
             if on_record is not None:
                 on_record(r)
@@ -946,8 +1060,6 @@ class Model3D:
             B1, S1 = Bf(t1), Sf(t1)
             kc_save = self.kc.copy()
             guess = None if x_prev is None else x + (x - x_prev) * min(h / dt_prev, 2.0)
-            # the self field of the extrapolated state (of the last one on a first step): corrected by the passes below
-            self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
             xo, Bo, So, he = x, Bt, St, h
             if bdf and hist_ok and h <= 2.0 * dt_prev * (1.0 + 1e-12):
                 c1, c2, a0 = Model2D._bdf2(h, dt_prev)
@@ -955,18 +1067,30 @@ class Model3D:
             flux_rate = self.src_phi @ (S1 - So) / he if ns else 0.0
             if ne_:  # the electrodes' currents enter the conservation of charge (not a rate: an algebraic row)
                 flux_rate = flux_rate + self.inj @ Ef(t1)
-            xg = x if guess is None else guess
             n_pass = max(1, self.kappa_iters if hist_ok and self.kc_extrapolate else max(self.kappa_iters, self.kappa_iters_corner)) if self.self_field else 1
-            for kit in range(n_pass):
-                xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=flux_rate)
-                if not info["ok"] or kit == n_pass - 1:
-                    break
-                self.stats["kc_passes"] += 1
-                if self.update_kc(B1, x=xn, source_currents=S1) < self.kappa_tol:
-                    break
-                xg = xn  # Kc has moved: the step again, from this solution
-            if not info["ok"]:
+
+            def do_step(x=x, guess=guess, B1=B1, S1=S1, xo=xo, Bo=Bo, he=he, t1=t1, flux_rate=flux_rate, n_pass=n_pass):
+                # the self field of the extrapolated state (of the last one on a first step): corrected by the passes below
+                self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
+                xg = x if guess is None else guess
+                for kit in range(n_pass):
+                    xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=flux_rate)
+                    if not info["ok"] or kit == n_pass - 1:
+                        break
+                    self.stats["kc_passes"] += 1
+                    if self.update_kc(B1, x=xn, source_currents=S1) < self.kappa_tol:
+                        break
+                    xg = xn  # Kc has moved: the step again, from this solution
+                return xn, info
+
+            if thermal is None:
+                (xn, info), th_ok = do_step(), True
+            else:
+                xn, info, th_ok = self._coupled(thermal, do_step, x, t, h, bdf)
+            if not info["ok"] or not th_ok:
                 self.kc = kc_save
+                if thermal is not None:
+                    self.set_temperature(thermal.T_elem)
                 nrej += 1
                 dt = 0.5 * h
                 if dt < dt_min:
@@ -991,6 +1115,10 @@ class Model3D:
                 Wsrc += h * float(Ef(t1) @ xn[[el["index"] for el in self.driven]])
             dxn = xn - x
             Dnum = float("nan") if bdf else Dnum + 0.5 * float(dxn @ self.Mv(dxn))
+            if thermal is not None:
+                thermal.commit()
+                self._heat_prev = self._heat_last
+                self.set_temperature(thermal.T_elem)
             x_prev, B_prev, S_prev, dt_prev = x, Bt, St, h
             x, t, Bt, St = xn, t1, B1, S1
             hist_ok = True
@@ -1004,10 +1132,16 @@ class Model3D:
                         dt = min(dt_max, dt_corner)
             for k, v in (("t", t), ("B", Bt.copy()), ("Q", Q), ("Qtr", Qtr), ("Qctr", Qctr), ("Qvtr", Qvtr), ("W", self.energy(x)), ("m", self.moment(x)), ("I", x[self.N :].copy()), ("V", V.copy())):
                 trace[k].append(v)
-            if record_all or round(t, 9) in rec_set:
+            hot = thermal is not None and thermal.T_stop is not None and float(thermal.T_elem.max()) >= thermal.T_stop
+            if thermal is not None:
+                trace["Tmax"].append(float(thermal.T_elem.max()))
+            if record_all or round(t, 9) in rec_set or hot:
                 rec()
             if callback is not None:
                 callback(self, x, t)
+            if hot:
+                self.stopped = dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
+                break
             if report is not None and time.time() - t_ckpt > 120.0:
                 t_ckpt = time.time()
                 self.report_results(report, trace, x, nsteps, nrej, partial=True)
@@ -1045,7 +1179,7 @@ class Model3D:
             nonlinear="Newton, step capped at |dK| <= 2 Kc, backtracking on the residual",
             linear_solver="flexible GMRES on the compressed operator, preconditioned by a sparse LU of the near field"
             + (" with the shifted kernel" if self.pc_shift else "") + f" within {self.pc_factor:g} triangle sizes; tolerance by Eisenstat-Walker forcing" if self.compressed
-            else "dense LU at every Newton iteration" if self.linear == "direct" else "flexible GMRES on the exact matrix to a relative true residual "
+            else "dense LU at every Newton iteration" if self.linear == "direct" or (self.linear == "auto" and self.N < self.linear_auto) else "flexible GMRES on the exact matrix to a relative true residual "
             f"{self.krylov['eta']:g}, preconditioned by the dense LU of an earlier Newton matrix (replaced when GMRES needs more than {self.krylov['refresh']} iterations)",
             newton_tolerance="max |dK| / Kc < 1e-8",
             stepping=stepping or {}, setup_time_s=round(self.setup_s, 3)))  # fmt: skip
@@ -1085,3 +1219,23 @@ class Model3D:
         if self.vol is not None:
             rep.add_scalar("[model] loss in the volume conductor, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qvtr"][-1]), "J")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")
+        th = getattr(self, "thermal", None)
+        if th is not None and "Tmax" in trace:
+            rep.rec["inputs"]["thermal coupling"] = th.info()
+            if not any(mt["role"].startswith("thermal:") for mt in rep.rec["materials"]):
+                for law in {id(b.law): b.law for b in th.heat.blocks}.values():
+                    rep.add_material(law, role=f"thermal: {getattr(law, 'name', type(law).__name__)}", T=(float(np.min(trace["Tmax"])), max(float(np.max(trace["Tmax"])), 30.0)))
+            rep.add_result("Highest element temperature", t, {"Tmax (K)": trace["Tmax"]}, xlabel="t (s)", ylabel="K")
+            Te = th.T_elem[: m.Ne]
+            rep.add_figure("Temperature of the sheets at the last time, on the mesh", dict(
+                data=[dict(type="mesh3d", x=m.p[:, 0], y=m.p[:, 1], z=m.p[:, 2], i=m.t[:, 0], j=m.t[:, 1], k=m.t[:, 2], intensity=Te,
+                           intensitymode="cell", colorscale="Inferno", colorbar=dict(title="T (K)"), flatshading=True)],
+                layout=dict(scene=dict(aspectmode="data"), height=560)))  # fmt: skip
+            rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[thermal] ")]
+            rep.add_scalar("[thermal] highest temperature reached", float(np.max(trace["Tmax"])), "K")
+            rep.add_scalar("[thermal] heat put into the thermal model", float(th.energy["source"]), "J")
+            rep.add_scalar("[thermal] heat stored", float(th.energy["stored"]), "J")
+            rep.add_scalar("[thermal] dissipated where there is no thermal model", float(th.energy["unheated"]), "J")
+            rep.add_scalar("[thermal] heat removed by cooling and by held nodes", float(th.energy["robin"] - th.energy["dirichlet"]), "J")
+            if getattr(self, "stopped", None):
+                rep.note(f"The run ended at t = {self.stopped['t']:.6g} s: {self.stopped['reason']}.")

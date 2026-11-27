@@ -1,8 +1,13 @@
 """Thermal interfaces between non-matching meshes across a thin layer: insulation between turns, a contact, a
-spacer. In a 2D model the two sides are EDGES facing each other (two tapes seen edge-on, the faces of two
-cable blocks), and that is what is here.
+spacer. Three kinds of pair:
 
-``edge_edge`` finds the pairs and integrates, exactly, the overlap mass matrices of the P1 functions of both
+    edge_edge   two EDGES facing each other: in a 2D model two tapes seen edge-on or the faces of two cable
+                blocks; in 3D two windings facing each other edge-on (pancake to pancake across a spacer)
+    face_face   two surfaces facing each other across a layer, curved or not: turn to turn, a tape on a block,
+                a spiral against its next wrap (3D)
+    edge_face   the edges of a shell standing on a surface: the tape edges of a winding on a plate (3D)
+
+Each finds the pairs and integrates, exactly, the overlap mass matrices of the P1 functions of both
 sides,
 
     M_aa[i, j] = int phi_i^a phi_j^a,   M_ab[i, j] = int phi_i^a phi_j^b,   M_bb[i, j] = int phi_i^b phi_j^b
@@ -18,8 +23,11 @@ lumped half to each side, or with the layer resolved through its thickness (``n_
 The integrals are per unit length of edge; the footprint ``width`` makes them areas: the depth of a Cartesian
 model (1 for results per metre), ``axi_width(pairs, p)`` in an axisymmetric one.
 
-Ported from ``striation/heat_iface.py`` of the research code: the interface object and the edge-to-edge pairs.
-Its face-to-face and edge-to-face pairs are 3D and come with the 3D solvers.
+The integrals of face_face are areas already (width 1); those of edge_face are per length of edge and take the
+footprint ``width`` as edge_edge's do: the thickness of the shell that stands on the surface.
+
+Ported from ``striation/heat_iface.py`` of the research code. The face-to-face kernel is the one of the electric
+contacts (``em3d.mortar.face_pairs``).
 """
 
 import numpy as np
@@ -130,9 +138,135 @@ def edge_edge(p, eA, eB, gap, cosmin=0.9):
     return dict(na=eA[I[k]], nb=eB[J[k]], Maa=Maa[k], Mab=Mab[k], Mbb=Mbb[k], length=ln[k], measure=ln[k].sum())
 
 
+@njit(cache=True)
+def _bary(x, y, T):
+    x0 = T[0, 0]
+    y0 = T[0, 1]
+    d = (T[1, 0] - x0) * (T[2, 1] - y0) - (T[2, 0] - x0) * (T[1, 1] - y0)
+    l1 = ((x - x0) * (T[2, 1] - y0) - (T[2, 0] - x0) * (y - y0)) / d
+    l2 = ((T[1, 0] - x0) * (y - y0) - (x - x0) * (T[1, 1] - y0)) / d
+    return 1.0 - l1 - l2, l1, l2
+
+
+@njit(cache=True)
+def _ef_kernel(P, E, TB, I, J, gap, sinmax):
+    """Per pair (edge I[p], triangle J[p]): the edge projected on the triangle's plane and cut to the part
+    inside it; on that part the products of the edge's and the triangle's linear functions by Simpson's rule
+    (exact: they are quadratic along the edge). Skipped: an edge steeper to the plane than sinmax, or whose
+    centre is further from it than gap."""
+    npair = len(I)
+    Mee = np.zeros((npair, 2, 2))
+    Meb = np.zeros((npair, 2, 3))
+    Mbb = np.zeros((npair, 3, 3))
+    length = np.zeros(npair)
+    B3 = np.empty((3, 3))
+    B = np.empty((3, 2))
+    Bc = np.empty((3, 2))
+    le = np.empty(2)
+    for p in range(npair):
+        s0 = P[E[I[p], 0]]
+        s1 = P[E[I[p], 1]]
+        for v in range(3):
+            B3[v] = P[TB[J[p], v]]
+        a = B3[1] - B3[0]
+        b = B3[2] - B3[0]
+        nb = np.array([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]])
+        nb /= np.sqrt(nb @ nb)
+        t = s1 - s0
+        L = np.sqrt(t @ t)
+        if abs(t @ nb) / L > sinmax:
+            continue
+        if abs((0.5 * (s0 + s1) - B3[0]) @ nb) > gap:
+            continue
+        e1 = a / np.sqrt(a @ a)
+        e2 = np.array([nb[1] * e1[2] - nb[2] * e1[1], nb[2] * e1[0] - nb[0] * e1[2], nb[0] * e1[1] - nb[1] * e1[0]])
+        for v in range(3):
+            B[v, 0] = (B3[v] - B3[0]) @ e1
+            B[v, 1] = (B3[v] - B3[0]) @ e2
+            Bc[v] = B[v]
+        if (Bc[1, 0] - Bc[0, 0]) * (Bc[2, 1] - Bc[0, 1]) - (Bc[2, 0] - Bc[0, 0]) * (Bc[1, 1] - Bc[0, 1]) < 0:
+            t0 = Bc[1, 0]
+            t1 = Bc[1, 1]
+            Bc[1, 0] = Bc[2, 0]
+            Bc[1, 1] = Bc[2, 1]
+            Bc[2, 0] = t0
+            Bc[2, 1] = t1
+        S0x = (s0 - B3[0]) @ e1
+        S0y = (s0 - B3[0]) @ e2
+        S1x = (s1 - B3[0]) @ e1
+        S1y = (s1 - B3[0]) @ e2
+        lo = 0.0
+        hi = 1.0
+        for e in range(3):
+            Px = Bc[e, 0]
+            Py = Bc[e, 1]
+            Qx = Bc[(e + 1) % 3, 0]
+            Qy = Bc[(e + 1) % 3, 1]
+            f0 = (Qx - Px) * (S0y - Py) - (Qy - Py) * (S0x - Px)
+            f1 = (Qx - Px) * (S1y - Py) - (Qy - Py) * (S1x - Px)
+            if f0 < 0 and f1 < 0:
+                hi = -1.0
+                break
+            if f0 >= 0 and f1 >= 0:
+                continue
+            ss = f0 / (f0 - f1)
+            if f0 < 0:
+                lo = max(lo, ss)
+            else:
+                hi = min(hi, ss)
+        if hi - lo < 1e-12:
+            continue
+        length[p] = L * (hi - lo)
+        for q in range(3):
+            s = lo + 0.5 * q * (hi - lo)
+            w = L * (hi - lo) * (4.0 / 6.0 if q == 1 else 1.0 / 6.0)
+            le[0] = 1.0 - s
+            le[1] = s
+            lb = _bary(S0x + s * (S1x - S0x), S0y + s * (S1y - S0y), B)
+            for i in range(2):
+                for j in range(2):
+                    Mee[p, i, j] += w * le[i] * le[j]
+                for j in range(3):
+                    Meb[p, i, j] += w * le[i] * lb[j]
+            for i in range(3):
+                for j in range(3):
+                    Mbb[p, i, j] += w * lb[i] * lb[j]
+    return Mee, Meb, Mbb, length
+
+
+def edge_face(p, eA, tB, gap, sinmax=0.5):
+    """Pairs of edges eA (n, 2) and triangles tB (m, 3) (node indices into p): the edges of a shell that stands
+    on a surface, across a layer of thickness up to ``gap``. An edge takes part where its projection lies in
+    a triangle whose plane it is within ``gap`` of and inclined to by less than asin(``sinmax``).
+    Returns the pairs: na (np, 2), nb (np, 3), Maa (np, 2, 2), Mab (np, 2, 3), Mbb (np, 3, 3), length (np,),
+    measure (the edge length in contact). Give ``Interface`` the footprint width: the shell's thickness."""
+    p = np.ascontiguousarray(p, float)
+    eA, tB = np.ascontiguousarray(eA, np.int64), np.ascontiguousarray(tB, np.int64)
+    ca, ra = _radius(p, eA)
+    cb, rb = _radius(p, tB)
+    I, J = _candidates(ca, ra, cb, rb, gap)
+    Maa, Mab, Mbb, ln = _ef_kernel(p, eA, tB, I, J, gap, sinmax)
+    k = ln > 0
+    return dict(na=eA[I[k]], nb=tB[J[k]], Maa=Maa[k], Mab=Mab[k], Mbb=Mbb[k], length=ln[k], measure=float(ln[k].sum()))
+
+
+def face_face(p, tA, tB, gap, cosmin=0.7, gap_min=0.0, oneside=False):
+    """Pairs of triangles tA and tB (node indices into p) that face each other across a layer, curved or not:
+    closer than ``gap`` along their common normal, parallel within ``cosmin``; each pair is moved to the
+    mid-surface and intersected exactly (``em3d.mortar.face_pairs``, which this is). A surface against itself
+    (a spiral winding and its next wrap): tA = tB (the same array), gap_min about half the pitch, oneside=True.
+    With the faces of a block of tetrahedra give the faces of ONE of its sides: round an edge the vertex
+    normals would be the mean of two sides' (``em3d.mortar.smooth_patches`` separates them).
+    Returns the pairs: na, nb (np, 3), Maa, Mab, Mbb (np, 3, 3), length (np,): the overlap AREA of each pair,
+    measure: their sum. ``Interface`` takes them with width 1."""
+    from ..em3d.mortar import face_pairs
+
+    return face_pairs(p, tA, tB, gap, cosmin=cosmin, gap_min=gap_min, oneside=oneside)
+
+
 class Interface:
-    """pairs: from ``edge_edge``. width: footprint of the edge pairs (m), a number or one value per pair
-    (``axi_width`` in an axisymmetric model).
+    """pairs: from ``edge_edge``, ``face_face`` or ``edge_face``. width: footprint of the edge pairs (m), a number
+    or one value per pair (``axi_width`` in an axisymmetric model; 1 for face_face, whose integrals are areas).
     h: W/(m^2 K), a number or a callable of T; or layer=(t, law): h = law.k(T) / t, plus R_extra(T) (m^2 K/W) in
     series. The layer's heat capacity (t x law) is lumped to the nodes unless cap=False.
 

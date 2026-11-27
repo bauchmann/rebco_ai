@@ -427,8 +427,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   largest distance along the normal that still counts as facing. A winding against its next wrap:
   `dict(regions=(k, k), rho=rho_c, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)`. A sheet on a curved
   face of the volume conductor: `regions=(k, "volume")` with `gap` (`KNOWN_ISSUES.md`, 0.36.0).
-- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.36.0): iron, heat, laws with a signed field
-  angle.
+- Heat and quench in 3D: the section on quench below.
+- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.37.0): iron, laws with a signed field angle,
+  circuits.
 
 ## Coupling time constants: the small-signal frequency response
 
@@ -547,5 +548,25 @@ out[-1]["T"]            # K per element; model.trace["Tmax"]; model.stopped if T
   simply be added: with a supply connected it is mostly the error of the supply's work book.
 - **`T_stop`** ends the run at the hot-spot limit. Without it a runaway is followed to temperatures at which
   no material law means anything.
+- **In 3D** (`KNOWN_ISSUES.md`, 0.37.0) the heat model lives on the meshes of the current model:
+
+  ```python
+  from rebco_ai.em3d.quench import Conduction
+  from rebco_ai.materials import thermal as HM
+  from rebco_ai.materials.copper import rho_cu
+
+  model = Model3D(tape_mesh, Stabilised(...), volume=block, contacts=[dict(regions=(0, "volume"), rho=5e-12, gap=1e-4)], electrodes=[...])
+  th = Conduction.on_model(model, {0: (HM.Layup([(40e-6, HM.Copper(100.0)), (50e-6, HM.Hastelloy())]), 90e-6)},   # region: (law, thickness)
+                           volume=HM.Copper(100.0), rho_volume=lambda T: rho_cu(T, 100.0),      # the block heats, and its rho follows
+                           contacts={0: dict(h=1e5)},                                           # the electric contact 0 as a thermal one
+                           T0=4.2, fixed=cold_nodes, T_fixed=4.2, T_stop=200.0)
+  out = model.run(None, t_end, electrode_currents=I_of_t, thermal=th, report=rep)
+  out[-1]["temperature"], out[-1]["temperature_volume"]      # K per triangle, per tetrahedron; th.energy is the heat book
+  ```
+
+  Heat nodes are the sheets' nodes, then the volume's (`fixed=`, `F_extra=` and your own `interfaces=` use that
+  numbering). Thin layers between surfaces: `thermal.face_face(p, tA, tB, gap)` (also a spiral against its next
+  wrap), `thermal.edge_face` for the edges of a shell on a surface; both go to `thermal.Interface`.
+  `docs/dev/profile_3d/quench_block.py` is a complete case: a tape soldered on a copper block, quenched by a heater.
 - **What 2D cannot do:** a cross-section has no direction along the conductor. Every turn is at one state along
   its whole length, so there is no normal-zone propagation along the tape and no quench that starts at a point.
