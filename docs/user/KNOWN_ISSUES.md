@@ -4,6 +4,20 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.20.0 (3D begins: near-field integrals on triangles)
+
+- **Only the kernel exists so far.** `kernels.tri3d` is the first piece of the 3D solvers; there is no 3D
+  solver in the package yet.
+- **The outer integral of a pair of triangles is a quadrature, and how good it is depends on their distance**
+  (the inner one is exact). Measured relative error of the 7-point outer rule: 2e-9 at 5 triangle sizes apart,
+  1.4e-6 at 1 size, 1.7e-5 at 0.3 sizes in one plane; stacked above each other 2.4e-5, 1.3e-4 and 2.2e-3 at 1,
+  0.3 and 0.1 sizes; 2.4e-3 for two triangles sharing an edge. With the outer triangle cut 4 x 4
+  (`pair_integrals_subdivided`) 100 to 10 000 times smaller, and 1.9e-4 for a shared edge. A solver has to
+  choose per pair; stacked tapes at a gap far below the element size are the case that needs subdividing.
+- **The self term by quadrature converges as 1 / ns^2**: 3.8e-4 high at ns = 4, the research code's setting.
+  `self_integral_exact` is the closed form.
+- **The research code's values are 4e-10 low** in every pair integral: its quadrature weights had ten digits.
+
 ## 0.19.1 (the first step after a corner; the compressed solve on short steps)
 
 - **Up to 0.19.0 `run` could not start a plateau with a short step.** `dt_plateau[0]` is the first step of

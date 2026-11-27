@@ -28,7 +28,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 |---|---|---|---|---|---|
 | `sc2d/kernels.py` | 274 | 2D log kernel: segment–segment Galerkin, potential and field at points, images | port | `tests/test_kernels.py` | |
 | `sc2d/kernels_axi.py` | 526 | ring kernel analogue | **ported 0.9.0** (`kernels/ring.py`), except `dl_linear_axi` (the iron's double layer: with the iron, see below) | `tests/test_kernels_axi.py`, ported to `tests/unit/test_kernels_ring.py` | all three fixed in the old code already and carried as tests: double subtraction on the diagonal; singular split off in the far field; self-term cross-check |
-| `striation/nearfield_nb.py` | 122 | exact near-field Galerkin integrals on triangles (numba) | port → C++ | `tests/test_surfT_solver.py` | |
+| `striation/nearfield_nb.py` | 122 | exact near-field Galerkin integrals on triangles (numba) | **ported 0.20.0** (`kernels/tri3d.py`, numba; C++ later) | `tests/test_surfT_solver.py` | |
 | `striation/bsfield.py` | 225 | Biot-Savart of surface currents on triangles, tree code | port, or replace by Rat MLFMM | — | centroid point sources wrong near thin triangles: always with `bsnear` |
 | `striation/bsnear.py` | 98 | exact near field for `bsfield` | merge into the above | `tests/test_bsnear.py` | |
 | `striation/coil.py`, `striation/linefield.py`, `sc2d/racetrack3d.py` | 76 + 84 + 90 | field of straight current segments, multipoles along an axis | merge | — | |
@@ -417,3 +417,13 @@ its 3D cable solvers evaluated the measured fit at the signed angle (`jc_fit.sig
 mesh normal"). Here the 2D model multiplies the normal field component by the sheet's `face` where it calls
 the laws (Kc update and the Kc(B) Jacobian), and `KcFromFit(signed=True)` evaluates
 `SenatoreFit.sigma_c_surface` at atan2(Bn, Bt). The Fleiter law is symmetric in both codes.
+
+**0.20.0: the first piece of the 3D port, the near-field integrals on triangles** (`kernels/tri3d.py` from
+`striation/nearfield_nb.py`). Same arithmetic. Two findings in the old module:
+- its 7-point quadrature constants had ten digits and its weights summed to 1 - 4e-10, so every outer
+  integral was low by that fraction; the constants are now computed from their closed forms, and the
+  comparison with the old values holds to 2e-9 (all of it this);
+- the self term (the diagonal of the 3D inductance matrix) was integrated with the outer triangle cut 4 x 4,
+  which is 3.8e-4 too high; the closed form (Eibert and Hansen 1995) is `self_integral_exact`. Which of the
+  two the 3D solver uses is decided when it is ported: the reference tests against the old solver need the
+  old value, the solver should have the exact one.

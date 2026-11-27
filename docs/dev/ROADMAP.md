@@ -63,7 +63,8 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 
 ## Phase 3 — 3D core (started 2026-11-27; 2D speed work is done here, where it serves both)
 Proposed order, each stage with its reference test and its runtime against the research code:
-- [ ] 0. What every 3D solver needs: exact near-field integrals on triangles (`nearfield_nb`), the field of
+- [~] 0. What every 3D solver needs: exact near-field integrals on triangles (`nearfield_nb`: ported 0.20.0
+      as `kernels.tri3d`, with full-precision quadrature constants and the closed-form self term), the field of
       surface currents with its exact near part (`bsfield`, `bsnear`), the point-kernel H-matrix with image
       sums (`hmat`, `hmat_img`), sparse factorisation back-ends (`pcsolve`), the hybrid primal-dual Newton
       (`pdnewton`), surface meshes

@@ -1,0 +1,199 @@
+"""Exact near-field integrals of the 1/r kernel on flat triangles in 3D, for the surface-current solvers.
+
+    tri_potential(r, v)              int_T dS' / |r - r'|                      closed form
+    pair_integrals(P, T, I, J)       int_Ti dS int_Tj dS' / |r - r'|           outer 7-point rule, inner closed form
+    self_integrals(P, T)             the same for i = j                        outer triangle subdivided
+    pair_integrals_subdivided(...)   pairs closer than their own size           outer triangle subdivided
+
+The inner integral is the classical edge formula (a logarithm and an arctangent per edge; Wilton et al., IEEE
+Trans. Antennas Propag. 32 (1984) 276), exact for any position of r, on the triangle included. The OUTER
+integral is a quadrature of a function that has a kink where r crosses the plane of the other triangle and a
+logarithmic edge singularity on it, so its accuracy depends on how close the two triangles are:
+measured errors are in ``tests/unit/test_kernels_tri3d.py`` and in ``docs/user/KNOWN_ISSUES.md``. For the self
+term the exact value is known in closed form (``self_integral_exact``), which is what the solvers should
+converge to as ``ns`` grows.
+
+Ported from ``striation/nearfield_nb.py`` of the research code. Same arithmetic, with the quadrature constants
+at full precision: results equal to 4e-10, which is the research code's own error (its weights had ten digits).
+"""
+
+import numba as nb
+import numpy as np
+
+# The 7-point rule of degree 5 (Radon; Dunavant's table): barycentric coordinates and weights, from their closed
+# forms. The research code had them to ten digits, with weights that sum to 1 - 4e-10: every outer integral
+# there is low by that fraction.
+_S15 = np.sqrt(15.0)
+_A1, _B1, _W1 = (6.0 + _S15) / 21.0, (9.0 - 2.0 * _S15) / 21.0, (155.0 + _S15) / 1200.0
+_A2, _B2, _W2 = (6.0 - _S15) / 21.0, (9.0 + 2.0 * _S15) / 21.0, (155.0 - _S15) / 1200.0
+DUNAVANT7 = np.array([[1 / 3, 1 / 3, 1 / 3, 9.0 / 40.0],
+                      [_B1, _A1, _A1, _W1], [_A1, _B1, _A1, _W1], [_A1, _A1, _B1, _W1],
+                      [_B2, _A2, _A2, _W2], [_A2, _B2, _A2, _W2], [_A2, _A2, _B2, _W2]])  # fmt: skip
+
+
+@nb.njit(cache=True, fastmath=False)
+def _tri_pot(rx, ry, rz, v):
+    """int_T 1/|r - r'| dS' for the triangle with vertices v (3, 3)."""
+    e1x = v[1, 0] - v[0, 0]
+    e1y = v[1, 1] - v[0, 1]
+    e1z = v[1, 2] - v[0, 2]
+    e2x = v[2, 0] - v[0, 0]
+    e2y = v[2, 1] - v[0, 1]
+    e2z = v[2, 2] - v[0, 2]
+    nx = e1y * e2z - e1z * e2y
+    ny = e1z * e2x - e1x * e2z
+    nz = e1x * e2y - e1y * e2x
+    nn = np.sqrt(nx * nx + ny * ny + nz * nz)
+    nx /= nn
+    ny /= nn
+    nz /= nn
+    d = (rx - v[0, 0]) * nx + (ry - v[0, 1]) * ny + (rz - v[0, 2]) * nz
+    px = rx - d * nx
+    py = ry - d * ny
+    pz = rz - d * nz
+    ad = abs(d)
+    acc = 0.0
+    eps = 1e-14
+    for k in range(3):
+        a = k
+        b = (k + 1) % 3
+        lx = v[b, 0] - v[a, 0]
+        ly = v[b, 1] - v[a, 1]
+        lz = v[b, 2] - v[a, 2]
+        L = np.sqrt(lx * lx + ly * ly + lz * lz)
+        lx /= L
+        ly /= L
+        lz /= L
+        ux = ly * nz - lz * ny
+        uy = lz * nx - lx * nz
+        uz = lx * ny - ly * nx
+        t = (v[a, 0] - px) * ux + (v[a, 1] - py) * uy + (v[a, 2] - pz) * uz
+        lp = (v[b, 0] - px) * lx + (v[b, 1] - py) * ly + (v[b, 2] - pz) * lz
+        lm = (v[a, 0] - px) * lx + (v[a, 1] - py) * ly + (v[a, 2] - pz) * lz
+        R0 = t * t + d * d
+        Rp = np.sqrt(R0 + lp * lp)
+        Rm = np.sqrt(R0 + lm * lm)
+        if abs(t) > eps:
+            if lp + lm > 0:
+                lg = np.log((Rp + lp + eps) / (Rm + lm + eps))
+            else:
+                lg = np.log((Rm - lm + eps) / (Rp - lp + eps))
+            acc += t * lg
+        acc -= ad * (np.arctan2(t * lp, R0 + ad * Rp) - np.arctan2(t * lm, R0 + ad * Rm))
+    return acc
+
+
+@nb.njit(parallel=True, cache=True)
+def _points(R, v):
+    out = np.empty(len(R))
+    for i in nb.prange(len(R)):
+        out[i] = _tri_pot(R[i, 0], R[i, 1], R[i, 2], v)
+    return out
+
+
+def tri_potential(r, v):
+    """int_T dS' / |r - r'| at the points r (n, 3) (or one point (3,)) for the triangle v (3, 3)."""
+    r = np.asarray(r, float)
+    v = np.ascontiguousarray(v, float)
+    if r.ndim == 1:
+        return float(_tri_pot(r[0], r[1], r[2], v))
+    return _points(np.ascontiguousarray(r), v)
+
+
+@nb.njit(cache=True)
+def _outer(vi, vj, ns, Q):
+    """Mean over triangle vi of the potential of vj: vi cut into ns x ns similar triangles, Q on each."""
+    acc = 0.0
+    for ia in range(ns):
+        for ja in range(ns - ia):
+            for up in range(2):
+                if up == 1 and ja == ns - ia - 1:
+                    continue
+                if up == 0:
+                    c0 = (ia, ja)
+                    c1 = (ia + 1, ja)
+                    c2 = (ia, ja + 1)
+                else:
+                    c0 = (ia + 1, ja + 1)
+                    c1 = (ia, ja + 1)
+                    c2 = (ia + 1, ja)
+                for q in range(Q.shape[0]):
+                    s = (Q[q, 0] * c0[0] + Q[q, 1] * c1[0] + Q[q, 2] * c2[0]) / ns
+                    t = (Q[q, 0] * c0[1] + Q[q, 1] * c1[1] + Q[q, 2] * c2[1]) / ns
+                    rx = vi[0, 0] + s * (vi[1, 0] - vi[0, 0]) + t * (vi[2, 0] - vi[0, 0])
+                    ry = vi[0, 1] + s * (vi[1, 1] - vi[0, 1]) + t * (vi[2, 1] - vi[0, 1])
+                    rz = vi[0, 2] + s * (vi[1, 2] - vi[0, 2]) + t * (vi[2, 2] - vi[0, 2])
+                    acc += Q[q, 3] * _tri_pot(rx, ry, rz, vj) / (ns * ns)
+    return acc
+
+
+@nb.njit(parallel=True, cache=True)
+def _pairs(P, T, area, I, J, ns, Q):
+    n = len(I)
+    out = np.empty(n)
+    for p in nb.prange(n):
+        i = I[p]
+        j = J[p]
+        vi = np.empty((3, 3))
+        vj = np.empty((3, 3))
+        for a in range(3):
+            for c in range(3):
+                vi[a, c] = P[T[i, a], c]
+                vj[a, c] = P[T[j, a], c]
+        if ns == 1:
+            acc = 0.0
+            for q in range(Q.shape[0]):
+                rx = Q[q, 0] * vi[0, 0] + Q[q, 1] * vi[1, 0] + Q[q, 2] * vi[2, 0]
+                ry = Q[q, 0] * vi[0, 1] + Q[q, 1] * vi[1, 1] + Q[q, 2] * vi[2, 1]
+                rz = Q[q, 0] * vi[0, 2] + Q[q, 1] * vi[1, 2] + Q[q, 2] * vi[2, 2]
+                acc += Q[q, 3] * _tri_pot(rx, ry, rz, vj)
+        else:
+            acc = _outer(vi, vj, ns, Q)
+        out[p] = acc * area[i]
+    return out
+
+
+def triangle_areas(P, T):
+    P, T = np.asarray(P, float), np.asarray(T)
+    return 0.5 * np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1)
+
+
+def _args(P, T, area):
+    P = np.ascontiguousarray(P, float)
+    T = np.ascontiguousarray(T, np.int64)
+    return P, T, (triangle_areas(P, T) if area is None else np.ascontiguousarray(area, float))
+
+
+def pair_integrals(P, T, I, J, area=None):
+    """int_Ti int_Tj dS dS' / |r - r'| for the triangle pairs (I[k], J[k]) of the mesh (P nodes (N, 3), T
+    triangles (M, 3)). Outer integral: 7 points on triangle i. Not symmetric in (i, j) beyond the accuracy of
+    that rule; not for i = j, and poor for pairs closer than their size (``pair_integrals_subdivided``)."""
+    P, T, area = _args(P, T, area)
+    return _pairs(P, T, area, np.ascontiguousarray(I, np.int64), np.ascontiguousarray(J, np.int64), 1, DUNAVANT7)
+
+
+def pair_integrals_subdivided(P, T, I, J, ns=4, area=None):
+    """As ``pair_integrals`` with triangle i cut into ns x ns triangles for the outer integral: for nearly
+    coincident pairs (stacked tapes at a gap much smaller than the element size)."""
+    P, T, area = _args(P, T, area)
+    return _pairs(P, T, area, np.ascontiguousarray(I, np.int64), np.ascontiguousarray(J, np.int64), int(ns), DUNAVANT7)
+
+
+def self_integrals(P, T, ns=4, area=None):
+    """int_T int_T dS dS' / |r - r'| for every triangle, the outer one cut into ns x ns. The integrand of the
+    outer integral has a logarithmic singularity in its gradient at the edges: the error falls slowly with ns
+    (``self_integral_exact`` is the limit)."""
+    P, T, area = _args(P, T, area)
+    e = np.arange(len(T), dtype=np.int64)
+    return _pairs(P, T, area, e, e, int(ns), DUNAVANT7)
+
+
+def self_integral_exact(P, T):
+    """The closed form of int_T int_T dS dS' / |r - r'|:  -(4 A^2 / 3) sum_i ln(1 - l_i / s) / l_i, with the edge
+    lengths l_i and the semi-perimeter s (Eibert and Hansen, IEEE Trans. Antennas Propag. 43 (1995) 1499)."""
+    P, T = np.asarray(P, float), np.asarray(T)
+    v = P[T]
+    L = np.stack([np.linalg.norm(v[:, (k + 1) % 3] - v[:, k], axis=1) for k in range(3)], axis=1)
+    s = 0.5 * L.sum(axis=1)
+    A = triangle_areas(P, T)
+    return -(4.0 * A * A / 3.0) * np.sum(np.log(1.0 - L / s[:, None]) / L, axis=1)
