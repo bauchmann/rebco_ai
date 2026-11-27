@@ -1,10 +1,12 @@
 """Implicit Euler against BDF2 on the 14 T block-coil benchmark's first ramp and flat top, development mesh
 (3 lines per cable x 20 elements, 4560 unknowns, yoke, Kc(B) in the Jacobian, n = 30), dense.
 
-    python time_scheme.py [steps=20,10,5] [ref=2.5] [lines=3] [ne=20]
+    python time_scheme.py [steps=20,10,5] [ref=2.5] [lines=3] [ne=20] [corner=1]
 
-The flat top starts with a twentieth of the step, growing by 1.3 (the relaxation behind the corner needs it in
-any scheme). Reference: BDF2 with steps of ``ref`` seconds. Results: ../PROFILE_2D.md and ../PERFORMANCE.md.
+corner=1: the flat top starts with a twentieth of the step, growing by 1.3 (the relaxation behind the corner
+needs it in any scheme); the ramp has uniform steps either way. corner=0 (the first measurement, 2026-11-27):
+the RUN starts with a twentieth of the step and the flat top continues with the ramp's step.
+Reference: BDF2 with steps of ``ref`` seconds. Results: ../PROFILE_2D.md and ../PERFORMANCE.md.
 """
 
 import sys
@@ -19,7 +21,10 @@ nl, ne = int(opt.get("lines", 3)), int(opt.get("ne", 20))
 
 def run(scheme, dt):
     t0 = time.perf_counter()
-    res = hts14.first_ramp(n_lines=nl, ne=ne, dt_max=dt, scheme=scheme, dt_plateau=(dt / 20.0, 1.3))
+    if int(opt.get("corner", 1)):
+        res = hts14.first_ramp(n_lines=nl, ne=ne, dt_max=dt, scheme=scheme, dt_plateau=(dt, 1.3), dt_corner=dt / 20.0)
+    else:
+        res = hts14.first_ramp(n_lines=nl, ne=ne, dt_max=dt, scheme=scheme, dt_plateau=(dt / 20.0, 1.3))
     m, (ramp, flat) = res["model"], res["records"]
     b3 = [mp[1][2] for mp in res["multipoles"]]
     bal = [(r["Wsrctr"] - r["Wtot"] - r["Qtr"]) / r["Qtr"] for r in (ramp, flat)]

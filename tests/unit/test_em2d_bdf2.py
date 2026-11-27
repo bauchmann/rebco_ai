@@ -104,6 +104,34 @@ def test_current_ramp_of_a_superconducting_pancake():
         m20.run(cur, 0.1, scheme="trapezoid")
 
 
+def test_a_short_first_step_after_the_corner():
+    """``dt_corner``: the step right after every breakpoint, growing from there. The loss of the hold alone
+    (the relaxation after the ramp has ended) against 400 steps per second, at 10, 20 and 50 steps per second:
+    uniform steps +19 % in either scheme at 10; with a first step of a twentieth, growing by 1.3, BDF2
+    -4.6 %, -2.1 %, -0.7 % and implicit Euler's trapezoid book -1.4 %, +1.0 %, +1.6 % (not converging: a
+    cancellation). Without ``dt_corner`` a plateau continues with the ramp's step, whatever dt_plateau says."""
+    cur = lambda t: np.array([600.0 * min(t, 1.0)])
+
+    def hold(scheme, n, corner):
+        m, ts = pancake(series=True), []
+        out = m.run(cur, 2.0, breakpoints=[1.0], record=[1.0, 2.0], dt_max=1.0 / n, dt_plateau=(1.0 / n, 1.3), scheme=scheme, dt_corner=corner,
+                    callback=lambda mm, x, t: ts.append(t))  # fmt: skip
+        d = np.diff([0.0, *ts])
+        k = int(np.argmin(np.abs(np.array(ts) - 1.0)))
+        return out[1]["Qtr"] - out[0]["Qtr"], d[: k + 1], d[k + 1 :]
+
+    ref = hold("bdf2", 400, 0.0025)[0]
+    plain, ramp_steps, hold_steps = hold("bdf2", 10, None)
+    np.testing.assert_allclose(ramp_steps, 0.1, rtol=1e-9)
+    np.testing.assert_allclose(hold_steps, 0.1, rtol=1e-9)  # dt_plateau[0] is not a restart
+    b10, ramp_steps, hold_steps = hold("bdf2", 10, 0.005)
+    np.testing.assert_allclose(ramp_steps, 0.1, rtol=1e-9)  # the run does not start with it
+    np.testing.assert_allclose(hold_steps[:3], [0.005, 0.0065, 0.00845], rtol=1e-9)
+    assert hold_steps.max() <= 0.1 + 1e-12
+    b20 = hold("bdf2", 20, 0.0025)[0]
+    assert abs(plain / ref - 1.0) > 0.15 and abs(b10 / ref - 1.0) < 0.06 and abs(b20 / ref - 1.0) < abs(b10 / ref - 1.0) / 1.8
+
+
 def test_with_the_yoke_and_field_dependent_critical_current():
     """The 14 T block coil, one line per cable, its first 600 s: the yoke's reaction potential and Kc(B) are in
     the step. Against steps of 2.5 s the loss is -1.75 % with steps of 40 s and -0.40 % with 20 s (second

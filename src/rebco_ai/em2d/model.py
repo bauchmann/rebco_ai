@@ -1112,14 +1112,18 @@ class Model2D:
 
     def run(self, currents, t_end, t_start=0.0, breakpoints=(), dt_max=10.0, dI_max=None, dt_min=1e-9,
             dt_plateau=(1.0, 1.25), record=None, record_all=False, kappa_iters=3, x0=None, verbose=False,
-            callback=None, on_record=None, progress_s=300.0, lte=None, report=None, thermal=None, scheme="euler"):  # fmt: skip
+            callback=None, on_record=None, progress_s=300.0, lte=None, report=None, thermal=None, scheme="euler", dt_corner=None):  # fmt: skip
         """currents: t -> array of circuit currents (A). Steps land on ``breakpoints`` and ``record`` times.
         scheme: "euler" (implicit Euler, first order) or "bdf2" (second order; an Euler step at the start,
         after every breakpoint and where a step is more than twice the one before). With "bdf2" the loss is
         the trapezoid book ``Qtr`` (the rectangle book ``Q`` of second-order states is worthless), a thermal
         model receives the trapezoid of the powers, and ``Dnum`` is not defined (nan).
         dI_max: largest change of any circuit current per step (A); on plateaus (no change) steps grow
-        geometrically from dt_plateau[0] by dt_plateau[1] up to dt_max. on_record(r) is called with each record
+        geometrically from dt_plateau[0] by dt_plateau[1] up to dt_max. NOTE: dt_plateau[0] is the first step of
+        the RUN and a lower bound afterwards; a plateau that follows a ramp starts with the ramp's step, not with
+        dt_plateau[0]. dt_corner: the step right after every breakpoint instead (it then grows by
+        dt_plateau[1]); the relaxation behind a corner is fastest at its start and needs it. Where dI_max sets
+        the step (on a ramp) dt_corner has no effect. on_record(r) is called with each record
         as it is made, so a driver can stream its output and a run that is killed still leaves what it had.
         lte: error-driven steps instead (``linalg.stepctl``), a dict with rtol (default 1e-3), atol (A, on the
         unknowns x; default 1e-4 of the largest circuit current at the breakpoints), dt_restart (after a
@@ -1203,7 +1207,7 @@ class Model2D:
             dt_lte = restart(t, bps[1])
             r_lte = None
         if report is not None:
-            self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max, dI_max=dI_max,
+            self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max, dI_max=dI_max, dt_corner=dt_corner,
                                            dt_min=dt_min, dt_plateau=list(dt_plateau), kappa_iters=kappa_iters, lte=lte,
                                            record=None if record is None else list(record), record_all=record_all))  # fmt: skip
         x_prev = None
@@ -1225,7 +1229,7 @@ class Model2D:
                 rate = np.max(np.abs(I1 - I0)) / (tb - t)
                 dt = min(dt_max, dI_max / rate)
             else:
-                dt = min(dt_max, max(dt, dt_plateau[0]))
+                dt = min(dt_max, max(dt, dt_plateau[0] if dt_corner is None else min(dt_plateau[0], dt_corner)))
             dt = min(dt, dt_cap)
             dt_wanted = dt
             nrem = (tb - t) / dt
@@ -1295,7 +1299,8 @@ class Model2D:
             x_prev, dt_prev = x, dt
             x, u, t = xn, un, t1
             bdf_ok = True
-            if land and round(t, 9) in corner_set:  # the excitation's derivative jumps: the next step starts afresh
+            at_corner = land and round(t, 9) in corner_set
+            if at_corner:  # the excitation's derivative jumps: the next step starts afresh
                 bdf_ok, src_prev = False, None
             if thermal is not None:
                 thermal.commit()
@@ -1337,6 +1342,8 @@ class Model2D:
             # plateau growth
             if ctl is None and (dI_max is None or np.max(np.abs(np.asarray(currents(min(t + 1e-6, t_end))) - np.asarray(currents(t)))) < 1e-12):
                 dt = dt * dt_plateau[1]
+            if at_corner and dt_corner is not None and ctl is None:
+                dt = float(dt_corner)
         if verbose:
             print(f"  run {t_start:g} -> {t_end:g} s: {nsteps} steps, {nnewt} Newton, {nrej} rejected, {time.time() - tw:.1f} s"
                   + (" (error-driven steps)" if ctl is not None else ""), flush=True)  # fmt: skip

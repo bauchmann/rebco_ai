@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.19.1 (the first step after a corner; the compressed solve on short steps)
+
+- **Up to 0.19.0 `run` could not start a plateau with a short step.** `dt_plateau[0]` is the first step of
+  the run and a lower bound afterwards; a plateau that follows a ramp continued with the ramp's step. The
+  relaxation behind the corner then carries a large error: the loss of the first second after a ramp was
+  +19 % with uniform steps, in either scheme. `dt_corner` (0.19.1) is the step right after every breakpoint:
+  with a twentieth of the step, growing by 1.3, BDF2 is at -4.6 %, -2.1 %, -0.7 % (10, 20, 50 steps per
+  second), implicit Euler's trapezoid book at -1.4 %, +1.0 %, +1.6 %. The usage text and `PROFILE_2D.md`
+  said until 0.19.1 that `dt_plateau` did this; it did not. `hts14.first_ramp` and the benchmark's reference
+  values use uniform steps on the flat top, so their flat-top loss carries this error (the comparison with
+  GetDP and the research code is like with like).
+- **On the benchmark's finest mesh (45 600 unknowns, compressed) the linear solver did not converge on short
+  steps taken from a penetrated state.** A run restarted at 100 s of the ramp with steps of 1 to 5 s:
+  13 of 51 Newton systems did not reach 1e-6 in 400 GMRES iterations (282 iterations per system on
+  average); the same mesh from the virgin state with the same short steps, and with steps of 10 and 20 s,
+  had none. The model warns and counts (`gmres_failures`, in the report); Newton goes on with the inexact
+  correction, which costs iterations. Cause not investigated. Workarounds taken for the benchmark run:
+  uniform steps on the ramp, and a larger Krylov basis (`krylov_compressed["m_max"] = 800`).
+
 ## 0.19.0 (signed field angles: tapes that face each other)
 
 - **Which sign belongs to which tape is yours to decide.** `face=+1` evaluates the fit at the angle
@@ -68,7 +87,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **With `"bdf2"` the rectangle book `Q` is worthless** (+9 % to +18 % on a ramp where `Qtr` is within
   1.5 %) and `Dnum` is nan. Quote `Qtr`, `Enet`. A driver or a report that prints `Q` prints a wrong number.
 - **The relaxation right after a corner is not better than with implicit Euler** unless the plateau starts
-  with short steps (`dt_plateau`, or `dt0` in `run_circuit`): +2.8 % after 1 s of hold with 20 uniform steps
+  with short steps (`dt_corner` in `run` since 0.19.1, `dt0` in `run_circuit`): +2.8 % after 1 s of hold with 20 uniform steps
   where implicit Euler's books are -0.9 % and -1.2 % (which is a cancellation: its loss of the hold alone is
   -5 % and +12 %).
 - **A step more than twice the one before is an Euler step** (BDF2 is not stable for step ratios above 2.4),

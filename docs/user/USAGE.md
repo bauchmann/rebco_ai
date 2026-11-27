@@ -166,7 +166,9 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
   energy balance, `Wsrctr - (W - W_start) - Qtr` (with a yoke `Wtot` for `W`): the supply's work less what is
   stored and lost. It is not zero, and it falls with the error of the loss.
 - **A plateau needs short first steps.** The relaxation after a ramp ends is fastest at its start:
-  `dt_plateau=(first step, growth)`. With uniform steps the loss of the first second after a ramp was 20 %
+  `run(..., dt_corner=first step)` makes the step after every breakpoint that short, growing by
+  `dt_plateau[1]` from there (`dt_plateau[0]` is the first step of the RUN only: without `dt_corner` a plateau
+  continues with the ramp's step). With uniform steps the loss of the first second after a ramp was 20 %
   off in every scheme. Quote a cycle loss from a settled cycle, never from the first.
 - **Tapes that face each other.** A measured tape is not mirror symmetric in the field angle. With every tape
   a sheet, give neighbours opposite `face` and a signed law:

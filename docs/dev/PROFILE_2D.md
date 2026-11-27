@@ -335,8 +335,11 @@ references, same steps for both schemes; books "rectangle" (dt x power at the en
 ### In the solver, on the benchmark (0.17.0, 2026-11-27)
 
 `profile_2d/time_scheme.py`: the 14 T block coil's first ramp and 600 s of flat top on the development mesh
-(3 lines per cable x 20 elements, 4560 unknowns, yoke, Kc(B) in the Jacobian, n = 30), the flat top started
-with a twentieth of the step and growing by 1.3. Reference: BDF2 with steps of 2.5 s (782 steps): ramp loss
+(3 lines per cable x 20 elements, 4560 unknowns, yoke, Kc(B) in the Jacobian, n = 30). The RUN started with
+a twentieth of the step, growing by 1.3; the flat top continued with the ramp's step. (As first written this
+said the flat top started with the short steps. It did not: `dt_plateau[0]` is the first step of a run and a
+lower bound afterwards, not a restart at a corner. That is why the flat-top column below gains less than the
+ramp column. `dt_corner`, added in 0.19.1, is the restart; the measurement with it follows the table.) Reference: BDF2 with steps of 2.5 s (782 steps): ramp loss
 103 417 J/m, with the flat top 119 202 J/m, b3 -27.193 at the end of the ramp and -25.823 at the end of the
 flat top; its energy balance closes to 7e-6 and 2e-4 of the loss.
 
