@@ -38,8 +38,8 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       mesh (15 lines x 40 elements, 45 600 unknowns) runs since 0.14.0 (compressed, 7.3 GB, about 110 s
       per step); its reference values have not been computed (hours: a batch job)
 - [x] BEM-FEM non-linear iron (0.12.0, 2026-11-26): `em2d.iron`, both metrics, with the axisymmetric
-      double-layer kernel corrected; HTS14 reproduced to 14 digits. Open: permanent magnets (not in the research
-      code's 2D solver)
+      double-layer kernel corrected; HTS14 reproduced to 14 digits. Permanent magnets (not in the research code's 2D solver): 0.18.0, `materials.bh.PermanentMagnet` as
+      the law of a mesh region, tested against closed forms
 - [x] Mortar coupling between layers: nothing to port in 2D (checked 2026-11-26). The research code's mortar
       (`striation/mortar.py`) is the resistive contact between two sheets whose potentials vary ALONG the
       conductor, with non-matching meshes: 3D only, used by `surfT_contact` and the cable codes; `sc2d` never

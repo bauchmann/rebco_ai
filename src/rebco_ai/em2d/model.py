@@ -403,7 +403,7 @@ class Model2D:
     def iron_state(self, x, t=0.0, warm=None):
         """The iron's magnetostatic state for the sheet currents x and the applied field at time t. The iron
         has no memory, so this can be evaluated for any recorded x."""
-        return self.iron.solve(self.Dx @ x, warm=warm, A_ext_coll=self._iron_applied(t))
+        return self.iron.solve(self.Dx @ x, warm=warm, A_ext_coll=self._iron_applied(t), magnet=self.iron.magnet_factor(t))
 
     def fields(self, x, t, iron_state=None):
         """(Bx, By) at the element centres, (Bz, Br) in the axisymmetric metric: self field (average of both
@@ -1738,10 +1738,30 @@ class Model2D:
         if self.iron is not None:  # conductor and iron in ONE figure, to scale
             me = self.iron.mesh
             sheets["iron-air interface (boundary elements)"] = me.p[me.iface]
-            polys = {"iron (finite elements)": list(me.p[me.tri[:20000]])}
+            fe = self.iron
+            is_pm = np.isin(me.region, fe.magnet_regions)
+            polys = {}
+            if np.any(~is_pm):
+                polys["iron (finite elements)"] = list(me.p[me.tri[~is_pm][:20000]])
+            if np.any(is_pm):
+                polys["permanent magnets (finite elements)"] = list(me.p[me.tri[is_pm][:20000]])
+                # an arrow per magnet region: from its centroid along the mean remanence, a third of its size long
+                arrows = []
+                for r in fe.magnet_regions:
+                    el = fe.rsel[r]
+                    c = np.average(me.p[me.tri[el]].mean(axis=1), axis=0, weights=fe.area[el])
+                    b = np.average(fe.Brem[el], axis=0, weights=fe.area[el])
+                    if np.linalg.norm(b) > 0.0:
+                        d = 0.35 * np.sqrt(fe.area[el].sum()) * b / np.linalg.norm(b)
+                        arrows += [np.array([c - d, c + d]), np.array([c + d, c + d - 0.4 * d + 0.25 * np.array([-d[1], d[0]])]),
+                                   np.array([c + d, c + d - 0.4 * d - 0.25 * np.array([-d[1], d[0]])])]  # fmt: skip
+                if arrows:
+                    sheets["magnetisation of each magnet region (arrow along Br)"] = np.array(arrows)
             points = {"held nodes (potential = 0)": me.p[me.dir_nodes]} if len(me.dir_nodes) else None
-            iron_params = dict(iron=dict(metric=self.iron.metric.name, triangles=len(me.tri), nodes=len(me.p), free_nodes=self.iron.nf, interface_edges=self.iron.Nb,
-                                         held_nodes=len(me.dir_nodes), images=[list(tm) for tm in self.iron.images.terms]))  # fmt: skip
+            iron_params = dict(iron=dict(metric=fe.metric.name, triangles=len(me.tri), nodes=len(me.p), free_nodes=fe.nf, interface_edges=fe.Nb,
+                                         held_nodes=len(me.dir_nodes), images=[list(tm) for tm in fe.images.terms],
+                                         regions={str(r): law.name for r, law in list(fe.laws.items())[:200]}, magnet_regions=fe.magnet_regions[:200],
+                                         magnet_scale="a function of time" if fe.magnet_scale is not None else None))  # fmt: skip
         what = "conductor and iron" if self.iron is not None else "conductor"
         rep.add_geometry_2d(sheets, polys, points, title=f"Meridional section (x = z, y = r), {what}: fundamental domain, to scale" if axi
                             else f"Cross-section, {what}: fundamental domain, to scale", params=dict(
@@ -1754,13 +1774,18 @@ class Model2D:
             rep.add_material(law, role=f"sheet law of {n_el} elements")
         if self.iron is not None:
             fe = self.iron
-            rep.add_material(fe.bh, role="iron B-H curve")
-            if fe.bh.points is not None:
-                Bp = np.linspace(0.0, max(2.5, 1.1 * fe.bh.points[0][-1]), 300)
-                rep.add_figure("Iron B-H curve as interpolated", dict(data=[
-                    dict(type="scatter", mode="lines", x=fe.bh.H_of_B(Bp), y=Bp, name="nu(B^2) interpolant"),
-                    dict(type="scatter", mode="markers", x=fe.bh.points[1], y=fe.bh.points[0], name="given points")],
-                    layout=dict(xaxis=dict(title="H (A/m)", type="log"), yaxis=dict(title="B (T)"), height=420)))  # fmt: skip
+            seen = {}
+            for r, law in fe.laws.items():  # one entry per law, however many regions share it
+                seen.setdefault(id(law), (law, []))[1].append(r)
+            for law, regs in list(seen.values())[:40]:
+                where = "" if len(fe.laws) == 1 else f", region{'s' if len(regs) > 1 else ''} {', '.join(str(r) for r in regs[:12])}"
+                rep.add_material(law, role=("permanent magnet" if regs[0] in fe.magnet_regions else "iron B-H curve") + where)
+                if law.points is not None:
+                    Bp = np.linspace(0.0, max(2.5, 1.1 * law.points[0][-1]), 300)
+                    rep.add_figure(f"Iron B-H curve as interpolated{where}", dict(data=[
+                        dict(type="scatter", mode="lines", x=law.H_of_B(Bp), y=Bp, name="nu(B^2) interpolant"),
+                        dict(type="scatter", mode="markers", x=law.points[1], y=law.points[0], name="given points")],
+                        layout=dict(xaxis=dict(title="H (A/m)", type="log"), yaxis=dict(title="B (T)"), height=420)))  # fmt: skip
         rep.add_solver_settings(dict(
             formulation="thin conical bands revolved about the axis, stream function per band (K = dg/ds), Galerkin ring-kernel integral "
             "equation with the circumference 2 pi r as element weight; totals (V, H, J)" if axi
@@ -1821,6 +1846,11 @@ class Model2D:
             rep.add_result("Field in the iron at the last time", np.sort(b), {"|B| per triangle, sorted (T)": np.arange(1, len(b) + 1) / len(b)},
                            xlabel="|B| (T)", ylabel="fraction of triangles below")  # fmt: skip
         rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[model] ")]
+        if self.iron is not None and self.iron.magnet_regions:
+            wp = self.iron.magnet_working_point(self.iron.state)
+            rep.add_scalar("[model] lowest mu0 H along the magnetisation in a magnet, at the last time (compare with the knee of the grade)",
+                           min(v["mu0_H_parallel_T"][0] for v in wp.values()), "T")  # fmt: skip
+            rep.add_scalar("[model] lowest B along the magnetisation in a magnet, at the last time", min(v["B_parallel_T"][0] for v in wp.values()), "T")
         rep.add_scalar("[model] loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J" if self.metric.axisym else "J/m")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")
         self._report_thermal(rep, trace, partial)

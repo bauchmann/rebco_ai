@@ -33,6 +33,19 @@ Things that are expensive to rediscover (from the research code's notes):
     (+-35 % on a test ball while psi was right to 1e-3). Read iron fields a few elements off the axis.
   * A lamination packing factor folds into the B-H curve (``materials.bh.BHCurve.from_file(pack=...)``).
 
+Permanent magnets (not in the research code). A region of the mesh may be a ``materials.bh.PermanentMagnet``:
+H = nu (B - Br) with the remanence vector Br and the recoil reluctivity nu = 1 / (mu0 mu_r). Tangential H is
+continuous across the magnet's surface as across iron's, so the weak form gains one known term,
+
+    int nu grad A . grad w  -  int nu (Br_x dw/dy - Br_y dw/dx)  +  nu0 int_Gamma q w ds = 0,
+
+and nothing else changes: the boundary elements see the magnet through A and q on its surface. In the
+axisymmetric metric the term is the same expression in (z, r), WITHOUT the 1/r that the stiffness carries
+(it comes from int H . B_w r dA with B_w = (dw/dr, -dw/dz) / r). The magnet is static: its field is there
+from the start of a run, so a virgin conductor is one that was cooled in that field (no screening currents
+from the magnet). ``magnet_scale`` ramps the remanence in time instead, which is a magnet of adjustable
+strength, not a magnet that is moved in.
+
 Ported from ``sc2d/iron.py`` of the research code. The magnet-specific yoke meshes are not here; structured
 meshes that need no mesh generator are (``disc_mesh``, ``axi_torus_mesh``, ``axi_ball_mesh``), and
 ``IronMesh.from_gmsh`` reads any gmsh model.
@@ -45,9 +58,9 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from ..kernels import log2d, ring
-from ..materials.bh import MU0, NU0, BHCurve
+from ..materials.bh import MU0, NU0, BHCurve, PermanentMagnet
 
-__all__ = ["BHCurve", "Iron", "IronAxisymmetric", "IronCartesian", "IronMesh", "axi_ball_mesh", "axi_torus_mesh", "disc_mesh"]
+__all__ = ["BHCurve", "Iron", "IronAxisymmetric", "IronCartesian", "IronMesh", "PermanentMagnet", "axi_ball_mesh", "axi_torus_mesh", "disc_mesh"]
 
 
 def _f4(f1, f2):
@@ -143,11 +156,15 @@ _IRON_METRICS = {"cart": IronCartesian, "axi": IronAxisymmetric}
 class IronMesh:
     """Triangles of the iron; interface edges (iron to air) with normals from the air into the iron; held
     (Dirichlet, A = 0) nodes, which are the nodes on a symmetry line where the potential is odd.
-    The iron may consist of several disconnected pieces."""
+    The iron may consist of several disconnected pieces. ``region``: an integer per triangle (default 0) that
+    ``Iron`` maps to a material: different steels, permanent magnets with their own magnetisation."""
 
-    def __init__(self, p, tri, iface, dir_nodes=()):
+    def __init__(self, p, tri, iface, dir_nodes=(), region=None):
         self.p = np.asarray(p, float)
         self.tri = np.asarray(tri, int)
+        self.region = np.zeros(len(self.tri), int) if region is None else np.asarray(region, int).reshape(-1)
+        if self.region.shape != (len(self.tri),):
+            raise ValueError("region needs one integer per triangle")
         self.iface = np.asarray(iface, int).reshape(-1, 2)
         self.dir_nodes = np.unique(np.asarray(dir_nodes, int))
         e2t = {}
@@ -170,7 +187,8 @@ class IronMesh:
     @classmethod
     def from_gmsh(cls, iron_tag, iface_tags, dir_tags):
         """Read the current gmsh model (gmsh must be installed and a model meshed): physical surface
-        ``iron_tag``, physical curves of the interface and of the held boundary."""
+        ``iron_tag`` (or several: each becomes a region with its tag as number), physical curves of the
+        interface and of the held boundary."""
         import gmsh
 
         tags, coords, _ = gmsh.model.mesh.getNodes()
@@ -185,30 +203,49 @@ class IronMesh:
                     out.append(np.array([idx[int(v)] for v in nd]).reshape(-1, {1: 2, 2: 3}[int(ty)]))
             return np.vstack(out) if out else np.zeros((0, dim + 1), int)
 
-        tri = elems(2, iron_tag)
+        tags_2d = [int(iron_tag)] if np.isscalar(iron_tag) else [int(t) for t in iron_tag]
+        parts = [elems(2, t) for t in tags_2d]
+        tri = np.vstack(parts)
+        region = np.concatenate([np.full(len(pt), t) for pt, t in zip(parts, tags_2d, strict=True)])
         iface = np.vstack([elems(1, t) for t in iface_tags])
         dirn = np.concatenate([elems(1, t).ravel() for t in dir_tags]) if dir_tags else np.zeros(0, int)
         used = np.unique(tri.ravel())
         remap = -np.ones(len(p), int)
         remap[used] = np.arange(len(used))
-        return cls(p[used], remap[tri], remap[iface], remap[dirn[np.isin(dirn, used)]])
+        return cls(p[used], remap[tri], remap[iface], remap[dirn[np.isin(dirn, used)]], region=region if len(tags_2d) > 1 else None)
 
     def save(self, fname):
-        np.savez(fname, p=self.p, tri=self.tri, iface=self.iface, dir_nodes=self.dir_nodes)
+        np.savez(fname, p=self.p, tri=self.tri, iface=self.iface, dir_nodes=self.dir_nodes, region=self.region)
 
     @classmethod
     def load(cls, fname):
         d = np.load(fname)
-        return cls(d["p"], d["tri"], d["iface"], d["dir_nodes"])
+        return cls(d["p"], d["tri"], d["iface"], d["dir_nodes"], region=d["region"] if "region" in d.files else None)
 
 
 class Iron:
     """FEM-BEM iron coupled to a ``Model2D``: ``Model2D(..., iron=Iron(mesh, bh, metric=...))``.
-    mesh: ``IronMesh``; bh: ``materials.bh.BHCurve``; images: mirror images of the iron (default: the model's);
-    metric: "cart", "axi" or an instance; tol: Newton tolerance on the potential, relative to the source."""
+    mesh: ``IronMesh``; bh: a ``materials.bh.BHCurve``, or {region: law} for a mesh with regions, where a law is
+    a ``BHCurve`` or a ``PermanentMagnet``; images: mirror images of the iron (default: the model's);
+    metric: "cart", "axi" or an instance; tol: Newton tolerance on the potential, relative to the source.
+    magnet_scale: None, or a callable t -> factor on every remanence (see the module text)."""
 
-    def __init__(self, mesh, bh, images=None, tol=1e-10, verbose=False, metric="cart"):
-        self.mesh, self.bh, self.tol, self.verbose = mesh, bh, tol, verbose
+    def __init__(self, mesh, bh, images=None, tol=1e-10, verbose=False, metric="cart", magnet_scale=None):
+        self.mesh, self.tol, self.verbose = mesh, tol, verbose
+        regions = [int(r) for r in np.unique(mesh.region)]
+        if isinstance(bh, dict):
+            missing = [r for r in regions if r not in bh]
+            if missing:
+                raise ValueError(f"no material for the mesh regions {missing}")
+            self.laws = {r: bh[r] for r in regions}
+        elif len(regions) > 1:
+            raise ValueError(f"the mesh has the regions {regions}: give a material for each, {{region: law}}")
+        else:
+            self.laws = {regions[0]: bh}
+        self.bh = next(iter(self.laws.values()))  # the only law of a mesh without regions
+        self.is_linear = all(law.is_linear for law in self.laws.values())
+        self.magnet_regions = [r for r, law in self.laws.items() if isinstance(law, PermanentMagnet)]
+        self.magnet_scale = magnet_scale
         if isinstance(metric, str):
             if metric not in _IRON_METRICS:
                 raise ValueError(f"iron metric must be 'cart' or 'axi', not {metric!r}")
@@ -255,6 +292,18 @@ class Iron:
         self.grad = np.einsum("tij,kj->tki", inv, gref)  # (Nt, 3, 2): grad N_k
         self.fw, self.rs2 = self.metric.fem_weights(p, tri)
         self.tvol = self.metric.vol(p, tri, self.area)
+        # materials per triangle; the remanence of the magnets and its load vector (for a remanence factor 1)
+        self.rsel = {r: np.nonzero(m.region == r)[0] for r in self.laws}
+        self.Brem = np.zeros((len(tri), 2))
+        cen = X.mean(axis=1)
+        for r in self.magnet_regions:
+            el = self.rsel[r]
+            self.Brem[el] = self.laws[r].remanence(cen[el, 0], cen[el, 1])
+        self.fpm = np.zeros(Np)
+        if self.magnet_regions:
+            nu0, _ = self._nu(np.zeros(len(tri)))
+            fl = (self.area * nu0)[:, None] * (self.Brem[:, 0, None] * self.grad[:, :, 1] - self.Brem[:, 1, None] * self.grad[:, :, 0])
+            np.add.at(self.fpm, tri, fl)
         # unknowns: free nodes (not held), then q per interface edge
         free = np.ones(Np, bool)
         free[m.dir_nodes] = False
@@ -348,12 +397,22 @@ class Iron:
         return (Gqx, Gqy), (GAx, GAy)
 
     # ----------------------------------------------------------------------------- FEM assembly
+    def _nu(self, b2):
+        """nu and d nu / d(b2) per triangle, each from the law of its region."""
+        if len(self.laws) == 1:
+            return self.bh.nu_of(b2)
+        nu, dnu = np.empty(len(b2)), np.empty(len(b2))
+        for r, law in self.laws.items():
+            nu[self.rsel[r]], dnu[self.rsel[r]] = law.nu_of(b2[self.rsel[r]])
+        return nu, dnu
+
     def _fem(self, A):
-        """Residual contribution and Jacobian (sparse, all nodes), grad A, nu and |B|^2 per triangle."""
+        """Residual contribution and Jacobian (sparse, all nodes), grad A, nu and |B|^2 per triangle. The
+        magnets' load is not in it (``solve`` subtracts it, scaled)."""
         At = A[self.mesh.tri]
         gA = np.einsum("tk,tki->ti", At, self.grad)
         b2 = np.sum(gA * gA, axis=1) * self.rs2  # |B|^2; |grad psi|^2 / rbar^2 in axisymmetry
-        nu, dnu = self.bh.nu_of(b2)
+        nu, dnu = self._nu(b2)
         gg = np.einsum("tki,tli->tkl", self.grad, self.grad)
         aN = np.einsum("ti,tki->tk", gA, self.grad)
         aw = (self.area * self.fw)[:, None, None]
@@ -366,10 +425,14 @@ class Iron:
         return r, Jm, gA, nu, b2
 
     # ----------------------------------------------------------------------------- solve
-    def solve(self, K, warm=None, A_ext_coll=None, maxit=30):
+    def magnet_factor(self, t):
+        """The factor on the remanence at time t: 1 unless ``magnet_scale`` is set."""
+        return 1.0 if self.magnet_scale is None or t is None else float(self.magnet_scale(t))
+
+    def solve(self, K, warm=None, A_ext_coll=None, maxit=30, magnet=1.0):
         """Magnetostatic state of the iron for the sheet current densities K (per model element), plus an
-        applied potential at the collocation points (``A_ext_coll``: A_z, or psi = r A_theta). ``warm``: a
-        state to start Newton from. Returns a state: A (TOTAL potential at the iron nodes), q, nu, b2, its,
+        applied potential at the collocation points (``A_ext_coll``: A_z, or psi = r A_theta), plus the
+        permanent magnets at ``magnet`` times their remanence. ``warm``: a state to start Newton from. Returns a state: A (TOTAL potential at the iron nodes), q, nu, b2, its,
         converged. Plain Newton, and if that has not converged after 12 iterations, again from the start with
         backtracking on the residual norm (the research code had only the first and failed deep in saturation;
         ``stats["damped"]`` counts the solves that needed the second). If that does not converge in ``maxit``
@@ -385,7 +448,9 @@ class Iron:
         else:
             A, q = np.zeros(Np), np.zeros(self.Nb)
         fr, nf, Nb = self.free, self.nf, self.Nb
-        scale = max(np.max(np.abs(As), initial=0.0), 1e-30)
+        fpm = magnet * self.fpm
+        # the scale of the potential: the sources', or the magnets' (remanence times the size of the mesh)
+        scale = max(np.max(np.abs(As), initial=0.0), abs(magnet) * float(np.max(np.abs(self.Brem), initial=0.0)) * float(np.ptp(self.mesh.p, axis=0).max()), 1e-30)
         if self._BAf is None:
             gfree = self.fidx[self.gnodes]
             ok = gfree >= 0
@@ -394,7 +459,7 @@ class Iron:
             self._Vs = sp.csr_matrix(-NU0 * self.V)
         def resid(A_, q_):
             r, Jm, _, nu, b2 = self._fem(A_)
-            return (r + self.Mq @ q_)[fr], NU0 * (self.BA @ A_[self.gnodes] - self.V @ q_ - As), Jm, nu, b2
+            return (r - fpm + self.Mq @ q_)[fr], NU0 * (self.BA @ A_[self.gnodes] - self.V @ q_ - As), Jm, nu, b2
 
         # Plain Newton first, as the research code: it converges in a few iterations except deep in saturation,
         # where the kinks of a B-H curve make full steps overshoot for good. If it has not converged after
@@ -421,7 +486,7 @@ class Iron:
                         break
                     lam *= 0.5
                 A, q, f0 = At, qt, ft
-                if self.bh.is_linear or (lam * np.max(np.abs(d[:nf]), initial=0.0) < self.tol * scale and it > 0):
+                if self.is_linear or (lam * np.max(np.abs(d[:nf]), initial=0.0) < self.tol * scale and it > 0):
                     converged = True  # linear iron: one step is exact
                     break
             if converged:
@@ -431,7 +496,7 @@ class Iron:
         self.stats["solves"] += 1
         self.stats["newton"] += it + 1
         self.stats["unconverged"] += not converged
-        return dict(A=A, q=q, c=0.0, As=As, nu=nu, b2=b2, lu=lu, its=it + 1, converged=converged)
+        return dict(A=A, q=q, c=0.0, As=As, nu=nu, b2=b2, lu=lu, its=it + 1, converged=converged, magnet=float(magnet))
 
     # ----------------------------------------------------------------------------- outputs
     def Ar_sheets(self, st):
@@ -487,11 +552,47 @@ class Iron:
         self.stats["linearizations"] += 1
         return U, self.S
 
+    def H_iron(self, st):
+        """H per triangle (A/m), (Hx, Hy) or (Hz, Hr): nu B in iron, nu (B - Br) in a magnet."""
+        bx, by = self.B_iron(st)
+        f = st.get("magnet", 1.0)
+        return st["nu"] * (bx - f * self.Brem[:, 0]), st["nu"] * (by - f * self.Brem[:, 1])
+
+    def magnet_working_point(self, st):
+        """Where each magnet region works: per region the components of B (T) and mu0 H (T) along the local
+        remanence direction, as (minimum, volume mean, maximum) over its triangles. mu0 H is negative in a
+        magnet that carries flux against its own demagnetising field; compare its minimum with the knee field
+        of the grade at its temperature. The extremes are taken over triangles: at a corner between two pieces
+        of different magnetisation the field is singular and the minimum deepens as the mesh is refined, so
+        read it together with the mean. In axisymmetry the triangles next to the axis are unreliable."""
+        bx, by = self.B_iron(st)
+        hx, hy = self.H_iron(st)
+        out = {}
+        for r in self.magnet_regions:
+            el = self.rsel[r]
+            br = self.Brem[el]
+            e = br / np.maximum(np.linalg.norm(br, axis=1), 1e-300)[:, None]
+            w = self.tvol[el] / self.tvol[el].sum()
+            bp = bx[el] * e[:, 0] + by[el] * e[:, 1]
+            hp = MU0 * (hx[el] * e[:, 0] + hy[el] * e[:, 1])
+            out[r] = dict(B_parallel_T=(float(bp.min()), float(w @ bp), float(bp.max())), mu0_H_parallel_T=(float(hp.min()), float(w @ hp), float(hp.max())))
+        return out
+
     def iron_energy_correction(self, st):
-        """int_iron (w(B) - B.H / 2): zero for linear iron, negative for a saturating curve."""
+        """What 1/2 int A J misses of the magnetic energy: int_iron (w(B) - B.H / 2), zero for linear iron and
+        negative for a saturating curve; and for the magnets -1/2 int H . Br (H . B = 2 w + H . Br there,
+        with w = nu |B - Br|^2 / 2): the energy of a magnet's own field is this term alone."""
         b2 = st["b2"]
-        nu, _ = self.bh.nu_of(b2)
-        return float(np.sum(self.tvol * (self.bh.w_of(b2) - 0.5 * nu * b2)))
+        nu = st["nu"]
+        W = 0.0
+        for r, law in self.laws.items():
+            el = self.rsel[r]
+            W += float(np.sum(self.tvol[el] * (law.w_of(b2[el]) - 0.5 * nu[el] * b2[el])))
+        if self.magnet_regions:
+            f = st.get("magnet", 1.0)
+            hx, hy = self.H_iron(st)
+            W += -0.5 * f * float(np.sum(self.tvol * (hx * self.Brem[:, 0] + hy * self.Brem[:, 1])))
+        return W
 
 
 # ------------------------------------------------------------------------------------------------- meshes

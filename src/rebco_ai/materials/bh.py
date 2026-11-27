@@ -104,3 +104,54 @@ class BHCurve:
             d.update(points=len(B), B_max_T=float(B[-1]), H_max_A_per_m=float(H[-1]), mu_r_initial=float(B[B > 0][0] / H[B > 0][0] / MU0),
                      source=dict(citation=self.source, validity=f"the given points, up to {B[-1]:g} T; continued above"))  # fmt: skip
         return d
+
+
+class PermanentMagnet:
+    """A hard magnet on its recoil line: B = mu0 mu_r H + Br, i.e. H = nu (B - Br) with nu = 1 / (mu0 mu_r).
+
+    Br: the remanence vector (T) in the model's coordinates, (Bx, By) in a Cartesian model and (Bz, Br) in an
+    axisymmetric one: a pair of numbers for a uniformly magnetised piece, or a callable (x, y) -> array (n, 2)
+    for a direction that varies over the piece (a Halbach cylinder with continuously turning magnetisation).
+    mu_r: recoil permeability (1.0 to 1.1 for sintered rare-earth magnets).
+
+    What this is NOT: a demagnetisation curve. The recoil line holds as long as the field inside the magnet
+    stays above the knee of its B-H curve; below the knee a real magnet loses magnetisation for good, and
+    this law does not notice. ``Iron.magnet_working_point`` returns the field in the magnet along its easy
+    axis, for comparison with the knee field of the grade at its temperature.
+
+    No remanence values are shipped (DECISIONS D11): Br and mu_r belong to a grade, a temperature and a
+    supplier's data sheet. ``source`` says where yours come from, for the run report."""
+
+    is_linear = True
+    points = None
+
+    def __init__(self, Br, mu_r=1.0, source="not stated", name="permanent magnet"):
+        self.Br = Br if callable(Br) else np.asarray(Br, float).reshape(2)
+        self.mu_r = float(mu_r)
+        if self.mu_r <= 0.0:
+            raise ValueError("the recoil permeability must be positive")
+        self._nu = NU0 / self.mu_r
+        self.source, self.name = source, name
+
+    def remanence(self, x, y):
+        """Br (n, 2) at the points (x, y)."""
+        x = np.asarray(x, float)
+        if callable(self.Br):
+            v = np.asarray(self.Br(x, np.asarray(y, float)), float)
+            if v.shape != (len(x), 2):
+                raise ValueError(f"a remanence function must return an array ({len(x)}, 2), got {v.shape}")
+            return v
+        return np.broadcast_to(self.Br, (len(x), 2)).copy()
+
+    def nu_of(self, b2):
+        b2 = np.asarray(b2, float)
+        return np.full(b2.shape, self._nu), np.zeros(b2.shape)
+
+    def w_of(self, b2):
+        return 0.5 * self._nu * np.asarray(b2, float)
+
+    def info(self):
+        br = "a function of position" if callable(self.Br) else [float(v) for v in self.Br]
+        return dict(law="PermanentMagnet", name=self.name, remanence_T=br, mu_r=self.mu_r,
+                    model="recoil line B = mu0 mu_r H + Br; no knee, no demagnetisation",
+                    source=dict(citation=self.source, validity="fields inside the magnet above the knee of its demagnetisation curve"))  # fmt: skip

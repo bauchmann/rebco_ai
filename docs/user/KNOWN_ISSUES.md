@@ -4,6 +4,38 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.18.0 (permanent magnets in the 2D iron solver)
+
+- **The magnet law is the recoil line only**, B = mu0 mu_r H + Br: no knee, no irreversible demagnetisation,
+  no temperature dependence of Br. A magnet that the model drives below its knee keeps its magnetisation
+  here. **How to recognise it:** `Iron.magnet_working_point` (and the run report) give mu0 H along the
+  magnetisation; in the example Halbach ring its lowest value is -1.18 T at a remanence of 1.1 T, which only
+  a high-coercivity grade survives. The minimum is taken over triangles and deepens with mesh refinement at
+  corners between segments, where the field is singular; read it with the mean.
+- **Magnets are static.** A run starts with their field present and no screening currents from it (a
+  conductor cooled in the field). A conductor cooled first and then brought into the field is not what
+  `magnet_scale` models: that ramps the remanence, which changes the field everywhere in proportion, while a
+  magnet that is moved in changes its shape as well.
+- **Energy balances with a magnet close to mesh accuracy only.** The energy of a current in the magnet's
+  field, K . A_magnet, enters the energy half through the potential on the sheets and half through H in the
+  magnet's elements: two discretisations of one number. Implicit Euler's identity
+  (work = loss + energy + Dnum), exact to 1e-9 with linear iron alone, closed to 2.6e-4 of that interaction
+  energy on a test mesh and to a quarter of that on one twice as fine. The currents are not affected: a
+  static magnet next to linear iron changes nothing in the solution, and the supply's work was equal to
+  1e-9 with and without it.
+- **No magnet data is shipped** (D11): remanence and recoil permeability belong to a grade, a temperature and
+  a data sheet.
+- **In axisymmetry the field per triangle near the axis is unreliable**, in magnets as in iron: read volume
+  means, or the field in the air.
+- **Not covered by a test:** a magnet in contact with nonlinear iron in one connected mesh (tested: adjacent
+  magnet segments sharing nodes; a magnet 1 mm from a saturating plate); magnets with mirror images (the
+  magnetisation of the image is whatever the symmetry of the potential implies, which is yours to make
+  true); magnets on the compressed path; `magnet_scale` with `scheme="bdf2"`.
+- **No research-code reference** (its 2D solver had no magnets). Tests: a transversely magnetised rod and an
+  axially magnetised sphere against their closed forms (0.04 % and 0.5 % on the test meshes, second order), a
+  Halbach cylinder, continuous and in 8 and 16 segments, against Halbach's formula (0.15 %), and a magnet
+  beside an iron plate at 2.3 T against the same magnet written as surface currents (0.43 %).
+
 ## 0.17.0 (second-order time integration, `scheme="bdf2"`)
 
 - **Implicit Euler stays the default.** The reference values of the benchmarks were computed with it and
@@ -246,7 +278,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **Circuits with iron** (`run_circuit` with an `iron=` model) are covered by one consistency test only.
 - **Speed with iron is the research code's algorithm**: one sparse factorisation of the coupled FEM-BEM matrix
   per iron Newton iteration, with the boundary block stored densely. Not optimised.
-- Not in the research code's 2D solver either, so not ported: permanent magnets, hysteresis, eddy currents in
+- Not in the research code's 2D solver either, so not ported: hysteresis, eddy currents in
   the iron.
 
 ## 0.11.0 (heat conduction in 2D)

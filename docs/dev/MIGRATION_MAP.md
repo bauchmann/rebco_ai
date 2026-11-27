@@ -405,3 +405,9 @@ reaction potential on the sheets, the applied potential, the circuit currents th
 linear solvers see an ordinary step with a shorter dt. With it: the heat source of the thermal coupling
 becomes the trapezoid of the element powers, and both loops keep a trapezoid book of the supply's work
 (`Wsrctr`). The default stays implicit Euler: the reference tests compare with the research code to 1e-8.
+
+**0.18.0: permanent magnets in the 2D iron solver.** Not a port. A magnet is H = nu (B - Br) in a region of the
+iron mesh (`IronMesh(region=...)`, `Iron(mesh, {region: law})`, `materials.bh.PermanentMagnet`): one load
+vector in the finite elements, int nu (Br_x dw/dy - Br_y dw/dx), the same expression in (z, r) for the
+axisymmetric metric (no 1/r), nothing new in the boundary elements. The energy gains -1/2 int H . Br.
+`Iron.bh` remains the law of a mesh without regions; `Iron.laws` holds them all.

@@ -351,6 +351,39 @@ np.sqrt(st["b2"])                    # |B| per iron triangle; model.iron.B_point
   `hts14.first_ramp(report=rep)` for the screening-current ramp.
 - Example with its report: `examples/pancake_in_iron_report.py`.
 
+## Permanent magnets
+
+```python
+from rebco_ai.em2d.iron import Iron, IronMesh, PermanentMagnet
+
+mesh = IronMesh(nodes, triangles, interface_edges, held_nodes, region=region_per_triangle)   # or from_gmsh([tag1, tag2, ...], ...)
+iron = Iron(mesh, {0: bh_of_the_yoke,                                           # a BHCurve
+                   1: PermanentMagnet((0.0, 1.2), mu_r=1.05, source="data sheet ..."),   # Br = (Bx, By) in T; (Bz, Br) in axisymmetry
+                   2: PermanentMagnet(lambda x, y: ..., mu_r=1.05)})            # or a direction that varies over the piece
+model = Model2D(sheets, groups, iron=iron)
+st = model.iron_state(x)
+iron.B_points(st, px, py)             # field in the air (magnets and iron; add the sheets' own field)
+iron.B_iron(st), iron.H_iron(st)      # B and H per triangle; H = nu (B - Br) in a magnet
+iron.magnet_working_point(st)         # per magnet region: B and mu0 H along the magnetisation (min, mean, max)
+```
+
+- **A magnet is a region of the iron mesh** with the law `PermanentMagnet`: the recoil line
+  B = mu0 mu_r H + Br. Magnets, iron and both together are solved by the same finite elements and boundary
+  elements; a mesh of magnets alone needs no iron. Regions are integers per triangle.
+- **Check where the magnets work.** The law has no knee: a magnet driven below the knee of its demagnetisation
+  curve loses magnetisation in reality and keeps it here. `magnet_working_point` gives mu0 H along the
+  magnetisation; compare its lowest value with the knee field of your grade at your temperature. The run
+  report prints it.
+- **The magnets are static**: their field is there when a run starts, so a conductor without current starts
+  without screening currents, as if cooled in the field, and its critical current sees the field from the
+  first step. `Iron(..., magnet_scale=lambda t: ...)` ramps every remanence in time instead; that is a magnet
+  of adjustable strength, not a magnet that is moved towards the conductor.
+- **Energy**: `energy_total` and `Wtot` include the magnets' field energy. The energy of a current in a
+  magnet's field is represented half on the sheets and half in the magnet's elements, so energy balances
+  with a magnet close to the mesh's accuracy, not to the solver's (`KNOWN_ISSUES.md`, 0.18.0).
+- No remanence data is shipped: Br and mu_r are yours, with their source.
+- Example with its report: `examples/halbach_tape_report.py` (a tape in a 16-segment Halbach ring).
+
 ## Large models: compressed operators
 
 ```python
