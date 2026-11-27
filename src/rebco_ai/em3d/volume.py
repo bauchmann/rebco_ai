@@ -136,6 +136,21 @@ class TetMesh:
                   + (f", {self.n_missing} found algebraically, sv {np.round(self.sv_topo, 4).tolist()}" if self.sv_topo is not None else "")
                   + ")", flush=True)
 
+    def boundary_faces_outward(self):
+        """The boundary triangles (nb, 3) with their nodes ordered so that the normal points out of the conductor
+        (``bfaces`` are sorted node triples, with no orientation)."""
+        key = lambda f: (f[:, 0] * (len(self.p) + 1) + f[:, 1]) * (len(self.p) + 1) + f[:, 2]
+        allf = np.sort(self.t[:, _LOC_FACES], axis=2).reshape(-1, 3)
+        owner = np.repeat(np.arange(self.Nt), 4)
+        o = np.argsort(key(allf))
+        pos = np.searchsorted(key(allf)[o], key(self.bfaces))
+        tet = owner[o[pos]]
+        f = self.bfaces.copy()
+        nrm = np.cross(self.p[f[:, 1]] - self.p[f[:, 0]], self.p[f[:, 2]] - self.p[f[:, 0]])
+        inward = np.einsum("ij,ij->i", nrm, self.cent[tet] - self.p[f[:, 0]]) > 0
+        f[inward] = f[inward][:, [0, 2, 1]]
+        return f
+
     # ---- tree-cotree gauge
     def _gauge(self):
         Nn = len(self.p)

@@ -4,6 +4,47 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.36.0 (3D: contacts on curved faces, and of a surface with itself)
+
+- **A contact no longer needs a plane or a chart.** `contacts=[dict(regions=(k, l), rho=rho_c, gap=g)]` takes
+  the triangles of the two regions that face each other within `g` along their common normal, pair by pair in
+  space: each pair is moved to the mid-surface along the vertex normals, projected on its mean tangent plane
+  and intersected exactly (`em3d.mortar.face_overlap_matrices`; the research code's `heat_iface.face_face`,
+  reproduced to 5e-16 on two cylinders and on a spiral). Because it works in space there is no seam and no
+  periodic shift to handle, which the research code's chart mortar needed. The planar form of 0.27.0 stays
+  the default; on planar faces the two agree to rounding.
+- **A surface in contact with itself**: `regions=(k, k)` with `gap_min` (about half the pitch, so that a wrap
+  does not pair with itself) and `oneside=True` (every pair once): a spiral winding against its next wrap.
+  The triangles must be oriented consistently.
+- **With the volume conductor**: `regions=(k, "volume")` with `gap`. The boundary faces are oriented outward
+  (`TetMesh.boundary_faces_outward`) and taken patch by patch between creases (`mortar.smooth_patches`):
+  with the vertex normals of a block's top face averaged with those of its sides, the contact form of a tape
+  on a bar was 1.6 % off; it is now the planar one to rounding.
+- **Checked against one-dimensional models** (terminal voltage, ohmic conductors, current through electrodes):
+
+  | case | error |
+  |---|---|
+  | two coaxial tubes soldered over 20 mm, non-matching meshes, transfer lengths 5 and 2 mm | +0.62 / +0.52 % with 16 around, +0.14 / +0.13 % with 32 |
+  | six-turn spiral against its next wrap, rho_c 1e-6 / 1e-8 / 1e-10 ohm m^2 (current along the strip ... across the turns) | -0.07 / -0.01 / -0.16 % with 48 per turn, -0.02 / -0.002 / -0.04 % with 96 |
+  | tube soldered round a copper rod (tetrahedra), transfer length 4 mm | +0.6 % (16-sided rod, its own cross-section in the line model) |
+
+  All of the current crosses the contact (1e-12) and the energy balance closes (1e-8 to 1e-10).
+- **The error is the faceting.** The overlap is the mid-surface's area short by the facets' sagitta, at second
+  order: -2.0e-3, -5.7e-4, -1.5e-4 with 24, 48, 96 elements around a cylinder; -7e-4 and -1.8e-4 with 48 and
+  96 per turn on the spiral. The contact conductance is short by the same.
+- **`gap` selects the pairs, and nothing else does.** Between the layer's thickness and the distance to the
+  next surface: 1.5 times the layer is the tested value. Larger than the pitch of a winding, a turn pairs
+  with its second neighbour as well, without a warning. Pairs whose normals differ by more than
+  acos(`cosmin`) (0.7) are left out.
+- **Not tested:** superconducting sheets with a curved contact (the laws are the same as with planar
+  contacts, the tests above are ohmic), a curved contact together with images, a pancake with transport
+  current through its turns (it needs the turn-to-turn contact, which is here, and heat, which is not).
+- **Correction to 0.35.0.** It said that the SCSC samples with superconducting bridges need contacts on curved
+  faces. They do not: a bridge is a superconducting stretch in a groove of the same sheet, which
+  `helical_tapes(bridges=..., npitch=...)` has made since 0.29.0. What those samples need is the mesh of the
+  whole bridge period (60 444 triangles in the research code's run) and the run time. Contacts on curved
+  faces are what several layers and CORC-like cables need.
+
 ## 0.35.0 (SCSC cable benchmark; small-signal frequency response)
 
 - **`benchmarks.scsc`: the one-layer cable of three striated tapes without bridges**, with its data and their
@@ -37,8 +78,9 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   (a sheet resistance 1e-9 of the smallest ohmic one), ohmic regions, contacts and a volume stay as they are.
   Checked on a thin ohmic ring against its slowest decay mode (-0.05 %) and the peak pi Phi^2 / (2 L) (+0.08 %).
   It is a linear response: at amplitudes where the filaments' own hysteresis matters it does not apply.
-- **Not in the benchmark yet:** the three samples with superconducting bridges (they need the strand model
-  with contacts on curved faces), several layers, the transport-current measurements.
+- **Not in the benchmark yet:** the three samples with superconducting bridges (corrected in 0.36.0: they
+  need no contacts, only the mesh of a whole bridge period and its run time), several layers, the
+  transport-current measurements.
 - **Speed** (machine otherwise idle): the 50 mT run takes 86 s against 114 s for the research code on the same
   mesh and steps, a factor 1.3. The cost per GMRES iteration is the same in both (19 and 23 ms): it is the
   far-field product on a cable (278 MB), the lever that has not been pulled. The factor 3.5 measured earlier on
@@ -71,7 +113,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   for the bar's edges).
 - **Not tested:** a volume with a hole together with a contact, images together with a volume contact or an
   electrode, a volume of several separate bodies (psi is pinned once for the whole volume: two bodies would
-  need two), contacts on curved faces of a volume.
+  need two). (Contacts on curved faces of a volume: 0.36.0.)
 - **No heat.** The Joule heat is there per element (tape, contact, bar: `Q`, `Qc`, `Qv` and the fields behind
   them), the 3D thermal model that would take it is not. A quench of the tape (Kc falling with temperature)
   can therefore not be run yet; what can be seen is where the current goes for a given state of the tape.
@@ -215,7 +257,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **What a contact needs from the mesh:** the two regions must overlap in the projection along the mean normal
   of the first (or along `normal=`, or in a node chart `chart=` for curved faces), and where more than two
   sheets overlap in that projection `max_gap=` has to keep the wrong pairs out. Planar contacts are tested;
-  curved ones (helical layers on a core: the research code's chart mortar) are not yet.
+  for curved ones give `gap=` (0.36.0).
 - **Not tested with contacts:** transport current through a contact (a joint: terminals on two different
   sheets), holes, periodic cells with a seam, Kc(B) in the self field, mirror images. The equations are in
   place for all of them; the first three are what a cable and a joint need and come with the cable stage.

@@ -423,8 +423,12 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - Resistive contacts between sheets: give every sheet (or face) its own mesh region and pass
   `contacts=[(region_k, region_l, rho_c)]` with rho_c in ohm m^2; the meshes of the two need not match.
   Records then carry the electric potential and the current through each contact (`KNOWN_ISSUES.md`, 0.27.0).
-- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.27.0): iron, heat, laws with a signed field
-  angle, contacts on curved faces.
+- Contacts on curved faces: `contacts=[dict(regions=(k, l), rho=rho_c, gap=1.5 * layer)]`, with `gap` the
+  largest distance along the normal that still counts as facing. A winding against its next wrap:
+  `dict(regions=(k, k), rho=rho_c, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)`. A sheet on a curved
+  face of the volume conductor: `regions=(k, "volume")` with `gap` (`KNOWN_ISSUES.md`, 0.36.0).
+- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.36.0): iron, heat, laws with a signed field
+  angle.
 
 ## Coupling time constants: the small-signal frequency response
 

@@ -233,12 +233,17 @@ class Model3D:
         """Contacts and electrodes: who gets a psi and a V, how the V are tied, and the contact form.
 
         contacts: [(region_k, region_l, rho_c), ...] or dicts(regions=(k, l), rho=, normal=None, max_gap=None,
-        chart=None, faces=None): the triangles of mesh region k face those of region l, or with l = "volume"
-        the boundary faces of the volume conductor, across a contact of resistance times area rho (ohm m^2).
-        The overlap is taken in the projection along ``normal`` (default: the mean normal of region k) or in the
-        node chart ``chart`` (all nodes, sheet then volume, (n, 2)). With the volume: ``faces``, a function of
-        the boundary faces' centroids -> bool, picks the faces; without it those nearest to region k along the
-        normal are taken (max_gap = 1.5 times the smallest distance).
+        chart=None, faces=None, gap=None, cosmin=0.7, gap_min=0.0, oneside=False): the triangles of mesh
+        region k face those of region l, or with l = "volume" the boundary faces of the volume conductor,
+        across a contact of resistance times area rho (ohm m^2).
+        Planar faces (the default): the overlap is taken in the projection along ``normal`` (default: the mean
+        normal of region k) or in the node chart ``chart`` (all nodes, sheet then volume, (n, 2)). With the
+        volume: ``faces``, a function of the boundary faces' centroids -> bool, picks the faces; without it
+        those nearest to region k along the normal are taken (max_gap = 1.5 times the smallest distance).
+        Curved faces: give ``gap``, the largest distance between the two along their normal that still counts
+        (1.5 times the layer between them, say); the overlap is then taken pair by pair on the mid-surface
+        (``mortar.face_overlap_matrices``; cosmin, gap_min, oneside go to it). k = l with gap_min and
+        oneside=True is a surface in contact with itself: a spiral winding against its next wrap.
 
         electrodes: [dict(name=, sheet_nodes= or volume_nodes= (indices, a bool mask, or a function of the node
         coordinates -> bool), ground=False), ...]: the nodes of an electrode are at one potential. A grounded
@@ -268,27 +273,44 @@ class Model3D:
             nrm = m.n[m.region == k].mean(axis=0) if nrm is None else np.asarray(nrm, float)
             nrm = nrm / np.linalg.norm(nrm)
             max_gap = c.get("max_gap")
+            curved = c.get("gap") is not None
             if isinstance(l_, str):
                 if l_ != "volume" or vol is None:
                     raise ValueError(f"contact {c['regions']}: the second region is a mesh region or \"volume\" (with a volume conductor)")
-                fc = vol.p[vol.bfaces].mean(axis=1)
+                bf = vol.boundary_faces_outward()
+                fc = vol.p[bf].mean(axis=1)
                 if c.get("faces") is not None:
                     sel = np.asarray(c["faces"](fc), bool)
+                elif curved:
+                    # the gap along the normal picks the faces; the smooth patches they lie on are kept whole,
+                    # so that the vertex normals are the patch's and not tilted by the faces round an edge
+                    hit = np.unique(mortar.face_overlap_matrices(p_all, tk, bf + Nn, float(c["gap"]), cosmin=float(c.get("cosmin", 0.7)))[3]["tl"])
+                    patch = mortar.smooth_patches(vol.p, bf, float(c.get("cosmin", 0.7)))
+                    sel = np.isin(patch, patch[hit])
                 else:
                     dist = np.abs((fc - m.cent[m.region == k].mean(axis=0)) @ nrm)
                     sel = dist <= 1.5 * dist.min() + 1e-12 * float(np.ptp(p_all, axis=0).max())
-                tl = vol.bfaces[sel] + Nn
+                tl = bf[sel] + Nn
                 sl = np.array([VOL])
+            elif l_ == k:
+                tl = tk  # the same array: a surface in contact with itself
+                sl = np.unique(sheet[tl])
             else:
                 tl = m.t[m.region == l_]
                 sl = np.unique(sheet[tl]) if len(tl) else np.zeros(0, int)
             if not len(tl):
                 raise ValueError(f"contact {c['regions']}: no triangles in one of the regions")
-            if c.get("chart") is not None:
-                chart, height = np.asarray(c["chart"], float), None
+            if curved:
+                Mkk, Mkl, Mll, quad = mortar.face_overlap_matrices(p_all, tk, tl, float(c["gap"]), cosmin=float(c.get("cosmin", 0.7)),
+                                                                   gap_min=float(c.get("gap_min", 0.0)), oneside=bool(c.get("oneside", False)))  # fmt: skip
+            elif l_ == k:
+                raise ValueError(f"contact {c['regions']}: a region in contact with itself needs gap, gap_min and oneside=True")
             else:
-                chart, height = mortar.planar_chart(p_all, nrm)
-            Mkk, Mkl, Mll, quad = mortar.overlap_matrices(Na, tk, tl, chart, height=height, max_gap=max_gap)
+                if c.get("chart") is not None:
+                    chart, height = np.asarray(c["chart"], float), None
+                else:
+                    chart, height = mortar.planar_chart(p_all, nrm)
+                Mkk, Mkl, Mll, quad = mortar.overlap_matrices(Na, tk, tl, chart, height=height, max_gap=max_gap)
             if quad["w"].sum() <= 0.0:
                 raise ValueError(f"contact {c['regions']}: the two regions do not overlap in the projection")
             Lc = Lc + (Mkk + Mll - Mkl - Mkl.T) / float(c["rho"])

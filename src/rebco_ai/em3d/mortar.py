@@ -27,9 +27,10 @@ triangles of one node array, and the projection is along any direction).
 import numba as nb
 import numpy as np
 import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-__all__ = ["overlap_matrices", "planar_chart", "transfer_density"]
+__all__ = ["face_overlap_matrices", "overlap_matrices", "planar_chart", "smooth_patches", "transfer_density", "vertex_normals"]
 
 
 @nb.njit(cache=True)
@@ -199,3 +200,214 @@ def overlap_matrices(n_nodes, tk, tl, chart_k, chart_l=None, height=None, max_ga
 def transfer_density(quad, V, rho_c):
     """Current density (A/m^2) from sheet k to sheet l at the quadrature points, for nodal potentials V."""
     return (quad["Ek"] @ V - quad["El"] @ V) / rho_c
+
+
+# ------------------------------------------------------------------------------------------- curved faces
+@nb.njit(cache=True)
+def _cross3(a, b):
+    return np.array([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]])
+
+
+@nb.njit(cache=True)
+def _faces_kernel(P, TA, TB, I, J, gap, cosmin, gap_min, side, NV):
+    """Per pair (I[p], J[p]) of triangles of two surfaces that face each other: the overlap mass blocks, and the
+    quadrature points. Both triangles are moved to the mid-surface along their vertex normals and projected on
+    the pair's mean tangent plane, where they are clipped. A pair is skipped if the triangles are not parallel
+    within cosmin, further apart along the mean normal than gap, closer than gap_min, or (side = 1) if B is not
+    on the side of A's normal."""
+    npair = len(I)
+    Maa = np.zeros((npair, 3, 3))
+    Mab = np.zeros((npair, 3, 3))
+    Mbb = np.zeros((npair, 3, 3))
+    nq_max = npair * 21 + 1
+    qpair = np.empty(nq_max, np.int64)
+    qla = np.empty((nq_max, 3))
+    qlb = np.empty((nq_max, 3))
+    qw = np.empty(nq_max)
+    nq = 0
+    A3 = np.empty((3, 3))
+    B3 = np.empty((3, 3))
+    A = np.empty((3, 2))
+    B = np.empty((3, 2))
+    Bc = np.empty((3, 2))
+    for p in range(npair):
+        for v in range(3):
+            A3[v] = P[TA[I[p], v]]
+            B3[v] = P[TB[J[p], v]]
+        na = _cross3(A3[1] - A3[0], A3[2] - A3[0])
+        na /= np.sqrt(na @ na)
+        nb_ = _cross3(B3[1] - B3[0], B3[2] - B3[0])
+        nb_ /= np.sqrt(nb_ @ nb_)
+        c = na @ nb_
+        if abs(c) < cosmin:
+            continue
+        m = na + (1.0 if c > 0 else -1.0) * nb_
+        m /= np.sqrt(m @ m)
+        ca = (A3[0] + A3[1] + A3[2]) / 3.0
+        cb = (B3[0] + B3[1] + B3[2]) / 3.0
+        dn = (cb - ca) @ m
+        if abs(dn) > gap or abs(dn) < gap_min:
+            continue
+        if side == 1 and dn <= 0.0:
+            continue
+        for v in range(3):
+            na_v = NV[TA[I[p], v]]
+            nb_v = NV[TB[J[p], v]]
+            sa = 1.0 if na_v @ m > 0 else -1.0
+            sb = 1.0 if nb_v @ m > 0 else -1.0
+            A3[v] = A3[v] + 0.5 * dn * sa * na_v / max(abs(na_v @ m), 0.5)
+            B3[v] = B3[v] - 0.5 * dn * sb * nb_v / max(abs(nb_v @ m), 0.5)
+        ca = (A3[0] + A3[1] + A3[2]) / 3.0
+        e1 = (A3[1] - A3[0]) - ((A3[1] - A3[0]) @ m) * m
+        e1 /= np.sqrt(e1 @ e1)
+        e2 = _cross3(m, e1)
+        for v in range(3):
+            A[v, 0] = (A3[v] - ca) @ e1
+            A[v, 1] = (A3[v] - ca) @ e2
+            B[v, 0] = (B3[v] - ca) @ e1
+            B[v, 1] = (B3[v] - ca) @ e2
+        ccw = (B[1, 0] - B[0, 0]) * (B[2, 1] - B[0, 1]) - (B[2, 0] - B[0, 0]) * (B[1, 1] - B[0, 1]) > 0
+        Bc[0] = B[0]
+        Bc[1] = B[1] if ccw else B[2]
+        Bc[2] = B[2] if ccw else B[1]
+        poly = np.empty((12, 2))
+        poly[:3] = A
+        n = 3
+        for e in range(3):
+            poly, n = _clip(poly, n, Bc[e], Bc[(e + 1) % 3])
+            if n < 3:
+                break
+        if n < 3:
+            continue
+        for s in range(1, n - 1):
+            x0 = poly[0, 0]
+            y0 = poly[0, 1]
+            x1 = poly[s, 0]
+            y1 = poly[s, 1]
+            x2 = poly[s + 1, 0]
+            y2 = poly[s + 1, 1]
+            ar = 0.5 * abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0))
+            if ar < 1e-24:
+                continue
+            w = ar / 3.0
+            for mid in range(3):
+                if mid == 0:
+                    mx = 0.5 * (x0 + x1)
+                    my = 0.5 * (y0 + y1)
+                elif mid == 1:
+                    mx = 0.5 * (x1 + x2)
+                    my = 0.5 * (y1 + y2)
+                else:
+                    mx = 0.5 * (x2 + x0)
+                    my = 0.5 * (y2 + y0)
+                la = _bary(mx, my, A)
+                lb = _bary(mx, my, B)
+                for i in range(3):
+                    for j in range(3):
+                        Maa[p, i, j] += w * la[i] * la[j]
+                        Mab[p, i, j] += w * la[i] * lb[j]
+                        Mbb[p, i, j] += w * lb[i] * lb[j]
+                qpair[nq] = p
+                qw[nq] = w
+                for i in range(3):
+                    qla[nq, i] = la[i]
+                    qlb[nq, i] = lb[i]
+                nq += 1
+    return Maa, Mab, Mbb, qpair[:nq], qla[:nq], qlb[:nq], qw[:nq]
+
+
+def vertex_normals(p, t):
+    """Area-weighted unit normals at the nodes of a triangulation (zero at nodes it does not use). The triangles
+    must be oriented consistently."""
+    cr = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    nv = np.zeros((len(p), 3))
+    for c in range(3):
+        np.add.at(nv, t[:, c], cr)
+    nrm = np.linalg.norm(nv, axis=1)
+    nv[nrm > 0] /= nrm[nrm > 0, None]
+    return np.ascontiguousarray(nv)
+
+
+def smooth_patches(p, t, cosmin=0.7):
+    """Label per triangle: the pieces of a triangulated surface between its creases, the edges where the normals
+    of the two adjacent triangles differ by more than acos(cosmin). On a block every face is a patch; on a rod
+    the lateral surface and the two ends. The triangles must be oriented consistently."""
+    t = np.asarray(t)
+    nrm = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    nrm /= np.linalg.norm(nrm, axis=1)[:, None]
+    e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+    tri = np.tile(np.arange(len(t)), 3)
+    order = np.lexsort((e[:, 1], e[:, 0]))
+    e, tri = e[order], tri[order]
+    pair = np.nonzero((e[1:] == e[:-1]).all(axis=1))[0]
+    a, b = tri[pair], tri[pair + 1]
+    ok = np.einsum("ij,ij->i", nrm[a], nrm[b]) >= cosmin
+    g = sp.coo_matrix((np.ones(ok.sum()), (a[ok], b[ok])), shape=(len(t), len(t)))
+    return connected_components(g, directed=False)[1]
+
+
+def face_overlap_matrices(p, tA, tB, gap, cosmin=0.7, gap_min=0.0, oneside=False):
+    """Overlap mass matrices of two triangulated surfaces that face each other across a thin layer, curved or
+    not, on meshes that need not match: the triangles tA and tB (node indices into p) closer than ``gap`` along
+    their common normal and parallel within ``cosmin``.
+
+    Each candidate pair is moved to the mid-surface between the two along the vertex normals, projected on its
+    mean tangent plane and intersected there exactly; on the intersection the products of linear functions are
+    integrated exactly. On a curved layer the overlap is thereby measured on the mid-surface (the conductance
+    of a cylindrical layer is right to second order in thickness over radius) and facets of the two sides that
+    do not match neither miss nor count twice.
+
+    A surface in contact with itself (a spiral winding against its next wrap): tA = tB (the same array),
+    gap_min about half the pitch so that a wrap does not pair with itself, and oneside=True so that every pair
+    counts once (B on the side of A's normal: the triangles must be oriented consistently).
+
+    Returns Mkk, Mkl, Mll (sparse on all nodes) and quad as ``overlap_matrices`` does (without positions)."""
+    p = np.ascontiguousarray(p, float)
+    same = tA is tB
+    tA, tB = np.ascontiguousarray(tA, np.int64), np.ascontiguousarray(tB, np.int64)
+    n = len(p)
+    rad = lambda t: (p[t].mean(axis=1), np.max(np.linalg.norm(p[t] - p[t].mean(axis=1)[:, None, :], axis=2), axis=1))
+    (ca, ra), (cb, rb) = rad(tA), rad(tB)
+    # vertex normals per surface (the two may be oriented against each other; a node belongs to one of them)
+    NV = vertex_normals(p, tA)
+    if not same:
+        NB = vertex_normals(p, tB)
+        own_b = np.zeros(n, bool)
+        own_b[np.unique(tB)] = True
+        NV[own_b] = NB[own_b]
+    na = np.cross(p[tA[:, 1]] - p[tA[:, 0]], p[tA[:, 2]] - p[tA[:, 0]])
+    na /= np.linalg.norm(na, axis=1)[:, None]
+    tree, rmax = cKDTree(cb), float(rb.max()) if len(tB) else 0.0
+    acc = [[] for _ in range(10)]  # I, J, Maa, Mab, Mbb, and per quadrature point: I, J, weights in A, in B, weight
+    for i0 in range(0, len(tA), 4000):
+        sl = slice(i0, min(i0 + 4000, len(tA)))
+        lists = tree.query_ball_point(ca[sl], ra[sl] + rmax + gap + 1e-12)
+        I = np.repeat(np.arange(sl.start, sl.stop), [len(q) for q in lists]).astype(np.int64)
+        if not len(I):
+            continue
+        J = np.concatenate([np.asarray(q, np.int64) for q in lists])
+        d = cb[J] - ca[I]
+        dn = np.einsum("ij,ij->i", d, na[I])
+        keep = (np.linalg.norm(d, axis=1) <= ra[I] + rb[J] + gap + 1e-12) & (np.abs(dn) <= 1.5 * gap + 1e-12) & (np.abs(dn) >= 0.5 * gap_min)
+        if oneside:
+            keep &= dn > 0
+        I, J = I[keep], J[keep]
+        Maa, Mab, Mbb, qp, qla, qlb, qw = _faces_kernel(p, tA, tB, I, J, gap, cosmin, gap_min, 1 if oneside else 0, NV)
+        for k, v in enumerate((I, J, Maa, Mab, Mbb, I[qp], J[qp], qla, qlb, qw)):
+            acc[k].append(v)
+    if not acc[0]:
+        z = sp.csr_matrix((n, n))
+        return z, z, z, dict(Ek=sp.csr_matrix((0, n)), El=sp.csr_matrix((0, n)), w=np.zeros(0), tk=np.zeros(0, int), tl=np.zeros(0, int))
+    I, J = np.concatenate(acc[0]), np.concatenate(acc[1])
+    Maa, Mab, Mbb = np.concatenate(acc[2]), np.concatenate(acc[3]), np.concatenate(acc[4])
+    qi, qj, qla, qlb, qw = (np.concatenate(acc[k]) for k in range(5, 10))
+    rr = lambda T, idx: np.repeat(T[idx], 3, axis=1).ravel()
+    cc = lambda T, idx: np.tile(T[idx], (1, 3)).ravel()
+    Kkk = sp.coo_matrix((Maa.ravel(), (rr(tA, I), cc(tA, I))), shape=(n, n)).tocsr()
+    Kkl = sp.coo_matrix((Mab.ravel(), (rr(tA, I), cc(tB, J))), shape=(n, n)).tocsr()
+    Kll = sp.coo_matrix((Mbb.ravel(), (rr(tB, J), cc(tB, J))), shape=(n, n)).tocsr()
+    nq = len(qw)
+    row = np.repeat(np.arange(nq), 3)
+    Ek = sp.coo_matrix((qla.ravel(), (row, tA[qi].ravel())), shape=(nq, n)).tocsr()
+    El = sp.coo_matrix((qlb.ravel(), (row, tB[qj].ravel())), shape=(nq, n)).tocsr()
+    return Kkk, Kkl, Kll, dict(Ek=Ek, El=El, w=qw, tk=qi, tl=qj)
