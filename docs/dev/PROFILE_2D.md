@@ -363,3 +363,23 @@ flat top; its energy balance closes to 7e-6 and 2e-4 of the loss.
 - Larger steps cost more Newton iterations each (9.5 per step at 20 s, 6.2 at 10 s, 4.5 at 5 s, 3.5 at
   2.5 s), so halving the step is far from doubling the cost: 1002, 1244, 1774, 2700 iterations.
 - Wall times were taken with two other jobs on the machine and are not quoted.
+
+**The same with short first steps on the flat top** (`dt_corner` = a twentieth of the step, growing by 1.3;
+uniform steps on the ramp; `time_scheme.py corner=1`, 0.19.1). Reference, BDF2 at 2.5 s with the same rule:
+ramp loss 103 417 J/m, with the flat top 119 167 J/m (119 202 with uniform flat-top steps of 2.5 s: 0.03 %
+apart), b3 after the flat top -25.822.
+
+| step | scheme | steps | Newton iterations | ramp loss | loss with flat top | b3 after the flat top |
+|---|---|---|---|---|---|---|
+| 20 s | implicit Euler | 106 | 1004 | -0.93 %, -2.99 % | -1.05 %, -2.05 % | -0.021 units |
+| 20 s | BDF2 | 106 | 1006 | -0.11 % | -0.17 % | +0.005 |
+| 10 s | implicit Euler | 203 | 1267 | -0.48 %, -1.52 % | -0.55 %, -0.93 % | -0.012 |
+| 10 s | BDF2 | 203 | 1258 | -0.02 % | -0.06 % | +0.002 |
+| 5 s | implicit Euler | 396 | 1780 | -0.24 %, -0.77 % | -0.28 %, -0.42 % | -0.007 |
+| 5 s | BDF2 | 396 | 1774 | 0.00 % | -0.02 % | +0.001 |
+
+(Implicit Euler: its own book, then the trapezoid book.) With the flat top started short, BDF2 at 20 s is
+closer than implicit Euler at 5 s on the flat top as well (-0.17 % against -0.28 % and -0.42 %), for 0.57 of
+the Newton iterations, and its flat-top loss converges as the ramp loss does (-0.17, -0.06, -0.02 %) where
+with uniform flat-top steps it was +0.64, +0.21, +0.01 %. The statement above that the flat top needs steps
+of 10 s to beat Euler's 5 s belongs to the uniform flat-top steps of the first measurement.
