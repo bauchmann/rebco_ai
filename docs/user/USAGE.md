@@ -426,6 +426,22 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.27.0): iron, heat, laws with a signed field
   angle, contacts on curved faces.
 
+## Eddy currents in a volume conductor
+
+```python
+from rebco_ai.em3d.volume import TetMesh, VolumeModel, box_tets
+from rebco_ai.kernels.segments import circular_loop
+
+p, t = box_tets(xe, ye, ze, keep=lambda c: ...)            # or nodes and tetrahedra from a mesher
+mesh = TetMesh(p, t, rho, holes=[((x, y, z), (0, 0, 1))])  # one hole: a point on its axis and the axis
+model = VolumeModel(mesh, sources=[circular_loop(0.1, center=(0, 0, 0.05))], compress=dict(tol=1e-6))
+x = model.frequency(50.0, source_currents=[100.0], report=rep)   # complex amplitudes, e^{+i omega t}
+P, B = model.power(x), model.field_at(x, points, source_currents=[100.0])
+```
+A quantity is `X.real` when the source is at its maximum and `-X.imag` a quarter period later. `compress=None`
+holds L as a dense matrix (a few thousand unknowns). What it cannot do yet: `KNOWN_ISSUES.md`, 0.31.0.
+`docs/dev/profile_3d/team7.py` runs the TEAM 7 benchmark.
+
 ## Large models: compressed operators
 
 ```python

@@ -1,0 +1,596 @@
+"""Volume conductors for eddy currents in 3D: tetrahedra, the current as the curl of an edge-element vector
+potential, no air mesh.
+
+Formulation (after Passarotto, Pitassi and Specogna, Comput. Methods Appl. Mech. Engrg. 392 (2022), and the
+RAT-EC paper, arXiv:2610.21315):
+
+    J = curl T,   T = sum_e T_e w_e      (first-order Whitney edge elements)
+    Galerkin with curl w_i:    R x + L dx/dt = -b(t)
+        R_ij = int rho curl w_i . curl w_j dV
+        L_ij = mu0 / (4 pi) int int curl w_i(r) . curl w_j(r') / |r - r'| dV dV'
+        b_i  = int curl w_i . dA_s/dt dV          (A_s: the vector potential of the sources)
+
+The electric scalar potential drops out, because curl w is solenoidal with no flux through the boundary.
+
+* curl w_e is constant per tetrahedron, so the current is constant per element: J = W x with one sparse map per
+  component. L = mu0 / (4 pi) sum_c W_c^T P W_c with P_ts = int_t int_s 1 / |r - r'|: the structure of the sheet
+  model's operator (``em3d.model``), with tetrahedra in place of triangles.
+* Gauge: T = 0 on all boundary edges (no current leaves the conductor), and on a spanning tree of the interior
+  edges rooted at the boundary. The unknowns are the remaining (cotree) interior edges.
+* Holes (a conductor that the current can circulate around): one more unknown per hole, whose basis current is a
+  closed chain of unit face fluxes winding once around the hole's axis. Where the cotree unknowns and the given
+  holes do not span every admissible current, the missing ones are found algebraically (``auto_topology``).
+* Mirror planes of the model (``sym_planes``) are not walls: the current crosses them.
+
+SI units. Ported from ``striation/volT.py`` of the research code (same arithmetic, same numbering).
+"""
+
+from collections import deque
+
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as spla
+from scipy.spatial import cKDTree
+
+from ..kernels import tet3d
+
+MU0 = 4e-7 * np.pi
+_LOC_EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
+_LOC_FACES = np.array([[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]])  # face k opposite to vertex k
+
+__all__ = ["TetMesh", "VolumeInductance", "VolumeModel", "box_tets", "delaunay_ball", "inductance_dense", "laplace_dense", "near_pairs", "near_sparse"]
+
+
+class TetMesh:
+    def __init__(self, p, t, rho, holes=(), sym_planes=(), auto_topology=True, verbose=False, seed=1):
+        """p (Nn,3) [m], t (Nt,4) node indices, rho: scalar or (Nt,) [Ohm m];
+        holes: list of (point, direction) axes, one per hole the current can circulate around (dual-chain basis);
+        sym_planes: list of (axis, value[, s]) mirror planes of the model, s the image sign of surfT_img.mirror_images
+            (default +1). The image weight of the normal current component is s, so with s = +1 the current
+            crosses the plane (the image continues it): its faces are not walls, their edges keep a free T (natural
+            condition). With s = -1 the normal current is odd and vanishes on the plane, which is then a wall.
+        auto_topology: complete the current space algebraically when the cotree DOFs (plus the given holes) do not
+            span every admissible current (holes, and regions joined only through the symmetry planes). The number
+            missing is (independent div-free face-flux fields) - (cotree DOFs); the missing fields are found as the
+            parts of random admissible currents that the cotree DOFs cannot represent (least-squares residuals)."""
+        p = np.asarray(p, float); t = np.asarray(t, np.int64).copy()
+        # positive orientation
+        d = p[t[:, 1:]] - p[t[:, [0]]]
+        neg = np.einsum("ij,ij->i", d[:, 0], np.cross(d[:, 1], d[:, 2])) < 0
+        t[neg] = t[neg][:, [0, 2, 1, 3]]
+        self.p, self.t = p, t
+        Nt = len(t); self.Nt = Nt
+        self.rho = np.broadcast_to(np.asarray(rho, float), (Nt,)).copy()
+        D = p[t[:, 1:]] - p[t[:, [0]]]                     # (Nt,3,3) rows x1-x0, x2-x0, x3-x0
+        self.vol = np.abs(np.linalg.det(D)) / 6
+        self.cent = p[t].mean(1)
+        self.diam = np.max(np.linalg.norm(p[t][:, :, None, :] - p[t][:, None, :, :], axis=3), axis=(1, 2))
+        G = np.empty((Nt, 4, 3))                           # grad lambda_k
+        Dinv = np.linalg.inv(D)                            # lambda_{1..3} = Dinv^T ... -> grad = columns
+        G[:, 1:, :] = np.transpose(Dinv, (0, 2, 1))
+        G[:, 0, :] = -G[:, 1:, :].sum(1)
+        self.G = G
+        # edges
+        le = t[:, _LOC_EDGES]                              # (Nt,6,2)
+        sgn = np.where(le[:, :, 0] < le[:, :, 1], 1.0, -1.0)
+        key = np.sort(le, axis=2).reshape(-1, 2)
+        self.edges, einv = np.unique(key, axis=0, return_inverse=True)
+        self.t2e = einv.reshape(Nt, 6); self.t2e_sgn = sgn
+        Ne = len(self.edges); self.Ne = Ne
+        # curl of Whitney w_ab (a<b local, oriented low->high global): 2 grad la x grad lb
+        cw = 2 * np.cross(G[:, _LOC_EDGES[:, 0]], G[:, _LOC_EDGES[:, 1]]) * sgn[:, :, None]   # (Nt,6,3)
+        rows = np.repeat(np.arange(Nt), 6)
+        self.C = [sp.csr_matrix((cw[:, :, c].ravel(), (rows, self.t2e.ravel())), shape=(Nt, Ne)) for c in range(3)]
+        # faces
+        lf = np.sort(t[:, _LOC_FACES], axis=2).reshape(-1, 3)
+        self.faces, finv, fcnt = np.unique(lf, axis=0, return_inverse=True, return_counts=True)
+        self.t2f = finv.reshape(Nt, 4)
+        bface = fcnt == 1
+        self.bfaces = self.faces[bface]
+        # outward unit normals * area of local faces
+        fn = np.empty((Nt, 4, 3))
+        for k in range(4):
+            fn[:, k] = -G[:, k] * (3 * self.vol)[:, None]   # area * outward normal of face opposite vertex k
+        self.fnA = fn
+        # boundary edges / nodes
+        be = np.sort(np.concatenate([self.bfaces[:, [0, 1]], self.bfaces[:, [0, 2]], self.bfaces[:, [1, 2]]]), axis=1)
+        be = np.unique(be, axis=0)
+        # vectorised lookup of boundary edge ids
+        ekey = self.edges[:, 0] * (len(p) + 1) + self.edges[:, 1]
+        bkey = be[:, 0] * (len(p) + 1) + be[:, 1]
+        # symmetry faces: all three nodes on one mirror plane
+        self.sym_planes = list(sym_planes)
+        L0 = float(np.max(np.ptp(p, axis=0)))
+        bsym = np.zeros(len(self.bfaces), bool)
+        for sp_ in self.sym_planes:
+            ax, val = sp_[0], sp_[1]
+            if len(sp_) > 2 and sp_[2] < 0:
+                continue                 # odd normal current: the plane is a wall (no current crosses it)
+            bsym |= np.all(np.abs(p[self.bfaces][:, :, ax] - val) < 1e-9 * L0, axis=1)
+        self.bface_sym = bsym
+        wf = self.bfaces[~bsym]
+        be = np.sort(np.concatenate([wf[:, [0, 1]], wf[:, [0, 2]], wf[:, [1, 2]]]), axis=1)
+        be = np.unique(be, axis=0)
+        bkey = be[:, 0] * (len(p) + 1) + be[:, 1]
+        self.bedge = np.zeros(Ne, bool)
+        if len(bkey):
+            self.bedge[np.searchsorted(ekey, bkey)] = True
+        self.bnode = np.zeros(len(p), bool); self.bnode[np.unique(wf)] = True
+        self._gauge()
+        self.holes = list(holes)
+        self.Jh = [self._hole_current(c, a) for (c, a) in self.holes]
+        # face counts for the topology check
+        self.n_face_int = int(np.sum(fcnt == 2)); self.n_face_sym = int(bsym.sum())
+        self._build_W()
+        ncyc = self.n_face_int + self.n_face_sym - Nt if self.n_face_sym else self.n_face_int - Nt + 1
+        self.n_missing = int(ncyc - self.ndof)
+        self.sv_topo = None
+        if self.n_missing > 0 and auto_topology:
+            self.Jh += self._complete_topology(self.n_missing, seed)
+            self._build_W()
+        elif self.n_missing < 0:
+            raise RuntimeError(f"more DOFs than admissible currents ({-self.n_missing}): a hole basis is redundant")
+        if verbose:
+            print(f"  TetMesh: {len(p)} nodes, {Nt} tets, {Ne} edges ({self.bedge.sum()} on walls), "
+                  f"{self.n_face_sym} symmetry faces, {self.ndof} DOF ({len(self.Jh)} topological unknowns"
+                  + (f", {self.n_missing} found algebraically, sv {np.round(self.sv_topo, 4).tolist()}" if self.sv_topo is not None else "")
+                  + ")", flush=True)
+
+    # ---- tree-cotree gauge
+    def _gauge(self):
+        Nn = len(self.p)
+        root = Nn                                          # super node = all boundary nodes
+        node = np.where(self.bnode, root, np.arange(Nn))
+        intE = np.where(~self.bedge)[0]
+        a = node[self.edges[intE, 0]]; b = node[self.edges[intE, 1]]
+        # BFS spanning tree from root over interior edges
+        src = np.concatenate([a, b]); dst = np.concatenate([b, a]); eid = np.concatenate([intE, intE])
+        o = np.argsort(src, kind="stable"); src, dst, eid = src[o], dst[o], eid[o]
+        indptr = np.searchsorted(src, np.arange(Nn + 2))
+        seen = np.zeros(Nn + 1, bool); seen[root] = True
+        tree = np.zeros(self.Ne, bool)
+        dq = deque([root])
+        while dq:
+            u = dq.popleft()
+            for k in range(indptr[u], indptr[u + 1]):
+                v = dst[k]
+                if not seen[v]:
+                    seen[v] = True; tree[eid[k]] = True; dq.append(v)
+        if not seen[np.where(~self.bnode)[0]].all():
+            raise RuntimeError("interior nodes not connected to the boundary")
+        self.tree = tree
+        self.dof_edges = np.where(~self.bedge & ~tree)[0]
+        self.Pc = sp.csr_matrix((np.ones(len(self.dof_edges)), (self.dof_edges, np.arange(len(self.dof_edges)))),
+                                shape=(self.Ne, len(self.dof_edges)))
+
+    # ---- hole basis current: closed dual chain winding once around the axis
+    def _hole_current(self, c0, ax):
+        c0 = np.asarray(c0, float); ax = np.asarray(ax, float); ax /= np.linalg.norm(ax)
+        e1 = np.cross(ax, [1, 0, 0] if abs(ax[0]) < 0.9 else [0, 1, 0]); e1 /= np.linalg.norm(e1)
+        e2 = np.cross(ax, e1)
+        r = self.cent - c0
+        th = np.arctan2(r @ e2, r @ e1)
+        # dual graph through interior faces
+        Nt = self.Nt
+        tf = self.t2f.ravel(); tt = np.repeat(np.arange(Nt), 4); lk = np.tile(np.arange(4), Nt)
+        o = np.argsort(tf, kind="stable"); tf, tt, lk = tf[o], tt[o], lk[o]
+        pair = np.where(tf[1:] == tf[:-1])[0]
+        A, B = tt[pair], tt[pair + 1]; kA, kB = lk[pair], lk[pair + 1]
+        dth = th[B] - th[A]
+        cross = np.where(dth > np.pi, -1, np.where(dth < -np.pi, 1, 0))     # winding increment A -> B
+        nbrs = [[] for _ in range(Nt)]
+        for i in range(len(A)):
+            nbrs[A[i]].append((B[i], cross[i], kA[i], kB[i]))
+            nbrs[B[i]].append((A[i], -cross[i], kB[i], kA[i]))
+        # start: tet adjacent to the cut with the largest radius-normalised proximity (any works)
+        cand = np.unique(np.concatenate([A[cross != 0], B[cross != 0]]))
+        if len(cand) == 0:
+            raise RuntimeError("no dual edge crosses the cut: hole axis does not pass through a hole")
+        s = cand[0]
+        prev = {(s, 0): None}; dq = deque([(s, 0)]); goal = (s, 1)
+        while dq and goal not in prev:
+            u, k = dq.popleft()
+            for (v, c, ku, kv) in nbrs[u]:
+                st = (v, k + c)
+                if abs(k + c) <= 1 and st not in prev:
+                    prev[st] = (u, k, ku, kv); dq.append(st)
+        if goal not in prev:
+            raise RuntimeError("no winding dual cycle found")
+        flux = np.zeros((Nt, 4))                            # outward unit flux per local face
+        st = goal
+        while prev[st] is not None:
+            u, k, ku, kv = prev[st]
+            flux[u, ku] += 1.0; flux[st[0], kv] -= 1.0
+            st = (u, k)
+        # constant J per tet with J . (n_k A_k) = flux_k  (consistent since sum flux = 0)
+        J = np.zeros((Nt, 3))
+        used = np.where(np.abs(flux).sum(1) > 0)[0]
+        for i in used:
+            J[i] = np.linalg.lstsq(self.fnA[i], flux[i], rcond=None)[0]
+        return J
+
+    def _random_admissible(self, rng):
+        """a random div-free current (per-tet J) with zero flux through the walls: random fluxes on the cotree of the
+        dual graph (tets + one node for all symmetry faces), tree fluxes from conservation, leaves first"""
+        Nt = self.Nt
+        tf = self.t2f.ravel(); tt = np.repeat(np.arange(Nt), 4); lk = np.tile(np.arange(4), Nt)
+        o = np.argsort(tf, kind="stable"); tf, tt, lk = tf[o], tt[o], lk[o]
+        same = np.where(tf[1:] == tf[:-1])[0]
+        A, B, kA, kB = tt[same], tt[same + 1], lk[same], lk[same + 1]
+        single = np.ones(len(tf), bool); single[same] = False; single[same + 1] = False
+        sf = np.where(single)[0]
+        # sym faces among the singles
+        L0 = float(np.max(np.ptp(self.p, axis=0)))
+        fv = self.faces[tf[sf]]
+        isym = np.zeros(len(sf), bool)
+        for sp_ in self.sym_planes:
+            ax, val = sp_[0], sp_[1]
+            if len(sp_) > 2 and sp_[2] < 0:
+                continue
+            isym |= np.all(np.abs(self.p[fv][:, :, ax] - val) < 1e-9 * L0, axis=1)
+        St, Sk = tt[sf][isym], lk[sf][isym]
+        S = Nt                                              # virtual node
+        ea = np.concatenate([A, St]); eb = np.concatenate([B, np.full(len(St), S)])
+        ka = np.concatenate([kA, Sk]); kb = np.concatenate([kB, np.full(len(St), -1)])
+        ne = len(ea)
+        # BFS spanning tree from the root
+        root = S if len(St) else 0
+        u = np.concatenate([ea, eb]); v = np.concatenate([eb, ea]); eid = np.concatenate([np.arange(ne), np.arange(ne)])
+        oo = np.argsort(u, kind="stable"); u, v, eid = u[oo], v[oo], eid[oo]
+        ptr = np.searchsorted(u, np.arange(Nt + 2))
+        parent_e = -np.ones(Nt + 1, np.int64); seen = np.zeros(Nt + 1, bool); seen[root] = True
+        order = [root]; dq = deque([root])
+        while dq:
+            x = dq.popleft()
+            for q in range(ptr[x], ptr[x + 1]):
+                y = v[q]
+                if not seen[y]:
+                    seen[y] = True; parent_e[y] = eid[q]; order.append(y); dq.append(y)
+        intree = np.zeros(ne, bool); intree[parent_e[parent_e >= 0]] = True
+        flux = np.where(intree, 0.0, rng.standard_normal(ne))       # flux from ea to eb
+        net = np.zeros(Nt + 1)                                       # net outflow per node
+        np.add.at(net, ea, flux); np.add.at(net, eb, -flux)
+        for x in order[::-1]:
+            if x == root:
+                continue
+            e = parent_e[x]
+            # make node x conservative by adjusting its tree edge
+            if ea[e] == x:
+                d = -net[x]; flux[e] += d; net[ea[e]] += d; net[eb[e]] -= d
+            else:
+                d = net[x]; flux[e] += d; net[ea[e]] += d; net[eb[e]] -= d
+        out = np.zeros((Nt, 4))
+        np.add.at(out, (ea, ka), flux)
+        m = eb < Nt
+        np.add.at(out, (eb[m], kb[m]), -flux[m])
+        J = np.einsum("tck,tk->tc", np.linalg.pinv(self.fnA), out)
+        return J
+
+    def _complete_topology(self, k, seed):
+        """k missing admissible currents: residuals of random admissible currents after least-squares projection
+        onto span(W) in the vol-weighted L2 metric, orthonormalised (SVD); the k leading ones"""
+        rng = np.random.default_rng(seed)
+        Wv = [self.C[c] @ self.Pc for c in range(3)]
+        if self.Jh:
+            Wv = [sp.hstack([Wv[c], sp.csr_matrix(np.column_stack([J[:, c] for J in self.Jh]))]).tocsr() for c in range(3)]
+        D = sp.diags(self.vol)
+        G = sum(Wc.T @ D @ Wc for Wc in Wv).tocsc()
+        lu = spla.splu(G)
+        R = []
+        for _ in range(k + 3):
+            J = self._random_admissible(rng)
+            rhs = sum(Wc.T @ (self.vol * J[:, c]) for c, Wc in enumerate(Wv))
+            tt = lu.solve(rhs)
+            r = J - np.column_stack([Wc @ tt for Wc in Wv])
+            R.append(r)
+        X = np.stack([np.sqrt(self.vol)[:, None] * r for r in R], axis=0).reshape(len(R), -1)
+        _, sv, Vt = np.linalg.svd(X, full_matrices=False)
+        self.sv_topo = sv / sv[0]
+        out = []
+        for i in range(k):
+            out.append(Vt[i].reshape(self.Nt, 3) / np.sqrt(self.vol)[:, None])
+        return out
+
+    def _build_W(self):
+        self.ndof_T = len(self.dof_edges)
+        self.W = []
+        for c in range(3):
+            Wc = self.C[c] @ self.Pc
+            if self.Jh:
+                Wc = sp.hstack([Wc, sp.csr_matrix(np.column_stack([J[:, c] for J in self.Jh]))]).tocsr()
+            self.W.append(Wc.tocsr())
+        self.ndof = self.W[0].shape[1]
+
+    # ---- operators
+    def R(self):
+        Dv = sp.diags(self.rho * self.vol)
+        return sum(W.T @ Dv @ W for W in self.W).tocsr()
+
+    def current(self, x):
+        """per-tet current density (Nt,3) from the DOF vector"""
+        return np.column_stack([W @ x for W in self.W])
+
+    def rhs_uniform(self, dBdt):
+        """b = int curl w . dA_s/dt dV for a uniform field rate dB/dt (A_s = 1/2 B x r, linear -> centroid exact)"""
+        dA = 0.5 * np.cross(np.asarray(dBdt, float)[None, :], self.cent)
+        return sum(W.T @ (self.vol * dA[:, c]) for c, W in enumerate(self.W))
+
+    def rhs_A(self, dA_cent):
+        """b from dA_s/dt given per tet (element average, e.g. by quadrature)"""
+        return sum(W.T @ (self.vol * dA_cent[:, c]) for c, W in enumerate(self.W))
+
+
+# ------------------------------------------------------------------------------------------- operators
+def near_pairs(mesh, near_factor=2.0):
+    """Pairs i < j of tetrahedra whose centroids are closer than near_factor times the larger of their sizes."""
+    pr = cKDTree(mesh.cent).query_pairs(near_factor * mesh.diam.max(), output_type="ndarray")
+    I, J = pr[:, 0], pr[:, 1]
+    d = np.linalg.norm(mesh.cent[I] - mesh.cent[J], axis=1)
+    keep = d < near_factor * np.maximum(mesh.diam[I], mesh.diam[J])
+    return I[keep], J[keep]
+
+
+def near_values(mesh, near_factor=2.0, nq=3):
+    """II, JJ, exact (symmetrised) values of P for the near pairs in both orders and the self terms, and the
+    centroid distance (0 for the self terms)."""
+    B, w = tet3d.tet_rule(nq)
+    I, J = near_pairs(mesh, near_factor)
+    n = len(I)
+    II = np.concatenate([I, J, np.arange(mesh.Nt)])
+    JJ = np.concatenate([J, I, np.arange(mesh.Nt)])
+    ex = tet3d.pair_integrals(mesh.p, mesh.t, mesh.vol, II, JJ, B, w)
+    sym = 0.5 * (ex[:n] + ex[n : 2 * n])
+    d = np.linalg.norm(mesh.cent[I] - mesh.cent[J], axis=1)
+    return II, JJ, np.concatenate([sym, sym, ex[2 * n :]]), np.concatenate([d, d, np.zeros(mesh.Nt)])
+
+
+def near_sparse(mesh, near_factor=2.0, nq=3):
+    """The sparse correction P_exact - P_point on the near pairs, with the exact self terms on the diagonal."""
+    II, JJ, ex, d = near_values(mesh, near_factor, nq)
+    off = d > 0
+    vals = ex.copy()
+    vals[off] -= mesh.vol[II[off]] * mesh.vol[JJ[off]] / d[off]
+    return sp.csr_matrix((vals, (II, JJ)), shape=(mesh.Nt, mesh.Nt))
+
+
+def laplace_dense(mesh, near_factor=2.0, nq=3):
+    """P (Nt, Nt): point values V_t V_s / |c_t - c_s| everywhere, exact values on the near pairs and the diagonal."""
+    c, v = mesh.cent, mesh.vol
+    D = np.linalg.norm(c[:, None, :] - c[None, :, :], axis=2)
+    np.fill_diagonal(D, np.inf)
+    return v[:, None] * v[None, :] / D + near_sparse(mesh, near_factor, nq).toarray()
+
+
+def inductance_dense(mesh, P=None, **kw):
+    """L (ndof, ndof) in henry: 1/2 x^T L x is the magnetic energy of the currents J = W x."""
+    P = laplace_dense(mesh, **kw) if P is None else P
+    L = np.zeros((mesh.ndof, mesh.ndof))
+    for W in mesh.W:
+        WT = W.T.tocsr()
+        L += WT @ (WT @ P).T
+    return MU0 / (4.0 * np.pi) * L
+
+
+class VolumeInductance:
+    """L as an operator for meshes too large for a dense matrix:
+
+        L v = mu0 / (4 pi) sum_c W_c^T P (W_c v),   P = point values (an H-matrix on the centroids) + a sparse
+                                                    correction on the near pairs and the diagonal (exact - point)
+
+    and ``Lnear``, a sparse positive definite part of L for a preconditioner: the exact values of the pairs within
+    pc_factor sizes with the shifted kernel 1/r - 1/r_c (``shift``), which is what makes the truncated matrix
+    positive definite (research code, where the unshifted near field was not).
+    near_factor: pairs within this many sizes are exact. nq: points per direction of the outer rule. tol: of
+    the H-matrix. Ported from ``striation/volT_fast.py`` (FastL)."""
+
+    def __init__(self, mesh, near_factor=1.5, nq=3, tol=1e-6, shift=True, pc_factor=0.5, threads=None, leaf=64, eta=1.5):
+        from ..linalg.hmat_point import PointHMatrix
+
+        self.mesh, Nt = mesh, mesh.Nt
+        II, JJ, ex, d = near_values(mesh, near_factor, nq)
+        off = d > 0
+        corr = ex.copy()
+        corr[off] -= mesh.vol[II[off]] * mesh.vol[JJ[off]] / d[off]
+        self.C = sp.csr_matrix((corr, (II, JJ)), shape=(Nt, Nt))
+        dm = np.maximum(mesh.diam[II], mesh.diam[JJ])
+        keep = d <= pc_factor * dm
+        rc = max(pc_factor, 1e-30) * mesh.diam.max() * 1.0001
+        pn = ex - (mesh.vol[II] * mesh.vol[JJ] / rc if (shift and pc_factor > 0) else 0.0)
+        Pn = sp.csr_matrix((pn[keep], (II[keep], JJ[keep])), shape=(Nt, Nt))
+        self.H = PointHMatrix(mesh.cent, None, leaf=leaf, eta=eta, tol=tol, threads=threads)
+        self.W, self.WT = mesh.W, [W.T.tocsr() for W in mesh.W]
+        self.Lnear = (MU0 / (4.0 * np.pi) * sum(WT @ Pn @ W for W, WT in zip(self.W, self.WT, strict=True))).tocsr()
+        self.n_matvec, self.n_near = 0, len(II)
+
+    def apply(self, x):
+        """L x for a real vector x (ndof,) or matrix (ndof, k)."""
+        self.n_matvec += 1
+        one = x.ndim == 1
+        X = x[:, None] if one else x
+        k = X.shape[1]
+        Q = np.hstack([W @ X for W in self.W])  # (Nt, 3 k): the current densities
+        v = self.mesh.vol[:, None]
+        PQ = v * self.H.apply(np.ascontiguousarray(Q * v)) + self.C @ Q
+        out = MU0 / (4.0 * np.pi) * sum(WT @ PQ[:, c * k : (c + 1) * k] for c, WT in enumerate(self.WT))
+        return out[:, 0] if one else out
+
+    def megabytes(self):
+        return self.H.info()["megabytes"] + (self.C.data.nbytes + self.C.indices.nbytes + self.Lnear.data.nbytes + self.Lnear.indices.nbytes) / 1e6
+
+
+class VolumeModel:
+    """Linear eddy currents in a volume conductor: R x + L dx/dt = -dPhi/dt, J = W x per tetrahedron.
+
+    mesh: ``TetMesh``. sources: coils (anything with A(X), B(X) per ampere, ``kernels.segments``). compress:
+    None (dense L: a few thousand unknowns) or a dict of ``VolumeInductance`` options.
+    The flux of a source linked with the unknowns is int curl w . A dV with A averaged over each tetrahedron by
+    an 8-point rule; that of a uniform field B is exact (A = B x r / 2 is linear)."""
+
+    def __init__(self, mesh, sources=None, compress=None, near_factor=2.0, nq=3):
+        self.mesh, self.n = mesh, mesh.ndof
+        self.R = mesh.R()
+        self.compressed = compress is not None
+        if self.compressed:
+            self.op = VolumeInductance(mesh, nq=nq, **dict(compress))
+            self.L = None
+        else:
+            self.L = inductance_dense(mesh, near_factor=near_factor, nq=nq)
+            self.op = None
+        self.sources = list(sources or [])
+        self.src_phi = np.zeros((self.n, len(self.sources)))
+        if self.sources:
+            Bq, wq = tet3d.tet_rule(2)
+            X = np.einsum("qa,tac->tqc", Bq, mesh.p[mesh.t])
+            for k, src in enumerate(self.sources):
+                Abar = np.einsum("q,tqc->tc", wq, src.A(X.reshape(-1, 3)).reshape(mesh.Nt, len(wq), 3))
+                self.src_phi[:, k] = mesh.rhs_A(Abar)
+        self.phi_uniform = np.column_stack([mesh.rhs_uniform(np.eye(3)[k]) for k in range(3)])  # per tesla along x, y, z
+        self.stats = dict(gmres=0, solves=0)
+
+    def Lv(self, v):
+        return self.op.apply(v) if self.compressed else self.L @ v
+
+    def linked_flux(self, B=None, source_currents=None):
+        """Flux linked with the unknowns (V s) for a uniform field B (3,) and/or source currents; complex allowed."""
+        out = np.zeros(self.n, complex)
+        if B is not None:
+            out = out + self.phi_uniform @ np.asarray(B)
+        if source_currents is not None:
+            out = out + self.src_phi @ np.asarray(source_currents)
+        return out
+
+    def report_setup(self, rep):
+        """Mesh (its boundary triangles), conductor and solver settings into a run report."""
+        m = self.mesh
+        rep.add_mesh_3d(m.p, m.bfaces, title="Surface of the volume conductor, to scale",
+                        params=dict(nodes=len(m.p), tetrahedra=m.Nt, unknowns=m.ndof, topological_unknowns=len(m.Jh), volume_m3=float(m.vol.sum()),
+                                    resistivity_ohm_m=[float(m.rho.min()), float(m.rho.max())], largest_edge_m=float(m.diam.max())))  # fmt: skip
+        rep.add_solver_settings(dict(
+            formulation="volume integral equation for eddy currents: J = curl T with first-order edge elements on tetrahedra, tree-cotree gauge, "
+            "no air mesh; R x + L dx/dt = -dPhi/dt (" + ("compressed: H-matrix on the centroids, exact sparse near field" if self.compressed else "dense") + "), SI units",
+            compression=dict(self.op.H.info(), megabytes_total=round(self.op.megabytes(), 1)) if self.compressed else None,
+            sources=[s_.info() if hasattr(s_, "info") else str(s_) for s_ in self.sources] or None,
+            linear_solver="restarted GMRES on (R + i omega L), preconditioned by a sparse LU of R + omega L_near (near field with the shifted kernel); "
+            "the true residual is checked and a failure warns" if self.compressed else "dense LU of R + i omega L"))  # fmt: skip
+
+    def frequency(self, f, B=None, source_currents=None, tol=1e-8, report=None):
+        """Steady sinusoidal state at f (Hz): the complex amplitudes x with (R + i omega L) x = -i omega Phi, for
+        the amplitudes B (3,) of a uniform field and/or source_currents. Time dependence e^{+i omega t}: a
+        quantity is Re(X) at omega t = 0 (when the source is at its maximum) and -Im(X) a quarter period later.
+        report: a ``RunReport``; set-up, excitation and the power go into it (call once per report for the
+        set-up: later calls add their scalars)."""
+        x = self._frequency(f, B, source_currents, tol)
+        if report is not None:
+            if not getattr(report, "_volume_setup", False):
+                self.report_setup(report)
+                report._volume_setup = True
+            report.add_inputs(dict(frequency_Hz=float(f), uniform_field_amplitude_T=None if B is None else np.asarray(B).tolist(),
+                                   source_current_amplitudes_A=None if source_currents is None else np.asarray(source_currents).tolist(), tolerance=tol),
+                              group=f"excitation at {f:g} Hz")  # fmt: skip
+            report.add_scalar(f"[model] ohmic power at {f:g} Hz, mean over a period", self.power(x), "W")
+            report.add_scalar(f"[model] largest current density at {f:g} Hz", float(np.abs(self.current(x)).max()), "A/m^2")
+            report.add_scalar(f"[solver] GMRES iterations so far, after {f:g} Hz", float(self.stats["gmres"]), "")
+        return x
+
+    def _frequency(self, f, B, source_currents, tol):
+        w = 2.0 * np.pi * f
+        rhs = -1j * w * self.linked_flux(B, source_currents)
+        self.stats["solves"] += 1
+        if not self.compressed:
+            return np.linalg.solve(self.R.toarray() + 1j * w * self.L, rhs)
+        lu = spla.splu((self.R + w * self.op.Lnear).tocsc())
+        A = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: self.R @ v + 1j * w * (self.op.apply(np.ascontiguousarray(v.real)) + 1j * self.op.apply(np.ascontiguousarray(v.imag))))
+        M = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: lu.solve(np.ascontiguousarray(v.real)) + 1j * lu.solve(np.ascontiguousarray(v.imag)))
+        it = [0]
+        x, info = spla.gmres(A, rhs, M=M, rtol=tol, atol=0.0, restart=100, maxiter=20, callback=lambda _: it.__setitem__(0, it[0] + 1), callback_type="pr_norm")
+        self.stats["gmres"] += it[0]
+        res = float(np.linalg.norm(A @ x - rhs) / max(np.linalg.norm(rhs), 1e-300))
+        if info != 0 or res > 100.0 * tol:
+            import warnings
+
+            warnings.warn(f"VolumeModel.frequency: GMRES stopped after {it[0]} iterations with a relative residual of {res:.1e} "
+                          f"(asked {tol:g}) at {f:g} Hz; the result is not converged.", stacklevel=2)  # fmt: skip
+        return x
+
+    def current(self, x):
+        """Current density per tetrahedron (Nt, 3), A/m^2 (complex for complex x)."""
+        return self.mesh.current(x)
+
+    def power(self, x):
+        """Ohmic power (W): for complex amplitudes the average over a period, 1/2 x^H R x."""
+        return float(0.5 * np.real(np.conj(x) @ (self.R @ x))) if np.iscomplexobj(x) else float(x @ (self.R @ x))
+
+    def field_at(self, x, X, B=None, source_currents=None):
+        """B (n, 3) at the points X from the conductor's currents (exact for the element-wise constant J, also
+        inside the conductor), plus the uniform field and the sources if given. Complex for complex x."""
+        X = np.ascontiguousarray(X, float)
+        J = self.current(x)
+        if np.iscomplexobj(J):
+            out = tet3d.field(self.mesh.p, self.mesh.t, np.ascontiguousarray(J.real), X) + 1j * tet3d.field(self.mesh.p, self.mesh.t, np.ascontiguousarray(J.imag), X)
+        else:
+            out = tet3d.field(self.mesh.p, self.mesh.t, np.ascontiguousarray(J), X)
+        if source_currents is not None:
+            for src, cur in zip(self.sources, np.asarray(source_currents), strict=True):
+                out = out + cur * src.B(X)
+        return out if B is None else out + np.asarray(B)[None, :]
+
+    def modes(self, k=None):
+        """Decay times (s, longest first) and modes V (columns, V^T L V = 1) of the free system; dense only."""
+        import scipy.linalg as sl
+
+        if self.compressed:
+            raise NotImplementedError("modes need the dense matrices")
+        lam, V = sl.eigh(self.R.toarray(), self.L)
+        return (1.0 / lam, V) if k is None else (1.0 / lam[:k], V[:, :k])
+
+    def steady_ramp(self, dBdt=None, source_rates=None):
+        """The state long after a field (or source current) started rising at a constant rate: R x = -dPhi/dt."""
+        rhs = -np.real(self.linked_flux(dBdt, source_rates))
+        return spla.spsolve(self.R.tocsc(), rhs)
+
+
+# ------------------------------------------------------------------------------------------- meshes
+def box_tets(xe, ye, ze, keep=None):
+    """A box [xe] x [ye] x [ze] cut into cells by the given node coordinates, every cell into 6 tetrahedra along
+    its main diagonal (a conforming mesh). keep: a function of the cell centres (n, 3) -> bool (n,), the cells
+    to keep (a hole: a block of cells left out). Returns nodes (only those in use) and tetrahedra."""
+    xe, ye, ze = (np.asarray(v, float) for v in (xe, ye, ze))
+    nx, ny, nz = len(xe) - 1, len(ye) - 1, len(ze) - 1
+    X, Y, Z = np.meshgrid(xe, ye, ze, indexing="ij")
+    p = np.column_stack([X.ravel(), Y.ravel(), Z.ravel()])
+    idx = lambda i, j, k: (i * (ny + 1) + j) * (nz + 1) + k
+    I, J, K = (a.ravel() for a in np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nz), indexing="ij"))
+    if keep is not None:
+        cen = np.column_stack([0.5 * (xe[I] + xe[I + 1]), 0.5 * (ye[J] + ye[J + 1]), 0.5 * (ze[K] + ze[K + 1])])
+        m = np.asarray(keep(cen), bool)
+        I, J, K = I[m], J[m], K[m]
+    c = [idx(I + a, J + b, K + d) for a, b, d in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1))]
+    # the six tetrahedra around the diagonal from corner 0 to corner 7 (Kuhn's triangulation)
+    paths = ((1, 3), (1, 5), (2, 3), (2, 6), (4, 5), (4, 6))
+    t = np.vstack([np.column_stack([c[0], c[a], c[b], c[7]]) for a, b in paths])
+    used = np.unique(t)
+    remap = np.full(len(p), -1)
+    remap[used] = np.arange(len(used))
+    return p[used], remap[t]
+
+
+def delaunay_ball(radius, n_shells=4, center=(0.0, 0.0, 0.0)):
+    """A ball as the Delaunay tetrahedra of points on n_shells concentric spheres (and the centre): a polyhedron
+    inscribed in the sphere, whose volume is low by an amount that falls with the square of the point spacing.
+    Slivers (flat tetrahedra) that Delaunay leaves on the surface are dropped. Returns nodes and tetrahedra."""
+    from scipy.spatial import Delaunay
+
+    pts = [np.zeros((1, 3))]
+    for s in range(1, n_shells + 1):
+        r = radius * s / n_shells
+        n = max(12, round(4.4 * np.pi * s**2))  # spacing about radius / n_shells
+        k = np.arange(n) + 0.5
+        ph, th = np.arccos(1.0 - 2.0 * k / n), np.pi * (1.0 + 5.0**0.5) * k
+        pts.append(r * np.column_stack([np.cos(th) * np.sin(ph), np.sin(th) * np.sin(ph), np.cos(ph)]))
+    p = np.vstack(pts)
+    t = Delaunay(p).simplices
+    d = p[t[:, 1:]] - p[t[:, [0]]]
+    vol = np.abs(np.linalg.det(d)) / 6.0
+    edge = np.max(np.linalg.norm(p[t][:, :, None, :] - p[t][:, None, :, :], axis=3), axis=(1, 2))
+    t = t[vol > 1e-3 * edge**3]
+    return p + np.asarray(center, float), t

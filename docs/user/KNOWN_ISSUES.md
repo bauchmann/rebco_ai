@@ -4,12 +4,48 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.31.0 (3D: eddy currents in volume conductors; TEAM 7 runs)
+
+- **`em3d.volume`**: `TetMesh` (tetrahedra, edge elements, tree-cotree gauge, holes), `VolumeModel` (dense or
+  `compress={}`), `frequency(f, B=, source_currents=)` for the steady sinusoidal state, `steady_ramp`, `modes`.
+  No air mesh. The research code's `volT` and `volT_fast`, reproduced to 1e-14 on a structured plate.
+- **TEAM 7, RMS difference from the measurement over the line's largest measured value** (the research code's
+  mesh of 23 174 tetrahedra; structured meshes from 2640 to 37 386 tetrahedra give the same within 1 %):
+
+  | | line A1-B1 | line A2-B2 |
+  |---|---|---|
+  | 50 Hz, in phase with the coil current | 1.5 % | 2.4 % |
+  | 50 Hz, a quarter period later | 2.7 % | 2.4 % |
+  | 200 Hz, in phase | 1.3 % | 2.7 % |
+  | 200 Hz, a quarter period later | **36 %** | **50 %** |
+
+- **The 200 Hz quadrature values do not agree with the measurement and do not converge towards it** (31 % and
+  48 % on the coarsest mesh, 37 % and 53 % on the finest). The research code had the same numbers and its notes
+  say the reference paper reports it for converged finite elements too. The model's quadrature field under
+  the coil is about 5.5 G where the table has 2 to 4 G. Not understood; pinned in a unit test so that a change
+  is noticed. Candidates not examined: the phase reference of the 200 Hz measurement, the plate's
+  conductivity, the coil as filaments.
+- **The measured current densities (lines A3-B3, A4-B4) are not compared yet.** They need J on the surface;
+  the model's current is constant per tetrahedron. A first look at the nearest element suggests the larger
+  currents sit on the face towards the coil in the model and on the far face in the table: to be checked with
+  a proper evaluation before anything is concluded.
+- **Speed: equal to the research code** on the same machine and mesh (set-up 6.4 s against 7.4 s; 50 Hz 3.2 s
+  against 3.3 s; 200 Hz 4.6 s against 4.8 s, same GMRES counts): it is the same arithmetic. Memory 344 MB at
+  23 174 tetrahedra, 706 MB at 37 386: this is where the GPU and a leaner far field have to come in.
+- **No mesh generator for general bodies.** `box_tets` (a block of cells, cells left out for holes) and
+  `delaunay_ball` are there; anything else comes as nodes and tetrahedra from a mesher (gmsh is not a
+  dependency). A ball from `delaunay_ball` is a polyhedron: its eddy-current power is low by about twice its
+  volume deficit (-5.6 % at 1827 tetrahedra).
+- **Not ported yet:** time stepping for volumes (the research code's variable-step BDF2), coils in circuits
+  (`volT_circuit`), the coupling with sheets and contacts (`ec3d_*`), which is what the tape on a copper block
+  needs. Mirror planes (`sym_planes`) are ported and not tested. A temperature-dependent or nonlinear
+  resistivity is not there (rho is per tetrahedron and constant).
+
 ## 0.30.0 (TEAM 7: geometry, coil and measured values)
 
 - **`benchmarks.team7`** holds the plate, the hole, the coil (`team7.coil()`, for `Model3D(sources=...)` and
   the volume solver to come) and the measured Bz and Jy at 50 and 200 Hz, typed from the scan of the TEAM
-  problem description and checked against two other transcriptions. **There is no solver for it yet**: the
-  plate is a volume conductor.
+  problem description and checked against two other transcriptions. (The solver came in 0.31.0.)
 - **The research code compared line A1-B1 at 50 Hz, in phase, with the 200 Hz values** (its table had that row
   twice). Its reported 5.7 % there, which did not fall with the mesh, is not a property of its solver. The
   NGSolve page's table differs from the scan in three digits (listed in the module).

@@ -84,7 +84,9 @@ Proposed order, each stage with its reference test and its runtime against the r
 - [ ] 3. Periodic multi-strand cables (`surfT_pc`): G1 to G7
 - [ ] 4. 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
 - [ ] 5. 3D thermal (face-to-face and edge-to-face interfaces, coupling); FiQuS Pancake3D benchmark
-- [ ] 6. Volume eddy currents: port `volT` or build on RAT-EC (to be decided on a same-hardware timing);
+- [~] 6. (Decided 2026-11-27, D17: port `volT`. 0.31.0: tetrahedral meshes, edge elements, dense and
+      compressed operators, frequency domain; the research code to 1e-14, TEAM 7 at 50 Hz within 1.5 to 2.7 % of
+      the measurement. Open: time stepping, circuits, the coupling with sheets.) Volume eddy currents: port `volT` or build on RAT-EC (to be decided on a same-hardware timing);
       then the coupled operator for sheets, volumes and circuits (`ec3d_*`)
 - [ ] Found missing from the stages above in the review of 2026-11-27 (`REVIEW_2026-11-27.md`, section 5; the
       order is one of its open decisions): a source field that is not uniform (coils with prescribed currents: done in 0.28.0; a prescribed A(x, t) from a table is not);

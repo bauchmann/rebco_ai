@@ -1,0 +1,155 @@
+"""Eddy currents in volume conductors (``em3d.volume``, ``kernels.tet3d``): tetrahedra, edge elements, no air mesh.
+
+References: the research code (``striation/volT.py``) on a small structured plate with and without a hole
+(``data/make_em3d_volume_reference.py``; the two codes do the same arithmetic, compared at 1e-10); closed forms
+for a sphere in a field ramp; the TEAM 7 measurements (``benchmarks.team7``).
+"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from rebco_ai.benchmarks import team7
+from rebco_ai.em3d.volume import MU0, TetMesh, VolumeModel, box_tets, delaunay_ball, inductance_dense
+from rebco_ai.kernels import tet3d
+from rebco_ai.kernels.segments import circular_loop
+from rebco_ai.report import RunReport
+
+REF = json.loads((Path(__file__).parent / "data" / "em3d_volume_reference.json").read_text())
+HOLE = lambda q: ~((q[:, 0] > 0.01) & (q[:, 0] < 0.03) & (q[:, 1] > 0.01) & (q[:, 1] < 0.03))
+rel = lambda a, r: float(np.max(np.abs(np.asarray(a) - np.asarray(r))) / np.max(np.abs(r)))
+
+
+def test_potential_of_a_tetrahedron():
+    rng = np.random.default_rng(2)
+    v = rng.normal(size=(4, 3))
+    B, w = tet3d.tet_rule(6)
+    vol = abs(np.linalg.det(v[1:] - v[0])) / 6.0
+    assert w.sum() == pytest.approx(1.0) and B.sum(axis=1) == pytest.approx(1.0)
+    for r in (np.array([3.0, -2.0, 4.0]), np.array([0.5, 6.0, -1.0])):  # outside: a smooth integrand for the rule
+        quad = vol * float(w @ (1.0 / np.linalg.norm(B @ v - r, axis=1)))
+        phi, gx, gy, gz = tet3d.tet_potential_gradient(*r, v)
+        assert phi == pytest.approx(quad, rel=1e-8)
+        h, fd = 1e-5, np.zeros(3)
+        for k in range(3):
+            e = np.zeros(3)
+            e[k] = h
+            fd[k] = (tet3d.tet_potential_gradient(*(r + e), v)[0] - tet3d.tet_potential_gradient(*(r - e), v)[0]) / (2 * h)
+        np.testing.assert_allclose([gx, gy, gz], fd, rtol=1e-6)
+    # inside, at the centroid: finite, and larger than at any of the outside points
+    assert tet3d.tet_potential_gradient(*v.mean(axis=0), v)[0] > phi
+
+
+def test_structured_mesh_and_gauge():
+    c = REF["cases"]["plate_with_hole"]
+    p, t = box_tets(c["xe"], c["ye"], c["ze"], keep=HOLE)
+    m = TetMesh(p, t, 1.0 / REF["sigma"], holes=[(h[0], h[1]) for h in c["holes"]])
+    assert m.vol.sum() == pytest.approx(0.06 * 0.05 * 0.01 - 0.02 * 0.02 * 0.01, rel=1e-12)
+    assert (m.Nt, m.ndof, m.n_missing) == (c["tets"], c["ndof"], 0) and len(m.Jh) == 1
+    # every admissible current is spanned: unknowns = interior faces - tetrahedra + 1 (the cycles of the dual graph)
+    assert m.ndof == m.n_face_int - m.Nt + 1
+    # the hole's basis current is solenoidal with no flux through the walls: its flux through every
+    # tetrahedron's faces sums to zero
+    J = m.Jh[0]
+    assert np.abs(np.einsum("tkc,tc->t", m.fnA, J)).max() < 1e-9 * np.abs(np.einsum("tkc,tc->tk", m.fnA, J)).max()
+    # without the hole given, it is found algebraically
+    auto = TetMesh(p, t, 1.0 / REF["sigma"])
+    assert auto.ndof == m.ndof and len(auto.Jh) == 1
+
+
+@pytest.mark.parametrize("name", list(REF["cases"]))
+def test_operators_and_modal_response_match_the_research_code(name):
+    c = REF["cases"][name]
+    p, t = box_tets(c["xe"], c["ye"], c["ze"], keep=None if name == "plate" else HOLE)
+    m = TetMesh(p, t, 1.0 / REF["sigma"], holes=[(h[0], h[1]) for h in c["holes"]])
+    model = VolumeModel(m)
+    R, L = model.R.toarray(), model.L
+    assert rel(np.diag(R), c["R_diag"]) < 1e-12 and rel(np.diag(L), c["L_diag"]) < 1e-12 and rel(L[0], c["L_row0"]) < 1e-12
+    assert np.abs(L - L.T).max() < 1e-14 * np.abs(L).max() and np.linalg.eigvalsh(L).min() > 0.0
+    dB = np.array([0.3, -0.2, 1.0])
+    assert rel(model.linked_flux(B=dB).real, c["b"]) < 1e-12
+    tau, _ = model.modes(5)
+    assert rel(tau, c["tau"]) < 1e-10
+    x = model.steady_ramp(dBdt=dB)
+    assert model.power(x) == pytest.approx(c["P_steady"], rel=1e-10)
+    assert rel(model.current(x), c["J_steady"]) < 1e-10
+    assert rel(model.field_at(x, np.array(c["X"])), c["B_points"]) < 1e-10
+    assert rel(inductance_dense(m), L) < 1e-15
+
+
+def test_sphere_in_a_field_ramp():
+    """A copper ball of 20 mm radius, dB/dt = 2 T/s: steady power 2 pi sigma a^5 Bdot^2 / 15, slowest decay time
+    mu0 sigma a^2 / pi^2. The mesh is a polyhedron inscribed in the sphere (volume -4.6 % and -2.7 % with 3 and 4
+    shells), and the power goes with a^5: measured -9.7 % and -5.6 %, the time constant -5.5 % and -3.2 %."""
+    a, sig, Bd = 0.02, 5.65e7, 2.0
+    P_exact, tau_exact = 2 * np.pi / 15 * sig * a**5 * Bd**2, MU0 * sig * a**2 / np.pi**2
+    err = []
+    for shells in (3, 4):
+        p, t = delaunay_ball(a, shells)
+        m = TetMesh(p, t, 1.0 / sig)
+        model = VolumeModel(m)
+        x = model.steady_ramp(dBdt=[Bd, 0.0, 0.0])
+        dv = m.vol.sum() / (4 / 3 * np.pi * a**3) - 1.0
+        err.append((dv, model.power(x) / P_exact - 1.0, model.modes(1)[0][0] / tau_exact - 1.0))
+        assert m.n_missing == 0
+    for dv, dp, dt in err:
+        assert -0.06 < dv < 0.0 and 1.5 * dv > dp > 2.6 * dv and 0.9 * dv > dt > 1.5 * dv  # between the 5/3 and 2/3 powers of the volume, roughly
+    assert abs(err[1][1]) < 0.65 * abs(err[0][1]) and abs(err[1][2]) < 0.65 * abs(err[0][2])
+
+
+def test_compressed_operator_and_a_distant_coil():
+    xe, ye, ze = np.linspace(0.0, 0.12, 13), np.linspace(0.0, 0.10, 11), np.linspace(0.0, 0.012, 3)
+    hole = lambda q: ~((q[:, 0] > 0.02) & (q[:, 0] < 0.06) & (q[:, 1] > 0.02) & (q[:, 1] < 0.06))
+    m = TetMesh(*box_tets(xe, ye, ze, keep=hole), 1.0 / 3.526e7, holes=[((0.04, 0.04, 0.0), (0.0, 0.0, 1.0))])
+    R = 2.0  # a Helmholtz pair far larger than the plate: uniform to (0.1 / 2)^4
+    pair = [circular_loop(R, center=(0.06, 0.05, 0.006 + s * R / 2), n=720) for s in (-1, 1)]
+    Bc = 0.8**1.5 * MU0 / R
+    dense, comp = VolumeModel(m, sources=pair), VolumeModel(m, sources=pair, compress=dict(tol=1e-8, near_factor=2.0))
+    x = np.random.default_rng(0).normal(size=m.ndof)
+    assert rel(comp.Lv(x), dense.Lv(x)) < 1e-7
+    assert np.linalg.eigvalsh(comp.op.Lnear.toarray()).min() > 0.0  # the shifted near field: positive definite
+    for f in (50.0, 200.0):
+        xd = dense.frequency(f, B=[0.0, 0.0, 1e-3])
+        xc = comp.frequency(f, B=[0.0, 0.0, 1e-3], tol=1e-10)
+        xs = dense.frequency(f, source_currents=[1e-3 / Bc, 1e-3 / Bc])
+        assert np.linalg.norm(xc - xd) < 1e-7 * np.linalg.norm(xd)
+        assert np.linalg.norm(xs - xd) < 1e-4 * np.linalg.norm(xd)  # the pair's field is uniform to 6e-6 here
+        assert dense.power(xd) > 0.0 and comp.power(xc) == pytest.approx(dense.power(xd), rel=1e-7)
+    assert comp.stats["gmres"] > 0
+    # the eddy currents shield: inside the hole the total field is smaller than the applied one, and lags it
+    Bh = dense.field_at(xd, np.array([[0.04, 0.04, 0.006]]), B=[0.0, 0.0, 1e-3])[0, 2]
+    assert 0.0 < Bh.real < 1e-3 and Bh.imag < 0.0
+
+
+def test_team7_on_a_coarse_structured_mesh(tmp_path):
+    """TEAM 7 on cells of 18 mm in two layers (2640 tetrahedra, under a second). RMS difference from the
+    measurement over the line's largest measured value: at 50 Hz 1.6 % and 3.8 % (line A1-B1, in phase and a
+    quarter period later), 3.2 % and 3.1 % (A2-B2); at 200 Hz in phase 2.0 % and 3.9 %.
+    At 200 Hz a quarter period later the model is 31 % and 48 % off, and stays so on every mesh tried (37 % and
+    53 % at 37 000 tetrahedra); the research code found the same, and its notes say that others do. It is pinned
+    here so that a change is noticed, not because it is understood."""
+    n = round(0.294 / 0.018)
+    xe = np.linspace(0.0, 0.294, n + 1)
+    for edge in (0.018, 0.126):
+        xe[np.argmin(np.abs(xe - edge))] = edge
+    hx, hy = team7.HOLE["x"], team7.HOLE["y"]
+    keep = lambda q: ~((q[:, 0] > hx[0]) & (q[:, 0] < hx[1]) & (q[:, 1] > hy[0]) & (q[:, 1] < hy[1]))
+    m = TetMesh(*box_tets(xe, xe, np.linspace(0.0, 0.019, 3), keep=keep), 1.0 / team7.SIGMA, holes=[((0.072, 0.072, 0.0), (0.0, 0.0, 1.0))])
+    model = VolumeModel(m, sources=[team7.coil()], compress=dict(tol=1e-6))
+    rms = lambda sim, meas: float(np.sqrt(np.mean((sim - meas) ** 2)) / np.abs(meas).max())
+    err = {}
+    rep = RunReport("team7", purpose="unit test", path=tmp_path / "team7.html")
+    for f in team7.FREQUENCIES:
+        x = model.frequency(f, source_currents=[1.0], report=rep)
+        for line in ("A1-B1", "A2-B2"):
+            _, re, im = team7.bz(line, f)
+            B = model.field_at(x, team7.points(line), source_currents=[1.0])[:, 2]
+            err[(line, f)] = (rms(B.real, re), rms(-B.imag, im))
+    for line in ("A1-B1", "A2-B2"):
+        assert err[(line, 50.0)][0] < 0.05 and err[(line, 50.0)][1] < 0.05 and err[(line, 200.0)][0] < 0.05
+    assert 0.25 < err[("A1-B1", 200.0)][1] < 0.40 and 0.40 < err[("A2-B2", 200.0)][1] < 0.56
+    rep.write()
+    txt = (tmp_path / "team7.html").read_text()
+    assert "ohmic power at 50 Hz" in txt and "tree-cotree gauge" in txt and "TEAM 7 coil" in txt
