@@ -191,7 +191,13 @@ Answers to the decisions listed in `REVIEW_2026-11-27.md`, section 6:
 - **SCSC:** the paper offered as the source (N. Amemiya et al., IEEE Trans. Appl. Supercond. 33 (2023) 4701507,
   doi:10.1109/TASC.2023.3251305) is about four-layer cables with metal and GFRP cores. It is not where the
   research code's values come from (one layer of three tapes, pitch 9.48 mm, copper bridges): none of those
-  numbers is in it. Open: which cable to benchmark (asked 2026-11-27).
+  numbers is in it. **Their source is the presentation** N. Amemiya, "Development of round cables with small
+  magnetization using striated REBCO coated conductors", HiTAT-2, CERN, 23-24 October 2025 (checked against
+  the slides the same day: pitch, critical current, bridges, time constants and the 65.44 Hz series are on its
+  slides 13 to 23; it cites no publication for them). So the premise of D16 ("from a published paper") does not
+  hold, and the earlier rule does: nothing from the presentation is committed. Open: whether to compare
+  against it from the private data folder at run time, to ask the author, or to benchmark the published
+  four-layer cable instead.
 - Still open: the source of the SuperPower Jc fit, the order of the next stages, the default for Kc(B) in 3D.
 
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
