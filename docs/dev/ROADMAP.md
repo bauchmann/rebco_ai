@@ -38,7 +38,7 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       (15 lines x 20 elements, 22 800 unknowns): run 2026-11-27, ramp loss 109.1 kJ/m and b3 -27.93 against
       GetDP's 109.8 and -27.5 (numbers in the test's text). 15 x 40 (45 600 unknowns, BDF2) finished 2026-11-27:
       109.5 kJ/m and -27.80; the mesh across the tape is converged to 0.13 units in b3 and 0.4 % in the loss.
-      With that, BDF2 becomes the default time integration (agreed "after the big run"): not switched yet
+      With that, BDF2 became the default time integration (0.38.0, with short steps after corners 0.39.0)
 - [x] BEM-FEM non-linear iron (0.12.0, 2026-11-26): `em2d.iron`, both metrics, with the axisymmetric
       double-layer kernel corrected; HTS14 reproduced to 14 digits. Permanent magnets (not in the research code's 2D solver): 0.18.0, `materials.bh.PermanentMagnet` as
       the law of a mesh region, tested against closed forms
@@ -103,7 +103,12 @@ Proposed order, each stage with its reference test and its runtime against the r
       Debye fit; contacts on curved faces; terminals on open sheets, current through a joint, a supply circuit;
       sheet-volume contact; signed field angles in 3D; Kc(B) inside the 3D Newton iteration; error-driven steps
       in 3D; reference data with a publishable provenance for SCSC, TEAM 7 and the SuperPower Jc fit; a speed
-      target per benchmark
+      target per benchmark.
+      Status 2026-11-27 (0.41.0): done are the frequency response (0.35.0), contacts on curved faces (0.36.0),
+      current through a joint and the sheet-volume contact (0.34.0), terminals on open sheets (0.40.0), the
+      reference data (D17, D19). STILL OPEN: a supply circuit or voltage source in 3D, signed field angles in
+      3D, Kc(B) inside the 3D Newton iteration, error-driven steps in 3D, a prescribed A(x, t), a speed target
+      per benchmark
 - [ ] GPU paths for the matvec and near field, measured on lxplus once stage 1 runs; with them the
       preconditioner work for large models (the research code's shifted near kernel made its truncated
       near field positive definite: GMRES 221 -> 4.7 per Newton iteration on 24-tape stacks)
