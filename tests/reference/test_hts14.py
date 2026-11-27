@@ -21,6 +21,17 @@ Two references, of different worth.
      B1 -13.799 T, loss 124.6 kJ/m. On the development mesh implicit Euler's own book at these steps is
      0.5 % below the time-converged loss; if that carries over, the time-converged ramp loss is near 109.6.
      So the two codes agree to 0.6 % in the loss and 0.4 units in b3 with all tapes resolved as well.
+   - Twice the elements across each tape (15 x 40, 45 600 unknowns, compressed, BDF2 in steps of 20 s; run on
+     2026-11-27 in four pieces continued from their records, 8.3 hours of computing; not part of this test):
+     ramp loss 109.52 kJ/m (trapezoid book; GetDP 109.8); at the end of the flat top b3 -27.80 (GetDP -27.5),
+     b5 4.02, b7 2.09, b9 -0.62, B1 -13.801 T, loss 125.07 kJ/m. Against 15 x 20: the harmonics move by 0.13
+     units in b3 and 0.02 or less in the others, B1 by 2 mT, the loss by +0.4 % at the end of the flat top (the
+     two runs also differ in the time integration: the +1.4 % in the ramp loss is against implicit Euler's
+     trapezoid book, which is low there). The mesh across the tape is converged to that. With this mesh the two
+     codes are 0.3 % apart in the ramp loss and 0.3 units in b3.
+     Caveat: between 100 and 400 s of that run, before the Newton start was changed (0.25.0), some linear solves
+     stopped at 400 and 800 GMRES iterations with a warning; the steps were accepted by Newton's own criterion.
+     From 400 s on (87 steps, 974 Newton iterations) there was no such failure and no rejected step.
 2. The research code (sc2d), same algorithm: losses, B1 and b3 of that ramp to 1e-8 (measured 5e-15 on the
    same machine). A regression guard, not an independent check.
 

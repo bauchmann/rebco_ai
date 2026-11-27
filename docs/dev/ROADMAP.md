@@ -36,8 +36,9 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [~] Reference: PSI 5-tape straight stack (E1–E3) done (`tests/reference/test_psi_stack.py`); 14 T block-coil
       cross-section done (0.12.1, D13): `benchmarks.hts14`, `tests/reference/test_hts14.py`. Every tape resolved
       (15 lines x 20 elements, 22 800 unknowns): run 2026-11-27, ramp loss 109.1 kJ/m and b3 -27.93 against
-      GetDP's 109.8 and -27.5 (numbers in the test's text). Open: 15 x 40 (45 600 unknowns), which takes
-      most of a day on the laptop and was killed twice by the app closing; it continues from its records
+      GetDP's 109.8 and -27.5 (numbers in the test's text). 15 x 40 (45 600 unknowns, BDF2) finished 2026-11-27:
+      109.5 kJ/m and -27.80; the mesh across the tape is converged to 0.13 units in b3 and 0.4 % in the loss.
+      With that, BDF2 becomes the default time integration (agreed "after the big run"): not switched yet
 - [x] BEM-FEM non-linear iron (0.12.0, 2026-11-26): `em2d.iron`, both metrics, with the axisymmetric
       double-layer kernel corrected; HTS14 reproduced to 14 digits. Permanent magnets (not in the research code's 2D solver): 0.18.0, `materials.bh.PermanentMagnet` as
       the law of a mesh region, tested against closed forms

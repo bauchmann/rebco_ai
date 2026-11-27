@@ -560,8 +560,11 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   converged: with all 15 tapes resolved GetDP's loss is 7 % higher and b3 at 2 kA 17 % larger. With every
   tape resolved in this code as well (15 lines x 20 elements, 22 800 unknowns, 4 hours, 2026-11-27): ramp
   loss 109.1 kJ/m against GetDP's 109.8, b3 after the flat top -27.93 against -27.5. Twice the elements
-  across each tape (45 600 unknowns) is running; until it is in, the convergence in that direction is not
-  shown. No measurement exists: the magnet is a design.
+  across each tape (15 x 40, 45 600 unknowns, BDF2, finished 2026-11-27 after 8.3 hours of computing): ramp
+  loss 109.5 kJ/m, b3 after the flat top -27.80, b5 4.02, b7 2.09, b9 -0.62, B1 -13.801 T. So the mesh across
+  the tape moves b3 by 0.13 units and the loss by 0.4 %, and the two codes are 0.3 % and 0.3 units apart.
+  (Some linear solves between 100 and 400 s of that run stopped unconverged with a warning, before the Newton
+  start was changed; none after.) No measurement exists: the magnet is a design.
 - **No iron table other than the benchmark's is shipped.**
 - **`solve(...)["A"]` is the TOTAL potential in the iron; `B_points` and `B_sheets` are the REACTION field
   only.** Mixing them cost the research code a 68 % error once. `iron.B_iron(st)` gives the total field per
