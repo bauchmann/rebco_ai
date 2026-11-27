@@ -70,7 +70,7 @@ class Model3D:
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
-                 self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None):  # fmt: skip
+                 self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None, lumped_inductance=None):  # fmt: skip
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -215,6 +215,15 @@ class Model3D:
                     Xq = np.einsum("qa,tac->tqc", Bq, volume.p[volume.t])
                     Av = np.einsum("q,tqc->tc", wq, src.A(Xq.reshape(-1, 3)).reshape(volume.Nt, len(wq), 3))
                     self.src_phi[:, k] += sum(Dv[c].T @ (volume.vol * Av[:, c]) for c in range(3))
+        # The circuits of the model, for a network (``run(network=)``): the terminals, the electrodes that carry
+        # a current, the sources, in this order. Circuit c has the current I_c and the voltage V_c, with I_c V_c
+        # the power INTO the field model: a terminal's is the voltage along its sheet, an electrode's its
+        # potential, a source's the rate of the flux of the model's currents through it; plus
+        # lumped_inductance dI/dt (H, (nc, nc)): the sources' own inductances, whatever else is in series.
+        self.circuit_names = [f"terminal {k}" for k in range(self.nt)] + [el["name"] for el in self.driven] + [getattr(s_, "name", f"source {k}") for k, s_ in enumerate(self.sources)]
+        self.nc = len(self.circuit_names)
+        self.Llump = np.zeros((self.nc, self.nc)) if lumped_inductance is None else np.asarray(lumped_inductance, float).reshape(self.nc, self.nc)
+        self._Mcol = None  # Mall on the terminals' unit currents, made when a network first needs it
         self.Gg_rows = np.repeat(np.arange(mesh.Ne), 3)
         self.kc = np.ones(mesh.Ne)
         self.aux = np.zeros(mesh.Ne)
@@ -836,6 +845,131 @@ class Model3D:
         self.stats["newton"] += nN
         return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
 
+    def step_net(self, x_old, B_old, B_new, dt, net, t, I_presc, I_old, z_old, x_guess=None, x_last=None, I_guess=None, z_guess=None, tol=1e-8, maxit=60):
+        """``step`` with a circuit network (``em2d.circuit``: ``Diagonal``, or anything with ``free``, ``nz``
+        and ``rows(t, dt, V, I, z, z_old)``) closing the circuits in ``net.free``; the others carry I_presc
+        (nc,: terminals, driven electrodes, sources). I_old (nc,): the currents the rates are taken from (with
+        x_old: the old state, or the combination of a BDF2 step). z: the network's own unknowns.
+        One Newton system for the field, the free currents and z: the field equations are bordered by the
+        network's rows, and the border is eliminated with one more linear solve per free circuit. The update
+        is capped at |dK| <= 2 Kc; there is no line search (the network rows are part of the system, and the
+        norm of the field residual alone does not judge a step).
+        Returns x, I (nc,), z, V (nc,), info (as ``step``; its V is the terminals' part)."""
+        N, nt, ne, ns = self.N, self.nt, len(self.driven), len(self.sources)
+        fc = [int(c) for c in net.free]
+        nf, nz = len(fc), int(net.nz)
+        he = dt
+        I_old = np.asarray(I_old, float)
+        Ic = np.array(I_presc, float)
+        Ic[fc] = (I_old if I_guess is None else np.asarray(I_guess, float))[fc]
+        z_old = np.asarray(z_old, float).reshape(nz)
+        z = np.array(z_old if z_guess is None else z_guess, float).reshape(nz)
+        eidx = np.array([el["index"] for el in self.driven], int)
+        x_last = x_old if x_last is None else x_last
+        x = np.array(x_last if x_guess is None else x_guess, float)
+        if self._Mcol is None:  # Mall e_k for the terminals: their inductive coupling to everything
+            self._Mcol = np.zeros((len(x), nt))
+            for k in range(nt):
+                e_ = np.zeros(len(x))
+                e_[N + k] = 1.0
+                self._Mcol[:, k] = self.Mv(e_)
+        dB = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / he
+
+        def parts(xx, II):
+            xx = xx.copy()
+            xx[N:] = II[:nt]
+            return xx
+
+        def voltages(r, xx, II):
+            V = (self.Llump @ (II - I_old)) / he
+            V[:nt] += r[N:]
+            if ne:
+                V[nt : nt + ne] += xx[eidx]
+            if ns:
+                V[nt + ne :] += self.src_phi.T @ (xx - x_old) / he
+            return V
+
+        def rhs_of(II):
+            out = dB.copy()
+            if ns:
+                out = out + self.src_phi @ (II[nt + ne :] - I_old[nt + ne :]) / he
+            if ne:
+                out = out + self.inj @ II[nt : nt + ne]
+            return out
+
+        x = parts(x, Ic)
+        Mx = self.Mv(x - x_old) / he
+        scale_I = max(float(np.max(np.abs(Ic), initial=0.0)), float(np.max(np.abs(I_old), initial=0.0)), float(self.kc[self.stiff].max(initial=0.0)) * float(np.sqrt(self.mesh.area.sum())), 1e-12)
+        nN, ok = 0, False
+        dxf = np.zeros(len(x))
+        f_prev = None
+        for _ in range(maxit):
+            F, J, s_, E = self.resistive(x)
+            rhs0 = rhs_of(Ic)
+            r = Mx + F + rhs0 + self._lin(x)
+            self._scale = float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + np.linalg.norm(rhs0[:N]))
+            V = voltages(r, x, Ic)
+            r3, jV, jI, jz = net.rows(t, he, V, Ic, z, z_old)
+            f0 = float(np.linalg.norm(r[:N]))
+            Jn = self._jac(J)
+            Jfull = J if self.Lin is None else (J + self.Lin).tocsr()
+            # the border: d(field residual) / d(free currents), d(circuit voltages) / d(unknowns, free currents)
+            Bc = np.zeros((N, nf))
+            dVdI = np.tile((self.Llump[:, fc] / he)[:, :], 1)
+            for j, c in enumerate(fc):
+                if c < nt:
+                    col = self._Mcol[:, c] / he + np.asarray(Jfull[:, N + c].todense()).ravel()
+                    Bc[:, j] = col[:N]
+                    dVdI[:nt, j] += col[N:]
+                    if ns:
+                        dVdI[nt + ne :, j] += self.src_phi[N + c, :] / he
+                elif c < nt + ne:
+                    col = np.asarray(self.inj[:, c - nt].todense()).ravel()
+                    Bc[:, j] = col[:N]
+                    dVdI[:nt, j] += col[N:]
+                else:
+                    col = self.src_phi[:, c - nt - ne] / he
+                    Bc[:, j] = col[:N]
+                    dVdI[:nt, j] += col[N:]
+
+            def dVdx(v, Jfull=Jfull):  # (nc, k) for v (N, k): the circuit voltages' change with the unknowns
+                v = v.reshape(N, -1)
+                out = np.zeros((self.nc, v.shape[1]))
+                if nt:
+                    out[:nt] = self._Mcol[:N, :].T @ v / he + (Jfull[N:, :N] @ v)
+                if ne:
+                    out[nt : nt + ne] = v[eidx]
+                if ns:
+                    out[nt + ne :] = self.src_phi[:N].T @ v / he
+                return out
+
+            y0 = self._solve(he, Jn, -r[:N], f0 / f_prev if f_prev else None)
+            f_prev = f0
+            Y = np.column_stack([self._solve(he, Jn, Bc[:, j], eta=1e-8) for j in range(nf)]) if nf else np.zeros((N, 0))
+            S3 = np.hstack([jV @ (dVdI - dVdx(Y)) + jI[:, fc], jz]) if nf + nz else np.zeros((0, 0))
+            rhs3 = -r3 - (jV @ dVdx(y0)).ravel()
+            dq = np.linalg.solve(S3, rhs3) if nf + nz else np.zeros(0)
+            dI, dz = np.zeros(self.nc), dq[nf:]
+            dI[fc] = dq[:nf]
+            dxf[:N] = y0 - Y @ dq[:nf]
+            dxf[N:] = dI[:nt]
+            ratio, cap = self._update_size(self.g(dxf), x)
+            lam = 1.0 if cap < 2.0 else 2.0 / cap
+            x = x + lam * dxf
+            Ic, z = Ic + lam * dI, z + lam * dz
+            Mx = Mx + lam * self.Mv(dxf) / he
+            nN += 1
+            scale_I = max(scale_I, float(np.max(np.abs(Ic), initial=0.0)), float(np.max(np.abs(z), initial=0.0)))  # the currents may start at zero
+            small = max(float(np.max(np.abs(dI), initial=0.0)), float(np.max(np.abs(dz), initial=0.0))) < max(tol, 1e-10) * scale_I
+            if lam == 1.0 and ratio < tol and small and self._potential_settled(dxf, x):
+                ok = True
+                break
+        F, J, s_, E = self.resistive(x)
+        r = Mx + F + rhs_of(Ic) + self._lin(x)
+        V = voltages(r, x, Ic)
+        self.stats["newton"] += nN
+        return x, Ic, z, V, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s_, E=E, V=r[N:].copy(), r3=float(np.max(np.abs(net.rows(t, he, V, Ic, z, z_old)[0]), initial=0.0)))
+
     def _update_size(self, dg, x):
         """How large a Newton update dg (per triangle) is: for the convergence test, relative to Kc in the
         elements with a power law and to a current scale in the others (the largest Kc of the model, or the
@@ -895,17 +1029,18 @@ class Model3D:
             return MU0 / (4.0 * np.pi) * sum(self.DxT[c] @ PK[:, c] for c in self.cop.comps)
         return self.Mall @ v
 
-    def _solve_compressed(self, dt, J, rhs, decrease):
+    def _solve_compressed(self, dt, J, rhs, decrease, eta=None):
         """(M / dt + J) dx = rhs with M as an operator: flexible GMRES, preconditioned by a sparse LU of
         M_near / dt + J. The tolerance follows the Newton residual (Eisenstat-Walker): loose while the residual
         is far from zero, tight as it falls, so that no accuracy is spent on steps that will be corrected."""
         kr, N = self.krylov_compressed, self.N
-        if decrease is None or self._eta is None:
-            eta = kr["eta_0"]
+        if eta is not None:
+            pass  # a tolerance of the caller's (the border of a network: a column, not a Newton correction)
+        elif decrease is None or self._eta is None:
+            eta = self._eta = kr["eta_0"]
         else:
             e_new, guard = kr["gamma"] * decrease**2, kr["gamma"] * self._eta**2
-            eta = float(min(max(max(e_new, guard) if guard > 0.1 else e_new, kr["eta_min"]), kr["eta_max"]))
-        self._eta = eta
+            eta = self._eta = float(min(max(max(e_new, guard) if guard > 0.1 else e_new, kr["eta_min"]), kr["eta_max"]))
         pad = np.zeros(N + self.nt)
 
         def op(v):
@@ -967,13 +1102,13 @@ class Model3D:
                           "Widen the near field of the preconditioner (compress=dict(pc_factor=...)) or raise krylov_compressed['m'].", stacklevel=3)  # fmt: skip
         return y
 
-    def _solve(self, dt, J, rhs, decrease=None):
+    def _solve(self, dt, J, rhs, decrease=None, eta=None):
         """(M / dt + J) dx = rhs. Dense, "direct": factorise and solve. Dense, "krylov": flexible GMRES on the
         exact matrix, preconditioned by the LU factors of an earlier Newton matrix, which are replaced when
         GMRES needs more than ``krylov["refresh"]`` iterations (the research code's scheme, with the true
         residual as the stopping test). Compressed: ``_solve_compressed``."""
         if self.compressed:
-            return self._solve_compressed(dt, J, rhs, decrease)
+            return self._solve_compressed(dt, J, rhs, decrease, eta)
 
         def factor():
             self._lu = sla.lu_factor(self.M / dt + J.toarray(), check_finite=False)
@@ -1050,7 +1185,7 @@ class Model3D:
     # ------------------------------------------------------------------------------------------- time loop
     def run(self, B, t_end, t_start=0.0, breakpoints=(), record=None, record_all=False, dt_max=1.0, dt_min=1e-12, dt_corner=None, growth=1.3,
             x0=None, scheme="bdf2", on_record=None, callback=None, report=None, verbose=False, currents=None, source_currents=None,
-            electrode_currents=None, thermal=None):  # fmt: skip
+            electrode_currents=None, thermal=None, network=None, network_state=None):  # fmt: skip
         """B: t -> applied field (3,) in tesla, uniform in space (None: no field). currents: t -> the transport
         current of every terminal (A), default zero. source_currents: t -> the current (A) of every source
         given to the model (``sources=``: coils), default zero. electrode_currents: t -> the current (A) into
@@ -1076,6 +1211,15 @@ class Model3D:
           Wexttr, Wsrctr  the trapezoid books of the two works: with bdf2 the check is that
                    Wexttr + Wsrctr - (W - W_0) - Qtr - Qctr - Qvtr is small beside the loss (it is not zero, and it
                    falls with the error of the loss)
+        network: a circuit network (``em2d.circuit.Diagonal``, or anything with its interface) that closes the
+        circuits in ``network.free`` instead of their currents being prescribed: a voltage source, a resistor, a
+        dump. The circuits are the terminals, then the electrodes that carry a current, then the sources
+        (``self.circuit_names``); ``lumped_inductance`` of the model is in series with them. The currents of
+        the other circuits come from ``currents``, ``electrode_currents`` and ``source_currents`` as before.
+        network_state: dict(I=(nc,), z=) to start the free currents and the network's unknowns from (default:
+        the prescribed functions' values at t_start, and zero). Records then carry ``circuit_current`` and
+        ``circuit_voltage`` (nc,), and the books ``Wnet``, ``Wnettr``: the work of the network on all
+        circuits, sum I_c V_c dt (rectangle and trapezoid).
         thermal: an ``em3d.quench.Conduction``: the temperature is stepped with the currents and fed back into
         the laws. Records then carry ``temperature`` (per triangle), ``temperature_volume`` (per tetrahedron)
         and ``temperature_nodes`` (the heat model's); ``self.thermal.energy`` is the heat book. With
@@ -1105,6 +1249,21 @@ class Model3D:
         Bt = Bf(t)
         St = Sf(t)
         x[self.N :] = If(t)
+        net = network
+        nt_ = self.nt
+        if net is not None:
+            if self.newton == "pd":
+                raise NotImplementedError("a network with the primal-dual Newton")
+            Ic = np.concatenate([x[self.N :], Ef(t), St])
+            zc = np.zeros(int(net.nz))
+            if network_state is not None:
+                Ic = np.asarray(network_state.get("I", Ic), float).copy()
+                zc = np.asarray(network_state.get("z", zc), float).reshape(int(net.nz)).copy()
+                x[self.N :], St = Ic[:nt_], Ic[nt_ + ne_ :].copy()
+            Ic_prev, Vc = None, np.zeros(self.nc)
+            Wnet = Wnettr = Pnet_prev = 0.0
+        else:
+            Ic = zc = Vc = Ic_prev = None
         self.thermal, self.stopped = thermal, None
         if thermal is not None:
             thermal.begin(self)
@@ -1130,6 +1289,8 @@ class Model3D:
             r = self.record(x, t, Bt, books(), V)
             if ns:
                 r["source_currents"] = St.copy()
+            if network is not None:
+                r.update(circuit_current=Ic.copy(), circuit_voltage=Vc.copy(), network_z=zc.copy(), Wnet=Wnet, Wnettr=Wnettr)
             if thermal is not None:
                 Te = thermal.T_elem
                 r["temperature"], r["temperature_volume"], r["temperature_nodes"] = Te[: self.mesh.Ne], Te[self.mesh.Ne :], thermal.Tn.copy()
@@ -1166,16 +1327,28 @@ class Model3D:
                 flux_rate = flux_rate + self.inj @ Ef(t1)
             n_pass = max(1, self.kappa_iters if hist_ok and self.kc_extrapolate else max(self.kappa_iters, self.kappa_iters_corner)) if self.self_field else 1
 
-            def do_step(x=x, guess=guess, B1=B1, S1=S1, xo=xo, Bo=Bo, he=he, t1=t1, flux_rate=flux_rate, n_pass=n_pass):
+            if net is not None:  # the currents the network does not close, the old ones the rates are taken from, a guess
+                Ip1 = np.concatenate([If(t1), Ef(t1), S1])
+                Ico = Ic if Bo is Bt else c1 * Ic + c2 * Ic_prev
+                Ig = Ic if Ic_prev is None else Ic + (Ic - Ic_prev) * min(h / dt_prev, 2.0)
+                S1 = np.where(np.isin(np.arange(nt_ + ne_, self.nc), list(net.free)), Ig[nt_ + ne_ :], S1)  # for Kc: the guessed currents of free sources
+            else:
+                Ip1 = Ico = Ig = None
+
+            def do_step(x=x, guess=guess, B1=B1, S1=S1, xo=xo, Bo=Bo, he=he, t1=t1, flux_rate=flux_rate, n_pass=n_pass, Ip1=Ip1, Ico=Ico, Ig=Ig, zc=zc):
                 # the self field of the extrapolated state (of the last one on a first step): corrected by the passes below
                 self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
                 xg = x if guess is None else guess
                 for kit in range(n_pass):
-                    xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=flux_rate)
+                    if net is None:
+                        xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=flux_rate)
+                    else:
+                        xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zc, x_guess=xg, x_last=x, I_guess=Ig)
+                        info["net"] = (In_, zn_, Vn_)
                     if not info["ok"] or kit == n_pass - 1:
                         break
                     self.stats["kc_passes"] += 1
-                    if self.update_kc(B1, x=xn, source_currents=S1) < self.kappa_tol:
+                    if self.update_kc(B1, x=xn, source_currents=S1 if net is None else In_[nt_ + ne_ :]) < self.kappa_tol:
                         break
                     xg = xn  # Kc has moved: the step again, from this solution
                 return xn, info
@@ -1205,13 +1378,22 @@ class Model3D:
             Qv += h * pv
             Qvtr += 0.5 * h * (Pv_prev + pv)
             Pv_prev = pv
+            Ie1 = Ef(t1) if ne_ else np.zeros(0)
+            if net is not None:  # what the network decided: the sources' and the electrodes' currents among them
+                Icn, zc, Vc = info["net"]
+                S1, Ie1 = Icn[nt_ + ne_ :].copy(), Icn[nt_ : nt_ + ne_]
+                pnet = float(Icn @ Vc)
+                Wnet += h * pnet
+                Wnettr += 0.5 * h * (Pnet_prev + pnet)
+                Pnet_prev = pnet
+                Ic_prev, Ic = Ic, Icn
             dflux = self.b_all @ (B1 - Bt) + (self.src_phi @ (S1 - St) if ns else 0.0)
             Wext += -float(xn @ dflux)
             Wexttr += -0.5 * float((xn + x) @ dflux)
             V = info["V"]
             psrc = float(xn[self.N :] @ V)
             if ne_:  # the supply's work through the electrodes: current in times potential
-                psrc += float(Ef(t1) @ xn[[el["index"] for el in self.driven]])
+                psrc += float(Ie1 @ xn[[el["index"] for el in self.driven]])
             Wsrc += h * psrc
             Wsrctr += 0.5 * h * (Psrc_prev + psrc)
             Psrc_prev = psrc
@@ -1258,6 +1440,8 @@ class Model3D:
         self.stats["steps"] += nsteps
         self.stats["rejected"] += nrej
         self.last = dict(x=x, t=t, **books())
+        if net is not None:
+            self.last.update(I=Ic.copy(), z=zc.copy(), V=Vc.copy())
         self.trace = {k: np.array(v) for k, v in trace.items()}
         if verbose:
             print(f"  Model3D.run {t_start:g} -> {t_end:g} s: {nsteps} steps, {self.stats['newton']} Newton, {nrej} rejected, {time.time() - tw:.1f} s")

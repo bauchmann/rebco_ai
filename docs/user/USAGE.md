@@ -440,6 +440,12 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   In a wound stack set `near_factor=2` (and `field=dict(near_factor=2)`), `compress=dict(pc_factor=0.5)` and
   `model.krylov_compressed["ordering"] = "symmetric"`: `benchmarks.pancake3d.build` is the worked case
   (`KNOWN_ISSUES.md`, 0.40.0).
+- Circuits in 3D: `model.run(None, t_end, network=Diagonal({0: (1.0, R_ext, -V0)}, model.nc))` closes circuit 0
+  with a voltage source V0 behind R_ext (`from rebco_ai.em2d.circuit import Diagonal`; a dump resistor is
+  `(1.0, R, 0.0)`, a short `(1.0, 0.0, 0.0)`). The circuits are the terminals, then the electrodes that carry
+  a current, then the source coils (`model.circuit_names`); a coil needs its own inductance,
+  `Model3D(..., sources=[coil], lumped_inductance=inductance_matrix([coil], gmr))`. To switch during a run,
+  run two parts: `network_state=dict(I=...)` and `x0=` continue from the first (`KNOWN_ISSUES.md`, 0.42.0).
 - Heat and quench in 3D: the section on quench below.
 - What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.37.0): iron, laws with a signed field angle,
   circuits.

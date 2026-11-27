@@ -13,7 +13,7 @@ Ported from ``striation/coil.py`` of the research code (SI throughout; same arit
 import numba as nb
 import numpy as np
 
-__all__ = ["Coil", "circular_loop", "racetrack_rect", "segment_AB"]
+__all__ = ["Coil", "circular_loop", "inductance_matrix", "mutual_inductance", "racetrack_rect", "segment_AB", "self_inductance"]
 
 
 @nb.njit(parallel=True, cache=True, fastmath=True)
@@ -79,6 +79,43 @@ class Coil:
 
     def info(self):
         return dict(name=self.name, segments=len(self.S0), filament_length_m=float(np.linalg.norm(self.S1 - self.S0, axis=1).sum()))
+
+
+def mutual_inductance(a, b):
+    """Mutual inductance (H) of two coils of segments: the flux of b through a, the line integral of b's vector
+    potential along a's segments (midpoint rule on each segment: for coils that do not touch)."""
+    Xm = 0.5 * (a.S0 + a.S1)
+    return float(np.sum(b.A(Xm) * (a.S1 - a.S0) * a.I[:, None]))
+
+
+def self_inductance(coil, gmr, nq=5):
+    """Self-inductance (H) of a coil of segments in the thin-wire approximation: the flux of its own vector
+    potential through the line displaced sideways by ``gmr``, the geometric mean radius of the wire's
+    cross-section (0.7788 times the radius of a round wire with uniform current). The research code's
+    ``volT_circuit.coil_inductance``."""
+    xg, wg = np.polynomial.legendre.leggauss(nq)
+    d = coil.S1 - coil.S0
+    L = np.linalg.norm(d, axis=1)
+    perp = np.where((np.abs(d[:, 2]) < 0.9 * L)[:, None], np.column_stack([-d[:, 1], d[:, 0], np.zeros(len(d))]), np.column_stack([np.zeros(len(d)), -d[:, 2], d[:, 1]]))
+    perp /= np.linalg.norm(perp, axis=1)[:, None]
+    out = 0.0
+    for x_, w_ in zip(xg, wg, strict=True):
+        X = coil.S0 + 0.5 * (x_ + 1.0) * d + gmr * perp
+        out += 0.5 * w_ * float(np.sum(coil.A(X) * d * coil.I[:, None]))
+    return out
+
+
+def inductance_matrix(coils, gmr):
+    """Inductance matrix (H) of coils of segments: ``self_inductance`` with the geometric mean radius gmr (a
+    number or one per coil) on the diagonal, ``mutual_inductance`` off it."""
+    n = len(coils)
+    g = np.broadcast_to(np.asarray(gmr, float), (n,))
+    Lm = np.zeros((n, n))
+    for i in range(n):
+        Lm[i, i] = self_inductance(coils[i], g[i])
+        for j in range(i + 1, n):
+            Lm[i, j] = Lm[j, i] = mutual_inductance(coils[i], coils[j])
+    return Lm
 
 
 def circular_loop(radius, center=(0.0, 0.0, 0.0), axis=2, turns=1.0, n=360, name="loop"):

@@ -4,6 +4,42 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.42.0 (3D: circuits and voltage sources)
+
+- **The currents of a 3D model need no longer be prescribed.** `Model3D.run(network=)` closes any of the
+  model's circuits with a network: the terminals, the electrodes that carry a current and the source coils,
+  in this order (`model.circuit_names`). The networks are those of 2D (`em2d.circuit.Diagonal`: rows
+  alpha V + beta I + gamma = 0, so a short, a resistor, a voltage source behind a resistor; anything with the
+  same `rows` interface). `Model3D(lumped_inductance=)` puts an inductance matrix in series with the circuits:
+  the coils' own (`kernels.segments.inductance_matrix`, `self_inductance`, `mutual_inductance`).
+- **How it is solved:** one Newton system for the field, the free currents and the network's unknowns. The
+  field equations are bordered by the network's rows and the border is eliminated: one more linear solve per
+  free circuit and Newton iteration, to 1e-8, with the factorisation that is there anyway.
+- **Checked:**
+
+  | case | result |
+  |---|---|
+  | ohmic strip on a voltage source behind a resistor | the row holds to 1e-9 at every record; final current V0 / (R_ext + R_strip) to 1e-6; network's work = loss + energy + Dnum to 1e-7; dense = compressed |
+  | the same against 320 steps | implicit Euler first order, BDF2 second |
+  | coil on a voltage source next to a thin ohmic ring | the exact solution of the two coupled loops (with the model's own M, L2, R2): 5e-4 in the coil's current |
+  | tape on a bar, its electrode on a voltage source | V0 / (R_ext + R_joint) to 1e-6, R_joint from the same joint at a prescribed current |
+  | superconducting strip at 0.8 Ic closed on a dump resistor | heat in the resistor + loss in the strip = magnetic energy given up, to 2 % (trapezoid books) |
+
+- **No line search with a network.** The step is capped at |dK| <= 2 Kc and taken; the norm of the field
+  residual alone does not judge a step whose network rows are still open. On a hard ramp into penetration
+  this is less robust than the step without a network: a rejected step is redone shorter, as always.
+- **Not there:** networks with their own dynamics under BDF2 (the network's `z_old` is the last state, not a
+  BDF2 combination: `Diagonal` has none); switching inside a run (run it in two parts, as the dump test
+  does, with `network_state=` and `x0=`); the primal-dual Newton with a network.
+- **Not tested:** a source coil in a circuit together with a volume conductor (the coupling is assembled,
+  `src_phi` has the volume's part); a network together with the thermal coupling; several free circuits at
+  once (the code is written for any number; every test has one).
+- **Books:** `Wnet`, `Wnettr` are the network's work on all circuits, sum of I_c V_c dt. For a source coil
+  the magnetic energy that balances it includes the coil's: W + x . (src_phi S) + S . L S / 2, of which the
+  record's `W` is the first term only.
+- **`self_inductance` of a coil of segments** is the thin-wire value with the wire's geometric mean radius: a
+  circular loop comes out 0.6 % above mu0 R (ln(8 R / a) - 7/4); mutual inductances are good to 2e-5.
+
 ## 0.41.0 (the tape-on-block quench case: what it takes to converge)
 
 - **The numbers given for this case in 0.37.0 were dominated by the time integration, not by the mesh as was
