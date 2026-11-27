@@ -71,7 +71,7 @@ mid = np.abs(sh.p[:, 1] - W / 2) < 1e-12
 got = []
 t1 = time.perf_counter()
 r = m.run(None, nsteps * dt, dt_max=dt, x0=x0, electrode_currents=lambda t: np.array([I]), thermal=th, record=[nsteps * dt],
-          callback=lambda model, x, t: got.append((front(sh.p[mid, 0], model.thermal.Tn[mid]), model.thermal.Tn.max())))[-1]  # fmt: skip
+          callback=lambda model, x, t: got.append((front(sh.p[mid, 0], model.thermal.Tn[mid]), model.thermal.Tn.max())), scheme="euler")[-1]  # fmt: skip
 got = np.array(got)
 t = dt * np.arange(1, nsteps + 1)
 sel = (ref[:, 0] > 0.75 * HOT) & (ref[:, 0] < 0.45 * L)

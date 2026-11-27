@@ -82,9 +82,9 @@ def test_a_run_continued_from_a_state_books_the_loss_of_an_uninterrupted_one():
     power into the first half step of the trapezoid book."""
     cur = lambda t: np.array([hts14.RAMP_RATE * t])
     kw = dict(dt_max=50.0, dt_plateau=(50.0, 1.0))
-    whole = hts14.build(n_lines=1, ne=8).run(cur, 1200.0, record=[900.0, 1200.0], **kw)
-    first = hts14.build(n_lines=1, ne=8).run(cur, 900.0, record=[900.0], **kw)[-1]
-    second = hts14.build(n_lines=1, ne=8).run(cur, 1200.0, t_start=900.0, x0=first["x"], record=[1200.0], **kw)[-1]
+    whole = hts14.build(n_lines=1, ne=8).run(cur, 1200.0, record=[900.0, 1200.0], **kw, scheme="euler")
+    first = hts14.build(n_lines=1, ne=8).run(cur, 900.0, record=[900.0], **kw, scheme="euler")[-1]
+    second = hts14.build(n_lines=1, ne=8).run(cur, 1200.0, t_start=900.0, x0=first["x"], record=[1200.0], **kw, scheme="euler")[-1]
     assert whole[0]["Qtr"] > 0.0 and whole[1]["Qtr"] > 2 * whole[0]["Qtr"]
     for k in ("Q", "Qtr"):
         assert first[k] + second[k] == pytest.approx(whole[1][k], rel=1e-6)

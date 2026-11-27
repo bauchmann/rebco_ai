@@ -49,7 +49,7 @@ def test_adiabatic_copper_strip_follows_the_hot_spot_ode():
     for dt in (4e-5, 2e-5, 1e-5):
         m = copper_strip()
         th = Adiabatic(m, CU, TCU, T0, dT_max=50.0)
-        out = m.run(lambda t: np.array([I0]), t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=th)
+        out = m.run(lambda t: np.array([I0]), t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=th, scheme="euler")
         err.append(out[-1]["T"][0] / T_ode - 1.0)
         assert out[-1]["Q"] == pytest.approx(th.energy["source"], rel=1e-9) and th.energy["source"] == pytest.approx(th.energy["stored"], rel=1e-9)
         assert th.energy["stored"] == pytest.approx(W * TCU * float(CU.h(out[-1]["T"][0]) - CU.h(T0)), rel=1e-12) and th.energy["unheated"] == 0.0
@@ -62,11 +62,11 @@ def test_one_coupled_step_is_implicit_euler():
     T1 = brentq(lambda T: float(CU.h(T) - CU.h(T0)) - dt * float(copper.rho_cu(T, RRR, 0.0)) * J**2, T0, 300.0, xtol=1e-12)
     m = copper_strip()
     th = Adiabatic(m, CU, TCU, T0, dT_max=1e3, couple_tol=1e-9, couple_it=60)
-    out = m.run(lambda t: np.array([I0]), dt, dt_max=dt, dt_plateau=(dt, 1.0), record=[dt], thermal=th)
+    out = m.run(lambda t: np.array([I0]), dt, dt_max=dt, dt_plateau=(dt, 1.0), record=[dt], thermal=th, scheme="euler")
     assert out[-1]["T"][0] == pytest.approx(T1, abs=1e-7) and T1 - T0 > 3.0
     assert m.stats["thermal_iterations"] > 3
     loose = copper_strip()
-    out2 = loose.run(lambda t: np.array([I0]), dt, dt_max=dt, dt_plateau=(dt, 1.0), record=[dt], thermal=Adiabatic(loose, CU, TCU, T0, dT_max=1e3))
+    out2 = loose.run(lambda t: np.array([I0]), dt, dt_max=dt, dt_plateau=(dt, 1.0), record=[dt], thermal=Adiabatic(loose, CU, TCU, T0, dT_max=1e3), scheme="euler")
     assert out2[-1]["T"][0] == pytest.approx(T1, abs=0.05)  # the default tolerance
 
 
@@ -74,7 +74,7 @@ def test_a_step_that_heats_too_much_is_redone_shorter():
     t_end, T_ode = 2e-3, hot_spot_ode(2e-3)
     m = copper_strip()
     th = Adiabatic(m, CU, TCU, T0, dT_max=0.5)
-    out = m.run(lambda t: np.array([I0]), t_end, dt_max=2e-4, dt_plateau=(2e-4, 1.0), record=[t_end], thermal=th)
+    out = m.run(lambda t: np.array([I0]), t_end, dt_max=2e-4, dt_plateau=(2e-4, 1.0), record=[t_end], thermal=th, scheme="euler")
     assert m.nrej > 3 and m.nsteps > 20
     assert np.max(np.abs(np.diff(m.trace["Tmax"]))) <= 2 * 0.5 + 1e-9
     assert out[-1]["T"][0] == pytest.approx(T_ode, rel=0.02)
@@ -98,10 +98,10 @@ def test_current_sharing_temperature_decides_whether_a_tape_quenches():
     assert kc(0.0, 0.0, np.array([20.0, 35.0, 50.0, 80.0, 90.0, 10.0])) == pytest.approx([1e5, 0.75e5, 0.5e5, 10.0, 10.0, 1e5])
     cur = lambda t: np.array([300.0])
     m, th, _ = tape(30.0)
-    out = m.run(cur, 0.02, dt_max=1e-3, dt_plateau=(1e-4, 1.5), record=[0.02], thermal=th)
+    out = m.run(cur, 0.02, dt_max=1e-3, dt_plateau=(1e-4, 1.5), record=[0.02], thermal=th, scheme="euler")
     assert out[-1]["T"].max() - 30.0 < 0.5  # 5 K below current sharing: E = Ec (300/333)^30
     m, th, lay = tape(40.0, T_stop=150.0)
-    out = m.run(cur, 1.0, dt_max=2e-3, dt_plateau=(1e-5, 1.5), record=[1.0], thermal=th)
+    out = m.run(cur, 1.0, dt_max=2e-3, dt_plateau=(1e-5, 1.5), record=[1.0], thermal=th, scheme="euler")
     Tend = out[-1]["T"].max()
     assert m.stopped is not None and 0.2 < m.stopped["t"] < 0.22 and out[-1]["t"] == m.stopped["t"]
     assert 150.0 <= Tend < 160.0 and np.all(np.diff(m.trace["Tmax"]) > 0.0)
@@ -135,7 +135,7 @@ def test_cells_and_unheated_sheets():
     for cells in ("element", "sheet", "group"):
         m = mk()
         th = Adiabatic(m, [CU, CU, None], TCU, T0, cells=cells, dT_max=20.0)
-        out = m.run(cur, 2e-3, dt_max=1e-4, dt_plateau=(1e-4, 1.0), record=[2e-3], thermal=th)
+        out = m.run(cur, 2e-3, dt_max=1e-4, dt_plateau=(1e-4, 1.0), record=[2e-3], thermal=th, scheme="euler")
         res[cells] = out[-1]["T"]
         assert th.ncell == dict(element=18, sheet=3, group=2)[cells]
         assert np.all(out[-1]["T"][m.esheet == 2] == T0) and th.energy["unheated"] > 0.0
@@ -170,7 +170,7 @@ def test_a_shorted_ring_heats_as_it_decays():
     for nstep in (100, 200):
         th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
         st = dict(x=m.Uinc @ np.array([Ia]), u=np.zeros(1), I=np.array([Ia]))
-        out = m.run_circuit(Diagonal({0: (1.0, 0.0, 0.0)}, 1), t_end, state=st, record=[t_end], dt0=t_end / nstep, growth=1.0, thermal=th)
+        out = m.run_circuit(Diagonal({0: (1.0, 0.0, 0.0)}, 1), t_end, state=st, record=[t_end], dt0=t_end / nstep, growth=1.0, thermal=th, scheme="euler")
         r = out[-1]
         err.append((r["I"][0] / I_ode - 1.0, r["T"][0] / T_ode - 1.0))
         assert r["Q"] == pytest.approx(th.energy["stored"], rel=1e-9)
@@ -193,10 +193,10 @@ def test_conduction_without_anything_to_conduct_to_is_adiabatic():
     t_end, dt = 2e-3, 2e-5
     cur = lambda t: np.array([I0])
     ma = copper_strip(6)
-    oa = ma.run(cur, t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=Adiabatic(ma, CU, TCU, T0, cells="sheet", dT_max=50.0))
+    oa = ma.run(cur, t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=Adiabatic(ma, CU, TCU, T0, cells="sheet", dT_max=50.0), scheme="euler")
     m, heat, blk = conduction_strip()
     th = Conduction(m, heat, {0: blk}, T0, dT_max=50.0)
-    oc = m.run(cur, t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=th)
+    oc = m.run(cur, t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=th, scheme="euler")
     # a strip at constant total current: the current density is uniform only after the initial redistribution,
     # so "sheet" cells and conduction along the strip agree in the mean, and closely in every element
     assert np.average(oc[-1]["T"], weights=m.h) == pytest.approx(oa[-1]["T"][0], rel=2e-3)
@@ -218,7 +218,7 @@ def test_conduction_to_a_neighbour_lowers_the_hot_spot(tmp_path):
     cur = lambda t: np.array([150.0, 0.0])
     mk = lambda: Model2D(sheets, [dict(circuit=0, weight=1.0), dict(circuit=1, weight=1.0)])
     ma = mk()
-    oa = ma.run(cur, t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=Adiabatic(ma, CU, TCU, T0, dT_max=50.0))
+    oa = ma.run(cur, t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=Adiabatic(ma, CU, TCU, T0, dT_max=50.0), scheme="euler")
     m = mk()
     pa, ea = mesh.line((-W / 2, 0.0), (W / 2, 0.0), ne)
     pb, eb = mesh.line((-W / 2, 150e-6), (W / 2, 150e-6), ne)
@@ -227,7 +227,7 @@ def test_conduction_to_a_neighbour_lowers_the_hot_spot(tmp_path):
     heat = HeatModel(p, [b0, b1], interfaces=[Interface(edge_edge(p, ea, eb, gap=300e-6), layer=(150e-6, thermal.Kapton()), n_layer=3, name="kapton")])
     th = Conduction(m, heat, {0: b0, 1: b1}, T0, dT_max=50.0)
     with RunReport("quench_test", purpose="two tapes, one heated", path=tmp_path / "quench.html") as rep:
-        oc = m.run(cur, t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=th, report=rep)
+        oc = m.run(cur, t_end, dt_max=dt, dt_plateau=(dt, 1.0), record=[t_end], thermal=th, report=rep, scheme="euler")
     Ta, Tc = oa[-1]["T"], oc[-1]["T"]
     hot, cold = m.esheet == 0, m.esheet == 1
     assert Ta[cold].max() - T0 < 1.0 and Ta[hot].mean() - T0 > 10.0  # adiabatic: the neighbour only sees its own eddy currents
@@ -268,7 +268,7 @@ def test_one_turn_discharging_through_its_contact_heats_as_the_closed_form_says(
         th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
         net = TurnLadder(1, [0], [Rc], I_T=lambda t: 0.0)
         st = dict(x=m.Uinc @ np.array([Ia]), u=np.zeros(1), I=np.array([Ia]))
-        r = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / nstep, growth=1.0, thermal=th)[-1]
+        r = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / nstep, growth=1.0, thermal=th, scheme="euler")[-1]
         err.append(((r["T"][0] - T0) / (T_exact - T0) - 1.0, r["I"][0] / (Ia * np.exp(-1.0)) - 1.0))
         assert r["Q"] < 1e-6 * th.energy["network"]  # the tape itself dissipates nothing to speak of
         assert th.energy["stored"] == pytest.approx(th.energy["network"] + r["Q"], rel=1e-9)
@@ -277,7 +277,7 @@ def test_one_turn_discharging_through_its_contact_heats_as_the_closed_form_says(
     assert abs(err[1][0]) < 0.6 * abs(err[0][0])  # first order
     # without contact heat the turn stays cold (this was the package's behaviour up to 0.14.0)
     th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
-    r = m.run_circuit(TurnLadder(1, [0], [Rc], I_T=lambda t: 0.0, contact_heat=None), t_end, state=st, record=[t_end], dt0=t_end / 100, growth=1.0, thermal=th)[-1]
+    r = m.run_circuit(TurnLadder(1, [0], [Rc], I_T=lambda t: 0.0, contact_heat=None), t_end, state=st, record=[t_end], dt0=t_end / 100, growth=1.0, thermal=th, scheme="euler")[-1]
     assert r["T"][0] - T0 < 1e-4 and th.energy["network"] == 0.0
 
 
@@ -306,7 +306,7 @@ def test_every_turn_stores_its_own_loss_and_its_share_of_the_contacts(where):
             book["network_when_opened"] = th.energy["network"]
 
     out = m.run_circuit(net, 3.0, breakpoints=[0.5, 0.8], record=[0.8, 3.0], dt0=5e-3, growth=1.2, dt_max=lambda t: 0.05 if t < 0.8 else 0.2,
-                        thermal=th, callback=follow)  # fmt: skip
+                        thermal=th, callback=follow, scheme="euler")  # fmt: skip
     charged, end = out
     c = book["contact"]
     share = c.copy() if where == "turn" else 0.5 * c + 0.5 * np.concatenate([[0.0], c[:-1]]) + np.concatenate([np.zeros(nt - 1), [0.5 * c[-1]]])
@@ -342,7 +342,7 @@ def test_contact_heat_enters_the_conduction_model_and_spreads_to_the_neighbours(
     share = np.zeros((nt, nt))
     share[:, 0] = 1.0
     run = lambda mm, th, rep=None: mm.run_circuit(TurnLadder(mm.nc, range(nt), R, mult=2, I_T=IT, contact_heat=share), 3.0, breakpoints=[0.5, 0.8],
-                                                  record=[3.0], dt0=5e-3, growth=1.2, dt_max=0.1, thermal=th, report=rep)[-1]  # fmt: skip
+                                                  record=[3.0], dt0=5e-3, growth=1.2, dt_max=0.1, thermal=th, report=rep, scheme="euler")[-1]  # fmt: skip
     tha = Adiabatic(m, CU, tcu, T0, cells="group", dT_max=20.0)
     ra = run(m, tha)
     mc, _, _ = ni_pancake(nt=4, ne=6)
@@ -399,7 +399,7 @@ def test_a_contact_that_warms_with_its_turn_follows_the_coupled_ode():
     for nstep in (100, 200):
         th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
         net = TurnLadder(1, [0], R, I_T=lambda t: 0.0, T0=T0)
-        r = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / nstep, growth=1.0, thermal=th)[-1]
+        r = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / nstep, growth=1.0, thermal=th, scheme="euler")[-1]
         err.append((r["I"][0] / I_ode - 1.0, (r["T"][0] - T0) / (T_ode - T0) - 1.0))
         assert net.T_contact[0] == pytest.approx(r["T"][0], abs=1e-9) and net.R[0] == pytest.approx(float(R(r["T"][:1])[0]), rel=1e-12)
         assert th.energy["stored"] == pytest.approx(th.energy["network"] + r["Q"], rel=1e-9)
@@ -408,9 +408,9 @@ def test_a_contact_that_warms_with_its_turn_follows_the_coupled_ode():
     assert abs(err[1][0]) < 0.6 * abs(err[0][0]) and abs(err[1][1]) < 0.6 * abs(err[0][1])  # first order
     # the same contact frozen at its start temperature: a different answer
     th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
-    r = m.run_circuit(TurnLadder(1, [0], [R0], I_T=lambda t: 0.0), t_end, state=st, record=[t_end], dt0=t_end / 200, growth=1.0, thermal=th)[-1]
+    r = m.run_circuit(TurnLadder(1, [0], [R0], I_T=lambda t: 0.0), t_end, state=st, record=[t_end], dt0=t_end / 200, growth=1.0, thermal=th, scheme="euler")[-1]
     assert r["I"][0] > 1.5 * I_ode
     # and without a thermal model the contact stays at T0
     net = TurnLadder(1, [0], R, I_T=lambda t: 0.0, T0=T0)
-    r0 = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / 200, growth=1.0)[-1]
+    r0 = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / 200, growth=1.0, scheme="euler")[-1]
     assert r0["I"][0] == pytest.approx(r["I"][0], rel=1e-12) and net.R[0] == R0

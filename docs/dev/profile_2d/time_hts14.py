@@ -35,7 +35,7 @@ else:
         m.linear = opt["linear"]
 t_setup = time.perf_counter() - t0
 t0 = time.perf_counter()
-out = m.run(cur, tr[-1, 0], breakpoints=list(tr[:, 0]), record=rec, dt_max=10.0, dt_plateau=(10.0, 1.0), kappa_iters=3)
+out = m.run(cur, tr[-1, 0], breakpoints=list(tr[:, 0]), record=rec, dt_max=10.0, dt_plateau=(10.0, 1.0), kappa_iters=3, scheme="euler")
 t_run = time.perf_counter() - t0
 Cn = out[-1]["C"]
 print(f"{'old' if old else 'new'}: N {m.N}, setup {t_setup:.1f} s, run {t_run:.1f} s, steps {m.nsteps}, rejected {m.nrej}")

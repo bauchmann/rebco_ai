@@ -35,7 +35,7 @@ def test_copper_bar_between_two_electrodes():
     # psi on the bar's nodes but one; V on its nodes with one unknown for the fed face and none for the grounded one;
     # the sheet far away has neither
     assert (m.npsi, m.nV) == (len(bar.p) - 1, len(bar.p) - 18 + 1)
-    out = m.run(None, 30e-3, breakpoints=[1e-3], record=[1e-3, 30e-3], dt_max=1e-3, electrode_currents=lambda t: np.array([I0 * min(t / 1e-3, 1.0)]))
+    out = m.run(None, 30e-3, breakpoints=[1e-3], record=[1e-3, 30e-3], dt_max=1e-3, electrode_currents=lambda t: np.array([I0 * min(t / 1e-3, 1.0)]), scheme="euler")
     R = RHO * L / (W * h)
     early, late = out
     assert early["electrode_potential"]["in"] > 2.0 * I0 * R and early["Jvol"][:, 0].std() > 0.03 * I0 / (W * h)
@@ -50,7 +50,7 @@ def test_ohmic_strip_between_two_electrodes():
     Rs, L, I0 = 1e-5, 20e-3, 100.0
     strip = rect_mesh(np.linspace(0, W, 5), np.linspace(0, L, 13))
     m = Model3D(strip, Ohmic(Rs), electrodes=[dict(name="in", sheet_nodes=lambda p: p[:, 1] < 1e-9), dict(name="out", sheet_nodes=lambda p: p[:, 1] > L - 1e-9, ground=True)])
-    r = m.run(None, 30e-3, breakpoints=[1e-3], record=[30e-3], dt_max=1e-3, electrode_currents=lambda t: np.array([I0 * min(t / 1e-3, 1.0)]))[-1]
+    r = m.run(None, 30e-3, breakpoints=[1e-3], record=[30e-3], dt_max=1e-3, electrode_currents=lambda t: np.array([I0 * min(t / 1e-3, 1.0)]), scheme="euler")[-1]
     assert r["electrode_potential"]["in"] == pytest.approx(I0 * Rs * L / W, rel=1e-8)
     K = m.K(r["x"])
     np.testing.assert_allclose(K[:, 1], I0 / W, rtol=1e-8)
@@ -62,7 +62,7 @@ def test_ohmic_strip_between_two_electrodes():
     with pytest.raises(ValueError, match="needs a volume"):
         Model3D(strip, Ohmic(Rs), electrodes=[dict(name="in", volume_nodes=[0])])
     with pytest.raises(ValueError, match="no electrode that carries"):
-        Model3D(strip, Ohmic(Rs)).run(None, 1e-3, electrode_currents=lambda t: np.array([1.0]))
+        Model3D(strip, Ohmic(Rs)).run(None, 1e-3, electrode_currents=lambda t: np.array([1.0]), scheme="euler")
 
 
 def line_model(r1, r2, g, a, Lo, b, n=4000):
@@ -118,7 +118,7 @@ def test_lap_joint_against_the_transmission_line(transfer_length):
     g = 1.0 / (transfer_length**2 * (r1 + r2))
     m = joint(Ohmic(Rs), W / g)
     assert m.contacts[0]["area"] == pytest.approx(W * LO, rel=1e-12)
-    r = m.run(None, 60e-3, breakpoints=[2e-3], record=[60e-3], dt_max=2e-3, electrode_currents=lambda t: np.array([I0 * min(t / 2e-3, 1.0)]))[-1]
+    r = m.run(None, 60e-3, breakpoints=[2e-3], record=[60e-3], dt_max=2e-3, electrode_currents=lambda t: np.array([I0 * min(t / 2e-3, 1.0)]), scheme="euler")[-1]
     assert r["electrode_potential"]["lead"] == pytest.approx(I0 * line_model(r1, r2, g, A, LO, B), rel=2e-3)
     assert r["contact_net_current"][0] == pytest.approx(I0, rel=1e-9)
     assert abs(balance(r)) < 1e-7 and r["Qc"] > 0.0 and r["Qv"] > 0.0 and r["Q"] > 0.0
@@ -134,7 +134,7 @@ def test_superconducting_tape_soldered_on_a_copper_bar(path):
     rho_c, Kc = 3e-10, 2.5e4
     I0 = 0.7 * Kc * W
     m = joint(PowerLaw(KcConst(Kc), n=25.0), rho_c, **({} if path == "dense" else dict(compress=dict(tol=1e-8))))
-    out = m.run(None, 0.2, breakpoints=[0.05], record=[0.05, 0.2], dt_max=0.005, electrode_currents=lambda t: np.array([I0 * min(t / 0.05, 1.0)]))
+    out = m.run(None, 0.2, breakpoints=[0.05], record=[0.05, 0.2], dt_max=0.005, electrode_currents=lambda t: np.array([I0 * min(t / 0.05, 1.0)]), scheme="euler")
     lam = np.sqrt(rho_c * HB / RHO)
     q = m.contacts[0]["quad"]
     y = q["Ek"] @ np.concatenate([m.mesh.p[:, 1], m.vol.p[:, 1]])

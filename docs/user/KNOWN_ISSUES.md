@@ -4,6 +4,46 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.38.0 (BDF2 is the default time integration)
+
+- **`Model2D.run`, `Model2D.run_circuit` and `Model3D.run` now step with `scheme="bdf2"` unless told otherwise**
+  (decision D16; `VolumeModel.run` always did). **Every number documented up to 0.37.0 was made with implicit
+  Euler**: all tests, examples, benchmark functions and profile scripts now name `scheme="euler"` and give
+  what they gave. To reproduce an earlier result of your own, pass `scheme="euler"`.
+- **What changes for a run that does not name its scheme:**
+  - quote the trapezoid books: `Qtr` (in 3D also `Qctr`, `Qvtr`; with a circuit `Enet`). `Q` is still
+    filled, and is the rectangle rule on second-order states: no better than first order;
+  - `Dnum` is nan (it is implicit Euler's own book). The check is the balance of the trapezoid books, in 2D
+    `Wsrctr - (W - W_start) - Qtr`, in 3D (new in 0.38.0: `Wexttr`, `Wsrctr`)
+    `Wexttr + Wsrctr - (W - W_start) - Qtr - Qctr - Qvtr`: not zero, small beside the loss, and it falls
+    with the error of the loss;
+  - a thermal model receives the trapezoid of the powers over the step;
+  - the first step, and the one after every breakpoint (and event), is an implicit Euler step.
+- **In 3D, measured** (superconducting strip, n = 25, field ramp of 50 ms and hold of 50 ms; loss against 640
+  steps; `tests/unit/test_scheme_default.py`):
+
+  | steps in the run | 10 | 20 | 40 | 80 |
+  |---|---|---|---|---|
+  | loss of the ramp, BDF2 | -2.0 % | -0.5 % | -0.2 % | -0.05 % |
+  | loss of the ramp, implicit Euler | -21 % | -11 % | -6 % | -3 % |
+  | loss of ramp and hold, BDF2, uniform steps | **+14 %** | +7 % | +3 % | +1.1 % |
+  | the same, implicit Euler | -2.4 % | -1.3 % | -0.7 % | -0.4 % |
+  | ramp and hold with `dt_corner` = step / 20, BDF2 (28, 38, 58, 98 steps) | -0.3 % | -0.4 % | -0.4 % | -0.2 % |
+  | the same, implicit Euler | -11 % | -8 % | -4 % | -1.7 % |
+
+- **A hold after a ramp needs `dt_corner` in either scheme, and with BDF2 nothing hides it.** The power falls
+  steeply right after the corner, and the trapezoid over one long step is far too large (the hold's loss
+  +80 % with 10 uniform steps, in both schemes). Implicit Euler's ramp loss is as much too small, and the two
+  cancelled: its -2.4 % is not accuracy. BDF2 has the ramp right, so the hold's error shows: +14 %. The
+  balance of the trapezoid books gives it away (-14 % of the loss there, 0.2 % with `dt_corner`). **`dt_corner`
+  is not set by default** in either model: an open decision (it costs 18 more steps per corner).
+- **On a smooth linear case BDF2 is second order, and worse than implicit Euler when the steps are long:** an
+  ohmic strip with a time constant of 2.5 ms in a field pulse of 20 ms: loss +16 %, +5 %, +1.4 %, +0.4 % with
+  10, 20, 40, 80 steps (Euler -9 %, -4 %, -1.6 %, -0.7 %). BDF2 does not damp what it does not resolve.
+- **Error-driven steps (`lte=`, 2D) use implicit Euler's estimate** (the distance from the linear
+  extrapolation) with either scheme: with BDF2 the steps are about those Euler would get and the result is
+  closer (tested on one decay, `test_em2d_bdf2.py`); a controller of BDF2's own error would take longer steps.
+
 ## 0.37.0 (3D: heat conduction, and a quench with the currents)
 
 - **Heat conduction in 3D.** `rebco_ai.thermal` was 3D already in its elements (lines, shells on triangles,

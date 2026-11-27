@@ -83,11 +83,11 @@ def test_field_ramp_matches_the_research_code(name):
     P = operators.laplace_dense(mesh, **old)
     np.testing.assert_allclose(P[0][:3, :12], r["P_sample"], rtol=2e-9)
     np.testing.assert_allclose(np.diag(operators.inductance_dense(mesh, P)) / MU0, r["M_diag"], rtol=3e-9)
-    out = m.run(lambda t: np.array([0.0, 0.0, MU0 * t]), 0.6, record=[0.6], dt_max=0.04)[-1]
+    out = m.run(lambda t: np.array([0.0, 0.0, MU0 * t]), 0.6, record=[0.6], dt_max=0.04, scheme="euler")[-1]
     T_old = np.array(r["T"])
     assert m.nsteps == len(r["H"]) and m.nrej == 0
     np.testing.assert_allclose(out["T"], T_old, rtol=0, atol=2e-9 * np.abs(T_old).max())
-    exact = Model3D(mesh, laws).run(lambda t: np.array([0.0, 0.0, MU0 * t]), 0.6, record=[0.6], dt_max=0.04)[-1]
+    exact = Model3D(mesh, laws).run(lambda t: np.array([0.0, 0.0, MU0 * t]), 0.6, record=[0.6], dt_max=0.04, scheme="euler")[-1]
     assert 1e-6 < np.max(np.abs(exact["T"] - T_old)) / np.abs(T_old).max() < 2e-3  # the exact diagonal moves the answer a little
 
 
@@ -100,7 +100,7 @@ def test_brandt_indenbom_strip():
     xe = np.sin(0.5 * np.pi * np.linspace(-1, 1, nx + 1))
     ye = np.linspace(-6.0, 6.0, 25)
     m = Model3D(rect_mesh(xe, ye), NORMALISED)
-    out = m.run(lambda t: np.array([0.0, 0.0, MU0 * 2.0 * t]), 1.0, record=[0.05, 0.1, 0.2, 0.4, 1.0], dt_max=0.01)
+    out = m.run(lambda t: np.array([0.0, 0.0, MU0 * 2.0 * t]), 1.0, record=[0.05, 0.1, 0.2, 0.4, 1.0], dt_max=0.01, scheme="euler")
     mid = int(np.argmin(np.abs(ye)))
     for r in out:
         H = r["B"][2] / MU0
@@ -122,9 +122,9 @@ def test_flat_ring_against_the_axisymmetric_solver(kind):
     law, Bdot, t_end, dt = (Ohmic(2e-7), 1.0, 2e-3, 2e-5) if kind == "normal" else (PowerLaw(KcConst(2e4), n=25.0), 0.05, 1.0, 0.02)
     m2 = Model2D([Sheet((0.0, r1), (0.0, r2), law, group=0, ne=8, grade=0.6)], [dict(circuit=0, weight=1.0)], metric="axi")
     m2.Bext = lambda t: (Bdot * t, 0.0)
-    o2 = m2.run_circuit(Diagonal({0: (1.0, 0.0, 0.0)}, 1), t_end, record=[t_end], dt0=dt, growth=1.0)[-1]
+    o2 = m2.run_circuit(Diagonal({0: (1.0, 0.0, 0.0)}, 1), t_end, record=[t_end], dt0=dt, growth=1.0, scheme="euler")[-1]
     m3 = Model3D(annulus_mesh(r1, r2, nr=8, nt=48, grade=0.6), law)
-    o3 = m3.run(lambda t: np.array([0.0, 0.0, Bdot * t]), t_end, record=[t_end], dt_max=dt)[-1]
+    o3 = m3.run(lambda t: np.array([0.0, 0.0, Bdot * t]), t_end, record=[t_end], dt_max=dt, scheme="euler")[-1]
     assert m3.hole_area[0] == pytest.approx([0.0, 0.0, np.pi * r1**2], rel=3e-3, abs=1e-12)  # a 48-gon
     assert m3.hole_currents(o3["x"])[0] == pytest.approx(o2["I"][0], rel=5e-3) and o2["I"][0] < 0.0
     assert o3["m"][2] == pytest.approx(m2.moment_z(o2["x"]), rel=1e-2)
@@ -147,12 +147,12 @@ def test_second_order_scheme_and_the_corner_step(tmp_path):
     out = run("bdf2", 10)
     assert np.isnan(out[-1]["Dnum"]) and out[-1]["Qtr"] > 0.0
     ts = []
-    m.run(B, 3e-3, breakpoints=[1e-3], dt_max=1e-4, dt_corner=1e-5, callback=lambda mm, x, t: ts.append(t))
+    m.run(B, 3e-3, breakpoints=[1e-3], dt_max=1e-4, dt_corner=1e-5, callback=lambda mm, x, t: ts.append(t), scheme="euler")
     d = np.diff([0.0, *ts])
     k = int(np.argmin(np.abs(np.array(ts) - 1e-3)))
     np.testing.assert_allclose(d[k + 1 : k + 3], [1e-5, 1.3e-5], rtol=1e-9)
     with RunReport("em3d_test", purpose="a ring in a field ramp", path=tmp_path / "ring.html") as rep:
-        m.run(B, 2e-3, breakpoints=[1e-3], record=[2e-3], dt_max=1e-4, report=rep)
+        m.run(B, 2e-3, breakpoints=[1e-3], record=[2e-3], dt_max=1e-4, report=rep, scheme="euler")
     assert rep.rec["solver"]["unknowns"] == m.N and rep.rec["solver"]["holes"] == 1 and rep.rec["counters"]["steps"] == m.nsteps
     assert [r_["title"] for r_ in rep.rec["results"]][:3] == ["Loss", "Magnetic moment", "Magnetic energy of the sheet currents"]
     with pytest.raises(ValueError, match="'euler' or 'bdf2'"):
@@ -165,7 +165,7 @@ def test_krylov_solve_gives_the_direct_answer():
     for lin in ("direct", "krylov"):
         m = Model3D(rect_mesh(xe, np.linspace(-3.0, 3.0, 13)), NORMALISED)
         m.linear = lin
-        out[lin] = (m.run(lambda t: np.array([0.0, 0.0, MU0 * 2.0 * t]), 0.3, record=[0.3], dt_max=0.02)[-1], dict(m.stats))
+        out[lin] = (m.run(lambda t: np.array([0.0, 0.0, MU0 * 2.0 * t]), 0.3, record=[0.3], dt_max=0.02, scheme="euler")[-1], dict(m.stats))
     (a, sa), (b, sb) = out["direct"], out["krylov"]
     np.testing.assert_allclose(b["T"], a["T"], rtol=0, atol=1e-8 * np.abs(a["T"]).max())
     assert b["Q"] == pytest.approx(a["Q"], rel=1e-8) and sa["gmres"] == 0 and sb["gmres"] > 0 and sb["factorisations"] < sa["factorisations"]
@@ -190,7 +190,7 @@ def test_laws_by_region_and_field_dependent_kc():
     assert kim.kc(0.2 * one, 0.0 * one, None)[0] != pytest.approx(kim.kc(0.0 * one, 0.2 * one, None)[0], rel=1e-3)  # the law is anisotropic
     assert m.self_field  # a law that depends on B gets the sheet currents' own field by default (test_em3d_field.py)
     m = Model3D(mesh, {1: kim, 0: Ohmic(1e-4)}, self_field=False)
-    out = m.run(lambda t: np.array([0.0, 0.0, 0.02 * t]), 1.0, record=[1.0], dt_max=0.1)[-1]
+    out = m.run(lambda t: np.array([0.0, 0.0, 0.02 * t]), 1.0, record=[1.0], dt_max=0.1, scheme="euler")[-1]
     assert out["kc"][sc][0] == pytest.approx(kim.kc(0.0 * one, 0.02 * one, None)[0], rel=1e-12) and out["Q"] > 0.0
 
 
@@ -234,12 +234,12 @@ def test_endless_strip_against_the_2d_solver():
     sh = Sheet((-a, 0.0), (a, 0.0), law, group=0, ne=16, grade=0.6)
     xe = -a + 2 * a * sh.s
     cur = lambda t: np.array([0.8 * Kc * 2 * a * min(t, 1.0)])
-    o2 = Model2D([sh], [dict(circuit=0, weight=1.0)]).run(cur, 1.5, breakpoints=[1.0], record=[1.0, 1.5], dt_max=0.02, dt_plateau=(0.02, 1.0))
+    o2 = Model2D([sh], [dict(circuit=0, weight=1.0)]).run(cur, 1.5, breakpoints=[1.0], record=[1.0, 1.5], dt_max=0.02, dt_plateau=(0.02, 1.0), scheme="euler")
     m2 = Model2D([Sheet((-a, 0.0), (a, 0.0), law, group=0, ne=16, grade=0.6)], [dict(circuit=0, weight=1.0)])
     m2.Bext = lambda t: (0.0, 0.03 * min(t, 1.0))
-    o2b = m2.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.02, dt_plateau=(0.02, 1.0))[-1]
+    o2b = m2.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.02, dt_plateau=(0.02, 1.0), scheme="euler")[-1]
     m3 = Model3D(rect_mesh(xe, np.linspace(0.0, L, 5), periodic=True), law, images=periodic_images(L, 8, axis=1))
-    o3 = m3.run(None, 1.5, breakpoints=[1.0], record=[1.0, 1.5], dt_max=0.02, currents=cur)
+    o3 = m3.run(None, 1.5, breakpoints=[1.0], record=[1.0, 1.5], dt_max=0.02, currents=cur, scheme="euler")
     for r3, r2 in zip(o3, o2, strict=True):
         assert r3["Q"] / L == pytest.approx(r2["Q"], rel=0.02) and r3["I"][0] == pytest.approx(cur(r3["t"])[0])
         assert r3["Wsrc"] + r3["Wext"] == pytest.approx(r3["Q"] + r3["W"] + r3["Dnum"], rel=1e-9)
@@ -248,7 +248,7 @@ def test_endless_strip_against_the_2d_solver():
     K3 = m3.mesh.current_density(o3[0]["T"])
     # (the triangles' diagonals alternate, so the mesh is not the same at every y: 1 % of Kc flows across)
     assert np.all(K3[:, 1] <= 1e-9 * Kc) and np.abs(K3[:, 0]).max() < 0.02 * Kc and m3.terminal_currents(o3[0]["x"])[0] == pytest.approx(64.0)
-    o3b = m3.run(lambda t: np.array([0.0, 0.0, 0.03 * min(t, 1.0)]), 1.0, record=[1.0], dt_max=0.02)[-1]
+    o3b = m3.run(lambda t: np.array([0.0, 0.0, 0.03 * min(t, 1.0)]), 1.0, record=[1.0], dt_max=0.02, scheme="euler")[-1]
     assert o3b["Q"] / L == pytest.approx(o2b["Q"], rel=0.01) and abs(o3b["I"][0]) == 0.0
     # the moment per length of an endless strip is int T dx: the periodic formula has all of it, 1/2 int r x K half
     mz = m3.moment_periodic(o3b["x"], axis=1)[2] / L
@@ -265,12 +265,12 @@ def test_two_tapes_by_mirror_image():
     left = rect_mesh(-xe[::-1], ye)
     both = SurfaceMesh(np.vstack([one.p, left.p]), np.vstack([one.t, left.t + one.N]))
     B = lambda t: np.array([0.0, 0.0, 0.02 * t])
-    full = Model3D(both, law).run(B, 1.0, record=[1.0], dt_max=0.05)[-1]
+    full = Model3D(both, law).run(B, 1.0, record=[1.0], dt_max=0.05, scheme="euler")[-1]
     half_model = Model3D(one, law, images=mirror_images("x", signs=[1.0]))
-    half = half_model.run(B, 1.0, record=[1.0], dt_max=0.05)[-1]
+    half = half_model.run(B, 1.0, record=[1.0], dt_max=0.05, scheme="euler")[-1]
     np.testing.assert_allclose(half["T"], full["T"][: one.N], rtol=0, atol=2e-3 * np.abs(full["T"]).max())  # far-field rule on different pairs
     assert half["Q"] == pytest.approx(0.5 * full["Q"], rel=2e-3) and half["W"] == pytest.approx(0.5 * full["W"], rel=2e-3)
-    alone = Model3D(one, law).run(B, 1.0, record=[1.0], dt_max=0.05)[-1]
+    alone = Model3D(one, law).run(B, 1.0, record=[1.0], dt_max=0.05, scheme="euler")[-1]
     assert abs(alone["Q"] / half["Q"] - 1.0) > 0.02  # the neighbour matters
     assert half_model.images.n == 2 and half_model.images.W[:, 1].tolist() == [1.0, -1.0, -1.0]  # s det(R) R_cc
     with pytest.raises(ValueError, match="identity exactly once"):
@@ -292,14 +292,14 @@ def test_striated_tape_against_the_2d_solver():
     Bf = lambda t: B0 * np.sin(2 * np.pi * t)
     m2 = Model2D([mk(k) for k in range(nf)], [dict(circuit=k, weight=1.0) for k in range(nf)])
     m2.Bext = lambda t: (0.0, Bf(t))
-    o2 = m2.run(lambda t: np.zeros(nf), 1.25, record=[1.25], dt_max=0.01, dt_plateau=(0.01, 1.0))[-1]
+    o2 = m2.run(lambda t: np.zeros(nf), 1.25, record=[1.25], dt_max=0.01, dt_plateau=(0.01, 1.0), scheme="euler")[-1]
     w = nf * wf + (nf - 1) * gr
     mu = Model2D([Sheet((-w / 2, 0.0), (w / 2, 0.0), law, group=0, ne=40, grade=0.6)], [dict(circuit=0, weight=1.0)])
     mu.Bext = lambda t: (0.0, Bf(t))
-    ou = mu.run(lambda t: np.zeros(1), 1.25, record=[1.25], dt_max=0.01, dt_plateau=(0.01, 1.0))[-1]
+    ou = mu.run(lambda t: np.zeros(1), 1.25, record=[1.25], dt_max=0.01, dt_plateau=(0.01, 1.0), scheme="euler")[-1]
     mesh = join_meshes([rect_mesh(x0[k] + wf * mk(k).s, np.linspace(0.0, L, 5), periodic=True) for k in range(nf)], regions="part")
     assert (mesh.n_sheets, mesh.n_terminals, mesh.n_holes) == (4, 4, 0) and list(np.unique(mesh.region)) == [0, 1, 2, 3]
     m3 = Model3D(mesh, {k: law for k in range(nf)}, images=periodic_images(L, 10, axis=1))
-    o3 = m3.run(lambda t: np.array([0.0, 0.0, Bf(t)]), 1.25, record=[1.25], dt_max=0.01)[-1]
+    o3 = m3.run(lambda t: np.array([0.0, 0.0, Bf(t)]), 1.25, record=[1.25], dt_max=0.01, scheme="euler")[-1]
     assert o3["Q"] / L == pytest.approx(o2["Q"], rel=0.01)
     assert np.all(o3["I"] == 0.0) and ou["Q"] > 3.5 * o2["Q"]

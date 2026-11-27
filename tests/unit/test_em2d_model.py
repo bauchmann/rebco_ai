@@ -52,7 +52,7 @@ def strip(Kc, n, ne=40, a=2e-3, transport=True):
 def test_strip_with_transport_current_matches_the_old_code():
     m = strip(6e5, 30.0)
     cur = lambda t: np.array([1200.0 * np.sin(2 * np.pi * t / 4.0)])
-    check("strip_transport", m.run(cur, 5.0, record=[1.0, 2.0, 5.0], dt_max=0.02, dt_plateau=(0.02, 1.0)), m)
+    check("strip_transport", m.run(cur, 5.0, record=[1.0, 2.0, 5.0], dt_max=0.02, dt_plateau=(0.02, 1.0), scheme="euler"), m)
     np.testing.assert_allclose(m.M[:5, :5], REF["strip_M"], rtol=1e-10)
     assert m.energy(m.shielded_state(np.array([100.0]))) == pytest.approx(REF["strip_energy_shielded"], rel=1e-9)
     np.testing.assert_allclose(m.inductance_uniform(), REF["strip_L_uniform"], rtol=1e-10)
@@ -61,7 +61,7 @@ def test_strip_with_transport_current_matches_the_old_code():
 def test_strip_in_an_applied_field_matches_the_old_code():
     m = strip(1e5, 40.0, transport=False)
     m.Bext = lambda t: (0.0, 0.05 * t)
-    out = m.run(lambda t: np.array([0.0]), 2.4, record=[0.6, 1.2, 2.4], dt_max=0.02, dt_plateau=(0.02, 1.0))
+    out = m.run(lambda t: np.array([0.0]), 2.4, record=[0.6, 1.2, 2.4], dt_max=0.02, dt_plateau=(0.02, 1.0), scheme="euler")
     check("strip_field", out, m)
     for r, mom in zip(out, REF["strip_field"]["moment"]):
         np.testing.assert_allclose(m.moment(r["x"]), mom, rtol=1e-6, atol=1e-9)
@@ -73,7 +73,7 @@ def test_small_psi_stack_matches_the_old_code(name, circuit, newton):
     m, p = psi_stack.build(ne=16, circuit=circuit)
     m.jc_newton = newton
     cur = lambda t: np.array([p["Ipk"] * np.sin(2 * np.pi * t / p["Tp"])])
-    check(name, m.run(cur, 500.0, record=[100.0, 400.0, 500.0], dt_max=2.0, dt_plateau=(2.0, 1.0)), m)
+    check(name, m.run(cur, 500.0, record=[100.0, 400.0, 500.0], dt_max=2.0, dt_plateau=(2.0, 1.0), scheme="euler"), m)
 
 
 def _two_sheets():
@@ -88,7 +88,7 @@ def test_ramp_and_hold_with_symmetry_and_harmonics_matches_the_old_code():
     quarter symmetry, field harmonics."""
     m = _two_sheets()
     ramp = lambda t: np.array([min(t, 10.0) * 40.0])
-    out = m.run(ramp, 60.0, breakpoints=[10.0], record=[5.0, 10.0, 60.0], dt_max=20.0, dI_max=10.0, dt_plateau=(0.5, 1.5))
+    out = m.run(ramp, 60.0, breakpoints=[10.0], record=[5.0, 10.0, 60.0], dt_max=20.0, dI_max=10.0, dt_plateau=(0.5, 1.5), scheme="euler")
     check("ramp_hold", out, m)
     C = np.array(REF["ramp_hold"]["C_re"]) + 1j * np.array(REF["ramp_hold"]["C_im"])
     np.testing.assert_allclose(np.array([r["C"] for r in out]), C, rtol=0, atol=1e-6 * np.max(np.abs(C)))
@@ -98,7 +98,7 @@ def test_ramp_and_hold_with_symmetry_and_harmonics_matches_the_old_code():
 def test_error_driven_steps_match_the_old_code():
     m, p = psi_stack.build(ne=12)
     cur = lambda t: np.array([p["Ipk"] * np.sin(2 * np.pi * t / p["Tp"])])
-    check("psi_lte", m.run(cur, 400.0, record=[100.0, 400.0], dt_max=20.0, lte=dict(rtol=1e-3)), m)
+    check("psi_lte", m.run(cur, 400.0, record=[100.0, 400.0], dt_max=20.0, lte=dict(rtol=1e-3), scheme="euler"), m)
 
 
 # ------------------------------------------------------------------------------------- independent of the old code
@@ -110,7 +110,7 @@ def test_brandt_indenbom_virgin_magnetisation():
     rate, Bmax = 0.05, 0.12
     m.Bext = lambda t: (0.0, rate * t)
     T = Bmax / rate
-    out = m.run(lambda t: np.array([0.0]), T, record=[0.25 * T, 0.5 * T, T], dt_max=T / 120, dt_plateau=(T / 120, 1.0))
+    out = m.run(lambda t: np.array([0.0]), T, record=[0.25 * T, 0.5 * T, T], dt_max=T / 120, dt_plateau=(T / 120, 1.0), scheme="euler")
     for r in out:
         ana = -Kc * a * a * np.tanh(np.pi * (rate * r["t"] / MU0) / Kc)
         assert m.moment(r["x"])[1] == pytest.approx(ana, rel=1e-2)
@@ -127,7 +127,7 @@ def test_norris_transport_loss_and_energy_balance():
     assert norris == pytest.approx(26.8e-3, rel=5e-3)
     m = strip(Kc, 100, ne=160)
     cur = lambda t: np.array([i * Ic * np.sin(2 * np.pi * t / Tp)])
-    out = m.run(cur, 1.25 * Tp, record=[0.25 * Tp, 1.25 * Tp], dt_max=Tp / 800, dt_plateau=(Tp / 800, 1.0))
+    out = m.run(cur, 1.25 * Tp, record=[0.25 * Tp, 1.25 * Tp], dt_max=Tp / 800, dt_plateau=(Tp / 800, 1.0), scheme="euler")
     Q = out[-1]["Q"] - out[0]["Q"]
     assert Q == pytest.approx(29.6e-3, rel=0.03) and 1.0 < Q / norris < 1.15
     bal = (out[-1]["Wsrc"] - out[0]["Wsrc"]) - Q - (out[-1]["W"] - out[0]["W"]) - (out[-1]["Dnum"] - out[0]["Dnum"])
@@ -170,7 +170,7 @@ def test_krylov_and_direct_solves_agree():
     for linear in ("direct", "krylov"):
         m, _ = psi_stack.build(ne=16)
         m.linear = linear
-        res[linear] = (m.run(cur, 200.0, record=[100.0, 200.0], dt_max=2.0, dt_plateau=(2.0, 1.0)), dict(m.stats), m.nsteps)
+        res[linear] = (m.run(cur, 200.0, record=[100.0, 200.0], dt_max=2.0, dt_plateau=(2.0, 1.0), scheme="euler"), dict(m.stats), m.nsteps)
     (a, sa, na), (b, sb, nb) = res["direct"], res["krylov"]
     assert na == nb and abs(sa["newton"] - sb["newton"]) <= 0.02 * sa["newton"]
     for ra, rb in zip(a, b):
@@ -180,7 +180,7 @@ def test_krylov_and_direct_solves_agree():
     assert sb["gmres"] > 0 and sb["factorisations"] < 0.25 * sb["linear_solves"]
     m.linear = "lu"
     with pytest.raises(ValueError, match="krylov"):
-        m.run(cur, 1.0)
+        m.run(cur, 1.0, scheme="euler")
 
 
 def test_an_ill_conditioned_newton_matrix_goes_to_the_direct_solve():
@@ -219,7 +219,7 @@ def test_a_run_through_ill_conditioned_iterates_lands_on_the_direct_result():
         m, _ = psi_stack.build(ne=16, **psi_stack.COMSOL)
         m.linear = linear
         cur = lambda t: np.array([2500.0 * np.sin(2 * np.pi * t / 400.0)])
-        res[linear] = (m.run(cur, 100.0, record=[100.0], dt_max=1.0, dt_plateau=(1.0, 1.0)), m.nsteps, m.nrej)
+        res[linear] = (m.run(cur, 100.0, record=[100.0], dt_max=1.0, dt_plateau=(1.0, 1.0), scheme="euler"), m.nsteps, m.nrej)
     (a, na, ra_), (b, nb, rb_) = res["direct"], res["krylov"]
     assert (na, ra_) == (nb, rb_) == (100, 0)
     np.testing.assert_allclose(b[0]["x"], a[0]["x"], rtol=0, atol=1e-6 * np.max(np.abs(a[0]["x"])))

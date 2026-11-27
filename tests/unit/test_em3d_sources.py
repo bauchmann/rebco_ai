@@ -61,8 +61,8 @@ def test_helmholtz_pair_is_a_uniform_field_for_a_small_strip():
     kw = dict(record=[0.25, 0.75], dt_max=0.025)
     a = Model3D(mesh(), law, sources=helmholtz(R))
     assert np.allclose(a.src_B.sum(axis=0), [0.0, 0.0, Bc], rtol=0, atol=1e-5 * Bc)
-    ra = a.run(None, 0.75, source_currents=I, **kw)
-    rb = Model3D(mesh(), law).run(lambda t: np.array([0.0, 0.0, Bc * I(t)[0]]), 0.75, **kw)
+    ra = a.run(None, 0.75, source_currents=I, **kw, scheme="euler")
+    rb = Model3D(mesh(), law).run(lambda t: np.array([0.0, 0.0, Bc * I(t)[0]]), 0.75, **kw, scheme="euler")
     for u, v in zip(ra, rb, strict=True):
         assert np.max(np.abs(u["T"] - v["T"])) < 1e-5 * np.abs(v["T"]).max()
         assert u["Q"] == pytest.approx(v["Q"], rel=1e-5) and u["Wext"] == pytest.approx(v["Wext"], rel=1e-5)
@@ -73,7 +73,7 @@ def test_helmholtz_pair_is_a_uniform_field_for_a_small_strip():
     X = np.array([[0.0, 0.0, 0.05]])
     assert a.field_at(ra[0]["x"], X, source_currents=I(0.25))[0, 2] == pytest.approx(0.02, rel=2e-3)
     with pytest.raises(ValueError, match="no sources"):
-        Model3D(mesh(), law).run(None, 0.1, source_currents=I)
+        Model3D(mesh(), law).run(None, 0.1, source_currents=I, scheme="euler")
 
 
 def mutual_of_coaxial_circles(a, b, d):

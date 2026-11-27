@@ -46,7 +46,7 @@ def test_copper_under_two_filaments_matches_the_research_code(name, path):
     c = REF["cases"][name]
     m = build(c["rc"], **({} if path == "dense" else dict(compress=dict(tol=1e-10))))
     assert (m.nT, m.npsi, m.nV, m.N) == (115, 208, 210, 533)  # psi pinned once per sheet, V once for the connected three
-    r = m.run(FIELD, 0.4, record=[0.4], dt_max=0.04)[-1]
+    r = m.run(FIELD, 0.4, record=[0.4], dt_max=0.04, scheme="euler")[-1]
     T, K, V = np.array(c["T"]), np.array(c["sigma"]), np.array(c["V"])
     assert np.max(np.abs(r["T"] - T)) < 1e-7 * np.abs(T).max()
     assert np.max(np.abs(m.K(r["x"]) - K)) < 1e-7 * np.abs(K).max()
@@ -60,7 +60,7 @@ def test_copper_under_two_filaments_matches_the_research_code(name, path):
 def test_energy_balance_and_charge_with_contacts():
     """Implicit Euler's identity with the contact loss in it, to rounding, and the conservation of charge."""
     m = build(0.05)
-    r = m.run(FIELD, 0.4, record=[0.2, 0.4], dt_max=0.04)
+    r = m.run(FIELD, 0.4, record=[0.2, 0.4], dt_max=0.04, scheme="euler")
     for q in r:
         assert q["Wext"] == pytest.approx(q["Q"] + q["Qc"] + q["W"] + q["Dnum"], rel=1e-10)
         assert q["Qc"] > 0.05 * q["Q"] and q["Qctr"] > 0.0
@@ -78,8 +78,8 @@ def test_limits_of_the_contact_resistance():
     rises as the contact gets better, and with it the coupling of the filaments through the copper (the moment
     of the screening currents grows)."""
     kw = dict(record=[0.4], dt_max=0.04)
-    none = build(1.0, contacts=False).run(FIELD, 0.4, **kw)[-1]
-    out = {rc: build(rc).run(FIELD, 0.4, **kw)[-1] for rc in (1e6, 5.0, 0.05)}
+    none = build(1.0, contacts=False).run(FIELD, 0.4, **kw, scheme="euler")[-1]
+    out = {rc: build(rc).run(FIELD, 0.4, **kw, scheme="euler")[-1] for rc in (1e6, 5.0, 0.05)}
     assert np.max(np.abs(out[1e6]["T"] - none["T"])) < 1e-5 * np.abs(none["T"]).max()
     assert out[1e6]["contact_current"][0] < 1e-4 * out[5.0]["contact_current"][0] < 1e-4 * out[0.05]["contact_current"][0]
     mz = [abs(out[rc]["m"][2]) for rc in (1e6, 5.0, 0.05)]
@@ -89,10 +89,10 @@ def test_limits_of_the_contact_resistance():
 
 def test_other_newton_and_scheme_with_contacts(tmp_path):
     """The primal-dual Newton and BDF2 go through the same contact equations; the run report names them."""
-    ref = build(0.05).run(FIELD, 0.4, record=[0.4], dt_max=0.04)[-1]
+    ref = build(0.05).run(FIELD, 0.4, record=[0.4], dt_max=0.04, scheme="euler")[-1]
     pd = build(0.05)
     pd.newton = "pd"
-    r = pd.run(FIELD, 0.4, record=[0.4], dt_max=0.04)[-1]
+    r = pd.run(FIELD, 0.4, record=[0.4], dt_max=0.04, scheme="euler")[-1]
     assert np.max(np.abs(r["T"] - ref["T"])) < 1e-8 * np.abs(ref["T"]).max() and np.max(np.abs(r["potential"] - ref["potential"])) < 1e-7 * np.abs(ref["potential"]).max()
     fine = build(0.05).run(FIELD, 0.4, record=[0.4], dt_max=0.005, scheme="bdf2")[-1]
     with RunReport("contact", purpose="unit test", path=tmp_path / "r.html") as rep:

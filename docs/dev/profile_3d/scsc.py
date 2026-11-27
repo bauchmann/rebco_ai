@@ -41,7 +41,7 @@ else:
     model.newton = opt.get("newton", "primal")
     T = 1.0 / f
     t1 = time.perf_counter()
-    out = model.run(lambda t: np.array([Bm * np.sin(2 * np.pi * f * t), 0.0, 0.0]), 1.25 * T, record=[0.25 * T, 1.25 * T], dt_max=T / steps)
+    out = model.run(lambda t: np.array([Bm * np.sin(2 * np.pi * f * t), 0.0, 0.0]), 1.25 * T, record=[0.25 * T, 1.25 * T], dt_max=T / steps, scheme="euler")
     Q = (out[1]["Qtr"] - out[0]["Qtr"]) / L
     try:
         meas = scsc.measured_loss(Bm, f)

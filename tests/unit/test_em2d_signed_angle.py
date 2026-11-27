@@ -124,7 +124,7 @@ def test_a_face_to_face_pair_carrying_current():
         m = stack(faces, law=law)
         m.update_kc(np.zeros(m.N), 0.0)
         Ic = np.array([np.sum((m.kc * m.h)[m.esheet == k]) for k in range(2)])
-        out = m.run(lambda t: 0.6 * Ic * min(t, 1.0), 1.0, record=[1.0], dt_max=0.1)[-1]
+        out = m.run(lambda t: 0.6 * Ic * min(t, 1.0), 1.0, record=[1.0], dt_max=0.1, scheme="euler")[-1]
         return m, Ic, np.array([out["Qel"][m.esheet == k].sum() for k in range(2)])
 
     m, Ic, Q = run(PowerLaw(KcFromFit(FIT, signed=True), n=25.0), [1, -1])
@@ -134,5 +134,5 @@ def test_a_face_to_face_pair_carrying_current():
     picard = stack([1, -1])
     picard.jc_newton = False
     picard.update_kc(np.zeros(picard.N), 0.0)
-    op = picard.run(lambda t: 0.6 * Ic * min(t, 1.0), 1.0, record=[1.0], dt_max=0.1)[-1]
+    op = picard.run(lambda t: 0.6 * Ic * min(t, 1.0), 1.0, record=[1.0], dt_max=0.1, scheme="euler")[-1]
     assert np.array([op["Qel"][picard.esheet == k].sum() for k in range(2)]) == pytest.approx(Q, rel=2e-2)  # Kc lagged: the same answer

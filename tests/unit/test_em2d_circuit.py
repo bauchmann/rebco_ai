@@ -86,10 +86,10 @@ def test_cartesian_ladder_charge_and_extraction_match_the_old_code(linear):
     np.testing.assert_allclose(m.inductance_uniform(), ref["L_uniform"], rtol=1e-10)
     IT = lambda t: 400.0 * min(t / 0.5, 1.0)
     net = TurnLadder(m.nc, range(N), R, loops=[N], mult=2, I_T=IT)
-    out = m.run_circuit(net, 0.5, dt0=5e-3, growth=1.3, dt_max=0.1, record_all=True)[1:]
-    out += m.run_circuit(net, 1.5, t_start=0.5, state=m.last, dt0=1e-2, growth=1.3, dt_max=0.3, record_all=True)[1:]
+    out = m.run_circuit(net, 0.5, dt0=5e-3, growth=1.3, dt_max=0.1, record_all=True, scheme="euler")[1:]
+    out += m.run_circuit(net, 1.5, t_start=0.5, state=m.last, dt0=1e-2, growth=1.3, dt_max=0.3, record_all=True, scheme="euler")[1:]
     net.extract(1e-4, DiodeString(1e-3, 1e-6))
-    out += m.run_circuit(net, 2.5, t_start=1.5, state=dict(m.last, z=[IT(1.5)]), dt0=1e-3, growth=1.3, dt_max=0.2, record_all=True)[1:]
+    out += m.run_circuit(net, 2.5, t_start=1.5, state=dict(m.last, z=[IT(1.5)]), dt0=1e-3, growth=1.3, dt_max=0.2, record_all=True, scheme="euler")[1:]
     compare(out, ref["steps"])
     assert m.stats["direct_solves" if linear == "direct" else "gmres"] > 0
     # the terminal current after the switch is a result: it starts at the supply's value and decays
@@ -124,10 +124,10 @@ def test_axisymmetric_no_insulation_pancake_matches_the_old_code(linear):
     np.testing.assert_allclose(R, ref["R"], rtol=1e-12)
     IT = lambda t: 200.0 * min(t / 2.0, 1.0) if t <= 4.0 else 0.0
     net = TurnLadder(m.nc, range(nt), R, mult=2, I_T=IT)
-    out = m.run_circuit(net, 2.0, dt0=0.02, growth=1.3, dt_max=0.25, record_all=True)[1:]
-    out += m.run_circuit(net, 4.0, t_start=2.0, state=m.last, dt0=0.02, growth=1.3, dt_max=0.5, record_all=True)[1:]
-    out += m.run_circuit(net, 4.0 + 1e-3, t_start=4.0, state=m.last, dt0=1e-3, growth=1.0, record_all=True)[1:]
-    out += m.run_circuit(net, 8.0, t_start=4.0 + 1e-3, state=m.last, dt0=5e-3, growth=1.4, dt_max=1.0, record_all=True)[1:]
+    out = m.run_circuit(net, 2.0, dt0=0.02, growth=1.3, dt_max=0.25, record_all=True, scheme="euler")[1:]
+    out += m.run_circuit(net, 4.0, t_start=2.0, state=m.last, dt0=0.02, growth=1.3, dt_max=0.5, record_all=True, scheme="euler")[1:]
+    out += m.run_circuit(net, 4.0 + 1e-3, t_start=4.0, state=m.last, dt0=1e-3, growth=1.0, record_all=True, scheme="euler")[1:]
+    out += m.run_circuit(net, 8.0, t_start=4.0 + 1e-3, state=m.last, dt0=5e-3, growth=1.4, dt_max=1.0, record_all=True, scheme="euler")[1:]
     compare(out, ref["steps"])
     I_end_of_ramp = next(r["I"] for r in out if abs(r["t"] - 2.0) < 1e-9)
     assert np.all(I_end_of_ramp < 200.0) and np.all(I_end_of_ramp > 20.0)  # the turns lag the terminal current
@@ -333,7 +333,7 @@ def test_resistor_rows_and_a_prescribed_neighbour():
     m.linear = "direct"
     R1 = rho * 2 * np.pi * a / w
     net = Diagonal({1: (1.0, Rext, 0.0)}, m.nc)
-    out = m.run_circuit(net, 0.05, currents=lambda t: np.array([1e4 * t, 0.0]), dt0=1e-3, growth=1.0, record_all=True)
+    out = m.run_circuit(net, 0.05, currents=lambda t: np.array([1e4 * t, 0.0]), dt0=1e-3, growth=1.0, record_all=True, scheme="euler")
     I1 = 0.0
     for r0, r1 in pairwise(out):
         dt = r1["t"] - r0["t"]
@@ -356,7 +356,7 @@ def test_free_circuits_need_no_prescribed_value_and_the_others_do():
     _, _, I, _, _, info = m.step_net(x, 0.0, 0.1, presc, net, I, z)
     assert info["ok"] and I[nt - 1] == pytest.approx(3.0, abs=1e-9)
     with pytest.raises(ValueError, match="unknowns z"):
-        m.run_circuit(net, 1.0, state=dict(x=x, u=u, I=I, z=np.zeros(2)))
+        m.run_circuit(net, 1.0, state=dict(x=x, u=u, I=I, z=np.zeros(2)), scheme="euler")
 
 
 # ------------------------------------------------------------------ the time loop and its books
@@ -370,7 +370,7 @@ def test_energy_books_of_a_charge_and_a_discharge_close():
     m.linear = "direct"
     IT = lambda t: 150.0 * min(t / 2.0, 1.0) if t <= 3.0 else 0.0
     net = TurnLadder(m.nc, range(nt), R, mult=2, I_T=IT)
-    out = m.run_circuit(net, 10.0, breakpoints=[2.0, 3.0], record=[3.0, 10.0], dt0=5e-3, growth=1.2, dt_max=lambda t: 0.1 if t < 3.0 else 0.4)
+    out = m.run_circuit(net, 10.0, breakpoints=[2.0, 3.0], record=[3.0, 10.0], dt0=5e-3, growth=1.2, dt_max=lambda t: 0.1 if t < 3.0 else 0.4, scheme="euler")
     tr = m.trace
     assert [r["t"] for r in out] == [3.0, 10.0]
     for r in out:
@@ -407,11 +407,11 @@ def test_an_event_switches_the_network_inside_one_run():
         net1.extract(0.01, diode)
         return [IT(state["t"])]
 
-    out1 = m1.run_circuit(net1, 1.6, events={1.2: switch}, breakpoints=[1.0], record=[1.2, 1.6], dt0=0.01, dt_max=0.1)
+    out1 = m1.run_circuit(net1, 1.6, events={1.2: switch}, breakpoints=[1.0], record=[1.2, 1.6], dt0=0.01, dt_max=0.1, scheme="euler")
     m2, net2 = build()
-    m2.run_circuit(net2, 1.2, breakpoints=[1.0], dt0=0.01, dt_max=0.1)
+    m2.run_circuit(net2, 1.2, breakpoints=[1.0], dt0=0.01, dt_max=0.1, scheme="euler")
     net2.extract(0.01, diode)
-    out2 = m2.run_circuit(net2, 1.6, t_start=1.2, state=dict(m2.last, z=[100.0]), record=[1.6], dt0=0.01, dt_max=0.1)
+    out2 = m2.run_circuit(net2, 1.6, t_start=1.2, state=dict(m2.last, z=[100.0]), record=[1.6], dt0=0.01, dt_max=0.1, scheme="euler")
     assert seen["t"] == pytest.approx(1.2) and len(out1) == 2 and len(out1[0]["z"]) == 1
     np.testing.assert_allclose(out1[-1]["I"], out2[-1]["I"], rtol=1e-9)
     np.testing.assert_allclose(out1[-1]["z"], out2[-1]["z"], rtol=1e-9)
@@ -436,7 +436,7 @@ def test_error_driven_steps_follow_a_decay():
     net = Diagonal({0: (1.0, 0.0, 0.0), 1: (1.0, 0.0, 0.0)}, m.nc)
     err, steps = [], []
     for rtol in (1e-3, 1e-5):
-        out = m.run_circuit(net, t_end, state=state, record=[t_end], dt0=1e-4 * t_end, lte=dict(rtol=rtol, atol=10.0 * rtol))
+        out = m.run_circuit(net, t_end, state=state, record=[t_end], dt0=1e-4 * t_end, lte=dict(rtol=rtol, atol=10.0 * rtol), scheme="euler")
         err.append(np.max(np.abs(out[-1]["I"] - exact)) / np.max(np.abs(exact)))
         steps.append(m.nsteps)
         # the loss is the energy that left, in the trapezoid book to second order

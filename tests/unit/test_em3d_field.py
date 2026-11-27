@@ -126,11 +126,11 @@ def test_strip_with_a_kim_law_in_its_own_field_against_the_2d_solver():
     Ic0 = float(kim(np.zeros(1), np.zeros(1))[0]) * 2 * a
     cur = lambda t: np.array([0.6 * Ic0 * min(t, 1.0)])
     kw = dict(breakpoints=[1.0], record=[1.0, 1.5], dt_max=0.02)
-    o2 = Model2D([mk()], [dict(circuit=0, weight=1.0)]).run(cur, 1.5, dt_plateau=(0.02, 1.0), **kw)
+    o2 = Model2D([mk()], [dict(circuit=0, weight=1.0)]).run(cur, 1.5, dt_plateau=(0.02, 1.0), **kw, scheme="euler")
     mesh = lambda: rect_mesh(xe, np.linspace(0.0, L, 5), periodic=True)
     m3 = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1))
     assert m3.self_field and (m3.kappa_iters, m3.kappa_iters_corner, m3.kappa_tol) == (1, 3, 1e-3)
-    o3 = m3.run(None, 1.5, currents=cur, **kw)
+    o3 = m3.run(None, 1.5, currents=cur, **kw, scheme="euler")
     for r3, r2 in zip(o3, o2, strict=True):
         assert r3["Q"] / L == pytest.approx(r2["Q"], rel=0.01)
     assert 0 < m3.stats["kc_passes"] <= 4  # the two steps without an extrapolation only
@@ -141,16 +141,16 @@ def test_strip_with_a_kim_law_in_its_own_field_against_the_2d_solver():
     np.testing.assert_allclose(r["kc"], kim(Bt, Bn), rtol=2e-3)  # Kc at the extrapolated state against the field of the solution
     assert r["kc"].min() < 0.82 * r["kc"].max() and np.abs(Bt).max() < 1e-9  # a flat sheet has no in-plane self field
     off = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1), self_field=False)
-    o_off = off.run(None, 1.5, currents=cur, **kw)
+    o_off = off.run(None, 1.5, currents=cur, **kw, scheme="euler")
     assert o_off[-1]["Q"] < 0.8 * o3[-1]["Q"] and "Bself" not in o_off[-1]
     # the compressed path has the same loop and the same field evaluation
     comp = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1), compress=dict(tol=1e-8))
-    o_comp = comp.run(None, 1.5, currents=cur, **kw)
+    o_comp = comp.run(None, 1.5, currents=cur, **kw, scheme="euler")
     assert o_comp[-1]["Q"] == pytest.approx(o3[-1]["Q"], rel=1e-5) and comp.stats["gmres_failures"] == 0
     # Kc converged in every step: the same loss within 0.1 % (measured 0.03 %), for 1.5 times the Newton iterations
     conv = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1))
     conv.kappa_iters, conv.kappa_tol = 6, 1e-5
-    o_conv = conv.run(None, 1.5, currents=cur, **kw)
+    o_conv = conv.run(None, 1.5, currents=cur, **kw, scheme="euler")
     assert o_conv[-1]["Q"] == pytest.approx(o3[-1]["Q"], rel=1e-3) and conv.stats["kc_passes"] > 75
     assert conv.stats["newton"] > 1.3 * m3.stats["newton"]
 
@@ -161,7 +161,7 @@ def test_field_at_points_of_a_model():
     law = PowerLaw(KcKim(Jc0=1e10, B0=20e-3), n=25.0)
     m = Model3D(rect_mesh(np.linspace(-2e-3, 2e-3, 9), np.linspace(-6e-3, 6e-3, 25)), law)
     Ba = np.array([0.0, 0.0, 5e-3])
-    r = m.run(lambda t: Ba * t, 1.0, record=[1.0], dt_max=0.1)[-1]
+    r = m.run(lambda t: Ba * t, 1.0, record=[1.0], dt_max=0.1, scheme="euler")[-1]
     X = np.array([[0.0, 0.0, 0.2], [0.15, 0.0, 0.0]])
     B = m.field_at(r["x"], X, B=Ba) - Ba
     mom = r["m"]

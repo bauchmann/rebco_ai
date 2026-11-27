@@ -145,7 +145,7 @@ def test_cartesian_run_with_a_saturating_yoke_matches_the_old_code(linear):
     m = quarter_model()
     m.linear = linear
     cur = lambda t: np.array([min(t, 10.0) * 1200.0])
-    out = m.run(cur, 20.0, breakpoints=[10.0], record=[5.0, 10.0, 20.0], dt_max=5.0, dI_max=600.0, dt_plateau=(0.5, 1.5))
+    out = m.run(cur, 20.0, breakpoints=[10.0], record=[5.0, 10.0, 20.0], dt_max=5.0, dI_max=600.0, dt_plateau=(0.5, 1.5), scheme="euler")
     check_records("cart_quarter_run", out, m)
     for a, (re, im) in zip(out, r["C"], strict=True):  # quarter symmetry about the centre: only a2, a4, ... exist
         close(a["C"].imag, im, 1e-6)
@@ -163,7 +163,7 @@ def test_cartesian_run_with_a_saturating_yoke_matches_the_old_code(linear):
 def test_cartesian_run_with_lagged_kc_matches_the_old_code():
     m = quarter_model()
     m.jc_newton = False
-    out = m.run(lambda t: np.array([min(t, 10.0) * 1200.0]), 10.0, record=[10.0], dt_max=5.0, dI_max=600.0, dt_plateau=(0.5, 1.5))
+    out = m.run(lambda t: np.array([min(t, 10.0) * 1200.0]), 10.0, record=[10.0], dt_max=5.0, dI_max=600.0, dt_plateau=(0.5, 1.5), scheme="euler")
     check_records("cart_quarter_picard", out, m, rel=1e-5)  # the fixed-point loop stops at 1e-4 in Kc
 
 
@@ -246,7 +246,7 @@ def test_energy_balance_with_linear_iron_and_reciprocity():
     assert np.max(np.abs(G - G.T)) < 0.01 * np.max(np.abs(G))  # collocation is symmetric only up to discretisation
     assert np.all(G > 0.1 * (Us.T @ m.M @ Us))  # the iron matters here
     Tp = 4.0
-    out = m.run(lambda t: np.array([6000.0 * np.sin(2 * np.pi * t / Tp)]), 1.25 * Tp, record=[0.25 * Tp, 1.25 * Tp], dt_max=Tp / 200, dt_plateau=(Tp / 200, 1.0))
+    out = m.run(lambda t: np.array([6000.0 * np.sin(2 * np.pi * t / Tp)]), 1.25 * Tp, record=[0.25 * Tp, 1.25 * Tp], dt_max=Tp / 200, dt_plateau=(Tp / 200, 1.0), scheme="euler")
     a, b = out
     Q = b["Q"] - a["Q"]
     assert Q > 0.0
@@ -262,7 +262,7 @@ def test_iron_makes_a_circuit_run_equal_to_a_prescribed_one():
     same Newton system with the circuit border around it."""
     cur = lambda t: 2000.0 * t
     m1 = quarter_model()
-    out1 = m1.run(lambda t: np.array([cur(t)]), 2.0, record=[2.0], dt_max=0.25, dt_plateau=(0.25, 1.0))
+    out1 = m1.run(lambda t: np.array([cur(t)]), 2.0, record=[2.0], dt_max=0.25, dt_plateau=(0.25, 1.0), scheme="euler")
 
     class Source:
         nz, free, mult = 0, [0], 1
@@ -271,7 +271,7 @@ def test_iron_makes_a_circuit_run_equal_to_a_prescribed_one():
             return np.array([I[0] - cur(t)]), np.zeros((1, 1)), np.ones((1, 1)), np.zeros((1, 0))
 
     m2 = quarter_model()
-    out2 = m2.run_circuit(Source(), 2.0, record=[2.0], dt0=0.25, growth=1.0, dt_max=0.25)
+    out2 = m2.run_circuit(Source(), 2.0, record=[2.0], dt0=0.25, growth=1.0, dt_max=0.25, scheme="euler")
     close(out2[-1]["x"], out1[-1]["x"], 1e-6)
     assert out2[-1]["I"][0] == pytest.approx(4000.0, rel=1e-9)
     assert out2[-1]["V"][0] == pytest.approx(-out1[-1]["u"][0], rel=1e-5)
@@ -328,7 +328,7 @@ def test_axisymmetric_run_with_a_saturating_ring_matches_the_old_code():
     sheets = [Sheet((-2e-3, 0.08 + j * 0.15e-3), (2e-3, 0.08 + j * 0.15e-3), law, group=j, ne=12, grade=0.5) for j in range(4)]
     fe = Iron(stored_mesh("axi_barrel_run"), BHCurve(BH_B, BH_H), metric=IronAxisymmetric(order=16))
     m = Model2D(sheets, [dict(circuit=0, weight=1.0) for _ in range(4)], metric="axi", iron=fe)
-    out = m.run(lambda t: np.array([min(t, 10.0) * 80.0]), 30.0, breakpoints=[10.0], record=[5.0, 10.0, 30.0], dt_max=10.0, dI_max=40.0, dt_plateau=(0.5, 1.5))
+    out = m.run(lambda t: np.array([min(t, 10.0) * 80.0]), 30.0, breakpoints=[10.0], record=[5.0, 10.0, 30.0], dt_max=10.0, dI_max=40.0, dt_plateau=(0.5, 1.5), scheme="euler")
     check_records("axi_barrel_run", out, m, rel=1e-6)
     st = m.iron.state
     close(st["A"], r["iron"]["A"], 1e-6)
@@ -560,7 +560,7 @@ def test_structured_meshes():
 def test_run_report_describes_the_iron(tmp_path):
     m = quarter_model()
     with RunReport("iron_test", purpose="sheets in a saturating shell", path=tmp_path / "iron.html") as rep:
-        m.run(lambda t: np.array([1200.0 * t]), 2.0, record=[2.0], dt_max=0.5, dt_plateau=(0.5, 1.0), report=rep)
+        m.run(lambda t: np.array([1200.0 * t]), 2.0, record=[2.0], dt_max=0.5, dt_plateau=(0.5, 1.0), report=rep, scheme="euler")
     # from the report's record, not by searching the page: the page embeds the working tree's diff, in which any
     # string of this repository can occur (a search for a title that no longer existed passed that way)
     rec = rep.rec

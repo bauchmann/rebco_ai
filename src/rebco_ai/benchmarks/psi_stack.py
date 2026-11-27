@@ -41,7 +41,7 @@ def run(verbose=False, dt=1.0, report=None, **over):
     rec = [(nc - 1) * Tp, nc * Tp, (nc - 1) * Tp + Tp / 4]
     if report is not None:
         report.add_inputs(dict(p, dt=dt), group="PSI stack benchmark")
-    out = m.run(cur, nc * Tp, record=rec, dt_max=dt, dt_plateau=(dt, 1.0), verbose=verbose, report=report)
+    out = m.run(cur, nc * Tp, record=rec, dt_max=dt, dt_plateau=(dt, 1.0), verbose=verbose, report=report, scheme="euler")
     by_t = {round(r["t"], 6): r for r in out}
     r0, r1 = by_t[round((nc - 1) * Tp, 6)], by_t[round(nc * Tp, 6)]
     rp = by_t[round((nc - 1) * Tp + Tp / 4, 6)]

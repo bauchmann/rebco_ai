@@ -38,6 +38,7 @@ def run(case, newton="primal", fractions=(1.0, 0.5, 0.25, 0.0), law=LAW, **kw):
         record=[t_end],
         dt_max=dt,
         **({} if cur is None else dict(currents=cur)),
+        scheme="euler",
     )[-1]
     return m, out
 
@@ -99,12 +100,12 @@ def test_compressed_solves_have_a_floor_on_a_flat_top():
     B = lambda t: np.array([0.0, 0.0, MU0 * 2.0 * min(t, 0.2)])
     kw = dict(record=[0.2, 0.6], breakpoints=[0.0, 0.2], dt_max=0.02)
     dense = Model3D(rect_mesh(xe, ye), LAW)
-    od = dense.run(B, 0.6, **kw)
+    od = dense.run(B, 0.6, **kw, scheme="euler")
     comp = Model3D(rect_mesh(xe, ye), LAW, compress=dict(tol=1e-8))
     for newton in ("primal", "pd"):
         comp.newton = newton
         comp.stats.update(gmres_failures=0)
-        oc = comp.run(B, 0.6, **kw)
+        oc = comp.run(B, 0.6, **kw, scheme="euler")
         assert comp.stats["gmres_failures"] == 0 and comp.nrej == 0
         for a, b in zip(oc, od, strict=True):
             assert np.max(np.abs(a["T"] - b["T"])) < 2e-7 * np.abs(b["T"]).max()

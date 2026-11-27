@@ -48,7 +48,7 @@ else:
     if "ordering" in opt:
         m.krylov_compressed["ordering"] = opt["ordering"]
     t1 = time.perf_counter()
-    r = m.run(lambda t: np.array([0.0, 0.0, MU0 * t]), 0.4, record=[0.4], dt_max=0.04)[-1]
+    r = m.run(lambda t: np.array([0.0, 0.0, MU0 * t]), 0.4, record=[0.4], dt_max=0.04, scheme="euler")[-1]
     t2 = time.perf_counter()
     print(f"new: {mesh.Ne} triangles, unknowns T {m.nT} psi {m.npsi} V {m.nV}, setup {t1 - t0:.1f} s, run {t2 - t1:.1f} s, {m.stats}, rejected {m.nrej}")
     print(f"     max |T| {np.abs(r['T']).max()!r}, max V - min V {np.ptp(r['potential']) / MU0!r}")

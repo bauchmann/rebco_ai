@@ -963,7 +963,7 @@ class Model3D:
 
     # ------------------------------------------------------------------------------------------- time loop
     def run(self, B, t_end, t_start=0.0, breakpoints=(), record=None, record_all=False, dt_max=1.0, dt_min=1e-12, dt_corner=None, growth=1.3,
-            x0=None, scheme="euler", on_record=None, callback=None, report=None, verbose=False, currents=None, source_currents=None,
+            x0=None, scheme="bdf2", on_record=None, callback=None, report=None, verbose=False, currents=None, source_currents=None,
             electrode_currents=None, thermal=None):  # fmt: skip
         """B: t -> applied field (3,) in tesla, uniform in space (None: no field). currents: t -> the transport
         current of every terminal (A), default zero. source_currents: t -> the current (A) of every source
@@ -972,8 +972,9 @@ class Model3D:
         (corners of B(t) and of the currents) and ``record`` times; halved when Newton fails and grown back by
         ``growth``.
         dt_corner: the first step after every breakpoint (it then grows by ``growth`` up to dt_max).
-        scheme: "euler" or "bdf2" (second order; an Euler step at the start and after every breakpoint; quote
-        ``Qtr``, not ``Q``). Records carry t, x, T (nodes), B, K and kc (triangles), the moment m (A m^2), the
+        scheme: "bdf2" (the default since 0.38.0: second order; an Euler step at the start and after every
+        breakpoint; quote the trapezoid books, ``Qtr`` and not ``Q``) or "euler" (implicit Euler, first order: the
+        scheme of the reference values up to 0.37.0). Records carry t, x, T (nodes), B, K and kc (triangles), the moment m (A m^2), the
         magnetic energy W, and the books:
           Q, Qtr   loss (J): dt x power at the end of the step, and the trapezoid
           Wext     work of the applied field and of the sources on the currents, -sum x . (b dB + dphi) (rectangle book)
@@ -981,6 +982,9 @@ class Model3D:
           Qc, Qctr loss in the contacts (J), int (V_k - V_l)^2 / rho_c: rectangle and trapezoid books (0 without contacts)
           Qv, Qvtr loss in the volume conductor (J): rectangle and trapezoid books (0 without one)
           Dnum     implicit Euler's numerical dissipation: Wext + Wsrc = Q + Qc + Qv + (W - W_0) + Dnum (nan with bdf2)
+          Wexttr, Wsrctr  the trapezoid books of the two works: with bdf2 the check is that
+                   Wexttr + Wsrctr - (W - W_0) - Qtr - Qctr - Qvtr is small beside the loss (it is not zero, and it
+                   falls with the error of the loss)
         thermal: an ``em3d.quench.Conduction``: the temperature is stepped with the currents and fed back into
         the laws. Records then carry ``temperature`` (per triangle), ``temperature_volume`` (per tetrahedron)
         and ``temperature_nodes`` (the heat model's); ``self.thermal.energy`` is the heat book. With
@@ -1017,13 +1021,13 @@ class Model3D:
         self._heat_prev = self.heat_sources(x) if thermal is not None else None
         _, _, s, E = self.resistive(x)
         P_prev = float((self.mesh.area * E * s).sum())
-        Q = Qtr = Wext = Wsrc = Dnum = Qc = Qctr = Qv = Qvtr = 0.0
+        Q = Qtr = Wext = Wsrc = Dnum = Qc = Qctr = Qv = Qvtr = Wexttr = Wsrctr = Psrc_prev = 0.0
         contact_power = lambda xx: float(xx @ (self.Lc @ xx)) if self.Lc is not None else 0.0
         volume_power = lambda xx: float(xx @ (self.Rvol @ xx)) if self.vol is not None else 0.0
         Pc_prev, Pv_prev = contact_power(x), volume_power(x)
         V = np.zeros(self.nt)
         out, trace = [], dict(t=[t], B=[Bt.copy()], Q=[0.0], Qtr=[0.0], Qctr=[0.0], Qvtr=[0.0], W=[self.energy(x)], m=[self.moment(x)], I=[x[self.N :].copy()], V=[V.copy()])
-        books = lambda: dict(Q=Q, Qtr=Qtr, Wext=Wext, Wsrc=Wsrc, Dnum=Dnum, Qc=Qc, Qctr=Qctr, Qv=Qv, Qvtr=Qvtr)
+        books = lambda: dict(Q=Q, Qtr=Qtr, Wext=Wext, Wsrc=Wsrc, Dnum=Dnum, Qc=Qc, Qctr=Qctr, Qv=Qv, Qvtr=Qvtr, Wexttr=Wexttr, Wsrctr=Wsrctr)
         if report is not None:
             self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max,
                                            dt_corner=dt_corner, growth=growth, record=None if record is None else list(record)))  # fmt: skip
@@ -1108,11 +1112,16 @@ class Model3D:
             Qv += h * pv
             Qvtr += 0.5 * h * (Pv_prev + pv)
             Pv_prev = pv
-            Wext += -float(xn @ (self.b_all @ (B1 - Bt) + (self.src_phi @ (S1 - St) if ns else 0.0)))
+            dflux = self.b_all @ (B1 - Bt) + (self.src_phi @ (S1 - St) if ns else 0.0)
+            Wext += -float(xn @ dflux)
+            Wexttr += -0.5 * float((xn + x) @ dflux)
             V = info["V"]
-            Wsrc += h * float(xn[self.N :] @ V)
+            psrc = float(xn[self.N :] @ V)
             if ne_:  # the supply's work through the electrodes: current in times potential
-                Wsrc += h * float(Ef(t1) @ xn[[el["index"] for el in self.driven]])
+                psrc += float(Ef(t1) @ xn[[el["index"] for el in self.driven]])
+            Wsrc += h * psrc
+            Wsrctr += 0.5 * h * (Psrc_prev + psrc)
+            Psrc_prev = psrc
             dxn = xn - x
             Dnum = float("nan") if bdf else Dnum + 0.5 * float(dxn @ self.Mv(dxn))
             if thermal is not None:

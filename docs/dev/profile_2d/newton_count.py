@@ -39,7 +39,7 @@ for case in opt.get("cases", "3x20,15x4").split(","):
 
     m._lin_solve = lin_solve
     t0 = time.perf_counter()
-    out = m.run(lambda t: np.array([hts14.RAMP_RATE * t]), T, record=[T], dt_max=10.0, dt_plateau=(10.0, 1.0), callback=after_step)
+    out = m.run(lambda t: np.array([hts14.RAMP_RATE * t]), T, record=[T], dt_max=10.0, dt_plateau=(10.0, 1.0), callback=after_step, scheme="euler")
     print(f"{nl:2d} x {ne:2d}  N {m.N:5d}  Newton per step {per}  total {sum(per)}  rejected {m.nrej}  {time.perf_counter() - t0:.1f} s  "
           f"loss {out[-1]['Q']:.4g} J/m", flush=True)  # fmt: skip
     if hist:

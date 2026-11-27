@@ -36,7 +36,7 @@ def ladder(t_end, t0=0.0, state=None, **kw):
     m = pancake()
     I_T = (lambda t: 150.0 * min(t / 0.5, 1.0)) if state is None else (lambda t: 0.0)
     net = TurnLadder(m.nc, range(NT), turn_contact_resistance(1e-8, W, 2 * np.pi * RAD), mult=2, I_T=I_T)
-    out = m.run_circuit(net, t_end, t_start=t0, state=state, breakpoints=[0.5, 0.8], record=[t_end], **kw)[-1]
+    out = m.run_circuit(net, t_end, t_start=t0, state=state, breakpoints=[0.5, 0.8], record=[t_end], **kw, scheme="euler")[-1]
     contacts = float(sum(dt * P["contacts"] for dt, P in zip(m.trace["dt"][1:], m.trace["P"][1:], strict=True)))
     return dict(euler=out["Q"] + contacts, euler_dnum=out["Q"] + contacts + out["Dnum"], trapezoid=out["Qtr"] + out["Enet"]["contacts"], W=out["W"],
                 steps=m.nsteps, last=m.last)  # fmt: skip
@@ -45,7 +45,7 @@ def ladder(t_end, t0=0.0, state=None, **kw):
 def ramp(nstep):
     m = pancake(series=True, ne=16)
     cur = lambda t: np.array([600.0 * min(t, 1.0)])
-    out = m.run(cur, 2.0, breakpoints=[1.0], record_all=True, dt_max=1.0 / nstep, dt_plateau=(1.0 / nstep, 1.0))
+    out = m.run(cur, 2.0, breakpoints=[1.0], record_all=True, dt_max=1.0 / nstep, dt_plateau=(1.0 / nstep, 1.0), scheme="euler")
     t = np.array([o["t"] for o in out])
     p = np.array([-float(o["u"] @ m.group_currents(cur(o["t"]))) for o in out]) * m.n_copies  # power of the supply
     res = []

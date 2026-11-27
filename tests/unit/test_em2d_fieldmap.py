@@ -88,7 +88,7 @@ def test_run_report_shows_geometry_to_scale_and_a_field_map_with_frames(tmp_path
     m = line_current(0.1, iron=Iron(disc_mesh(0.05, nr=4, nt=24), BHCurve.linear(100.0)))
     m.report_options["frames"] = 3
     with RunReport("map_test", purpose="field map in the report", path=tmp_path / "map.html") as rep:
-        m.run(lambda t: np.array([100.0 * t]), 4.0, record=[1.0, 2.0, 3.0, 4.0], dt_max=1.0, dt_plateau=(1.0, 1.0), report=rep)
+        m.run(lambda t: np.array([100.0 * t]), 4.0, record=[1.0, 2.0, 3.0, 4.0], dt_max=1.0, dt_plateau=(1.0, 1.0), report=rep, scheme="euler")
     html = (tmp_path / "map.html").read_text()
     assert [g["title"] for g in rep.rec["geometry"]] == ["Cross-section, conductor and iron: fundamental domain, to scale"]
     titles = [r["title"] for r in rep.rec["results"]]
@@ -99,7 +99,7 @@ def test_run_report_shows_geometry_to_scale_and_a_field_map_with_frames(tmp_path
     assert [fr["name"] for fr in figs[0]["frames"]] == ["1 s", "3 s", "4 s"]
     m.report_options["field_map"] = False
     with RunReport("map_off", purpose="no field map", path=tmp_path / "off.html") as rep2:
-        m.run(lambda t: np.array([100.0 * t]), 1.0, dt_max=1.0, dt_plateau=(1.0, 1.0), report=rep2)
+        m.run(lambda t: np.array([100.0 * t]), 1.0, dt_max=1.0, dt_plateau=(1.0, 1.0), report=rep2, scheme="euler")
     assert not any("Field map" in r["title"] for r in rep2.rec["results"]) and any("Field map" in r["title"] for r in rep.rec["results"])
     bare = line_current(0.02, images=log2d.Images.half_odd_x())
     assert FieldMap(bare, n_max=20).x[0] > 0.0  # a map does not extend beyond a mirror plane

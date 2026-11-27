@@ -30,11 +30,11 @@ def test_shielded_start_keeps_the_full_extrapolation():
     in the list the same steps took 27 iterations instead of 11."""
     cur, kw = (lambda t: np.array([20.6 * t])), dict(record=[20.0], dt_max=10.0)
     a, b = block_coil(FULL), block_coil((1.0, 0.5, 0.25, 0.0))
-    ra, rb = a.run(cur, 20.0, **kw)[-1], b.run(cur, 20.0, **kw)[-1]
+    ra, rb = a.run(cur, 20.0, **kw, scheme="euler")[-1], b.run(cur, 20.0, **kw, scheme="euler")[-1]
     assert np.max(np.abs(ra["x"] - rb["x"])) < 1e-7 * np.abs(ra["x"]).max()
     assert b.stats["newton"] == a.stats["newton"]
     c = block_coil((0.5, 0.25, 0.0))
-    c.run(cur, 20.0, **kw)
+    c.run(cur, 20.0, **kw, scheme="euler")
     assert c.stats["newton"] > 1.5 * a.stats["newton"]  # why 1 is in the default list
 
 
@@ -64,7 +64,7 @@ def test_network_step_with_free_currents():
         m = Model2D(sheets, [dict(circuit=j, weight=1.0) for j in range(nt)], images=log2d.Images.half_even_x(), metric="axi")
         m.predictor_fractions = fractions
         net = TurnLadder(m.nc, range(nt), turn_contact_resistance(1e-8, w, 2 * np.pi * r), I_T=lambda t: 440.0 * min(t / 0.5, 1.0))
-        return m, m.run_circuit(net, 1.0, dt0=5e-3, growth=1.3, dt_max=0.05, record=[0.5, 1.0])
+        return m, m.run_circuit(net, 1.0, dt0=5e-3, growth=1.3, dt_max=0.05, record=[0.5, 1.0], scheme="euler")
 
     (a, ra), (b, rb) = ladder(FULL), ladder((1.0, 0.5, 0.25, 0.0))
     for u, v in zip(ra, rb, strict=True):

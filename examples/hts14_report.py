@@ -24,7 +24,7 @@ record = list(np.linspace(0.0, t_end, 7)[1:])
 with RunReport("hts14_ramp", purpose=f"14 T block-coil benchmark: first ramp to {hts14.RAMP_RATE * t_end / 1e3:.1f} kA with screening currents and nonlinear yoke",
                path="runs/hts14_ramp.html") as rep:  # fmt: skip
     rep.add_inputs(dict(p, cable=hts14.CABLE, blocks=hts14.BLOCKS, y_aperture=hts14.Y_AP, r_ref=hts14.R_REF, yoke=hts14.YOKE), group="benchmark")
-    out = model.run(current, t_end, record=record, dt_max=p["dt_max"], dt_plateau=(p["dt_max"], 1.0), report=rep)
+    out = model.run(current, t_end, record=record, dt_max=p["dt_max"], dt_plateau=(p["dt_max"], 1.0), report=rep, scheme="euler")
     I = np.array([current(r["t"])[0] for r in out])
     mp = [hts14.multipoles(r["C"]) for r in out]
     geo = [hts14.geometric(model, i) for i in I]  # the same currents without screening currents

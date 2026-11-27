@@ -45,7 +45,7 @@ Ipk = float(opt.get("Ipk", 300.0))
 steps = int(opt.get("steps", 100))
 cur = lambda t: np.array([Ipk * min(t, 100.0) / 100.0])
 t0 = time.perf_counter()
-out = m.run(cur, 200.0, breakpoints=[100.0], record=[100.0, 200.0], dt_max=100.0 / steps, dI_max=Ipk / steps, dt_plateau=(100.0 / steps, 1.5))
+out = m.run(cur, 200.0, breakpoints=[100.0], record=[100.0, 200.0], dt_max=100.0 / steps, dI_max=Ipk / steps, dt_plateau=(100.0 / steps, 1.5), scheme="euler")
 t_run = time.perf_counter() - t0
 x = out[-1]["x"]
 print(f"{'old' if old else 'new'} NT {nt} NE {ne}: N {m.N}, setup {t_setup:.2f} s, run {t_run:.2f} s, steps {m.nsteps}, rejected {m.nrej}")

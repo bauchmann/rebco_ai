@@ -54,7 +54,7 @@ def model(metric="axi", compress=None, kind="none", ne=12, npan=10, z0=1.0, law=
 
 
 def ramp(m, I=400.0, **kw):
-    opts = dict(record=[1.5], dt_max=0.05, dt_plateau=(0.05, 1.2))
+    opts = dict(record=[1.5], dt_max=0.05, dt_plateau=(0.05, 1.2), scheme="euler")
     opts.update(kw)
     return m.run(lambda t: np.array([I * min(t, 1.0)]), 1.5, **opts)[-1]
 
@@ -183,7 +183,7 @@ def test_a_circuit_run_matches_the_direct_solve():
         if comp is None:
             m.linear = "direct"
         net = TurnLadder(m.nc, range(nt), R, mult=2, I_T=lambda t: 200.0 * min(t / 2.0, 1.0))
-        out.append((m.run_circuit(net, 3.0, dt0=0.02, growth=1.3, dt_max=0.25, record_all=True), m))
+        out.append((m.run_circuit(net, 3.0, dt0=0.02, growth=1.3, dt_max=0.25, record_all=True, scheme="euler"), m))
     (sa, _), (sb, b) = out
     assert len(sa) == len(sb) and b.stats["gmres_failures"] == 0 and b.stats["sparse_factorisations"] > 0
     Iscale = 200.0
@@ -205,7 +205,7 @@ def test_iron_on_the_compressed_path():
         m = Model2D(sh, [dict(circuit=0, weight=1.0)] * 8, metric="axi", iron=Iron(mesh, BHCurve.linear(500.0), metric="axi"), compress=comp)
         if comp is None:
             m.linear = "direct"
-        out.append((m.run(lambda t: np.array([300.0 * min(t, 1.0)]), 1.5, record=[1.5], dt_max=0.1)[-1], m))
+        out.append((m.run(lambda t: np.array([300.0 * min(t, 1.0)]), 1.5, record=[1.5], dt_max=0.1, scheme="euler")[-1], m))
     (ra, a), (rb, b) = out
     assert a.nsteps == b.nsteps and b.stats["gmres_failures"] == 0
     same(ra, rb)
@@ -262,7 +262,7 @@ def test_the_preconditioner_is_exact_where_nothing_is_truncated(sheet_modes):
     m = Model2D(sh, [dict(circuit=0, weight=1.0)] * 6, images=Images.quarter_odd(), compress=dict(tol=1e-9, leaf=4096))
     m.krylov_compressed["sheet_modes"] = sheet_modes
     assert all(h.nlr == 0 for _, h in m.M.terms)
-    m.run(lambda t: np.array([100.0 * t]), 0.5, record=[0.5], dt_max=0.05)
+    m.run(lambda t: np.array([100.0 * t]), 0.5, record=[0.5], dt_max=0.05, scheme="euler")
     st = m.stats
     assert st["gmres_failures"] == 0 and st["sparse_factorisations"] <= 2
     assert 0 < st["gmres"] <= (2 if sheet_modes else 1) * st["linear_solves"]
@@ -277,12 +277,12 @@ def test_the_sheet_currents_far_field_in_the_preconditioner():
     cur, kw = (lambda t: np.array([20.6 * t])), dict(record=[20.0], dt_max=10.0)
     d = hts14.build(n_lines=3, ne=6, iron=False)
     d.linear = "direct"
-    rd = d.run(cur, 20.0, **kw)[-1]
+    rd = d.run(cur, 20.0, **kw, scheme="euler")[-1]
     its = {}
     for sm in (False, True):
         m = hts14.build(n_lines=3, ne=6, iron=False, compress=dict(tol=1e-8, leaf=32))
         m.krylov_compressed["sheet_modes"] = sm
-        r = m.run(cur, 20.0, **kw)[-1]
+        r = m.run(cur, 20.0, **kw, scheme="euler")[-1]
         assert m.nsteps == d.nsteps and m.stats["gmres_failures"] == 0
         same(rd, r, tol=3e-6)  # ACA at 1e-8 on a state that is almost entirely shielding currents: measured 3e-7
         its[sm] = m.stats["gmres"] / m.stats["linear_solves"]
@@ -298,7 +298,7 @@ def test_field_ops_false_with_a_field_dependent_law():
     operator is built for it."""
     m = model("axi", COMP, law=KIM, field_ops=False)
     assert m.jc_field_dep is False and not isinstance(m.Bxo, CompressedOp)
-    r = m.run(lambda t: np.array([300.0 * t]), 0.4, record=[0.4], dt_max=0.1)[-1]
+    r = m.run(lambda t: np.array([300.0 * t]), 0.4, record=[0.4], dt_max=0.1, scheme="euler")[-1]
     assert r["Q"] > 0.0 and np.all(np.isfinite(r["x"]))
 
 
@@ -323,7 +323,7 @@ def test_a_gmres_failure_warns_and_does_not_factorise_again():
     m.krylov_compressed.update(atol=0.0, m_min=1, m_max=1)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        m.run(lambda t: np.array([400.0 * min(t, 1.0)]), 0.3, record=[0.3], dt_max=0.05)
+        m.run(lambda t: np.array([400.0 * min(t, 1.0)]), 0.3, record=[0.3], dt_max=0.05, scheme="euler")
         warned = [x for x in w if "GMRES did not reach" in str(x.message)]
     st = m.stats
     assert st["gmres_failures"] == st["linear_solves"] > 0

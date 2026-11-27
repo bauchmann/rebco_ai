@@ -1158,10 +1158,11 @@ class Model2D:
 
     def run(self, currents, t_end, t_start=0.0, breakpoints=(), dt_max=10.0, dI_max=None, dt_min=1e-9,
             dt_plateau=(1.0, 1.25), record=None, record_all=False, kappa_iters=3, x0=None, verbose=False,
-            callback=None, on_record=None, progress_s=300.0, lte=None, report=None, thermal=None, scheme="euler", dt_corner=None):  # fmt: skip
+            callback=None, on_record=None, progress_s=300.0, lte=None, report=None, thermal=None, scheme="bdf2", dt_corner=None):  # fmt: skip
         """currents: t -> array of circuit currents (A). Steps land on ``breakpoints`` and ``record`` times.
-        scheme: "euler" (implicit Euler, first order) or "bdf2" (second order; an Euler step at the start,
-        after every breakpoint and where a step is more than twice the one before). With "bdf2" the loss is
+        scheme: "bdf2" (the default since 0.38.0: second order; an Euler step at the start, after every
+        breakpoint and where a step is more than twice the one before) or "euler" (implicit Euler, first
+        order: the scheme of the reference values up to 0.37.0). With "bdf2" the loss is
         the trapezoid book ``Qtr`` (the rectangle book ``Q`` of second-order states is worthless), a thermal
         model receives the trapezoid of the powers, and ``Dnum`` is not defined (nan).
         dI_max: largest change of any circuit current per step (A); on plateaus (no change) steps grow
@@ -1481,9 +1482,9 @@ class Model2D:
 
     def run_circuit(self, net, t_end, t_start=0.0, currents=None, state=None, breakpoints=(), events=None, record=None,
                     record_all=False, dt0=1e-3, dt_max=np.inf, growth=1.3, dt_min=1e-9, lte=None, callback=None,
-                    on_record=None, verbose=False, report=None, thermal=None, scheme="euler"):  # fmt: skip
+                    on_record=None, verbose=False, report=None, thermal=None, scheme="bdf2"):  # fmt: skip
         """Time loop with a circuit network (``em2d.circuit``): charging through contacts, discharges, decays.
-        scheme: "euler" or "bdf2", as in ``run``; the Euler steps of "bdf2" are the first one and the one after
+        scheme: "bdf2" (the default) or "euler", as in ``run``; the Euler steps of "bdf2" are the first one and the one after
         every breakpoint and event. With "bdf2" quote ``Qtr`` and ``Enet``; ``Q`` and ``Dnum`` mean nothing.
 
         net: the network closing the circuits in ``net.free``. currents: t -> (nc,) currents of the other

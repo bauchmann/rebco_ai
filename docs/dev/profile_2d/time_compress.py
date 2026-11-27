@@ -44,7 +44,7 @@ else:
         m.krylov_compressed["sheet_modes"] = bool(int(opt["sheet_modes"]))
 t_setup = time.perf_counter() - t0
 t0 = time.perf_counter()
-out = m.run(lambda t: np.array([20.6 * t]), T, record=[T], dt_max=10.0, dt_plateau=(10.0, 1.0), kappa_iters=3)
+out = m.run(lambda t: np.array([20.6 * t]), T, record=[T], dt_max=10.0, dt_plateau=(10.0, 1.0), kappa_iters=3, scheme="euler")
 t_run = time.perf_counter() - t0
 Cn = out[-1]["C"]
 print(f"{'old' if old else 'new'} {opt}: N {m.N}, setup {t_setup:.1f} s, run {t_run:.1f} s, steps {m.nsteps}, rejected {m.nrej}, "

@@ -54,7 +54,7 @@ def plate_runs(nx, ny, d=0.25e-3, **kw):
     mv = Model3D(STRIP(), SC, volume=TetMesh(*box_tets(xe, ye, np.linspace(-d, 0.0, 2)), RHO), **kw)
     plate = rect_mesh(xe, ye, transform=lambda q: q + np.array([0.0, 0.0, -d / 2]))
     ms = Model3D(join_meshes([STRIP(), plate], regions="part"), {0: SC, 1: Ohmic(RHO / d)})
-    return mv, mv.run(FIELD, 1.25 / F, **run)[-1], ms, ms.run(FIELD, 1.25 / F, **run)[-1]
+    return mv, mv.run(FIELD, 1.25 / F, **run, scheme="euler")[-1], ms, ms.run(FIELD, 1.25 / F, **run, scheme="euler")[-1]
 
 
 def test_thin_copper_plate_as_a_volume_and_as_a_sheet():
@@ -106,6 +106,6 @@ def test_volume_rows_alone_against_the_volume_model():
     np.testing.assert_allclose(m.b_all[m.vol0 : m.N], ref.phi_uniform, rtol=1e-12)
     rate = 0.5  # T/s; the plate's slowest decay time is well below a millisecond here
     tau = ref.modes(1)[0][0]
-    r = m.run(lambda t: np.array([0.0, 0.0, rate * t]), 40 * tau, record=[40 * tau], dt_max=tau)[-1]
+    r = m.run(lambda t: np.array([0.0, 0.0, rate * t]), 40 * tau, record=[40 * tau], dt_max=tau, scheme="euler")[-1]
     P_steady = ref.power(ref.steady_ramp(dBdt=[0.0, 0.0, rate]))
     assert float(r["x"] @ (m.Rvol @ r["x"])) == pytest.approx(P_steady, rel=1e-6)

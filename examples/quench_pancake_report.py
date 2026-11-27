@@ -71,7 +71,7 @@ for name, make in (("adiabatic", adiabatic), ("conduction", conduction)):
         rep.add_inputs(p, group="pancake")
         turns_T = []
         out = model.run(current, p["t_end"], dt_max=0.05, dt_plateau=(1e-5, 1.4), record=[p["t_end"]], thermal=th, report=rep,
-                        callback=lambda m, x, t, acc=turns_T: acc.append([t] + [float(m.T[m.esheet == j].mean()) for j in range(p["turns"])]))  # fmt: skip
+                        callback=lambda m, x, t, acc=turns_T: acc.append([t] + [float(m.T[m.esheet == j].mean()) for j in range(p["turns"])]), scheme="euler")  # fmt: skip
         turns_T = np.array(turns_T)
         rep.add_result("Temperature of every turn", turns_T[:, 0], {f"turn {j + 1}": turns_T[:, 1 + j] for j in range(p["turns"])}, xlabel="t (s)", ylabel="K")
         Tcs = p["T0"] + (p["Tc"] - p["T0"]) * (1.0 - p["current"] / p["Ic_20K"])

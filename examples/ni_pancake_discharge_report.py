@@ -49,7 +49,7 @@ with RunReport("ni_pancake_discharge", purpose="no-insulation double pancake: ch
     bore = []
     out = model.run_circuit(net, t_switch + p["t_after"], breakpoints=[p["t_ramp"]], events={t_switch: open_supply}, record=[p["t_ramp"], t_switch],
                             dt0=1e-2, dt_max=lambda t: 0.25 if t < p["t_ramp"] else 1.0, growth=1.1, thermal=th,
-                            callback=lambda m, s: bore.append((s["t"], float(m.bz_axis(s["x"], 0.0)[0]))), report=rep)  # fmt: skip
+                            callback=lambda m, s: bore.append((s["t"], float(m.bz_axis(s["x"], 0.0)[0]))), report=rep, scheme="euler")  # fmt: skip
     t, b = np.array(bore).T
     it = model.trace["IT"][1:]
     b_per_amp = float(model.bz_axis(model.Uinc @ np.ones(model.ns), 0.0)[0])  # every turn carrying 1 A

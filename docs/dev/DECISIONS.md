@@ -175,7 +175,10 @@ contacts, periodic cables, iron and magnets, thermal, volume eddy currents). Ben
   is a sheet (stream function) joined to a volume conductor (eddy currents and current transfer through a
   contact) with heat in both: the coupled operator of stage 6 plus 3D thermal.
 - **BDF2 becomes the default time integration** once the finest-mesh benchmark run has finished cleanly
-  (2026-11-27, "After the big run").
+  (2026-11-27, "After the big run"). **Done in 0.38.0** (confirmed the same day: "then the 3D heat and BDF2
+  default"): `Model2D.run`, `run_circuit`, `Model3D.run`. Everything that had a documented number names
+  `scheme="euler"`. Left open and put to the user: whether `dt_corner` gets a default with it (KNOWN_ISSUES
+  0.38.0: without it the loss after a hold is +14 % at 10 steps in 3D, with it -0.3 %).
 
 ## D17 — After the review of the 3D benchmarks (2026-11-27, B. Auchmann)
 Answers to the decisions listed in `REVIEW_2026-11-27.md`, section 6:

@@ -119,7 +119,7 @@ def test_two_soldered_tubes_against_the_line_model(transfer_length):
     m = Model3D(mesh, {0: Ohmic(Rs1), 1: Ohmic(Rs2)}, contacts=[dict(regions=(0, 1), rho=rho_c, gap=1.5 * d)],
                 electrodes=[dict(name="lead", sheet_nodes=lambda p: (p[:, 2] < -a + 1e-9) & (rad(p) < R + d / 2)),
                             dict(name="ground", sheet_nodes=lambda p: (p[:, 2] > Lo + b - 1e-9) & (rad(p) > R + d / 2), ground=True)])  # fmt: skip
-    r = m.run(None, 20e-3, breakpoints=[2e-3], record=[20e-3], dt_max=2e-3, electrode_currents=lambda t: np.array([I0 * min(t / 2e-3, 1.0)]))[-1]
+    r = m.run(None, 20e-3, breakpoints=[2e-3], record=[20e-3], dt_max=2e-3, electrode_currents=lambda t: np.array([I0 * min(t / 2e-3, 1.0)]), scheme="euler")[-1]
     assert r["electrode_potential"]["lead"] == pytest.approx(I0 * two_lines(r1, r2, g, a, Lo, b), rel=0.012)
     assert m.contacts[0]["area"] == pytest.approx(2 * np.pi * (R + d / 2) * Lo, rel=0.02)
     assert r["contact_net_current"][0] == pytest.approx(I0, rel=1e-9) and abs(balance(r)) < 1e-8
@@ -165,7 +165,7 @@ def test_spiral_with_turn_to_turn_contact_against_the_ladder(rho_c):
                 contacts=[dict(regions=(0, 0), rho=rho_c, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)],
                 electrodes=[dict(name="inner", sheet_nodes=lambda p: rad(p) < r0 + 1e-9),
                             dict(name="outer", sheet_nodes=lambda p: rad(p) > r0 + pitch * turns - 1e-9, ground=True)])  # fmt: skip
-    r = m.run(None, 0.2, breakpoints=[0.02], record=[0.2], dt_max=0.02, electrode_currents=lambda t: np.array([I0 * min(t / 0.02, 1.0)]))[-1]
+    r = m.run(None, 0.2, breakpoints=[0.02], record=[0.2], dt_max=0.02, electrode_currents=lambda t: np.array([I0 * min(t / 0.02, 1.0)]), scheme="euler")[-1]
     U = r["electrode_potential"]["inner"]
     assert U == pytest.approx(I0 * spiral_line(r0, pitch, turns, w, Rs, rho_c), rel=4e-3)
     assert abs(balance(r)) < 1e-6
@@ -218,7 +218,7 @@ def test_tube_soldered_round_a_copper_rod_against_the_line_model():
                 contacts=[dict(regions=(0, "volume"), rho=2 * np.pi * (R + d / 2) / g, gap=2.5 * d)],
                 electrodes=[dict(name="lead", sheet_nodes=lambda p: p[:, 2] < -a + 1e-9),
                             dict(name="ground", volume_nodes=lambda p: p[:, 2] > Lo + b - 1e-9, ground=True)])  # fmt: skip
-    r = m.run(None, 20e-3, breakpoints=[2e-3], record=[20e-3], dt_max=2e-3, electrode_currents=lambda t: np.array([I0 * min(t / 2e-3, 1.0)]))[-1]
+    r = m.run(None, 20e-3, breakpoints=[2e-3], record=[20e-3], dt_max=2e-3, electrode_currents=lambda t: np.array([I0 * min(t / 2e-3, 1.0)]), scheme="euler")[-1]
     U = r["electrode_potential"]["lead"]
     assert U == pytest.approx(I0 * two_lines(r1, r2, g, a, Lo, b), rel=0.012)
     assert m.contacts[0]["area"] == pytest.approx(2 * np.pi * (R + d / 2) * Lo, rel=0.01)

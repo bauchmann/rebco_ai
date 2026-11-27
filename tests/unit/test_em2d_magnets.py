@@ -181,13 +181,13 @@ def test_energy_of_a_current_ramped_next_to_a_magnet():
         st0 = m.iron_state(np.zeros(m.N))
         W0 = m.energy_total(np.zeros(m.N), st0)
         assert W0 > 0.0 and W0 == pytest.approx(fe.iron_energy_correction(st0))
-        r = m.run(lambda t: np.array([300.0 * min(t, 1.0)]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0))[-1]
+        r = m.run(lambda t: np.array([300.0 * min(t, 1.0)]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0), scheme="euler")[-1]
         interaction = float((m.Dx @ r["x"]) @ fe.Ar_sheets(st0)) * m.n_copies
         assert abs(interaction) > 5 * r["Wsrc"] > 0.0 and r["Q"] > 0.0
         defect.append((r["Wsrc"] - r["Q"] - (r["Wtot"] - W0) - r["Dnum"]) / interaction)
         if n == 6:
             plain = Model2D(m.sheets, m.groups, iron=Iron(magnet_and_plate(n=6)[0], {0: BHCurve.linear(500.0), 1: PermanentMagnet((0.0, 0.0), mu_r=1.05)}))
-            rp = plain.run(lambda t: np.array([300.0 * min(t, 1.0)]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0))[-1]
+            rp = plain.run(lambda t: np.array([300.0 * min(t, 1.0)]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0), scheme="euler")[-1]
             assert rp["Wsrc"] == pytest.approx(r["Wsrc"], rel=1e-9) and rp["Wsrc"] == pytest.approx(rp["Q"] + rp["Wtot"] + rp["Dnum"], rel=1e-7)
     assert abs(defect[0]) < 1e-3 and abs(defect[1]) < abs(defect[0]) / 3.0
 
@@ -202,12 +202,12 @@ def test_a_static_magnet_induces_nothing_and_a_ramped_one_does():
     st = m.iron_state(np.zeros(m.N))
     bx, by = fe.B_sheets(st)
     assert 0.1 < np.hypot(bx, by).mean() < 0.5
-    out = m.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.25)[-1]
+    out = m.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.25, scheme="euler")[-1]
     assert np.abs(out["x"]).max() < 1e-9 and out["Q"] == 0.0
     assert m.kc.max() < 0.85 * kim.kc(np.zeros(1), np.zeros(1), None)[0]  # measured: 0.71 to 0.81 of the zero-field value
     mz, _ = tape_by_magnet(scale=lambda t: min(t, 1.0), law=kim)
     assert mz.iron.magnet_factor(0.25) == 0.25 and np.abs(mz.iron.B_sheets(mz.iron_state(np.zeros(mz.N), t=0.0))[0]).max() == 0.0
-    oz = mz.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0))[-1]
+    oz = mz.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0), scheme="euler")[-1]
     assert np.abs(oz["x"]).max() > 1.0 and oz["Q"] > 0.0 and abs(oz["I"][0]) < 1e-9  # screening currents, no net current
     assert np.sqrt(mz.iron.state["b2"]).max() == pytest.approx(np.sqrt(st["b2"]).max(), rel=0.05)  # the same magnet (plus the tape's small field)
 
@@ -233,7 +233,7 @@ def test_regions_materials_and_the_report(tmp_path):
     assert info["remanence_T"] == [0.0, 1.3] and info["mu_r"] == 1.05 and "data sheet X" in info["source"]["citation"]
     m, _ = tape_by_magnet()
     with RunReport("magnet_test", purpose="a tape next to a magnet and an iron plate", path=tmp_path / "magnet.html") as rep:
-        m.run(lambda t: np.array([100.0 * t]), 0.2, record=[0.2], dt_max=0.1, report=rep)
+        m.run(lambda t: np.array([100.0 * t]), 0.2, record=[0.2], dt_max=0.1, report=rep, scheme="euler")
     roles = [mt["role"] for mt in rep.rec["materials"]]
     assert any("permanent magnet" in r for r in roles) and any("iron" in r for r in roles)
     iron = rep.rec["geometry"][0]["params"]["iron"]

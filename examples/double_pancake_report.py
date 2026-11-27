@@ -33,7 +33,7 @@ with RunReport("double_pancake", purpose="axisymmetric double pancake: ramp to 3
     bore = []  # (t, Bz at the centre): recorded at every step
     model_cb = lambda m, x, t: bore.append((t, float(m.bz_axis(x, 0.0)[0])))
     out = model.run(current, t_end, breakpoints=[p["t_ramp"]], record=[p["t_ramp"], t_end], dI_max=p["I_max"] / p["steps_ramp"],
-                    dt_max=100.0, dt_plateau=(1.0, 1.3), callback=model_cb, report=rep)  # fmt: skip
+                    dt_max=100.0, dt_plateau=(1.0, 1.3), callback=model_cb, report=rep, scheme="euler")  # fmt: skip
     t, b = np.array(bore).T
     hold = t >= p["t_ramp"]
     rep.add_result("Field at the centre of the bore during the hold", t[hold] - p["t_ramp"], {"Bz(0, 0) - Bz at the end of the ramp (mT)": 1e3 * (b[hold] - b[hold][0])},

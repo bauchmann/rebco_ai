@@ -41,8 +41,8 @@ with RunReport("pancake_in_iron", purpose="axisymmetric pancake inside a saturat
     rep.add_inputs(dict(p, bh_B_T=bh_B, bh_H_A_per_m=bh_H), group="pancake and ring")
     hist = []
     probe = lambda m, x, t: hist.append((t, float(current(t)[0]), float(m.bz_axis(x, 0.0, iron_state=m.iron.state)[0]), float(np.sqrt(m.iron.state["b2"].max()))))
-    out = model.run(current, t_end, callback=probe, report=rep, **kw)
-    out0 = bare.run(current, t_end, **kw)
+    out = model.run(current, t_end, callback=probe, report=rep, **kw, scheme="euler")
+    out0 = bare.run(current, t_end, **kw, scheme="euler")
     t, I, bz, bmax = np.array(hist).T
     b_bare = float(bare.bz_axis(bare.Uinc @ np.ones(bare.ns), 0.0)[0])  # T per ampere without iron, uniform current
     ramp = t <= p["t_ramp"]

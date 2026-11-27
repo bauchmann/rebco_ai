@@ -50,7 +50,7 @@ else:
         if k in opt:
             m.krylov_compressed[k] = type(m.krylov_compressed[k])(float(opt[k]))
     t1 = time.perf_counter()
-    out = m.run(lambda t: np.array([0.0, 0.0, MU0 * h(t)]), t_end, record=[t_end], dt_max=t_end / steps)[-1]
+    out = m.run(lambda t: np.array([0.0, 0.0, MU0 * h(t)]), t_end, record=[t_end], dt_max=t_end / steps, scheme="euler")[-1]
     t2 = time.perf_counter()
     print(f"new: {m.mesh.Ne} triangles, {m.N} unknowns, setup {t1 - t0:.1f} s, run {t2 - t1:.1f} s, {m.stats}, matvecs {m.cop.n_matvec}, {m.cop.megabytes():.0f} MB")
     print(f"     dissipated (in units of mu0) {out['Q'] / MU0!r}, max |T| {np.abs(out['T']).max()!r}")

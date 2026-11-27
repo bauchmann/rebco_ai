@@ -87,7 +87,7 @@ def test_normal_zone_along_a_tape_against_the_same_laws_in_one_dimension(tmp_pat
     got = []
     with RunReport("em3d_quench_test", purpose="a normal zone along a tape", path=tmp_path / "nz.html") as rep:
         r = m.run(None, nsteps * dt, dt_max=dt, x0=x0, electrode_currents=lambda t: np.array([I]), thermal=th, record=[nsteps * dt], report=rep,
-                  callback=lambda model, x, t: got.append((front(sh.p[mid, 0], model.thermal.Tn[mid]), model.thermal.Tn.max())))[-1]  # fmt: skip
+                  callback=lambda model, x, t: got.append((front(sh.p[mid, 0], model.thermal.Tn[mid]), model.thermal.Tn.max())), scheme="euler")[-1]  # fmt: skip
     got = np.array(got)
     assert m.nsteps == nsteps and m.nrej == 0
     t = dt * np.arange(1, nsteps + 1)
@@ -143,7 +143,7 @@ def test_what_has_no_thermal_model_is_booked_as_unheated():
     """Without a heat block for the bar its loss and its half of the contact's go nowhere, and are booked."""
     m = joint()
     th = Conduction.on_model(m, {0: (HM.Const(k=100.0, cv=2e3), 1e-4)}, T0=4.0, dT_max=1e9)
-    r = m.run(None, 20e-3, breakpoints=[2e-3], record=[20e-3], dt_max=2e-3, electrode_currents=CURRENT, thermal=th)[-1]
+    r = m.run(None, 20e-3, breakpoints=[2e-3], record=[20e-3], dt_max=2e-3, electrode_currents=CURRENT, thermal=th, scheme="euler")[-1]
     assert th.energy["source"] == pytest.approx(r["Q"] + 0.5 * r["Qc"], rel=1e-10)
     assert th.energy["unheated"] == pytest.approx(r["Qv"] + 0.5 * r["Qc"], rel=1e-10)
     assert r["temperature_volume"] == pytest.approx(4.0)
@@ -171,7 +171,7 @@ def test_resistivity_of_the_volume_follows_its_temperature():
     rho0, alpha, cv, I, T0_, dt, n = 1e-8, 0.05, 2e5, 400.0, 10.0, 2e-3, 12  # 500 K/s at the start
     J = I / a**2
     th = Conduction.on_model(m, {}, volume=HM.Const(k=400.0, cv=cv), T0=T0_, rho_volume=lambda T: rho0 * (1 + alpha * (T - T0_)), couple_tol=1e-7, couple_it=30, dT_max=1e9)
-    out = m.run(None, 1e-3 + n * dt, breakpoints=[1e-3], dt_max=dt, record_all=True, electrode_currents=lambda t: np.array([I * min(t / 1e-3, 1.0)]), thermal=th)
+    out = m.run(None, 1e-3 + n * dt, breakpoints=[1e-3], dt_max=dt, record_all=True, electrode_currents=lambda t: np.array([I * min(t / 1e-3, 1.0)]), thermal=th, scheme="euler")
     later = [r for r in out if r["t"] > 1e-3 + 1e-12]  # constant current from here on
     assert len(later) >= n
     u = later[0]["temperature_volume"].mean() - T0_ + 1 / alpha
@@ -189,7 +189,7 @@ def test_resistivity_of_the_volume_follows_its_temperature():
 def test_run_ends_at_the_hot_spot_limit_and_a_big_jump_is_redone():
     m, _, _ = bar_model()
     th = Conduction.on_model(m, {}, volume=HM.Const(k=400.0, cv=2e5), T0=10.0, T_stop=14.0, dT_max=0.5)
-    out = m.run(None, 1.0, breakpoints=[1e-3], dt_max=20e-3, electrode_currents=lambda t: np.array([400.0 * min(t / 1e-3, 1.0)]), thermal=th)
+    out = m.run(None, 1.0, breakpoints=[1e-3], dt_max=20e-3, electrode_currents=lambda t: np.array([400.0 * min(t / 1e-3, 1.0)]), thermal=th, scheme="euler")
     # 0.5 K per ms at 400 A: the steps grow from the corner at 1 ms until one would move more than 2 dT_max = 1 K
     assert m.stopped is not None and "T_stop" in m.stopped["reason"] and m.nrej >= 1
     assert 14.0 <= out[-1]["temperature_volume"].max() < 15.0 and out[-1]["t"] < 0.05

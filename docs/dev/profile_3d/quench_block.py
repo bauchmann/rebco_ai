@@ -73,7 +73,7 @@ def follow(m, x, t):
 t1 = time.perf_counter()
 with RunReport("quench_block", purpose="a REBCO tape soldered on a copper block, quenched by a heater", path=opt.get("report", "quench_block.html")) as rep:
     out = model.run(None, t_end, breakpoints=[10e-3, 12e-3, 14e-3], dt_max=1e-3, dt_corner=1e-4, record=[10e-3, 12e-3, t_end],
-                    electrode_currents=lambda t: np.array([I0 * min(t / 10e-3, 1.0)]), thermal=th, callback=follow, report=rep)  # fmt: skip
+                    electrode_currents=lambda t: np.array([I0 * min(t / 10e-3, 1.0)]), thermal=th, callback=follow, report=rep, scheme="euler")  # fmt: skip
 r, E = out[-1], th.energy
 wall = time.perf_counter() - t1
 loss = r["Q"] + r["Qc"] + r["Qv"]

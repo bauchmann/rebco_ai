@@ -68,7 +68,7 @@ def test_annulus_with_transport_current_matches_the_old_code():
     m = Model2D([Sheet((0.0, R0 - aw), (0.0, R0 + aw), PowerLaw(KcConst(6e5), n=30.0), group=0, ne=40, grade=0.6)],
                 [dict(circuit=0, weight=1.0)], metric="axi")  # fmt: skip
     cur = lambda t: np.array([1200.0 * np.sin(2 * np.pi * t / 4.0)])
-    check("annulus_transport", m.run(cur, 5.0, record=[1.0, 2.0, 5.0], dt_max=0.02, dt_plateau=(0.02, 1.0)), m)
+    check("annulus_transport", m.run(cur, 5.0, record=[1.0, 2.0, 5.0], dt_max=0.02, dt_plateau=(0.02, 1.0), scheme="euler"), m)
     np.testing.assert_allclose(m.M[:5, :5], REF["annulus_M"], rtol=1e-10)
     assert m.energy(m.shielded_state(np.array([100.0]))) == pytest.approx(REF["annulus_energy_shielded"], rel=1e-9)
     np.testing.assert_allclose(m.inductance_uniform(), REF["annulus_L_uniform"], rtol=1e-10)
@@ -77,7 +77,7 @@ def test_annulus_with_transport_current_matches_the_old_code():
 def test_band_in_an_axial_field_matches_the_old_code():
     m = band(PowerLaw(KcConst(1e5), n=40.0), 0.0)
     m.Bext = lambda t: (0.05 * t, 0.0)
-    out = m.run(lambda t: np.array([0.0]), 2.4, record=[0.6, 1.2, 2.4], dt_max=0.02, dt_plateau=(0.02, 1.0))
+    out = m.run(lambda t: np.array([0.0]), 2.4, record=[0.6, 1.2, 2.4], dt_max=0.02, dt_plateau=(0.02, 1.0), scheme="euler")
     check("cone_field", out, m, field_time=True)
 
 
@@ -85,7 +85,7 @@ def test_band_in_the_field_of_an_external_ring_matches_the_old_code():
     """A non-uniform applied field through ``aext``: the potential of a coaxial ring with a ramped current."""
     aext = lambda t, z, r: MU0 * 4e4 * t * ring.ring_a_theta(0.05, 0.01, r, z)
     m = band(PowerLaw(KcConst(1e5), n=40.0), 0.0, aext=aext)
-    out = m.run(lambda t: np.array([0.0]), 2.4, record=[0.6, 1.2, 2.4], dt_max=0.02, dt_plateau=(0.02, 1.0))
+    out = m.run(lambda t: np.array([0.0]), 2.4, record=[0.6, 1.2, 2.4], dt_max=0.02, dt_plateau=(0.02, 1.0), scheme="euler")
     check("cone_aext", out, m, field_time=True)
 
 
@@ -105,7 +105,7 @@ def test_pancake_with_field_dependent_kc_matches_the_old_code(name, circuit, new
     m = pancake(circuit)
     m.jc_newton = newton
     ramp = lambda t: np.array([min(t, 10.0) * 60.0])
-    check(name, m.run(ramp, 60.0, breakpoints=[10.0], record=[5.0, 10.0, 60.0], dt_max=20.0, dI_max=15.0, dt_plateau=(0.5, 1.5)), m)
+    check(name, m.run(ramp, 60.0, breakpoints=[10.0], record=[5.0, 10.0, 60.0], dt_max=20.0, dI_max=15.0, dt_plateau=(0.5, 1.5), scheme="euler"), m)
     assert m.n_copies == 2
 
 
@@ -118,8 +118,8 @@ def test_the_cartesian_metric_is_the_default_and_unchanged():
     assert not m0.metric.axisym and np.array_equal(m0.hw, m0.h) and np.array_equal(m0.M, m1.M)
     for mm in (m0, m1):
         mm.Bext = lambda t: (0.0, 0.05 * t)
-    o0 = m0.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0))
-    o1 = m1.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0))
+    o0 = m0.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0), scheme="euler")
+    o1 = m1.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0), scheme="euler")
     assert np.array_equal(o0[-1]["x"], o1[-1]["x"]) and o0[-1]["Q"] == o1[-1]["Q"]
     with pytest.raises(ValueError, match="cart"):
         mk(metric="cyl")
@@ -251,7 +251,7 @@ def test_coupled_rings_return_the_voltages_of_their_L_R_network():
     dt = 0.05 * tau
     for linear, tol in (("direct", 1e-9), ("krylov", 1e-6)):
         m.linear = linear
-        out = m.run(cur, 20 * dt, record_all=True, dt_max=dt, dt_plateau=(dt, 1.0))
+        out = m.run(cur, 20 * dt, record_all=True, dt_max=dt, dt_plateau=(dt, 1.0), scheme="euler")
         assert len(out) == 21
         for r0, r1 in pairwise(out):
             want = -(Mref @ (r1["I"] - r0["I"]) / dt + Rref @ r1["I"])
@@ -278,14 +278,14 @@ def test_annulus_recovers_the_cartesian_strip_at_large_radius():
 
     mc = Model2D([Sheet((-aw, 0), (aw, 0), law, group=0, ne=ne, grade=0.6)], [dict(circuit=0, weight=0.0)])
     mc.Bext = lambda t: (0.0, rate * t)
-    mcart = mc.moment(mc.run(lambda t: np.array([0.0]), T, **kw)[-1]["x"])[1]
+    mcart = mc.moment(mc.run(lambda t: np.array([0.0]), T, **kw, scheme="euler")[-1]["x"])[1]
     assert mcart == pytest.approx(-Kc * aw * aw * np.tanh(np.pi * (Bmax / MU0) / Kc), rel=1e-2)
 
     errs = []
     for R in (0.02, 0.2, 2.0):
         ma = Model2D([Sheet((0.0, R - aw), (0.0, R + aw), law, group=0, ne=ne, grade=0.6)], [dict(circuit=0, weight=0.0)], metric="axi")
         ma.Bext = lambda t: (rate * t, 0.0)
-        per_turn = ma.moment_z(ma.run(lambda t: np.array([0.0]), T, **kw)[-1]["x"]) / (2.0 * np.pi * R)
+        per_turn = ma.moment_z(ma.run(lambda t: np.array([0.0]), T, **kw, scheme="euler")[-1]["x"]) / (2.0 * np.pi * R)
         assert per_turn < 0.0  # diamagnetic
         errs.append(abs(per_turn / mcart - 1.0))
     assert errs[2] < 2e-3 and errs[2] < errs[1] < errs[0]
@@ -304,7 +304,7 @@ def test_half_model_with_a_mirror_reproduces_the_full_solenoid():
                    images=log2d.Images.half_even_x())  # fmt: skip
     cur = lambda t: np.array([1500.0 * np.sin(2 * np.pi * t / 4.0)])
     kw = dict(record=[1.0, 3.0], dt_max=0.02, dt_plateau=(0.02, 1.0))
-    of, oh = full.run(cur, 3.0, **kw), half.run(cur, 3.0, **kw)
+    of, oh = full.run(cur, 3.0, **kw, scheme="euler"), half.run(cur, 3.0, **kw, scheme="euler")
     assert (full.n_copies, half.n_copies) == (1, 2) and full.nsteps == half.nsteps
     z = np.array([0.0, 2e-3, 0.02])
     for rf, rh in zip(of, oh, strict=True):
@@ -329,7 +329,7 @@ def test_axisymmetric_energy_balance_and_transport_loss():
     Q = {}
     for metric, p1, p2 in (("axi", (0.0, R - aw), (0.0, R + aw)), ("cart", (-aw, 0.0), (aw, 0.0))):
         m = Model2D([Sheet(p1, p2, law, group=0, ne=100, grade=0.6)], [dict(circuit=0, weight=1.0)], metric=metric)
-        out = m.run(cur, 1.25 * Tp, record=[0.25 * Tp, 1.25 * Tp], dt_max=Tp / 400, dt_plateau=(Tp / 400, 1.0))
+        out = m.run(cur, 1.25 * Tp, record=[0.25 * Tp, 1.25 * Tp], dt_max=Tp / 400, dt_plateau=(Tp / 400, 1.0), scheme="euler")
         Q[metric] = out[-1]["Q"] - out[0]["Q"]
         assert Q[metric] > 0.0
         bal = (out[-1]["Wsrc"] - out[0]["Wsrc"]) - Q[metric] - (out[-1]["W"] - out[0]["W"]) - (out[-1]["Dnum"] - out[0]["Dnum"])

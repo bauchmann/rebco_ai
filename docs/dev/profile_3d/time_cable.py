@@ -43,7 +43,7 @@ else:
     m = Model3D(mesh, laws, images=periodic_images(info["period"], K, axis=2), self_term=4, compress=dict(tol=float(opt.get("tol", 1e-7))))
     m.newton = opt.get("newton", "primal")
     t1 = time.perf_counter()
-    r = m.run(lambda t: np.array([MU0 * Hm * np.sin(2 * np.pi * t), 0.0, 0.0]), t_end, record=[t_end], dt_max=1.0 / steps)[-1]
+    r = m.run(lambda t: np.array([MU0 * Hm * np.sin(2 * np.pi * t), 0.0, 0.0]), t_end, record=[t_end], dt_max=1.0 / steps, scheme="euler")[-1]
     t2 = time.perf_counter()
     print(f"new: {mesh.Ne} triangles, {m.N} unknowns, setup {t1 - t0:.1f} s, run {t2 - t1:.1f} s, {m.stats}, rejected {m.nrej}, {m.cop.megabytes():.0f} MB")
     print(f"     dissipated (trapezoid, units of mu0) {r['Qtr'] / MU0!r}, max |T| {np.abs(r['T']).max()!r}")

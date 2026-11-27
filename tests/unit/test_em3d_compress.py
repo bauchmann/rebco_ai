@@ -80,7 +80,7 @@ def test_transport_current_holes_and_regions_on_the_compressed_path(tmp_path):
     res = []
     for comp in (None, {}):
         m = Model3D(rect_mesh(np.linspace(-a, a, 13), np.linspace(0.0, L, 9), periodic=True), LAW, images=periodic_images(L, 6, axis=1), compress=comp)
-        res.append(m.run(None, 1.0, record=[1.0], dt_max=0.05, currents=cur)[-1])
+        res.append(m.run(None, 1.0, record=[1.0], dt_max=0.05, currents=cur, scheme="euler")[-1])
     assert res[1]["Q"] == pytest.approx(res[0]["Q"], rel=1e-5) and res[1]["V"][0] == pytest.approx(res[0]["V"][0], rel=1e-5)
     assert res[1]["Wsrc"] == pytest.approx(res[1]["Q"] + res[1]["W"] + res[1]["Dnum"], rel=1e-6)
     ring = []

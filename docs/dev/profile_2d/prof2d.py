@@ -28,7 +28,7 @@ else:
     cur = lambda t: np.array([np.interp(t, tr[:, 0], tr[:, 1])])
     pr.enable()
     o = m.run(cur, tr[-1, 0], breakpoints=list(tr[:, 0]), record=rec, dt_max=10.0, dt_plateau=(10.0, 1.0),
-              kappa_iters=3, verbose=False)
+              kappa_iters=3, verbose=False, scheme="euler")
     pr.disable()
     C = o[-1]["C"]; res = dict(Q=[r["Q"] for r in o], B1=C[0].real, b3=1e4 * C[2].real / C[0].real)
 wall = time.time() - t0
