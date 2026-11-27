@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.32.0 (3D volumes: time stepping)
+
+- **`VolumeModel.run(t_end, B=, source_currents=, ...)`**: variable-step BDF2 (or implicit Euler) for a volume
+  conductor, with a uniform field B(t) and/or coil currents. It takes the excitation itself, not its rate: the
+  scheme differences the linked flux. Step control on the local error of the state (`rtol`); `breakpoints` at
+  the corners of the excitation restart at first order. Against the exact modal solution of the same discrete
+  system the error is 6e-4, 7e-5 and 1e-5 of the state for rtol 1e-3, 1e-4, 1e-5; a switched-on sinusoid
+  reaches the frequency-domain state to 2e-3.
+- **Cost on the compressed path:** about 12 GMRES iterations per step, the preconditioner replaced when the
+  step has changed by 1.5. On the dense path the matrix is factorised whenever the step changes, which is
+  nearly every step: dense is for small models.
+- **`rtol` is relative to the largest unknown**, so small parts of the state (a weakly excited region) are
+  resolved to that absolute level only; `atol` adds a floor.
+- **Linear only**: constant resistivity. Books: `Q` (dissipated, trapezoid), `W` (magnetic energy of the eddy
+  currents alone, without the sources' field), `P`.
+- A first version subtracted the source's flux twice when it recovered L x from the step's equation; the run
+  then halved its step for ever. Fixed, and a run that exceeds `max_steps` now stops with an error.
+
 ## 0.31.0 (3D: eddy currents in volume conductors; TEAM 7 runs)
 
 - **`em3d.volume`**: `TetMesh` (tetrahedra, edge elements, tree-cotree gauge, holes), `VolumeModel` (dense or
@@ -36,7 +54,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   `delaunay_ball` are there; anything else comes as nodes and tetrahedra from a mesher (gmsh is not a
   dependency). A ball from `delaunay_ball` is a polyhedron: its eddy-current power is low by about twice its
   volume deficit (-5.6 % at 1827 tetrahedra).
-- **Not ported yet:** time stepping for volumes (the research code's variable-step BDF2), coils in circuits
+- **Not ported yet (time stepping came in 0.32.0):** coils in circuits
   (`volT_circuit`), the coupling with sheets and contacts (`ec3d_*`), which is what the tape on a copper block
   needs. Mirror planes (`sym_planes`) are ported and not tested. A temperature-dependent or nonlinear
   resistivity is not there (rho is per tetrahedron and constant).

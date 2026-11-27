@@ -438,6 +438,8 @@ model = VolumeModel(mesh, sources=[circular_loop(0.1, center=(0, 0, 0.05))], com
 x = model.frequency(50.0, source_currents=[100.0], report=rep)   # complex amplitudes, e^{+i omega t}
 P, B = model.power(x), model.field_at(x, points, source_currents=[100.0])
 ```
+In time: `records = model.run(t_end, source_currents=lambda t: np.array([I(t)]), record=[...], rtol=1e-4)`
+(variable-step BDF2; give the corners of I(t) as `breakpoints`).
 A quantity is `X.real` when the source is at its maximum and `-X.imag` a quarter period later. `compress=None`
 holds L as a dense matrix (a few thousand unknowns). What it cannot do yet: `KNOWN_ISSUES.md`, 0.31.0.
 `docs/dev/profile_3d/team7.py` runs the TEAM 7 benchmark.

@@ -446,6 +446,8 @@ class VolumeModel:
                 self.src_phi[:, k] = mesh.rhs_A(Abar)
         self.phi_uniform = np.column_stack([mesh.rhs_uniform(np.eye(3)[k]) for k in range(3)])  # per tesla along x, y, z
         self.stats = dict(gmres=0, solves=0)
+        self._lu = None
+        self.time_tol = 1e-8  # of the linear solves in ``run``, relative to the right-hand side
 
     def Lv(self, v):
         return self.op.apply(v) if self.compressed else self.L @ v
@@ -511,6 +513,146 @@ class VolumeModel:
             warnings.warn(f"VolumeModel.frequency: GMRES stopped after {it[0]} iterations with a relative residual of {res:.1e} "
                           f"(asked {tol:g}) at {f:g} Hz; the result is not converged.", stacklevel=2)  # fmt: skip
         return x
+
+    # ------------------------------------------------------------------------------------------- time domain
+    def _solve_real(self, c, rhs, x0):
+        """(c L + R) x = rhs for real vectors. Dense: LU, kept while c stays. Compressed: flexible GMRES from x0,
+        preconditioned by a sparse LU of R + c L_near that is replaced when c has moved by more than 1.5."""
+        if not self.compressed:
+            if self._lu is None or self._lu[0] != c:
+                import scipy.linalg as sl
+
+                self._lu = (c, sl.lu_factor(c * self.L + self.R.toarray(), check_finite=False))
+                self.stats["factorisations"] += 1
+            import scipy.linalg as sl
+
+            return sl.lu_solve(self._lu[1], rhs, check_finite=False)
+        from ..linalg.gmres import fgmres
+
+        if self._lu is None or max(c / self._lu[0], self._lu[0] / c) > 1.5:
+            self._lu = (c, spla.splu((self.R + c * self.op.Lnear).tocsc()))
+            self.stats["factorisations"] += 1
+        A = lambda v: c * self.op.apply(v) + self.R @ v
+        r0 = rhs - A(x0)  # solve for the correction to the predictor: its right-hand side is small
+        scale = float(np.linalg.norm(rhs)) + 1e-300
+        dx, its, ok, _ = fgmres(A, self._lu[1].solve, r0, self.time_tol * scale / max(float(np.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale)
+        self.stats["gmres"] += its
+        if not ok:
+            self.stats["gmres_failures"] += 1
+            import warnings
+
+            warnings.warn("VolumeModel.run: GMRES did not converge in 200 iterations; the step is inexact.", stacklevel=3)
+        return x0 + dx
+
+    def run(self, t_end, B=None, source_currents=None, t_start=0.0, x0=None, dt0=None, dt_max=np.inf, rtol=1e-4, atol=0.0,
+            breakpoints=(), record=None, record_all=False, scheme="bdf2", report=None, max_steps=200_000):  # fmt: skip
+        """Time integration of  d/dt (L x + Phi(t)) + R x = 0  from t_start to t_end.
+
+        B: t -> uniform field (3,) in tesla; source_currents: t -> the currents of the sources (A). Only their
+        values are needed, not their rates: the linked flux Phi(t) is differenced by the scheme itself.
+        scheme: "bdf2" (variable-step BDF2; a first-order step at the start and after every breakpoint) or
+        "euler". Step control on the local error of the state, estimated from the difference between the
+        solution and its linear extrapolation: rtol relative to the largest unknown, plus atol. dt0: the first
+        step and the one after a breakpoint (default: 1e-3 of the interval to the next breakpoint).
+        breakpoints: corners of the excitation. record: times at which a record is made (steps land on them);
+        record_all: every step. Records: t, x, P (ohmic power, W), W (magnetic energy of the eddy currents, J),
+        Q (dissipated energy since t_start, trapezoid book, J). Returns the list of records."""
+        if scheme not in ("bdf2", "euler"):
+            raise ValueError("scheme must be 'bdf2' or 'euler'")
+        import time as _time
+
+        tw = _time.time()
+        ns = len(self.sources)
+        Bf = (lambda t_: None) if B is None else (lambda t_: np.asarray(B(t_), float))
+        Sf = (lambda t_: None) if source_currents is None else (lambda t_: np.asarray(source_currents(t_), float).reshape(ns))
+        phi = lambda t_: np.real(self.linked_flux(Bf(t_), Sf(t_)))
+        stops = sorted({t_end, *[b for b in breakpoints if t_start < b < t_end], *([r for r in record if t_start < r <= t_end] if record is not None else [])})
+        corners = set(np.round([b for b in breakpoints if t_start < b < t_end], 12))
+        rec_set = set(np.round(record, 12)) if record is not None else set()
+        x = np.zeros(self.n) if x0 is None else np.asarray(x0, float).copy()
+        t, self._lu = t_start, None
+        self.stats.setdefault("factorisations", 0)
+        self.stats.setdefault("gmres_failures", 0)
+        self.stats.update(steps=0, rejected=0)
+        psi = self.Lv(x) + phi(t)  # L x + Phi: the flux linked with every unknown
+        Lx = psi - phi(t)
+        P = self.power(x)
+        Q = 0.0
+        out, trace = [], dict(t=[t], P=[P], W=[0.5 * float(x @ Lx)], Q=[0.0])
+        mk = lambda: dict(t=t, x=x.copy(), P=P, W=0.5 * float(x @ Lx), Q=Q)
+        if record is None or record_all or round(t, 12) in rec_set:
+            out.append(mk())
+        xm = psim = dtm = None
+        first_dt = lambda t_next: dt0 if dt0 is not None else 1e-3 * (t_next - t)
+        dt = first_dt(stops[0])
+        i_stop = 0
+        while t < t_end * (1 - 1e-14) - 1e-300:
+            if self.stats["steps"] + self.stats["rejected"] > max_steps:
+                raise RuntimeError(f"VolumeModel.run: more than {max_steps} steps at t = {t:.6g} s (the step is {dt:.3g} s)")
+            ts = stops[i_stop]
+            dt = min(dt, dt_max)
+            land = t + dt >= ts * (1 - 1e-12) or ts - (t + dt) < 1e-3 * dt
+            h = ts - t if land else dt
+            tn = ts if land else t + h
+            ph = phi(tn)
+            if xm is None or scheme == "euler":
+                c, hist = 1.0 / h, -psi / h
+                xp = x if xm is None else x + (h / dtm) * (x - xm)
+            else:
+                w = h / dtm
+                a0, a1, a2 = (1 + 2 * w) / (1 + w), -(1 + w), w * w / (1 + w)
+                c, hist = a0 / h, (a1 * psi + a2 * psim) / h
+                xp = x + w * (x - xm)
+            rhs = -c * ph - hist
+            xn = self._solve_real(c, rhs, xp)
+            if xm is not None:
+                w = h / dtm
+                order = 3.0 if scheme == "bdf2" else 2.0
+                est = np.abs(xn - xp).max() * (w / (1 + w) / 3.0 if scheme == "bdf2" else 0.5)
+                err = est / (atol + rtol * max(np.abs(xn).max(), 1e-300))
+                if err > 1.0 and h > 1e-9 * (t_end - t_start):
+                    self.stats["rejected"] += 1
+                    dt = h * max(0.2, 0.9 / err ** (1.0 / order))
+                    continue
+            else:
+                err, order = None, 2.0
+            Lxn = (rhs - self.R @ xn) / c  # (c L + R) x = rhs: L x from the step's own equation, no further product with L
+            Pn = self.power(xn)
+            Q += 0.5 * h * (P + Pn)
+            xm, psim, dtm = x, psi, h
+            x, psi, Lx, P, t = xn, Lxn + ph, Lxn, Pn, tn
+            self.stats["steps"] += 1
+            for k, v in (("t", t), ("P", P), ("W", 0.5 * float(x @ Lx)), ("Q", Q)):
+                trace[k].append(v)
+            if record_all or round(t, 12) in rec_set:
+                out.append(mk())
+            dt = h if err is None else h * min(2.0, max(0.5, 0.9 / max(err, 1e-10) ** (1.0 / order)))
+            if err is None and not land:
+                dt = 2.0 * h  # the first step has no error estimate: grow, the next one is checked
+            if land:
+                i_stop += 1
+                if round(t, 12) in corners and i_stop < len(stops):
+                    xm = psim = dtm = None  # the excitation has a corner here: start again at first order
+                    dt = first_dt(stops[i_stop])
+        if report is not None:
+            if not getattr(report, "_volume_setup", False):
+                self.report_setup(report)
+                report._volume_setup = True
+            report.add_inputs(dict(t_start=t_start, t_end=t_end, scheme=scheme, rtol=rtol, atol=atol, dt0=dt0, dt_max=None if not np.isfinite(dt_max) else dt_max,
+                                   breakpoints=list(breakpoints), record=None if record is None else list(record)), group="time integration")  # fmt: skip
+            tt = np.array(trace["t"])
+            if B is not None:
+                report.add_excitation(tt, {f"B{c_} (T)": np.array([Bf(q)[k] for q in tt]) for k, c_ in enumerate("xyz")}, title="Applied uniform field")
+            if source_currents is not None:
+                report.add_excitation(tt, {f"source {k} (A)": np.array([Sf(q)[k] for q in tt]) for k in range(ns)}, title="Source currents")
+            report.add_result("Ohmic power in the conductor", tt, {"P": trace["P"]}, xlabel="t (s)", ylabel="W")
+            report.add_result("Energy", tt, {"dissipated (trapezoid book)": trace["Q"], "magnetic energy of the eddy currents": trace["W"]}, xlabel="t (s)", ylabel="J")
+            report.add_scalar("[model] dissipated energy", Q, "J")
+            report.add_scalar("[solver] steps", float(self.stats["steps"]), "")
+            report.add_scalar("[solver] rejected steps", float(self.stats["rejected"]), "")
+            report.add_scalar("[solver] wall time of the run", _time.time() - tw, "s")
+        self.trace = {k: np.array(v) for k, v in trace.items()}
+        return out
 
     def current(self, x):
         """Current density per tetrahedron (Nt, 3), A/m^2 (complex for complex x)."""

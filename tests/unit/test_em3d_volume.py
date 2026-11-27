@@ -153,3 +153,63 @@ def test_team7_on_a_coarse_structured_mesh(tmp_path):
     rep.write()
     txt = (tmp_path / "team7.html").read_text()
     assert "ohmic power at 50 Hz" in txt and "tree-cotree gauge" in txt and "TEAM 7 coil" in txt
+
+
+def ball_model(shells=3, **kw):
+    a, sig = 0.02, 5.65e7
+    return VolumeModel(TetMesh(*delaunay_ball(a, shells), 1.0 / sig), **kw)
+
+
+@pytest.mark.parametrize("path", ["dense", "compressed"])
+def test_time_stepping_against_the_exact_modal_solution(path, tmp_path):
+    """A field that starts rising at 2 T/s at t = 0: the discrete system's own exact solution is a sum of
+    decaying modes, so the difference is the time integration alone. Largest error of the state over its final
+    size: measured 6e-4, 7e-5 for rtol 1e-3, 1e-4 with BDF2 (75 and 214 steps), 2e-3 with implicit Euler at
+    1e-4 (329 steps)."""
+    ref = ball_model()
+    tau, V = ref.modes()
+    yinf = (V.T @ (-ref.linked_flux(B=[2.0, 0.0, 0.0]).real)) * tau
+    exact = lambda t: V @ (yinf * (1.0 - np.exp(-t / tau)))
+    scale = np.abs(exact(20e-3)).max()
+    B = lambda t: np.array([2.0 * t, 0.0, 0.0])
+    kw = {} if path == "dense" else dict(compress=dict(tol=1e-8, near_factor=2.0))
+    steps = {}
+    for scheme, rtol, bound in (("bdf2", 1e-3, 2e-3), ("bdf2", 1e-4, 2e-4), ("euler", 1e-4, 5e-3)):
+        m = ball_model(**kw)
+        with RunReport("ball", purpose="unit test", path=tmp_path / f"{scheme}{rtol}.html") as rep:
+            out = m.run(20e-3, B=B, record=[1e-3, 5e-3, 20e-3], rtol=rtol, scheme=scheme, report=rep)
+        assert [r["t"] for r in out] == pytest.approx([1e-3, 5e-3, 20e-3], rel=1e-12)
+        assert max(np.abs(r["x"] - exact(r["t"])).max() for r in out) < bound * scale
+        assert m.stats.get("gmres_failures", 0) == 0
+        steps[(scheme, rtol)] = m.stats["steps"]
+        # the books: dissipated energy against the exact one, the magnetic energy from the step's own L x
+        xe = exact(20e-3)
+        assert out[-1]["W"] == pytest.approx(0.5 * float(xe @ (ref.L @ xe)), rel=5 * bound)
+        tt = np.linspace(0.0, 20e-3, 4001)
+        Pex = np.array([ref.power(exact(q)) for q in tt])
+        assert out[-1]["Q"] == pytest.approx(np.trapezoid(Pex, tt), rel=5 * bound)
+    assert steps[("bdf2", 1e-4)] < steps[("euler", 1e-4)] and steps[("bdf2", 1e-3)] < steps[("bdf2", 1e-4)]
+    assert "Ohmic power in the conductor" in (tmp_path / "bdf20.0001.html").read_text()
+
+
+def test_time_domain_reaches_the_frequency_domain_state():
+    """A sinusoidal field switched on smoothly over one period: after six periods of the slowest decay the
+    state at the source's maximum and a quarter period later are the real part and minus the imaginary part of
+    the frequency-domain solution. A breakpoint where the switching-on ends."""
+    m = ball_model()
+    f = 200.0  # the slowest decay time of the ball is 2.6 ms: half a period
+    w, B0 = 2 * np.pi * f, 0.01
+    ramp = lambda t: 0.5 * (1.0 - np.cos(np.pi * min(t * f, 1.0)))
+    B = lambda t: np.array([0.0, 0.0, B0 * np.cos(w * t) * ramp(t)])
+    t0 = 8.0 / f
+    out = m.run(t0 + 0.25 / f, B=B, breakpoints=[1.0 / f], record=[t0, t0 + 0.25 / f], rtol=1e-5, dt_max=1.0 / (100 * f))
+    X = m.frequency(f, B=[0.0, 0.0, B0])
+    scale = np.abs(X).max()
+    assert np.abs(out[0]["x"] - X.real).max() < 2e-3 * scale and np.abs(out[1]["x"] + X.imag).max() < 2e-3 * scale
+    # the power averaged over the last period is the frequency domain's mean power
+    tr = m.trace
+    last = tr["t"] >= t0 - 0.75 / f
+    mean = np.trapezoid(tr["P"][last], tr["t"][last]) / (tr["t"][last][-1] - tr["t"][last][0])
+    assert mean == pytest.approx(m.power(X), rel=5e-3)
+    with pytest.raises(RuntimeError, match="more than 5 steps"):
+        m.run(1e-2, B=B, max_steps=5)
