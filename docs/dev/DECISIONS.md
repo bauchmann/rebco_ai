@@ -214,6 +214,14 @@ electrode (the block as one potential), which shows nothing inside the block. Bu
 within that, to be revisited if wrong: current is fed through ideal electrodes (node sets at one potential)
 with prescribed currents; a grounded electrode fixes the potential.
 
+## D19 — The two HiTAT presentations (2026-11-27, B. Auchmann)
+- **Amemiya's HiTAT-2 presentation is public: reading the data points from it is allowed.** ("The presentation
+  of Amemiya is also public, so reading the data points from it should be allowed.") This replaces the open
+  point of D17: the SCSC benchmark uses the one-layer cable of that presentation, cited as a presentation, with
+  the values that are plotted there marked as readings of a plot.
+- **Senatore's HiTAT slides were attached on a misunderstanding** (the SuperPower Jc fit was thought to come
+  from them; it comes from FiQuS, D17). Nothing is taken from them, as before.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

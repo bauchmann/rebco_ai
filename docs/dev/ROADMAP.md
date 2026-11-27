@@ -82,7 +82,9 @@ Proposed order, each stage with its reference test and its runtime against the r
       current, waveforms, AC loss, moment). References: Brandt-Indenbom strip in 3D (A1), image sums (A3),
       striated tape against the 2D long-tape result (B1), the research code's regression tests
 - [ ] 2. Resistive contacts between sheets with the exact mortar (`surfT_contact`, `mortar`): B2, B3
-- [ ] 3. Periodic multi-strand cables (`surfT_pc`): G1 to G7
+- [~] 3. (0.29.0: helical cable meshes. 0.35.0: frequency response, and the SCSC cable without bridges against
+      its source: within 7 % from 20 to 100 mT, too low below. Open: the strand model with contacts on curved
+      faces, bridges, several layers, G1 to G7.) Periodic multi-strand cables (`surfT_pc`): G1 to G7
 - [ ] 4. 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
 - [ ] 5. 3D thermal (face-to-face and edge-to-face interfaces, coupling); FiQuS Pancake3D benchmark
 - [~] 6. (Decided 2026-11-27, D17: port `volT`. 0.31.0: tetrahedral meshes, edge elements, dense and

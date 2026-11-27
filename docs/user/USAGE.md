@@ -426,6 +426,17 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.27.0): iron, heat, laws with a signed field
   angle, contacts on curved faces.
 
+## Coupling time constants: the small-signal frequency response
+
+```python
+from rebco_ai.em3d.ac import frequency_response, debye_fit
+
+out = frequency_response(model, np.logspace(2.5, 5.5, 13), B=[0.15e-3, 0.0, 0.0])   # model: a Model3D
+Qp, tau = debye_fit([o["f"] for o in out], [o["Q"] for o in out])                    # loss per cycle at the peak, tau
+```
+Power-law regions are taken as (nearly) perfect conductors, ohmic regions, contacts and a volume as they are.
+`benchmarks.scsc` and `docs/dev/profile_3d/scsc.py` use it for a striated cable.
+
 ## Eddy currents in a volume conductor
 
 ```python

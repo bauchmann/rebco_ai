@@ -200,7 +200,7 @@ ring 529 s, sphere 1263 s and TEAM 7 9571 s wall time, in `~/Documents/surfT/res
 timings on the same node and a written comparison were not found. **To do before deciding:** run volT on the
 same cases on a comparable node, then choose between porting volT and building on rat-dynamic.
 | `striation/ec3d_op.py`, `ec3d_couple.py`, `ec3d_contact.py` | 315 + 270 + 421 | one operator for sheets + volumes + circuits; current transfer (NI/MI) | `ec3d_op` ported 0.33.0 (`em3d/mixed.py`, used by `Model3D(volume=)`; research operator to 3e-10). `ec3d_couple` (circuits, copper in parallel with the tape, adiabatic heating) and `ec3d_contact` (curved contacts, electrodes) not yet | `val_contact_flat.py`, `val_ec3d_*` |
-| `striation/ac_tools.py` | 68 | linear frequency response, coupling time constants | port | |
+| `striation/ac_tools.py` | 68 | linear frequency response, coupling time constants | ported 0.35.0 (`em3d/ac.py`; also with contacts and a volume in the model) | `tests/unit/test_em3d_ac.py` |
 | `striation/drt3d_law.py`, `esc3d_law.py` | | magnet-specific sheet laws | case | |
 | `striation/surfT_contact_v1_lumped.py`, `cable_pc_dbg.py`, `cable_angle.py` | | marked obsolete | no | |
 

@@ -4,6 +4,47 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.35.0 (SCSC cable benchmark; small-signal frequency response)
+
+- **`benchmarks.scsc`: the one-layer cable of three striated tapes without bridges**, with its data and their
+  provenance (N. Amemiya's public HiTAT-2 presentation, decision D19: specifications, critical current, time
+  constants and geometry factors are numbers on the slides; the losses are a reading of a logarithmic plot,
+  about 10 %). `docs/dev/profile_3d/scsc.py` runs it. On 14 112 triangles (4 elements per filament, 48 along a
+  tape per pitch):
+
+  | | model | source |
+  |---|---|---|
+  | coupling time constant | 14.0 us | 14 us: **calibrated** (groove sheet resistance 2.585 mOhm) |
+  | geometry factor of the coupling loss | 3.61e-5 m^2 | 3.4e-5 m^2 (+6 %; not calibrated) |
+  | loss at 65.44 Hz, 100 / 50 / 20 mT | 4.05 / 1.38 / 0.241 mJ/m | 4.1 / 1.29 / 0.26 (-1 %, +7 %, -7 %) |
+  | loss at 65.44 Hz, 10 / 5 mT | 0.033 / 0.0021 mJ/m | 0.060 / 0.012 (**-45 %, -83 %**) |
+  | loss at 50 mT, 13.4 / 26.6 / 112.5 / 200 Hz | 1.13 / 1.21 / 1.56 / 1.89 mJ/m | 1.08 / 1.14 / 1.49 / 1.87 (+5, +6, +5, +1 %) |
+
+- **Below 20 mT the model loses far too little**, as the research code did (its notes: "open"). At 5 mT the
+  filaments are far from penetrated and the model's hysteresis loss goes with the fourth power of the field,
+  while the measured points flatten. Not examined: a field-dependent Kc (the model has Kc constant at the
+  self-field value), the loss in the copper itself, the measurement's floor. Until this is understood the
+  benchmark is one for 20 to 100 mT.
+- **One number is calibrated**: the sheet resistance of the grooves, on the measured time constant. It stands for
+  the copper that bridges two filaments and its interface resistances. The time constant goes as its inverse.
+  It hardly depends on the mesh (14.2 us on 2784 triangles with the same value).
+- **Assumptions that are not the source's:** the radius of the tapes' surface (1.5 mm, from the slides'
+  beta = 1.41; the research code had 1.53 mm), n = 15, the widths of the unbridged sample's filaments and
+  grooves (184 and 17.23 um, taken over from the research code: that sample's legend is covered on the slide).
+  The research code's own result on the same mesh differs by 1.1 % at 50 mT (1.392 mJ/m) with its radius and
+  its groove resistance.
+- **`em3d.ac`: small-signal frequency response and Debye fit.** Power-law regions become perfect conductors
+  (a sheet resistance 1e-9 of the smallest ohmic one), ohmic regions, contacts and a volume stay as they are.
+  Checked on a thin ohmic ring against its slowest decay mode (-0.05 %) and the peak pi Phi^2 / (2 L) (+0.08 %).
+  It is a linear response: at amplitudes where the filaments' own hysteresis matters it does not apply.
+- **Not in the benchmark yet:** the three samples with superconducting bridges (they need the strand model
+  with contacts on curved faces), several layers, the transport-current measurements.
+- **Speed** (machine otherwise idle): the 50 mT run takes 86 s against 114 s for the research code on the same
+  mesh and steps, a factor 1.3. The cost per GMRES iteration is the same in both (19 and 23 ms): it is the
+  far-field product on a cable (278 MB), the lever that has not been pulled. The factor 3.5 measured earlier on
+  a generic cable holds on the idle machine too (58 s against 204 s); it came from the research code
+  refactorising 76 times there, which it does not do here.
+
 ## 0.34.0 (3D: current between a sheet and a volume conductor; electrodes)
 
 - **A sheet can now be in resistive contact with the volume conductor, and current can be fed in and taken
