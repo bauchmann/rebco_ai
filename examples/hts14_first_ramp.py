@@ -13,6 +13,7 @@ scheme=bdf2: second-order time integration (the output names then end in _bdf2);
 the ramp has uniform steps and the flat top starts with a twentieth of the step, growing by 1.3 (the relaxation
 behind the corner needs short steps); with euler the steps are uniform throughout, as in the benchmark's
 reference values. m_max=...: the size of the Krylov basis of the compressed solve (default the model's, 400).
+verbose=1: a line of progress (time, steps, Newton iterations) every progress_s seconds (default 600).
 Output: runs/hts14_first_ramp_L<lines>_ne<ne>.html (the run report), .csv (the records), _state.npz (t and x at
 the last record).
 restart=1 continues from that state: the records are appended to the same CSV file with the loss books carried
@@ -84,7 +85,8 @@ with RunReport(stem.split("/")[1] + ("_restart" if x0 is not None else ""), purp
     rep.add_inputs(dict(p, cable=hts14.CABLE, blocks=hts14.BLOCKS, y_aperture=hts14.Y_AP, r_ref=hts14.R_REF, yoke_geometry=hts14.YOKE), group="benchmark")
     out = model.run(current, t_end, t_start=t_start, x0=x0, breakpoints=[0.0, t_ramp, t_end], record=record, dt_max=p["dt_max"],
                     dt_plateau=(p["dt_max"], 1.0) if p["scheme"] == "euler" else (p["dt_max"], 1.3), kappa_iters=3,
-                    dt_corner=None if p["scheme"] == "euler" else p["dt_max"] / 20.0, on_record=on_record, report=rep, scheme=p["scheme"])  # fmt: skip
+                    dt_corner=None if p["scheme"] == "euler" else p["dt_max"] / 20.0, on_record=on_record, report=rep, scheme=p["scheme"],
+                    verbose=bool(opt.get("verbose")), progress_s=float(opt.get("progress_s", 600.0)))  # fmt: skip
     I = np.array([current(r["t"])[0] for r in out])
     mp = [hts14.multipoles(r["C"]) for r in out]
     geo = [hts14.geometric(model, i) for i in I]  # the same currents without screening currents

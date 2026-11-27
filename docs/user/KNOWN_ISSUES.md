@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.25.0 (2D: the same starting point for Newton)
+
+- **A step of the 2D model starts where the residual is smallest between the last state and its
+  extrapolation** (fractions 1, 1/2, 1/4, 0, tried while the residual falls; `Model2D.predictor_fractions`,
+  `()` restores the full extrapolation). Same results in all digits printed. On the 14 T benchmark's
+  development mesh (3 x 20, ramp and flat top): implicit Euler at 10 s 1244 -> 1001 Newton iterations and
+  148 -> 125 s; BDF2 at 20 s 1006 -> 667 iterations and 184 -> 90 s, and the 42 "poor preconditioner" events
+  with their 93 direct solves are gone (they came from the overshooting start).
+- **Each trial costs a residual**, which with a yoke is a yoke solve: 2 trials on a smooth step, up to 4 at a
+  front. That is why the gain in time is smaller than in iterations with implicit Euler.
+- **The fraction 1 has to stay in the list.** While everything is below Kc (the start of a ramp) the
+  extrapolation is exact and one iteration per step is enough; with (1/2, 1/4, 0) the same steps took 27
+  iterations instead of 11. In the penetrated state a fixed half would be slightly better still (936
+  iterations against 1001 on the benchmark with Euler); the residual is not a perfect guide.
+- **Tried and dropped:** preferring the smaller fraction unless the larger one is better by a factor (1.5,
+  2.5): more iterations everywhere (2D 1075, 3D 143 and 452).
+- **A unit test's tolerance was wrong, not the result:** the power of a blocking diode (1e-8 W beside 6 W)
+  was compared to 1e-5 of itself; it is set by a current below the tolerance of the state and moved by 6 %
+  with the path of the iteration. It now has the floor of the state it is computed from.
+- **The finest benchmark run (15 x 40, 45 600 unknowns, BDF2) was restarted from its record at 400 s with this
+  change**: with the full extrapolation it had slowed from 35 to 106 minutes per 100 s of ramp, with GMRES
+  failures at 800 iterations.
+
 ## 0.24.0 (3D: where Newton starts, the hybrid primal-dual Newton, a floor for the linear solves)
 
 - **The extrapolated starting point of a step was costing iterations, not saving them.** Extrapolating the last
@@ -12,9 +35,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   The step now starts at the fraction (1, 1/2, 1/4, 0) of the extrapolation with the smallest residual
   (`Model3D.predictor_fractions`; `()` restores the full extrapolation). Same solutions; Newton iterations
   on the strip of 12 288 triangles 172 -> 134 (field ramp) and 732 -> 442 (one period of AC), run time
-  11.8 -> 9.1 s and 56 -> 34 s (research code: 21.5 s and 91 s). **The 2D model still has the full
-  extrapolation**; on the 14 T benchmark's development mesh half of it needs 936 Newton iterations where all of
-  it needs 1244 (112 s against 162 s, same result).
+  11.8 -> 9.1 s and 56 -> 34 s (research code: 21.5 s and 91 s). (The 2D model got the same start in 0.25.0.)
 - **`Model3D.newton = "pd"`: the research code's hybrid primal-dual Newton**, elements above 1.1 Kc linearised
   through the inverse law. It is an option, not the default. Measured Newton iterations, safeguarded start /
   with "pd": field ramp 141 / 134, AC at 0.8 of full penetration 303 / 311, AC at twice that with coarse steps

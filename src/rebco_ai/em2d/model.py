@@ -347,6 +347,7 @@ class Model2D:
         self._heat_prev = self._heat_last = None
         self._lusp, self._lu_tired, self._lu_base, self._rhs_scale = None, False, None, 0.0
         self.jc_newton = True  # Kc(B(K)) in the Newton Jacobian; False: Kc lagged (the kappa_iters Picard loop)
+        self.predictor_fractions = (1.0, 0.5, 0.25, 0.0)  # of the extrapolation, tried at the start of a step; () = all of it
 
         def _fd(law):
             if not getattr(law, "field_dependent", True):
@@ -470,8 +471,31 @@ class Model2D:
             v += (self.iron.Ar_sheets(iron_state) - (0.0 if Ar_old is None else Ar_old)) / dt
         return self.M @ (x - x_old) / dt + self.Dx.T @ v, dE
 
+    def _start(self, fres, make, have_last):
+        """Where a Newton iteration starts: ``make(theta)`` is the state at the fraction theta of the
+        extrapolation from the last state, ``fres(state)`` its residual (a tuple whose first entry is the
+        field residual). The fractions ``predictor_fractions`` are tried in order while the residual falls,
+        and the best is returned with its residual. The full extrapolation pushes the elements at a moving
+        front above Kc, where E ~ (K / Kc)^n is far too large and Newton comes back by a factor 1/e in the
+        residual per iteration only (docs/dev/PROFILE_2D.md, "Newton iterations per step"). Each trial costs
+        a residual (a product with M, and a yoke solve where there is a yoke)."""
+        fr = self.predictor_fractions if have_last else ()
+        if not len(fr):
+            st = make(1.0)
+            return st, fres(st), True
+        best = None
+        for k, th in enumerate(fr):
+            st = make(th)
+            rs = fres(st)
+            f = float(np.linalg.norm(rs[0]))
+            if best is not None and not f < best[0]:
+                return best[1], best[2], False  # the residual rises again: Kc is that of this last trial
+            best = (f, st, rs)
+            if k == len(fr) - 1:
+                return st, rs, True
+
     def step(self, x_old, t_old, t, I_groups, kappa_iters=3, kappa_tol=1e-4, tol=1e-8, maxit=60, x_guess=None, u0=None, Ar_old=None,
-             Aext_old=None):  # fmt: skip
+             Aext_old=None, x_last=None):  # fmt: skip
         """Implicit Euler step t_old -> t with group currents I_groups(t); returns x, u, info.
         (A BDF2 step is this step from a combination of the last two states over a shortened interval, see
         ``_bdf2``: then x_old, Ar_old and Aext_old, the applied potential's ``Aext_int`` in place of its value
@@ -480,9 +504,10 @@ class Model2D:
         currents exactly (current increments added as uniform K), so every Newton update keeps them.
         With iron: Ar_old is its reaction potential on the sheets at t_old (``iron.Ar_sheets``); the iron is
         solved at every residual evaluation and its linearization enters the Jacobian; info["iron"] is its
-        state at the solution."""
+        state at the solution.
+        x_guess: an extrapolated state; x_last: the last accepted state. With both, the iteration starts
+        between them where the residual is smallest (``_start``); with x_guess alone, at x_guess."""
         dt = t - t_old
-        x = self._project_currents((x_old if x_guess is None else x_guess).copy(), I_groups)
         Dx = self.Dx
         nN = 0
         ok = True
@@ -499,8 +524,15 @@ class Model2D:
             a, dE = self.residual(xx, x_old, dt, t, t_old, Ar_old, st, Aext_old)
             return a + self.C.T @ uu, dE, st
 
+        xg = x_old if x_guess is None else x_guess
+        have_last = x_guess is not None and x_last is not None and bool(np.any(x_guess != x_last))
+        x, first, current = self._start(lambda xx: res(xx, u), lambda th: self._project_currents(
+            xg.copy() if not have_last or th == 1.0 else x_last + th * (xg - x_last), I_groups), have_last)  # fmt: skip
+        if jcn and not current:
+            self.update_kc(x, t, first[2])
         for _kit in range(1 if jcn else max(1, kappa_iters)):
-            r1, dE, iron_state = res(x, u)
+            r1, dE, iron_state = res(x, u) if first is None else first
+            first = None
             f0 = np.linalg.norm(r1)
             for _it in range(maxit):
                 UW = self.iron.linearization(iron_state) if self.iron is not None else None
@@ -544,7 +576,7 @@ class Model2D:
         return self.Vu @ u + self.Llump @ (np.asarray(I, float) - I_old) / dt
 
     def step_net(self, x_old, t_old, t, I_presc, net, I_old, z_old, x_guess=None, u0=None, I_guess=None,
-                 z_guess=None, tol=1e-8, maxit=60, Ar_old=None, Aext_old=None):  # fmt: skip
+                 z_guess=None, tol=1e-8, maxit=60, Ar_old=None, Aext_old=None, x_last=None, I_last=None):  # fmt: skip
         """Implicit Euler step t_old -> t with a circuit network (``em2d.circuit``) closing the circuits in
         ``net.free``; the others carry ``I_presc`` (nc,), whose entries for the free circuits are ignored.
         ``net.nz`` extra network unknowns z; ``net.rows(t, dt, V, I, z, z_old)`` -> r (len(free) + nz,),
@@ -564,7 +596,6 @@ class Model2D:
             raise ValueError("I_presc must be finite for every circuit that the network does not close")
         z_old = np.asarray(z_old, float).reshape(nz)
         z = np.array(z_old if z_guess is None else z_guess, float).reshape(nz)
-        x = self._project_currents((x_old if x_guess is None else x_guess).copy(), self.Wgc @ I)
         u = np.zeros(self.ng) if u0 is None else u0.copy()
         Dx = self.Dx
         N, ng = self.N, self.ng
@@ -583,7 +614,22 @@ class Model2D:
             r3, jV, jI, jz = net.rows(t, dt, self.circuit_voltage(uu, II, I_old, dt), II, zz, z_old)
             return a + self.C.T @ uu, self.C @ xx - self.Wgc @ II, r3, (jV, jI, jz), dE, st
 
-        r1, r2, r3, J3, dE, iron_state = res(x, u, I, z)
+        xg = x_old if x_guess is None else x_guess
+        have_last = x_guess is not None and x_last is not None and bool(np.any(x_guess != x_last))
+        I_full = I
+
+        def make(th):  # the fraction th of the extrapolation, of the field and of the free currents alike
+            if not have_last or th == 1.0:
+                return self._project_currents(xg.copy(), self.Wgc @ I_full), I_full
+            Ith = I_full.copy()
+            if I_last is not None:
+                Ith[fc] = (np.asarray(I_last, float) + th * (I_full - I_last))[fc]
+            return self._project_currents(x_last + th * (xg - x_last), self.Wgc @ Ith), Ith
+
+        (x, I), first, current = self._start(lambda s_: res(s_[0], u, s_[1], z), make, have_last)
+        if jcn and not current:
+            self.update_kc(x, t, first[5])
+        r1, r2, r3, J3, dE, iron_state = first
         f0 = np.linalg.norm(r1)
         # The linear constraints (group currents, circuit rows) are "open" until a full Newton step has closed
         # them; while they are, the step is taken as it is and the line search, which watches the field
@@ -1251,7 +1297,7 @@ class Model2D:
                 xo, to = c1 * x + c2 * x_prev, t1 - dt / a0
                 Aro = None if Ar is None else c1 * Ar + c2 * Ar_prev
                 Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - dt_prev)
-            do_step = lambda: self.step(xo, to, t1, Ig1, kappa_iters=kappa_iters, x_guess=x if guess is None else guess, u0=u, Ar_old=Aro, Aext_old=Aeo)  # noqa: B023
+            do_step = lambda: self.step(xo, to, t1, Ig1, kappa_iters=kappa_iters, x_guess=x if guess is None else guess, u0=u, Ar_old=Aro, Aext_old=Aeo, x_last=x)  # noqa: B023
             (xn, un, info), th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1, trapezoid=bdf)
             nnewt += info["newton"]
             if not (info["ok"] and th_ok) and dt > dt_min:
@@ -1581,7 +1627,7 @@ class Model2D:
                 xo, Io, to = c1 * x + c2 * x_prev, c1 * I + c2 * I_prev, t1 - h / a0
                 Aro = None if Ar is None else c1 * Ar + c2 * Ar_prev
                 Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - dt_prev)
-            do_step = lambda: self.step_net(xo, to, t1, Ip, net, Io, z, x_guess=xg, u0=u, I_guess=Ig, Ar_old=Aro, Aext_old=Aeo)  # noqa: B023
+            do_step = lambda: self.step_net(xo, to, t1, Ip, net, Io, z, x_guess=xg, u0=u, I_guess=Ig, Ar_old=Aro, Aext_old=Aeo, x_last=x, I_last=I)  # noqa: B023
             net_heat = lambda res: self.network_heat(net, t1, res[2], res[3])  # noqa: B023
             (xn, un, In, zn, Vn, info), th_ok = ((do_step(), True) if thermal is None
                                                  else self._coupled(thermal, do_step, x, t, t1, net_heat, trapezoid=bdf))  # fmt: skip

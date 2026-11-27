@@ -265,11 +265,26 @@ steps):
 
 | start of a step | Newton iterations | GMRES | factorisations | wall |
 |---|---|---|---|---|
-| the full extrapolation (as shipped) | 1244 | 10 745 | 148 | 162 s |
-| half of it | 936 | 7494 | 95 | 112 s |
+| the full extrapolation (to 0.24.0) | 1244 | 10 745 | 148 | 148 s |
+| half of it | 936 | 7494 | 95 | 105 s |
+| a quarter of it | 971 | 7338 | 92 | |
 | none (the last state) | 1084 | 8658 | 113 | 124 s |
+| smallest residual among 1, 1/2, 1/4, 0 (**0.25.0**) | 1001 | 8280 | 108 | 125 s |
+| smallest residual among 1/2, 1/4, 0 | 935 | 7313 | 91 | 107 s |
+| smallest residual among 1/2, 0 | 949 | 7568 | 95 | |
+| the same four, the smaller preferred unless 1.5 times worse | 1075 | 8961 | 119 | |
+| BDF2 at 20 s: the full extrapolation | 1006 | 10 897 | 279 (42 poor, 93 direct solves) | 184 s |
+| BDF2 at 20 s: smallest residual among 1, 1/2, 1/4, 0 | 667 | 6211 | 83 | 90 s |
+| BDF2 at 20 s: smallest residual among 1/2, 1/4, 0 | 654 | 6099 | 82 | 84 s |
 
-Ramp loss, total loss and b3 equal in all digits printed (102 923.7092 J/m, 118 478.4435 J/m, -25.83737).
+Ramp loss, total loss and b3 equal in all digits printed within each scheme. (Walls with the finest benchmark
+run on 4 threads beside them.)
+
+**Why 1 stays in the list although the lists without it do better here:** at the start of a ramp everything is
+below Kc, the problem is linear in time and the full extrapolation is the solution: 11 Newton iterations for 9
+steps (and 19 GMRES iterations), against 27 (162) from half of it. The list (1, 1/2, 1/4, 0) is never worse than
+the full extrapolation by more than its trials, in any regime tried: shielded start, penetrated ramp, flat top,
+AC, transport current, network with free currents, BDF2.
 
 ## Which loss book: Euler's, Euler's plus its numerical dissipation, or the trapezoid (2026-11-26)
 

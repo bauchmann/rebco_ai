@@ -66,8 +66,12 @@ def compare(got, steps, keys=("x", "u", "I", "z", "V")):
         for k in keys:
             floor = 1e-12 if k in ("u", "V") else 1e-11
             np.testing.assert_allclose(a[k], b[k], rtol=0, atol=1e-6 * scale[k] + floor, err_msg=f"{k} at t = {b['t']}")
+        # powers to 1e-5, with the same floor as the state they are computed from (1e-6 of the largest value of
+        # the run): the power of a blocking diode, 1e-8 W beside 6 W, is set by a current below that floor and
+        # moves by several percent with the path Newton takes
         for k, v in (b.get("P", {}) if "P" in a else {}).items():
-            assert a["P"][k] == pytest.approx(v, rel=1e-5, abs=1e-12)
+            pmax = max(abs(s["P"][k]) for s in steps)
+            assert a["P"][k] == pytest.approx(v, rel=1e-5, abs=1e-6 * pmax + 1e-12)
 
 
 # ------------------------------------------------------------------ against the old code
