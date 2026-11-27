@@ -14,6 +14,13 @@ Two references, of different worth.
      plateau. Asked: 1 % on the loss, 1 unit on b3, 0.5 on b5, 0.5 % on B1/I. Measured: 0.08 %, 0.84, 0.39,
      0.03 %. THIS MESH IS NOT CONVERGED (GetDP with all 15 tapes: loss 109.8, b3 -27.5): the test compares two
      codes on the same coarse model, it does not validate that model.
+   - Every tape resolved, with this code (15 lines per cable x 20 elements, 22 800 unknowns, compressed,
+     implicit Euler in steps of 10 s; run once on 2026-11-27, 4 hours, ``examples/hts14_first_ramp.py``; not
+     part of this test): ramp loss 109.10 kJ/m in implicit Euler's own book and 108.03 in the trapezoid book
+     (GetDP 109.8); at the end of the flat top b3 -27.93 (GetDP -27.5), b5 4.04, b7 2.09, b9 -0.62,
+     B1 -13.799 T, loss 124.6 kJ/m. On the development mesh implicit Euler's own book at these steps is
+     0.5 % below the time-converged loss; if that carries over, the time-converged ramp loss is near 109.6.
+     So the two codes agree to 0.6 % in the loss and 0.4 units in b3 with all tapes resolved as well.
 2. The research code (sc2d), same algorithm: losses, B1 and b3 of that ramp to 1e-8 (measured 5e-15 on the
    same machine). A regression guard, not an independent check.
 

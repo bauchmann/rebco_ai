@@ -34,9 +34,10 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       1e-13. HTS14-size timing: done with the iron (0.12.0, `PERFORMANCE.md`). Open: GPU dense back-end (option 4)
       only if that is not enough
 - [~] Reference: PSI 5-tape straight stack (E1–E3) done (`tests/reference/test_psi_stack.py`); 14 T block-coil
-      cross-section done (0.12.1, D13): `benchmarks.hts14`, `tests/reference/test_hts14.py`. Open: the converged
-      mesh (15 lines x 40 elements, 45 600 unknowns) runs since 0.14.0 (compressed, 7.3 GB, about 110 s
-      per step); its reference values have not been computed (hours: a batch job)
+      cross-section done (0.12.1, D13): `benchmarks.hts14`, `tests/reference/test_hts14.py`. Every tape resolved
+      (15 lines x 20 elements, 22 800 unknowns): run 2026-11-27, ramp loss 109.1 kJ/m and b3 -27.93 against
+      GetDP's 109.8 and -27.5 (numbers in the test's text). Open: 15 x 40 (45 600 unknowns), which takes
+      most of a day on the laptop and was killed twice by the app closing; it continues from its records
 - [x] BEM-FEM non-linear iron (0.12.0, 2026-11-26): `em2d.iron`, both metrics, with the axisymmetric
       double-layer kernel corrected; HTS14 reproduced to 14 digits. Permanent magnets (not in the research code's 2D solver): 0.18.0, `materials.bh.PermanentMagnet` as
       the law of a mesh region, tested against closed forms
