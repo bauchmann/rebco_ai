@@ -29,8 +29,8 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `sc2d/kernels.py` | 274 | 2D log kernel: segment–segment Galerkin, potential and field at points, images | port | `tests/test_kernels.py` | |
 | `sc2d/kernels_axi.py` | 526 | ring kernel analogue | **ported 0.9.0** (`kernels/ring.py`), except `dl_linear_axi` (the iron's double layer: with the iron, see below) | `tests/test_kernels_axi.py`, ported to `tests/unit/test_kernels_ring.py` | all three fixed in the old code already and carried as tests: double subtraction on the diagonal; singular split off in the far field; self-term cross-check |
 | `striation/nearfield_nb.py` | 122 | exact near-field Galerkin integrals on triangles (numba) | **ported 0.20.0** (`kernels/tri3d.py`, numba; C++ later) | `tests/test_surfT_solver.py` | |
-| `striation/bsfield.py` | 225 | Biot-Savart of surface currents on triangles, tree code | port, or replace by Rat MLFMM | — | centroid point sources wrong near thin triangles: always with `bsnear` |
-| `striation/bsnear.py` | 98 | exact near field for `bsfield` | merge into the above | `tests/test_bsnear.py` | |
+| `striation/bsfield.py` | 225 | Biot-Savart of surface currents on triangles, tree code | ported: `em3d/field.py` (0.26.0), tree and direct sum; `field_operator` (dense map to fixed points) not ported | `tests/unit/test_em3d_field.py` | centroid point sources wrong near thin triangles: the port always carries the exact near part |
+| `striation/bsnear.py` | 98 | exact near field for `bsfield` | merged into `em3d/field.py`; the gradient of the triangle potential is `kernels.tri3d.potential_gradient` | `tests/unit/test_em3d_field.py` | |
 | `striation/coil.py`, `striation/linefield.py`, `sc2d/racetrack3d.py` | 76 + 84 + 90 | field of straight current segments, multipoles along an axis | merge | — | |
 
 ## Linear algebra and solver control (`rebco_ai.linalg`)

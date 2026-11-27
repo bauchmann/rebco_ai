@@ -1,0 +1,171 @@
+"""The field of the sheet currents (``em3d.field.SheetField``, ``kernels.tri3d.potential_gradient``) and Kc(B)
+with it in ``Model3D``.
+
+References: the closed-form potential of a triangle differentiated numerically; the sum of the exact fields of
+ALL triangles (no tree, no point sources); the closed-form field of an endless strip with a uniform current; the
+2D solver for a strip with a Kim law in its own field. Tolerances are stated with the measured values.
+"""
+
+import numpy as np
+import pytest
+
+from rebco_ai.em2d import Model2D, Sheet
+from rebco_ai.em3d import MU0, Model3D, rect_mesh
+from rebco_ai.em3d.field import SheetField
+from rebco_ai.em3d.operators import Images
+from rebco_ai.kernels import tri3d
+from rebco_ai.linalg.hmat_point import mirror_images, periodic_images
+from rebco_ai.materials.critical_current import KcKim
+from rebco_ai.materials.sheet import PowerLaw
+
+XE, YE = np.sin(0.5 * np.pi * np.linspace(-1, 1, 13)), np.linspace(-3.0, 3.0, 31)
+BEND = lambda p: np.column_stack([p[:, 0], np.sin(p[:, 1] / 2.0) * 2.0, 2.0 * (1.0 - np.cos(p[:, 1] / 2.0)) + 0.1 * p[:, 0]])
+CASES = {
+    "flat": (lambda: rect_mesh(XE, YE), None),
+    "bent": (lambda: rect_mesh(XE, YE, transform=BEND), None),
+    # two sheets 0.06 apart with opposite currents, triangles 0.2 long: closer than their own size
+    "close_pair": (lambda: rect_mesh(XE, YE, transform=lambda p: p + np.array([0.0, 0.0, 0.03])), mirror_images("z", signs=[-1.0])),
+    "periodic": (lambda: rect_mesh(XE, YE), periodic_images(6.0, 2, axis=1)),
+}
+
+
+def smooth_current(mesh):
+    T = np.cos(0.5 * np.pi * mesh.p[:, 0]) * (1.0 + 0.3 * np.sin(mesh.p[:, 1]))
+    return mesh.current_density(T)
+
+
+def exact_all_pairs(mesh, images, K):
+    """B at the centroids as the sum of the exact field of every triangle of every image."""
+    img, v = Images(images), [mesh.p[mesh.t[:, k]] for k in range(3)]
+    B = np.zeros((mesh.Ne, 3))
+    I, J = np.divmod(np.arange(mesh.Ne**2), mesh.Ne)
+    for m in range(img.n):
+        g = tri3d.potential_gradient(mesh.cent[I], *(vk[J] @ img.R[m].T + img.t[m] for vk in v), on_triangle=(I == J) if m == img.idm else None)
+        con = -np.cross(K[J] * img.W[:, m][None, :], g)
+        for k in range(3):
+            B[:, k] += np.bincount(I, weights=con[:, k], minlength=mesh.Ne)
+    return MU0 / (4.0 * np.pi) * B
+
+
+def test_gradient_of_the_triangle_potential():
+    rng = np.random.default_rng(1)
+    a, b, c = rng.normal(size=(3, 100, 3))
+    x = (a + b + c) / 3.0 + rng.normal(size=(100, 3)) * rng.uniform(0.05, 3.0, 100)[:, None]
+    g = tri3d.potential_gradient(x, a, b, c)
+    h, fd = 1e-6, np.zeros((100, 3))
+    for i in range(100):
+        v = np.array([a[i], b[i], c[i]])
+        for k in range(3):
+            e = np.zeros(3)
+            e[k] = h
+            fd[i, k] = (tri3d.tri_potential(x[i] + e, v) - tri3d.tri_potential(x[i] - e, v)) / (2.0 * h)
+    assert np.max(np.linalg.norm(g - fd, axis=1) / np.linalg.norm(g, axis=1)) < 1e-5  # the difference quotient's error; measured 3e-7
+    # on the triangle: the mean of the two faces, whose normal parts differ by 4 pi (the tangential field jumps by mu0 K)
+    n = np.cross(b - a, c - a)
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    cen = (a + b + c) / 3.0
+    up, dn = tri3d.potential_gradient(cen + 1e-9 * n, a, b, c), tri3d.potential_gradient(cen - 1e-9 * n, a, b, c)
+    pv = tri3d.potential_gradient(cen, a, b, c, on_triangle=np.ones(100, bool))
+    np.testing.assert_allclose(pv, 0.5 * (up + dn), atol=1e-6)
+    np.testing.assert_allclose(np.einsum("ij,ij->i", dn - up, n), 4.0 * np.pi, rtol=1e-6)
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_field_at_the_centroids_against_all_pairs_exact(name):
+    """Measured largest error over the largest field: flat 2.0e-4, close pair 3.3e-4, periodic 2.7e-4 (the
+    point sources beyond 4 sizes and the tree at an opening of 0.1, in about equal parts). Without the exact
+    near part 33 to 42 %."""
+    make, images = CASES[name]
+    mesh = make()
+    K = smooth_current(mesh)
+    ref = exact_all_pairs(mesh, images, K)
+    scale = np.abs(ref).max()
+    f = SheetField(mesh, images)
+    assert np.max(np.abs(f.at_centroids(K) - ref)) < 1e-3 * scale
+    assert np.max(np.abs(SheetField(mesh, images, near_factor=2.0).at_centroids(K) - ref)) < 5e-3 * scale  # measured 1.3e-3 to 1.7e-3
+    assert np.max(np.abs(SheetField(mesh, images, near_factor=0.0).at_centroids(K) - ref)) > 0.2 * scale
+    assert f.info()["near_pairs"] > 100 * mesh.Ne and f.megabytes() < 10.0
+
+
+def test_endless_strip_with_a_uniform_current():
+    """K along y on a strip |x| < a in z = 0: on the sheet Bz = -(mu0 K / 2 pi) ln((a + x) / (a - x)) and no
+    in-plane field (principal value); off it the two closed forms below. A chain of 801 periods of 1 for a = 1."""
+    mesh = rect_mesh(np.linspace(-1.0, 1.0, 41), np.linspace(-0.5, 0.5, 21))
+    K = np.tile([0.0, 1.0, 0.0], (mesh.Ne, 1))
+    f = SheetField(mesh, periodic_images(1.0, 400, axis=1))
+    B = f.at_centroids(K)
+    x = mesh.cent[:, 0]
+    an = -MU0 / (2.0 * np.pi) * np.log((1.0 + x) / (1.0 - x))
+    assert np.max(np.abs(B[:, 2] - an)) < 2e-3 * np.abs(an).max()
+    assert np.abs(B[:, :2]).max() < 1e-12 * np.abs(an).max()
+    X = np.array([[0.3, 0.0, 0.02], [0.3, 0.1, 0.5], [1.5, 0.0, 0.0], [0.0, 0.2, -0.004]])  # two of them closer than a triangle
+    xx, zz = X[:, 0], X[:, 2]
+    with np.errstate(divide="ignore"):
+        Bx = MU0 / (2.0 * np.pi) * (np.arctan((1.0 - xx) / zz) + np.arctan((1.0 + xx) / zz))
+    Bz = -MU0 / (4.0 * np.pi) * np.log(((xx + 1.0) ** 2 + zz**2) / ((xx - 1.0) ** 2 + zz**2))
+    Bp = f.at_points(K, X)
+    np.testing.assert_allclose(Bp[:, 0], np.where(zz == 0.0, 0.0, Bx), rtol=1e-5, atol=1e-6 * MU0)  # measured 2e-6 (the chain's ends)
+    np.testing.assert_allclose(Bp[:, 2], Bz, rtol=1e-5, atol=1e-6 * MU0)
+
+
+def test_strip_with_a_kim_law_in_its_own_field_against_the_2d_solver():
+    """A 4 mm tape whose self field at Ic (mu0 Kc / 2 = 12 mT) is comparable with the law's B0 = 20 mT:
+    transport current ramped to 0.6 Ic0 and held. The 2D solver has Kc(B(K)) inside its Newton iteration; the
+    3D model evaluates Kc at the extrapolated state (and solves a step up to three times, Kc updated in between,
+    where it has no extrapolation: the first step and the one after the corner).
+    Loss per length: measured -0.1 % and -0.2 % (end of ramp, end of hold) with a chain of 70 mm. Without the
+    self field the loss is 24 % lower, so the comparison sees it.
+    The error of the extrapolated Kc against a converged one is second order in the step (AC transport at 0.7
+    Ic, 62 / 125 / 250 steps per period: +0.80 / +0.20 / +0.05 % of the loss; field AC -0.29 / -0.10 / -0.03 %),
+    below the error of the time integration itself (implicit Euler -5 %, BDF2 +1 % at 62 steps)."""
+    a, L = 2e-3, 2e-3
+    kim = KcKim(Jc0=1e10, B0=20e-3, alpha=0.7, k=0.3, delta=2e-6)
+    law = PowerLaw(kim, n=25.0)
+    mk = lambda: Sheet((-a, 0.0), (a, 0.0), law, group=0, ne=16, grade=0.6)
+    xe = -a + 2 * a * mk().s
+    Ic0 = float(kim(np.zeros(1), np.zeros(1))[0]) * 2 * a
+    cur = lambda t: np.array([0.6 * Ic0 * min(t, 1.0)])
+    kw = dict(breakpoints=[1.0], record=[1.0, 1.5], dt_max=0.02)
+    o2 = Model2D([mk()], [dict(circuit=0, weight=1.0)]).run(cur, 1.5, dt_plateau=(0.02, 1.0), **kw)
+    mesh = lambda: rect_mesh(xe, np.linspace(0.0, L, 5), periodic=True)
+    m3 = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1))
+    assert m3.self_field and (m3.kappa_iters, m3.kappa_iters_corner, m3.kappa_tol) == (1, 3, 1e-3)
+    o3 = m3.run(None, 1.5, currents=cur, **kw)
+    for r3, r2 in zip(o3, o2, strict=True):
+        assert r3["Q"] / L == pytest.approx(r2["Q"], rel=0.01)
+    assert 0 < m3.stats["kc_passes"] <= 4  # the two steps without an extrapolation only
+    # Kc is the law at the total field of the record
+    r = o3[-1]
+    Bn = r["Bself"] @ np.array([0.0, 0.0, 1.0])
+    Bt = np.linalg.norm(r["Bself"][:, :2], axis=1)
+    np.testing.assert_allclose(r["kc"], kim(Bt, Bn), rtol=2e-3)  # Kc at the extrapolated state against the field of the solution
+    assert r["kc"].min() < 0.82 * r["kc"].max() and np.abs(Bt).max() < 1e-9  # a flat sheet has no in-plane self field
+    off = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1), self_field=False)
+    o_off = off.run(None, 1.5, currents=cur, **kw)
+    assert o_off[-1]["Q"] < 0.8 * o3[-1]["Q"] and "Bself" not in o_off[-1]
+    # the compressed path has the same loop and the same field evaluation
+    comp = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1), compress=dict(tol=1e-8))
+    o_comp = comp.run(None, 1.5, currents=cur, **kw)
+    assert o_comp[-1]["Q"] == pytest.approx(o3[-1]["Q"], rel=1e-5) and comp.stats["gmres_failures"] == 0
+    # Kc converged in every step: the same loss within 0.1 % (measured 0.03 %), for 1.5 times the Newton iterations
+    conv = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1))
+    conv.kappa_iters, conv.kappa_tol = 6, 1e-5
+    o_conv = conv.run(None, 1.5, currents=cur, **kw)
+    assert o_conv[-1]["Q"] == pytest.approx(o3[-1]["Q"], rel=1e-3) and conv.stats["kc_passes"] > 75
+    assert conv.stats["newton"] > 1.3 * m3.stats["newton"]
+
+
+def test_field_at_points_of_a_model():
+    """``Model3D.field_at``: the sheet currents' field plus the applied one, far above a magnetised strip the
+    field of its moment."""
+    law = PowerLaw(KcKim(Jc0=1e10, B0=20e-3), n=25.0)
+    m = Model3D(rect_mesh(np.linspace(-2e-3, 2e-3, 9), np.linspace(-6e-3, 6e-3, 25)), law)
+    Ba = np.array([0.0, 0.0, 5e-3])
+    r = m.run(lambda t: Ba * t, 1.0, record=[1.0], dt_max=0.1)[-1]
+    X = np.array([[0.0, 0.0, 0.2], [0.15, 0.0, 0.0]])
+    B = m.field_at(r["x"], X, B=Ba) - Ba
+    mom = r["m"]
+    for xk, bk in zip(X, B, strict=True):
+        d = np.linalg.norm(xk)
+        dip = MU0 / (4.0 * np.pi) * (3.0 * xk * (mom @ xk) / d**5 - mom / d**3)
+        np.testing.assert_allclose(bk, dip, rtol=5e-3, atol=1e-3 * np.abs(dip).max())

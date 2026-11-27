@@ -188,6 +188,8 @@ def test_laws_by_region_and_field_dependent_kc():
     m.update_kc(np.array([0.12, -0.16, 0.0]))  # in the plane: 0.2 T tangential
     np.testing.assert_allclose(m.kc[sc], kim.kc(0.2 * one, 0.0 * one, None)[0], rtol=1e-12)
     assert kim.kc(0.2 * one, 0.0 * one, None)[0] != pytest.approx(kim.kc(0.0 * one, 0.2 * one, None)[0], rel=1e-3)  # the law is anisotropic
+    assert m.self_field  # a law that depends on B gets the sheet currents' own field by default (test_em3d_field.py)
+    m = Model3D(mesh, {1: kim, 0: Ohmic(1e-4)}, self_field=False)
     out = m.run(lambda t: np.array([0.0, 0.0, 0.02 * t]), 1.0, record=[1.0], dt_max=0.1)[-1]
     assert out["kc"][sc][0] == pytest.approx(kim.kc(0.0 * one, 0.02 * one, None)[0], rel=1e-12) and out["Q"] > 0.0
 

@@ -4,6 +4,34 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.26.0 (3D: Kc in the field of the sheet currents)
+
+- **`Model3D` now adds the field of its own sheet currents to the applied one when a law depends on B**
+  (`self_field`, on by default for such laws; `self_field=False` is the behaviour up to 0.25.0, which saw the
+  applied field only). Results with a field-dependent Kc change accordingly: on a 4 mm tape with a Kim law
+  (B0 = 20 mT) at 0.6 Ic the loss rises by 32 %, and agrees with the 2D solver within 0.2 %.
+- **How the field is computed** (`em3d.field.SheetField`): exact field of every triangle within 4 of its sizes,
+  with the principal value on the triangle itself; point sources summed by a tree beyond. Largest error over
+  the largest field against the exact sum of all triangles: 2e-4 to 3e-4 (flat sheet, two sheets closer than a
+  triangle, periodic chain). With the near part within 2 sizes 1.3e-3 to 1.7e-3, with none 33 to 42 %. The
+  tree's opening `theta` is 0.1; the research code's 0.4 is 1 to 2 % off in the largest field, which is what
+  its Kc(B) had. Options through `Model3D(field=dict(near_factor=, theta=))`.
+- **Cost:** 18 bytes per near pair (48 MB at 12 288 triangles, 256 MB at 57 600), set-up 1.1 s and 6 s, one
+  evaluation 7 ms and 41 ms (research code: 123 ms and 656 ms at its looser opening).
+- **Kc is not inside the Newton iteration in 3D** (it is in 2D). It is evaluated at the state extrapolated to
+  the end of the step, and where there is no extrapolation (first step, after a breakpoint) the step is solved
+  up to 3 times with Kc updated in between (`kappa_iters_corner`). The error against a Kc converged in every
+  step is second order in the step: AC transport current at 0.7 Ic with 62 / 125 / 250 steps per period
+  +0.80 / +0.20 / +0.05 % of the loss; AC field -0.29 / -0.10 / -0.03 %. For comparison, the time integration
+  itself is -5 % (implicit Euler) and +1 % (BDF2) off at 62 steps. `model.kappa_iters = 2` adds one corrective
+  solve to every step (0.02 to 0.06 % left, set by `kappa_tol` = 1e-3) for 1.5 times the Newton iterations.
+- **The tangential field enters by its magnitude.** A law that needs the sign of the angle (a tilted ab-plane,
+  face-to-face stacks: `KcFromFit(signed=True)`) is not supported in 3D yet: it needs the direction across the
+  tape for every triangle, which a general mesh does not carry.
+- **`Model3D.field_at(x, X)`** gives the field at points off the sheets by a direct sum over all triangles (7
+  points each, exact for triangles nearby): meant for a few thousand points, not for a field map of millions.
+- Records carry `Bself` (triangles x 3, tesla) when the self field is on.
+
 ## 0.25.0 (2D: the same starting point for Newton)
 
 - **A step of the 2D model starts where the residual is smallest between the last state and its

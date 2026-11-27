@@ -4,6 +4,7 @@
     pair_integrals(P, T, I, J)       int_Ti dS int_Tj dS' / |r - r'|           outer 7-point rule, inner closed form
     self_integrals(P, T)             the same for i = j                        outer triangle subdivided
     pair_integrals_subdivided(...)   pairs closer than their own size           outer triangle subdivided
+    potential_gradient(x, a, b, c)   grad_x int_T dS' / |x - r'|               closed form (the field of a triangle)
 
 The inner integral is the classical edge formula (a logarithm and an arctangent per edge; Wilton et al., IEEE
 Trans. Antennas Propag. 32 (1984) 276), exact for any position of r, on the triangle included. The OUTER
@@ -197,3 +198,39 @@ def self_integral_exact(P, T):
     s = 0.5 * L.sum(axis=1)
     A = triangle_areas(P, T)
     return -(4.0 * A * A / 3.0) * np.sum(np.log(1.0 - L / s[:, None]) / L, axis=1)
+
+
+def potential_gradient(x, a, b, c, on_triangle=None):
+    """grad_x int_T dS' / |x - r'| for triangles with corners a, b, c (k, 3) at the points x (k, 3), paired.
+
+        grad = - sum_edges m_e I_e(x) - n sign(h) Omega(x),
+
+    I_e = int_e dl / R, m_e the outward normal of the edge in the triangle's plane, n the triangle's normal,
+    Omega the solid angle the triangle subtends at x (signed with the side x is on). ``on_triangle`` (k,) bool:
+    the principal value for points on the triangle itself, where the normal part jumps by 4 pi between the two
+    faces and its mean, zero, is taken. The magnetic field of a uniform sheet current K on the triangle is
+    B = -(mu0 / 4 pi) K x grad. Ported from ``striation/bsnear.py`` of the research code (there checked
+    against brute-force quadrature to 1e-8)."""
+    x, a, b, c = (np.asarray(v, float) for v in (x, a, b, c))
+    n = np.cross(b - a, c - a)
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    g = np.zeros_like(a)
+    for p1, p2, p3 in ((a, b, c), (b, c, a), (c, a, b)):
+        e = p2 - p1
+        eh = e / np.linalg.norm(e, axis=1)[:, None]
+        m = np.cross(eh, n)
+        m[np.einsum("ij,ij->i", p3 - p1, m) > 0] *= -1.0
+        r1, r2 = p1 - x, p2 - x
+        R1, R2 = np.linalg.norm(r1, axis=1), np.linalg.norm(r2, axis=1)
+        s1, s2 = np.einsum("ij,ij->i", r1, eh), np.einsum("ij,ij->i", r2, eh)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            I = np.where(s1 > 0, np.log((R2 + s2) / (R1 + s1)), np.log((R1 - s1) / np.maximum(R2 - s2, 1e-300)))
+        g -= m * np.nan_to_num(I)[:, None]
+    ra, rb, rc = a - x, b - x, c - x
+    la, lb, lc = (np.linalg.norm(r, axis=1) for r in (ra, rb, rc))
+    num = np.einsum("ij,ij->i", ra, np.cross(rb, rc))
+    den = la * lb * lc + np.einsum("ij,ij->i", ra, rb) * lc + np.einsum("ij,ij->i", ra, rc) * lb + np.einsum("ij,ij->i", rb, rc) * la
+    Om = 2.0 * np.arctan2(num, den)
+    if on_triangle is not None:
+        Om = np.where(on_triangle, 0.0, Om)
+    return g + n * Om[:, None]

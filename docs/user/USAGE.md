@@ -413,8 +413,11 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - `Model3D(mesh, law, compress={})` for more than a few thousand triangles (`compress=dict(tol=1e-7)`).
 - `model.newton = "pd"` before a run: the hybrid primal-dual Newton, for heavy steps (elements far above Kc)
   and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).
-- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.24.0): Kc from the self field, contacts, iron,
-  heat.
+- A law whose Kc depends on B sees the applied field plus the field of the sheet currents (`self_field`, on
+  by default for such laws). `model.field_at(x, X)` is the sheet currents' field at points off the sheets;
+  records carry `Bself` at the triangles. Accuracy and cost: `KNOWN_ISSUES.md`, 0.26.0.
+- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.26.0): contacts, iron, heat, laws with a
+  signed field angle.
 
 ## Large models: compressed operators
 

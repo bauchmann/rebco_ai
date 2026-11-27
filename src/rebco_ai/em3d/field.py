@@ -1,0 +1,307 @@
+"""Magnetic field of the sheet currents on a triangulated surface, with images: what Kc(B) needs at every
+triangle, and what a field map or a harmonic analysis needs at points off the sheets.
+
+    B(x) = mu0 / (4 pi) sum_images sum_triangles int_T K x (x - y) / |x - y|^3 dS,     K constant per triangle
+
+``SheetField(mesh, images).at_centroids(K)``: the field at the centroid of every triangle. Far triangles are
+point sources at their centroids, summed by a tree (monopole and first moment of the current per cell); for
+every pair closer than ``near_factor`` sizes of the source triangle the point value is replaced by the exact
+field of the triangle (``kernels.tri3d.potential_gradient``), with the principal value on the triangle itself:
+the mean of its two faces, which is what a critical-current law of a thin film means by "the field".
+
+The near part is not a refinement. A point source in place of a triangle is 70 to 93 % wrong at 0.3 of the
+triangle's long edge, 29 to 45 % at one edge and 6 to 8 % at three (research code, measured on a stacked cable
+cell where it put Kc off by factors 0.44 to 2.3); ``near_factor`` = 4 is that finding.
+
+``at_points(K, X)``: the field at arbitrary points, by 7-point quadrature of every triangle (direct sum; exact
+near part where a point is within ``near_factor`` sizes of a triangle). For a few thousand points.
+
+Ported from ``striation/bsfield.py`` (tree) and ``striation/bsnear.py`` (near part) of the research code, in SI.
+"""
+
+import numba as nb
+import numpy as np
+from scipy.spatial import cKDTree
+
+from ..kernels import tri3d
+from .operators import Images
+
+MU0 = 4e-7 * np.pi
+
+
+def _build_tree(Y, leaf):
+    """Binary tree by median splits along the longest extent. Returns perm, start, end, children per node
+    (children have larger indices than their parent)."""
+    perm = np.arange(len(Y))
+    st, en, kids = [], [], []
+    todo = [(0, len(Y), -1, 0)]
+    while todo:
+        a, b, parent, side = todo.pop()
+        idx = len(st)
+        st.append(a)
+        en.append(b)
+        kids.append([-1, -1])
+        if parent >= 0:
+            kids[parent][side] = idx
+        if b - a > leaf:
+            P = Y[perm[a:b]]
+            ax = int(np.argmax(P.max(0) - P.min(0)))
+            perm[a:b] = perm[a:b][np.argsort(P[:, ax], kind="stable")]
+            h = (a + b) // 2
+            todo.append((h, b, idx, 1))
+            todo.append((a, h, idx, 0))
+    return perm, np.array(st), np.array(en), np.array(kids)
+
+
+@nb.njit(cache=True)
+def _geometry(Yp, st, en, cen, rad):
+    for k in range(len(st)):
+        lo = np.full(3, 1e300)
+        hi = np.full(3, -1e300)
+        for j in range(st[k], en[k]):
+            for c in range(3):
+                lo[c] = min(lo[c], Yp[j, c])
+                hi[c] = max(hi[c], Yp[j, c])
+        for c in range(3):
+            cen[k, c] = 0.5 * (lo[c] + hi[c])
+        rad[k] = 0.5 * np.sqrt(np.sum((hi - lo) ** 2))
+
+
+@nb.njit(parallel=True, cache=True)
+def _moments(Yp, Cp, st, en, cen, J0, J1):
+    for k in nb.prange(len(st)):
+        for c in range(3):
+            J0[k, c] = 0.0
+            for d in range(3):
+                J1[k, c, d] = 0.0
+        for j in range(st[k], en[k]):
+            for c in range(3):
+                J0[k, c] += Cp[j, c]
+                for d in range(3):
+                    J1[k, c, d] += Cp[j, c] * (Yp[j, d] - cen[k, d])
+
+
+@nb.njit(parallel=True, cache=True, fastmath=True)
+def _tree_eval(X, tsrc, Yp, Cp, pself, st, en, kids, cen, rad, J0, J1, theta):
+    """sum_j C_j x (x - y_j) / |x - y_j|^3 at the points X; the source with pself[j] == tsrc[i] is left out."""
+    n = X.shape[0]
+    out = np.zeros((n, 3))
+    th2 = theta * theta
+    for i in nb.prange(n):
+        stack = np.empty(128, np.int64)
+        stack[0] = 0
+        sp_ = 1
+        bx = 0.0
+        by = 0.0
+        bz = 0.0
+        while sp_ > 0:
+            sp_ -= 1
+            k = stack[sp_]
+            rx = X[i, 0] - cen[k, 0]
+            ry = X[i, 1] - cen[k, 1]
+            rz = X[i, 2] - cen[k, 2]
+            r2 = rx * rx + ry * ry + rz * rz
+            if rad[k] * rad[k] < th2 * r2:
+                ir3 = 1.0 / (r2 * np.sqrt(r2))
+                ir5 = ir3 / r2
+                bx += (J0[k, 1] * rz - J0[k, 2] * ry) * ir3
+                by += (J0[k, 2] * rx - J0[k, 0] * rz) * ir3
+                bz += (J0[k, 0] * ry - J0[k, 1] * rx) * ir3
+                # first moment: - sum_j C_j x (delta_j . grad) (r / r^3),  d(r_c / r^3)/dr_d = d_cd / r^3 - 3 r_c r_d / r^5
+                rr = (rx, ry, rz)
+                for b in range(3):
+                    for d in range(3):
+                        jbd = J1[k, b, d]
+                        if jbd == 0.0:
+                            continue
+                        for c in range(3):
+                            if b == c:
+                                continue
+                            dK = (ir3 if c == d else 0.0) - 3.0 * rr[c] * rr[d] * ir5
+                            a = 3 - b - c  # the component of e_b x e_c, with its sign
+                            sgn = 1.0 if (c - b) % 3 == 1 else -1.0
+                            v = -sgn * jbd * dK
+                            if a == 0:
+                                bx += v
+                            elif a == 1:
+                                by += v
+                            else:
+                                bz += v
+            elif kids[k, 0] < 0:
+                for j in range(st[k], en[k]):
+                    if pself[j] == tsrc[i]:
+                        continue
+                    qx = X[i, 0] - Yp[j, 0]
+                    qy = X[i, 1] - Yp[j, 1]
+                    qz = X[i, 2] - Yp[j, 2]
+                    q2 = qx * qx + qy * qy + qz * qz
+                    if q2 < 1e-300:
+                        continue
+                    iq3 = 1.0 / (q2 * np.sqrt(q2))
+                    bx += (Cp[j, 1] * qz - Cp[j, 2] * qy) * iq3
+                    by += (Cp[j, 2] * qx - Cp[j, 0] * qz) * iq3
+                    bz += (Cp[j, 0] * qy - Cp[j, 1] * qx) * iq3
+            else:
+                stack[sp_] = kids[k, 0]
+                stack[sp_ + 1] = kids[k, 1]
+                sp_ += 2
+        out[i, 0] = bx
+        out[i, 1] = by
+        out[i, 2] = bz
+    return out
+
+
+@nb.njit(parallel=True, cache=True, fastmath=True)
+def _direct(X, Y, C):
+    n = X.shape[0]
+    out = np.zeros((n, 3))
+    for i in nb.prange(n):
+        bx = 0.0
+        by = 0.0
+        bz = 0.0
+        for j in range(Y.shape[0]):
+            rx = X[i, 0] - Y[j, 0]
+            ry = X[i, 1] - Y[j, 1]
+            rz = X[i, 2] - Y[j, 2]
+            r2 = rx * rx + ry * ry + rz * rz
+            if r2 < 1e-300:
+                continue
+            ir3 = 1.0 / (r2 * np.sqrt(r2))
+            bx += (C[j, 1] * rz - C[j, 2] * ry) * ir3
+            by += (C[j, 2] * rx - C[j, 0] * rz) * ir3
+            bz += (C[j, 0] * ry - C[j, 1] * rx) * ir3
+        out[i, 0] = bx
+        out[i, 1] = by
+        out[i, 2] = bz
+    return out
+
+
+@nb.njit(parallel=True, cache=True)
+def _near_apply(ptr, col, img, g, W, K, B):
+    """B[i] -= sum over the pairs of row i of (W[:, m] * K[j]) x g: exact minus point, B = -(1 / 4 pi) K x grad."""
+    for i in nb.prange(len(ptr) - 1):
+        bx = 0.0
+        by = 0.0
+        bz = 0.0
+        for q in range(ptr[i], ptr[i + 1]):
+            j = col[q]
+            m = img[q]
+            kx = W[0, m] * K[j, 0]
+            ky = W[1, m] * K[j, 1]
+            kz = W[2, m] * K[j, 2]
+            bx += ky * g[q, 2] - kz * g[q, 1]
+            by += kz * g[q, 0] - kx * g[q, 2]
+            bz += kx * g[q, 1] - ky * g[q, 0]
+        B[i, 0] -= bx
+        B[i, 1] -= by
+        B[i, 2] -= bz
+
+
+class SheetField:
+    """The field of sheet currents on ``mesh`` with ``images`` (see the module text).
+
+    near_factor: pairs closer than this many sizes (longest edge) of the source triangle are exact.
+    leaf, theta: the tree's leaf size and opening angle (cell radius / distance); 0.4 with first moments is
+    1e-3 of the field of the far part or better (tests/unit/test_em3d_field.py).
+    """
+
+    def __init__(self, mesh, images=None, near_factor=4.0, leaf=24, theta=0.1):
+        img = images if isinstance(images, Images) else Images(images)
+        self.mesh, self.img, self.near_factor, self.theta = mesh, img, float(near_factor), float(theta)
+        Ne, cent, area = mesh.Ne, mesh.cent, mesh.area
+        # ---- tree over the centroids of every image
+        Y = np.vstack([cent @ img.R[m].T + img.t[m] for m in range(img.n)])
+        src = np.tile(np.arange(Ne), img.n)
+        own = np.repeat(np.arange(img.n) == img.idm, Ne)
+        perm, st, en, kids = _build_tree(Y, leaf)
+        self.perm, self.st, self.en, self.kids = perm, st, en, kids
+        self.Yp = np.ascontiguousarray(Y[perm])
+        self.pself = np.where(own, src, -1)[perm]  # the triangle a source is, for the exclusion of the self term
+        nn = len(st)
+        self.cen, self.rad = np.zeros((nn, 3)), np.zeros(nn)
+        _geometry(self.Yp, st, en, self.cen, self.rad)
+        self.J0, self.J1 = np.zeros((nn, 3)), np.zeros((nn, 3, 3))
+        # ---- exact minus point for the near pairs, as sparse matrices acting on the components of K
+        tree = cKDTree(cent)
+        rows, cols, imgs, gs = [], [], [], []
+        v = [mesh.p[mesh.t[:, k]] for k in range(3)]
+        for m in range(img.n):
+            R, t = img.R[m], img.t[m]
+            Ci = cent @ R.T + t
+            lists = tree.query_ball_point(Ci, r=self.near_factor * mesh.diam)  # targets near each image source
+            J = np.repeat(np.arange(Ne), [len(q) for q in lists])
+            I = np.concatenate([np.asarray(q, np.int64) for q in lists]) if Ne else np.zeros(0, np.int64)
+            if not len(I):
+                continue
+            pv = (I == J) if m == img.idm else np.zeros(len(I), bool)
+            g = tri3d.potential_gradient(cent[I], *(vk[J] @ R.T + t for vk in v), on_triangle=pv)
+            r = cent[I] - Ci[J]
+            d = np.linalg.norm(r, axis=1)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                gpt = -(area[J] / d**3)[:, None] * r  # the point source: A grad (1 / R)
+            gpt[pv] = 0.0  # the tree leaves the triangle itself out
+            rows.append(I)
+            cols.append(J.astype(np.int32))
+            imgs.append(np.full(len(I), m, np.int32))
+            gs.append((g - gpt).astype(np.float32))  # 18 bytes per pair in all; 7 digits of a correction
+        rows = np.concatenate(rows) if rows else np.zeros(0, np.int64)
+        o = np.argsort(rows, kind="stable")
+        self.n_near = len(rows)
+        self.ptr = np.concatenate([[0], np.cumsum(np.bincount(rows, minlength=Ne))]).astype(np.int64)
+        self.col = (np.concatenate(cols) if cols else np.zeros(0, np.int32))[o]
+        self.pimg = (np.concatenate(imgs) if imgs else np.zeros(0, np.int32))[o]
+        self.g = np.ascontiguousarray((np.vstack(gs) if gs else np.zeros((0, 3), np.float32))[o])
+
+    def _sources(self, K):
+        """Point sources (A K of every image) in tree order."""
+        m, img = self.mesh, self.img
+        C = np.vstack([(m.area[:, None] * K) * img.W[:, k][None, :] for k in range(img.n)])
+        return np.ascontiguousarray(C[self.perm])
+
+    def at_centroids(self, K):
+        """B (Ne, 3) in tesla at the centroids for the sheet current densities K (Ne, 3) in A/m."""
+        K = np.asarray(K, float)
+        Cp = self._sources(K)
+        _moments(self.Yp, Cp, self.st, self.en, self.cen, self.J0, self.J1)
+        B = _tree_eval(self.mesh.cent, np.arange(self.mesh.Ne), self.Yp, Cp, self.pself, self.st, self.en, self.kids,
+                       self.cen, self.rad, self.J0, self.J1, self.theta)  # fmt: skip
+        _near_apply(self.ptr, self.col, self.pimg, self.g, self.img.W, np.ascontiguousarray(K), B)
+        return MU0 / (4.0 * np.pi) * B
+
+    def at_points(self, K, X):
+        """B (n, 3) in tesla at the points X (n, 3), none of them on a sheet."""
+        m, img = self.mesh, self.img
+        K, X = np.asarray(K, float), np.ascontiguousarray(X, float)
+        v = [m.p[m.t[:, k]] for k in range(3)]
+        Y, C = [], []
+        for im in range(img.n):
+            for l1, l2, l3, w in tri3d.DUNAVANT7:
+                Y.append((l1 * v[0] + l2 * v[1] + l3 * v[2]) @ img.R[im].T + img.t[im])
+                C.append((w * m.area)[:, None] * K * img.W[:, im][None, :])
+        B = _direct(X, np.ascontiguousarray(np.vstack(Y)), np.ascontiguousarray(np.vstack(C)))
+        # exact in place of the quadrature for points close to a triangle
+        tree = cKDTree(X)
+        for im in range(img.n):
+            R, t = img.R[im], img.t[im]
+            Ci = m.cent @ R.T + t
+            lists = tree.query_ball_point(Ci, r=self.near_factor * m.diam)
+            J = np.repeat(np.arange(m.Ne), [len(q) for q in lists])
+            if not len(J):
+                continue
+            I = np.concatenate([np.asarray(q, np.int64) for q in lists])
+            vi = [vk[J] @ R.T + t for vk in v]
+            g = tri3d.potential_gradient(X[I], *vi)
+            Kim = K[J] * img.W[:, im][None, :]
+            quad = np.zeros((len(I), 3))
+            for l1, l2, l3, w in tri3d.DUNAVANT7:
+                r = X[I] - (l1 * vi[0] + l2 * vi[1] + l3 * vi[2])
+                quad += np.cross(Kim, r) * (w * m.area[J] / np.linalg.norm(r, axis=1) ** 3)[:, None]
+            np.add.at(B, I, -np.cross(Kim, g) - quad)
+        return MU0 / (4.0 * np.pi) * B
+
+    def megabytes(self):
+        return (self.g.nbytes + self.col.nbytes + self.pimg.nbytes + self.ptr.nbytes + self.Yp.nbytes * 2 + self.J1.nbytes * 2) / 1e6
+
+    def info(self):
+        return dict(near_factor=self.near_factor, theta=self.theta, near_pairs=int(self.n_near), tree_nodes=len(self.st),
+                    megabytes=round(self.megabytes(), 1))  # fmt: skip

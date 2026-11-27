@@ -34,8 +34,16 @@ from ..linalg.pdnewton import DualState
 from ..materials.sheet import PowerLaw
 from . import operators
 from .compressed import CompressedInductance
+from .field import SheetField
 
 __all__ = ["Model3D"]
+
+
+def _field_dependent(law):
+    if not getattr(law, "field_dependent", True):
+        return False
+    km = getattr(law, "kc_model", None)  # a power law's field dependence is its Kc's
+    return getattr(law, "field_dependent", False) if km is None else getattr(km, "field_dependent", True)
 
 
 class Model3D:
@@ -47,7 +55,8 @@ class Model3D:
     (``compressed.CompressedInductance``: tol, pc_factor, shift, threads, leaf, eta; {} for the defaults). The
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field."""
 
-    def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False):
+    def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
+                 self_field=None, field=None):  # fmt: skip
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -94,6 +103,17 @@ class Model3D:
         self.Gg_rows = np.repeat(np.arange(mesh.Ne), 3)
         self.kc = np.ones(mesh.Ne)
         self.aux = np.zeros(mesh.Ne)
+        # Kc(B) with the field of the sheet currents themselves: on by default where a law depends on B
+        fd = any(_field_dependent(lw) for lw in self.laws.values())
+        self.self_field = fd if self_field is None else bool(self_field)
+        self.field_options = dict(field or {})
+        self._field = None
+        # Kc(B(K)) over a step: Kc is evaluated at the extrapolated state (second order in the step, like the
+        # extrapolation), and the step is solved kappa_iters times, Kc updated in between, while Kc moves by more
+        # than kappa_tol. One solve where there is an extrapolation; kappa_iters_corner where there is none (the
+        # first step and the one after every breakpoint, where Kc would lag by a whole step).
+        self.kappa_iters, self.kappa_iters_corner, self.kappa_tol = 1, 3, 1e-3
+        self.kc_extrapolate = True
         self.T_elem = None
         self.predictor_fractions = (1.0, 0.5, 0.25, 0.0)  # of the extrapolation, tried at the start of a step; () = all of it
         self.newton = "primal"  # or "pd": the hybrid primal-dual Newton of ``linalg.pdnewton``
@@ -113,7 +133,7 @@ class Model3D:
         self._slu = None
         self._eta = None
         self._lu = None
-        self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0, dual_elements=0)
+        self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0, dual_elements=0, kc_passes=0)
         self.setup_s = time.time() - tw
         self.update_kc(np.zeros(3))
         if verbose:
@@ -136,19 +156,43 @@ class Model3D:
         return (int(min(a, b)), int(max(a, b))) in self._bset
 
     # ------------------------------------------------------------------------------------------- the sheet law
-    def update_kc(self, B, T=None):
-        """Kc per triangle from the applied field B (3,) in tesla (normal component along the triangle's normal,
-        tangential component its magnitude) and the element temperatures. The self field is not included yet."""
+    @property
+    def field(self):
+        """The field evaluation of the sheet currents (``em3d.field.SheetField``), built when first needed."""
+        if self._field is None:
+            self._field = SheetField(self.mesh, self.images, **self.field_options)
+        return self._field
+
+    def self_field_at_centroids(self, x):
+        """B (Ne, 3) in tesla of the sheet currents of the state x at the triangle centroids (principal value
+        on the triangle itself)."""
+        return self.field.at_centroids(self.mesh.current_density(self.Q @ x))
+
+    def field_at(self, x, X, B=None):
+        """B (n, 3) at the points X (none on a sheet) from the sheet currents of the state x, plus the uniform
+        applied field B (3,) if given."""
+        out = self.field.at_points(self.mesh.current_density(self.Q @ x), X)
+        return out if B is None else out + np.asarray(B, float)[None, :]
+
+    def update_kc(self, B, T=None, x=None):
+        """Kc per triangle from the field at its centroid (normal component along the triangle's normal,
+        tangential component its magnitude) and the element temperatures. The field is the applied one, B (3,)
+        in tesla, plus, with ``self_field`` and a state x, that of the sheet currents. Returns the largest
+        relative change of Kc."""
         m = self.mesh
-        B = np.asarray(B, float)
-        Bn = m.n @ B
-        Bt = np.linalg.norm(B[None, :] - Bn[:, None] * m.n, axis=1)
+        B = np.asarray(B, float)[None, :]
+        if self.self_field and x is not None:
+            B = B + self.self_field_at_centroids(x)
+        Bn = np.einsum("ij,ij->i", np.broadcast_to(B, m.n.shape), m.n)
+        Bt = np.linalg.norm(B - Bn[:, None] * m.n, axis=1)
+        kc_old = self.kc.copy()
         for r, law in self.laws.items():
             el = self.rsel[r]
             Te = None if T is None else T[el]
             self.kc[el] = law.kc(Bt[el], Bn[el], Te)
             if hasattr(law, "aux"):
                 self.aux[el] = law.aux(Bt[el], Bn[el], Te)
+        return float(np.max(np.abs(self.kc - kc_old) / np.abs(kc_old)))
 
     def _law(self, s):
         """E and dE/dK per triangle for the magnitudes s of K."""
@@ -455,8 +499,11 @@ class Model3D:
         m = self.mesh
         T = self.Q @ x
         s = np.linalg.norm(m.grad(T), axis=1)
-        return dict(t=t, x=x.copy(), T=T, B=np.asarray(B, float).copy(), K=s, kc=self.kc.copy(), m=self.moment(x), W=self.energy(x),
-                    I=self.terminal_currents(x), V=np.zeros(self.nt) if V is None else V.copy(), **books)  # fmt: skip
+        r = dict(t=t, x=x.copy(), T=T, B=np.asarray(B, float).copy(), K=s, kc=self.kc.copy(), m=self.moment(x), W=self.energy(x),
+                 I=self.terminal_currents(x), V=np.zeros(self.nt) if V is None else V.copy(), **books)  # fmt: skip
+        if self.self_field:
+            r["Bself"] = self.self_field_at_centroids(x)  # (Ne, 3), tesla: what Kc saw besides the applied field
+        return r
 
     # ------------------------------------------------------------------------------------------- time loop
     def run(self, B, t_end, t_start=0.0, breakpoints=(), record=None, record_all=False, dt_max=1.0, dt_min=1e-12, dt_corner=None, growth=1.3,
@@ -489,7 +536,7 @@ class Model3D:
         t = t_start
         Bt = Bf(t)
         x[self.N :] = If(t)
-        self.update_kc(Bt)
+        self.update_kc(Bt, x=x)
         _, _, s, E = self.resistive(x)
         P_prev = float((self.mesh.area * E * s).sum())
         Q = Qtr = Wext = Wsrc = Dnum = 0.0
@@ -523,13 +570,23 @@ class Model3D:
             h = t1 - t
             B1 = Bf(t1)
             kc_save = self.kc.copy()
-            self.update_kc(B1)
             guess = None if x_prev is None else x + (x - x_prev) * min(h / dt_prev, 2.0)
+            # the self field of the extrapolated state (of the last one on a first step): corrected by the passes below
+            self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess)
             xo, Bo, he = x, Bt, h
             if bdf and hist_ok and h <= 2.0 * dt_prev * (1.0 + 1e-12):
                 c1, c2, a0 = Model2D._bdf2(h, dt_prev)
                 xo, Bo, he = c1 * x + c2 * x_prev, c1 * Bt + c2 * B_prev, h / a0
-            xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=x if guess is None else guess, x_last=x)
+            xg = x if guess is None else guess
+            n_pass = max(1, self.kappa_iters if hist_ok and self.kc_extrapolate else max(self.kappa_iters, self.kappa_iters_corner)) if self.self_field else 1
+            for kit in range(n_pass):
+                xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x)
+                if not info["ok"] or kit == n_pass - 1:
+                    break
+                self.stats["kc_passes"] += 1
+                if self.update_kc(B1, x=xn) < self.kappa_tol:
+                    break
+                xg = xn  # Kc has moved: the step again, from this solution
             if not info["ok"]:
                 self.kc = kc_save
                 nrej += 1
@@ -592,13 +649,17 @@ class Model3D:
             formulation="stream function T on triangulated surfaces, K = grad T x n, Galerkin 1/r integral equation ("
             + ("compressed: H-matrix far field, exact sparse near field" if self.compressed else "dense") + "), SI units",
             compression=self.cop.info() if self.compressed else None,
+            critical_current_field=("applied field + field of the sheet currents (exact near part, tree far part); evaluated at the "
+                                    "extrapolated state; a step is solved kappa_iters times (kappa_iters_corner without an extrapolation) while Kc moves by more than kappa_tol"
+                                    if self.self_field else "applied field only"),
+            self_field=dict(self.field.info(), kappa_iters=self.kappa_iters, kappa_iters_corner=self.kappa_iters_corner, kappa_tol=self.kappa_tol, extrapolate=self.kc_extrapolate) if self.self_field else None,
             unknowns=self.N, triangles=m.Ne, holes=m.n_holes, terminals=m.n_terminals, images=self.images.n, operators=self.settings, time_integration=(stepping or {}).get("scheme", "euler"),
             nonlinear="Newton, step capped at |dK| <= 2 Kc, backtracking on the residual",
             linear_solver="flexible GMRES on the compressed operator, preconditioned by a sparse LU of the near field"
             + (" with the shifted kernel" if self.pc_shift else "") + f" within {self.pc_factor:g} triangle sizes; tolerance by Eisenstat-Walker forcing" if self.compressed
             else "dense LU at every Newton iteration" if self.linear == "direct" else "flexible GMRES on the exact matrix to a relative true residual "
             f"{self.krylov['eta']:g}, preconditioned by the dense LU of an earlier Newton matrix (replaced when GMRES needs more than {self.krylov['refresh']} iterations)",
-            newton_tolerance="max |dK| / Kc < 1e-8", critical_current_field="applied field only (self field not included)",
+            newton_tolerance="max |dK| / Kc < 1e-8",
             stepping=stepping or {}, setup_time_s=round(self.setup_s, 3)))  # fmt: skip
 
     def report_results(self, rep, trace, x, nsteps, nrej, partial=False):
