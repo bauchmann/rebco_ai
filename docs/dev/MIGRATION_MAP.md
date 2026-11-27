@@ -31,7 +31,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `striation/nearfield_nb.py` | 122 | exact near-field Galerkin integrals on triangles (numba) | **ported 0.20.0** (`kernels/tri3d.py`, numba; C++ later) | `tests/test_surfT_solver.py` | |
 | `striation/bsfield.py` | 225 | Biot-Savart of surface currents on triangles, tree code | ported: `em3d/field.py` (0.26.0), tree and direct sum; `field_operator` (dense map to fixed points) not ported | `tests/unit/test_em3d_field.py` | centroid point sources wrong near thin triangles: the port always carries the exact near part |
 | `striation/bsnear.py` | 98 | exact near field for `bsfield` | merged into `em3d/field.py`; the gradient of the triangle potential is `kernels.tri3d.potential_gradient` | `tests/unit/test_em3d_field.py` | |
-| `striation/coil.py`, `striation/linefield.py`, `sc2d/racetrack3d.py` | 76 + 84 + 90 | field of straight current segments, multipoles along an axis | merge | — | |
+| `striation/coil.py`, `striation/linefield.py`, `sc2d/racetrack3d.py` | 76 + 84 + 90 | field of straight current segments, multipoles along an axis | `coil.py` ported 0.28.0 (`kernels/segments.py`, used by `Model3D(sources=)`); `linefield` (Rat MLFMM for 1e5 to 1e6 segments, multipoles along an axis) and `racetrack3d` not yet | `tests/unit/test_em3d_sources.py` | |
 
 ## Linear algebra and solver control (`rebco_ai.linalg`)
 

@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.28.0 (3D: coils as sources)
+
+- **`Model3D(mesh, law, sources=[coil, ...])` with `run(..., source_currents=lambda t: ...)`**: a source field
+  that is not uniform. A source is anything with `A(X)` and `B(X)` per ampere; `kernels.segments` has coils
+  of straight segments in closed form (`Coil`, `circular_loop`, `racetrack_rect`: a thick winding as a bundle
+  of filaments at Gauss points). The vector potential enters the equations as the flux linked with every
+  unknown, the flux density enters Kc(B). Checked: a Helmholtz pair against the same run in a uniform field
+  (1e-5), the current induced in a thin ring by a coaxial loop against Maxwell's mutual inductance (1 %, the
+  ring's width), with implicit Euler and BDF2.
+- **Sources are prescribed currents.** Nothing acts back on them: no voltage on the coil, no circuit. A coil
+  in series with the conductor, or one that reacts to it, needs the circuit coupling that 3D does not have yet.
+- **`images=` does not mirror the sources.** Images apply to the sheet currents only: give the whole coil, and
+  for a periodic cell a source with the same period.
+- **The linked flux is a 7-point rule of A on every triangle**: right while the source's field is smooth on the
+  scale of a triangle. A filament closer to a sheet than a few triangle sizes is not resolved, and a thick
+  winding is a set of filaments: next to it the field is that of the filaments, not of a current density.
+- (Internal: `Model3D.step` takes `flux_rate`, the rate of change of any further linked flux.)
+
 ## 0.27.0 (3D: resistive contacts between sheets)
 
 - **`Model3D(mesh, laws, contacts=[(region_k, region_l, rho_c), ...])`**: the triangles of two mesh regions face

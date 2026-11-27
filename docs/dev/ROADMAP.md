@@ -87,7 +87,7 @@ Proposed order, each stage with its reference test and its runtime against the r
 - [ ] 6. Volume eddy currents: port `volT` or build on RAT-EC (to be decided on a same-hardware timing);
       then the coupled operator for sheets, volumes and circuits (`ec3d_*`)
 - [ ] Found missing from the stages above in the review of 2026-11-27 (`REVIEW_2026-11-27.md`, section 5; the
-      order is one of its open decisions): a source field that is not uniform (coils, a prescribed A(x, t));
+      order is one of its open decisions): a source field that is not uniform (coils with prescribed currents: done in 0.28.0; a prescribed A(x, t) from a table is not);
       the cable mesh generators before the cables (they are in Phase 4); small-signal frequency response and
       Debye fit; contacts on curved faces; terminals on open sheets, current through a joint, a supply circuit;
       sheet-volume contact; signed field angles in 3D; Kc(B) inside the 3D Newton iteration; error-driven steps
