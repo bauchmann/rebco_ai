@@ -529,6 +529,44 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   coil at 4560 unknowns, 39 at 15 200, 91 at 45 600) and `stats["gmres_failures"]`, which must be zero; a failure also
   warns. The run report records all of it.
 
+## Iron and permanent magnets in 3D
+
+```python
+from rebco_ai.em3d import Model3D
+from rebco_ai.em3d.iron import Iron3D, halbach_remanence
+from rebco_ai.em3d.volume import annulus_tets, box_tets, delaunay_ball
+from rebco_ai.materials.bh import BHCurve
+
+p, tet = box_tets(xe, ye, ze)                       # or any tetrahedral mesh (nodes in metres, (m, 4) indices)
+fe = Iron3D(p, tet, BHCurve(B, H, pack=0.985))      # several separate bodies in one mesh are fine
+
+model = Model3D(mesh, law, sources=coils, iron=fe)  # sheets, holes, terminals, source coils
+out = model.run(B_of_t, t_end, dt_max=..., report=rep)
+out[-1]["iron"]                                     # the iron's state; out[-1]["B_iron"]: its field at the triangles
+model.field_at(x, X, B=B, iron_state=out[-1]["iron"])   # field at points in the air, iron included
+fe.B_iron(out[-1]["iron"])                          # B per tetrahedron (T)
+
+# without a model: the iron in a given source field H_s (A/m) at fe.cen, the centroids of its boundary triangles
+st = fe.solve(Hs)                                   # st.converged, st.it
+fe.field_at(st, X)                                  # the iron's reaction B (T) at points in the air
+
+# permanent magnets: a remanence per tetrahedron (zero where the element is iron)
+p, tet = annulus_tets(ri, ro, length, n_az=48, n_rad=2, n_z=24)
+fe = Iron3D(p, tet, BHCurve.linear(1.0), Br=halbach_remanence(p[tet].mean(axis=1), 1.2, nseg=16), mu_r_magnet=1.05)
+st = fe.solve(np.zeros((fe.nt, 3)))
+```
+
+- **What you mesh:** the iron and the magnets only, as tetrahedra. The air is not meshed. gmsh meshes work
+  (pass nodes and tetrahedra); `box_tets`, `delaunay_ball` and `annulus_tets` need no mesher.
+- **`fe.field_at` and `record["B_iron"]` are the iron's REACTION** (what it adds to the field of the currents
+  and the applied field); `model.field_at(..., iron_state=)` is the total.
+- **Cost:** the boundary elements are dense. Count the boundary triangles (`fe.nt`): 5000 set up in under a
+  second, 10 000 in 6.5 s, and it grows with the cube. In a coupled run every time step takes a few passes
+  (sheets, then iron), each a full solve of the sheets.
+- **Limits** (KNOWN_ISSUES 0.44.0): not together with contacts, electrodes or a volume conductor; no yoke
+  that closes round a net current; field points in the air only; holes' edges not closer to the iron than a
+  tetrahedron size.
+
 ## Quench: the conductor's temperature coupled to the currents
 
 ```python

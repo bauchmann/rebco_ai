@@ -94,6 +94,27 @@ class BHCurve:
         B = np.asarray(B, float)
         return self.nu_of(B * B)[0] * B
 
+    def mu_of_H(self, H):
+        """mu = B / H and d mu / dH at |H| (A/m), for the formulations with a scalar potential (3D): the SAME
+        curve as ``nu_of``, inverted (nu(B^2) B = H is monotone; within a segment it is a cubic in B, solved by
+        Newton from the segment's lower end). At H = 0 the initial permeability and zero slope."""
+        H = np.maximum(np.abs(np.asarray(H, float)), 1e-300)
+        Hk = self.nu * np.sqrt(self.b2)  # H at the breakpoints: increasing
+        i = np.clip(np.searchsorted(Hk, H) - 1, 0, len(self.b2) - 2)
+        nu0, sl, b20 = self.nu[i], self.slope[i], self.b2[i]
+        B = np.maximum(np.sqrt(b20), H / np.maximum(self.nu[i + 1], nu0))  # a start inside the segment
+        for _ in range(60):
+            nu = nu0 + sl * (B * B - b20)
+            f, df = nu * B - H, nu + 2.0 * sl * B * B
+            dB = f / df
+            B = np.maximum(B - dB, 0.5 * B)
+            if np.max(np.abs(dB) / np.maximum(B, 1e-300), initial=0.0) < 1e-14:
+                break
+        nu = nu0 + sl * (B * B - b20)
+        mu = 1.0 / nu
+        dBdH = 1.0 / (nu + 2.0 * sl * B * B)
+        return mu, (dBdH - mu) / H
+
     def info(self):
         d = dict(law="BHCurve", name=self.name, packing_factor=self.pack,
                  interpolation="nu piecewise linear in B^2; constant below the first point; above the last through points at 10 and 50 T on the slope of free space")  # fmt: skip

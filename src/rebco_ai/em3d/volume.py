@@ -731,6 +731,32 @@ def box_tets(xe, ye, ze, keep=None):
     return p[used], remap[t]
 
 
+def annulus_tets(ri, ro, length, n_az=48, n_rad=1, n_z=30, z0=0.0, z_layers=None):
+    """An annular cylinder ri < r < ro, z0 < z < z0 + length as a structured grid of n_rad x n_az x n_z cells,
+    each cut into the six tetrahedra of the Freudenthal subdivision (conforming across every face and across
+    the seam, since the cut is fixed in the local order of the indices). For thin long walls (a Halbach
+    cylinder), where a free mesh of that aspect ratio runs to far too many boundary triangles.
+    z_layers: [(fraction of the length, number of layers), ...] grades the extrusion. Returns nodes and
+    tetrahedra. Ported from ``striation/halbach.py`` (``ring_mesh``)."""
+    r = np.linspace(ri, ro, int(n_rad) + 1)
+    th = np.arange(int(n_az)) * (2.0 * np.pi / int(n_az))
+    if z_layers:
+        fr = np.cumsum([a for a, _ in z_layers], dtype=float)
+        zb = np.concatenate([[0.0], fr / fr[-1]]) * length
+        z = np.unique(np.concatenate([np.linspace(zb[i], zb[i + 1], int(n) + 1) for i, (_, n) in enumerate(z_layers)]))
+    else:
+        z = np.linspace(0.0, length, int(n_z) + 1)
+    nr, na, nz = len(r), len(th), len(z)
+    Rg, TH, Z = np.meshgrid(r, th, z, indexing="ij")
+    p = np.stack([Rg * np.cos(TH), Rg * np.sin(TH), z0 + Z], axis=-1).reshape(-1, 3)
+    idx = np.arange(nr * na * nz).reshape(nr, na, nz)
+    i, j, k = np.meshgrid(np.arange(nr - 1), np.arange(na), np.arange(nz - 1), indexing="ij")
+    jp = (j + 1) % na
+    v = [a.ravel() for a in (idx[i, j, k], idx[i, j, k + 1], idx[i, jp, k], idx[i, jp, k + 1], idx[i + 1, j, k], idx[i + 1, j, k + 1], idx[i + 1, jp, k], idx[i + 1, jp, k + 1])]
+    kuhn = ((0, 1, 3, 7), (0, 1, 7, 5), (0, 5, 7, 4), (0, 3, 2, 7), (0, 6, 7, 2), (0, 4, 7, 6))
+    return p, np.concatenate([np.stack([v[a], v[b], v[c], v[d]], axis=1) for a, b, c, d in kuhn])
+
+
 def delaunay_ball(radius, n_shells=4, center=(0.0, 0.0, 0.0)):
     """A ball as the Delaunay tetrahedra of points on n_shells concentric spheres (and the centre): a polyhedron
     inscribed in the sphere, whose volume is low by an amount that falls with the square of the point spacing.

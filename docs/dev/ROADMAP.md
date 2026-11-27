@@ -85,7 +85,8 @@ Proposed order, each stage with its reference test and its runtime against the r
 - [~] 3. (0.29.0: helical cable meshes. 0.35.0: frequency response, and the SCSC cable without bridges against
       its source: within 7 % from 20 to 100 mT, too low below. Open: the bridged samples (mesh and run time
       only), several layers (contacts on curved faces: 0.36.0), the strand model, G1 to G7.) Periodic multi-strand cables (`surfT_pc`): G1 to G7
-- [ ] 4. 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
+- [x] 4. (0.44.0: sphere and Halbach cylinder against closed forms, coupled to sheets with the flux through holes.
+      Open: the iron in the sheets' Jacobian, images, compression of the boundary operator, a cut.) 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
 - [~] 5. (0.37.0: face-to-face and edge-to-face interfaces, the coupling to `Model3D`, a normal zone along a tape
       against 1D to 3e-5, a tape on a copper block quenched. 0.40.0: the FiQuS Pancake3D benchmark at 30 x 4
       elements per turn: field +0.7 %, energy -1.6 %, voltage -2.6 %, temperatures within 0.05 K of FiQuS, the
@@ -118,7 +119,7 @@ Scope: "a rather general-purpose toolkit. parts that are clearly specific to a s
 on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked here when it is pushed.
 - [x] a. (0.42.0) Circuits and voltage sources in 3D (terminals, electrodes and source coils with free currents)
 - [x] b. (0.43.0, with a second-order estimate for BDF2 in 2D and 3D) Error-driven time steps in 3D
-- [ ] c. 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
+- [x] c. (0.44.0) 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
 - [ ] d. Periodic multi-strand and multi-layer cables (`surfT_pc`, `cable_layers`); the bridged SCSC samples
 - [ ] e. Signed field angles in 3D; Kc(B) inside the 3D Newton iteration; heat with periodic images; a resolved
       layer between surfaces tested in 3D

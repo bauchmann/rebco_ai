@@ -1,0 +1,420 @@
+"""Nonlinear iron and permanent magnets in 3D: finite elements for the TOTAL magnetic scalar potential in the
+iron, boundary elements for the reduced potential in the unbounded air. No air mesh. The conductors stay in
+their integral formulation and enter through their field H_s on the iron's surface only.
+
+    iron    H = -grad psi,  B = mu(|H|) H (+ Br in a magnet)          psi: P1 on the iron's nodes
+    air     H = H_s - grad phi,  phi harmonic and zero at infinity     q = d phi / dn: one value per boundary triangle
+    Gamma   tangential H:  phi = psi + u with grad_t u = H_s,t  (u from a least-squares fit on Gamma; single valued
+                           when no loop inside the iron encloses a net current: true for a dipole yoke, NOT for a
+                           yoke round a solenoid, which needs a cut that is not here)
+            normal B:      mu d psi / dn = -mu0 H_s . n + mu0 q         (n from the iron into the air)
+    FEM     int mu grad psi . grad w dV + mu0 int_Gamma (H_s . n) w - mu0 int_Gamma q w = int Br . grad w
+    BEM     c_e phi - int_Gamma phi dG/dn + int_Gamma G q = 0 at the triangles' centroids, G = 1 / (4 pi r);
+            c_e = 1 - (interior row sum), so that no solid angle is needed at an edge or a corner
+
+Newton on mu with the exact tangent. The boundary-element block depends on the geometry only: it is factorised
+once and eliminated, the interior nodes are eliminated sparsely, and what is solved per iteration is a dense
+system on the boundary nodes. The field in the air follows from the boundary data (psi on Gamma, u, q) alone:
+``field_operator`` assembles the map to fixed points once, after which every evaluation is two products.
+
+Why not a magnetisation (volume-integral) method: one scalar per node against three per element, and no loss of
+accuracy at high permeability (the same error at mu_r = 5000 as at 100; steels sit at 1e3 to 5e3 between 0.5
+and 2 T, where the volume-integral operator is ill-conditioned).
+
+Ported from ``striation/iron3d.py`` of the research code. Different here: the kernels are compiled and assemble
+row by row (the research code's built arrays of (points, triangles, 3) and needed several GB of scratch for a
+400 MB result); the field's gradient is taken analytically for the double layer and by a central difference of
+the EXACT potential for the single layer; the B-H curve is the 2D solver's (``materials.bh.BHCurve``, inverted),
+so that a 2D and a 3D model of one magnet share it.
+"""
+
+import time
+
+import numba as nb
+import numpy as np
+import scipy.linalg as sla
+import scipy.sparse as sp
+import scipy.sparse.linalg as spla
+from scipy.sparse.csgraph import connected_components
+
+from ..kernels.tri3d import DUNAVANT7, _tri_pot
+
+MU0 = 4e-7 * np.pi
+__all__ = ["Iron3D", "IronState", "halbach_remanence"]
+
+
+@nb.njit(parallel=True, cache=True)
+def _single(X, V):
+    """int_T dS / (4 pi |x - y|), exact, for the points X (n, 3) and the triangles V (m, 3, 3): (n, m)."""
+    n, m = len(X), len(V)
+    out = np.empty((n, m))
+    for i in nb.prange(n):
+        for j in range(m):
+            out[i, j] = _tri_pot(X[i, 0], X[i, 1], X[i, 2], V[j]) / (4.0 * np.pi)
+    return out
+
+
+@nb.njit(parallel=True, cache=True)
+def _double(X, V, nrm, area, node, nbn, Q):
+    """int_T dG/dn_y N_k(y) dS_y summed onto the boundary nodes: (n, nbn). 7-point rule (the self term of a flat
+    triangle vanishes: (x - y) . n = 0)."""
+    n, m, nq = len(X), len(V), len(Q)
+    out = np.zeros((n, nbn))
+    for i in nb.prange(n):
+        for j in range(m):
+            for q in range(nq):
+                yx = Q[q, 0] * V[j, 0, 0] + Q[q, 1] * V[j, 1, 0] + Q[q, 2] * V[j, 2, 0]
+                yy = Q[q, 0] * V[j, 0, 1] + Q[q, 1] * V[j, 1, 1] + Q[q, 2] * V[j, 2, 1]
+                yz = Q[q, 0] * V[j, 0, 2] + Q[q, 1] * V[j, 1, 2] + Q[q, 2] * V[j, 2, 2]
+                rx, ry, rz = X[i, 0] - yx, X[i, 1] - yy, X[i, 2] - yz
+                R2 = rx * rx + ry * ry + rz * rz
+                if R2 < 1e-28:
+                    continue
+                k = (rx * nrm[j, 0] + ry * nrm[j, 1] + rz * nrm[j, 2]) / (4.0 * np.pi * R2 * np.sqrt(R2)) * Q[q, 3] * area[j]
+                for c in range(3):
+                    out[i, node[j, c]] += k * Q[q, c]
+    return out
+
+
+@nb.njit(parallel=True, cache=True)
+def _field_ops(X, V, nrm, area, node, nbn, Q, eps):
+    """The maps from the boundary data to -grad phi at the points X: D (3, n, nbn) on phi at the boundary nodes
+    (the gradient of the double layer, analytic, 7-point rule) and S (3, n, m) on q (the single layer: central
+    difference of the exact potential over eps)."""
+    n, m, nq = len(X), len(V), len(Q)
+    D = np.zeros((3, n, nbn))
+    S = np.zeros((3, n, m))
+    for i in nb.prange(n):
+        for j in range(m):
+            for c in range(3):
+                xp = np.array([X[i, 0], X[i, 1], X[i, 2]])
+                xm = xp.copy()
+                xp[c] += eps
+                xm[c] -= eps
+                # -grad phi = -(D phi - S q)  ->  on q: + grad of the single layer
+                S[c, i, j] = (_tri_pot(xp[0], xp[1], xp[2], V[j]) - _tri_pot(xm[0], xm[1], xm[2], V[j])) / (2.0 * eps * 4.0 * np.pi)
+            for q in range(nq):
+                yx = Q[q, 0] * V[j, 0, 0] + Q[q, 1] * V[j, 1, 0] + Q[q, 2] * V[j, 2, 0]
+                yy = Q[q, 0] * V[j, 0, 1] + Q[q, 1] * V[j, 1, 1] + Q[q, 2] * V[j, 2, 1]
+                yz = Q[q, 0] * V[j, 0, 2] + Q[q, 1] * V[j, 1, 2] + Q[q, 2] * V[j, 2, 2]
+                rx, ry, rz = X[i, 0] - yx, X[i, 1] - yy, X[i, 2] - yz
+                R2 = rx * rx + ry * ry + rz * rz
+                R = np.sqrt(R2)
+                rn = rx * nrm[j, 0] + ry * nrm[j, 1] + rz * nrm[j, 2]
+                w = Q[q, 3] * area[j] / (4.0 * np.pi * R2 * R)
+                # grad_x [(r . n) / R^3] = n / R^3 - 3 r (r . n) / R^5 ; the map is to MINUS the gradient
+                gx = -(nrm[j, 0] - 3.0 * rx * rn / R2) * w
+                gy = -(nrm[j, 1] - 3.0 * ry * rn / R2) * w
+                gz = -(nrm[j, 2] - 3.0 * rz * rn / R2) * w
+                for c in range(3):
+                    D[0, i, node[j, c]] += gx * Q[q, c]
+                    D[1, i, node[j, c]] += gy * Q[q, c]
+                    D[2, i, node[j, c]] += gz * Q[q, c]
+    return D, S
+
+
+@nb.njit(parallel=True, cache=True)
+def _dipole_A(X, C, mom):
+    """Vector potential (T m) at the points X of point dipoles with moments mom (A m^2) at C:
+    A = mu0 / (4 pi) sum m x (x - c) / |x - c|^3."""
+    n, m = len(X), len(C)
+    out = np.zeros((n, 3))
+    for i in nb.prange(n):
+        ax = ay = az = 0.0
+        for j in range(m):
+            rx, ry, rz = X[i, 0] - C[j, 0], X[i, 1] - C[j, 1], X[i, 2] - C[j, 2]
+            R2 = rx * rx + ry * ry + rz * rz
+            w = 1.0 / (R2 * np.sqrt(R2))
+            ax += (mom[j, 1] * rz - mom[j, 2] * ry) * w
+            ay += (mom[j, 2] * rx - mom[j, 0] * rz) * w
+            az += (mom[j, 0] * ry - mom[j, 1] * rx) * w
+        out[i, 0], out[i, 1], out[i, 2] = 1e-7 * ax, 1e-7 * ay, 1e-7 * az
+    return out
+
+
+def halbach_remanence(centroids, Br, nseg=0, k=1, phase=0.0):
+    """Remanence (n, 3) in tesla of a Halbach cylinder about the z axis at the given points (the centroids of
+    its tetrahedra): Br (cos((k + 1) theta + phase), sin(...), 0), a 2 k-pole (k = 1: the dipole, whose
+    direction turns twice as fast as the azimuth). nseg > 0: wedges, each magnetised at the direction of its
+    own centre. An infinitely long continuous dipole cylinder of mu_r = 1 has the uniform bore field
+    Br ln(ro / ri) and nothing outside; nseg wedges multiply it by sin(a) / a with a = (k + 1) pi / nseg.
+    Ported from ``striation/halbach.py`` (``remanence``)."""
+    c = np.asarray(centroids, float)
+    th = np.arctan2(c[:, 1], c[:, 0])
+    if nseg:
+        d = 2.0 * np.pi / nseg
+        th = np.floor(th / d) * d + 0.5 * d
+    a = (k + 1) * th + phase
+    return np.column_stack([Br * np.cos(a), Br * np.sin(a), np.zeros(len(c))])
+
+
+class IronState:
+    """psi on the iron's nodes, q on its boundary triangles, the source's trace (u at the boundary nodes,
+    H_s . n per triangle), Newton iterations and residual. psi on the boundary, u and q determine the field in
+    the air: keep the state of every recorded step and any field can be evaluated afterwards without a solve."""
+
+    __slots__ = ("Hsn", "converged", "it", "psi", "q", "res", "u")
+
+    def __init__(self, psi, q, u, Hsn, it=0, res=0.0, converged=True):
+        self.psi, self.q, self.u, self.Hsn, self.it, self.res, self.converged = psi, q, u, Hsn, it, res, converged
+
+
+class Iron3D:
+    """p (n, 3) nodes in metres, tet (m, 4): the iron (any number of separate bodies). bh: a
+    ``materials.bh.BHCurve``. Br: remanence (T) per tetrahedron, (m, 3), zero outside the magnets: those
+    elements are permanent magnets on their recoil line B = mu0 mu_r_magnet H + Br, in the same solve
+    (integrating the remanence's load by parts makes the surface charges Br . n on the magnets' faces by
+    itself). The boundary triangles are found and oriented outwards.
+    """
+
+    def __init__(self, p, tet, bh, Br=None, mu_r_magnet=1.05, verbose=False):
+        t0 = time.time()
+        self.p, self.bh = np.ascontiguousarray(p, float), bh
+        tet = np.array(tet, np.int64)
+        e = self.p[tet[:, 1:]] - self.p[tet[:, :1]]
+        vol = np.einsum("ij,ij->i", np.cross(e[:, 0], e[:, 1]), e[:, 2]) / 6.0
+        tet[vol < 0] = tet[vol < 0][:, [0, 1, 3, 2]]
+        self.tet, self.vol = tet, np.abs(vol)
+        if np.any(self.vol <= 0.0):
+            raise ValueError("degenerate tetrahedra in the iron mesh")
+        Mi = np.zeros((len(tet), 4, 4))
+        Mi[:, :, 0] = 1.0
+        Mi[:, :, 1:] = self.p[tet]
+        self.gradN = np.ascontiguousarray(np.linalg.inv(Mi)[:, 1:, :].transpose(0, 2, 1))  # (m, 4, 3)
+        # boundary faces, the iron on the inside
+        f = np.concatenate([tet[:, [1, 2, 3]], tet[:, [0, 3, 2]], tet[:, [0, 1, 3]], tet[:, [0, 2, 1]]])
+        opp = np.concatenate([tet[:, 0], tet[:, 1], tet[:, 2], tet[:, 3]])
+        _, idx, cnt = np.unique(np.sort(f, axis=1), axis=0, return_index=True, return_counts=True)
+        tri, opp = f[idx[cnt == 1]], opp[idx[cnt == 1]]
+        self.tri_tet = idx[cnt == 1] % len(tet)  # the tetrahedron behind each boundary triangle
+        a, b, c = (self.p[tri[:, k]] for k in range(3))
+        nv = np.cross(b - a, c - a)
+        flip = np.einsum("ij,ij->i", (a + b + c) / 3.0 - self.p[opp], nv) < 0
+        tri[flip] = tri[flip][:, [0, 2, 1]]
+        a, b, c = (self.p[tri[:, k]] for k in range(3))
+        nv = np.cross(b - a, c - a)
+        self.tri = tri
+        self.area = 0.5 * np.linalg.norm(nv, axis=1)
+        self.n = nv / (2.0 * self.area[:, None])
+        self.cen = (a + b + c) / 3.0
+        self.V = np.ascontiguousarray(self.p[tri])
+        self.bnodes = np.unique(tri)
+        self.nb, self.nt, self.nv = len(self.bnodes), len(tri), len(self.p)
+        bidx = -np.ones(self.nv, np.int64)
+        bidx[self.bnodes] = np.arange(self.nb)
+        self.bidx, self.tnode = bidx, np.ascontiguousarray(bidx[tri])
+        self.inner = np.setdiff1d(np.arange(self.nv), self.bnodes)
+        self.Br = None if Br is None else np.asarray(Br, float).reshape(len(tet), 3)
+        self.pm = None if self.Br is None else np.linalg.norm(self.Br, axis=1) > 0
+        self.mu_pm = MU0 * float(mu_r_magnet)
+        # boundary elements, collocated at the centroids
+        self.S = _single(self.cen, self.V)
+        Dn = _double(self.cen, self.V, self.n, self.area, self.tnode, self.nb, DUNAVANT7)
+        c_e = 1.0 + Dn.sum(axis=1)  # 1 - c_i, c_i = -(row sum): the interior free term
+        P = np.zeros((self.nt, self.nb))
+        for j in range(3):
+            P[np.arange(self.nt), self.tnode[:, j]] += 1.0 / 3.0
+        self.Bpsi = c_e[:, None] * P - Dn
+        self.Mb = np.zeros((self.nb, self.nt))  # int_Gamma N_i against the triangles' constants
+        for j in range(3):
+            self.Mb[self.tnode[:, j], np.arange(self.nt)] += self.area / 3.0
+        # the BEM block is geometry only: factorised once, q eliminated from every Newton system
+        self._Slu = sla.lu_factor(self.S)
+        self._SiB = sla.lu_solve(self._Slu, self.Bpsi)
+        self._W = MU0 * (self.Mb @ self._SiB)
+        # the surface potential u of the source: a constant per closed surface is free
+        ei = np.concatenate([self.tnode[:, i] for i in (0, 1, 2)])
+        ej = np.concatenate([self.tnode[:, j] for j in (1, 2, 0)])
+        ncomp, lab = connected_components(sp.coo_matrix((np.ones(len(ei)), (ei, ej)), shape=(self.nb, self.nb)), directed=False)
+        self.n_bodies = int(ncomp)
+        G = np.zeros((self.nt, 3, 3))  # surface gradients of the three linear functions on each triangle
+        for j, (pk, pl) in enumerate(((b, c), (c, a), (a, b))):
+            G[:, j, :] = np.cross(self.n, pl - pk) / (2.0 * self.area[:, None])
+        self._Gs = G
+        A = np.einsum("t,tik,tjk->tij", self.area, G, G)
+        L = sp.coo_matrix((A.ravel(), (np.repeat(self.tnode, 3, axis=1).ravel(), np.tile(self.tnode, (1, 3)).ravel())), shape=(self.nb, self.nb)).tolil()
+        self._bpin = np.array([np.nonzero(lab == k)[0][0] for k in range(ncomp)])
+        for i in self._bpin:
+            L[i, :] = 0.0
+            L[i, i] = 1.0
+        self._Lu = spla.splu(L.tocsc())
+        self.setup_s = time.time() - t0
+        self.stats = dict(solves=0, newton=0)
+        if verbose:
+            print(f"Iron3D: {len(tet)} tetrahedra, {self.nv} nodes, {self.nt} boundary triangles, {self.nb} boundary nodes, {ncomp} bodies, set up in {self.setup_s:.1f} s", flush=True)
+
+    # ------------------------------------------------------------------------------------------- pieces
+    def _mu(self, Hm):
+        mu, dmu = self.bh.mu_of_H(Hm)
+        if self.pm is not None:  # magnets: the recoil line, no tangent
+            mu, dmu = np.where(self.pm, self.mu_pm, mu), np.where(self.pm, 0.0, dmu)
+        return mu, dmu
+
+    def _fem(self, psi):
+        """Stiffness with the Newton tangent, and the residual of int mu grad psi . grad w - int Br . grad w."""
+        g = np.einsum("tij,ti->tj", self.gradN, psi[self.tet])
+        Hm = np.linalg.norm(g, axis=1)
+        mu, dmu = self._mu(Hm)
+        r = np.zeros(self.nv)
+        np.add.at(r, self.tet, np.einsum("tij,tj,t->ti", self.gradN, g, mu * self.vol))
+        if self.Br is not None:
+            np.add.at(r, self.tet, -np.einsum("tij,tj,t->ti", self.gradN, self.Br, self.vol))
+        gn = np.einsum("tij,tj->ti", self.gradN, g)
+        s_ = np.where(Hm > 1e-12, dmu / np.maximum(Hm, 1e-12), 0.0) * self.vol
+        Kt = np.einsum("t,tik,tjk->tij", mu * self.vol, self.gradN, self.gradN) + np.einsum("t,ti,tj->tij", s_, gn, gn)
+        K = sp.csr_matrix((Kt.ravel(), (np.repeat(self.tet, 4, axis=1).ravel(), np.tile(self.tet, (1, 4)).ravel())), shape=(self.nv, self.nv))
+        return K, r
+
+    def remanence_load(self):
+        """int Br . grad w on the nodes (zero without magnets)."""
+        r = np.zeros(self.nv)
+        if self.Br is not None:
+            np.add.at(r, self.tet, np.einsum("tij,tj,t->ti", self.gradN, self.Br, self.vol))
+        return r
+
+    def source(self, Hs):
+        """H_s . n per boundary triangle and the surface potential u (grad_t u = H_s,t in the least-squares
+        sense) at the boundary nodes, from H_s (nt, 3) at the triangles' centroids (A/m)."""
+        Hs = np.asarray(Hs, float).reshape(self.nt, 3)
+        Hsn = np.einsum("tk,tk->t", Hs, self.n)
+        Hst = Hs - Hsn[:, None] * self.n
+        rhs = np.zeros(self.nb)
+        for i in range(3):
+            np.add.at(rhs, self.tnode[:, i], self.area * np.einsum("tk,tk->t", self._Gs[:, i, :], Hst))
+        rhs[self._bpin] = 0.0
+        return Hsn, self._Lu.solve(rhs)
+
+    def solve(self, Hs, state=None, tol=1e-9, maxit=30):
+        """The iron's state in the source field Hs: (nt, 3) at ``self.cen`` in A/m, or a function of points.
+        state: an earlier one to start from. Newton with backtracking on the residual, which is relative to the
+        source terms of the two equations. Returns an ``IronState``."""
+        if callable(Hs):
+            Hs = Hs(self.cen)
+        Hsn, u = self.source(Hs)
+        psi = np.zeros(self.nv) if state is None else state.psi.copy()
+        q = np.zeros(self.nt) if state is None else state.q.copy()
+        rhs_b = -self.Bpsi @ u
+        fsrc = self.Mb @ (MU0 * Hsn)
+        nrmF = max(np.linalg.norm(fsrc), np.linalg.norm(self.remanence_load()), 1e-30)
+        nrmB0 = max(np.linalg.norm(rhs_b), 1e-30)
+        bn = self.bnodes
+
+        def resid(psi_, q_):
+            K, r = self._fem(psi_)
+            r[bn] += fsrc - self.Mb @ (MU0 * q_)
+            bp, sq = self.Bpsi @ psi_[bn], self.S @ q_
+            rB = bp + sq - rhs_b
+            return K, r, rB, max(np.linalg.norm(r) / nrmF, np.linalg.norm(rB) / max(nrmB0, np.linalg.norm(bp), np.linalg.norm(sq)))
+
+        K, rF, rB, res = resid(psi, q)
+        it = 0
+        for it in range(maxit + 1):
+            if res < tol or it == maxit:
+                break
+            dpsi, dq = self._linear_solve(K, rF, rB)
+            lam = 1.0  # mu(|H|) varies fastest at low field, where the full step overshoots
+            for _ in range(12):
+                Kt, rFt, rBt, rest = resid(psi + lam * dpsi, q + lam * dq)
+                if rest < res or lam < 1e-3:
+                    break
+                lam *= 0.5
+            psi, q, K, rF, rB, res = psi + lam * dpsi, q + lam * dq, Kt, rFt, rBt, rest
+        self.stats["solves"] += 1
+        self.stats["newton"] += it
+        return IronState(psi, q, u, Hsn, it=it, res=float(res), converged=bool(res < tol))
+
+    def _linear_solve(self, K, rF, rB):
+        """Interior nodes eliminated sparsely, q through the factorised BEM block; what remains is a system on
+        the boundary nodes, (S_bb + mu0 Mb S^-1 Bpsi) dpsi_b = -r_b - mu0 Mb S^-1 r_B, with S_bb the Schur
+        complement of the interior. It is solved by GMRES with S_bb applied as it is (one sparse solve per
+        product) and the dense LU of K_bb + W as preconditioner: forming S_bb takes one sparse triangular solve
+        per boundary node, which was 14.5 of the 16.5 s of a solve with 4880 boundary nodes (the research
+        code's scheme; 5.4 s per Newton iteration, 1.1 s this way). If GMRES does not converge, S_bb is formed."""
+        bn, inn = self.bnodes, self.inner
+        Kbb = K[bn][:, bn].toarray()
+        SirB = sla.lu_solve(self._Slu, rB)
+        if not len(inn):
+            dpsi_b = np.linalg.solve(Kbb + self._W, -rF[bn] - MU0 * (self.Mb @ SirB))
+            dpsi = np.zeros(self.nv)
+            dpsi[bn] = dpsi_b
+            return dpsi, -SirB - self._SiB @ dpsi_b
+        lu = spla.splu(K[inn][:, inn].tocsc())
+        Kib, Kbi = K[inn][:, bn].tocsr(), K[bn][:, inn].tocsr()
+        yi = lu.solve(rF[inn])
+        rhs = -(rF[bn] - Kbi @ yi) - MU0 * (self.Mb @ SirB)
+        P = sla.lu_factor(Kbb + self._W)
+        op = spla.LinearOperator((self.nb, self.nb), matvec=lambda v: Kbb @ v - Kbi @ lu.solve(Kib @ v) + self._W @ v)
+        dpsi_b, info = spla.gmres(op, rhs, M=spla.LinearOperator((self.nb, self.nb), matvec=lambda v: sla.lu_solve(P, v)), rtol=1e-11,
+                                  atol=1e-300, restart=min(300, self.nb), maxiter=2)  # fmt: skip
+        self.stats["gmres_fallbacks"] = self.stats.get("gmres_fallbacks", 0) + (info != 0)
+        if info != 0:  # not converged: the Schur complement itself
+            dpsi_b = np.linalg.solve(Kbb - Kbi @ lu.solve(Kib.toarray()) + self._W, rhs)
+        dpsi = np.zeros(self.nv)
+        dpsi[bn] = dpsi_b
+        dpsi[inn] = -yi - lu.solve(Kib @ dpsi_b)
+        return dpsi, -SirB - self._SiB @ dpsi_b
+
+    # ------------------------------------------------------------------------------------------- the field
+    def field_operator(self, X, dtype=np.float32, max_bytes=8e9):
+        """The linear map from an iron state's boundary data to its field B (T) at the fixed points X (n, 3) in
+        the air: (D (3, n, nb), S (3, n, nt)) with B[:, k] = D[k] (psi_Gamma + u) + S[k] q. For the sheets'
+        centroids of a coupled model it is assembled once. Its size, 3 n (nb + nt) entries, is checked against
+        max_bytes BEFORE anything is allocated: the research code fell back silently to a full boundary
+        evaluation at every iteration when its cap was exceeded, 4000 times slower, and a 40 h job finished 20
+        of 132 steps that way. Here it is an error that says what to change."""
+        X = np.ascontiguousarray(X, float)
+        need = 3 * len(X) * (self.nb + self.nt) * np.dtype(dtype).itemsize
+        if need > max_bytes:
+            raise MemoryError(f"the iron's field operator at {len(X)} points needs {need / 1e9:.1f} GB (max_bytes = {max_bytes / 1e9:.1f} GB): "
+                              "raise max_bytes with the memory to hold it, or coarsen the iron's surface mesh")  # fmt: skip
+        eps = 1e-3 * float(np.sqrt(self.area.min()))
+        D, S_ = _field_ops(X, self.V, self.n, self.area, self.tnode, self.nb, DUNAVANT7, eps)
+        return (MU0 * D).astype(dtype), (MU0 * S_).astype(dtype)
+
+    def field_from(self, op, state):
+        """B (n, 3) in tesla at the points of ``field_operator`` for an iron state: the iron's REACTION (the
+        source's own field is not in it)."""
+        D, S_ = op
+        phiG, q = (state.psi[self.bnodes] + state.u).astype(D.dtype), state.q.astype(S_.dtype)
+        return np.stack([D[k] @ phiG + S_[k] @ q for k in range(3)], axis=1).astype(float)
+
+    def field_at(self, state, X, chunk=2000):
+        """B (n, 3) in tesla of the iron's reaction at any points X in the air."""
+        X = np.ascontiguousarray(X, float).reshape(-1, 3)
+        out = np.zeros_like(X)
+        for i0 in range(0, len(X), chunk):
+            out[i0 : i0 + chunk] = self.field_from(self.field_operator(X[i0 : i0 + chunk], dtype=np.float64), state)
+        return out
+
+    def potential_at(self, state, X):
+        """The reduced potential phi (A) of the iron at points in the air."""
+        X = np.ascontiguousarray(X, float).reshape(-1, 3)
+        return _double(X, self.V, self.n, self.area, self.tnode, self.nb, DUNAVANT7) @ (state.psi[self.bnodes] + state.u) - _single(X, self.V) @ state.q
+
+    def B_iron(self, state):
+        """B (m, 3) in tesla per tetrahedron of the iron (in a magnet with its remanence)."""
+        g = np.einsum("tij,ti->tj", self.gradN, state.psi[self.tet])
+        B = -self._mu(np.linalg.norm(g, axis=1))[0][:, None] * g
+        return B if self.Br is None else B + self.Br
+
+    def magnetisation(self, state):
+        """M = B / mu0 - H (m, 3) in A/m per tetrahedron: the iron's reaction in the air is the field of this
+        magnetisation (in a magnet it includes the remanence)."""
+        return self.B_iron(state) / MU0 - self.H_iron(state)
+
+    def vector_potential_at(self, state, X):
+        """A (n, 3) in T m of the iron's reaction at points X in the air, from its magnetisation: one dipole
+        per tetrahedron at its centroid. For points further from the iron than its elements are large (the
+        edges of sheets, whose line integral of A is the iron's flux through a hole): closer, a tetrahedron
+        is not a point."""
+        return _dipole_A(np.ascontiguousarray(X, float).reshape(-1, 3), np.ascontiguousarray(self.p[self.tet].mean(axis=1)),
+                         np.ascontiguousarray(self.magnetisation(state) * self.vol[:, None]))  # fmt: skip
+
+    def H_iron(self, state):
+        """H (m, 3) in A/m per tetrahedron."""
+        return -np.einsum("tij,ti->tj", self.gradN, state.psi[self.tet])
+
+    def info(self):
+        return dict(tetrahedra=len(self.tet), nodes=self.nv, boundary_triangles=self.nt, boundary_nodes=self.nb, bodies=self.n_bodies,
+                    magnets=int(self.pm.sum()) if self.pm is not None else 0, curve=self.bh.info() if hasattr(self.bh, "info") else str(self.bh),
+                    setup_s=round(self.setup_s, 3), solves=self.stats["solves"], newton=self.stats["newton"])  # fmt: skip

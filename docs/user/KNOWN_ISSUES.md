@@ -4,6 +4,58 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.44.0 (3D iron and permanent magnets)
+
+- **`em3d.iron.Iron3D(p, tet, bh, Br=)`**: nonlinear iron and permanent magnets as a tetrahedral mesh, total
+  scalar potential in the iron, boundary elements for the air (no air mesh). `Model3D(..., iron=fe)` couples
+  it to sheets, holes, terminals and source coils. Measured: a permeable sphere in a uniform field, inside
+  field -0.38 / -0.16 / -0.11 % with 4 / 6 / 8 shells, the same at mu_r 100 and 5000; its dipole moment -3.1 /
+  -1.35 / -0.76 %, which is the volume the polyhedron lacks; a saturating sphere -0.17 %; a magnetised sphere
+  -0.08 %; a Halbach cylinder ten radii long -0.7 % from Br ln(ro / ri) (-0.5 % on twice the mesh), with wedges
+  and with a recoil permeability against the exact 2D solution.
+- **The coupling is iterated, not solved at once.** Every time step solves the sheets with the iron's flux
+  frozen, then the iron in the sheets' field, until the flux changes by less than `model.iron_tol` (1e-4) of
+  itself; a secant step between passes (`iron_accelerate`). A ring round a sphere of mu_r 1000: 3 passes per
+  step, 6 without the secant. Each pass is a full Newton solve of the sheets. **A step whose coupling has not
+  converged after `iron_maxit` (12) passes is accepted as it is**; `record["iron"].converged` tells about the
+  iron's own Newton iteration only. Watch `model.stats["iron_passes"]` against the step count.
+- **The flux through a hole was missing in the research code, and here until this version's tests found
+  it.** The iron's flux was taken through the sheet's own surface only. A ring (or any sheet with a hole, a
+  terminal, an open end) links flux through the hole as well: without it a ring round an iron sphere LOST
+  inductance and the two mutual inductances of a pair of rings disagreed. The boundary term is now there,
+  with the iron's vector potential from the dipole moments of its tetrahedra: the ring gains 26 %, the mutual
+  inductances agree to 0.4 %, and the gain is within 1.6 to 3.4 % of the multipole series. **That vector
+  potential is a point-dipole sum**: for a hole's edge closer to the iron than about one tetrahedron size it
+  is inaccurate. Keep the iron's mesh as fine as the gap there.
+- **A source coil in a network sees the iron**: the iron's flux through the coil enters the coil's voltage
+  (`Model3D.iron_flux_sources`: the moments of the iron's tetrahedra against the coil's field, by
+  reciprocity). A coil round a sphere of mu_r 1000 charges through a resistor with L1 + dL, every step to
+  1e-6; dL within 3 % of the series. The coil's field is taken at the centroids of the tetrahedra: a coil
+  closer to the iron than a tetrahedron size is inaccurate.
+- **Not with contacts, electrodes or a volume conductor**: their equations need the iron's vector potential
+  over the whole conductor, not its flux through loops. `Model3D` raises `NotImplementedError`.
+- **No cut.** The air's reduced potential is single valued only if no closed path inside the iron encloses a
+  net current. A dipole yoke round a coil with its return conductor is fine; a yoke round a solenoid, or a
+  closed ring of iron threaded by a current, is not, and nothing checks it.
+- **The iron's field at the sheets is a stored operator**, 3 x (triangles) x (boundary nodes + boundary
+  triangles) single-precision numbers. If it does not fit in `max_bytes` (8 GB) the model raises `MemoryError`
+  at set-up and says so. (The research code fell back silently to a full boundary evaluation per iteration,
+  4000 times slower: its `IRON_OP_BYTES` trap.)
+- **The boundary elements are dense**: memory and set-up time grow with the square, the factorisation with the
+  cube of the number of boundary triangles. 9760 triangles: 6.5 s set-up; 14 600: about 20 s. Above some
+  20 000 boundary triangles it needs compression that is not built. Mesh thin shells structurally
+  (`em3d.volume.annulus_tets`) rather than freely.
+- **Field points must be in the air.** `field_at` inside the iron returns nonsense without complaint; use
+  `B_iron(state)` (per tetrahedron) there. B per tetrahedron is first order.
+- **mu_r = 1 "iron" is not exactly nothing**: -0.02 % in the field of a source next to it (the collocation's
+  error on the surface potential). Negligible, but not round-off.
+- **A structured tetrahedral mesh biases the direction of a position-dependent remanence**: the six
+  tetrahedra of a cell are not symmetric, and a continuous Halbach pattern taken at their centroids turns the
+  bore field by 0.3 degrees on 48 cells round (first order: half that on 96). With wedges (`nseg=`) it is zero.
+- **Magnets have no knee** (recoil line only), as in 2D.
+- **Not done:** the iron's linearisation in the sheets' Jacobian (what would make one Newton iteration do the
+  work of the passes, as in 2D); mirror or periodic images of the iron; a compressed boundary operator; forces.
+
 ## 0.43.0 (error-driven steps in 3D; a second-order estimate for BDF2)
 
 - **`Model3D.run(lte=)`**: the steps follow an estimate of the local error instead of `dt_max` with growth, as

@@ -70,7 +70,7 @@ class Model3D:
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
-                 self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None, lumped_inductance=None):  # fmt: skip
+                 self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None, lumped_inductance=None, iron=None):  # fmt: skip
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -224,6 +224,29 @@ class Model3D:
         self.nc = len(self.circuit_names)
         self.Llump = np.zeros((self.nc, self.nc)) if lumped_inductance is None else np.asarray(lumped_inductance, float).reshape(self.nc, self.nc)
         self._Mcol = None  # Mall on the terminals' unit currents, made when a network first needs it
+        # Iron and permanent magnets (``em3d.iron.Iron3D``): magnetised by the field of the model's currents, of
+        # the sources and of the applied field; its reaction enters the sheets' equations as a flux through
+        # their stream function, like an applied field that is not uniform, and Kc(B). Within a step the two
+        # are iterated (sheets with the iron's flux frozen, iron in the sheets' field) until the flux changes by
+        # less than iron_tol of itself.
+        self.iron = iron
+        self.iron_tol, self.iron_maxit, self.iron_accelerate = 1e-4, 12, True
+        self._B_iron = None  # the iron's field at the triangles' centroids (T), for Kc(B)
+        self.iron_state = None  # the iron's state at the last accepted time of a run
+        if iron is not None:
+            if self.npsi or self.nV or volume is not None:
+                raise NotImplementedError("iron with contacts, electrodes or a volume conductor: their equations need the iron's vector potential, "
+                                          "which the scalar-potential formulation does not give")  # fmt: skip
+            self._iron_op = iron.field_operator(mesh.cent)
+            # the sources' field per ampere at the iron's tetrahedra: the iron's flux through a source coil is
+            # sum (moment of a tetrahedron) . (that field), by reciprocity
+            self._iron_src = None
+            # boundary edges whose nodes carry a value of T (holes, terminals, open ends): where the iron's
+            # vector potential is needed
+            ea, eb = mesh.bedges_oriented[:, 0], mesh.bedges_oriented[:, 1]
+            has = np.asarray(abs(self.Q).sum(axis=1)).ravel() > 0
+            keep = has[ea] | has[eb]
+            self._iron_edges = (ea[keep], eb[keep], 0.5 * (mesh.p[ea[keep]] + mesh.p[eb[keep]]), mesh.p[eb[keep]] - mesh.p[ea[keep]]) if keep.any() else None
         self.Gg_rows = np.repeat(np.arange(mesh.Ne), 3)
         self.kc = np.ones(mesh.Ne)
         self.aux = np.zeros(mesh.Ne)
@@ -502,16 +525,63 @@ class Model3D:
             raise NotImplementedError("the field of the volume's currents with images is not implemented")
         return tet3d.field(self.vol.p, self.vol.t, np.ascontiguousarray(self.volume_current(x)), np.ascontiguousarray(X, float))
 
-    def field_at(self, x, X, B=None, source_currents=None):
+    def field_at(self, x, X, B=None, source_currents=None, iron_state=None):
         """B (n, 3) at the points X (none on a sheet) from the sheet currents of the state x, plus the uniform
-        applied field B (3,) and the field of the sources at the given currents, if given."""
+        applied field B (3,) and the field of the sources at the given currents, if given; with iron_state (a
+        record's ``iron``) also the iron's reaction (points in the air)."""
         out = self.field.at_points(self.K(x), X)
+        if iron_state is not None:
+            out = out + self.iron.field_at(iron_state, X)
         if self.vol is not None:
             out = out + self._volume_field(x, X)
         if source_currents is not None:
             for src, cur in zip(self.sources, np.asarray(source_currents, float), strict=True):
                 out = out + cur * src.B(X)
         return out if B is None else out + np.asarray(B, float)[None, :]
+
+    def iron_source(self, x, B=None, source_currents=None):
+        """H_s (A/m) at the centroids of the iron's boundary triangles: the field of the sheet currents of the
+        state x, of the sources at the given currents and the uniform applied field B."""
+        X = self.iron.cen
+        Bs = self.field.at_points(self.K(x), X)
+        if source_currents is not None:
+            for src, cur in zip(self.sources, np.asarray(source_currents, float), strict=True):
+                Bs = Bs + cur * src.B(X)
+        if B is not None:
+            Bs = Bs + np.asarray(B, float)[None, :]
+        return Bs / MU0
+
+    def iron_flux(self, state):
+        """The flux of the iron's field linked with the stream function's unknowns and terminals (nd,), and the
+        field itself at the triangles' centroids (Ne, 3) in tesla.
+
+        int (grad T_i x n) . A dS = int T_i B . n dS - (line integral of T_i A along the sheet's boundary, the
+        sheet on its left). The first part is the flux through the sheet's own surface, from B at the
+        centroids. The second vanishes where T is zero on the boundary (a rim) and is what a hole, a terminal
+        or an open end adds: for a hole it is the flux THROUGH THE HOLE. Without it (the research code's
+        coupling had the first part only) a current round a hole does not see the iron inside it."""
+        m = self.mesh
+        Bi = self.iron.field_from(self._iron_op, state)
+        nodal = np.bincount(m.t.ravel(), weights=np.repeat(np.einsum("ek,ek->e", Bi, m.n) * m.area / 3.0, 3), minlength=m.N)
+        if self._iron_edges is not None:
+            ea, eb, mid, dl = self._iron_edges
+            w = -0.5 * np.einsum("ek,ek->e", self.iron.vector_potential_at(state, mid), dl)
+            nodal = nodal + np.bincount(ea, weights=w, minlength=m.N) + np.bincount(eb, weights=w, minlength=m.N)
+        return self.QT @ nodal, Bi
+
+    def iron_flux_sources(self, state):
+        """The flux of the iron's field linked with each source coil (ns,), in Wb: the moments of the iron's
+        tetrahedra against the coil's field per ampere there (reciprocity; the coil's field is taken at the
+        centroids). It is the iron's part of the coil's voltage when the coil is in a network."""
+        fe = self.iron
+        if self._iron_src is None:
+            self._iron_src = np.array([src.B(fe.p[fe.tet].mean(axis=1)) for src in self.sources]).reshape(len(self.sources), len(fe.tet), 3)
+        return np.einsum("ktc,tc->k", self._iron_src, fe.magnetisation(state) * fe.vol[:, None])
+
+    def _iron_fluxes(self, state):
+        """(flux linked with unknowns and terminals, then with the source coils), B at the triangles."""
+        b, Bi = self.iron_flux(state)
+        return (np.concatenate([b, self.iron_flux_sources(state)]) if self.sources else b), Bi
 
     def _volume_ohmic(self):
         w = self.vol.rho * self.vol.vol
@@ -617,6 +687,8 @@ class Model3D:
             B = B + np.einsum("k,kec->ec", np.asarray(source_currents, float), self.src_B)
         if self.self_field and x is not None:
             B = B + self.self_field_at_centroids(x)
+        if self._B_iron is not None:
+            B = B + self._B_iron
         Bn = np.einsum("ij,ij->i", np.broadcast_to(B, m.n.shape), m.n)
         Bt = np.linalg.norm(B - Bn[:, None] * m.n, axis=1)
         self.B_elem = np.hypot(Bt, Bn)  # |B| per triangle as the laws saw it (a heat model's copper wants it too)
@@ -845,7 +917,8 @@ class Model3D:
         self.stats["newton"] += nN
         return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
 
-    def step_net(self, x_old, B_old, B_new, dt, net, t, I_presc, I_old, z_old, x_guess=None, x_last=None, I_guess=None, z_guess=None, tol=1e-8, maxit=60):
+    def step_net(self, x_old, B_old, B_new, dt, net, t, I_presc, I_old, z_old, x_guess=None, x_last=None, I_guess=None, z_guess=None, tol=1e-8, maxit=60,
+                 flux_rate=0.0, source_flux_rate=None):  # fmt: skip
         """``step`` with a circuit network (``em2d.circuit``: ``Diagonal``, or anything with ``free``, ``nz``
         and ``rows(t, dt, V, I, z, z_old)``) closing the circuits in ``net.free``; the others carry I_presc
         (nc,: terminals, driven electrodes, sources). I_old (nc,): the currents the rates are taken from (with
@@ -873,7 +946,7 @@ class Model3D:
                 e_ = np.zeros(len(x))
                 e_[N + k] = 1.0
                 self._Mcol[:, k] = self.Mv(e_)
-        dB = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / he
+        dB = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / he + flux_rate  # flux_rate: of other fluxes (the iron's)
 
         def parts(xx, II):
             xx = xx.copy()
@@ -887,6 +960,8 @@ class Model3D:
                 V[nt : nt + ne] += xx[eidx]
             if ns:
                 V[nt + ne :] += self.src_phi.T @ (xx - x_old) / he
+                if source_flux_rate is not None:  # of fluxes that are not the model's own (the iron's), through the source coils
+                    V[nt + ne :] += source_flux_rate
             return V
 
         def rhs_of(II):
@@ -1211,6 +1286,9 @@ class Model3D:
           Wexttr, Wsrctr  the trapezoid books of the two works: with bdf2 the check is that
                    Wexttr + Wsrctr - (W - W_0) - Qtr - Qctr - Qvtr is small beside the loss (it is not zero, and it
                    falls with the error of the loss)
+        With iron (``Model3D(iron=)``) records carry ``iron`` (the ``IronState``: its boundary data give the
+        field anywhere afterwards, ``field_at(x, X, iron_state=)``), ``B_iron`` at the triangles and the books
+        ``Wiron``, ``Wirontr``: the work of the iron's field on the currents, which joins Wext in the balance.
         lte: error-driven steps instead of dt_max with growth (``linalg.stepctl``): a relative tolerance, or a
         dict with rtol (default 1e-3), atol ({block: value}; the blocks are "T" (the stream function, A), "psi",
         "V", "volume", "I" (a network's currents), "temperature"; default for each: rtol times the block's
@@ -1257,6 +1335,7 @@ class Model3D:
         x[self.N :] = If(t)
         net = network
         nt_ = self.nt
+        nd_ = self.N + self.nt
         if net is not None:
             if self.newton == "pd":
                 raise NotImplementedError("a network with the primal-dual Newton")
@@ -1270,6 +1349,13 @@ class Model3D:
             Wnet = Wnettr = Pnet_prev = 0.0
         else:
             Ic = zc = Vc = Ic_prev = None
+        fe = self.iron
+        bi = bi_prev = st_iron = None
+        Wiron = Wirontr = 0.0
+        if fe is not None:  # the iron's state in the field of the starting state
+            st_iron = fe.solve(self.iron_source(x, Bt, St if ns else None))
+            bi, self._B_iron = self._iron_fluxes(st_iron)
+            self.iron_state = st_iron
         self.thermal, self.stopped = thermal, None
         if thermal is not None:
             thermal.begin(self)
@@ -1297,6 +1383,8 @@ class Model3D:
                 r["source_currents"] = St.copy()
             if network is not None:
                 r.update(circuit_current=Ic.copy(), circuit_voltage=Vc.copy(), network_z=zc.copy(), Wnet=Wnet, Wnettr=Wnettr)
+            if self.iron is not None:
+                r.update(iron=st_iron, B_iron=self._B_iron.copy(), Wiron=Wiron, Wirontr=Wirontr)
             if thermal is not None:
                 Te = thermal.T_elem
                 r["temperature"], r["temperature_volume"], r["temperature_nodes"] = Te[: self.mesh.Ne], Te[self.mesh.Ne :], thermal.Tn.copy()
@@ -1346,7 +1434,7 @@ class Model3D:
             t1 = tb if land else (t + 0.5 * (tb - t) if nrem < 2.0 else t + h)
             h = t1 - t
             B1, S1 = Bf(t1), Sf(t1)
-            kc_save = self.kc.copy()
+            kc_save, Bi_save = self.kc.copy(), self._B_iron
             guess = None if x_prev is None else x + (x - x_prev) * min(h / dt_prev, 2.0)
             xo, Bo, So, he = x, Bt, St, h
             if bdf and hist_ok and h <= 2.0 * dt_prev * (1.0 + 1e-12):
@@ -1365,22 +1453,55 @@ class Model3D:
             else:
                 Ip1 = Ico = Ig = None
 
-            def do_step(x=x, guess=guess, B1=B1, S1=S1, xo=xo, Bo=Bo, he=he, t1=t1, flux_rate=flux_rate, n_pass=n_pass, Ip1=Ip1, Ico=Ico, Ig=Ig, zc=zc):
+            bio = None if fe is None else (bi if Bo is Bt else c1 * bi + c2 * bi_prev)  # the iron's flux the rate is taken from
+
+            def do_step(x=x, guess=guess, B1=B1, S1=S1, xo=xo, Bo=Bo, he=he, t1=t1, flux_rate=flux_rate, n_pass=n_pass, Ip1=Ip1, Ico=Ico, Ig=Ig, zc=zc,
+                        bio=bio, bi=bi, st_iron=st_iron):  # fmt: skip
                 # the self field of the extrapolated state (of the last one on a first step): corrected by the passes below
                 self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
                 xg = x if guess is None else guess
-                for kit in range(n_pass):
-                    if net is None:
-                        xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=flux_rate)
+                bi_new, st_new = bi, st_iron
+                b_prev = f_prev = None
+                for itp in range(self.iron_maxit if fe is not None else 1):
+                    fi = 0.0 if fe is None else (bi_new - bio)[:nd_] / he  # the iron's flux, frozen for this pass
+                    fr = flux_rate + fi
+                    for kit in range(n_pass):
+                        if net is None:
+                            xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=fr)
+                            S_now = S1
+                        else:
+                            xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zc, x_guess=xg, x_last=x, I_guess=Ig, flux_rate=fi,
+                                                                       source_flux_rate=None if fe is None or not ns else (bi_new - bio)[nd_:] / he)  # the sources' and electrodes' own flux is the network step's
+                            info["net"] = (In_, zn_, Vn_)
+                            S_now = In_[nt_ + ne_ :]
+                        if not info["ok"] or kit == n_pass - 1:
+                            break
+                        self.stats["kc_passes"] += 1
+                        if self.update_kc(B1, x=xn, source_currents=S_now) < self.kappa_tol:
+                            break
+                        xg = xn  # Kc has moved: the step again, from this solution
+                    if fe is None or not info["ok"]:
+                        break
+                    # the iron in the field of this solution, and its flux through the sheets: frozen for the next pass
+                    st_new = fe.solve(self.iron_source(xn, B1, S_now if ns else None), state=st_new)
+                    b2, self._B_iron = self._iron_fluxes(st_new)
+                    f2 = b2 - bi_new
+                    change = float(np.linalg.norm(f2)) / max(float(np.linalg.norm(b2)), float(np.linalg.norm(bio)), 1e-300)
+                    self.stats["iron_passes"] = self.stats.get("iron_passes", 0) + 1
+                    info["iron"] = (st_new, b2, self._B_iron, itp + 1, change)
+                    if change < self.iron_tol:
+                        break
+                    # the next frozen flux: the map's value, corrected by the secant through the last two passes
+                    # (Anderson, depth 1). A plain fixed point contracts by (iron's share of the inductance) per
+                    # pass: 6 passes for a ring round a sphere of mu_r = 1000, 3 with the secant.
+                    if f_prev is not None and self.iron_accelerate:
+                        df = f2 - f_prev
+                        bi_new = b2 - float(f2 @ df) / max(float(df @ df), 1e-300) * (b2 - b_prev)
                     else:
-                        xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zc, x_guess=xg, x_last=x, I_guess=Ig)
-                        info["net"] = (In_, zn_, Vn_)
-                    if not info["ok"] or kit == n_pass - 1:
-                        break
-                    self.stats["kc_passes"] += 1
-                    if self.update_kc(B1, x=xn, source_currents=S1 if net is None else In_[nt_ + ne_ :]) < self.kappa_tol:
-                        break
-                    xg = xn  # Kc has moved: the step again, from this solution
+                        bi_new = b2
+                    b_prev, f_prev = b2, f2
+                    self.update_kc(B1, x=xn, source_currents=S_now)
+                    xg = xn
                 return xn, info
 
             if thermal is None:
@@ -1388,7 +1509,7 @@ class Model3D:
             else:
                 xn, info, th_ok = self._coupled(thermal, do_step, x, t, h, bdf)
             if not info["ok"] or not th_ok:
-                self.kc = kc_save
+                self.kc, self._B_iron = kc_save, Bi_save
                 if thermal is not None:
                     self.set_temperature(thermal.T_elem)
                 nrej += 1
@@ -1403,7 +1524,7 @@ class Model3D:
                     ctl.atol[key] = atol_given.get(key, ctl.rtol * float(np.max(np.abs(v), initial=0.0)))
                 r_lte = ctl.ratio(st_new, h)
                 if r_lte is not None and r_lte > 1.0 and h > dt_min:
-                    self.kc = kc_save
+                    self.kc, self._B_iron = kc_save, Bi_save
                     if thermal is not None:
                         self.set_temperature(thermal.T_elem)
                     nrej += 1
@@ -1431,6 +1552,12 @@ class Model3D:
                 Wnettr += 0.5 * h * (Pnet_prev + pnet)
                 Pnet_prev = pnet
                 Ic_prev, Ic = Ic, Icn
+            if fe is not None:  # the work of the iron's field on the currents, and its new state
+                st_iron, bi_n, self._B_iron = info["iron"][:3]
+                self.iron_state = st_iron
+                Wiron += -float(xn @ (bi_n - bi)[:nd_])
+                Wirontr += -0.5 * float((xn + x) @ (bi_n - bi)[:nd_])
+                bi_prev, bi = bi, bi_n
             dflux = self.b_all @ (B1 - Bt) + (self.src_phi @ (S1 - St) if ns else 0.0)
             Wext += -float(xn @ dflux)
             Wexttr += -0.5 * float((xn + x) @ dflux)
@@ -1527,6 +1654,16 @@ class Model3D:
             newton_tolerance="max |dK| / Kc < 1e-8",
             stepping=stepping or {}, setup_time_s=round(self.setup_s, 3)))  # fmt: skip
 
+        if self.iron is not None:
+            fe = self.iron
+            rep.add_mesh_3d(fe.p, fe.tri, title="Surface of the iron and the magnets (their boundary elements), to scale", params=fe.info())
+            rep.add_material(fe.bh, role="iron: B-H curve" + ("" if fe.pm is None else f"; {int(fe.pm.sum())} tetrahedra are permanent magnets, recoil permeability {fe.mu_pm / (4e-7 * np.pi):g}"))
+            rep.rec["inputs"]["iron coupling"] = dict(
+                formulation="total scalar potential in the iron (P1 finite elements), reduced potential in the air (boundary elements at the triangles' centroids)",
+                coupling="per time step: sheets with the iron's flux frozen, iron in the sheets' field, until the flux changes by less than iron_tol; secant acceleration" if self.iron_accelerate
+                else "per time step: sheets with the iron's flux frozen, iron in the sheets' field, until the flux changes by less than iron_tol",
+                iron_tol=self.iron_tol, iron_maxit=self.iron_maxit, operator_to_the_sheets_MB=round(sum(a.nbytes for a in self._iron_op if hasattr(a, "nbytes")) / 1e6, 1) if isinstance(self._iron_op, (tuple, list)) else None)
+
     def report_results(self, rep, trace, x, nsteps, nrej, partial=False):
         t = np.array(trace["t"])
         Bv, mv = np.array(trace["B"]), np.array(trace["m"])
@@ -1562,6 +1699,20 @@ class Model3D:
         if self.vol is not None:
             rep.add_scalar("[model] loss in the volume conductor, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qvtr"][-1]), "J")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")
+        st = getattr(self, "iron_state", None)
+        if self.iron is not None and st is not None:
+            fe = self.iron
+            Bm = np.linalg.norm(fe.B_iron(st), axis=1)
+            rep.add_figure("|B| in the iron and the magnets at the last time, on their surface", dict(
+                data=[dict(type="mesh3d", x=fe.p[:, 0], y=fe.p[:, 1], z=fe.p[:, 2], i=fe.tri[:, 0], j=fe.tri[:, 1], k=fe.tri[:, 2], intensity=Bm[fe.tri_tet],
+                           intensitymode="cell", colorscale="Viridis", colorbar=dict(title="|B| (T)"), flatshading=True)],
+                layout=dict(scene=dict(aspectmode="data"), height=560)))  # fmt: skip
+            rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[iron] ")]
+            rep.add_scalar("[iron] largest |B| in a tetrahedron", float(Bm.max()), "T")
+            rep.add_scalar("[iron] nonlinear solves", fe.stats["solves"], "")
+            rep.add_scalar("[iron] coupling passes", self.stats.get("iron_passes", 0), "")
+            if not st.converged:
+                rep.note("The iron's last solve did not converge.")
         th = getattr(self, "thermal", None)
         if th is not None and "Tmax" in trace:
             rep.rec["inputs"]["thermal coupling"] = th.info()
