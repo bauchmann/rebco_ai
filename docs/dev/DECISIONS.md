@@ -177,6 +177,23 @@ contacts, periodic cables, iron and magnets, thermal, volume eddy currents). Ben
 - **BDF2 becomes the default time integration** once the finest-mesh benchmark run has finished cleanly
   (2026-11-27, "After the big run").
 
+## D17 — After the review of the 3D benchmarks (2026-11-27, B. Auchmann)
+Answers to the decisions listed in `REVIEW_2026-11-27.md`, section 6:
+- **Volume eddy currents: port our own (`volT`) into the common operator**, RAT-EC as an external cross-check
+  ("ok" to that recommendation). Reasons recorded there: one system for sheets, volumes, contacts and time
+  integration, which the copper-block quench case needs; accuracy on par; the speed gap is the GPU, which the
+  operator needs anyway.
+- **TEAM 7 data come from the TEAM problem description**, to which the NGSolve TEAM-problems page links
+  (https://ngsolve.github.io/TEAM-problems/TEAM-7/team7.html ->
+  https://www.compumag.org/wp/wp-content/uploads/2018/06/problem7.pdf). Done in `benchmarks/team7.py`; the
+  research code's table had one row wrong (see there).
+- **2D speed at the converged mesh: after the 3D work** ("let's get back to it after the 3D").
+- **SCSC:** the paper offered as the source (N. Amemiya et al., IEEE Trans. Appl. Supercond. 33 (2023) 4701507,
+  doi:10.1109/TASC.2023.3251305) is about four-layer cables with metal and GFRP cores. It is not where the
+  research code's values come from (one layer of three tapes, pitch 9.48 mm, copper bridges): none of those
+  numbers is in it. Open: which cable to benchmark (asked 2026-11-27).
+- Still open: the source of the SuperPower Jc fit, the order of the next stages, the default for Kc(B) in 3D.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

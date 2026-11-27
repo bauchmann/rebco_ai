@@ -4,6 +4,16 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.30.0 (TEAM 7: geometry, coil and measured values)
+
+- **`benchmarks.team7`** holds the plate, the hole, the coil (`team7.coil()`, for `Model3D(sources=...)` and
+  the volume solver to come) and the measured Bz and Jy at 50 and 200 Hz, typed from the scan of the TEAM
+  problem description and checked against two other transcriptions. **There is no solver for it yet**: the
+  plate is a volume conductor.
+- **The research code compared line A1-B1 at 50 Hz, in phase, with the 200 Hz values** (its table had that row
+  twice). Its reported 5.7 % there, which did not fall with the mesh, is not a property of its solver. The
+  NGSolve page's table differs from the scan in three digits (listed in the module).
+
 ## 0.29.0 (3D: helical cable meshes)
 
 - **`em3d.cables.helical_tapes`**: striated tapes wound on a round or oblong core, one period with a seam;
@@ -12,9 +22,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   7e-10 (round and oblong core, dense and compressed).
 - **No measured cable is in the repository.** The test uses generic dimensions. The SCSC benchmark waits for
   the citation of its measurements (`docs/dev/REVIEW_2026-11-27.md`, decision 1).
-- **Speed:** 12.9 s against 25.4 s for the research code at 3312 triangles (50 steps). At 14 112 triangles the
-  new run takes 6 + 71 s; the research code's time at that size was still being measured when this was
-  written (`docs/dev/profile_3d/time_cable.py nfil=10 cf=4 ns=48 old=...`).
+- **Speed:** 12.9 s against 25.4 s for the research code at 3312 triangles (50 steps), 6 + 71 s against
+  6 + 252 s at 14 112 triangles, with loss and max T equal to 8 digits (`docs/dev/profile_3d/time_cable.py`).
 - **A cable is the expensive geometry for the compressed operator:** long thin triangles make most pairs
   "near" (640 near pairs per triangle at 3312 triangles) and the far field compresses 4 to 7 times only
   (278 MB at 14 112 triangles, 73 MB for a flat strip of the same count). The near product now runs in
