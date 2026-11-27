@@ -427,3 +427,13 @@ the laws (Kc update and the Kc(B) Jacobian), and `KcFromFit(signed=True)` evalua
   which is 3.8e-4 too high; the closed form (Eibert and Hansen 1995) is `self_integral_exact`. Which of the
   two the 3D solver uses is decided when it is ported: the reference tests against the old solver need the
   old value, the solver should have the exact one.
+
+**0.21.0: the dense 3D stream-function model** (`em3d/mesh.py`, `operators.py`, `model.py` from
+`striation/surfT.py`: `SurfaceMesh`, `laplace_P`, `build`, `resistive`, `ramp`, `rect_mesh`). In SI units; the
+research code's dimensionless results are reproduced with Kc = 1 A/m, Ec = mu0 V/m, lengths in metres
+(nodal T on a flat, a bent and a striated strip to 2.5e-10, with its 4 x 4 quadrature of the diagonal).
+New against the old module: holes as unknowns, with the flux through the hole in their equation (the old
+code held T = 0 on every boundary node); sheet laws from `materials.sheet` instead of a built-in power law;
+any direction and waveform of the applied field; BDF2; loss and energy books; the exact diagonal; a report.
+Independent check that the old code did not have: a flat ring against the axisymmetric 2D solver (current,
+moment, loss, energy within 0.5 %).

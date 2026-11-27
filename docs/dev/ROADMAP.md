@@ -68,7 +68,9 @@ Proposed order, each stage with its reference test and its runtime against the r
       surface currents with its exact near part (`bsfield`, `bsnear`), the point-kernel H-matrix with image
       sums (`hmat`, `hmat_img`), sparse factorisation back-ends (`pcsolve`), the hybrid primal-dual Newton
       (`pdnewton`), surface meshes
-- [ ] 1. Surface-T solver for one conductor or a few: `surfT`, `surfT_img`, `surfT_fast` (images, transport
+- [~] 1. (0.21.0: the dense model of `surfT.py` is in, `em3d.Model3D`: Brandt-Indenbom within 1.1 %, a flat
+      ring against the axisymmetric solver within 0.5 %, the research code to 2.5e-10. Images, transport
+      current and compression are next.) Surface-T solver for one conductor or a few: `surfT`, `surfT_img`, `surfT_fast` (images, transport
       current, waveforms, AC loss, moment). References: Brandt-Indenbom strip in 3D (A1), image sums (A3),
       striated tape against the 2D long-tape result (B1), the research code's regression tests
 - [ ] 2. Resistive contacts between sheets with the exact mortar (`surfT_contact`, `mortar`): B2, B3

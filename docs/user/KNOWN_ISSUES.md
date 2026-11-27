@@ -4,6 +4,28 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.21.0 (3D: the dense stream-function model)
+
+- **What exists:** `em3d.Model3D` on a triangulated surface, dense operators, a uniform applied field B(t),
+  sheets with holes, sheet laws by region, implicit Euler and BDF2, a run report with the mesh and the current
+  density on it. **What does not, yet:** mirror and periodic images, transport current, compressed operators
+  (so: a few thousand triangles at most), Kc from the self field, contacts between sheets, iron, heat.
+- **Kc sees the applied field only.** The self field of the sheet currents is not in Kc(B) yet (it needs the
+  field evaluation that comes with the next stage). For a tape in its own field this is the dominant part.
+- **The diagonal of the inductance matrix is exact here and was a quadrature in the research code** (3.8e-4
+  high per self term). On the reference strips the nodal T differs by 1e-6 to 2e-3 of its maximum between the
+  two; `Model3D(self_term=4)` reproduces the research code to 2.5e-10.
+- **The far field is one point per triangle** (product of areas over the distance of the centroids) beyond
+  `near_factor` = 4 triangle sizes, as in the research code. Moving that boundary to 6 changes entries of P by
+  up to 1 % on a coarse mesh.
+- **Stacked sheets closer than their element size need `sub_factor`** (about 1): the 7-point outer rule is
+  2e-3 off at a tenth of a triangle size (`kernels.tri3d`). The default 0 is the research code's dense solver.
+- **A hole is a rim of a sheet that is not its longest one.** A sheet whose hole is larger than its outer
+  rim in extent does not exist; a sheet with two rims of equal extent (a tube) gets one of them as the hole,
+  which is right for a closed tube and has not been tested.
+- **Speed:** equal to the research code within the noise of a busy machine (strip of 1920 triangles, 100
+  steps: 0.2 + 2.5 s against 0.8 + 2.1 s). Dense; not the path for large models.
+
 ## 0.20.0 (3D begins: near-field integrals on triangles)
 
 - **Only the kernel exists so far.** `kernels.tri3d` is the first piece of the 3D solvers; there is no 3D

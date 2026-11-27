@@ -392,6 +392,24 @@ iron.magnet_working_point(st)         # per magnet region: B and mu0 H along the
 - No remanence data is shipped: Br and mu_r are yours, with their source.
 - Example with its report: `examples/halbach_tape_report.py` (a tape in a 16-segment Halbach ring).
 
+## 3D: thin sheets as triangulated surfaces (first stage)
+
+```python
+from rebco_ai.em3d import Model3D, rect_mesh, annulus_mesh, SurfaceMesh
+
+mesh = rect_mesh(x_nodes, y_nodes, transform=bend)      # or annulus_mesh(r_in, r_out), or SurfaceMesh(nodes, triangles)
+model = Model3D(mesh, PowerLaw(KcConst(2e4), n=25))     # the 2D sheet laws; {region: law} for several
+out = model.run(lambda t: np.array([0, 0, 0.05 * t]), t_end, record=[...], dt_max=0.02, scheme="bdf2", report=rep)
+out[-1]["T"], out[-1]["K"], out[-1]["m"], out[-1]["Qtr"]    # stream function at the nodes (A), |K| per triangle, moment (A m^2), loss (J)
+model.hole_currents(out[-1]["x"])                            # net current around each hole (A)
+```
+
+- The unknown is a stream function T on the nodes; K = grad T x n. T is zero on the rim of every sheet and one
+  unknown per hole (a ring carries a net current, driven by the flux through its hole).
+- The applied field is uniform in space, any direction, any waveform. SI units throughout.
+- What this stage cannot do is listed in `KNOWN_ISSUES.md` (0.21.0): images, transport current, large meshes,
+  self field in Kc.
+
 ## Large models: compressed operators
 
 ```python
