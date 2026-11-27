@@ -206,6 +206,14 @@ Answers to the decisions listed in `REVIEW_2026-11-27.md`, section 6:
 - **Kc(B) in 3D stays as it is by default**: evaluated at the extrapolated state, one solve per step;
   `kappa_iters = 2` where Kc collapses within a step (a quench).
 
+## D18 — Current between a sheet and a volume conductor (2026-11-27, B. Auchmann)
+"Yes, as proposed" to the formulation in `REVIEW_2026-11-27.md`, section 5b: the volume's current is
+J = curl T + grad psi with an electric potential V on its nodes, the lift of the sheets' K = grad T x n + grad psi;
+the contact between a face of the volume and a sheet is the exact mortar form. Chosen over the research code's
+electrode (the block as one potential), which shows nothing inside the block. Built in 0.34.0. Decided by me
+within that, to be revisited if wrong: current is fed through ideal electrodes (node sets at one potential)
+with prescribed currents; a grounded electrode fixes the potential.
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

@@ -88,8 +88,9 @@ Proposed order, each stage with its reference test and its runtime against the r
 - [~] 6. (Decided 2026-11-27, D17: port `volT`. 0.31.0: tetrahedral meshes, edge elements, dense and
       compressed operators, frequency domain; the research code to 1e-14, TEAM 7 at 50 Hz within 1.5 to 2.7 % of
       the measurement. 0.32.0: time stepping. 0.33.0: sheets and a volume in one
-      model, coupled through the inductance (`em3d.mixed`). Open: circuits; current between a sheet and a
-      volume, which needs a formulation step (`REVIEW_2026-11-27.md`, 5b).) Volume eddy currents: port `volT` or build on RAT-EC (to be decided on a same-hardware timing);
+      model, coupled through the inductance (`em3d.mixed`). 0.34.0: current between a sheet and the volume, and
+      electrodes (D18): Ohm's law to 1e-8, a lap joint against the transmission line to 0.03 %. Open: circuits
+      and voltage sources; heat, without which a quench cannot be run.) Volume eddy currents: port `volT` or build on RAT-EC (to be decided on a same-hardware timing);
       then the coupled operator for sheets, volumes and circuits (`ec3d_*`)
 - [ ] Found missing from the stages above in the review of 2026-11-27 (`REVIEW_2026-11-27.md`, section 5; the
       order is one of its open decisions): a source field that is not uniform (coils with prescribed currents: done in 0.28.0; a prescribed A(x, t) from a table is not);

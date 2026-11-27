@@ -4,16 +4,51 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.34.0 (3D: current between a sheet and a volume conductor; electrodes)
+
+- **A sheet can now be in resistive contact with the volume conductor, and current can be fed in and taken
+  out through electrodes**: `Model3D(mesh, law, volume=..., contacts=[(region, "volume", rho_c)],
+  electrodes=[dict(name=, sheet_nodes= or volume_nodes=, ground=)])` and `run(electrode_currents=)`. This is
+  the formulation agreed on 2026-11-27 (DECISIONS D18): the volume's current is J = curl T + grad psi with an
+  electric potential V on its nodes, as a sheet's is K = grad T x n + grad psi; the contact is the same exact
+  mortar form, between the sheet's triangles and the volume's boundary faces. The research code has nothing
+  like it, so the checks are closed forms:
+  - a copper bar and an ohmic strip between two electrodes: U = I R to 1e-8, uniform current; during the ramp
+    the bar's voltage is inductive (three times I R) and its current crowds to the surface;
+  - a lap joint (ohmic tape soldered over 20 mm on a copper bar) against two resistive lines joined by the
+    contact's conductance: terminal voltage within 0.03 % for transfer lengths of 5 and 2 mm;
+  - the same joint with a superconducting tape at 0.7 Ic: the current stays in the tape and leaves towards its
+    end, 37.3 % through the last quarter of the overlap against 36.8 % for a line of zero resistance;
+  - all of the fed current crosses the contact (1e-9); implicit Euler's energy identity with the supply's work,
+    the losses in tape, contact and bar, to 1e-7 or better; dense and compressed equal to 1e-10.
+- **Electrodes are ideal and current-driven.** All nodes of an electrode are at one potential (no contact
+  resistance of its own), and its current is prescribed. A voltage source, or a supply circuit, is not there.
+  Every set of connected conductors with a fed electrode needs a grounded one or a second fed one (checked at
+  set-up; with two fed ones and no ground their currents must add up to zero, which is not checked).
+- **Cost in unknowns:** a conductor with a contact or an electrode gets psi and V on every node. For the volume
+  that is two per node on top of its edge unknowns (the joint above: 203 for the tape's T, 742 psi, 721 V, 1065
+  for the bar's edges).
+- **Not tested:** a volume with a hole together with a contact, images together with a volume contact or an
+  electrode, a volume of several separate bodies (psi is pinned once for the whole volume: two bodies would
+  need two), contacts on curved faces of a volume.
+- **No heat.** The Joule heat is there per element (tape, contact, bar: `Q`, `Qc`, `Qv` and the fields behind
+  them), the 3D thermal model that would take it is not. A quench of the tape (Kc falling with temperature)
+  can therefore not be run yet; what can be seen is where the current goes for a given state of the tape.
+- **Newton accepts a step whose residual is at rounding**, separately in the rows that are voltages and those
+  that are currents, and tries the full step with its whole residual before any line search. Needed because a
+  steady state fed through electrodes starts every step converged, where the line search on the norm of a
+  residual that is rounding noise cut the step eleven times and the run collapsed. Side effect on every 3D
+  run: the last, confirming iteration of a step is often saved (strip of 12 288 triangles: 134 -> 119 Newton
+  iterations on the ramp, 442 -> 407 on AC; same results).
+
 ## 0.33.0 (3D: sheets and a volume conductor in one model)
 
 - **`Model3D(mesh, law, volume=TetMesh(...))`**: a volume conductor beside the sheets, in the same Newton and
   the same time stepping. The two are coupled **through the inductance only** (`em3d.mixed`: one operator for
   triangles and tetrahedra, dense or compressed, with images). The research code's mixed operator, reproduced
   to 3e-10.
-- **No current passes between a sheet and the volume.** A tape soldered to a copper block, with current
-  entering the block, is not this: the volume's current is solenoidal with no flux through its surface. The
-  research code had no such contact either (its contacts are between sheets, and into lumped electrodes). It
-  needs a formulation step that has not been agreed (proposal in `docs/dev/REVIEW_2026-11-27.md`, section 5b).
+- **In 0.33.0 no current passes between a sheet and the volume** (that came in 0.34.0): here the volume's
+  current is solenoidal with no flux through its surface.
 - **Checked:** a superconducting strip 1 mm above a 0.25 mm copper plate in an AC field, the plate as
   tetrahedra against the plate as an ohmic sheet: total loss within 0.9 %, 0.4 %, 0.2 % as the plate's mesh is
   refined (the plate takes two thirds of the loss). Implicit Euler's energy identity with the volume's loss

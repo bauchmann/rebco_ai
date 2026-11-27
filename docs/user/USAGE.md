@@ -452,6 +452,18 @@ model = Model3D(sheet_mesh, law, volume=TetMesh(p, t, rho), compress=dict(tol=1e
 records = model.run(B, t_end, record=[...])        # r["Qtr"] in the sheets, r["Qvtr"] in the volume, r["Jvol"]
 ```
 
+A tape soldered on a copper block, current fed into the tape and taken out of the block:
+
+```python
+model = Model3D(tape_mesh, law, volume=TetMesh(p, t, rho),
+                contacts=[(0, "volume", rho_c)],                       # tape region 0 on the block's nearest face
+                electrodes=[dict(name="lead", sheet_nodes=lambda p: p[:, 1] < y0),
+                            dict(name="ground", volume_nodes=lambda p: p[:, 1] > y1, ground=True)])
+records = model.run(None, t_end, electrode_currents=lambda t: np.array([I(t)]), record=[...])
+r = records[-1]      # r["electrode_potential"]["lead"], r["contact_net_current"], r["Jvol"], r["Q"], r["Qc"], r["Qv"]
+```
+Electrodes are ideal (one potential) and current-driven; what is not there yet: `KNOWN_ISSUES.md`, 0.34.0.
+
 ## Large models: compressed operators
 
 ```python

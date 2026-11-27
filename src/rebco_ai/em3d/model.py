@@ -60,7 +60,7 @@ class Model3D:
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
-                 self_field=None, field=None, contacts=None, sources=None, volume=None):  # fmt: skip
+                 self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None):  # fmt: skip
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -77,22 +77,30 @@ class Model3D:
         self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor)
         self.images = operators.Images(images)
         # The state x: [T at the unknown nodes and holes (nT) | psi (npsi) | V (nV) | volume (nvol) | terminal
-        # currents (nt)]. psi and V exist on sheets with a contact (``_contact_setup``): the sheet current there
-        # is K = grad T x n + grad psi, and V is the electric potential. The volume unknowns are those of a
-        # ``volume.TetMesh`` (edge values of its vector potential, hole currents), coupled to the sheets through
-        # the inductance only. N counts the unknowns, the terminals are prescribed and sit behind them.
+        # currents (nt)]. psi and V exist on the nodes of every conductor with a contact or an electrode
+        # (``_contact_setup``): a sheet's current is then K = grad T x n + grad psi, the volume's J = curl T +
+        # grad psi, and V is the electric potential (the nodes of an electrode share one V). The volume
+        # unknowns are those of a ``volume.TetMesh`` (edge values of its vector potential, hole currents).
+        # N counts the unknowns, the terminals are prescribed and sit behind them.
         self.nT, self.nt = mesh.nfree, mesh.n_terminals
-        psi_map, V_map, Lc = self._contact_setup(contacts)
-        self.npsi, self.nV = psi_map.shape[1], V_map.shape[1]
         self.vol = volume
         self.nvol = 0 if volume is None else volume.ndof
+        psi_map, V_map, Lc = self._contact_setup(contacts, electrodes)
+        self.npsi, self.nV = psi_map.shape[1], V_map.shape[1]
         self.vol0 = self.nT + self.npsi + self.nV  # first volume unknown
         self.N = self.vol0 + self.nvol
         nd, Nn = self.N + self.nt, mesh.N
         pad = lambda Mat, c0: sp.hstack([sp.csr_matrix((Mat.shape[0], c0)), Mat, sp.csr_matrix((Mat.shape[0], nd - c0 - Mat.shape[1]))]).tocsr()
         Q = sp.hstack([mesh.Q[:, : self.nT], sp.csr_matrix((Nn, self.npsi + self.nV + self.nvol)), mesh.Q[:, self.nT :]]).tocsr()
         self.Q, self.QT = Q, Q.T.tocsr()  # T at the nodes = Q x
-        self.Ppsi, self.PV = pad(psi_map, self.nT), pad(V_map, self.nT + self.npsi)  # psi, V at the nodes
+        self.Ppsi, self.PV = pad(psi_map[:Nn], self.nT), pad(V_map[:Nn], self.nT + self.npsi)  # psi, V at the sheets' nodes
+        self.Ppsi_v, self.PV_v = pad(psi_map[Nn:], self.nT), pad(V_map[Nn:], self.nT + self.npsi)  # and at the volume's
+        # the electrodes that carry a current: the state entry that is their potential, and the vector that puts
+        # their current into the conservation of charge (positive into the conductor)
+        self.driven = [el for el in self.electrodes if not el["ground"]]
+        for el in self.driven:
+            el["index"] = self.nT + self.npsi + el["column"]
+        self.inj = sp.csr_matrix((np.ones(len(self.driven)), ([el["index"] for el in self.driven], np.arange(len(self.driven)))), shape=(nd, len(self.driven)))
         # per triangle and component: K = Sx x, and g = Gx x with K = g x n (so |g| = |K|: the laws work on g)
         self.Sx = [(mesh.Wc[c] @ Q + mesh.Gc[c] @ self.Ppsi).tocsr() for c in range(3)]
         self.Gx = [(mesh.Gc[c] @ Q - mesh.Wc[c] @ self.Ppsi).tocsr() for c in range(3)]
@@ -101,20 +109,29 @@ class Model3D:
         # the linear part that contacts add to the equations: rows of T and psi get int tau . grad V, the rows
         # of V are the conservation of charge, int K . grad phi = (Lc V)_phi with the mortar form Lc
         self.Lc = self.Lin = self.Rvol = None
-        if self.nV:
-            DV = sum(self.SxT[c] @ sp.diags(mesh.area) @ (mesh.Gc[c] @ self.PV) for c in range(3))
-            self.Lc = (self.PV.T @ Lc @ self.PV).tocsr()
-            self.Lin = (DV + DV.T - self.Lc).tocsr()
         # per element (triangles, then the volume's tetrahedra) and component: the current density D x, which is
         # what the inductance acts on. Without a volume D = S.
         self.Dx = self.Sx
+        Dv = None
         if volume is not None:
-            self.Dx = [sp.vstack([self.Sx[c], pad(volume.W[c], self.vol0)]).tocsr() for c in range(3)]
-            Pv = pad(sp.identity(self.nvol, format="csr"), self.vol0)  # volume unknowns <- x
-            self.Pvol = Pv
-            self.Rvol = (Pv.T @ volume.R() @ Pv).tocsr()  # the volume's ohmic term, linear
-            self.Lin = self.Rvol if self.Lin is None else (self.Lin + self.Rvol).tocsr()
+            rows = np.repeat(np.arange(volume.Nt), 4)
+            Gv = [sp.csr_matrix((volume.G[:, :, c].ravel(), (rows, volume.t.ravel())), shape=(volume.Nt, len(volume.p))) for c in range(3)]
+            Dv = [(pad(volume.W[c], self.vol0) + Gv[c] @ self.Ppsi_v).tocsr() for c in range(3)]  # J = curl T + grad psi
+            self.Dv = Dv
+            self.Dx = [sp.vstack([self.Sx[c], Dv[c]]).tocsr() for c in range(3)]
+            self.Rvol = sum(D_.T @ sp.diags(volume.rho * volume.vol) @ D_ for D_ in Dv).tocsr()  # the volume's ohmic term, linear
+            self.Lin = self.Rvol
+        if self.nV or self.npsi:
+            # int tau . grad V over the sheets and the volume, and the contact form on all potentials
+            DV = sum(self.SxT[c] @ sp.diags(mesh.area) @ (mesh.Gc[c] @ self.PV) for c in range(3))
+            if Dv is not None:
+                DV = DV + sum(Dv[c].T @ sp.diags(volume.vol) @ (Gv[c] @ self.PV_v) for c in range(3))
+            PVall = sp.vstack([self.PV, self.PV_v]).tocsr()
+            self.Lc = (PVall.T @ Lc @ PVall).tocsr()
+            lin = (DV + DV.T - self.Lc).tocsr()
+            self.Lin = lin if self.Lin is None else (self.Lin + lin).tocsr()
         self.LinN = None if self.Lin is None else self.Lin[: self.N][:, : self.N].tocsr()
+        self._absLin = None if self.Lin is None else abs(self.Lin).tocsr()
         self.DxT = [D_.T.tocsr() for D_ in self.Dx]
         self.compressed = compress is not None
         if self.compressed:
@@ -146,8 +163,10 @@ class Model3D:
         for k in range(3):
             np.add.at(b, mesh.t[:, k], bn)
         self.b_all = np.asarray(Q.T @ b)
-        if volume is not None:  # the flux of a uniform field linked with the volume's unknowns
-            self.b_all[self.vol0 : self.N] = np.column_stack([volume.rhs_uniform(np.eye(3)[k]) for k in range(3)])
+        if volume is not None:  # the flux of a uniform field linked with the volume's currents: A = B x r / 2 at the centroids
+            for k in range(3):
+                a = 0.5 * np.cross(np.eye(3)[k][None, :], volume.cent) * volume.vol[:, None]
+                self.b_all[:, k] += sum(Dv[c].T @ a[:, c] for c in range(3))
         self.hole_area = np.array([self._hole_area(lp) for lp in mesh.holes]).reshape(-1, 3)
         self.b_all[mesh.n_int : mesh.nfree] += self.hole_area
         if self.npsi:  # the part of the current with a divergence: int grad psi . A, A = 1/2 B x r
@@ -170,7 +189,7 @@ class Model3D:
                     Bq, wq = tet3d.tet_rule(2)
                     Xq = np.einsum("qa,tac->tqc", Bq, volume.p[volume.t])
                     Av = np.einsum("q,tqc->tc", wq, src.A(Xq.reshape(-1, 3)).reshape(volume.Nt, len(wq), 3))
-                    self.src_phi[self.vol0 : self.N, k] = volume.rhs_A(Av)
+                    self.src_phi[:, k] += sum(Dv[c].T @ (volume.vol * Av[:, c]) for c in range(3))
         self.Gg_rows = np.repeat(np.arange(mesh.Ne), 3)
         self.kc = np.ones(mesh.Ne)
         self.aux = np.zeros(mesh.Ne)
@@ -210,58 +229,140 @@ class Model3D:
         if verbose:
             print(f"Model3D: {mesh.Ne} triangles, {self.N} unknowns ({mesh.n_holes} holes), set up in {self.setup_s:.1f} s")
 
-    def _contact_setup(self, contacts):
-        """contacts: [(region_k, region_l, rho_c), ...] or dicts(regions=(k, l), rho=, normal=None, max_gap=None,
-        chart=None): the triangles of mesh region k face those of region l across a contact of resistance
-        times area rho (ohm m^2). The overlap is taken in the projection along ``normal`` (default: the mean
-        normal of region k) or in the node chart ``chart`` (n_nodes, 2). Returns the maps from the psi and V
-        unknowns to the nodes, and the contact form on the nodes."""
-        m = self.mesh
-        Nn = m.N
-        self.contacts = []
-        if not contacts:
-            return sp.csr_matrix((Nn, 0)), sp.csr_matrix((Nn, 0)), None
+    def _contact_setup(self, contacts, electrodes=None):
+        """Contacts and electrodes: who gets a psi and a V, how the V are tied, and the contact form.
+
+        contacts: [(region_k, region_l, rho_c), ...] or dicts(regions=(k, l), rho=, normal=None, max_gap=None,
+        chart=None, faces=None): the triangles of mesh region k face those of region l, or with l = "volume"
+        the boundary faces of the volume conductor, across a contact of resistance times area rho (ohm m^2).
+        The overlap is taken in the projection along ``normal`` (default: the mean normal of region k) or in the
+        node chart ``chart`` (all nodes, sheet then volume, (n, 2)). With the volume: ``faces``, a function of
+        the boundary faces' centroids -> bool, picks the faces; without it those nearest to region k along the
+        normal are taken (max_gap = 1.5 times the smallest distance).
+
+        electrodes: [dict(name=, sheet_nodes= or volume_nodes= (indices, a bool mask, or a function of the node
+        coordinates -> bool), ground=False), ...]: the nodes of an electrode are at one potential. A grounded
+        electrode is at V = 0; the others carry the currents given to ``run(electrode_currents=)``, positive
+        into the conductor.
+
+        Returns the maps from the psi and V unknowns to the nodes (sheet nodes, then volume nodes) and the
+        contact form on those nodes."""
+        m, vol = self.mesh, self.vol
+        Nn, Nv = m.N, (0 if vol is None else len(vol.p))
+        Na = Nn + Nv
+        self.contacts, self.electrodes = [], []
+        if not contacts and not electrodes:
+            return sp.csr_matrix((Na, 0)), sp.csr_matrix((Na, 0)), None
         rep, sheet = m.rep, m.sheet_of_node
-        Lc = sp.csr_matrix((Nn, Nn))
-        edges, in_contact = [], np.zeros(m.n_sheets, bool)
-        for c in contacts:
+        p_all = m.p if vol is None else np.vstack([m.p, vol.p])
+        VOL = m.n_sheets  # the volume as one more conductor in the contact graph
+        Lc = sp.csr_matrix((Na, Na))
+        edges, involved = [], np.zeros(m.n_sheets + 1, bool)
+        for c in contacts or []:
             c = dict(regions=(c[0], c[1]), rho=c[2]) if not isinstance(c, dict) else dict(c)
             k, l_ = c["regions"]
-            tk, tl = m.t[m.region == k], m.t[m.region == l_]
-            if not len(tk) or not len(tl):
+            tk = m.t[m.region == k]
+            if not len(tk):
+                raise ValueError(f"contact {c['regions']}: no triangles in region {k}")
+            nrm = c.get("normal")
+            nrm = m.n[m.region == k].mean(axis=0) if nrm is None else np.asarray(nrm, float)
+            nrm = nrm / np.linalg.norm(nrm)
+            max_gap = c.get("max_gap")
+            if isinstance(l_, str):
+                if l_ != "volume" or vol is None:
+                    raise ValueError(f"contact {c['regions']}: the second region is a mesh region or \"volume\" (with a volume conductor)")
+                fc = vol.p[vol.bfaces].mean(axis=1)
+                if c.get("faces") is not None:
+                    sel = np.asarray(c["faces"](fc), bool)
+                else:
+                    dist = np.abs((fc - m.cent[m.region == k].mean(axis=0)) @ nrm)
+                    sel = dist <= 1.5 * dist.min() + 1e-12 * float(np.ptp(p_all, axis=0).max())
+                tl = vol.bfaces[sel] + Nn
+                sl = np.array([VOL])
+            else:
+                tl = m.t[m.region == l_]
+                sl = np.unique(sheet[tl]) if len(tl) else np.zeros(0, int)
+            if not len(tl):
                 raise ValueError(f"contact {c['regions']}: no triangles in one of the regions")
             if c.get("chart") is not None:
                 chart, height = np.asarray(c["chart"], float), None
             else:
-                nrm = c.get("normal")
-                nrm = m.n[m.region == k].mean(axis=0) if nrm is None else np.asarray(nrm, float)
-                chart, height = mortar.planar_chart(m.p, nrm)
-            Mkk, Mkl, Mll, quad = mortar.overlap_matrices(Nn, tk, tl, chart, height=height, max_gap=c.get("max_gap"))
+                chart, height = mortar.planar_chart(p_all, nrm)
+            Mkk, Mkl, Mll, quad = mortar.overlap_matrices(Na, tk, tl, chart, height=height, max_gap=max_gap)
             if quad["w"].sum() <= 0.0:
                 raise ValueError(f"contact {c['regions']}: the two regions do not overlap in the projection")
             Lc = Lc + (Mkk + Mll - Mkl - Mkl.T) / float(c["rho"])
-            sk, sl = np.unique(sheet[tk]), np.unique(sheet[tl])
-            in_contact[sk] = in_contact[sl] = True
+            sk = np.unique(sheet[tk])
+            involved[sk] = involved[sl] = True
             edges += [(int(sk[0]), int(b_)) for b_ in np.concatenate([sk, sl])]
             self.contacts.append(dict(regions=(k, l_), rho=float(c["rho"]), area=float(quad["w"].sum()), quad=quad))
+        # ---- electrodes: node sets at one potential
+        def pick(sel, pts):
+            if callable(sel):
+                sel = sel(pts)
+            sel = np.asarray(sel)
+            return np.nonzero(sel)[0] if sel.dtype == bool else sel.astype(int)
+
+        tie = -np.ones(Na, int)  # electrode of a node
+        for e_, el in enumerate(electrodes or []):
+            if ("sheet_nodes" in el) == ("volume_nodes" in el):
+                raise ValueError("an electrode has sheet_nodes or volume_nodes")
+            if "sheet_nodes" in el:
+                nodes = np.unique(rep[pick(el["sheet_nodes"], m.p)])
+                cond = np.unique(sheet[nodes])
+            else:
+                if vol is None:
+                    raise ValueError("an electrode on volume_nodes needs a volume conductor")
+                nodes, cond = Nn + pick(el["volume_nodes"], vol.p), np.array([VOL])
+            if not len(nodes):
+                raise ValueError(f"electrode {el.get('name', e_)}: no nodes")
+            if np.any(tie[nodes] >= 0):
+                raise ValueError(f"electrode {el.get('name', e_)}: a node belongs to another electrode already")
+            tie[nodes] = e_
+            involved[cond] = True
+            edges += [(int(cond[0]), int(b_)) for b_ in cond]
+            self.electrodes.append(dict(name=el.get("name", f"electrode {e_}"), ground=bool(el.get("ground", False)), nodes=nodes, conductors=cond))
         # identified nodes (seams) share their unknowns: everything through the representative node
-        R = sp.csr_matrix((np.ones(Nn), (np.arange(Nn), rep)), shape=(Nn, Nn))
+        rep_all = np.concatenate([rep, Nn + np.arange(Nv)])
+        R = sp.csr_matrix((np.ones(Na), (np.arange(Na), rep_all)), shape=(Na, Na))
         Lc = (R.T @ Lc @ R).tocsr()
-        nodes = np.unique(rep[np.nonzero(in_contact[sheet])[0]])
-        # psi is defined up to a constant per sheet; V up to a constant per connected set of sheets
-        first_of_sheet = {int(sh): int(nodes[sheet[nodes] == sh][0]) for sh in np.unique(sheet[nodes])}
-        comp = sp.csgraph.connected_components(sp.csr_matrix((np.ones(len(edges)), tuple(np.array(edges).T)), shape=(m.n_sheets, m.n_sheets)), directed=False)[1]
-        pin_V = {first_of_sheet[min(sh for sh in first_of_sheet if comp[sh] == cc)] for cc in {comp[sh] for sh in first_of_sheet}}
-        psi_nodes = np.array([n for n in nodes if n not in set(first_of_sheet.values())], int)
-        V_nodes = np.array([n for n in nodes if n not in pin_V], int)
-
-        def node_map(dof_nodes):
-            col = -np.ones(Nn, int)
-            col[dof_nodes] = np.arange(len(dof_nodes))
-            has = col[rep] >= 0
-            return sp.csr_matrix((np.ones(int(has.sum())), (np.nonzero(has)[0], col[rep][has])), shape=(Nn, len(dof_nodes)))
-
-        return node_map(psi_nodes), node_map(V_nodes), Lc
+        cond_of = np.concatenate([sheet, np.full(Nv, VOL)])
+        nodes = np.unique(rep_all[np.nonzero(involved[cond_of])[0]])
+        # psi is defined up to a constant per conductor
+        first = {int(cd): int(nodes[cond_of[nodes] == cd][0]) for cd in np.unique(cond_of[nodes])}
+        psi_nodes = np.array([n for n in nodes if n not in set(first.values())], int)
+        # V: one unknown per node, one per electrode for its nodes, none for a grounded electrode; a set of
+        # connected conductors without a ground has V defined up to a constant, and one node is held at zero
+        ng = m.n_sheets + 1
+        comp = sp.csgraph.connected_components(sp.csr_matrix((np.ones(len(edges)), tuple(np.array(edges).T)), shape=(ng, ng)), directed=False)[1]
+        grounded = {int(comp[cd]) for el in self.electrodes if el["ground"] for cd in el["conductors"]}
+        pinned = set()
+        for cc in {int(comp[cd]) for cd in first} - grounded:
+            free = [int(n) for n in nodes if comp[cond_of[n]] == cc and tie[n] < 0]
+            driven = [el["name"] for el in self.electrodes if int(comp[el["conductors"][0]]) == cc]
+            if len(driven) == 1:
+                raise ValueError(f"electrode {driven[0]}: its current has nowhere to go (no grounded or second electrode on the conductors it is connected to)")
+            if not free:
+                raise ValueError("a set of connected conductors consists of electrode nodes only")
+            pinned.add(free[0])
+        col = -np.ones(Na, int)
+        ncol = 0
+        for el in self.electrodes:
+            if not el["ground"]:
+                col[el["nodes"]] = ncol
+                el["column"] = ncol
+                ncol += 1
+        for n in nodes:
+            if tie[n] < 0 and n not in pinned:
+                col[n] = ncol
+                ncol += 1
+        has = col[rep_all] >= 0
+        V_map = sp.csr_matrix((np.ones(int(has.sum())), (np.nonzero(has)[0], col[rep_all][has])), shape=(Na, ncol))
+        pcol = -np.ones(Na, int)
+        pcol[psi_nodes] = np.arange(len(psi_nodes))
+        hp = pcol[rep_all] >= 0
+        psi_map = sp.csr_matrix((np.ones(int(hp.sum())), (np.nonzero(hp)[0], pcol[rep_all][hp])), shape=(Na, len(psi_nodes)))
+        return psi_map, V_map, Lc
 
     def g(self, x):
         """Per triangle the vector g = Gx x, (Ne, 3): the sheet current turned by a quarter about the normal,
@@ -309,7 +410,7 @@ class Model3D:
 
     def volume_current(self, x):
         """Current density per tetrahedron of the volume conductor, (Nt, 3) in A/m^2."""
-        return self.vol.current(x[self.vol0 : self.N])
+        return np.column_stack([D_ @ x for D_ in self.Dv])
 
     def _volume_field(self, x, X):
         if self.images.n > 1:
@@ -511,7 +612,10 @@ class Model3D:
 
         def res(xx, Mx):
             F, J, s, E = self.resistive(xx)
-            return Mx + F + rhs0 + self._lin(xx), J, s, E, float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + n0)
+            lin = self._lin(xx)
+            # the linear part is a sum of terms that cancel (rho J against grad V): its size is that of its parts
+            self._terms = (Mx, F, rhs0, 0.0 if self.Lin is None else self._absLin @ np.abs(xx))
+            return Mx + F + rhs0 + lin, J, s, E, float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + n0)
 
         def fnorm(xx, Mx):  # the norm of the residual alone: no Jacobian, no product with M
             return float(np.linalg.norm((Mx + self._F(self.law(self.g(xx))[0]) + rhs0 + self._lin(xx))[:N]))
@@ -523,6 +627,9 @@ class Model3D:
         dxf = np.zeros(len(x))
         f_prev = None
         for _ in range(maxit):
+            if nN == 0 and self._residual_at_rounding(r, self._terms):
+                ok = True  # the starting point solves the step already (a steady state): nothing to iterate on
+                break
             dxf[:N] = self._solve(dt, self._jac(J), -r[:N], None if f_prev is None else f0 / f_prev)
             f_prev = f0
             ratio, cap = self._update_size(self.g(dxf), x)
@@ -534,6 +641,21 @@ class Model3D:
                 ok = True
                 break
             lam = 1.0 if cap < 2.0 else 2.0 / cap
+            if lam == 1.0:
+                # the full step first, with its whole residual: where that is at rounding the step is done (a
+                # linear problem, or one whose update no current scale can judge), and a line search on the
+                # norm of a residual that is already rounding noise would only cut the step for nothing
+                xt, Mt = x + dxf, Mx + Md
+                rt, Jt, st, Et, sct = res(xt, Mt)
+                ft = float(np.linalg.norm(rt[:N]))
+                done = self._residual_at_rounding(rt, self._terms)
+                if done or ft <= (1.0 - 1e-4) * f0:
+                    x, Mx, r, J, s, E, self._scale, f0 = xt, Mt, rt, Jt, st, Et, sct, ft
+                    if done:
+                        ok = True
+                        break
+                    continue
+                lam = 0.5
             for _ls in range(11):
                 if fnorm(x + lam * dxf, Mx + lam * Md) <= (1.0 - 1e-4 * lam) * f0:
                     break
@@ -555,8 +677,21 @@ class Model3D:
         cap = float((d[st] / self.kc[st]).max(initial=0.0))
         if st.all():
             return cap, cap
-        ref = float(self.kc[st].max()) if st.any() else max(float(np.linalg.norm(self.g(x), axis=1).max(initial=0.0)), 1e-300)
+        ref = float(self.kc[st].max()) if st.any() else max(float(np.linalg.norm(self.g(x), axis=1).max(initial=0.0)), float(d.max(initial=0.0)), 1e-300)
         return max(cap, float(d[~st].max(initial=0.0)) / ref), cap
+
+    def _residual_at_rounding(self, r, terms, tol=1e-10):
+        """The residual r is below tol of the size of its own terms, separately in the rows that are voltages
+        (T, psi, the volume's unknowns) and in those that are currents (the conservation of charge on V)."""
+        N = self.N
+        amp = np.zeros(N, bool)
+        amp[self.nT + self.npsi : self.vol0] = True
+        for rows in (amp, ~amp):
+            if rows.any():
+                size = sum(float(np.linalg.norm(np.asarray(q)[:N][rows])) for q in terms if np.ndim(q))
+                if float(np.linalg.norm(r[:N][rows])) > tol * size:
+                    return False
+        return True
 
     def _jac(self, J):
         """The Newton matrix's sparse part on the unknowns: the resistive Jacobian and the contacts' linear part."""
@@ -687,9 +822,17 @@ class Model3D:
         s = np.linalg.norm(self.g(x), axis=1)
         r = dict(t=t, x=x.copy(), T=T, B=np.asarray(B, float).copy(), K=s, kc=self.kc.copy(), m=self.moment(x), W=self.energy(x),
                  I=self.terminal_currents(x), V=np.zeros(self.nt) if V is None else V.copy(), **books)  # fmt: skip
-        if self.nV:  # nodal psi and electric potential (zero on sheets without a contact), the current through each contact
+        if self.nV or self.npsi:
+            # nodal psi and electric potential (zero on conductors without a contact or an electrode); with a
+            # volume, ``potential_all`` has the sheets' nodes and then the volume's
             r["psi"], r["potential"] = self.Ppsi @ x, self.PV @ x
-            r["contact_current"] = [float(np.abs(mortar.transfer_density(c["quad"], r["potential"], c["rho"])) @ c["quad"]["w"]) for c in self.contacts]
+            pot = r["potential"] if self.vol is None else np.concatenate([r["potential"], self.PV_v @ x])
+            if self.vol is not None:
+                r["potential_volume"], r["potential_all"] = self.PV_v @ x, pot
+            # per contact: the integral of |j|, and the net current from the first region into the second
+            r["contact_current"] = [float(np.abs(mortar.transfer_density(c["quad"], pot, c["rho"])) @ c["quad"]["w"]) for c in self.contacts]
+            r["contact_net_current"] = [float(mortar.transfer_density(c["quad"], pot, c["rho"]) @ c["quad"]["w"]) for c in self.contacts]
+            r["electrode_potential"] = {el["name"]: (0.0 if el["ground"] else float(x[el["index"]])) for el in self.electrodes}
         if self.self_field:
             r["Bself"] = self.self_field_at_centroids(x)  # (Ne, 3), tesla: what Kc saw besides the applied field
         if self.vol is not None:
@@ -698,10 +841,12 @@ class Model3D:
 
     # ------------------------------------------------------------------------------------------- time loop
     def run(self, B, t_end, t_start=0.0, breakpoints=(), record=None, record_all=False, dt_max=1.0, dt_min=1e-12, dt_corner=None, growth=1.3,
-            x0=None, scheme="euler", on_record=None, callback=None, report=None, verbose=False, currents=None, source_currents=None):  # fmt: skip
+            x0=None, scheme="euler", on_record=None, callback=None, report=None, verbose=False, currents=None, source_currents=None,
+            electrode_currents=None):  # fmt: skip
         """B: t -> applied field (3,) in tesla, uniform in space (None: no field). currents: t -> the transport
         current of every terminal (A), default zero. source_currents: t -> the current (A) of every source
-        given to the model (``sources=``: coils), default zero. Steps of dt_max, landing on ``breakpoints``
+        given to the model (``sources=``: coils), default zero. electrode_currents: t -> the current (A) into
+        the conductor through every electrode that is not grounded, in their order, default zero. Steps of dt_max, landing on ``breakpoints``
         (corners of B(t) and of the currents) and ``record`` times; halved when Newton fails and grown back by
         ``growth``.
         dt_corner: the first step after every breakpoint (it then grows by ``growth`` up to dt_max).
@@ -710,7 +855,7 @@ class Model3D:
         magnetic energy W, and the books:
           Q, Qtr   loss (J): dt x power at the end of the step, and the trapezoid
           Wext     work of the applied field and of the sources on the currents, -sum x . (b dB + dphi) (rectangle book)
-          Wsrc     work of the current sources at the terminals, sum I V dt (rectangle book); I, V per terminal
+          Wsrc     work of the current sources at the terminals and at the electrodes, sum I V dt (rectangle book)
           Qc, Qctr loss in the contacts (J), int (V_k - V_l)^2 / rho_c: rectangle and trapezoid books (0 without contacts)
           Qv, Qvtr loss in the volume conductor (J): rectangle and trapezoid books (0 without one)
           Dnum     implicit Euler's numerical dissipation: Wext + Wsrc = Q + Qc + Qv + (W - W_0) + Dnum (nan with bdf2)
@@ -730,6 +875,10 @@ class Model3D:
         Sf = (lambda t_: np.zeros(ns)) if source_currents is None else (lambda t_: np.asarray(source_currents(t_), float).reshape(ns))
         if source_currents is not None and not ns:
             raise ValueError("source_currents given, but the model has no sources")
+        ne_ = len(self.driven)
+        Ef = (lambda t_: np.zeros(ne_)) if electrode_currents is None else (lambda t_: np.asarray(electrode_currents(t_), float).reshape(ne_))
+        if electrode_currents is not None and not ne_:
+            raise ValueError("electrode_currents given, but the model has no electrode that carries a current")
         x = np.zeros(self.N + self.nt) if x0 is None else x0.copy()
         t = t_start
         Bt = Bf(t)
@@ -739,7 +888,7 @@ class Model3D:
         _, _, s, E = self.resistive(x)
         P_prev = float((self.mesh.area * E * s).sum())
         Q = Qtr = Wext = Wsrc = Dnum = Qc = Qctr = Qv = Qvtr = 0.0
-        contact_power = lambda xx: float(xx @ (self.Lc @ xx)) if self.nV else 0.0
+        contact_power = lambda xx: float(xx @ (self.Lc @ xx)) if self.Lc is not None else 0.0
         volume_power = lambda xx: float(xx @ (self.Rvol @ xx)) if self.vol is not None else 0.0
         Pc_prev, Pv_prev = contact_power(x), volume_power(x)
         V = np.zeros(self.nt)
@@ -782,6 +931,8 @@ class Model3D:
                 c1, c2, a0 = Model2D._bdf2(h, dt_prev)
                 xo, Bo, So, he = c1 * x + c2 * x_prev, c1 * Bt + c2 * B_prev, c1 * St + c2 * S_prev, h / a0
             flux_rate = self.src_phi @ (S1 - So) / he if ns else 0.0
+            if ne_:  # the electrodes' currents enter the conservation of charge (not a rate: an algebraic row)
+                flux_rate = flux_rate + self.inj @ Ef(t1)
             xg = x if guess is None else guess
             n_pass = max(1, self.kappa_iters if hist_ok and self.kc_extrapolate else max(self.kappa_iters, self.kappa_iters_corner)) if self.self_field else 1
             for kit in range(n_pass):
@@ -814,6 +965,8 @@ class Model3D:
             Wext += -float(xn @ (self.b_all @ (B1 - Bt) + (self.src_phi @ (S1 - St) if ns else 0.0)))
             V = info["V"]
             Wsrc += h * float(xn[self.N :] @ V)
+            if ne_:  # the supply's work through the electrodes: current in times potential
+                Wsrc += h * float(Ef(t1) @ xn[[el["index"] for el in self.driven]])
             dxn = xn - x
             Dnum = float("nan") if bdf else Dnum + 0.5 * float(dxn @ self.Mv(dxn))
             x_prev, B_prev, S_prev, dt_prev = x, Bt, St, h
