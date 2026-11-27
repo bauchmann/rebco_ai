@@ -4,6 +4,28 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.43.0 (error-driven steps in 3D; a second-order estimate for BDF2)
+
+- **`Model3D.run(lte=)`**: the steps follow an estimate of the local error instead of `dt_max` with growth, as
+  in 2D. The controlled blocks are the stream function, psi, V, the volume's unknowns, a network's currents
+  and the temperatures of a thermal coupling, each relative to its own largest entry unless `atol` says
+  otherwise. Breakpoints restart the history and the step.
+- **The estimate is now the scheme's own.** `linalg.stepctl.LTEController(order=2)` estimates the local error
+  of a BDF2 step from the distance of the new state to the quadratic through the last three, with the constant
+  of the actual (unequal) steps: 0.92 to 0.99 of the true local error on a test equation. Until now 2D used
+  implicit Euler's first-order estimate for both schemes, which is far too large for BDF2 (0.38.0 said so).
+  **In 2D this changes runs with `lte=` and BDF2**: on a ring's decay 19 steps instead of 48 at rtol 1e-3
+  (and 1.8 % instead of implicit Euler's 4.5 % at the end), 24 instead of 86 at 1e-4.
+- **The tolerance is local.** After some tens of steps the state is typically 5 times the tolerance off
+  (strip charged from a voltage source, rtol 1e-3: 0.5 % in the current after two time constants).
+- **On a uniform ramp it buys nothing.** Superconducting strip, field ramp and hold, loss against 640 fixed
+  steps: rtol 1e-2 / 1e-3 / 3e-4 give -1.8 / -0.7 / -0.3 % in 28 / 45 / 62 steps; fixed steps with the default
+  short step after the corner give -0.9 / -0.4 / -0.2 % in 29 / 49 / 89. The controller watches the state, not
+  the loss, and a ramp at constant rate is what fixed steps are right for. It pays where the time scales
+  change during the run: a relaxation, a discharge, a quench.
+- **Not done:** the Pancake3D benchmark with error-driven steps (the research code's and FiQuS's control), a
+  comparison of their step counts.
+
 ## 0.42.0 (3D: circuits and voltage sources)
 
 - **The currents of a 3D model need no longer be prescribed.** `Model3D.run(network=)` closes any of the
@@ -230,7 +252,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **On a smooth linear case BDF2 is second order, and worse than implicit Euler when the steps are long:** an
   ohmic strip with a time constant of 2.5 ms in a field pulse of 20 ms: loss +16 %, +5 %, +1.4 %, +0.4 % with
   10, 20, 40, 80 steps (Euler -9 %, -4 %, -1.6 %, -0.7 %). BDF2 does not damp what it does not resolve.
-- **Error-driven steps (`lte=`, 2D) use implicit Euler's estimate** (the distance from the linear
+- (Since 0.43.0 the estimate is second order with BDF2.) **Error-driven steps (`lte=`, 2D) use implicit Euler's estimate** (the distance from the linear
   extrapolation) with either scheme: with BDF2 the steps are about those Euler would get and the result is
   closer (tested on one decay, `test_em2d_bdf2.py`); a controller of BDF2's own error would take longer steps.
 

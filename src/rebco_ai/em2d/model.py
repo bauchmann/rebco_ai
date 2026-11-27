@@ -1250,7 +1250,7 @@ class Model2D:
         if lte is not None:
             lte = dict(lte) if isinstance(lte, dict) else dict(rtol=float(lte))
             Iscale = max([float(np.max(np.abs(np.asarray(currents(b))))) for b in bps] + [1e-9])
-            ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=lte.get("atol", 1e-4 * Iscale)), dt_min=dt_min, dt_max=dt_max)
+            ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=lte.get("atol", 1e-4 * Iscale)), dt_min=dt_min, dt_max=dt_max, order=2 if bdf else 1)
             corners = set(np.round([b for b in breakpoints if t_start < b < t_end], 9))
             restart = lambda t_, tb_: min(dt_max, lte.get("dt_restart", 1e-3 * (tb_ - t_)))
             ctl.start(dict(x=x))
@@ -1615,7 +1615,7 @@ class Model2D:
             lte = dict(lte) if isinstance(lte, dict) else dict(rtol=float(lte))
             Iscale = max(float(np.max(np.abs(I), initial=0.0)), float(np.max(self.kc * self.h)))
             a = lte.get("atol", 1e-4 * Iscale)
-            ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=a, I=a), dt_min=dt_min, dt_max=np.inf)
+            ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=a, I=a), dt_min=dt_min, dt_max=np.inf, order=2 if bdf else 1)
             ctl.start(dict(x=x, I=I))
             r_lte = None
         if report is not None:

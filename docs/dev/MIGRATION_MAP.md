@@ -308,7 +308,7 @@ read off the import graph and the job records:
 | New module | From | Agreement with the old code | Not carried over yet |
 |---|---|---|---|
 | `kernels/log2d.py` | `sc2d/kernels.py`, complete | 1e-10 (and independent quadrature tests) | — |
-| `linalg/stepctl.py` | `striation/stepctl.py`, complete | used inside the model runs below | — |
+| `linalg/stepctl.py` | `striation/stepctl.py`, complete; since 0.43.0 with a second-order estimate for BDF2 that the research code did not have | used inside the model runs below, 2D and (0.43.0) 3D | — |
 | `em2d/model.py` | `sc2d/model.py`: `Sheet`, `Model2D` dense core in both metrics (`step`, `run`, books, `harmonics`, `moment`, `shielded_state`, `inductance_uniform`; since 0.9.0 `Axisymmetric`, `field_at`, `bz_axis`, `psi_at`, `moment_z`) | bit for bit on seven small runs and on PSI E1-E3 (0.7.0); six axisymmetric runs to 1e-14 with the direct solve, 1e-13 with the default (0.9.0) | `CompressedM`/`CompressedOp` and the metric's `pair_kernel`s, iron hooks and `bem_pot`, `step_circ`, `step_net`; the `SC2D_NO_EQUIL` switch (dropped) |
 | `kernels/ring.py` | `sc2d/kernels_axi.py`: filament kernel, Galerkin, field and flux function of a band, their matrices | 1e-10 where the old code was accurate; documented differences in the far field, below | `dl_linear_axi` (with the iron) |
 | `benchmarks/psi_stack.py` | `sc2d/models/psi_stack.py` | bit for bit | — |

@@ -231,15 +231,16 @@ def test_discharge_switched_by_an_event(tmp_path):
 
 
 def test_error_driven_steps_with_the_second_order_scheme():
-    """``lte`` chooses the steps from implicit Euler's error estimate, which is conservative for BDF2: at the
-    same tolerance the steps are about the same and the result is closer."""
+    """``lte`` estimates the error of the scheme that is running: second order with BDF2 (since 0.43.0; before,
+    implicit Euler's estimate for both, which took the same steps for either). At the same tolerance BDF2 now
+    takes 19 steps where implicit Euler takes 48, and ends at 1.8 % where Euler ends at 4.5 %."""
     m, tau = ring()
     st = dict(x=m.Uinc @ np.array([100.0]), u=np.zeros(1), I=np.array([100.0]))
     err = {}
     for scheme in ("euler", "bdf2"):
         r = m.run_circuit(Diagonal({0: (1.0, 0.0, 0.0)}, 1), 2.0 * tau, state=st, record=[2.0 * tau], dt0=1e-3 * tau, lte=dict(rtol=1e-3), scheme=scheme)[-1]
         err[scheme] = (abs(r["I"][0] / (100.0 * np.exp(-2.0)) - 1.0), m.nsteps)
-    assert err["bdf2"][0] < 0.2 * err["euler"][0] and err["bdf2"][1] <= 1.3 * err["euler"][1]
+    assert err["bdf2"][0] < 0.5 * err["euler"][0] and err["bdf2"][1] <= 0.5 * err["euler"][1]
 
 
 def test_the_conduction_variant_takes_the_same_source():

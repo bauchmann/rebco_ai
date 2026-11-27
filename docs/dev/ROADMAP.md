@@ -117,7 +117,7 @@ Proposed order, each stage with its reference test and its runtime against the r
 Scope: "a rather general-purpose toolkit. parts that are clearly specific to a single application need not be
 on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked here when it is pushed.
 - [x] a. (0.42.0) Circuits and voltage sources in 3D (terminals, electrodes and source coils with free currents)
-- [ ] b. Error-driven time steps in 3D
+- [x] b. (0.43.0, with a second-order estimate for BDF2 in 2D and 3D) Error-driven time steps in 3D
 - [ ] c. 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
 - [ ] d. Periodic multi-strand and multi-layer cables (`surfT_pc`, `cable_layers`); the bridged SCSC samples
 - [ ] e. Signed field angles in 3D; Kc(B) inside the 3D Newton iteration; heat with periodic images; a resolved

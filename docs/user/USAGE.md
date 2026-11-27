@@ -446,6 +446,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   a current, then the source coils (`model.circuit_names`); a coil needs its own inductance,
   `Model3D(..., sources=[coil], lumped_inductance=inductance_matrix([coil], gmr))`. To switch during a run,
   run two parts: `network_state=dict(I=...)` and `x0=` continue from the first (`KNOWN_ISSUES.md`, 0.42.0).
+- Error-driven steps in 3D: `model.run(B, t_end, breakpoints=[...], lte=1e-3)` (or a dict with `rtol`, `atol`
+  per block, `dt_restart`), as in 2D. Worth it where the time scales change during the run, not on a ramp at
+  constant rate (`KNOWN_ISSUES.md`, 0.43.0).
 - Heat and quench in 3D: the section on quench below.
 - What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.37.0): iron, laws with a signed field angle,
   circuits.

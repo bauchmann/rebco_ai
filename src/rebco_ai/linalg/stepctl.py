@@ -23,6 +23,19 @@ A loss quoted from a run with error-driven steps must come from the trapezoid bo
 Euler's own (``Q``): on long steps through an ohmic transient the latter ran 10 % low while the state was right
 to 1e-3.
 
+Second order (``order=2``, for variable-step BDF2, not in the research code). With three states behind it
+the error of a BDF2 step is estimated from the distance of the new state to the QUADRATIC through the last
+three, x_pred: both are exact for quadratics, and for a cubic their errors are known in closed form for the
+actual step sizes h, h1, h2 (newest first),
+
+    BDF2:        e_b = -c2 h1^3 + 3 h^3 / a0 - h^3        (c2, a0: the scheme's coefficients for w = h / h1)
+    predictor:   e_p = -h (h + h1) (h + h1 + h2)
+
+so that LTE ~ e_b / (e_b - e_p) |x_{n+1} - x_pred| (2/7 of the distance for equal steps), and the step follows
+ratio^(-1/3). With fewer than three states (the step after a restart is an implicit-Euler step, the one after
+it has two states behind it) the first-order estimate above is used: it is the larger of the two, so those
+steps are short rather than wrong.
+
 Ported from ``striation/stepctl.py`` of the research code (``tests/unit/test_stepctl.py``).
 """
 import numpy as np
@@ -30,7 +43,10 @@ import numpy as np
 
 class LTEController:
     def __init__(self, rtol=1e-2, atol=None, safety=0.9, fmin=0.2, fmax=2.0, dt_min=1e-9, dt_max=np.inf,
-                 dt_restart=None):
+                 dt_restart=None, order=1):
+        if order not in (1, 2):
+            raise ValueError("order is 1 (implicit Euler) or 2 (BDF2)")
+        self.order, self._p = int(order), 1  # _p: the order of the estimate last made
         self.rtol = float(rtol)
         self.atol = dict(atol or {})
         self.safety, self.fmin, self.fmax = safety, fmin, fmax
@@ -50,11 +66,11 @@ class LTEController:
 
     def accept(self, state, dt):
         self.hist.append(({k: np.array(v, float, copy=True) for k, v in state.items()}, float(dt)))
-        self.hist = self.hist[-2:]
+        self.hist = self.hist[-(self.order + 1) :]
 
     @property
     def can_estimate(self):
-        return len(self.hist) == 2 and self.hist[1][1] is not None
+        return len(self.hist) >= 2 and self.hist[-1][1] is not None
 
     # ---------------------------------------------------------------- estimate
     def ratio(self, state, dt):
@@ -62,14 +78,28 @@ class LTEController:
         if not self.can_estimate:
             self.last = dict(ratio=None, block=None, index=None)
             return None
-        (x0, _), (x1, dtp) = self.hist
-        c = dt / (dt + dtp)
+        (x0, _), (x1, dtp) = self.hist[-2:]
+        second = self.order == 2 and len(self.hist) == 3 and self.hist[1][1] is not None and dt <= 2.0 * dtp * (1.0 + 1e-12)
+        self._p = 2 if second else 1
+        if second:  # BDF2 against the quadratic through the last three states
+            xm, h2 = self.hist[0][0], self.hist[1][1]
+            w = dt / dtp
+            c2, a0 = -w * w / (1.0 + 2.0 * w), (1.0 + 2.0 * w) / (1.0 + w)
+            e_b = -c2 * dtp**3 + 3.0 * dt**3 / a0 - dt**3
+            e_p = -dt * (dt + dtp) * (dt + dtp + h2)
+            c = abs(e_b / (e_b - e_p))
+            # Lagrange weights of the three states (at -h1 - h2, -h1, 0) at +h
+            l0 = dt * (dt + dtp) / (h2 * (dtp + h2))
+            l1 = -dt * (dt + dtp + h2) / (dtp * h2)
+            l2 = (dt + dtp) * (dt + dtp + h2) / (dtp * (dtp + h2))
+        else:
+            c = dt / (dt + dtp)
         worst, wb, wi = 0.0, None, None
         for k, xn in state.items():
             if k not in x1:
                 continue
             xn = np.asarray(xn, float)
-            pred = x1[k] + dt * (x1[k] - x0[k]) / dtp
+            pred = l0 * xm[k] + l1 * x0[k] + l2 * x1[k] if second else x1[k] + dt * (x1[k] - x0[k]) / dtp
             err = c * np.abs(xn - pred)
             sc = self.atol.get(k, 0.0) + self.rtol * np.maximum(np.abs(xn), np.abs(x1[k]))
             r = err / np.maximum(sc, 1e-300)
@@ -85,7 +115,7 @@ class LTEController:
         if ratio is None:
             f = self.fmax
         else:
-            f = self.safety * max(ratio, 1e-12) ** -0.5
+            f = self.safety * max(ratio, 1e-12) ** (-1.0 / (self._p + 1))
             f = min(self.fmax, max(self.fmin, f))
         new = dt * f
         if dt_wanted is not None and dt_wanted > dt and (ratio is None or ratio <= 1.0):
@@ -99,5 +129,5 @@ class LTEController:
     def retry_dt(self, dt, ratio):
         """step for the retry of a rejected step"""
         self.n_reject += 1
-        f = min(1.0, max(self.fmin, self.safety * max(ratio, 1e-12) ** -0.5))
+        f = min(1.0, max(self.fmin, self.safety * max(ratio, 1e-12) ** (-1.0 / (self._p + 1))))
         return float(max(self.dt_min, dt * f))

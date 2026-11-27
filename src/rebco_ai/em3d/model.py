@@ -1185,7 +1185,7 @@ class Model3D:
     # ------------------------------------------------------------------------------------------- time loop
     def run(self, B, t_end, t_start=0.0, breakpoints=(), record=None, record_all=False, dt_max=1.0, dt_min=1e-12, dt_corner=None, growth=1.3,
             x0=None, scheme="bdf2", on_record=None, callback=None, report=None, verbose=False, currents=None, source_currents=None,
-            electrode_currents=None, thermal=None, network=None, network_state=None):  # fmt: skip
+            electrode_currents=None, thermal=None, network=None, network_state=None, lte=None):  # fmt: skip
         """B: t -> applied field (3,) in tesla, uniform in space (None: no field). currents: t -> the transport
         current of every terminal (A), default zero. source_currents: t -> the current (A) of every source
         given to the model (``sources=``: coils), default zero. electrode_currents: t -> the current (A) into
@@ -1211,6 +1211,12 @@ class Model3D:
           Wexttr, Wsrctr  the trapezoid books of the two works: with bdf2 the check is that
                    Wexttr + Wsrctr - (W - W_0) - Qtr - Qctr - Qvtr is small beside the loss (it is not zero, and it
                    falls with the error of the loss)
+        lte: error-driven steps instead of dt_max with growth (``linalg.stepctl``): a relative tolerance, or a
+        dict with rtol (default 1e-3), atol ({block: value}; the blocks are "T" (the stream function, A), "psi",
+        "V", "volume", "I" (a network's currents), "temperature"; default for each: rtol times the block's
+        largest entry), dt_restart (the step after a breakpoint; default 1e-3 of the span to the next). With
+        "bdf2" the estimate is second order (the distance to the quadratic through the last three states), with
+        "euler" first order. dt_max stays a cap; dt_corner and growth are ignored. Quote the trapezoid books.
         network: a circuit network (``em2d.circuit.Diagonal``, or anything with its interface) that closes the
         circuits in ``network.free`` instead of their currents being prescribed: a voltage source, a resistor, a
         dump. The circuits are the terminals, then the electrodes that carry a current, then the sources
@@ -1303,6 +1309,30 @@ class Model3D:
         explicit_corner = dt_corner is not None and dt_corner is not False
         corner_recovery = False
         dt = min(dt_max, dt_corner) if explicit_corner else dt_max
+        ctl = None
+        if lte is not None:
+            from ..linalg.stepctl import LTEController
+
+            lte = dict(lte) if isinstance(lte, dict) else dict(rtol=float(lte))
+            ctl = LTEController(rtol=lte.get("rtol", 1e-3), dt_min=dt_min, dt_max=dt_max, order=2 if bdf else 1)
+            atol_given = dict(lte.get("atol") or {})
+            a_, b_, N_ = self.nT, self.nT + self.npsi, self.N
+
+            def state_of(xx, II=None, Th=None):
+                st = {"T": np.concatenate([xx[:a_], xx[N_:]])}
+                for key, v in (("psi", xx[a_:b_]), ("V", xx[b_ : self.vol0]), ("volume", xx[self.vol0 : N_])):
+                    if len(v):
+                        st[key] = v
+                if II is not None:
+                    st["I"] = II
+                if Th is not None:
+                    st["temperature"] = Th
+                return st
+
+            restart = lambda t_, tb_: min(dt_max, lte.get("dt_restart", 1e-3 * (tb_ - t_)))
+            ctl.start(state_of(x, Ic, None if thermal is None else thermal.Tn))
+            dt = restart(t, bps[1])
+            self.stats["lte_rejected"] = self.stats.get("lte_rejected", 0)
         x_prev = B_prev = S_prev = dt_prev = None
         hist_ok = False
         nsteps = nrej = 0
@@ -1310,7 +1340,7 @@ class Model3D:
         t_ckpt = time.time()
         while t < t_end - 1e-12 * max(1.0, abs(t_end)):
             tb = bps[ib]
-            h = min(dt, dt_max)
+            h = h_wanted = min(dt, dt_max)
             nrem = (tb - t) / h
             land = nrem <= 1.0 + 1e-9
             t1 = tb if land else (t + 0.5 * (tb - t) if nrem < 2.0 else t + h)
@@ -1366,6 +1396,20 @@ class Model3D:
                 if dt < dt_min:
                     raise RuntimeError(f"Model3D.run: the step collapsed at t = {t:.6g} s")
                 continue
+            r_lte = None
+            if ctl is not None:
+                st_new = state_of(xn, info["net"][0] if net is not None else None, None if thermal is None else thermal._pending[0])
+                for key, v in st_new.items():  # an absolute floor per block: what rtol means for its largest entry
+                    ctl.atol[key] = atol_given.get(key, ctl.rtol * float(np.max(np.abs(v), initial=0.0)))
+                r_lte = ctl.ratio(st_new, h)
+                if r_lte is not None and r_lte > 1.0 and h > dt_min:
+                    self.kc = kc_save
+                    if thermal is not None:
+                        self.set_temperature(thermal.T_elem)
+                    nrej += 1
+                    self.stats["lte_rejected"] += 1
+                    dt = ctl.retry_dt(h, r_lte)
+                    continue
             p = float((self.mesh.area * info["E"] * info["s"]).sum())
             Q += h * p
             Qtr += 0.5 * h * (P_prev + p)
@@ -1411,11 +1455,18 @@ class Model3D:
                 corner_recovery = False
             # back from a default corner step by at least 1.3 per step, whatever ``growth`` is
             dt = min(dt_max, h * (max(growth, 1.3) if corner_recovery else growth)) if h < dt_max else dt_max
+            if ctl is not None:
+                ctl.accept(st_new, h)
+                dt = ctl.next_dt(h, r_lte, h_wanted if h < h_wanted else None)
             if land:
                 ib += 1
                 if round(t, 9) in corner_set:
                     hist_ok = False
-                    if explicit_corner:
+                    if ctl is not None:
+                        ctl.reset(st_new)  # the excitation's derivative jumps: no estimate across it
+                        if ib < len(bps):
+                            dt = restart(t, bps[ib])
+                    elif explicit_corner:
                         dt = min(dt_max, dt_corner)
                     elif bdf and dt_corner is None:
                         dt = min(dt, dt_max / 20.0)  # never longer than the step that would follow anyway

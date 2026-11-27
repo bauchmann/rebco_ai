@@ -2,6 +2,7 @@
 ramp down): the error follows the tolerance, and the step count falls as it is relaxed."""
 
 import numpy as np
+import pytest
 
 from rebco_ai.linalg.stepctl import LTEController
 
@@ -65,3 +66,39 @@ def test_no_estimate_without_history_and_reset_at_a_breakpoint():
     assert ctl.retry_dt(0.1, 100.0) < 0.1 and ctl.n_reject == 1
     ctl.reset({"x": [0.1]})
     assert not ctl.can_estimate
+
+
+def test_second_order_estimate_is_the_local_error_of_bdf2():
+    """One BDF2 step of x' = -x + sin 3t from exact past values, with equal and with unequal steps: the estimate
+    (the distance to the quadratic through the last three states, times the constant of the actual steps)
+    against the true local error. 0.92 to 0.97 of it at steps of 2 to 8 ms, 0.993 at 0.5 ms; a parabola has no
+    error; with two states only it falls back to the first-order estimate, which is the larger one."""
+    xe = lambda t: -0.3 * np.cos(3 * t) + 0.1 * np.sin(3 * t) + 1.3 * np.exp(-t)
+
+    def one(h2, h1, h, order=2):
+        ts = [1.0 - h1 - h2, 1.0 - h1, 1.0]
+        c = LTEController(order=order, rtol=1.0, atol={"x": 1e-30})
+        c.start({"x": [xe(ts[0])]})
+        c.accept({"x": [xe(ts[1])]}, h2)
+        c.accept({"x": [xe(ts[2])]}, h1)
+        w = h / h1
+        c1, c2, a0 = (1 + w) ** 2 / (1 + 2 * w), -w * w / (1 + 2 * w), (1 + 2 * w) / (1 + w)
+        x1 = (c1 * xe(ts[2]) + c2 * xe(ts[1]) + h / a0 * np.sin(3 * (1.0 + h))) / (1 + h / a0)
+        return c.ratio({"x": [x1]}, h) * max(abs(x1), abs(xe(ts[2]))), abs(x1 - xe(1.0 + h)), c
+
+    for h2, h1, h in ((0.005, 0.005, 0.005), (0.003, 0.005, 0.008), (0.008, 0.005, 0.003), (0.002, 0.002, 0.004)):
+        est, true, _ = one(h2, h1, h)
+        assert 0.9 < est / true < 1.0
+    est, true, c = one(5e-4, 5e-4, 5e-4)
+    assert est / true == pytest.approx(1.0, abs=0.01) and c._p == 2
+    assert c.next_dt(1.0, 8.0) == pytest.approx(0.9 * 8.0 ** (-1 / 3))  # the step follows the cube root
+    first = one(0.005, 0.005, 0.005, order=1)
+    assert first[0] > 10 * first[1] and first[2]._p == 1  # Euler's estimate of a BDF2 step: far too large
+    q = LTEController(order=2, rtol=1e-3, atol={"x": 1e-9})
+    q.start({"x": [1.0]})
+    q.accept({"x": [1.21]}, 0.1)
+    assert q.ratio({"x": [1.44]}, 0.1) > 1.0 and q._p == 1  # two states: first order, and a parabola is not a line
+    q.accept({"x": [1.44]}, 0.1)
+    assert q.ratio({"x": [1.69]}, 0.1) < 1e-9 and q._p == 2  # (1 + t)^2 exactly
+    with pytest.raises(ValueError, match="order is 1"):
+        LTEController(order=3)
