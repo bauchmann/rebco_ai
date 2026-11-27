@@ -6,6 +6,7 @@ Every file copied or adapted from another project is listed here, with its licen
 
 | File in this repo | Origin | Licence |
 |---|---|---|
+| `src/rebco_ai/benchmarks/pancake3d.py`: `SUPERPOWER`, `jc_superpower` | the SuperPower Jc(T, B, theta) fit that FiQuS Pancake3D uses (material 'HTSSuperPower'): function CFUN_HTS_JcFit_SUPERPOWER_v1 of the STEAM material library (gitlab.cern.ch/steam/steam-material-library), parameters and functional form, transcribed for the research code on 2026-10-27 | no licence on the library. Published here by decision of the repository's owner (DECISIONS D17: "just publish the SuperPower fit parameters together with the FiQuS benchmark, but don't make it available otherwise"): with the benchmark that needs it, not as a conductor law |
 
 ## Data
 

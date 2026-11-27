@@ -1,7 +1,10 @@
 """A normal zone along one tape: the coupled 3D model against the same laws on a line, and the run time
 (the research code's ``val_nzpv_tape.py``; the unit test of ``em3d.quench`` is this case on a coarser mesh).
 
-    python nzp_tape.py [dx=0.25] [ny=4] [dt=2e-5] [t_end=3e-3] [f=0.9] [linear=auto]
+    python nzp_tape.py [dx=0.25] [ny=4] [dt=2e-5] [t_end=3e-3] [f=0.9] [linear=auto] [feed=electrodes|terminal]
+
+feed=terminal: the strip has open ends and the current is a terminal's (T only, a third of the unknowns);
+feed=electrodes: two electrodes at the ends (psi and V on every node as well).
 
 Research code, same case: python val_nzpv_tape.py f=0.9 dx=0.25 ny=4 dt=2e-5 t_end=3e-3 L=60 hot=16
 Results: ../PERFORMANCE.md, KNOWN_ISSUES 0.37.0.
@@ -61,17 +64,27 @@ def line():
 
 ref = line()
 t0 = time.perf_counter()
-sh = rect_mesh(np.linspace(-L / 2, L / 2, nx + 1), np.linspace(0, W, ny + 1))
-m = Model3D(sh, law, electrodes=[dict(name="in", sheet_nodes=lambda p: p[:, 0] < -L / 2 + 1e-9), dict(name="out", sheet_nodes=lambda p: p[:, 0] > L / 2 - 1e-9, ground=True)])
+terminal = opt.get("feed", "electrodes") == "terminal"
+if terminal:  # the strip along y (rect_mesh's convention for its ends), turned so that it lies along x like the other
+    sh = rect_mesh(np.linspace(0, W, ny + 1), np.linspace(-L / 2, L / 2, nx + 1), transform=lambda q: np.column_stack([q[:, 1], q[:, 0], q[:, 2]]), open_ends=True)
+    m = Model3D(sh, law)
+else:
+    sh = rect_mesh(np.linspace(-L / 2, L / 2, nx + 1), np.linspace(0, W, ny + 1))
+    m = Model3D(sh, law, electrodes=[dict(name="in", sheet_nodes=lambda p: p[:, 0] < -L / 2 + 1e-9), dict(name="out", sheet_nodes=lambda p: p[:, 0] > L / 2 - 1e-9, ground=True)])
 m.linear = opt.get("linear", "auto")
 th = Conduction.on_model(m, {0: (tape, T_CU + T_HA)}, T0=hot_spot(sh.p[:, 0]), dT_max=1e9)
-psi = I / W * sh.p[:, 0]  # the uniform current as the starting state
-x0 = spla.lsqr(m.Ppsi, psi - psi[np.argmin(np.abs(m.Ppsi).sum(axis=1))], atol=1e-14, btol=1e-14)[0]
+if terminal:  # the uniform current as the starting state: T linear across the width, the terminal's value I
+    x0 = np.concatenate([spla.lsqr(m.Q[:, : m.N], I * sh.p[:, 1] / W - m.Q[:, m.N :] @ np.array([I]), atol=1e-14, btol=1e-14)[0], [I]])
+    feed = dict(currents=lambda t: np.array([I]))
+else:  # K = grad psi
+    psi = I / W * sh.p[:, 0]
+    x0 = spla.lsqr(m.Ppsi, psi - psi[np.argmin(np.abs(m.Ppsi).sum(axis=1))], atol=1e-14, btol=1e-14)[0]
+    feed = dict(electrode_currents=lambda t: np.array([I]))
 mid = np.abs(sh.p[:, 1] - W / 2) < 1e-12
 got = []
 t1 = time.perf_counter()
-r = m.run(None, nsteps * dt, dt_max=dt, x0=x0, electrode_currents=lambda t: np.array([I]), thermal=th, record=[nsteps * dt],
-          callback=lambda model, x, t: got.append((front(sh.p[mid, 0], model.thermal.Tn[mid]), model.thermal.Tn.max())), scheme="euler")[-1]  # fmt: skip
+r = m.run(None, nsteps * dt, dt_max=dt, x0=x0, thermal=th, record=[nsteps * dt], scheme="euler", **feed,
+          callback=lambda model, x, t: got.append((front(sh.p[mid, 0], model.thermal.Tn[mid]), model.thermal.Tn.max())))[-1]  # fmt: skip
 got = np.array(got)
 t = dt * np.arange(1, nsteps + 1)
 sel = (ref[:, 0] > 0.75 * HOT) & (ref[:, 0] < 0.45 * L)

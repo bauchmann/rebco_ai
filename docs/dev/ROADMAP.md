@@ -87,8 +87,9 @@ Proposed order, each stage with its reference test and its runtime against the r
       only), several layers (contacts on curved faces: 0.36.0), the strand model, G1 to G7.) Periodic multi-strand cables (`surfT_pc`): G1 to G7
 - [ ] 4. 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
 - [~] 5. (0.37.0: face-to-face and edge-to-face interfaces, the coupling to `Model3D`, a normal zone along a tape
-      against 1D to 3e-5, a tape on a copper block quenched. Open: the FiQuS Pancake3D benchmark: spiral mesh,
-      SuperPower fit, supply.) 3D thermal (face-to-face and edge-to-face interfaces, coupling); FiQuS Pancake3D benchmark
+      against 1D to 3e-5, a tape on a copper block quenched. 0.40.0: the FiQuS Pancake3D benchmark at 30 x 4
+      elements per turn: field +0.7 %, energy -1.6 %, voltage -2.6 %, temperatures within 0.05 K of FiQuS, the
+      research code's run reproduced. Open: FiQuS's own mesh count (memory of the near field in a stack).) 3D thermal (face-to-face and edge-to-face interfaces, coupling); FiQuS Pancake3D benchmark
 - [~] 6. (Decided 2026-11-27, D17: port `volT`. 0.31.0: tetrahedral meshes, edge elements, dense and
       compressed operators, frequency domain; the research code to 1e-14, TEAM 7 at 50 Hz within 1.5 to 2.7 % of
       the measurement. 0.32.0: time stepping. 0.33.0: sheets and a volume in one

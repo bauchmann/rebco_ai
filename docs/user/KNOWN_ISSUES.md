@@ -4,6 +4,86 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.40.0 (FiQuS Pancake3D benchmark; terminals over a turn; strips with open ends; wound stacks)
+
+- **`benchmarks.pancake3d`: the no-insulation double pancake of Atalay et al. (2024)**, 2 x 40 turns charged
+  to 130 A with heat, against FiQuS's own results (FiQuS run for the research code on lxplus; the paper gives
+  figures only). `docs/dev/profile_3d/pancake3d.py` runs it. With 30 elements per turn and 4 across the tape
+  (FiQuS: 60 and 8), 19 200 triangles, 31 214 unknowns, 13 090 heat nodes:
+
+  | at 60 s, the ramp (FiQuS job 655) | FiQuS | here | research code, same mesh |
+  |---|---|---|---|
+  | B_z at the centre | -673.6 mT | -678.5 (+0.7 %) | -681.3 (+1.1 %) |
+  | terminal voltage | 3.458 mV | 3.368 (-2.6 %) | 3.368 |
+  | magnetic energy | 0.5138 J | 0.5057 (-1.6 %) | 0.5060 |
+  | temperature at turn 10.2 / highest | 4.819 / 5.116 K | 4.792 / 5.070 | (with its tubes, steady: 4.814 / 5.110) |
+
+  | with a defect of 0.4 turn from the start (job 654) | FiQuS | here | research code, same mesh |
+  |---|---|---|---|
+  | B_z at 60 s | -668.5 mT | -671.0 (+0.4 %) | -674.4 |
+  | terminal voltage at 60 s | 4.138 mV | 4.027 (-2.7 %) | 4.028 |
+  | temperature at the defect / highest, 60 s | 5.098 / 5.311 K | 5.059 / 5.257 | 5.059 / 5.258 |
+  | B_z at 79 s (current 6.6 A, falling) | -61.0 mT | -52.2 | -53.4 |
+  | remanent B_z at 100 s | -21.9 mT | **-14.9** | -15.9 (at 60 x 8: -22.6) |
+
+  The new code reproduces the research code on the same mesh: voltage to four digits, temperatures to 1 mK,
+  the field within 0.5 %. Run times here: 165 s for the ramp (129 steps), 477 s for the 100 s with the
+  defect (232 steps); set-up 9 s; 12 GB. The research code needed 1.6 h and 1.45 h for the two on a 2-core
+  container (not the same machine), FiQuS 1.5 h and 3.1 h on 4 cores at its own resolution.
+- **What differs from FiQuS, and why (as far as known):**
+  - the voltage is 2.6 to 2.7 % low at every time and on every mesh (also in the research code at 60 x 8):
+    not discretisation. FiQuS's transition notch (one element at each end of a spiral at ten times the
+    resistivity) is not modelled; not shown to be the cause;
+  - the remanent field after the discharge and the field at low current need 8 elements across the tape:
+    4 cannot hold the screening currents near its edges. With 30 x 8 (38 400 triangles,
+    60 022 unknowns, a near field of one element size, 12 GB; 663 s for the ramp, 2694 s for the 100 s with the
+    defect, part of it with other work on the machine): the remanent field is -22.7 mT (FiQuS -21.9; the
+    research code at 60 x 8: -22.6), B_z at 79 s -60.1 mT (-61.0), and the field is within 1.0 % of FiQuS at
+    every compared time (10 s: +1.0 %, where 30 x 4 has +2.2 %); the energy within 3 % on the way down;
+    voltage and temperatures as on 30 x 4;
+  - temperatures are 0.03 to 0.05 K below FiQuS's (a rise of 1.06 against 1.10 K at the defect).
+- **FiQuS's own mesh count (60 x 8) has not been run here**, and does not fit this code on a 24 GB machine:
+  in a stack wound 0.13 mm apart the near field of a triangle (the pairs integrated exactly) spans dozens of
+  turns: 1500 pairs per triangle at 30 x 4 with a radius of 2 element sizes, 250 bytes each during set-up
+  (7 GB), and about 16 times as many pairs at 60 x 8. The levers: a near field that knows it is in a stack, a
+  leaner set-up, or a cluster run (no cluster flow in this repository yet, DECISIONS D8).
+- **`near_factor` in a wound stack.** The default of 4 element sizes does not fit at 40 turns. On 20 turns the
+  stored energy moves by -0.03 %, -0.12 %, -0.25 %, about -0.4 % with 3, 2, 1.5, 1 sizes against 4, the field
+  by 0.02 % at most, the voltage and the temperatures not at all. The benchmark's runs use 2 (30 x 4) and
+  1 (30 x 8); give the same value to `field=dict(near_factor=)`, which is the field in Kc.
+- **Terminals that feed a winding over a whole turn**: `electrodes=[dict(name=, sheet_triangles=, rho=)]` is a
+  body at one potential that touches those triangles through a layer of resistance times area rho. Checked
+  on a strip against the line model (terminal voltage -2e-4, second order); the layer's loss is in `Qc`,
+  `record["electrode_power"]` has it per electrode, and a thermal model receives half of it on the sheet's
+  nodes and half where `Conduction(electrode_nodes=)` says (a terminal tube), else as `unheated`.
+- **`em3d.windings`**: `spiral_winding` (one sheet per pancake, regions by turn), `cylinder`.
+- **Wound stacks need the symmetric factorisation of the preconditioner**:
+  `model.krylov_compressed["ordering"] = "symmetric"`. The matrix is symmetric and quasi-definite; scaled by
+  its diagonal and factorised without pivoting in a fill-reducing symmetric ordering it takes 6.6 s at
+  31 214 unknowns, where the general factorisation (COLAMD, the default with contacts) had not finished
+  after 8 minutes. A solve with it has a residual of 2e-2: a preconditioner, which GMRES corrects (13
+  iterations per Newton system on the benchmark). Not the default: on a few sheets COLAMD is the faster.
+- **Finding the near pairs took Python lists of integers** (`query_ball_point`); they are now found as
+  arrays: set-up of the 40-turn coil 16 s -> 7 s and 8.6 -> 7.1 GB. The pairs are the same; their order
+  is not, so sums differ in the last bits.
+- **Strips with open ends**: `rect_mesh(..., open_ends=True)` (or `SurfaceMesh(open_ends=)`) lets the current
+  through the two end edges; the long edges are the rim and a terminal, as on an endless strip, and
+  `run(currents=)` feeds it. No psi, no V: a quarter of the unknowns of two electrodes. A positive terminal
+  current flows towards -y on a sheet with normal +z (T rises from the rim to the terminal). Against
+  electrodes on a superconducting strip: voltage 2e-4, energy 1e-4, loss 0.3 % (the two feeds differ within
+  a few elements of the ends). **This closes the gap of 0.37.0 on the normal-zone case**: 723 unknowns
+  instead of 3117, 1.5 s instead of 2.7 s (research code 2.0 s), the same front to all digits.
+- **A stretch without critical current could not start** (found on the benchmark's defect): the update of
+  a shunted element is measured against the larger of its Kc and its current (0.37.0), and with Kc at its
+  floor and the current still zero that is nothing: 622 Newton iterations and ten rejected steps before the
+  first step of 4 ms was accepted. A shunted element whose Kc is below a thousandth of the model's largest
+  is now measured as the ohmic element it is: no rejected step.
+- **The heat model's copper sees the field** (correction to 0.37.0, which said it did not): the shells' `B`
+  is set from the triangles' field at every step, so that k falls with the magnetoresistance as rho rises.
+  `rho_volume` is still a function of T alone.
+- **Not in the benchmark:** error-driven steps (the research code's and FiQuS's; here steps of 0.5 s with
+  BDF2 and the default short step after each corner), the notch, eddy currents in the terminals.
+
 ## 0.39.0 (with BDF2, short steps after every breakpoint by default)
 
 - **`dt_corner=None`, the default, now means: with `scheme="bdf2"` the step after every breakpoint is a
@@ -130,8 +210,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   enters through electrodes, which need psi and V on every node as well (three per node). Terminals on open
   sheets are the lever; the electrodes are what a joint needs.
 - **What the coupling does not do:** the contact resistance does not follow the temperature; the copper's
-  magnetoresistance is not passed to the heat model's k (its blocks have B = 0) nor to `rho_volume` (a
-  function of T alone); an electrode is ideal and makes no heat; there is no adiabatic variant in 3D (a
+  magnetoresistance is not passed to `rho_volume` (a function of T alone; to the heat model's k it is since
+  0.40.0); an electrode is ideal and makes no heat; there is no adiabatic variant in 3D (a
   `Conduction` without interfaces is one per body, with conduction inside it).
 - **The fixed point is accepted as it stands after `couple_it` passes** (4), as in 2D. Near a runaway it may
   not have converged to `couple_tol`: `model.stats["thermal_unconverged"]` counts those steps (3 of 69 on the

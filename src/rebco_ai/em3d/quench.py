@@ -43,12 +43,19 @@ class Conduction(_Thermal):
     fixed, T_fixed, qfun: passed to ``HeatModel.step`` (held nodes, their temperatures as a number or a function
     of time, a temperature-dependent source). F_extra(t0, t1): a further nodal load (W), e.g. a heater.
     T_stop: the run ends when an element reaches this temperature.
+    electrode_nodes: {name of an electrode on triangles: (heat nodes, weights that sum to one)}: where the
+    electrode's half of its layer's loss goes (a terminal tube in the heat model); without an entry it is
+    booked as ``unheated``.
+    The copper in the shells sees the field of the current model (its k falls with |B|): the blocks' ``B`` is
+    set from the triangles' field at every step.
 
     ``Conduction.on_model`` builds the heat model on the electromagnetic meshes for the common case."""
 
     def __init__(self, model, heat, shells, volume=None, T0=4.2, rho_volume=None, dT_max=2.0, couple_tol=0.05, couple_it=4, fixed=None,
-                 T_fixed=None, qfun=None, F_extra=None, T_stop=None):  # fmt: skip
+                 T_fixed=None, qfun=None, F_extra=None, T_stop=None, electrode_nodes=None):  # fmt: skip
         m, vol = model.mesh, model.vol
+        self.electrode_nodes = dict(electrode_nodes or {})
+        self._layered = [el["name"] for el in model.electrodes if "triangles" in el]
         self.heat, self.shells, self.volume, self.rho_volume = heat, dict(shells), volume, rho_volume
         Nn = m.N
         # heat node of every electromagnetic node (sheets, then volume): for the contacts' Joule heat
@@ -139,7 +146,7 @@ class Conduction(_Thermal):
             pr["na"], pr["nb"] = node_of[pr["na"]], node_of[pr["nb"]]
             ifs.append(Interface(pr, name=spec.pop("name", f"contact {i}"), **spec))
         heat = HeatModel(p, [*blocks, *extra_blocks], links=links, robin=robin, interfaces=ifs)
-        return cls(model, heat, sh, volume=vb, T0=T0, **kw)
+        return cls(model, heat, sh, volume=vb, T0=T0, **kw)  # electrode_nodes= etc. pass through
 
     @staticmethod
     def n_model_nodes(model):
@@ -166,17 +173,27 @@ class Conduction(_Thermal):
         """Temperature per triangle, then per tetrahedron of the volume conductor."""
         return self._elem(self.Tn)
 
-    def try_step(self, t, dt, p_tri, p_tet=None, p_node=None):
-        """Temperatures after a step with the powers (W) per triangle, per tetrahedron and per electromagnetic
-        node (the contacts' heat), not committed. Returns the element temperatures and the largest change of a
-        node."""
+    def try_step(self, t, dt, p_tri, p_tet=None, p_node=None, p_el=None):
+        """Temperatures after a step with the powers (W) per triangle, per tetrahedron, per electromagnetic
+        node (the contacts' heat) and per electrode on triangles (its own half of its layer's loss), not
+        committed. Returns the element temperatures and the largest change of a node."""
         N = self.heat.N
         F = np.zeros(N)
         lost = 0.0
         heated = np.zeros(self.Ne, bool)
+        B = getattr(self.model, "B_elem", None)
         for r, b in self.shells.items():
             F += b.load(p_tri[self.elems[r]], N)
             heated[self.elems[r]] = True
+            if B is not None:
+                b.B = B[self.elems[r]]
+        if p_el is not None:
+            for name, P_ in zip(self._layered, p_el, strict=True):
+                if name in self.electrode_nodes:
+                    nodes, w = self.electrode_nodes[name]
+                    np.add.at(F, nodes, P_ * np.asarray(w, float))
+                else:
+                    lost += float(P_)
         lost += float(p_tri[~heated].sum())
         if p_tet is not None:
             if self.volume is not None:

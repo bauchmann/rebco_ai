@@ -55,7 +55,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `striation/rs1_jc.py` | 57 | RS1 conductor Jc(B,θ) from Robinson tables | merge into the Robinson module | |
 | `sc2d/sst.py`, `striation/sst_lift.py`, `striation/sst_angular.py` | 262 + 47 + 91 | Shanghai SC tape Ic(B,θ,T): Babouche et al.; Peixoto lift factors | **not ported** (D11: no coherent dataset) | |
 | `striation/mdi_jcn.py` | 140 | Kc and n per sheet element from the Robinson fit | merge | |
-| `striation/jc_superpower.py` | 57 | STEAM library's SuperPower fit, re-implemented | port, cite the source fit | STEAM material library has no licence: keep it a reimplementation |
+| `striation/jc_superpower.py` | 57 | STEAM library's SuperPower fit, re-implemented | **ported 0.40.0 into `benchmarks/pancake3d.py` only** (decision D17; listed in `THIRD_PARTY.md`); equal to the research function on 2000 random points | `tests/unit/test_benchmark_pancake3d.py` |
 | `striation/cu_props.py` | 31 | ρ_Cu(T, RRR, B), cv (NIST/CUDI) | port | |
 | `striation/heatmat.py` | 220 | k(T,B), cv(T), enthalpy h(T) for the heat solver | port | |
 | `striation/rebco_thermal.py` | 72 | heat capacity of the RS1 soldered stack, Jc(T) scaling | merge into the above | |
@@ -98,7 +98,7 @@ not public.
 | `striation/notch_mesh.py` | 72 | one tape with one notch (T² toy) | case | |
 | `striation/meshes.py` | 28 | small mesh builders for validation | merge into tests | |
 | `striation/ratjson.py` | 970 | coil geometry from Rat JSON | port | |
-| `striation/pancake3d_geom.py` | 110 | FiQuS Pancake3D spiral windings | case (benchmark) | FiQuS benchmark |
+| `striation/pancake3d_geom.py` | 110 | FiQuS Pancake3D spiral windings | **ported 0.40.0**: `em3d/windings.py` (`spiral_winding`, `cylinder`); the benchmark's geometry in `benchmarks/pancake3d.py`. `spiral_coarse` (a coarse space the research code no longer used) is not | `tests/unit/test_em3d_windings.py` |
 | `striation/rs1_geom.py`, `rs1_mesh3d.py`, `rocco_mesh3d.py`, `drt3d_geom.py`, `esc3d_geom.py`, `rs2_*`, `cct_*`, `tools/ffq_*` | | magnet-specific geometry and winding design | no: applications (D7) | |
 
 ## 2D electromagnetics (`rebco_ai.em2d`, Phase 2)
@@ -243,7 +243,7 @@ The old tests on 3D shells and tetrahedra (`val_heatfem.py`: sphere, cube, face-
 annulus with Kirchhoff transform, Wilson front, edge-edge overlap and equilibration, layer capacity, resolved
 layer), plus all seven axisymmetric tests.
 
-| `*_heat.py` (pancake3d, drt3d, esc3d) | | magnet-specific heat models | case | FiQuS Pancake3D, `tests/test_pancake3d.py` |
+| `*_heat.py` (pancake3d, drt3d, esc3d) | | magnet-specific heat models | `pancake3d_heat` and `pancake3d_run` **ported 0.40.0** as `benchmarks/pancake3d.py` (`build`, `heat`) with `docs/dev/profile_3d/pancake3d.py`; the research run on the same mesh reproduced (voltage to four digits, temperatures to 1 mK), 30 to 35 times faster on another machine. The terminals of `ec3d_contact` (an electrode over triangles through a layer) are `Model3D(electrodes=[dict(sheet_triangles=, rho=)])`. drt3d, esc3d: applications | FiQuS Pancake3D: `tests/unit/test_benchmark_pancake3d.py` (six turns); the whole case is a profile run |
 | the coupling scheme of `esc3d_heat.py`, `pancake3d_heat.py`; `val_nzpv_tape.py` | 153 | currents and heat stepped together in 3D (fixed point per step); a normal zone along a tape against 1D | **ported 0.37.0** as `em3d/quench.py` (`Conduction`), `Model3D.run(thermal=)`; the research case reproduced (front at 3 ms 17.84 against 17.83 mm) | `tests/unit/test_em3d_quench.py` |
 
 Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the enthalpy, never Σ cv ΔT.

@@ -72,16 +72,17 @@ def near_field(mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4, chu
     for m in range(img.n):
         Y = c @ img.R[m].T + img.t[m]
         keys = []
+        rmax = float(rad.max())
         for a in range(0, Ne, chunk):
             b = min(Ne, a + chunk)
-            l1 = tree.query_ball_point(Y[a:b], r=rad[a:b])  # targets near the image of source j
-            J1 = np.repeat(np.arange(a, b), [len(q) for q in l1])
-            I1 = np.concatenate([np.asarray(q, np.int64) for q in l1]) if b > a else np.zeros(0, np.int64)
-            l2 = cKDTree(Y[a:b]).query_ball_point(c, r=rad)  # sources of this chunk near target i
-            I2 = np.repeat(np.arange(Ne), [len(q) for q in l2])
-            J2 = a + np.concatenate([np.asarray(q, np.int64) for q in l2])
-            keys.append(np.unique(np.concatenate([I1 * Ne + J1, I2 * Ne + J2])))
-        key = np.concatenate(keys)
+            # all pairs within the largest radius as arrays (lists of Python integers, as query_ball_point
+            # returns them, took ten times the memory of the operator on a wound stack), then those within
+            # near_factor x the larger of the two sizes
+            # (a pair AT the radius counts, as with query_ball_point: on a uniform mesh there are many)
+            sd = tree.sparse_distance_matrix(cKDTree(Y[a:b]), rmax * (1.0 + 1e-9), output_type="coo_matrix")
+            keep = sd.data <= np.maximum(rad[sd.row], rad[a + sd.col]) * (1.0 + 1e-12)
+            keys.append(np.sort(sd.row[keep].astype(np.int64) * Ne + (a + sd.col[keep])))
+        key = np.sort(np.concatenate(keys))
         I, J = key // Ne, key % Ne
         if m == img.idm:
             keep = I != J

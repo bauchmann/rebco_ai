@@ -50,6 +50,16 @@ def _field_dependent(law):
     return getattr(law, "field_dependent", False) if km is None else getattr(km, "field_dependent", True)
 
 
+class _ScaledLU:
+    """A factorisation of S A S with a diagonal S, used as one of A."""
+
+    def __init__(self, lu, scale):
+        self.lu, self.scale, self.L, self.U = lu, scale, lu.L, lu.U
+
+    def solve(self, v):
+        return self.scale * self.lu.solve(self.scale * v)
+
+
 class Model3D:
     """mesh: ``SurfaceMesh``. law: a sheet law (``materials.sheet``), or {region: law}.
     images: [(R, t, s)] with T(R x + t) = s T(x), from ``linalg.hmat_point.periodic_images`` / ``mirror_images``
@@ -110,6 +120,7 @@ class Model3D:
         # of V are the conservation of charge, int K . grad phi = (Lc V)_phi with the mortar form Lc
         self.Lc = self.Lin = self.Rvol = self._lin_contacts = None
         self.T_elem = None  # temperature per triangle (K), set by a thermal coupling: what the laws see
+        self.B_elem = None
         self.volume_rho = None  # T per tetrahedron -> resistivity of the volume conductor (a thermal coupling's)
         # per element (triangles, then the volume's tetrahedra) and component: the current density D x, which is
         # what the inductance acts on. Without a volume D = S.
@@ -130,7 +141,17 @@ class Model3D:
             if Dv is not None:
                 DV = DV + sum(Dv[c].T @ sp.diags(volume.vol) @ (Gv[c] @ self.PV_v) for c in range(3))
             PVall = sp.vstack([self.PV, self.PV_v]).tocsr()
-            self.Lc = (PVall.T @ Lc @ PVall).tocsr()
+            self.Lc = (PVall.T @ Lc @ PVall).tocsr() if Lc is not None else sp.csr_matrix((nd, nd))
+            for el in self.electrodes:
+                if "triangles" in el:  # (Vn - V_e 1)^T M (Vn - V_e 1) / rho, V_e = 0 for a grounded one
+                    A_ = (self.PV.T @ el["M"] @ self.PV).tocsr()
+                    if not el["ground"]:
+                        k_ = self.nT + self.npsi + el["column"]
+                        mv = np.asarray(self.PV.T @ (el["M"] @ np.ones(Nn))).ravel()
+                        nz = np.nonzero(mv)[0]
+                        kk = np.full(len(nz), k_)
+                        A_ = A_ + sp.coo_matrix((np.concatenate([-mv[nz], -mv[nz], [el["area"]]]), (np.concatenate([nz, kk, [k_]]), np.concatenate([kk, nz, [k_]]))), shape=(nd, nd)).tocsr()
+                    self.Lc = (self.Lc + A_ / el["rho"]).tocsr()
             lin = (DV + DV.T - self.Lc).tocsr()
             self._lin_contacts = lin
             self.Lin = lin if self.Lin is None else (self.Lin + lin).tocsr()
@@ -260,6 +281,10 @@ class Model3D:
         coordinates -> bool), ground=False), ...]: the nodes of an electrode are at one potential. A grounded
         electrode is at V = 0; the others carry the currents given to ``run(electrode_currents=)``, positive
         into the conductor.
+        Or dict(name=, sheet_triangles= (indices, mask, or a function of the centroids -> bool), rho=, ground=):
+        a body at one potential that touches those triangles through a layer of resistance times area rho
+        (ohm m^2): a terminal that feeds a winding over a whole turn. The current crosses as (V - V_e) / rho per
+        area; the layer's loss is part of ``Qc``.
 
         Returns the maps from the psi and V unknowns to the nodes (sheet nodes, then volume nodes) and the
         contact form on those nodes."""
@@ -339,8 +364,25 @@ class Model3D:
 
         tie = -np.ones(Na, int)  # electrode of a node
         for e_, el in enumerate(electrodes or []):
-            if ("sheet_nodes" in el) == ("volume_nodes" in el):
-                raise ValueError("an electrode has sheet_nodes or volume_nodes")
+            if sum(k_ in el for k_ in ("sheet_nodes", "volume_nodes", "sheet_triangles")) != 1:
+                raise ValueError("an electrode has sheet_nodes, volume_nodes or sheet_triangles")
+            if "sheet_triangles" in el:
+                # a body at one potential that touches the triangles through a layer: int (V - V_e)^2 / rho
+                sel = el["sheet_triangles"]
+                tris = pick(sel(m.cent) if callable(sel) else sel, m.cent)
+                if not len(tris):
+                    raise ValueError(f"electrode {el.get('name', e_)}: no triangles")
+                if "rho" not in el:
+                    raise ValueError(f"electrode {el.get('name', e_)}: an electrode on triangles needs rho (ohm m^2), the layer between")
+                tt = rep[m.t[tris]]
+                cond = np.unique(sheet[tt])
+                loc = (np.ones((3, 3)) + np.eye(3)) / 12.0
+                Me = sp.coo_matrix(((m.area[tris, None, None] * loc).ravel(), (np.repeat(tt, 3, axis=1).ravel(), np.tile(tt, (1, 3)).ravel())), shape=(Nn, Nn)).tocsr()
+                involved[cond] = True
+                edges += [(int(cond[0]), int(b_)) for b_ in cond]
+                self.electrodes.append(dict(name=el.get("name", f"electrode {e_}"), ground=bool(el.get("ground", False)), nodes=np.zeros(0, int), conductors=cond,
+                                            triangles=tris, rho=float(el["rho"]), area=float(m.area[tris].sum()), M=Me))  # fmt: skip
+                continue
             if "sheet_nodes" in el:
                 nodes = np.unique(rep[pick(el["sheet_nodes"], m.p)])
                 cond = np.unique(sheet[nodes])
@@ -383,7 +425,7 @@ class Model3D:
         ncol = 0
         for el in self.electrodes:
             if not el["ground"]:
-                col[el["nodes"]] = ncol
+                col[el["nodes"]] = ncol  # none for an electrode on triangles: its potential is a column of its own
                 el["column"] = ncol
                 ncol += 1
         for n in nodes:
@@ -484,17 +526,20 @@ class Model3D:
 
     def heat_sources(self, x, E=None, s=None):
         """The dissipation of the state x as a thermal model takes it (W): per triangle, per tetrahedron of the
-        volume conductor (None without one), and per node (the sheets', then the volume's) from the contacts:
+        volume conductor (None without one), per node (the sheets', then the volume's) from the contacts:
         int (V_k - V_l)^2 / rho_c, half to each side, at the nodes whose functions the integrand is taken
-        with (None without contacts)."""
+        with (None without contacts), and per electrode on triangles, in their order, the half of its layer's
+        loss that heats the electrode (the other half is in the nodes'; None without such electrodes)."""
         if E is None:
             _, _, s, E = self.resistive(x)
         p_tri = self.mesh.area * E * s
         p_tet = p_node = None
+        p_el = []
         if self.vol is not None:
             J = self.volume_current(x)
             p_tet = self.vol.rho * np.sum(J * J, axis=1) * self.vol.vol
-        if self.contacts:
+        layered = [el for el in self.electrodes if "triangles" in el]
+        if self.contacts or layered:
             pot = self.PV @ x if self.vol is None else np.concatenate([self.PV @ x, self.PV_v @ x])
             p_node = np.zeros(len(pot))
             for c in self.contacts:
@@ -502,7 +547,28 @@ class Model3D:
                 dv = q["Ek"] @ pot - q["El"] @ pot
                 pq = q["w"] * dv * dv / c["rho"]
                 p_node += 0.5 * (q["Ek"].T @ pq + q["El"].T @ pq)
-        return p_tri, p_tet, p_node
+            for el in layered:  # half to the sheet, half to the electrode
+                P_, nodal = self._electrode_layer(el, x)
+                p_node[: self.mesh.N] += 0.5 * nodal
+                p_el.append(0.5 * P_)
+        return p_tri, p_tet, p_node, (np.array(p_el) if layered else None)
+
+    def _electrode_layer(self, el, x):
+        """The layer of an electrode on triangles: its power (W), and that power at the sheet's nodes (the
+        integrand (V - V_e)^2 / rho at the edge midpoints of every triangle, which is exact, to the two nodes of
+        each edge)."""
+        m = self.mesh
+        tt = m.rep[m.t[el["triangles"]]]
+        dv = (self.PV @ x)[tt] - (0.0 if el["ground"] else x[el["index"]])
+        mid = 0.5 * (dv + dv[:, [1, 2, 0]])  # at the midpoints of the edges (0,1), (1,2), (2,0)
+        pq = m.area[el["triangles"], None] / 3.0 * mid * mid / el["rho"]
+        nodal = np.zeros(m.N)
+        np.add.at(nodal, tt, 0.5 * (pq + pq[:, [2, 0, 1]]))
+        return float(pq.sum()), nodal
+
+    def electrode_heat(self, x):
+        """{name: W} for the electrodes on triangles: the half of their layer's loss that heats the electrode."""
+        return {el["name"]: 0.5 * self._electrode_layer(el, x)[0] for el in self.electrodes if "triangles" in el}
 
     def _coupled(self, th, do_step, x_old, t, h, trapezoid):
         """An electromagnetic step with the thermal fixed point of ``em3d.quench``. do_step() -> (x, info).
@@ -544,6 +610,7 @@ class Model3D:
             B = B + self.self_field_at_centroids(x)
         Bn = np.einsum("ij,ij->i", np.broadcast_to(B, m.n.shape), m.n)
         Bt = np.linalg.norm(B - Bn[:, None] * m.n, axis=1)
+        self.B_elem = np.hypot(Bt, Bn)  # |B| per triangle as the laws saw it (a heat model's copper wants it too)
         kc_old = self.kc.copy()
         for r, law in self.laws.items():
             el = self.rsel[r]
@@ -779,10 +846,13 @@ class Model3D:
         st = self.stiff
         scale = self.kc
         if self.shunted.any():
-            # a power law with a parallel path (the tape's copper) carries more than Kc once Kc has fallen, and
+            # A power law with a parallel path (the tape's copper) carries more than Kc once Kc has fallen, and
             # is then as linear as the copper: the scale of its update is the current it carries. Measured
-            # against a Kc at its floor above Tc, every step was cut to 2e-6 of the current (0.37.0).
+            # against a Kc at its floor above Tc, every step was cut to 2e-6 of the current (0.37.0). And one
+            # whose Kc is below a thousandth of the model's largest IS the copper, whatever it carries: with
+            # the current still zero in a stretch without critical current nothing was allowed to start (0.40.0).
             scale = np.where(self.shunted, np.maximum(self.kc, np.linalg.norm(self.g(x), axis=1)), self.kc)
+            st = st & ~(self.shunted & (self.kc < 1e-3 * float(self.kc[self.stiff].max())))
         cap = float((d[st] / scale[st]).max(initial=0.0))
         if st.all():
             return cap, cap
@@ -843,7 +913,21 @@ class Model3D:
             return self.Mv(pad)[:N] / dt + J @ v
 
         def factor():
-            lu = spla.splu((self.Mn / dt + J).tocsc(), permc_spec=kr["ordering"] or ("COLAMD" if self.nV else "MMD_AT_PLUS_A"))
+            A_ = (self.Mn / dt + J).tocsc()
+            lu = None
+            if kr["ordering"] == "symmetric":
+                # The matrix is symmetric and quasi-definite (positive on T and psi, negative on V): scaled by
+                # its diagonal it has an LDL^T for any symmetric ordering, and a fill-reducing one without
+                # pivoting is far sparser than COLAMD on a wound stack, where the near field of a triangle spans
+                # many turns (20 turns of the Pancake3D coil: 11 s against minutes; residual of a solve 2e-2,
+                # which is a preconditioner's).
+                sc = 1.0 / np.sqrt(np.maximum(np.abs(A_.diagonal()), 1e-300))
+                try:
+                    lu = _ScaledLU(spla.splu((sp.diags(sc) @ A_ @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
+                except RuntimeError:  # a zero pivot: the general factorisation instead
+                    lu = None
+            if lu is None:
+                lu = spla.splu(A_, permc_spec=(kr["ordering"] if kr["ordering"] not in (None, "symmetric") else None) or ("COLAMD" if self.nV else "MMD_AT_PLUS_A"))
             self._slu = [lu, dt, None]
             # what it cost and what an iteration with it costs, in multiply-adds (counted, not timed, so that a
             # run does not depend on the load of the machine): sum over the pivots of (column of L) x (row of U);
@@ -955,6 +1039,8 @@ class Model3D:
             r["contact_current"] = [float(np.abs(mortar.transfer_density(c["quad"], pot, c["rho"])) @ c["quad"]["w"]) for c in self.contacts]
             r["contact_net_current"] = [float(mortar.transfer_density(c["quad"], pot, c["rho"]) @ c["quad"]["w"]) for c in self.contacts]
             r["electrode_potential"] = {el["name"]: (0.0 if el["ground"] else float(x[el["index"]])) for el in self.electrodes}
+            if any("triangles" in el for el in self.electrodes):
+                r["electrode_power"] = {el["name"]: self._electrode_layer(el, x)[0] for el in self.electrodes if "triangles" in el}  # W in the layer
         if self.self_field:
             r["Bself"] = self.self_field_at_centroids(x)  # (Ne, 3), tesla: what Kc saw besides the applied field
         if self.vol is not None:

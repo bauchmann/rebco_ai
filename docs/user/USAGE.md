@@ -430,6 +430,16 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   largest distance along the normal that still counts as facing. A winding against its next wrap:
   `dict(regions=(k, k), rho=rho_c, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)`. A sheet on a curved
   face of the volume conductor: `regions=(k, "volume")` with `gap` (`KNOWN_ISSUES.md`, 0.36.0).
+- A strip fed from end to end: `rect_mesh(xe, ye, open_ends=True)` and `model.run(None, t_end, currents=lambda t: np.array([I(t)]))`;
+  `record["V"]` is the voltage between the ends. Cheaper than two electrodes (no psi, no V); electrodes are
+  for joints, contacts and volumes.
+- A terminal that touches a winding over a whole turn through a contact layer:
+  `electrodes=[dict(name="in", sheet_triangles=mask_or_indices, rho=1.12e-9), ...]`.
+- Spiral pancakes: `mesh, info = em3d.windings.spiral_winding(r_in, pitch, turns, height, n_az, n_z)`, the
+  turn-to-turn contact `contacts=[dict(regions=(0, 0), rho=, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)]`.
+  In a wound stack set `near_factor=2` (and `field=dict(near_factor=2)`), `compress=dict(pc_factor=0.5)` and
+  `model.krylov_compressed["ordering"] = "symmetric"`: `benchmarks.pancake3d.build` is the worked case
+  (`KNOWN_ISSUES.md`, 0.40.0).
 - Heat and quench in 3D: the section on quench below.
 - What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.37.0): iron, laws with a signed field angle,
   circuits.

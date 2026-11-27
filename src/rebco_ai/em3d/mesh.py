@@ -13,6 +13,10 @@ each triangle. div K = 0 by construction; no current crosses a boundary edge if 
     periodic seams   ``merge`` identifies pairs of nodes (the two ends of one period): they share their value
                      of T, and the edges between them are interior. The images that make the period are the
                      model's business (``linalg.hmat_point.periodic_images``).
+    open ends        ``open_ends`` marks boundary nodes where T is left free: current crosses the edge there
+                     (the two ends of a strip that is fed from end to end), and the edge is an equipotential.
+                     What remains of the rim falls into arcs: T is zero on the first and the others are
+                     terminals, their value the current that passes between that arc and the first.
     regions          an integer per triangle, mapped to a sheet law by the model.
 
 Ported from ``striation/surfT.py`` (``SurfaceMesh``, ``rect_mesh``); holes and terminals as loops with one
@@ -30,10 +34,13 @@ class SurfaceMesh:
     triangles of one sheet should be oriented alike (the generators here do that), or the sign of T means
     different things on the two sides of an edge."""
 
-    def __init__(self, nodes, tris, region=None, merge=None):
+    def __init__(self, nodes, tris, region=None, merge=None, open_ends=None):
         self.p = np.asarray(nodes, float)
         self.t = np.asarray(tris, int)
         self.merge = np.zeros((0, 2), int) if merge is None else np.asarray(merge, int).reshape(-1, 2)
+        if callable(open_ends):
+            open_ends = open_ends(self.p)
+        self.open_ends = None if open_ends is None else np.asarray(open_ends, bool).reshape(-1)
         if self.p.ndim != 2 or self.p.shape[1] != 3 or self.t.ndim != 2 or self.t.shape[1] != 3:
             raise ValueError("SurfaceMesh needs nodes (N, 3) and triangles (M, 3)")
         P, T = self.p, self.t
@@ -132,13 +139,41 @@ class SurfaceMesh:
         for k, lp in enumerate(loops):
             by_sheet.setdefault(int(self.sheet_of_node[lp[0]]), []).append(k)
         self.rims, self.holes, self.terminals, self._rim_open = [], [], [], []
+        freed = np.zeros(0, int)
         for s in sorted(by_sheet):
             ks = sorted(by_sheet[s], key=lambda k: (-round(float(np.ptp(self.p[np.isin(rep, loops[k])], axis=0).max()) / scale, 9), int(loops[k][0])))
-            self.rims.append(loops[ks[0]])
-            self._rim_open.append(bool(open_loop[ks[0]]))
+            rim = loops[ks[0]]
+            arcs = [rim]
+            if self.open_ends is not None and np.any(self.open_ends[rim]):
+                # nodes of an open end, less its two corners (a node with a closed neighbour along the rim keeps
+                # the value of that side); the closed rest of the rim falls into arcs
+                # (an edge of the rim is open if both its nodes are marked)
+                inside = np.array([i for i in rim if self.open_ends[i] and all(self.open_ends[w] for w in nb_of[int(i)])], int)
+                closed = {int(i) for i in rim} - {int(i) for i in inside}
+                seen_a, arcs = set(), []
+                for start in sorted(closed):
+                    if start in seen_a:
+                        continue
+                    comp, stack = [], [start]
+                    seen_a.add(start)
+                    while stack:
+                        u = stack.pop()
+                        comp.append(u)
+                        for w in nb_of[u]:
+                            if w in closed and w not in seen_a and not (self.open_ends[u] and self.open_ends[w]):
+                                seen_a.add(w)
+                                stack.append(w)
+                    arcs.append(np.array(sorted(comp)))
+                if len(arcs) < 2:
+                    raise ValueError("open_ends: the rim of a sheet must fall into at least two arcs (one end alone lets no current through)")
+                freed = np.concatenate([freed, inside])
+            self.rims.append(arcs[0])
+            self._rim_open.append(bool(open_loop[ks[0]]) or len(arcs) > 1)
+            self.terminals += arcs[1:]
             for k in ks[1:]:
                 (self.terminals if open_loop[k] else self.holes).append(loops[k])
-        interior = np.setdiff1d(np.unique(rep), np.unique(bedges))
+        self.open_nodes = freed  # boundary nodes whose T is an unknown
+        interior = np.union1d(np.setdiff1d(np.unique(rep), np.unique(bedges)), freed)
         self.interior = interior
         self.n_int, self.n_holes, self.n_terminals = len(interior), len(self.holes), len(self.terminals)
         self.nfree = self.n_int + self.n_holes  # the unknowns
@@ -165,14 +200,17 @@ class SurfaceMesh:
                     edge_min_m=float(np.min(self.diam)), edge_max_m=float(np.max(self.diam)), regions=[int(r) for r in np.unique(self.region)])  # fmt: skip
 
 
-def rect_mesh(xe, ye, transform=None, region=None, periodic=False):
+def rect_mesh(xe, ye, transform=None, region=None, periodic=False, open_ends=False):
     """Structured triangulation of the rectangle with node coordinates xe (across) and ye (along) in the plane
     z = 0, diagonals alternating so that the mesh has no preferred direction. ``region``: per x-column (len(xe)-1)
     or per cell (len(ye)-1, len(xe)-1). ``transform``: a function (N, 3) -> (N, 3) applied to the nodes (bending
     the sheet). Nodes are numbered j * len(xe) + i.
     periodic=True: one period of an endless strip along y. The nodes at the last y are identified with those at
     the first (a seam), so the two long edges are separate loops: x = xe[0] is the rim, x = xe[-1] the terminal
-    whose value is the transport current. The number of cells along y must be even (the diagonals alternate)."""
+    whose value is the transport current. The number of cells along y must be even (the diagonals alternate).
+    open_ends=True: a strip fed from end to end. The edges at the first and the last y let the current through
+    (T is free there and each is an equipotential); x = xe[0] is the rim and x = xe[-1] the terminal, as on the
+    endless strip, with no psi and no V needed: a third of the unknowns of two electrodes."""
     xe, ye = np.asarray(xe, float), np.asarray(ye, float)
     Nx, Ny = len(xe) - 1, len(ye) - 1
     X, Y = np.meshgrid(xe, ye)
@@ -193,7 +231,13 @@ def rect_mesh(xe, ye, transform=None, region=None, periodic=False):
         if Ny % 2:
             raise ValueError("a periodic strip needs an even number of cells along y")
         merge = np.array([[idx(i, Ny), idx(i, 0)] for i in range(Nx + 1)])
-    return SurfaceMesh(nodes, np.array(tris), None if reg is None else np.array(mat), merge=merge)
+    ends = None
+    if open_ends:
+        if periodic:
+            raise ValueError("a strip is periodic or has open ends, not both")
+        ends = np.zeros(len(nodes), bool)
+        ends[[idx(i, j) for j in (0, Ny) for i in range(Nx + 1)]] = True
+    return SurfaceMesh(nodes, np.array(tris), None if reg is None else np.array(mat), merge=merge, open_ends=ends)
 
 
 def join_meshes(parts, regions=None):
@@ -208,8 +252,9 @@ def join_meshes(parts, regions=None):
         ids = range(len(parts)) if isinstance(regions, str) and regions == "part" else regions
         reg = np.concatenate([np.full(m.Ne, int(r)) for m, r in zip(parts, ids, strict=True)])
     merge = [m.merge + o for m, o in zip(parts, off, strict=False) if len(m.merge)]
+    ends = np.concatenate([np.zeros(m.N, bool) if m.open_ends is None else m.open_ends for m in parts]) if any(m.open_ends is not None for m in parts) else None
     return SurfaceMesh(np.vstack([m.p for m in parts]), np.vstack([m.t + o for m, o in zip(parts, off, strict=False)]), reg,
-                       merge=np.vstack(merge) if merge else None)  # fmt: skip
+                       merge=np.vstack(merge) if merge else None, open_ends=ends)  # fmt: skip
 
 
 def annulus_mesh(r_in, r_out, nr=8, nt=48, grade=0.0):
