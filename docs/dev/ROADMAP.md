@@ -113,6 +113,22 @@ Proposed order, each stage with its reference test and its runtime against the r
       preconditioner work for large models (the research code's shifted near kernel made its truncated
       near field positive definite: GMRES 221 -> 4.7 per Newton iteration on 24-tape stacks)
 
+## Overnight list of 2026-11-27 (B. Auchmann: "all should be done, except for homogenised models")
+Scope: "a rather general-purpose toolkit. parts that are clearly specific to a single application need not be
+on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked here when it is pushed.
+- [ ] a. Circuits and voltage sources in 3D (terminals, electrodes and source coils with free currents)
+- [ ] b. Error-driven time steps in 3D
+- [ ] c. 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
+- [ ] d. Periodic multi-strand and multi-layer cables (`surfT_pc`, `cable_layers`); the bridged SCSC samples
+- [ ] e. Signed field angles in 3D; Kc(B) inside the 3D Newton iteration; heat with periodic images; a resolved
+      layer between surfaces tested in 3D
+- [ ] f. A leaner near field for wound stacks; Pancake3D at FiQuS's 60 x 8
+- [ ] g. Discrepancies: TEAM 7 at 200 Hz, SCSC below 20 mT, the Pancake3D voltage (FiQuS's notch)
+- [ ] h. 2D speed at the converged mesh
+- [ ] i. Cluster job flow (D8), as far as it can be built without the user's login; GPU paths: what can be
+      prepared without a GPU; cable generators (stack, Roebel, ...)
+Not on the list: homogenised models ("a project apart"; the user is thinking of a vector Preisach model).
+
 ## Phase 4 — Cables and homogenisation
 - [ ] Cable generator: stack, Roebel, T², DTM, SCSC, oblong SCSC
 - [ ] Homogenised models for screening-current loss and field-quality distortion, 2D and 3D,
