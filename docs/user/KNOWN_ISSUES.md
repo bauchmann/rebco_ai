@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.19.0 (signed field angles: tapes that face each other)
+
+- **Which sign belongs to which tape is yours to decide.** `face=+1` evaluates the fit at the angle
+  atan2(Bn, Bt) in the sheet's own frame (t from p1 to p2, n to its left), `face=-1` at minus that. Whether a
+  given physical tape is +1 or -1 depends on which side carries the REBCO and on the sign convention of the
+  measured dataset; the fit files here keep the dataset's angles. If the orientation of the tapes in a
+  winding is not known, run both: the difference is the uncertainty (12 % in Kc at 15 K, 1 T, 45° for the
+  SuperOx fit; zero in the plane and along the normal).
+- **Only fits evaluated through `KcFromFit` can be signed** (`senatore.SenatoreFit`: SuperOx and FFJ).
+  `KcFleiter`, `KcKim` and `KcTable` take |Bt| and |Bn|: the Fleiter law has no tilt in it, and a table is
+  folded to 0..90 degrees. A Fleiter fit to an asymmetric dataset is a fit to its symmetric part.
+- **A sheet that stands for a face-to-face PAIR** (homogenised) still wants the folded law with a fit made
+  with `f2f=True`; `signed=True` refuses such a fit. That mean is right when both tapes of the pair see the
+  same field, which a homogenised sheet assumes anyway.
+- **With `PowerLawFitN` the Kc(B) term of the Newton Jacobian is about half of what it should be**, for either
+  face: it treats E as a function of K / Kc alone, and with n taken from the fit n changes with Kc as well.
+  Found by the finite-difference test written for the signed angle; it was so before. Newton still converges
+  (an inexact Jacobian costs iterations, not accuracy); not measured how many.
+- **Not covered by a test:** signed angles in the axisymmetric metric, with iron, and on the compressed path
+  (the sign is applied where the laws are called, which those paths share).
+
 ## 0.18.0 (permanent magnets in the 2D iron solver)
 
 - **The magnet law is the recoil line only**, B = mu0 mu_r H + Br: no knee, no irreversible demagnetisation,
@@ -506,11 +527,12 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   ohmic or copper-parallel law (`PowerLawCu`) before they reach Tc.
 - **Between the fit's temperature nodes ln Ic is interpolated linearly**, which is low where Ic(T) falls
   steeply: at 82.5 K and self field the fit gives 202 A/cm against 234 measured (-14 %).
-- **`sigma_c` and the sheet laws take an unsigned field angle, but a single tape is not mirror symmetric.**
+- **Up to 0.18.0 the 2D sheet laws took an unsigned field angle, but a single tape is not mirror symmetric.**
   Its ab peak is tilted, so the two mirror orientations differ: 12 % at 15 K, 1 T, 45° for the SuperOx tape.
-  With `f2f=False` one orientation is used everywhere (the dataset's 180° − θ); `f2f=True` gives the mean,
-  exact for face-to-face pairs. A model in which the orientation of single tapes matters must use
-  `sigma_c_signed`. This is inherited from the old code and applies to every 2D model built on `KcFromFit`.
+  With `f2f=False` one orientation was used for every sheet (the dataset's 180° − θ); `f2f=True` gives the
+  mean, right for a sheet that stands for a face-to-face pair in a common field. Inherited from the research
+  code, whose 2D solver had the same and whose 3D cable solvers used the signed angle. Since 0.19.0:
+  `KcFromFit(fit, signed=True)` with `Sheet(face=+1 or -1)`.
 - **Both RRI fits are extrapolations at 4.2 K**: 11 K below the SuperOx data, 16 K below the FFJ data.
 - **The FFJ tape is the database's 'best ever' sample** (Ic/w 9190 A/cm at 20 K self field). Scale it.
 - **The same fit is weaker at 75-85 K**: rms residual 8-10 % in ln Ic, against 1.4-4 % at 15-70 K.

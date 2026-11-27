@@ -210,6 +210,14 @@ class SenatoreFit(Documented):
         v = 0.5 * (self.ic(B, ts) + self.ic(B, -ts)) if self.f2f else self.ic(B, ts)
         return self.nl * self.s_T * 100.0 * v
 
+    def sigma_c_surface(self, B, th_surf_deg):
+        """Sheet Kc (A/m) of a single tape at |B| (T) and the SIGNED angle with the tape surface (deg): the
+        angle of ``ic``. A single tape is not mirror symmetric (its ab peak is tilted), so +angle and -angle
+        differ; which is which for a given tape is a matter of which face carries the REBCO and which way its
+        width points (``em2d.Sheet(face=...)``)."""
+        ts = (np.asarray(th_surf_deg, float) + 90.0) % 180.0 - 90.0
+        return self.nl * self.s_T * 100.0 * self.ic(np.asarray(B, float), ts)
+
     def sigma_c_signed(self, Bv, n, w):
         """Sheet Kc (A/m) of single tapes: field vectors Bv (N, 3), REBCO-side normals n and width directions w."""
         Bv = np.atleast_2d(Bv)

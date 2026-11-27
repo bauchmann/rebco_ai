@@ -103,21 +103,38 @@ def field_angle(Bt, Bn):
 
 class KcFromFit(Documented):
     """Adapter: a fit with ``sigma_c(B, theta_from_normal_deg)`` as a Kc(Bt, Bn) model. |B| is floored at
-    ``Bfloor`` because measured-data fits rise steeply towards zero field."""
+    ``Bfloor`` because measured-data fits rise steeply towards zero field.
+
+    signed=False: the field angle is folded to 0..90 degrees from the normal. A single tape is not mirror
+    symmetric, so this is one orientation used for every sheet, or with a fit made with ``f2f=True`` the mean
+    of the two, which is right for a sheet that stands for a face-to-face pair.
+    signed=True: the fit is evaluated at the signed angle with the sheet's surface, atan2(Bn, Bt) in the
+    sheet's own frame (t from p1 to p2, n to its left), times the sheet's ``face``: for models in which every
+    tape is a sheet and neighbours face each other (``em2d.Sheet(face=+1)`` and ``face=-1`` alternating). The
+    fit must have ``sigma_c_surface(B, signed_angle_deg)`` and must not itself average (``f2f=False``)."""
 
     field_dependent = True
 
-    def __init__(self, fit, Bfloor=1e-3):
+    def __init__(self, fit, Bfloor=1e-3, signed=False):
         self.fit = fit
         self.Bfloor = float(Bfloor)
+        self.signed = bool(signed)
+        if self.signed:
+            if not hasattr(fit, "sigma_c_surface"):
+                raise ValueError("signed=True needs a fit with sigma_c_surface(B, signed angle with the surface in degrees)")
+            if getattr(fit, "f2f", False):
+                raise ValueError("signed=True with a fit that averages the two orientations (f2f=True): choose one")
         self.source = getattr(fit, "source", None)
 
     def __call__(self, Bt, Bn, T=None):
+        if self.signed:
+            Bt, Bn = np.asarray(Bt, float), np.asarray(Bn, float)
+            return self.fit.sigma_c_surface(np.maximum(np.hypot(Bt, Bn), self.Bfloor), np.degrees(np.arctan2(Bn, Bt)))
         Bm, th = field_angle(Bt, Bn)
         return self.fit.sigma_c(np.maximum(Bm, self.Bfloor), th)
 
     def info(self):
-        return dict(law=type(self).__name__, parameters=dict(Bfloor=self.Bfloor), fit=self.fit.info())
+        return dict(law=type(self).__name__, parameters=dict(Bfloor=self.Bfloor, signed_field_angle=self.signed), fit=self.fit.info())
 
 
 class PowerLawFitN(PowerLaw):
@@ -129,9 +146,9 @@ class PowerLawFitN(PowerLaw):
     called on the same elements, ``kc()`` first; ``E()`` raises otherwise.
     """
 
-    def __init__(self, fit, Ec=EC, nmin=3.0, nmax=60.0):
+    def __init__(self, fit, Ec=EC, nmin=3.0, nmax=60.0, signed=False):
         self.fit = fit
-        self.kc_model = KcFromFit(fit)
+        self.kc_model = KcFromFit(fit, signed=signed)
         self.Ec = float(Ec)
         self.nmin, self.nmax = float(nmin), float(nmax)
         self._n = None

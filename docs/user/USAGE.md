@@ -168,6 +168,12 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
 - **A plateau needs short first steps.** The relaxation after a ramp ends is fastest at its start:
   `dt_plateau=(first step, growth)`. With uniform steps the loss of the first second after a ramp was 20 %
   off in every scheme. Quote a cycle loss from a settled cycle, never from the first.
+- **Tapes that face each other.** A measured tape is not mirror symmetric in the field angle. With every tape
+  a sheet, give neighbours opposite `face` and a signed law:
+  `law = PowerLaw(KcFromFit(senatore.superox(T), signed=True), n)`, `Sheet(p1, p2, law, group, face=+1)` and
+  `face=-1` for the tape that faces it. Each sheet then sees the fit at its own signed angle. With one sheet
+  standing for a pair, use the folded law with `senatore.superox(T, f2f=True)` instead. Laws without a tilt
+  (Fleiter, Kim) ignore `face`.
 - Symmetry: `images=Images.quarter_odd()` and the like. It forces some field harmonics to zero whatever the
   conductor does (`Model2D.harmonics` lists which).
 - The ready-made benchmark: `rebco_ai.benchmarks.psi_stack.run(ne=100, circuit="INS")`.

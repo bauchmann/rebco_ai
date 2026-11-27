@@ -411,3 +411,9 @@ iron mesh (`IronMesh(region=...)`, `Iron(mesh, {region: law})`, `materials.bh.Pe
 vector in the finite elements, int nu (Br_x dw/dy - Br_y dw/dx), the same expression in (z, r) for the
 axisymmetric metric (no 1/r), nothing new in the boundary elements. The energy gains -1/2 int H . Br.
 `Iron.bh` remains the law of a mesh without regions; `Iron.laws` holds them all.
+
+**0.19.0: signed field angles in 2D.** The research code's 2D solver folded the field angle for every law;
+its 3D cable solvers evaluated the measured fit at the signed angle (`jc_fit.sigma_c_signed`, "REBCO side =
+mesh normal"). Here the 2D model multiplies the normal field component by the sheet's `face` where it calls
+the laws (Kc update and the Kc(B) Jacobian), and `KcFromFit(signed=True)` evaluates
+`SenatoreFit.sigma_c_surface` at atan2(Bn, Bt). The Fleiter law is symmetric in both codes.

@@ -163,12 +163,20 @@ _METRICS = {"cart": Cartesian, "axi": Axisymmetric}
 
 class Sheet:
     """Straight sheet p1 -> p2 (m) with ``ne`` elements. ``grade`` in [0, 1) refines towards both edges.
-    ``law``: sheet constitutive law (``rebco_ai.materials.sheet``); ``group``: index of its parallel group."""
+    ``law``: sheet constitutive law (``rebco_ai.materials.sheet``); ``group``: index of its parallel group.
+    ``face``: +1 or -1, the orientation of the tape for laws that are not mirror symmetric in the field angle
+    (a measured fit with a tilted ab peak, ``sheet.KcFromFit(fit, signed=True)``): the law receives the normal
+    field component times ``face``. Two tapes that face each other have opposite ``face``. Turning a tape end
+    for end (p1 and p2 swapped) does not change what it sees; turning it over does. Laws that take |Bt| and
+    |Bn| (Fleiter, Kim, tables) do not notice."""
 
-    def __init__(self, p1, p2, law, group, ne=40, grade=0.0, nodes=None, tag=None):
+    def __init__(self, p1, p2, law, group, ne=40, grade=0.0, nodes=None, tag=None, face=1):
         self.p1 = np.asarray(p1, float)
         self.p2 = np.asarray(p2, float)
         self.law, self.group, self.ne, self.grade, self.tag = law, int(group), int(ne), float(grade), tag
+        if face not in (1, -1):
+            raise ValueError("face must be +1 or -1")
+        self.face = int(face)
         if nodes is None:
             s = np.linspace(-1.0, 1.0, self.ne + 1)
             u = (1.0 - self.grade) * s + self.grade * np.sin(0.5 * np.pi * s)
@@ -249,6 +257,7 @@ class Model2D:
         self.t = np.vstack(ts)
         self.n = np.vstack(ns_)
         self.esheet = np.concatenate(esheet)
+        self.face_e = np.array([getattr(sh, "face", 1) for sh in sheets], float)[self.esheet]  # the laws' sign of Bn
         self.Ne = len(self.h)
         self.xc = 0.5 * (self.E[:, 0] + self.E[:, 2])
         self.yc = 0.5 * (self.E[:, 1] + self.E[:, 3])
@@ -434,7 +443,7 @@ class Model2D:
     def update_kc(self, x, t, iron_state=None):
         bx, by = self.fields(x, t, iron_state)
         Bt = bx * self.t[:, 0] + by * self.t[:, 1]
-        Bn = bx * self.n[:, 0] + by * self.n[:, 1]
+        Bn = (bx * self.n[:, 0] + by * self.n[:, 1]) * self.face_e
         kc_old = self.kc.copy()
         for key, el in self.law_elems.items():
             law = self.law_of[key]
@@ -716,7 +725,7 @@ class Model2D:
         Returns (cx, cy) with R = diag(cx) Bxo + diag(cy) Byo; the dense R is never formed."""
         bx, by = self.fields(x, t, iron_state)
         Bt = bx * self.t[:, 0] + by * self.t[:, 1]
-        Bn = bx * self.n[:, 0] + by * self.n[:, 1]
+        Bn = (bx * self.n[:, 0] + by * self.n[:, 1]) * self.face_e  # as the laws see it
         dkt = np.zeros(self.Ne)
         dkn = np.zeros(self.Ne)
         for key, el in self.law_elems.items():
@@ -730,6 +739,7 @@ class Model2D:
         K = self.Dx @ x
         dEdkc = -(K / self.kc) * dE
         w = self.hw * dEdkc
+        dkn = dkn * self.face_e  # d/d(the field's own normal component)
         cx = w * (dkt * self.t[:, 0] + dkn * self.n[:, 0])
         cy = w * (dkt * self.t[:, 1] + dkn * self.n[:, 1])
         self.stats["kc_jacobians"] += 1
@@ -1766,7 +1776,7 @@ class Model2D:
         rep.add_geometry_2d(sheets, polys, points, title=f"Meridional section (x = z, y = r), {what}: fundamental domain, to scale" if axi
                             else f"Cross-section, {what}: fundamental domain, to scale", params=dict(
             metric=self.metric.name, **(dict(ring_kernel_gauss_order=self.metric.order, ring_kernel_graded=self.metric.graded) if axi else {}),
-            sheets=[dict(tag=sh.tag, p1=sh.p1, p2=sh.p2, ne=sh.ne, grade=sh.grade, group=sh.group, law=type(sh.law).__name__) for sh in self.sheets[:400]],
+            sheets=[dict(tag=sh.tag, p1=sh.p1, p2=sh.p2, ne=sh.ne, grade=sh.grade, group=sh.group, face=getattr(sh, "face", 1), law=type(sh.law).__name__) for sh in self.sheets[:400]],
             sheets_listed=min(len(self.sheets), 400), sheets_total=len(self.sheets), groups=self.groups[:400], **iron_params,
             images=[list(tm) for tm in self.images.terms], aperture=None if self.ap is None else {k: self.ap[k] for k in ("x0", "y0", "R_ref")}))  # fmt: skip
         for law in self.law_of.values():
