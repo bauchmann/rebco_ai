@@ -444,6 +444,14 @@ A quantity is `X.real` when the source is at its maximum and `-X.imag` a quarter
 holds L as a dense matrix (a few thousand unknowns). What it cannot do yet: `KNOWN_ISSUES.md`, 0.31.0.
 `docs/dev/profile_3d/team7.py` runs the TEAM 7 benchmark.
 
+Sheets and a volume conductor together, coupled through the inductance (eddy currents in a copper part next
+to a tape; no current passes between the two):
+
+```python
+model = Model3D(sheet_mesh, law, volume=TetMesh(p, t, rho), compress=dict(tol=1e-7))
+records = model.run(B, t_end, record=[...])        # r["Qtr"] in the sheets, r["Qvtr"] in the volume, r["Jvol"]
+```
+
 ## Large models: compressed operators
 
 ```python

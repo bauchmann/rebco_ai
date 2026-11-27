@@ -29,13 +29,14 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from ..kernels import tri3d
+from ..kernels import tet3d, tri3d
 from ..linalg.gmres import fgmres
 from ..linalg.pdnewton import DualState
 from ..materials.sheet import PowerLaw
 from . import mortar, operators
 from .compressed import CompressedInductance
 from .field import SheetField
+from .mixed import MixedCompressed, MixedDense
 
 MU0 = operators.MU0
 
@@ -59,7 +60,7 @@ class Model3D:
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
-                 self_field=None, field=None, contacts=None, sources=None):  # fmt: skip
+                 self_field=None, field=None, contacts=None, sources=None, volume=None):  # fmt: skip
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -75,17 +76,21 @@ class Model3D:
         self.rsel = {r: np.nonzero(mesh.region == r)[0] for r in self.laws}
         self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor)
         self.images = operators.Images(images)
-        # The state x: [T at the unknown nodes and holes (nT) | psi (npsi) | V (nV) | terminal currents (nt)].
-        # psi and V exist on sheets with a contact (``_contact_setup``): the sheet current there is
-        # K = grad T x n + grad psi, and V is the electric potential. N counts the unknowns, the terminals
-        # are prescribed and sit behind them.
+        # The state x: [T at the unknown nodes and holes (nT) | psi (npsi) | V (nV) | volume (nvol) | terminal
+        # currents (nt)]. psi and V exist on sheets with a contact (``_contact_setup``): the sheet current there
+        # is K = grad T x n + grad psi, and V is the electric potential. The volume unknowns are those of a
+        # ``volume.TetMesh`` (edge values of its vector potential, hole currents), coupled to the sheets through
+        # the inductance only. N counts the unknowns, the terminals are prescribed and sit behind them.
         self.nT, self.nt = mesh.nfree, mesh.n_terminals
         psi_map, V_map, Lc = self._contact_setup(contacts)
         self.npsi, self.nV = psi_map.shape[1], V_map.shape[1]
-        self.N = self.nT + self.npsi + self.nV
+        self.vol = volume
+        self.nvol = 0 if volume is None else volume.ndof
+        self.vol0 = self.nT + self.npsi + self.nV  # first volume unknown
+        self.N = self.vol0 + self.nvol
         nd, Nn = self.N + self.nt, mesh.N
-        pad = lambda Mat, c0: sp.hstack([sp.csr_matrix((Nn, c0)), Mat, sp.csr_matrix((Nn, nd - c0 - Mat.shape[1]))]).tocsr()
-        Q = sp.hstack([mesh.Q[:, : self.nT], sp.csr_matrix((Nn, self.npsi + self.nV)), mesh.Q[:, self.nT :]]).tocsr()
+        pad = lambda Mat, c0: sp.hstack([sp.csr_matrix((Mat.shape[0], c0)), Mat, sp.csr_matrix((Mat.shape[0], nd - c0 - Mat.shape[1]))]).tocsr()
+        Q = sp.hstack([mesh.Q[:, : self.nT], sp.csr_matrix((Nn, self.npsi + self.nV + self.nvol)), mesh.Q[:, self.nT :]]).tocsr()
         self.Q, self.QT = Q, Q.T.tocsr()  # T at the nodes = Q x
         self.Ppsi, self.PV = pad(psi_map, self.nT), pad(V_map, self.nT + self.npsi)  # psi, V at the nodes
         # per triangle and component: K = Sx x, and g = Gx x with K = g x n (so |g| = |K|: the laws work on g)
@@ -95,13 +100,22 @@ class Model3D:
         self.SxT = [S_.T.tocsr() for S_ in self.Sx]
         # the linear part that contacts add to the equations: rows of T and psi get int tau . grad V, the rows
         # of V are the conservation of charge, int K . grad phi = (Lc V)_phi with the mortar form Lc
+        self.Lc = self.Lin = self.Rvol = None
         if self.nV:
             DV = sum(self.SxT[c] @ sp.diags(mesh.area) @ (mesh.Gc[c] @ self.PV) for c in range(3))
             self.Lc = (self.PV.T @ Lc @ self.PV).tocsr()
             self.Lin = (DV + DV.T - self.Lc).tocsr()
-            self.LinN = self.Lin[: self.N][:, : self.N].tocsr()
-        else:
-            self.Lc = self.Lin = self.LinN = None
+        # per element (triangles, then the volume's tetrahedra) and component: the current density D x, which is
+        # what the inductance acts on. Without a volume D = S.
+        self.Dx = self.Sx
+        if volume is not None:
+            self.Dx = [sp.vstack([self.Sx[c], pad(volume.W[c], self.vol0)]).tocsr() for c in range(3)]
+            Pv = pad(sp.identity(self.nvol, format="csr"), self.vol0)  # volume unknowns <- x
+            self.Pvol = Pv
+            self.Rvol = (Pv.T @ volume.R() @ Pv).tocsr()  # the volume's ohmic term, linear
+            self.Lin = self.Rvol if self.Lin is None else (self.Lin + self.Rvol).tocsr()
+        self.LinN = None if self.Lin is None else self.Lin[: self.N][:, : self.N].tocsr()
+        self.DxT = [D_.T.tocsr() for D_ in self.Dx]
         self.compressed = compress is not None
         if self.compressed:
             opt = dict(compress)
@@ -109,14 +123,22 @@ class Model3D:
             if bad:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
             self.pc_factor, self.pc_shift = float(opt.pop("pc_factor", 2.0)), bool(opt.pop("shift", True))
-            self.cop = CompressedInductance(mesh, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)
-            Mn = self.cop.near_matrix(self.pc_factor, self.pc_shift, S={c: self.Sx[c] for c in self.cop.comps})
+            if volume is None:
+                self.cop = CompressedInductance(mesh, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)
+            else:
+                self.cop = MixedCompressed(mesh, volume, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)
+            Mn = self.cop.near_matrix(self.pc_factor, self.pc_shift, S={c: self.Dx[c] for c in self.cop.comps})
             self.Mn = Mn[: self.N][:, : self.N].tocsc()
             self.Mall = self.M = self.P = None
-        else:
+        elif volume is None:
             self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor)
             Mall = operators.inductance_dense(mesh, self.P, S=self.Sx)  # on unknowns and terminals, symmetric
             self.Mall = 0.5 * (Mall + Mall.T)
+            self.M = self.Mall[: self.N, : self.N]
+        else:
+            md = MixedDense(mesh, volume, self.images, near_factor, self_term, sub_factor)
+            self.P = md.P
+            self.Mall = md.inductance(self.Dx)
             self.M = self.Mall[: self.N, : self.N]
         # flux of a unit field along x, y, z: through the basis functions, and through the holes themselves
         bn = mesh.n * (mesh.area / 3.0)[:, None]
@@ -124,6 +146,8 @@ class Model3D:
         for k in range(3):
             np.add.at(b, mesh.t[:, k], bn)
         self.b_all = np.asarray(Q.T @ b)
+        if volume is not None:  # the flux of a uniform field linked with the volume's unknowns
+            self.b_all[self.vol0 : self.N] = np.column_stack([volume.rhs_uniform(np.eye(3)[k]) for k in range(3)])
         self.hole_area = np.array([self._hole_area(lp) for lp in mesh.holes]).reshape(-1, 3)
         self.b_all[mesh.n_int : mesh.nfree] += self.hole_area
         if self.npsi:  # the part of the current with a divergence: int grad psi . A, A = 1/2 B x r
@@ -142,6 +166,11 @@ class Model3D:
                 Abar = sum(w * src.A(l1 * v[0] + l2 * v[1] + l3 * v[2]) for l1, l2, l3, w in tri3d.DUNAVANT7)
                 self.src_phi[:, k] = sum(self.SxT[c] @ (mesh.area * Abar[:, c]) for c in range(3))
                 self.src_B[k] = src.B(mesh.cent)
+                if volume is not None:
+                    Bq, wq = tet3d.tet_rule(2)
+                    Xq = np.einsum("qa,tac->tqc", Bq, volume.p[volume.t])
+                    Av = np.einsum("q,tqc->tc", wq, src.A(Xq.reshape(-1, 3)).reshape(volume.Nt, len(wq), 3))
+                    self.src_phi[self.vol0 : self.N, k] = volume.rhs_A(Av)
         self.Gg_rows = np.repeat(np.arange(mesh.Ne), 3)
         self.kc = np.ones(mesh.Ne)
         self.aux = np.zeros(mesh.Ne)
@@ -273,12 +302,26 @@ class Model3D:
     def self_field_at_centroids(self, x):
         """B (Ne, 3) in tesla of the sheet currents of the state x at the triangle centroids (principal value
         on the triangle itself)."""
-        return self.field.at_centroids(self.K(x))
+        B = self.field.at_centroids(self.K(x))
+        if self.vol is not None:
+            B = B + self._volume_field(x, self.mesh.cent)
+        return B
+
+    def volume_current(self, x):
+        """Current density per tetrahedron of the volume conductor, (Nt, 3) in A/m^2."""
+        return self.vol.current(x[self.vol0 : self.N])
+
+    def _volume_field(self, x, X):
+        if self.images.n > 1:
+            raise NotImplementedError("the field of the volume's currents with images is not implemented")
+        return tet3d.field(self.vol.p, self.vol.t, np.ascontiguousarray(self.volume_current(x)), np.ascontiguousarray(X, float))
 
     def field_at(self, x, X, B=None, source_currents=None):
         """B (n, 3) at the points X (none on a sheet) from the sheet currents of the state x, plus the uniform
         applied field B (3,) and the field of the sources at the given currents, if given."""
         out = self.field.at_points(self.K(x), X)
+        if self.vol is not None:
+            out = out + self._volume_field(x, X)
         if source_currents is not None:
             for src, cur in zip(self.sources, np.asarray(source_currents, float), strict=True):
                 out = out + cur * src.B(X)
@@ -434,8 +477,8 @@ class Model3D:
             dxf[:N] = self._solve(dt, self._jac(J), -r[:N], None if f_prev is None else f0 / f_prev)
             f_prev = f0
             dg = self.g(dxf)
-            ratio = float((np.linalg.norm(dg, axis=1) / self.kc).max(initial=0.0))
-            lam = 1.0 if ratio < 2.0 else 2.0 / ratio
+            ratio, cap = self._update_size(dg, x)
+            lam = 1.0 if cap < 2.0 else 2.0 / cap
             cons = ds.update(dg, lam)
             x = x + lam * dxf
             Mx = Mx + lam * self.Mv(dxf) / dt
@@ -482,8 +525,7 @@ class Model3D:
         for _ in range(maxit):
             dxf[:N] = self._solve(dt, self._jac(J), -r[:N], None if f_prev is None else f0 / f_prev)
             f_prev = f0
-            dk = np.linalg.norm(self.g(dxf), axis=1) / self.kc
-            ratio = float(dk.max(initial=0.0))
+            ratio, cap = self._update_size(self.g(dxf), x)
             nN += 1
             Md = self.Mv(dxf) / dt  # the one product of the iteration: every step length shares it
             if ratio < tol and self._potential_settled(dxf, x):
@@ -491,7 +533,7 @@ class Model3D:
                 r, J, s, E, self._scale = res(x, Mx)
                 ok = True
                 break
-            lam = 1.0 if ratio < 2.0 else 2.0 / ratio
+            lam = 1.0 if cap < 2.0 else 2.0 / cap
             for _ls in range(11):
                 if fnorm(x + lam * dxf, Mx + lam * Md) <= (1.0 - 1e-4 * lam) * f0:
                     break
@@ -501,6 +543,20 @@ class Model3D:
             f0 = float(np.linalg.norm(r[:N]))
         self.stats["newton"] += nN
         return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
+
+    def _update_size(self, dg, x):
+        """How large a Newton update dg (per triangle) is: for the convergence test, relative to Kc in the
+        elements with a power law and to a current scale in the others (the largest Kc of the model, or the
+        largest current of the iterate where nothing has a Kc); and for the cap on the step, among the
+        power-law elements only. An ohmic element has no Kc: its law object reports 1 A/m, and until 0.33.0 that
+        was used for both, so that every step was cut to 2 A/m in copper and converged to 1e-8 A/m."""
+        d = np.linalg.norm(dg, axis=1)
+        st = self.stiff
+        cap = float((d[st] / self.kc[st]).max(initial=0.0))
+        if st.all():
+            return cap, cap
+        ref = float(self.kc[st].max()) if st.any() else max(float(np.linalg.norm(self.g(x), axis=1).max(initial=0.0)), 1e-300)
+        return max(cap, float(d[~st].max(initial=0.0)) / ref), cap
 
     def _jac(self, J):
         """The Newton matrix's sparse part on the unknowns: the resistive Jacobian and the contacts' linear part."""
@@ -512,17 +568,17 @@ class Model3D:
         """The update of psi and V is small beside their values (the test on K does not see V)."""
         if not self.nV:
             return True
-        a, b = self.nT, self.N
+        a, b = self.nT, self.vol0
         return bool(np.max(np.abs(dx[a:b])) < 1e-6 * (np.max(np.abs(x[a:b])) + np.max(np.abs(dx[a:b])) + 1e-300) or np.max(np.abs(dx[a:b])) == 0.0)
 
     def Mv(self, v):
         """Mall v for a full state vector (unknowns, then terminals)."""
         if self.compressed:
-            K = np.zeros((self.mesh.Ne, 3))
+            K = np.zeros((self.Dx[0].shape[0], 3))
             for c in self.cop.comps:
-                K[:, c] = self.Sx[c] @ v
+                K[:, c] = self.Dx[c] @ v
             PK = self.cop.apply_currents(K)
-            return MU0 / (4.0 * np.pi) * sum(self.SxT[c] @ PK[:, c] for c in self.cop.comps)
+            return MU0 / (4.0 * np.pi) * sum(self.DxT[c] @ PK[:, c] for c in self.cop.comps)
         return self.Mall @ v
 
     def _solve_compressed(self, dt, J, rhs, decrease):
@@ -636,6 +692,8 @@ class Model3D:
             r["contact_current"] = [float(np.abs(mortar.transfer_density(c["quad"], r["potential"], c["rho"])) @ c["quad"]["w"]) for c in self.contacts]
         if self.self_field:
             r["Bself"] = self.self_field_at_centroids(x)  # (Ne, 3), tesla: what Kc saw besides the applied field
+        if self.vol is not None:
+            r["Jvol"] = self.volume_current(x)  # (Nt, 3), A/m^2
         return r
 
     # ------------------------------------------------------------------------------------------- time loop
@@ -654,7 +712,8 @@ class Model3D:
           Wext     work of the applied field and of the sources on the currents, -sum x . (b dB + dphi) (rectangle book)
           Wsrc     work of the current sources at the terminals, sum I V dt (rectangle book); I, V per terminal
           Qc, Qctr loss in the contacts (J), int (V_k - V_l)^2 / rho_c: rectangle and trapezoid books (0 without contacts)
-          Dnum     implicit Euler's numerical dissipation: Wext + Wsrc = Q + Qc + (W - W_0) + Dnum (nan with bdf2)
+          Qv, Qvtr loss in the volume conductor (J): rectangle and trapezoid books (0 without one)
+          Dnum     implicit Euler's numerical dissipation: Wext + Wsrc = Q + Qc + Qv + (W - W_0) + Dnum (nan with bdf2)
         Returns the list of records."""
         if scheme not in ("euler", "bdf2"):
             raise ValueError("scheme must be 'euler' or 'bdf2'")
@@ -679,12 +738,13 @@ class Model3D:
         self.update_kc(Bt, x=x, source_currents=St)
         _, _, s, E = self.resistive(x)
         P_prev = float((self.mesh.area * E * s).sum())
-        Q = Qtr = Wext = Wsrc = Dnum = Qc = Qctr = 0.0
+        Q = Qtr = Wext = Wsrc = Dnum = Qc = Qctr = Qv = Qvtr = 0.0
         contact_power = lambda xx: float(xx @ (self.Lc @ xx)) if self.nV else 0.0
-        Pc_prev = contact_power(x)
+        volume_power = lambda xx: float(xx @ (self.Rvol @ xx)) if self.vol is not None else 0.0
+        Pc_prev, Pv_prev = contact_power(x), volume_power(x)
         V = np.zeros(self.nt)
-        out, trace = [], dict(t=[t], B=[Bt.copy()], Q=[0.0], Qtr=[0.0], Qctr=[0.0], W=[self.energy(x)], m=[self.moment(x)], I=[x[self.N :].copy()], V=[V.copy()])
-        books = lambda: dict(Q=Q, Qtr=Qtr, Wext=Wext, Wsrc=Wsrc, Dnum=Dnum, Qc=Qc, Qctr=Qctr)
+        out, trace = [], dict(t=[t], B=[Bt.copy()], Q=[0.0], Qtr=[0.0], Qctr=[0.0], Qvtr=[0.0], W=[self.energy(x)], m=[self.moment(x)], I=[x[self.N :].copy()], V=[V.copy()])
+        books = lambda: dict(Q=Q, Qtr=Qtr, Wext=Wext, Wsrc=Wsrc, Dnum=Dnum, Qc=Qc, Qctr=Qctr, Qv=Qv, Qvtr=Qvtr)
         if report is not None:
             self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max,
                                            dt_corner=dt_corner, growth=growth, record=None if record is None else list(record)))  # fmt: skip
@@ -747,6 +807,10 @@ class Model3D:
             Qc += h * pc
             Qctr += 0.5 * h * (Pc_prev + pc)
             Pc_prev = pc
+            pv = volume_power(xn)
+            Qv += h * pv
+            Qvtr += 0.5 * h * (Pv_prev + pv)
+            Pv_prev = pv
             Wext += -float(xn @ (self.b_all @ (B1 - Bt) + (self.src_phi @ (S1 - St) if ns else 0.0)))
             V = info["V"]
             Wsrc += h * float(xn[self.N :] @ V)
@@ -763,7 +827,7 @@ class Model3D:
                     hist_ok = False
                     if dt_corner is not None:
                         dt = min(dt_max, dt_corner)
-            for k, v in (("t", t), ("B", Bt.copy()), ("Q", Q), ("Qtr", Qtr), ("Qctr", Qctr), ("W", self.energy(x)), ("m", self.moment(x)), ("I", x[self.N :].copy()), ("V", V.copy())):
+            for k, v in (("t", t), ("B", Bt.copy()), ("Q", Q), ("Qtr", Qtr), ("Qctr", Qctr), ("Qvtr", Qvtr), ("W", self.energy(x)), ("m", self.moment(x)), ("I", x[self.N :].copy()), ("V", V.copy())):
                 trace[k].append(v)
             if record_all or round(t, 9) in rec_set:
                 rec()
@@ -802,7 +866,7 @@ class Model3D:
                                     "extrapolated state; a step is solved kappa_iters times (kappa_iters_corner without an extrapolation) while Kc moves by more than kappa_tol"
                                     if self.self_field else "applied field only"),
             self_field=dict(self.field.info(), kappa_iters=self.kappa_iters, kappa_iters_corner=self.kappa_iters_corner, kappa_tol=self.kappa_tol, extrapolate=self.kc_extrapolate) if self.self_field else None,
-            unknowns=self.N, unknowns_T_psi_V=[self.nT, self.npsi, self.nV], sources=[s_.info() if hasattr(s_, 'info') else str(s_) for s_ in self.sources] or None, contacts=[dict(regions=list(c['regions']), rho_ohm_m2=c['rho'], area_m2=c['area']) for c in self.contacts] or None, triangles=m.Ne, holes=m.n_holes, terminals=m.n_terminals, images=self.images.n, operators=self.settings, time_integration=(stepping or {}).get("scheme", "euler"),
+            unknowns=self.N, unknowns_T_psi_V=[self.nT, self.npsi, self.nV], volume=None if self.vol is None else dict(tetrahedra=self.vol.Nt, unknowns=self.nvol, resistivity_ohm_m=[float(self.vol.rho.min()), float(self.vol.rho.max())], coupling='inductive only'), sources=[s_.info() if hasattr(s_, 'info') else str(s_) for s_ in self.sources] or None, contacts=[dict(regions=list(c['regions']), rho_ohm_m2=c['rho'], area_m2=c['area']) for c in self.contacts] or None, triangles=m.Ne, holes=m.n_holes, terminals=m.n_terminals, images=self.images.n, operators=self.settings, time_integration=(stepping or {}).get("scheme", "euler"),
             nonlinear="Newton, step capped at |dK| <= 2 Kc, backtracking on the residual",
             linear_solver="flexible GMRES on the compressed operator, preconditioned by a sparse LU of the near field"
             + (" with the shifted kernel" if self.pc_shift else "") + f" within {self.pc_factor:g} triangle sizes; tolerance by Eisenstat-Walker forcing" if self.compressed
@@ -824,6 +888,8 @@ class Model3D:
         loss = {"Qtr: trapezoid book": trace["Qtr"]}
         if self.nV:
             loss["Qctr: in the contacts, trapezoid book"] = trace["Qctr"]
+        if self.vol is not None:
+            loss["Qvtr: in the volume conductor, trapezoid book"] = trace["Qvtr"]
         if not second:
             loss["Q: rectangle book (dt x power at the end of the step)"] = trace["Q"]
         rep.add_result("Loss", t, loss, xlabel="t (s)", ylabel="J")
@@ -841,4 +907,6 @@ class Model3D:
         rep.add_scalar("[model] loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J")
         if self.nV:
             rep.add_scalar("[model] loss in the contacts, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qctr"][-1]), "J")
+        if self.vol is not None:
+            rep.add_scalar("[model] loss in the volume conductor, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qvtr"][-1]), "J")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")

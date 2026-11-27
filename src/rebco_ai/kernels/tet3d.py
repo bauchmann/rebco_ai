@@ -16,7 +16,7 @@ Ported from ``striation/volT.py`` of the research code (same arithmetic).
 import numba as nb
 import numpy as np
 
-__all__ = ["field", "pair_integrals", "tet_potential_gradient", "tet_rule"]
+__all__ = ["field", "pair_integrals", "pair_integrals_image", "tet_potential_gradient", "tet_rule", "triangle_tet_integrals"]
 
 
 def tet_rule(n=3):
@@ -172,3 +172,70 @@ def field(p, t, Jt, X):
         out[q, 1] = by
         out[q, 2] = bz
     return out * 1e-7
+
+
+@nb.njit(parallel=True, cache=True)
+def pair_integrals_image(p, t, vol, I, J, M, Rm, tm, B, w):
+    """As ``pair_integrals`` with tetrahedron J[q] moved by the map M[q]: x -> Rm[m] x + tm[m] (an image)."""
+    n = len(I)
+    out = np.empty(n)
+    nq = len(w)
+    for q in nb.prange(n):
+        i = I[q]
+        j = J[q]
+        m = M[q]
+        vj = np.empty((4, 3))
+        vi = np.empty((4, 3))
+        for a in range(4):
+            for c in range(3):
+                vi[a, c] = p[t[i, a], c]
+                vj[a, c] = Rm[m, c, 0] * p[t[j, a], 0] + Rm[m, c, 1] * p[t[j, a], 1] + Rm[m, c, 2] * p[t[j, a], 2] + tm[m, c]
+        s = 0.0
+        for k in range(nq):
+            rx = B[k, 0] * vi[0, 0] + B[k, 1] * vi[1, 0] + B[k, 2] * vi[2, 0] + B[k, 3] * vi[3, 0]
+            ry = B[k, 0] * vi[0, 1] + B[k, 1] * vi[1, 1] + B[k, 2] * vi[2, 1] + B[k, 3] * vi[3, 1]
+            rz = B[k, 0] * vi[0, 2] + B[k, 1] * vi[1, 2] + B[k, 2] * vi[2, 2] + B[k, 3] * vi[3, 2]
+            s += w[k] * tet_potential_gradient(rx, ry, rz, vj)[0]
+        out[q] = s * vol[i]
+    return out
+
+
+@nb.njit(parallel=True, cache=True)
+def triangle_tet_integrals(Pt, Tt, area, Pv, Tv, I, J, M, Rm, tm, NS, Q):
+    """int over triangle I[q] (dS) of the potential of the image M[q] of tetrahedron J[q] (uniform density 1):
+    the 7-point rule Q (barycentric coordinates and weights) on the triangle, cut NS[q] x NS[q] where the two
+    are close, and the tetrahedron's potential in closed form."""
+    n = len(I)
+    out = np.empty(n)
+    for p_ in nb.prange(n):
+        i = I[p_]
+        j = J[p_]
+        m = M[p_]
+        ns = NS[p_]
+        vi = np.empty((3, 3))
+        vj = np.empty((4, 3))
+        for a in range(3):
+            for c in range(3):
+                vi[a, c] = Pt[Tt[i, a], c]
+        for a in range(4):
+            for c in range(3):
+                vj[a, c] = Rm[m, c, 0] * Pv[Tv[j, a], 0] + Rm[m, c, 1] * Pv[Tv[j, a], 1] + Rm[m, c, 2] * Pv[Tv[j, a], 2] + tm[m, c]
+        acc = 0.0
+        for ia in range(ns):
+            for ja in range(ns - ia):
+                for up in range(2):
+                    if up == 1 and ja == ns - ia - 1:
+                        continue
+                    if up == 0:
+                        c0a, c0b, c1a, c1b, c2a, c2b = ia, ja, ia + 1, ja, ia, ja + 1
+                    else:
+                        c0a, c0b, c1a, c1b, c2a, c2b = ia + 1, ja + 1, ia, ja + 1, ia + 1, ja
+                    for q in range(Q.shape[0]):
+                        s = (Q[q, 0] * c0a + Q[q, 1] * c1a + Q[q, 2] * c2a) / ns
+                        u = (Q[q, 0] * c0b + Q[q, 1] * c1b + Q[q, 2] * c2b) / ns
+                        rx = vi[0, 0] + s * (vi[1, 0] - vi[0, 0]) + u * (vi[2, 0] - vi[0, 0])
+                        ry = vi[0, 1] + s * (vi[1, 1] - vi[0, 1]) + u * (vi[2, 1] - vi[0, 1])
+                        rz = vi[0, 2] + s * (vi[1, 2] - vi[0, 2]) + u * (vi[2, 2] - vi[0, 2])
+                        acc += Q[q, 3] * tet_potential_gradient(rx, ry, rz, vj)[0] / (ns * ns)
+        out[p_] = acc * area[i]
+    return out

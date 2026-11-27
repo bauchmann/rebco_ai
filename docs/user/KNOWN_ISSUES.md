@@ -4,6 +4,31 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.33.0 (3D: sheets and a volume conductor in one model)
+
+- **`Model3D(mesh, law, volume=TetMesh(...))`**: a volume conductor beside the sheets, in the same Newton and
+  the same time stepping. The two are coupled **through the inductance only** (`em3d.mixed`: one operator for
+  triangles and tetrahedra, dense or compressed, with images). The research code's mixed operator, reproduced
+  to 3e-10.
+- **No current passes between a sheet and the volume.** A tape soldered to a copper block, with current
+  entering the block, is not this: the volume's current is solenoidal with no flux through its surface. The
+  research code had no such contact either (its contacts are between sheets, and into lumped electrodes). It
+  needs a formulation step that has not been agreed (proposal in `docs/dev/REVIEW_2026-11-27.md`, section 5b).
+- **Checked:** a superconducting strip 1 mm above a 0.25 mm copper plate in an AC field, the plate as
+  tetrahedra against the plate as an ohmic sheet: total loss within 0.9 %, 0.4 %, 0.2 % as the plate's mesh is
+  refined (the plate takes two thirds of the loss). Implicit Euler's energy identity with the volume's loss
+  (`Qv`, `Qvtr`) to 1e-10. Dense against compressed to 1e-6.
+- **Newton and ohmic sheet regions: a slowdown removed.** The size of a Newton update was measured against
+  Kc in every triangle, and an ohmic law reports Kc = 1 A/m. In SI units that cut every step to 2 A/m in a
+  copper region and asked for convergence to 1e-8 A/m: the strip above an ohmic plate needed 1765 Newton
+  iterations where it now needs 418, with steps rejected and halved on the way. Updates in elements without
+  a Kc are now measured against the largest Kc of the model. Runs in the research code's units (Kc = 1) were
+  not affected, which is why the cable and contact timings did not show it.
+- **Not with a volume yet:** its field in Kc(B) when there are images (raises), a temperature-dependent or
+  nonlinear resistivity, the volume in the run report's figures, error-driven steps.
+- Records carry `Jvol` (per tetrahedron); the state is [T | psi | V | volume | terminals], `model.vol0` the first
+  volume unknown.
+
 ## 0.32.0 (3D volumes: time stepping)
 
 - **`VolumeModel.run(t_end, B=, source_currents=, ...)`**: variable-step BDF2 (or implicit Euler) for a volume
