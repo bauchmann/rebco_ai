@@ -4,6 +4,49 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.41.0 (the tape-on-block quench case: what it takes to converge)
+
+- **The numbers given for this case in 0.37.0 were dominated by the time integration, not by the mesh as was
+  said there.** `docs/dev/profile_3d/quench_block.py P=20 f=0.9`, on the coarse mesh (1 mm along the tape),
+  against the step control `dT_max` (a step that moves a node by more than twice it is redone):
+
+  | dT_max (K) | 5 | 2 | 1 | 0.5 |
+  |---|---|---|---|---|
+  | time to 200 K, implicit Euler (ms) | 23.99 | 24.26 | 24.54 | 24.72 |
+  | time to 200 K, BDF2 (ms) | 24.95 | 24.90 | 24.94 | 24.91 |
+  | voltage at 20 ms, implicit Euler (mV) | 86.1 | 79.3 | 73.5 | 70.0 |
+  | voltage at 20 ms, BDF2 (mV) | 66.8 | 66.6 | 66.5 | 66.3 |
+  | steps | 72 | 102 | 170 | 314 |
+
+  Implicit Euler is 4 % early and 30 % high in voltage at the step control that was used, and converges at
+  first order towards what BDF2 gives at once (0.8 % from 71 steps on). The 23.0 ms and 0.56 J quoted in
+  0.37.0 were implicit Euler at dT_max = 5 K. A thermal runaway is where a first-order scheme hurts most.
+- **Only the mesh along the tape matters** (BDF2, dT_max = 2 K):
+
+  | elements along / across the tape, in the block (mm) | time to 200 K (ms) | voltage at 20 ms (mV) | loss in the tape at 22 ms (J) |
+  |---|---|---|---|
+  | 1 / 1, 1.5 | 24.90 | 66.6 | 0.258 |
+  | 0.5 / 1, 1.5 | 24.14 | 74.1 | 0.285 |
+  | 0.25 / 1, 1.5 | 23.95 | 75.9 | 0.292 |
+  | 0.5 / 0.5, 1.5 | 24.14 | 74.5 | 0.287 |
+  | 0.5 / 1, 1.0 | 24.14 | 74.1 | 0.285 |
+  | 0.5 / 1, 0.75 | 24.14 | 74.1 | 0.285 |
+
+  Second order along the tape (differences 0.76 and 0.19 ms: the limit is near 23.88 ms, 76.5 mV, 0.295 J);
+  0.6 % from the mesh across the width; nothing from the block's mesh, to five digits (the block stays at
+  4.5 K and only passes the current). The script's defaults are now 0.25 mm along, 1 mm across, 1.5 mm in the
+  block, dT_max = 2 K, BDF2: within 0.3 % in time and 1 % in voltage and loss of the limit, 136 steps, 63 s.
+- **The loss "at the stop" is a poor number to compare**, which is part of why 0.37.0 saw 15 % between two
+  meshes: the run ends when the hottest element reaches 200 K, and how much of the tape is normal by then
+  depends on when that is. Read results at fixed times.
+- **A measured conductor instead of the textbook one**: `conductor=superox` takes Kc(B, angle, T) from the fit
+  to the Robinson Research Institute's SuperOx data (`materials.senatore.superox`, 20 to 90 K, linear in T
+  between nine temperatures) in the field of the tape's and the block's own currents, with everything at
+  20 K. With 1000 A (the fit gives 2300 A for 4 mm at 20 K and 0.1 T) and a heater of 0.2 J the tape is at
+  200 K 2.4 ms after the heater starts; 33 s for the run, books closed to 2e-13. A demonstration that the
+  pieces work with a measured law, not a study: the n value is a constant 25 (the fit's own n model is not
+  used), the tape's copper and Hastelloy thicknesses and the solder are still assumptions.
+
 ## 0.40.0 (FiQuS Pancake3D benchmark; terminals over a turn; strips with open ends; wound stacks)
 
 - **`benchmarks.pancake3d`: the no-insulation double pancake of Atalay et al. (2024)**, 2 x 40 turns charged
@@ -187,6 +230,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   takes 11 mJ); the books close to 3e-12. 8310 unknowns and 2025 heat nodes, 67 steps: 72 s. On a mesh twice
   as coarse the same run ends at 23.8 ms with 0.67 J: the case is not mesh-converged to better than a few
   per cent in time, 15 % in the loss.
+  **Corrected in 0.41.0: these numbers were dominated by implicit Euler's error, not by the mesh.**
   At 0.8 Ic the same pulse does not quench: the tape reaches 32 K and recovers through the copper into the
   block. This is a demonstration that the pieces work together, with a made-up conductor: nothing in it is
   compared with a measurement.
