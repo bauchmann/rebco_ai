@@ -186,7 +186,7 @@ an image, ladder against rows, diode slope).
 |---|---|---|---|---|
 | `striation/surfT_img.py` | 608 | surface-T with images, transport current, waveforms, AC loss, moment | port (core) | `tests/test_surfT_solver.py` |
 | `striation/surfT.py` (solver part), `surfT_fast.py` | 247 + 318 | dense and compressed operators, Schwarz preconditioner | merge into the above | |
-| `striation/surfT_contact.py`, `mortar.py` | 280 + 250 | N sheets with resistive contacts, exact mortar (planar and chart) | port | `tests/test_contact.py`, `val_mortar_*` |
+| `striation/surfT_contact.py`, `mortar.py` | 280 + 250 | N sheets with resistive contacts, exact mortar (planar and chart) | ported (0.27.0): `em3d/mortar.py` and `Model3D(contacts=...)`; the chart mortar's seam handling and periodic shifts (`mortar_matrices_chart`) come with the cables; the lumped contact form is not ported | `tests/unit/test_em3d_mortar.py`, `test_em3d_contact.py` (research code to 6e-10) |
 | `striation/surfT_pc.py` | 493 | periodic multi-strand cables | port | G1–G7 |
 | `striation/iron3d.py`, `surfT_iron.py` | 608 + 111 | 3D FEM-BEM iron (total scalar potential) and coupling | port | `tests/test_iron3d.py` |
 | `striation/halbach.py` | 149 | permanent magnets as remanence | port | `tests/test_pm3d.py` |

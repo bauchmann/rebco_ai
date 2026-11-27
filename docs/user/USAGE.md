@@ -416,8 +416,11 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - A law whose Kc depends on B sees the applied field plus the field of the sheet currents (`self_field`, on
   by default for such laws). `model.field_at(x, X)` is the sheet currents' field at points off the sheets;
   records carry `Bself` at the triangles. Accuracy and cost: `KNOWN_ISSUES.md`, 0.26.0.
-- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.26.0): contacts, iron, heat, laws with a
-  signed field angle.
+- Resistive contacts between sheets: give every sheet (or face) its own mesh region and pass
+  `contacts=[(region_k, region_l, rho_c)]` with rho_c in ohm m^2; the meshes of the two need not match.
+  Records then carry the electric potential and the current through each contact (`KNOWN_ISSUES.md`, 0.27.0).
+- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.27.0): iron, heat, laws with a signed field
+  angle, contacts on curved faces.
 
 ## Large models: compressed operators
 

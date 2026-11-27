@@ -74,8 +74,9 @@ Proposed order, each stage with its reference test and its runtime against the r
       point-kernel H-matrix. 0.23.0: the compressed model, twice as fast as the research code on a strip of
       12 288 triangles. 0.24.0: the safeguarded start of the Newton iteration (22 to 40 % fewer iterations) and the
       primal-dual Newton as an option; 2.4 to 2.7 times the research code's speed on that strip. 0.26.0: Kc in the
-      field of the sheet currents (exact near part, tree), against the 2D solver within 0.2 %. Next: striated
-      tapes, contacts.) Surface-T solver for one conductor or a few: `surfT`, `surfT_img`, `surfT_fast` (images, transport
+      field of the sheet currents (exact near part, tree), against the 2D solver within 0.2 %. 0.27.0: resistive contacts between
+      sheets with the exact mortar form, the research code's contact solver to 6e-10 and 4 to 5 times its speed.
+      Next: striated tapes against 2D, periodic strand cables.) Surface-T solver for one conductor or a few: `surfT`, `surfT_img`, `surfT_fast` (images, transport
       current, waveforms, AC loss, moment). References: Brandt-Indenbom strip in 3D (A1), image sums (A3),
       striated tape against the 2D long-tape result (B1), the research code's regression tests
 - [ ] 2. Resistive contacts between sheets with the exact mortar (`surfT_contact`, `mortar`): B2, B3

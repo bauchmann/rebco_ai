@@ -32,9 +32,11 @@ import scipy.sparse.linalg as spla
 from ..linalg.gmres import fgmres
 from ..linalg.pdnewton import DualState
 from ..materials.sheet import PowerLaw
-from . import operators
+from . import mortar, operators
 from .compressed import CompressedInductance
 from .field import SheetField
+
+MU0 = operators.MU0
 
 __all__ = ["Model3D"]
 
@@ -56,7 +58,7 @@ class Model3D:
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
-                 self_field=None, field=None):  # fmt: skip
+                 self_field=None, field=None, contacts=None):  # fmt: skip
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -72,9 +74,33 @@ class Model3D:
         self.rsel = {r: np.nonzero(mesh.region == r)[0] for r in self.laws}
         self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor)
         self.images = operators.Images(images)
-        Q = mesh.Q
-        self.Q, self.N, self.nt = Q, mesh.nfree, mesh.n_terminals  # unknowns; prescribed terminal values behind them
-        self.QT = Q.T.tocsr()
+        # The state x: [T at the unknown nodes and holes (nT) | psi (npsi) | V (nV) | terminal currents (nt)].
+        # psi and V exist on sheets with a contact (``_contact_setup``): the sheet current there is
+        # K = grad T x n + grad psi, and V is the electric potential. N counts the unknowns, the terminals
+        # are prescribed and sit behind them.
+        self.nT, self.nt = mesh.nfree, mesh.n_terminals
+        psi_map, V_map, Lc = self._contact_setup(contacts)
+        self.npsi, self.nV = psi_map.shape[1], V_map.shape[1]
+        self.N = self.nT + self.npsi + self.nV
+        nd, Nn = self.N + self.nt, mesh.N
+        pad = lambda Mat, c0: sp.hstack([sp.csr_matrix((Nn, c0)), Mat, sp.csr_matrix((Nn, nd - c0 - Mat.shape[1]))]).tocsr()
+        Q = sp.hstack([mesh.Q[:, : self.nT], sp.csr_matrix((Nn, self.npsi + self.nV)), mesh.Q[:, self.nT :]]).tocsr()
+        self.Q, self.QT = Q, Q.T.tocsr()  # T at the nodes = Q x
+        self.Ppsi, self.PV = pad(psi_map, self.nT), pad(V_map, self.nT + self.npsi)  # psi, V at the nodes
+        # per triangle and component: K = Sx x, and g = Gx x with K = g x n (so |g| = |K|: the laws work on g)
+        self.Sx = [(mesh.Wc[c] @ Q + mesh.Gc[c] @ self.Ppsi).tocsr() for c in range(3)]
+        self.Gx = [(mesh.Gc[c] @ Q - mesh.Wc[c] @ self.Ppsi).tocsr() for c in range(3)]
+        self.GxT = [G.T.tocsr() for G in self.Gx]
+        self.SxT = [S_.T.tocsr() for S_ in self.Sx]
+        # the linear part that contacts add to the equations: rows of T and psi get int tau . grad V, the rows
+        # of V are the conservation of charge, int K . grad phi = (Lc V)_phi with the mortar form Lc
+        if self.nV:
+            DV = sum(self.SxT[c] @ sp.diags(mesh.area) @ (mesh.Gc[c] @ self.PV) for c in range(3))
+            self.Lc = (self.PV.T @ Lc @ self.PV).tocsr()
+            self.Lin = (DV + DV.T - self.Lc).tocsr()
+            self.LinN = self.Lin[: self.N][:, : self.N].tocsr()
+        else:
+            self.Lc = self.Lin = self.LinN = None
         self.compressed = compress is not None
         if self.compressed:
             opt = dict(compress)
@@ -83,12 +109,12 @@ class Model3D:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
             self.pc_factor, self.pc_shift = float(opt.pop("pc_factor", 2.0)), bool(opt.pop("shift", True))
             self.cop = CompressedInductance(mesh, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)
-            Mn = (self.QT @ self.cop.near_matrix(self.pc_factor, self.pc_shift) @ Q).tocsr()
+            Mn = self.cop.near_matrix(self.pc_factor, self.pc_shift, S={c: self.Sx[c] for c in self.cop.comps})
             self.Mn = Mn[: self.N][:, : self.N].tocsc()
             self.Mall = self.M = self.P = None
         else:
             self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor)
-            Mall = np.asarray(Q.T @ (Q.T @ operators.inductance_dense(mesh, self.P)).T)  # on unknowns and terminals, symmetric
+            Mall = operators.inductance_dense(mesh, self.P, S=self.Sx)  # on unknowns and terminals, symmetric
             self.Mall = 0.5 * (Mall + Mall.T)
             self.M = self.Mall[: self.N, : self.N]
         # flux of a unit field along x, y, z: through the basis functions, and through the holes themselves
@@ -99,6 +125,10 @@ class Model3D:
         self.b_all = np.asarray(Q.T @ b)
         self.hole_area = np.array([self._hole_area(lp) for lp in mesh.holes]).reshape(-1, 3)
         self.b_all[mesh.n_int : mesh.nfree] += self.hole_area
+        if self.npsi:  # the part of the current with a divergence: int grad psi . A, A = 1/2 B x r
+            for k in range(3):
+                a = 0.5 * np.cross(np.eye(3)[k][None, :], mesh.cent) * mesh.area[:, None]
+                self.b_all[:, k] += sum((mesh.Gc[c] @ self.Ppsi).T @ a[:, c] for c in range(3))
         self.b = self.b_all[: self.N]
         self.Gg_rows = np.repeat(np.arange(mesh.Ne), 3)
         self.kc = np.ones(mesh.Ne)
@@ -128,7 +158,7 @@ class Model3D:
         # Krylov basis; and when the sparse factorisation is replaced: when GMRES needs more than max(refresh, drift x what
         # it needed with that factorisation when new), or dt has changed by dt_change
         self.krylov_compressed = dict(eta_0=1e-2, eta_max=0.1, eta_min=1e-7, gamma=0.9, m=200, refresh=15, drift=1.6, dt_change=0.3, floor=1e-13,
-                                      always=False)  # fmt: skip
+                                      always=False, ordering=None)  # fmt: skip
         self._scale = 0.0  # size of the terms of the residual at the current iterate (set by the Newton loops)
         self._slu = None
         self._eta = None
@@ -138,6 +168,71 @@ class Model3D:
         self.update_kc(np.zeros(3))
         if verbose:
             print(f"Model3D: {mesh.Ne} triangles, {self.N} unknowns ({mesh.n_holes} holes), set up in {self.setup_s:.1f} s")
+
+    def _contact_setup(self, contacts):
+        """contacts: [(region_k, region_l, rho_c), ...] or dicts(regions=(k, l), rho=, normal=None, max_gap=None,
+        chart=None): the triangles of mesh region k face those of region l across a contact of resistance
+        times area rho (ohm m^2). The overlap is taken in the projection along ``normal`` (default: the mean
+        normal of region k) or in the node chart ``chart`` (n_nodes, 2). Returns the maps from the psi and V
+        unknowns to the nodes, and the contact form on the nodes."""
+        m = self.mesh
+        Nn = m.N
+        self.contacts = []
+        if not contacts:
+            return sp.csr_matrix((Nn, 0)), sp.csr_matrix((Nn, 0)), None
+        rep, sheet = m.rep, m.sheet_of_node
+        Lc = sp.csr_matrix((Nn, Nn))
+        edges, in_contact = [], np.zeros(m.n_sheets, bool)
+        for c in contacts:
+            c = dict(regions=(c[0], c[1]), rho=c[2]) if not isinstance(c, dict) else dict(c)
+            k, l_ = c["regions"]
+            tk, tl = m.t[m.region == k], m.t[m.region == l_]
+            if not len(tk) or not len(tl):
+                raise ValueError(f"contact {c['regions']}: no triangles in one of the regions")
+            if c.get("chart") is not None:
+                chart, height = np.asarray(c["chart"], float), None
+            else:
+                nrm = c.get("normal")
+                nrm = m.n[m.region == k].mean(axis=0) if nrm is None else np.asarray(nrm, float)
+                chart, height = mortar.planar_chart(m.p, nrm)
+            Mkk, Mkl, Mll, quad = mortar.overlap_matrices(Nn, tk, tl, chart, height=height, max_gap=c.get("max_gap"))
+            if quad["w"].sum() <= 0.0:
+                raise ValueError(f"contact {c['regions']}: the two regions do not overlap in the projection")
+            Lc = Lc + (Mkk + Mll - Mkl - Mkl.T) / float(c["rho"])
+            sk, sl = np.unique(sheet[tk]), np.unique(sheet[tl])
+            in_contact[sk] = in_contact[sl] = True
+            edges += [(int(sk[0]), int(b_)) for b_ in np.concatenate([sk, sl])]
+            self.contacts.append(dict(regions=(k, l_), rho=float(c["rho"]), area=float(quad["w"].sum()), quad=quad))
+        # identified nodes (seams) share their unknowns: everything through the representative node
+        R = sp.csr_matrix((np.ones(Nn), (np.arange(Nn), rep)), shape=(Nn, Nn))
+        Lc = (R.T @ Lc @ R).tocsr()
+        nodes = np.unique(rep[np.nonzero(in_contact[sheet])[0]])
+        # psi is defined up to a constant per sheet; V up to a constant per connected set of sheets
+        first_of_sheet = {int(sh): int(nodes[sheet[nodes] == sh][0]) for sh in np.unique(sheet[nodes])}
+        comp = sp.csgraph.connected_components(sp.csr_matrix((np.ones(len(edges)), tuple(np.array(edges).T)), shape=(m.n_sheets, m.n_sheets)), directed=False)[1]
+        pin_V = {first_of_sheet[min(sh for sh in first_of_sheet if comp[sh] == cc)] for cc in {comp[sh] for sh in first_of_sheet}}
+        psi_nodes = np.array([n for n in nodes if n not in set(first_of_sheet.values())], int)
+        V_nodes = np.array([n for n in nodes if n not in pin_V], int)
+
+        def node_map(dof_nodes):
+            col = -np.ones(Nn, int)
+            col[dof_nodes] = np.arange(len(dof_nodes))
+            has = col[rep] >= 0
+            return sp.csr_matrix((np.ones(int(has.sum())), (np.nonzero(has)[0], col[rep][has])), shape=(Nn, len(dof_nodes)))
+
+        return node_map(psi_nodes), node_map(V_nodes), Lc
+
+    def g(self, x):
+        """Per triangle the vector g = Gx x, (Ne, 3): the sheet current turned by a quarter about the normal,
+        K = g x n (without contacts g = grad T). The conductor laws are written on it."""
+        return np.column_stack([G @ x for G in self.Gx])
+
+    def K(self, x):
+        """The sheet current density per triangle, (Ne, 3) in A/m."""
+        return np.column_stack([S_ @ x for S_ in self.Sx])
+
+    def _lin(self, x):
+        return 0.0 if self.Lin is None else self.Lin @ x
 
     def _hole_area(self, loop):
         """Area vector of a hole, along the normal of the sheet around it: -1/2 sum r_a x r_b over its boundary
@@ -166,12 +261,12 @@ class Model3D:
     def self_field_at_centroids(self, x):
         """B (Ne, 3) in tesla of the sheet currents of the state x at the triangle centroids (principal value
         on the triangle itself)."""
-        return self.field.at_centroids(self.mesh.current_density(self.Q @ x))
+        return self.field.at_centroids(self.K(x))
 
     def field_at(self, x, X, B=None):
         """B (n, 3) at the points X (none on a sheet) from the sheet currents of the state x, plus the uniform
         applied field B (3,) if given."""
-        out = self.field.at_points(self.mesh.current_density(self.Q @ x), X)
+        out = self.field.at_points(self.K(x), X)
         return out if B is None else out + np.asarray(B, float)[None, :]
 
     def update_kc(self, B, T=None, x=None):
@@ -237,30 +332,30 @@ class Model3D:
 
     def _F(self, Ev):
         """sum_e A_e G^T E on unknowns and terminals."""
-        return self.QT @ sum(Gc.T @ (self.mesh.area * Ev[:, c]) for c, Gc in enumerate(self.mesh.Gc))
+        return sum(GT @ (self.mesh.area * Ev[:, c]) for c, GT in enumerate(self.GxT))
 
     def _assemble(self, Ev, a, b, e):
         """F and the Jacobian for the tangent a I + b e e^T, on unknowns and terminals."""
         m = self.mesh
-        J = sum(Gc.T @ sp.diags(m.area * a) @ Gc for Gc in m.Gc)
-        Ge = sum(sp.diags(e[:, c]) @ Gc for c, Gc in enumerate(m.Gc))
+        J = sum(GT @ sp.diags(m.area * a) @ G for G, GT in zip(self.Gx, self.GxT, strict=True))
+        Ge = sum(sp.diags(e[:, c]) @ G for c, G in enumerate(self.Gx))
         J = J + Ge.T @ sp.diags(m.area * b) @ Ge
-        return self._F(Ev), (self.QT @ J @ self.Q).tocsr()
+        return self._F(Ev), J.tocsr()
 
     def resistive(self, x):
         """F and its Jacobian (sparse) on unknowns and terminals, the magnitude of K and E per triangle, for the
         full state x (unknowns, then terminal currents)."""
         m = self.mesh
-        g = m.grad(self.Q @ x)
+        g = self.g(x)
         s = np.sqrt(np.sum(g * g, axis=1) + (1e-6 * self.kc) ** 2)
         E, dE = self._law(s)
         rho = E / s
         Ar = m.area * rho
-        F = sum(Gc.T @ (Ar * g[:, c]) for c, Gc in enumerate(m.Gc))
-        J = sum(Gc.T @ sp.diags(Ar) @ Gc for Gc in m.Gc)
-        Gg = sum(sp.diags(g[:, c]) @ Gc for c, Gc in enumerate(m.Gc))
+        F = sum(GT @ (Ar * g[:, c]) for c, GT in enumerate(self.GxT))
+        J = sum(GT @ sp.diags(Ar) @ G for G, GT in zip(self.Gx, self.GxT, strict=True))
+        Gg = sum(sp.diags(g[:, c]) @ G for c, G in enumerate(self.Gx))
         J = J + Gg.T @ sp.diags(m.area * (dE - rho) / (s * s)) @ Gg
-        return self.Q.T @ F, (self.Q.T @ J @ self.Q).tocsr(), s, E
+        return F, J.tocsr(), s, E
 
     # ------------------------------------------------------------------------------------------- one step
     def _start(self, x_old, x_last, x_guess, rhs0, dt, I_new):
@@ -291,7 +386,7 @@ class Model3D:
         best, xb = None, None
         for th in self.predictor_fractions:
             xt = x0 + th * d
-            f = float(np.linalg.norm((M0 + th * Md + self._F(self.law(self.mesh.grad(self.Q @ xt))[0]) + rhs0)[:N]))
+            f = float(np.linalg.norm((M0 + th * Md + self._F(self.law(self.g(xt))[0]) + rhs0 + self._lin(xt))[:N]))
             if best is None or f < best:
                 best, xb = f, xt
         return xb
@@ -299,39 +394,40 @@ class Model3D:
     def _step_pd(self, x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit):
         """``step`` with the hybrid primal-dual Newton: elements above the threshold are linearised through the
         inverse law (``linalg.pdnewton``). No line search: the step is capped at |dK| <= 2 Kc only."""
-        m, N = self.mesh, self.N
+        N = self.N
         rhs0 = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
         x = self._start(x_old, x_last, x_guess, rhs0, dt, I_new)
-        ds = DualState(self, m.grad(self.Q @ x_last), self.pd_threshold)
+        ds = DualState(self, self.g(x_last), self.pd_threshold)
         n0 = float(np.linalg.norm(rhs0[:N]))
         nN, ok = 0, False
         dxf = np.zeros(len(x))
         Mx = self.Mv(x - x_old) / dt
         f_prev = None
         for _ in range(maxit):
-            Em, a, b, e, Et = ds.model(m.grad(self.Q @ x))
+            Em, a, b, e, Et = ds.model(self.g(x))
             F, J = self._assemble(Em, a, b, e)
-            r = Mx + F + rhs0
+            lin = self._lin(x)
+            r = Mx + F + rhs0 + lin
             f0 = float(np.linalg.norm(r[:N]))
             self._scale = float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + n0)
             # the true residual at rounding: the primal solution, whatever the linearisation points
-            if nN and float(np.linalg.norm((Mx + self._F(Et) + rhs0)[:N])) < 1e-11 * self._scale:
+            if nN and float(np.linalg.norm((Mx + self._F(Et) + rhs0 + lin)[:N])) < 1e-11 * self._scale:
                 ok = True
                 break
-            dxf[:N] = self._solve(dt, J[:N][:, :N].tocsc(), -r[:N], None if f_prev is None else f0 / f_prev)
+            dxf[:N] = self._solve(dt, self._jac(J), -r[:N], None if f_prev is None else f0 / f_prev)
             f_prev = f0
-            dg = m.grad(self.Q @ dxf)
+            dg = self.g(dxf)
             ratio = float((np.linalg.norm(dg, axis=1) / self.kc).max(initial=0.0))
             lam = 1.0 if ratio < 2.0 else 2.0 / ratio
             cons = ds.update(dg, lam)
             x = x + lam * dxf
             Mx = Mx + lam * self.Mv(dxf) / dt
             nN += 1
-            if ratio < tol and lam == 1.0 and cons < 1e-6:
+            if ratio < tol and lam == 1.0 and cons < 1e-6 and self._potential_settled(dxf, x):
                 ok = True
                 break
         F, J, s, E = self.resistive(x)
-        r = Mx + F + rhs0
+        r = Mx + F + rhs0 + self._lin(x)
         self.stats["newton"] += nN
         self.stats["dual_elements"] += ds.n_dual
         return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
@@ -347,17 +443,17 @@ class Model3D:
         x_last = x_old if x_last is None else x_last
         if self.newton == "pd":
             return self._step_pd(x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit)
-        m, N = self.mesh, self.N
+        N = self.N
         rhs0 = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
         x = self._start(x_old, x_last, x_guess, rhs0, dt, I_new)
         n0 = float(np.linalg.norm(rhs0[:N]))
 
         def res(xx, Mx):
             F, J, s, E = self.resistive(xx)
-            return Mx + F + rhs0, J, s, E, float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + n0)
+            return Mx + F + rhs0 + self._lin(xx), J, s, E, float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + n0)
 
         def fnorm(xx, Mx):  # the norm of the residual alone: no Jacobian, no product with M
-            return float(np.linalg.norm((Mx + self._F(self.law(m.grad(self.Q @ xx))[0]) + rhs0)[:N]))
+            return float(np.linalg.norm((Mx + self._F(self.law(self.g(xx))[0]) + rhs0 + self._lin(xx))[:N]))
 
         Mx = self.Mv(x - x_old) / dt
         r, J, s, E, self._scale = res(x, Mx)
@@ -366,13 +462,13 @@ class Model3D:
         dxf = np.zeros(len(x))
         f_prev = None
         for _ in range(maxit):
-            dxf[:N] = self._solve(dt, J[:N][:, :N].tocsc(), -r[:N], None if f_prev is None else f0 / f_prev)
+            dxf[:N] = self._solve(dt, self._jac(J), -r[:N], None if f_prev is None else f0 / f_prev)
             f_prev = f0
-            dk = np.linalg.norm(m.grad(self.Q @ dxf), axis=1) / self.kc
+            dk = np.linalg.norm(self.g(dxf), axis=1) / self.kc
             ratio = float(dk.max(initial=0.0))
             nN += 1
             Md = self.Mv(dxf) / dt  # the one product of the iteration: every step length shares it
-            if ratio < tol:
+            if ratio < tol and self._potential_settled(dxf, x):
                 x, Mx = x + dxf, Mx + Md
                 r, J, s, E, self._scale = res(x, Mx)
                 ok = True
@@ -388,10 +484,27 @@ class Model3D:
         self.stats["newton"] += nN
         return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
 
+    def _jac(self, J):
+        """The Newton matrix's sparse part on the unknowns: the resistive Jacobian and the contacts' linear part."""
+        N = self.N
+        Jn = J[:N][:, :N]
+        return (Jn if self.LinN is None else Jn + self.LinN).tocsc()
+
+    def _potential_settled(self, dx, x):
+        """The update of psi and V is small beside their values (the test on K does not see V)."""
+        if not self.nV:
+            return True
+        a, b = self.nT, self.N
+        return bool(np.max(np.abs(dx[a:b])) < 1e-6 * (np.max(np.abs(x[a:b])) + np.max(np.abs(dx[a:b])) + 1e-300) or np.max(np.abs(dx[a:b])) == 0.0)
+
     def Mv(self, v):
         """Mall v for a full state vector (unknowns, then terminals)."""
         if self.compressed:
-            return self.QT @ self.cop.apply(self.Q @ v)
+            K = np.zeros((self.mesh.Ne, 3))
+            for c in self.cop.comps:
+                K[:, c] = self.Sx[c] @ v
+            PK = self.cop.apply_currents(K)
+            return MU0 / (4.0 * np.pi) * sum(self.SxT[c] @ PK[:, c] for c in self.cop.comps)
         return self.Mall @ v
 
     def _solve_compressed(self, dt, J, rhs, decrease):
@@ -412,7 +525,7 @@ class Model3D:
             return self.Mv(pad)[:N] / dt + J @ v
 
         def factor():
-            self._slu = [spla.splu((self.Mn / dt + J).tocsc(), permc_spec="MMD_AT_PLUS_A"), dt, None]
+            self._slu = [spla.splu((self.Mn / dt + J).tocsc(), permc_spec=kr["ordering"] or ("COLAMD" if self.nV else "MMD_AT_PLUS_A")), dt, None]
             self.stats["factorisations"] += 1
 
         if self._slu is None or abs(dt / self._slu[1] - 1.0) > kr["dt_change"] or kr["always"]:
@@ -473,14 +586,14 @@ class Model3D:
         """Magnetic moment (A m^2) of the fundamental domain, 1/2 int r x K dS. For a periodic strip use
         ``moment_periodic``: half of the moment of an endless conductor sits in the return at infinity."""
         m = self.mesh
-        K = m.current_density(self.Q @ x)
+        K = self.K(x)
         return 0.5 * np.sum(m.area[:, None] * np.cross(m.cent, K), axis=0)
 
     def moment_periodic(self, x, axis=1):
         """Transverse moment per period (A m^2) of a structure periodic along ``axis``:
         int r_perp x (K_axis e_axis) dS; the currents across the axis close at infinity."""
         m = self.mesh
-        K = m.current_density(self.Q @ x)
+        K = self.K(x)
         Ka = np.zeros_like(K)
         Ka[:, axis] = K[:, axis]
         mm = np.sum(m.area[:, None] * np.cross(m.cent, Ka), axis=0)
@@ -489,18 +602,20 @@ class Model3D:
 
     def hole_currents(self, x):
         """Net current circulating around each hole (A): the value of T on its rim."""
-        return x[self.mesh.n_int : self.N].copy()
+        return x[self.mesh.n_int : self.nT].copy()
 
     def terminal_currents(self, x):
         """Transport current of each terminal (A): the value of T on it. It flows along (grad T) x n."""
         return x[self.N :].copy()
 
     def record(self, x, t, B, books, V=None):
-        m = self.mesh
         T = self.Q @ x
-        s = np.linalg.norm(m.grad(T), axis=1)
+        s = np.linalg.norm(self.g(x), axis=1)
         r = dict(t=t, x=x.copy(), T=T, B=np.asarray(B, float).copy(), K=s, kc=self.kc.copy(), m=self.moment(x), W=self.energy(x),
                  I=self.terminal_currents(x), V=np.zeros(self.nt) if V is None else V.copy(), **books)  # fmt: skip
+        if self.nV:  # nodal psi and electric potential (zero on sheets without a contact), the current through each contact
+            r["psi"], r["potential"] = self.Ppsi @ x, self.PV @ x
+            r["contact_current"] = [float(np.abs(mortar.transfer_density(c["quad"], r["potential"], c["rho"])) @ c["quad"]["w"]) for c in self.contacts]
         if self.self_field:
             r["Bself"] = self.self_field_at_centroids(x)  # (Ne, 3), tesla: what Kc saw besides the applied field
         return r
@@ -519,7 +634,8 @@ class Model3D:
           Q, Qtr   loss (J): dt x power at the end of the step, and the trapezoid
           Wext     work of the applied field on the currents, -sum x . b dB (rectangle book)
           Wsrc     work of the current sources at the terminals, sum I V dt (rectangle book); I, V per terminal
-          Dnum     implicit Euler's numerical dissipation: Wext + Wsrc = Q + (W - W_0) + Dnum (nan with bdf2)
+          Qc, Qctr loss in the contacts (J), int (V_k - V_l)^2 / rho_c: rectangle and trapezoid books (0 without contacts)
+          Dnum     implicit Euler's numerical dissipation: Wext + Wsrc = Q + Qc + (W - W_0) + Dnum (nan with bdf2)
         Returns the list of records."""
         if scheme not in ("euler", "bdf2"):
             raise ValueError("scheme must be 'euler' or 'bdf2'")
@@ -539,10 +655,12 @@ class Model3D:
         self.update_kc(Bt, x=x)
         _, _, s, E = self.resistive(x)
         P_prev = float((self.mesh.area * E * s).sum())
-        Q = Qtr = Wext = Wsrc = Dnum = 0.0
+        Q = Qtr = Wext = Wsrc = Dnum = Qc = Qctr = 0.0
+        contact_power = lambda xx: float(xx @ (self.Lc @ xx)) if self.nV else 0.0
+        Pc_prev = contact_power(x)
         V = np.zeros(self.nt)
-        out, trace = [], dict(t=[t], B=[Bt.copy()], Q=[0.0], Qtr=[0.0], W=[self.energy(x)], m=[self.moment(x)], I=[x[self.N :].copy()], V=[V.copy()])
-        books = lambda: dict(Q=Q, Qtr=Qtr, Wext=Wext, Wsrc=Wsrc, Dnum=Dnum)
+        out, trace = [], dict(t=[t], B=[Bt.copy()], Q=[0.0], Qtr=[0.0], Qctr=[0.0], W=[self.energy(x)], m=[self.moment(x)], I=[x[self.N :].copy()], V=[V.copy()])
+        books = lambda: dict(Q=Q, Qtr=Qtr, Wext=Wext, Wsrc=Wsrc, Dnum=Dnum, Qc=Qc, Qctr=Qctr)
         if report is not None:
             self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max,
                                            dt_corner=dt_corner, growth=growth, record=None if record is None else list(record)))  # fmt: skip
@@ -598,6 +716,10 @@ class Model3D:
             Q += h * p
             Qtr += 0.5 * h * (P_prev + p)
             P_prev = p
+            pc = contact_power(xn)
+            Qc += h * pc
+            Qctr += 0.5 * h * (Pc_prev + pc)
+            Pc_prev = pc
             Wext += -float(xn @ (self.b_all @ (B1 - Bt)))
             V = info["V"]
             Wsrc += h * float(xn[self.N :] @ V)
@@ -614,7 +736,7 @@ class Model3D:
                     hist_ok = False
                     if dt_corner is not None:
                         dt = min(dt_max, dt_corner)
-            for k, v in (("t", t), ("B", Bt.copy()), ("Q", Q), ("Qtr", Qtr), ("W", self.energy(x)), ("m", self.moment(x)), ("I", x[self.N :].copy()), ("V", V.copy())):
+            for k, v in (("t", t), ("B", Bt.copy()), ("Q", Q), ("Qtr", Qtr), ("Qctr", Qctr), ("W", self.energy(x)), ("m", self.moment(x)), ("I", x[self.N :].copy()), ("V", V.copy())):
                 trace[k].append(v)
             if record_all or round(t, 9) in rec_set:
                 rec()
@@ -653,7 +775,7 @@ class Model3D:
                                     "extrapolated state; a step is solved kappa_iters times (kappa_iters_corner without an extrapolation) while Kc moves by more than kappa_tol"
                                     if self.self_field else "applied field only"),
             self_field=dict(self.field.info(), kappa_iters=self.kappa_iters, kappa_iters_corner=self.kappa_iters_corner, kappa_tol=self.kappa_tol, extrapolate=self.kc_extrapolate) if self.self_field else None,
-            unknowns=self.N, triangles=m.Ne, holes=m.n_holes, terminals=m.n_terminals, images=self.images.n, operators=self.settings, time_integration=(stepping or {}).get("scheme", "euler"),
+            unknowns=self.N, unknowns_T_psi_V=[self.nT, self.npsi, self.nV], contacts=[dict(regions=list(c['regions']), rho_ohm_m2=c['rho'], area_m2=c['area']) for c in self.contacts] or None, triangles=m.Ne, holes=m.n_holes, terminals=m.n_terminals, images=self.images.n, operators=self.settings, time_integration=(stepping or {}).get("scheme", "euler"),
             nonlinear="Newton, step capped at |dK| <= 2 Kc, backtracking on the residual",
             linear_solver="flexible GMRES on the compressed operator, preconditioned by a sparse LU of the near field"
             + (" with the shifted kernel" if self.pc_shift else "") + f" within {self.pc_factor:g} triangle sizes; tolerance by Eisenstat-Walker forcing" if self.compressed
@@ -673,13 +795,15 @@ class Model3D:
             rep.add_result("Voltage along the sheet of each terminal, per period", t, {f"terminal {k} (V)": Vv[:, k] for k in range(min(self.nt, 12))}, xlabel="t (s)", ylabel="V")
         second = np.all(np.isnan(self.last["Dnum"])) if hasattr(self, "last") and not partial else False
         loss = {"Qtr: trapezoid book": trace["Qtr"]}
+        if self.nV:
+            loss["Qctr: in the contacts, trapezoid book"] = trace["Qctr"]
         if not second:
             loss["Q: rectangle book (dt x power at the end of the step)"] = trace["Q"]
         rep.add_result("Loss", t, loss, xlabel="t (s)", ylabel="J")
         rep.add_result("Magnetic moment", t, {f"m{c} (A m^2)": mv[:, k] for k, c in enumerate("xyz")}, xlabel="t (s)", ylabel="A m^2")
         rep.add_result("Magnetic energy of the sheet currents", t, {"W": trace["W"]}, xlabel="t (s)", ylabel="J")
         m = self.mesh
-        s = np.linalg.norm(m.grad(self.Q @ x), axis=1)
+        s = np.linalg.norm(self.g(x), axis=1)
         rep.add_figure("Sheet current density at the last time, |K| / Kc, on the mesh", dict(
             data=[dict(type="mesh3d", x=m.p[:, 0], y=m.p[:, 1], z=m.p[:, 2], i=m.t[:, 0], j=m.t[:, 1], k=m.t[:, 2], intensity=s / self.kc,
                        intensitymode="cell", colorscale="Viridis", colorbar=dict(title="|K| / Kc"), flatshading=True)],
@@ -688,4 +812,6 @@ class Model3D:
                                    gmres_failures=self.stats["gmres_failures"])  # fmt: skip
         rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[model] ")]
         rep.add_scalar("[model] loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J")
+        if self.nV:
+            rep.add_scalar("[model] loss in the contacts, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qctr"][-1]), "J")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")

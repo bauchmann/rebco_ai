@@ -133,11 +133,13 @@ def laplace_dense(mesh, images=None, near_factor=4.0, self_term="exact", sub_fac
     return out
 
 
-def inductance_dense(mesh, P):
+def inductance_dense(mesh, P, S=None):
     """M (N, N) in henry on ALL nodes: 1/2 T^T M T is the magnetic energy of the stream function T (A) in the
-    fundamental domain. P: from ``laplace_dense``."""
-    M = np.zeros((mesh.N, mesh.N))
+    fundamental domain. P: from ``laplace_dense``. With S = [sparse (Ne, n) per component], the maps from n
+    unknowns to the components of the sheet current: M (n, n) on those unknowns."""
+    n = mesh.N if S is None else S[0].shape[1]
+    M = np.zeros((n, n))
     for comp, Pc in P.items():
-        WT = mesh.Wc[comp].T.tocsr()
+        WT = (mesh.Wc[comp] if S is None else S[comp]).T.tocsr()
         M += WT @ (WT @ Pc).T
     return MU0 / (4.0 * np.pi) * M

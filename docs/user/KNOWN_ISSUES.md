@@ -4,6 +4,31 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.27.0 (3D: resistive contacts between sheets)
+
+- **`Model3D(mesh, laws, contacts=[(region_k, region_l, rho_c), ...])`**: the triangles of two mesh regions face
+  each other across a contact of resistance times area rho_c (ohm m^2). On every sheet with a contact the sheet
+  current gets a part with a divergence (K = grad T x n + grad psi) and the sheet an electric potential V; the
+  contact transfers (V_k - V_l) / rho_c per area through the exact mortar form (`em3d.mortar`), on matching and
+  non-matching meshes. The research code's formulation (`surfT_contact`), reproduced to 6e-10 on a copper strip
+  under two superconducting filaments, dense and compressed.
+- **What a contact needs from the mesh:** the two regions must overlap in the projection along the mean normal
+  of the first (or along `normal=`, or in a node chart `chart=` for curved faces), and where more than two
+  sheets overlap in that projection `max_gap=` has to keep the wrong pairs out. Planar contacts are tested;
+  curved ones (helical layers on a core: the research code's chart mortar) are not yet.
+- **Not tested with contacts:** transport current through a contact (a joint: terminals on two different
+  sheets), holes, periodic cells with a seam, Kc(B) in the self field, mirror images. The equations are in
+  place for all of them; the first three are what a cable and a joint need and come with the cable stage.
+- **The sparse factorisation of the preconditioner is ordered by COLAMD when there are contacts** (and by
+  MMD_AT_PLUS_A without, as before). With the latter the contact system's factors filled in so much that a run
+  of 7168 triangles took 115 s instead of 9.9 s; the research code had COLAMD there for the same reason.
+- **Books:** `Qc`, `Qctr` are the loss in the contacts, separate from the sheets' `Q`, `Qtr`; implicit Euler's
+  identity `Wext + Wsrc = Q + Qc + (W - W_0) + Dnum` closes to rounding. Records carry `psi`, `potential`
+  (nodes) and `contact_current` (the integral of |j| over each contact).
+- **Internals that changed for everybody:** the state vector is [T | psi | V | terminals]; `model.N` counts all
+  unknowns and `model.nT` those of T (the hole currents are `x[mesh.n_int : model.nT]`); the conductor laws
+  work on `model.g(x)` and the current density is `model.K(x)`. Without contacts results are unchanged.
+
 ## 0.26.0 (3D: Kc in the field of the sheet currents)
 
 - **`Model3D` now adds the field of its own sheet currents to the applied one when a law depends on B**

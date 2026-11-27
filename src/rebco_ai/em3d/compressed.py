@@ -84,25 +84,36 @@ class CompressedInductance:
     def megabytes(self):
         return sum(h.info()["megabytes"] + (C.data.nbytes + C.indices.nbytes) / 1e6 for C, h, _ in self.group.values())
 
+    def apply_currents(self, K):
+        """P K per component for sheet current densities K (Ne, 3) per triangle: the integral over the triangle
+        of 4 pi / mu0 times the vector potential, (Ne, 3). Components the mesh does not have stay zero."""
+        A = self.mesh.area
+        out = np.zeros((self.mesh.Ne, 3))
+        for C, H, cs in self.group.values():
+            Qd = np.ascontiguousarray(K[:, cs])
+            out[:, cs] = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if self.mesh.Ne > 4000 else C @ Qd)
+        self.n_matvec += 1
+        return out
+
     def apply(self, v):
         """M v on the geometric nodes, v (N,) (H)."""
-        A = self.mesh.area
-        out = np.zeros(self.mesh.N)
-        for C, H, cs in self.group.values():
-            Qd = np.column_stack([self.Wc[c] @ v for c in cs])
-            PQ = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if self.mesh.Ne > 4000 else C @ Qd)
-            for k, c in enumerate(cs):
-                out += self.WcT[c] @ PQ[:, k]
-        self.n_matvec += 1
-        return MU0 / (4.0 * np.pi) * out
+        K = np.zeros((self.mesh.Ne, 3))
+        for c in self.comps:
+            K[:, c] = self.Wc[c] @ v
+        PK = self.apply_currents(K)
+        return MU0 / (4.0 * np.pi) * sum(self.WcT[c] @ PK[:, c] for c in self.comps)
 
-    def near_matrix(self, pc_factor=2.0, shift=True):
-        """Sparse near-field part of M on the geometric nodes (H), for a preconditioner."""
+    def near_matrix(self, pc_factor=2.0, shift=True, S=None):
+        """Sparse near-field part of M (H), for a preconditioner: on the geometric nodes, or with S = {c: sparse
+        (Ne, n)}, the maps from n unknowns to the components of the sheet current, on those unknowns."""
         if pc_factor > self.pc_store + 1e-12:
             raise ValueError(f"near_matrix({pc_factor}): pairs were kept up to pc_store = {self.pc_store} only")
         mesh, img = self.mesh, self.images
         Ne, A, diam = mesh.Ne, mesh.area, mesh.diam
-        out = sp.csr_matrix((mesh.N, mesh.N))
+        Wc = self.Wc if S is None else S
+        WcT = self.WcT if S is None else {c: S[c].T.tocsr() for c in self.comps}
+        n = mesh.N if S is None else S[self.comps[0]].shape[1]
+        out = sp.csr_matrix((n, n))
         for _C, _H, cs in self.group.values():
             c0 = cs[0]
             Pn = sp.csr_matrix((Ne, Ne))
@@ -115,7 +126,7 @@ class CompressedInductance:
             Pn = Pn + sp.diags(img.W[c0, img.idm] * sv)
             Pn = 0.5 * (Pn + Pn.T)
             for c in cs:
-                out = out + self.WcT[c] @ Pn @ self.Wc[c]
+                out = out + WcT[c] @ Pn @ Wc[c]
         return (MU0 / (4.0 * np.pi) * out).tocsr()
 
     def info(self):
