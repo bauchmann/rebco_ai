@@ -30,6 +30,8 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from ..linalg.gmres import fgmres
+from ..linalg.pdnewton import DualState
+from ..materials.sheet import PowerLaw
 from . import operators
 from .compressed import CompressedInductance
 
@@ -93,17 +95,25 @@ class Model3D:
         self.kc = np.ones(mesh.Ne)
         self.aux = np.zeros(mesh.Ne)
         self.T_elem = None
+        self.predictor_fractions = (1.0, 0.5, 0.25, 0.0)  # of the extrapolation, tried at the start of a step; () = all of it
+        self.newton = "primal"  # or "pd": the hybrid primal-dual Newton of ``linalg.pdnewton``
+        self.pd_threshold = 1.1
+        self.stiff = np.zeros(mesh.Ne, bool)  # elements with a power law (the only ones linearised through the inverse law)
+        for r, lw in self.laws.items():
+            self.stiff[self.rsel[r]] = isinstance(lw, PowerLaw)
         self.linear = "direct"  # a dense solve at every Newton iteration; "krylov": GMRES with a kept factorisation (no faster at 900 unknowns)
         self.krylov = dict(eta=1e-9, m=30, refresh=10)
         # compressed path: forcing by Eisenstat-Walker's second choice, eta_0 at the first Newton iteration of a step, then
         # clip(gamma (|r_k| / |r_k-1|)^2, eta_min, eta_max) with its safeguard (the research code's measured setting); the
         # Krylov basis; and when the sparse factorisation is replaced: when GMRES needs more than max(refresh, drift x what
         # it needed with that factorisation when new), or dt has changed by dt_change
-        self.krylov_compressed = dict(eta_0=1e-2, eta_max=0.1, eta_min=1e-7, gamma=0.9, m=200, refresh=15, drift=1.6, dt_change=0.3)
+        self.krylov_compressed = dict(eta_0=1e-2, eta_max=0.1, eta_min=1e-7, gamma=0.9, m=200, refresh=15, drift=1.6, dt_change=0.3, floor=1e-13,
+                                      always=False)  # fmt: skip
+        self._scale = 0.0  # size of the terms of the residual at the current iterate (set by the Newton loops)
         self._slu = None
         self._eta = None
         self._lu = None
-        self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0)
+        self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0, dual_elements=0)
         self.setup_s = time.time() - tw
         self.update_kc(np.zeros(3))
         if verbose:
@@ -148,6 +158,51 @@ class Model3D:
             E[el], dE[el] = law.E(s[el], self.kc[el], self.aux[el] if hasattr(law, "aux") else None)
         return E, dE
 
+    # ---- the law as the Newton iterations want it: element fields g = grad T (n, 3), |g| = |K|
+    def law(self, g):
+        """E (n, 3), a, b, e with dE/dg = a I + b e e^T."""
+        s = np.sqrt(np.sum(g * g, axis=1) + (1e-6 * self.kc) ** 2)
+        E, dE = self._law(s)
+        rho = E / s
+        return rho[:, None] * g, rho, dE - rho, g / s[:, None]
+
+    def law_magnitude(self, s):
+        return self._law(np.asarray(s, float))[0]
+
+    def inverse(self, Ev):
+        """g with E(g) = Ev, and the forward law's tangent there: Newton on ln |K| per element (the laws are
+        monotone), started from the power law's own inverse where there is one."""
+        En = np.maximum(np.linalg.norm(Ev, axis=1), 1e-300)
+        ls = np.log(self.kc)
+        for r, lw in self.laws.items():
+            el = self.rsel[r]
+            if isinstance(lw, PowerLaw):
+                ls[el] = np.log(self.kc[el]) + np.log(np.maximum(En[el] / lw.Ec, 1e-300)) / lw.n
+        for _ in range(40):
+            sv = np.exp(ls)
+            E, dE = self._law(sv)
+            st = np.clip((E - En) / np.maximum(dE * sv, 1e-300), -2.0, 2.0)
+            ls -= st
+            if np.max(np.abs(st)) < 1e-13:
+                break
+        sv = np.exp(ls)
+        E, dE = self._law(sv)
+        e = Ev / En[:, None]
+        rho = E / sv
+        return sv[:, None] * e, rho, dE - rho, e
+
+    def _F(self, Ev):
+        """sum_e A_e G^T E on unknowns and terminals."""
+        return self.QT @ sum(Gc.T @ (self.mesh.area * Ev[:, c]) for c, Gc in enumerate(self.mesh.Gc))
+
+    def _assemble(self, Ev, a, b, e):
+        """F and the Jacobian for the tangent a I + b e e^T, on unknowns and terminals."""
+        m = self.mesh
+        J = sum(Gc.T @ sp.diags(m.area * a) @ Gc for Gc in m.Gc)
+        Ge = sum(sp.diags(e[:, c]) @ Gc for c, Gc in enumerate(m.Gc))
+        J = J + Ge.T @ sp.diags(m.area * b) @ Ge
+        return self._F(Ev), (self.QT @ J @ self.Q).tocsr()
+
     def resistive(self, x):
         """F and its Jacobian (sparse) on unknowns and terminals, the magnitude of K and E per triangle, for the
         full state x (unknowns, then terminal currents)."""
@@ -164,24 +219,105 @@ class Model3D:
         return self.Q.T @ F, (self.Q.T @ J @ self.Q).tocsr(), s, E
 
     # ------------------------------------------------------------------------------------------- one step
-    def step(self, x_old, B_old, B_new, dt, I_new=None, x_guess=None, tol=1e-8, maxit=60):
+    def _start(self, x_old, x_last, x_guess, rhs0, dt, I_new):
+        """The starting point of the Newton iteration: on the line from the last state to the extrapolated
+        guess, the point with the smallest residual among ``predictor_fractions``. The full extrapolation
+        pushes elements at a moving front above Kc, where E ~ (K / Kc)^n is far too large and primal Newton
+        comes back by a factor 1/e in the residual per iteration only; no extrapolation wastes what it knows
+        about the smooth part. Costs one product with M (two in a BDF2 step)."""
+        N = self.N
+
+        def terminals(v):
+            v = v.copy()
+            if self.nt:
+                v[N:] = 0.0 if I_new is None else np.asarray(I_new, float)
+            return v
+
+        if x_guess is None:
+            return terminals(x_old)
+        if not len(self.predictor_fractions):
+            return terminals(x_guess)
+        x0 = terminals(x_last)
+        d = x_guess - x_last
+        d[N:] = 0.0
+        if not np.any(d):
+            return x0
+        M0 = self.Mv(x0 - x_old) / dt if np.any(x0 != x_old) else 0.0
+        Md = self.Mv(d) / dt
+        best, xb = None, None
+        for th in self.predictor_fractions:
+            xt = x0 + th * d
+            f = float(np.linalg.norm((M0 + th * Md + self._F(self.law(self.mesh.grad(self.Q @ xt))[0]) + rhs0)[:N]))
+            if best is None or f < best:
+                best, xb = f, xt
+        return xb
+
+    def _step_pd(self, x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit):
+        """``step`` with the hybrid primal-dual Newton: elements above the threshold are linearised through the
+        inverse law (``linalg.pdnewton``). No line search: the step is capped at |dK| <= 2 Kc only."""
+        m, N = self.mesh, self.N
+        rhs0 = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
+        x = self._start(x_old, x_last, x_guess, rhs0, dt, I_new)
+        ds = DualState(self, m.grad(self.Q @ x_last), self.pd_threshold)
+        n0 = float(np.linalg.norm(rhs0[:N]))
+        nN, ok = 0, False
+        dxf = np.zeros(len(x))
+        Mx = self.Mv(x - x_old) / dt
+        f_prev = None
+        for _ in range(maxit):
+            Em, a, b, e, Et = ds.model(m.grad(self.Q @ x))
+            F, J = self._assemble(Em, a, b, e)
+            r = Mx + F + rhs0
+            f0 = float(np.linalg.norm(r[:N]))
+            self._scale = float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + n0)
+            # the true residual at rounding: the primal solution, whatever the linearisation points
+            if nN and float(np.linalg.norm((Mx + self._F(Et) + rhs0)[:N])) < 1e-11 * self._scale:
+                ok = True
+                break
+            dxf[:N] = self._solve(dt, J[:N][:, :N].tocsc(), -r[:N], None if f_prev is None else f0 / f_prev)
+            f_prev = f0
+            dg = m.grad(self.Q @ dxf)
+            ratio = float((np.linalg.norm(dg, axis=1) / self.kc).max(initial=0.0))
+            lam = 1.0 if ratio < 2.0 else 2.0 / ratio
+            cons = ds.update(dg, lam)
+            x = x + lam * dxf
+            Mx = Mx + lam * self.Mv(dxf) / dt
+            nN += 1
+            if ratio < tol and lam == 1.0 and cons < 1e-6:
+                ok = True
+                break
+        F, J, s, E = self.resistive(x)
+        r = Mx + F + rhs0
+        self.stats["newton"] += nN
+        self.stats["dual_elements"] += ds.n_dual
+        return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
+
+    def step(self, x_old, B_old, B_new, dt, I_new=None, x_guess=None, tol=1e-8, maxit=60, x_last=None):
         """Implicit Euler step for the full state x (unknowns, then the terminal currents, which are set to
         I_new): rows of the unknowns of  Mall (x - x_old) / dt + F(x) + b (B_new - B_old) / dt = 0.
         (A BDF2 step is this step from combined old values over a shortened interval, see
-        ``em2d.Model2D._bdf2``.) Returns x, info (newton, ok, s, E per triangle, V: the same expression on the
-        terminal rows, the voltage along each terminal's sheet per period)."""
+        ``em2d.Model2D._bdf2``.) x_guess: an extrapolated state, x_last: the last accepted state (default
+        x_old); the iteration starts between the two, see ``_start``. Returns x, info (newton, ok, s, E per
+        triangle, V: the same expression on the terminal rows, the voltage along each terminal's sheet per
+        period)."""
+        x_last = x_old if x_last is None else x_last
+        if self.newton == "pd":
+            return self._step_pd(x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit)
         m, N = self.mesh, self.N
-        x = (x_old if x_guess is None else x_guess).copy()
-        if self.nt:
-            x[N:] = 0.0 if I_new is None else np.asarray(I_new, float)
         rhs0 = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
+        x = self._start(x_old, x_last, x_guess, rhs0, dt, I_new)
+        n0 = float(np.linalg.norm(rhs0[:N]))
 
-        def res(xx):
+        def res(xx, Mx):
             F, J, s, E = self.resistive(xx)
-            return self.Mv(xx - x_old) / dt + F + rhs0, J, s, E
+            return Mx + F + rhs0, J, s, E, float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + n0)
 
-        r, J, s, E = res(x)
-        f0 = np.linalg.norm(r[:N])
+        def fnorm(xx, Mx):  # the norm of the residual alone: no Jacobian, no product with M
+            return float(np.linalg.norm((Mx + self._F(self.law(m.grad(self.Q @ xx))[0]) + rhs0)[:N]))
+
+        Mx = self.Mv(x - x_old) / dt
+        r, J, s, E, self._scale = res(x, Mx)
+        f0 = float(np.linalg.norm(r[:N]))
         nN, ok = 0, False
         dxf = np.zeros(len(x))
         f_prev = None
@@ -191,20 +327,20 @@ class Model3D:
             dk = np.linalg.norm(m.grad(self.Q @ dxf), axis=1) / self.kc
             ratio = float(dk.max(initial=0.0))
             nN += 1
+            Md = self.Mv(dxf) / dt  # the one product of the iteration: every step length shares it
             if ratio < tol:
-                x = x + dxf
-                r, J, s, E = res(x)
+                x, Mx = x + dxf, Mx + Md
+                r, J, s, E, self._scale = res(x, Mx)
                 ok = True
                 break
             lam = 1.0 if ratio < 2.0 else 2.0 / ratio
-            for ls in range(12):
-                xt = x + lam * dxf
-                rt, Jt, st, Et = res(xt)
-                ft = np.linalg.norm(rt[:N])
-                if ft <= (1.0 - 1e-4 * lam) * f0 or ls == 11:
+            for _ls in range(11):
+                if fnorm(x + lam * dxf, Mx + lam * Md) <= (1.0 - 1e-4 * lam) * f0:
                     break
                 lam *= 0.5
-            x, r, J, s, E, f0 = xt, rt, Jt, st, Et, ft
+            x, Mx = x + lam * dxf, Mx + lam * Md
+            r, J, s, E, self._scale = res(x, Mx)
+            f0 = float(np.linalg.norm(r[:N]))
         self.stats["newton"] += nN
         return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
 
@@ -235,9 +371,11 @@ class Model3D:
             self._slu = [spla.splu((self.Mn / dt + J).tocsc(), permc_spec="MMD_AT_PLUS_A"), dt, None]
             self.stats["factorisations"] += 1
 
-        if self._slu is None or abs(dt / self._slu[1] - 1.0) > kr["dt_change"]:
+        if self._slu is None or abs(dt / self._slu[1] - 1.0) > kr["dt_change"] or kr["always"]:
             factor()
-        solve = lambda: fgmres(op, lambda v: self._slu[0].solve(v), rhs, eta, kr["m"], atol=1e-14 * float(np.linalg.norm(rhs)) + 1e-300)
+        # the floor of the residual is the rounding of its terms, which cancel: it scales with them and not with
+        # a right-hand side that Newton has already driven to zero
+        solve = lambda: fgmres(op, lambda v: self._slu[0].solve(v), rhs, eta, kr["m"], atol=kr["floor"] * self._scale + 1e-300)
         first_use = self._slu[2] is None
         y, its, ok, _ = solve()
         self.stats["gmres"] += its
@@ -274,7 +412,7 @@ class Model3D:
             return sla.lu_solve(self._lu, rhs, check_finite=False)
         kr = self.krylov
         y, its, ok, _ = fgmres(lambda v: self.M @ v / dt + J @ v, lambda v: sla.lu_solve(self._lu, v, check_finite=False), rhs, kr["eta"], kr["m"],
-                               atol=1e-14 * float(np.linalg.norm(rhs)) + 1e-300)  # fmt: skip
+                               atol=1e-14 * self._scale + 1e-300)  # fmt: skip
         self.stats["gmres"] += its
         if not ok or its > kr["refresh"]:
             factor()
@@ -391,7 +529,7 @@ class Model3D:
             if bdf and hist_ok and h <= 2.0 * dt_prev * (1.0 + 1e-12):
                 c1, c2, a0 = Model2D._bdf2(h, dt_prev)
                 xo, Bo, he = c1 * x + c2 * x_prev, c1 * Bt + c2 * B_prev, h / a0
-            xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=x if guess is None else guess)
+            xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=x if guess is None else guess, x_last=x)
             if not info["ok"]:
                 self.kc = kc_save
                 nrej += 1

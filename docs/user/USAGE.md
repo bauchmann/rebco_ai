@@ -411,8 +411,10 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `rebco_ai.linalg.hmat_point`); `rect_mesh(..., periodic=True)` is one period of an endless strip, whose
   second edge is a terminal: `model.run(None, t_end, currents=lambda t: np.array([I(t)]))`.
 - `Model3D(mesh, law, compress={})` for more than a few thousand triangles (`compress=dict(tol=1e-7)`).
-- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.23.0): Kc from the self field, contacts, iron,
-  heat, the primal-dual Newton.
+- `model.newton = "pd"` before a run: the hybrid primal-dual Newton, for heavy steps (elements far above Kc)
+  and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).
+- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.24.0): Kc from the self field, contacts, iron,
+  heat.
 
 ## Large models: compressed operators
 

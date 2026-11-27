@@ -253,6 +253,24 @@ solutions to 1e-7 or better. It was not ported with the 2D solver (the 2D resear
 what was said here and to the user, that nothing reduces the Newton count, was wrong. It comes with the 3D
 port (`linalg`), after which it can be tried on the 2D sheets.
 
+**Ported and measured in 3D (0.24.0), and the larger finding is about the predictor.** `linalg.pdnewton` is in
+and `em3d.Model3D.newton = "pd"` uses it: it pays on heavy steps and with transport current (467 -> 326
+iterations at 0.9 Ic) and gains nothing where no element goes far above Kc, the research code's own finding.
+But most of the slow phase did not come from Newton at all: **the linear extrapolation that starts a step pushes
+the elements at a moving front above Kc**, and the iteration spends 8 of its 14 iterations coming back by 1/e
+each. Starting from the fraction of the extrapolation with the smallest residual (1, 1/2, 1/4 or 0) takes the 3D
+strip from 172 to 134 iterations (field ramp) and from 732 to 442 (AC), with the same solution. The 2D model
+has the same extrapolation, and on this benchmark's development mesh (3 x 20, first ramp and flat top, 194
+steps):
+
+| start of a step | Newton iterations | GMRES | factorisations | wall |
+|---|---|---|---|---|
+| the full extrapolation (as shipped) | 1244 | 10 745 | 148 | 162 s |
+| half of it | 936 | 7494 | 95 | 112 s |
+| none (the last state) | 1084 | 8658 | 113 | 124 s |
+
+Ramp loss, total loss and b3 equal in all digits printed (102 923.7092 J/m, 118 478.4435 J/m, -25.83737).
+
 ## Which loss book: Euler's, Euler's plus its numerical dissipation, or the trapezoid (2026-11-26)
 
 Implicit Euler's energy identity for a step is

@@ -4,6 +4,32 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.24.0 (3D: where Newton starts, the hybrid primal-dual Newton, a floor for the linear solves)
+
+- **The extrapolated starting point of a step was costing iterations, not saving them.** Extrapolating the last
+  two states pushes the elements at a moving front above Kc, where E ~ (K / Kc)^n is far too large, and Newton
+  then comes back by a factor 1/e in the residual per iteration (8 of the 14 iterations of a step, measured).
+  The step now starts at the fraction (1, 1/2, 1/4, 0) of the extrapolation with the smallest residual
+  (`Model3D.predictor_fractions`; `()` restores the full extrapolation). Same solutions; Newton iterations
+  on the strip of 12 288 triangles 172 -> 134 (field ramp) and 732 -> 442 (one period of AC), run time
+  11.8 -> 9.1 s and 56 -> 34 s (research code: 21.5 s and 91 s). **The 2D model still has the full
+  extrapolation**; on the 14 T benchmark's development mesh half of it needs 936 Newton iterations where all of
+  it needs 1244 (112 s against 162 s, same result).
+- **`Model3D.newton = "pd"`: the research code's hybrid primal-dual Newton**, elements above 1.1 Kc linearised
+  through the inverse law. It is an option, not the default. Measured Newton iterations, safeguarded start /
+  with "pd": field ramp 141 / 134, AC at 0.8 of full penetration 303 / 311, AC at twice that with coarse steps
+  187 / 155, transport current at 0.9 Ic 467 / 326. So: use it for heavy steps and for transport current; it
+  gains nothing where no element goes far above Kc. On the compressed path it costs more preconditioner
+  factorisations (the tangent of the dual elements moves): 34 s primal against 35 s on the AC strip. The
+  research code's own two Newtons on that strip: 91 s primal, 136 s primal-dual.
+- **With a transport current the first Newton step still overshoots** (the change of the terminal current is
+  not in the starting point); the research code's inductive predictor for that is not ported.
+- **The compressed GMRES has an absolute floor now** (`krylov_compressed["floor"]` = 1e-13 of the size of the
+  residual's terms). Without it the last Newton iteration of a step asked for a residual below the rounding
+  of the products; no failure was seen from it on the primal path, but each cost 5 to 15 iterations for
+  nothing, and the primal-dual Newton, which iterates on after the residual is at zero, failed on it.
+- **One product with M per Newton iteration, whatever the line search does** (it used one per trial length).
+
 ## 0.23.0 (3D: the compressed model)
 
 - **`Model3D(compress={})` is the path for more than a few thousand triangles.** Same equations; the
@@ -15,8 +41,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   triangles), of which the far field's low-rank factors are the larger part (397 MB at 57 600 triangles: the
   product is bound by memory traffic). The levers not pulled yet: single-precision factors, nested bases
   (H2) or a fast multipole far field, and the GPU.
-- **The Newton count is the research code's primal one, not its primal-dual one**: 172 iterations where its
-  hybrid Newton needs 150 on the same steps. The hybrid Newton is not ported yet.
+- (The Newton count was 172 iterations here against 150 of the research code's hybrid Newton; see 0.24.0.)
 - **The preconditioner's near field is cut at 2 triangle sizes with the shifted kernel** (`pc_factor`, `shift`).
   On single sheets both the plain and the shifted cut are positive definite; the research code needed the
   shift for stacks of many tapes, which are not tested here yet.

@@ -72,7 +72,9 @@ Proposed order, each stage with its reference test and its runtime against the r
       ring against the axisymmetric solver within 0.5 %, the research code to 2.5e-10. 0.22.0: mirror and
       periodic images, endless strips with transport current against the 2D solver within 1 %, and the
       point-kernel H-matrix. 0.23.0: the compressed model, twice as fast as the research code on a strip of
-      12 288 triangles. Next: Kc from the self field, the primal-dual Newton, striated tapes.) Surface-T solver for one conductor or a few: `surfT`, `surfT_img`, `surfT_fast` (images, transport
+      12 288 triangles. 0.24.0: the safeguarded start of the Newton iteration (22 to 40 % fewer iterations) and the
+      primal-dual Newton as an option; 2.4 to 2.7 times the research code's speed on that strip. Next: Kc from
+      the self field, striated tapes.) Surface-T solver for one conductor or a few: `surfT`, `surfT_img`, `surfT_fast` (images, transport
       current, waveforms, AC loss, moment). References: Brandt-Indenbom strip in 3D (A1), image sums (A3),
       striated tape against the 2D long-tape result (B1), the research code's regression tests
 - [ ] 2. Resistive contacts between sheets with the exact mortar (`surfT_contact`, `mortar`): B2, B3

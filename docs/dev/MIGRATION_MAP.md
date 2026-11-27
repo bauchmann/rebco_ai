@@ -41,7 +41,7 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `striation/hmat_img.py` | 246 | H-matrix over image sums | merge into `hmat` | | same |
 | `striation/pcsolve.py` | 282 | sparse factorisation back-ends for the preconditioners | port | | |
 | `striation/coarse.py` | 128 | two-level preconditioner for strand problems | port | | |
-| `striation/pdnewton.py` | 86 | primal-dual Newton for the power law | port | | |
+| `striation/pdnewton.py` | 86 | primal-dual Newton for the power law | port | `linalg/pdnewton.py` (0.24.0), used by `em3d.Model3D.newton = "pd"` | `tests/unit/test_em3d_newton.py` |
 | `striation/stepctl.py` | 98 | error-driven step control | port | `tests/test_stepctl.py` | losses from the trapezoid book, not implicit Euler's |
 | — | | GMRES wrapper (new) | new | | never discard `info`; nonzero `atol`; restart sized by memory; LU retirement at 1.6 × base iterations; staleness keyed on dt, not hd |
 
@@ -453,5 +453,7 @@ Kept from the research code because it was measured there: Eisenstat-Walker forc
 gamma 0.9, safeguard), the shifted near kernel for the preconditioner, replacing a factorisation at 1.6 times
 the iterations it needed when new. Different: flexible GMRES on the true residual without restart
 (`linalg.gmres`) instead of scipy's restarted GMRES; the near-field product in parallel; one H-matrix class.
-Not ported yet: the hybrid primal-dual Newton (`pdnewton`), the factorisation back-ends (`pcsolve`: PARDISO,
-CHOLMOD), error-driven steps in 3D.
+The hybrid primal-dual Newton (`pdnewton`) is an option since 0.24.0 (`newton = "pd"`); the default is the
+primal Newton from a safeguarded starting point, which the research code does not have.
+Not ported yet: the factorisation back-ends (`pcsolve`: PARDISO, CHOLMOD), error-driven steps in 3D, the
+inductive predictor for a first step with transport current.
