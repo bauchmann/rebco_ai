@@ -91,7 +91,7 @@ class CompressedInductance:
         out = np.zeros((self.mesh.Ne, 3))
         for C, H, cs in self.group.values():
             Qd = np.ascontiguousarray(K[:, cs])
-            out[:, cs] = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if self.mesh.Ne > 4000 else C @ Qd)
+            out[:, cs] = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if C.nnz > 200_000 else C @ Qd)
         self.n_matvec += 1
         return out
 

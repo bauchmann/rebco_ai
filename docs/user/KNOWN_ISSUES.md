@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.29.0 (3D: helical cable meshes)
+
+- **`em3d.cables.helical_tapes`**: striated tapes wound on a round or oblong core, one period with a seam;
+  regions 0 (filaments, bridges) and 1 (grooves). With `periodic_images(info["period"], K, axis=2)` it is the
+  endless cable. The research code's mesh, node for node; an AC run on it reproduces the research solver to
+  7e-10 (round and oblong core, dense and compressed).
+- **No measured cable is in the repository.** The test uses generic dimensions. The SCSC benchmark waits for
+  the citation of its measurements (`docs/dev/REVIEW_2026-11-27.md`, decision 1).
+- **Speed:** 12.9 s against 25.4 s for the research code at 3312 triangles (50 steps). At 14 112 triangles the
+  new run takes 6 + 71 s; the research code's time at that size was still being measured when this was
+  written (`docs/dev/profile_3d/time_cable.py nfil=10 cf=4 ns=48 old=...`).
+- **A cable is the expensive geometry for the compressed operator:** long thin triangles make most pairs
+  "near" (640 near pairs per triangle at 3312 triangles) and the far field compresses 4 to 7 times only
+  (278 MB at 14 112 triangles, 73 MB for a flat strip of the same count). The near product now runs in
+  parallel whenever the near matrix is large (it was single-threaded below 4000 triangles: 3.4 ms -> 0.6 ms).
+- Not ported yet: several layers (`cable_layers`), the strand model with contacts between tapes (`surfT_pc`),
+  the small-signal frequency response for coupling time constants (`ac_tools`).
+
 ## 0.28.0 (3D: coils as sources)
 
 - **`Model3D(mesh, law, sources=[coil, ...])` with `run(..., source_currents=lambda t: ...)`**: a source field

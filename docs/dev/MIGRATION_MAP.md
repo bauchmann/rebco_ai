@@ -90,7 +90,7 @@ not public.
 | Old module | Lines | Purpose | Status | Reference test |
 |---|---|---|---|---|
 | `striation/surfT.py` (mesh part) | 247 | `SurfaceMesh` and basis | port (split from the solver) | |
-| `striation/cable_mesh.py` | 113 | helical CORC / SCSC / oblong (stadium) tapes, filaments | port | G3, G4 |
+| `striation/cable_mesh.py` | 113 | helical CORC / SCSC / oblong (stadium) tapes, filaments | ported 0.29.0 (`em3d/cables.py`), same nodes and triangles | `tests/unit/test_em3d_cables.py` (research solver to 7e-10) |
 | `striation/corcN.py` (mesh part), `cable_layers.py` | 398 + 68 | N-layer CORC/SCSC cells | port | G6, G7, `tests/test_corcN_panel.py` |
 | `striation/roebel_mesh.py` | 247 | stack and Roebel cables, ribbon strands | port | G2 |
 | `striation/t2_mesh.py` | 119 | T² transposed-tape cable | port | G5 |
