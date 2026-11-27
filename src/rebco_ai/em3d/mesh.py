@@ -196,6 +196,22 @@ def rect_mesh(xe, ye, transform=None, region=None, periodic=False):
     return SurfaceMesh(nodes, np.array(tris), None if reg is None else np.array(mat), merge=merge)
 
 
+def join_meshes(parts, regions=None):
+    """One mesh from several: the nodes and triangles of ``parts`` (SurfaceMesh) one after the other, seams
+    kept, nothing merged between the parts (they stay separate sheets; coupling between them is by the
+    inductance and by ``contacts``). regions: None keeps each part's own region numbers; "part" gives the
+    triangles of part k the region k; or a list with one region number per part."""
+    off = np.cumsum([0] + [m.N for m in parts])
+    if regions is None:
+        reg = np.concatenate([m.region for m in parts])
+    else:
+        ids = range(len(parts)) if isinstance(regions, str) and regions == "part" else regions
+        reg = np.concatenate([np.full(m.Ne, int(r)) for m, r in zip(parts, ids, strict=True)])
+    merge = [m.merge + o for m, o in zip(parts, off, strict=False) if len(m.merge)]
+    return SurfaceMesh(np.vstack([m.p for m in parts]), np.vstack([m.t + o for m, o in zip(parts, off, strict=False)]), reg,
+                       merge=np.vstack(merge) if merge else None)  # fmt: skip
+
+
 def annulus_mesh(r_in, r_out, nr=8, nt=48, grade=0.0):
     """Flat ring r_in <= r <= r_out in the plane z = 0, normal +z: nr rings of elements, nt around. ``grade``
     in [0, 1) refines towards both rims, as ``em2d.Sheet`` does. Its inner rim is a hole."""

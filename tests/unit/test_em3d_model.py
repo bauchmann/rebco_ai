@@ -20,7 +20,7 @@ import pytest
 
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d.circuit import Diagonal
-from rebco_ai.em3d import MU0, Model3D, SurfaceMesh, annulus_mesh, operators, rect_mesh
+from rebco_ai.em3d import MU0, Model3D, SurfaceMesh, annulus_mesh, join_meshes, operators, rect_mesh
 from rebco_ai.linalg.hmat_point import mirror_images, periodic_images
 from rebco_ai.materials.critical_current import KcConst, KcKim
 from rebco_ai.materials.sheet import Ohmic, PowerLaw
@@ -275,3 +275,31 @@ def test_two_tapes_by_mirror_image():
     assert half_model.images.n == 2 and half_model.images.W[:, 1].tolist() == [1.0, -1.0, -1.0]  # s det(R) R_cc
     with pytest.raises(ValueError, match="identity exactly once"):
         Model3D(one, law, images=[(np.diag([-1.0, 1.0, 1.0]), np.zeros(3), 1.0)])
+
+
+def test_striated_tape_against_the_2d_solver():
+    """Reference B1 of the research code: an endless tape cut into 4 filaments of 0.94 mm by grooves of 80 um,
+    in a perpendicular AC field of about twice a filament's penetration scale. In 3D four periodic strips in
+    one mesh (four sheets, each with a terminal held at zero current: the filaments are not connected), in 2D
+    four sheets per unit length with zero current each. Loss per length and cycle: measured +0.15 % with a
+    chain of 21 mm, +0.09 % with 61 mm (the research code quoted 1 to 3 %). The unstriated tape of the same
+    width loses 4.2 times as much, so the comparison sees the striation."""
+    nf, wf, gr, Kc, L = 4, 0.94e-3, 0.08e-3, 2e4, 1e-3
+    law = PowerLaw(KcConst(Kc), n=25.0)
+    x0 = [-(nf * wf + (nf - 1) * gr) / 2 + k * (wf + gr) for k in range(nf)]
+    mk = lambda k: Sheet((x0[k], 0.0), (x0[k] + wf, 0.0), law, group=k, ne=10, grade=0.6)
+    B0 = MU0 * Kc
+    Bf = lambda t: B0 * np.sin(2 * np.pi * t)
+    m2 = Model2D([mk(k) for k in range(nf)], [dict(circuit=k, weight=1.0) for k in range(nf)])
+    m2.Bext = lambda t: (0.0, Bf(t))
+    o2 = m2.run(lambda t: np.zeros(nf), 1.25, record=[1.25], dt_max=0.01, dt_plateau=(0.01, 1.0))[-1]
+    w = nf * wf + (nf - 1) * gr
+    mu = Model2D([Sheet((-w / 2, 0.0), (w / 2, 0.0), law, group=0, ne=40, grade=0.6)], [dict(circuit=0, weight=1.0)])
+    mu.Bext = lambda t: (0.0, Bf(t))
+    ou = mu.run(lambda t: np.zeros(1), 1.25, record=[1.25], dt_max=0.01, dt_plateau=(0.01, 1.0))[-1]
+    mesh = join_meshes([rect_mesh(x0[k] + wf * mk(k).s, np.linspace(0.0, L, 5), periodic=True) for k in range(nf)], regions="part")
+    assert (mesh.n_sheets, mesh.n_terminals, mesh.n_holes) == (4, 4, 0) and list(np.unique(mesh.region)) == [0, 1, 2, 3]
+    m3 = Model3D(mesh, {k: law for k in range(nf)}, images=periodic_images(L, 10, axis=1))
+    o3 = m3.run(lambda t: np.array([0.0, 0.0, Bf(t)]), 1.25, record=[1.25], dt_max=0.01)[-1]
+    assert o3["Q"] / L == pytest.approx(o2["Q"], rel=0.01)
+    assert np.all(o3["I"] == 0.0) and ou["Q"] > 3.5 * o2["Q"]
