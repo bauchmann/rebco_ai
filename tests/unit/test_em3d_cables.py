@@ -32,7 +32,9 @@ def cable(flat=0.0, **over):
 def test_mesh_of_helical_tapes():
     mesh, info = cable()
     c = REF["cases"]["round"]
-    assert np.abs(mesh.p - np.array(c["p"])).max() == 0.0 and np.array_equal(mesh.t, np.array(c["t"]))  # the research code's mesh
+    # the research code's mesh: the same triangles, the nodes to rounding (sines and cosines differ in the last
+    # bit between ARM and x86_64; the first version of this test asked for equality and failed on the CI)
+    assert np.abs(mesh.p - np.array(c["p"])).max() < 1e-12 * GEO["p"] and np.array_equal(mesh.t, np.array(c["t"]))
     assert np.array_equal(mesh.region == 0, np.array(c["sc"]) == 1)
     assert (mesh.n_sheets, mesh.n_terminals, mesh.n_holes) == (3, 3, 0)  # every tape: a rim and a terminal
     assert info["period"] == GEO["p"] and info["strand_length"] == pytest.approx(np.hypot(GEO["p"], 2 * np.pi * GEO["R"]))
