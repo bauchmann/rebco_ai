@@ -67,10 +67,22 @@ class Model3D:
     near_factor, self_term, sub_factor: see ``operators.laplace_dense``.
     compress: None (dense matrices: a few thousand triangles) or a dict of options for the compressed operator
     (``compressed.CompressedInductance``: tol, pc_factor, shift, threads, leaf, eta; {} for the defaults). The
-    Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field."""
+    Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field.
+    tape_direction: (Ne, 3) or (3,) or a function of the centroids: the direction ALONG the tape at every
+    triangle, for laws that are not mirror symmetric in the field angle (a measured fit with a tilted ab peak,
+    ``sheet.KcFromFit(fit, signed=True)``). The law then receives the tangential field with the sign of its
+    component along w = n x direction, the tape's width (as ``em2d.Sheet`` does with t from p1 to p2: a 2D
+    sheet with face=+1 is a tape whose direction is t x n). Reversing the direction mirrors the angle (the
+    tape turned end for end); which side the REBCO is on does not matter (n and w change sign together).
+    Laws of |Bt| and |Bn| do not notice. angle_plane: "tangent" (default): the tangential field is ALL of
+    the field in the tape's plane, the part along the tape included (the angle is that between B and the
+    normal); "transverse": the angle is that of the components across the tape and along the normal only,
+    with the whole |B| (the research code's ``sigma_c_signed``: a field along the tape then counts as if it
+    stood where the rest of the field stands)."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
-                 self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None, lumped_inductance=None, iron=None):  # fmt: skip
+                 self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None, lumped_inductance=None, iron=None,
+                 tape_direction=None, angle_plane="tangent"):  # fmt: skip
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -84,6 +96,17 @@ class Model3D:
         else:
             self.laws = {regions[0]: law}
         self.rsel = {r: np.nonzero(mesh.region == r)[0] for r in self.laws}
+        self.wdir = None  # the width direction of the tape per triangle, for signed field angles
+        if angle_plane not in ("tangent", "transverse"):
+            raise ValueError("angle_plane is \"tangent\" or \"transverse\"")
+        self.angle_plane = angle_plane
+        if tape_direction is not None:
+            d = np.asarray(tape_direction(mesh.cent) if callable(tape_direction) else tape_direction, float)
+            w = np.cross(mesh.n, np.broadcast_to(d, mesh.n.shape))
+            nw = np.linalg.norm(w, axis=1)
+            if np.any(nw < 1e-6 * np.linalg.norm(np.broadcast_to(d, mesh.n.shape), axis=1)) or not np.all(np.isfinite(w)):
+                raise ValueError("tape_direction: a direction along the normal of its triangle (or zero) gives no width direction")
+            self.wdir = w / nw[:, None]
         self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor)
         self.images = operators.Images(images)
         # The state x: [T at the unknown nodes and holes (nT) | psi (npsi) | V (nV) | volume (nvol) | terminal
@@ -103,6 +126,7 @@ class Model3D:
         pad = lambda Mat, c0: sp.hstack([sp.csr_matrix((Mat.shape[0], c0)), Mat, sp.csr_matrix((Mat.shape[0], nd - c0 - Mat.shape[1]))]).tocsr()
         Q = sp.hstack([mesh.Q[:, : self.nT], sp.csr_matrix((Nn, self.npsi + self.nV + self.nvol)), mesh.Q[:, self.nT :]]).tocsr()
         self.Q, self.QT = Q, Q.T.tocsr()  # T at the nodes = Q x
+        self._Qstrand = sp.hstack([mesh.Qstrand[:, : self.nT], sp.csr_matrix((len(mesh.strands), self.npsi + self.nV + self.nvol)), mesh.Qstrand[:, self.nT :]]).tocsr()
         self.Ppsi, self.PV = pad(psi_map[:Nn], self.nT), pad(V_map[:Nn], self.nT + self.npsi)  # psi, V at the sheets' nodes
         self.Ppsi_v, self.PV_v = pad(psi_map[Nn:], self.nT), pad(V_map[Nn:], self.nT + self.npsi)  # and at the volume's
         # the electrodes that carry a current: the state entry that is their potential, and the vector that puts
@@ -193,7 +217,21 @@ class Model3D:
                 a = 0.5 * np.cross(np.eye(3)[k][None, :], volume.cent) * volume.vol[:, None]
                 self.b_all[:, k] += sum(Dv[c].T @ a[:, c] for c in range(3))
         self.hole_area = np.array([self._hole_area(lp) for lp in mesh.holes]).reshape(-1, 3)
-        self.b_all[mesh.n_int : mesh.nfree] += self.hole_area
+        self.b_all[mesh.n_int : mesh.n_int + mesh.n_holes] += self.hole_area
+        if mesh.n_shared:
+            # Joined strands: the difference of two strands' voltages has the flux BETWEEN the strands in it, which
+            # neither sheet's surface holds. With int K . A instead, in a gauge that does not depend on the
+            # coordinate along the period d (so that it is periodic):  A = (B . d) d x r / 2 + d ((d x B) . r).
+            # For closed currents (interior nodes, holes) the two forms agree; they differ in the columns of the
+            # strands' currents, where this one refers every strand's voltage to the axis through the origin.
+            if mesh.period is None:
+                raise ValueError("joined strands (parallel) need an endless mesh with one period")
+            d = mesh.period / np.linalg.norm(mesh.period)
+            cols = np.r_[mesh.n_int + mesh.n_holes : mesh.nfree, self.N : nd]
+            for k in range(3):
+                e = np.eye(3)[k]
+                a = (0.5 * (e @ d) * np.cross(d[None, :], mesh.cent) + np.outer(mesh.cent @ np.cross(d, e), d)) * mesh.area[:, None]
+                self.b_all[cols, k] = sum(self.SxT[c] @ a[:, c] for c in range(3))[cols]
         if self.npsi:  # the part of the current with a divergence: int grad psi . A, A = 1/2 B x r
             for k in range(3):
                 a = 0.5 * np.cross(np.eye(3)[k][None, :], mesh.cent) * mesh.area[:, None]
@@ -387,6 +425,16 @@ class Model3D:
             edges += [(int(sk[0]), int(b_)) for b_ in np.concatenate([sk, sl])]
             self.contacts.append(dict(regions=(k, l_), rho=float(c["rho"]), area=float(quad["w"].sum()), quad=quad, tk=tk, tl=tl, gap=c.get("gap"),
                                       cosmin=float(c.get("cosmin", 0.7)), gap_min=float(c.get("gap_min", 0.0)), oneside=bool(c.get("oneside", False))))  # fmt: skip
+        # Endless strands in contact must be joined: the potential difference across a contact has to be periodic,
+        # which it is only if both strands have the same voltage per period (``SurfaceMesh(parallel=)``).
+        group_of = {k: j for j, g in enumerate(m.terminal_strands) for k in g}
+        strand_sheet = {}
+        for k, lp in enumerate(m.strands):
+            strand_sheet.setdefault(int(sheet[lp[0]]), []).append(k)
+        for a_, b_ in edges:
+            if a_ != b_ and a_ in strand_sheet and b_ in strand_sheet and m.period is not None and len({group_of[k] for k in strand_sheet[a_] + strand_sheet[b_]}) > 1:
+                raise ValueError(f"contact between the endless strands {strand_sheet[a_]} and {strand_sheet[b_]}, which are not joined: with different voltages per period the "
+                                 "potential across the contact is not periodic. Join them (mesh.joined([[...]]) or parallel= in the generator); they then share the current given to the group")  # fmt: skip
         # ---- electrodes: node sets at one potential
         def pick(sel, pts):
             if callable(sel):
@@ -692,6 +740,14 @@ class Model3D:
         Bn = np.einsum("ij,ij->i", np.broadcast_to(B, m.n.shape), m.n)
         Bt = np.linalg.norm(B - Bn[:, None] * m.n, axis=1)
         self.B_elem = np.hypot(Bt, Bn)  # |B| per triangle as the laws saw it (a heat model's copper wants it too)
+        if self.wdir is not None:  # signed angles: the tangential field with the sign of its component across the tape
+            Bw = np.einsum("ij,ij->i", np.broadcast_to(B, m.n.shape), self.wdir)
+            if self.angle_plane == "tangent":
+                Bt = np.where(Bw < 0.0, -Bt, Bt)
+            else:  # the angle of (Bw, Bn), the size of all of B
+                h = np.hypot(Bw, Bn)
+                sc = np.divide(self.B_elem, h, out=np.zeros_like(h), where=h > 1e-14 * np.maximum(self.B_elem, 1e-300))
+                Bt, Bn = np.where(sc > 0.0, Bw * sc, self.B_elem), Bn * sc
         kc_old = self.kc.copy()
         for r, law in self.laws.items():
             el = self.rsel[r]
@@ -1227,7 +1283,12 @@ class Model3D:
 
     def hole_currents(self, x):
         """Net current circulating around each hole (A): the value of T on its rim."""
-        return x[self.mesh.n_int : self.nT].copy()
+        return x[self.mesh.n_int : self.mesh.n_int + self.mesh.n_holes].copy()
+
+    def strand_currents(self, x):
+        """Net current of every strand (A), in the order of ``mesh.strands``: the prescribed terminals and, for
+        strands joined at the ends (``parallel``), each one's share."""
+        return self._Qstrand @ x
 
     def terminal_currents(self, x):
         """Transport current of each terminal (A): the value of T on it. It flows along (grad T) x n."""

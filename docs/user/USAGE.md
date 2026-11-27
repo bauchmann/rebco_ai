@@ -413,6 +413,12 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - `images=periodic_images(period, K, axis=1)` or `mirror_images("x", signs=[1.0])` (from
   `rebco_ai.linalg.hmat_point`); `rect_mesh(..., periodic=True)` is one period of an endless strip, whose
   second edge is a terminal: `model.run(None, t_end, currents=lambda t: np.array([I(t)]))`.
+- Cables: `em3d.cables.helical_tapes` (one layer) and `helical_layers(R, pitch, [3, 3, 4], nfil, wf, wg,
+  dr=1e-4, parallel="all")` (several layers in one periodic cell, alternating helicity). Every tape is a strand
+  with its own current: `currents=lambda t: np.array([...])`, one per strand. `parallel="all"` (or groups of
+  tape numbers, or `mesh.joined(...)` on any endless mesh) joins strands at the cable's ends: one voltage per
+  period, `currents=` then has one entry per group, and `model.strand_currents(x)` tells how they share it.
+  Strands in contact (`contacts=`) must be joined.
 - `Model3D(mesh, law, compress={})` for more than a few thousand triangles (`compress=dict(tol=1e-7)`).
 - `model.newton = "pd"` before a run: the hybrid primal-dual Newton, for heavy steps (elements far above Kc)
   and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).

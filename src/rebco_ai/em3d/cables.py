@@ -17,14 +17,18 @@ Across a tape: filaments and grooves, each with its own node lines. Regions: 0 t
 the grooves an ohmic law for a copper-plated striated tape, or the filaments' law for a tape that is not
 striated). Bridges: stretches along the tape where the groove triangles belong to region 0.
 
-Ported from ``striation/cable_mesh.py`` of the research code (same node and triangle numbering).
+Several layers in one cell: ``helical_layers``. Tapes joined at the cable's ends (one voltage per period, the
+current shared between them): ``parallel=`` there, or ``mesh.joined(...)``.
+
+Ported from ``striation/cable_mesh.py`` of the research code (same node and triangle numbering); the layers from
+``cable_layers.py`` and the mesh part of ``corcN.py``.
 """
 
 import numpy as np
 
-from .mesh import SurfaceMesh
+from .mesh import SurfaceMesh, join_meshes
 
-__all__ = ["helical_tapes", "stadium"]
+__all__ = ["helical_layers", "helical_tapes", "stadium"]
 
 
 def stadium(xi, R, flat):
@@ -67,10 +71,11 @@ def _sgrid(S, ns, extra=(), snap=0.3):
     return np.array(keep)
 
 
-def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, bridges=None, phase0=0.0, flat=0.0):
+def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, bridges=None, phase0=0.0, flat=0.0, helicity=1):
     """ntape tapes on a core of radius R (lengths in metres), one turn per ``pitch`` along z. Each tape: nfil
     filaments of width wf separated by grooves of width wg, cf and cg elements across each; ns elements along
-    the tape per pitch. bridges: None, or per tape a list of (s_start, length) along the tape.
+    the tape per pitch. bridges: None, or per tape a list of (s_start, length) along the tape. helicity -1:
+    the mirror image (y -> -y) with the triangles turned over, so that the normals still point outwards.
     Returns the mesh (regions 0: filaments and bridges, 1: grooves) and info: period (along z), tape_of_tri,
     direction (unit vector along the tape per triangle), alpha_deg, tape_width, strand_length (per pitch)."""
     Pm = 2 * np.pi * R + 2 * flat
@@ -116,8 +121,43 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
                 tape_of_tri += [k, k]
         merge += [[idx(i, Ns), idx(i, 0)] for i in range(Nu)]
         ng += (Ns + 1) * Nu
-    mesh = SurfaceMesh(np.vstack(nodes), np.array(tris), np.array(region), merge=np.array(merge))
-    _, tp = stadium(np.concatenate(xis)[mesh.t].mean(axis=1), R, flat)
-    info = dict(period=npitch * pitch, tape_of_tri=np.array(tape_of_tri), direction=np.column_stack([tp * sa, np.full(len(tp), ca)]),
+    nodes, tris = np.vstack(nodes), np.array(tris)
+    _, tp = stadium(np.concatenate(xis)[tris].mean(axis=1), R, flat)
+    direction = np.column_stack([tp * sa, np.full(len(tp), ca)])
+    if helicity < 0:
+        nodes[:, 1] *= -1.0
+        tris = tris[:, [0, 2, 1]]
+        direction[:, 1] *= -1.0
+    mesh = SurfaceMesh(nodes, tris, np.array(region), merge=np.array(merge))
+    info = dict(period=npitch * pitch, tape_of_tri=np.array(tape_of_tri), direction=direction, helicity=1 if helicity >= 0 else -1,
                 alpha_deg=float(np.degrees(np.arctan2(sa, ca))), tape_width=W, strand_length=Sp, perimeter=Pm, nodes_across=Nu)  # fmt: skip
     return mesh, info
+
+
+def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternate=True, parallel=None, **kw):
+    """Several layers of helical tapes in ONE periodic cell: layer i has counts[i] tapes on the radius
+    R + i dr (an oblong core's half circles grow, its flats keep their length), wound with the first layer's
+    pitch, so that all share the period and the image set; the lay angle steepens outwards. alternate: the
+    helicity changes sign from layer to layer. phase: the angle (rad) by which each layer is turned against
+    the one below. The layers interact through the full inductance of the model (no shell approximation).
+    parallel: as ``SurfaceMesh`` ("all": every tape joined to every other at the cable's ends; or groups of
+    tape numbers). kw: cf, cg, ns, npitch, flat as ``helical_tapes``.
+    Returns the mesh and info: period, tape_of_tri (tapes numbered layer by layer, inside out), layer_of_tri,
+    direction, layers (per layer its radius, tapes, helicity, alpha_deg, triangles).
+    The research code's ``cable_layers.build_layers`` without its cable's dimensions."""
+    parts, tape, layer, direction, layers = [], [], [], [], []
+    ntape = 0
+    for i, n in enumerate(counts):
+        h = -1 if alternate and i % 2 else 1
+        m, inf = helical_tapes(R + i * dr, pitch, int(n), nfil, wf, wg, phase0=phase * i, helicity=h, **kw)
+        parts.append(m)
+        tape.append(inf["tape_of_tri"] + ntape)
+        layer.append(np.full(m.Ne, i))
+        direction.append(inf["direction"])
+        layers.append(dict(R=R + i * dr, tapes=int(n), helicity=h, alpha_deg=inf["alpha_deg"], triangles=m.Ne))
+        ntape += int(n)
+    mesh = join_meshes(parts)
+    if parallel is not None:
+        mesh = mesh.joined(parallel)
+    return mesh, dict(period=inf["period"], tape_of_tri=np.concatenate(tape), layer_of_tri=np.concatenate(layer), direction=np.vstack(direction),
+                      layers=layers, tape_width=inf["tape_width"], nodes_across=inf["nodes_across"])  # fmt: skip

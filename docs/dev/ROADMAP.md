@@ -120,8 +120,12 @@ on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked he
 - [x] a. (0.42.0) Circuits and voltage sources in 3D (terminals, electrodes and source coils with free currents)
 - [x] b. (0.43.0, with a second-order estimate for BDF2 in 2D and 3D) Error-driven time steps in 3D
 - [x] c. (0.44.0) 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
-- [ ] d. Periodic multi-strand and multi-layer cables (`surfT_pc`, `cable_layers`); the bridged SCSC samples
-- [ ] e. Signed field angles in 3D; Kc(B) inside the 3D Newton iteration; heat with periodic images; a resolved
+- [~] d. (0.45.0, committed locally: strands joined at the ends as unknowns of the mesh, `helical_layers`, contacts between
+      joined strands, `benchmarks.scsc.build(sample=)`; research strand solver reproduced to 7e-10. STILL TO DO: read
+      the bridged samples' time-constant sweeps (scratchpad `scsc_tau_21/11/31.out`, may need rerunning) and the cable
+      timing against the research code (`tc_new.out`: 16 704 triangles, 3.2 + 224 s; `tc_old.out`), write both into
+      KNOWN_ISSUES 0.45.0 and PERFORMANCE, then clean-clone test and push.) Periodic multi-strand and multi-layer cables (`surfT_pc`, `cable_layers`); the bridged SCSC samples
+- [~] e. (signed angles done in 0.45.0: `Model3D(tape_direction=, angle_plane=)`, 3D against 2D to 0.24 %; the rest open) Signed field angles in 3D; Kc(B) inside the 3D Newton iteration; heat with periodic images; a resolved
       layer between surfaces tested in 3D
 - [ ] f. A leaner near field for wound stacks; Pancake3D at FiQuS's 60 x 8
 - [ ] g. Discrepancies: TEAM 7 at 200 Hz, SCSC below 20 mT, the Pancake3D voltage (FiQuS's notch)

@@ -1,6 +1,6 @@
 """SCSC cable (spiral copper-plated striated coated-conductor cable), one layer of three tapes on a GFRP core:
 geometry, conductor data and the measured magnetisation losses and coupling time constants, and the model
-of the cable without bridges.
+of the cable without bridges and of the three samples with superconducting bridges between the filaments.
 
 Source of everything measured here: N. Amemiya (Kyoto University), "Development of round cables with small
 magnetization using striated REBCO coated conductors", 2nd High Temperature Superconductor Accelerator Technology
@@ -81,19 +81,46 @@ def kc(sample=None):
     return s["Ic"] / (N_FILAMENTS * s["wf"])
 
 
-def build(cf=4, ns=48, groove_resistance=GROOVE_SHEET_RESISTANCE, images=3, compress=None, n=N_VALUE, **kw):
-    """The cable without bridges as a ``Model3D``: one pitch with periodic images, filaments with a power law,
-    grooves with an ohmic sheet resistance. cf: elements across a filament; ns: along a tape per pitch.
-    Returns the model and the mesh's info (``period`` is the pitch: losses per metre are per period / pitch)."""
+BRIDGE_LENGTH = 1e-3  # along the tape ("1 mm wide", slide 19)
+# pitches in the model's period, so that a whole number of bridge intervals fits each tape (the tape's length per
+# pitch is 13.37 mm): 3 bridges 31.2 mm apart in 7 pitches, 2 at 20.1 mm in 3, 6 at 11.1 mm in 5
+PITCHES = {None: 1, 31e-3: 7, 21e-3: 3, 11e-3: 5}
+
+
+def bridges(sample, npitch=None):
+    """Where the bridges of a sample sit: per tape a list of (start along the tape, length) in metres, and the
+    interval that the period allows. The slides give the interval only. ASSUMED here, as in the research code:
+    equal intervals on every tape, the tapes' patterns shifted against each other by 1.37 / 3 of an interval
+    times the tape number (so that the bridges of neighbouring tapes do not line up)."""
+    import numpy as np
+
+    npitch = PITCHES[sample] if npitch is None else int(npitch)
+    S = npitch * float(np.hypot(PITCH, 2 * np.pi * RADIUS))
+    nb = max(1, round(S / sample))
+    return [[((j * S / nb + k * S / (3 * nb) * 1.37) % S, BRIDGE_LENGTH) for j in range(nb)] for k in range(N_TAPES)], S / nb
+
+
+def build(cf=4, ns=48, groove_resistance=GROOVE_SHEET_RESISTANCE, images=3, compress=None, n=N_VALUE, sample=None, npitch=None, **kw):
+    """A sample of the cable as a ``Model3D``: filaments with a power law, grooves with an ohmic sheet
+    resistance, periodic images. cf: elements across a filament; ns: along a tape per pitch.
+    sample: None (no bridges: one pitch) or the bridge interval 31e-3, 21e-3, 11e-3: the period is then
+    ``PITCHES[sample]`` pitches (or npitch) with the bridges of ``bridges(sample)``, superconducting stretches
+    of the grooves; the sample's own critical current and widths. The grooves' sheet resistance is the one
+    calibrated on the sample without bridges unless given.
+    Returns the model and the mesh's info (losses per metre are per period / ``info["period"]``; with bridges
+    also ``bridge_interval``)."""
     from ..em3d import Model3D
     from ..em3d.cables import helical_tapes
     from ..linalg.hmat_point import periodic_images
     from ..materials.critical_current import KcConst
     from ..materials.sheet import Ohmic, PowerLaw
 
-    s = SAMPLES[None]
-    mesh, info = helical_tapes(R=RADIUS, pitch=PITCH, ntape=N_TAPES, nfil=N_FILAMENTS, wf=s["wf"], wg=s["wg"], cf=cf, cg=1, ns=ns)
-    laws = {0: PowerLaw(KcConst(kc(None)), n=n, Ec=EC), 1: Ohmic(groove_resistance)}
+    s = SAMPLES[sample]
+    br, interval = (None, None) if sample is None else bridges(sample, npitch)
+    mesh, info = helical_tapes(R=RADIUS, pitch=PITCH, ntape=N_TAPES, nfil=N_FILAMENTS, wf=s["wf"], wg=s["wg"], cf=cf, cg=1, ns=ns,
+                               npitch=1 if sample is None else (PITCHES[sample] if npitch is None else int(npitch)), bridges=br)  # fmt: skip
+    info["bridge_interval"] = interval
+    laws = {0: PowerLaw(KcConst(kc(sample)), n=n, Ec=EC), 1: Ohmic(groove_resistance)}
     model = Model3D(mesh, laws, images=periodic_images(info["period"], images, axis=2),
                     compress=dict(tol=1e-7) if compress is None else compress, **kw)  # fmt: skip
     return model, info

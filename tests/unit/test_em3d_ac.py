@@ -81,3 +81,21 @@ def test_scsc_data_and_coarse_model():
     assert np.max(np.abs(Q / fit - 1.0)) < 0.03
     assert tau == pytest.approx(scsc.TAU[None], rel=0.04)
     assert 4 * MU0 * Qp / 0.15e-3**2 == pytest.approx(scsc.GEOMETRY_FACTOR[None], rel=0.08)
+
+
+def test_scsc_samples_with_bridges():
+    """The three samples with superconducting bridges between the filaments: the period holds a whole number of
+    bridge intervals (31.2, 20.1, 11.1 mm for the nominal 31, 21, 11), and the grooves lose exactly the area of
+    the bridges to the filaments' region. (Time constants and losses of these meshes, 25 000 to 60 000
+    triangles: ``docs/dev/profile_3d/scsc.py``, KNOWN_ISSUES 0.45.0.)"""
+    got = {s: scsc.bridges(s) for s in (31e-3, 21e-3, 11e-3)}
+    assert [len(got[s][0][0]) for s in got] == [3, 2, 6] and all(len(got[s][0]) == 3 for s in got)
+    assert [got[s][1] for s in got] == pytest.approx([31.2e-3, 20.05e-3, 11.14e-3], rel=2e-3)
+    assert scsc.kc(21e-3) == pytest.approx(67.1 / (10 * 185e-6)) and scsc.TAU[21e-3] == 19e-6
+    model, info = scsc.build(cf=1, ns=12, sample=21e-3)
+    mesh = model.mesh
+    assert info["period"] == pytest.approx(3 * scsc.PITCH) and info["bridge_interval"] == pytest.approx(got[21e-3][1]) and mesh.n_sheets == 3
+    wg, S = scsc.SAMPLES[21e-3]["wg"], 3 * info["strand_length"]
+    grooves = mesh.area[mesh.region == 1].sum()
+    assert grooves == pytest.approx(3 * 9 * wg * (S - 2 * scsc.BRIDGE_LENGTH), rel=0.01)  # flat triangles on a cylinder: -0.4 %
+    assert grooves < 3 * 9 * wg * S * (1 - 0.04)

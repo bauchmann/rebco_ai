@@ -10,6 +10,13 @@ each triangle. div K = 0 by construction; no current crosses a boundary edge if 
                                    the hole, driven by the flux through it), or
                        a terminal  closed only through a periodic seam (the second edge of an endless
                                    strip): its value is the transport current, which is prescribed.
+    joined strands   ``parallel`` lists groups of terminals whose strands are joined at both ends of an
+                     endless cable: they share the voltage per period, and only the sum of their currents is
+                     prescribed. All but the last strand of a group get their current as an unknown (T on
+                     their second edge, with the opposite value added on the last strand's), and the last
+                     strand's loop stays the terminal that carries the group's total. Nothing else changes:
+                     the equation of such an unknown is the difference of two strands' voltages. (The research
+                     code's ``surfT_pc.StrandProblem(connection="parallel")``.)
     periodic seams   ``merge`` identifies pairs of nodes (the two ends of one period): they share their value
                      of T, and the edges between them are interior. The images that make the period are the
                      model's business (``linalg.hmat_point.periodic_images``).
@@ -34,7 +41,8 @@ class SurfaceMesh:
     triangles of one sheet should be oriented alike (the generators here do that), or the sign of T means
     different things on the two sides of an edge."""
 
-    def __init__(self, nodes, tris, region=None, merge=None, open_ends=None):
+    def __init__(self, nodes, tris, region=None, merge=None, open_ends=None, parallel=None):
+        self.parallel = parallel
         self.p = np.asarray(nodes, float)
         self.t = np.asarray(tris, int)
         self.merge = np.zeros((0, 2), int) if merge is None else np.asarray(merge, int).reshape(-1, 2)
@@ -175,16 +183,49 @@ class SurfaceMesh:
         self.open_nodes = freed  # boundary nodes whose T is an unknown
         interior = np.union1d(np.setdiff1d(np.unique(rep), np.unique(bedges)), freed)
         self.interior = interior
-        self.n_int, self.n_holes, self.n_terminals = len(interior), len(self.holes), len(self.terminals)
-        self.nfree = self.n_int + self.n_holes  # the unknowns
+        # strands: every loop that carries a net current. Joined ones (``parallel``) share a voltage: the current
+        # of each but the last of a group is an unknown, the last one's loop is the group's terminal
+        self.strands = list(self.terminals)
+        # the period of an endless mesh: the vector a loop that closes through a seam fails to close by (all alike, or None)
+        gp = gap[open_loop]
+        self.period = None if not len(gp) or np.any(np.linalg.norm(np.cross(gp, gp[0]), axis=1) > 1e-9 * scale * np.linalg.norm(gp[0])) else gp[0] * np.sign(gp[0][np.argmax(np.abs(gp[0]))])
+        groups = self._parallel_groups(len(self.strands))
+        last_of = {k: g[-1] for g in groups for k in g[:-1]}
+        self.shared = sorted(last_of)  # the strands whose current is an unknown
+        kept = [k for k in range(len(self.strands)) if k not in last_of]
+        self.terminal_strands = [next((list(g) for g in groups if g[-1] == k), [k]) for k in kept]  # the strands each terminal's current is shared between
+        self.terminals = [self.strands[k] for k in kept]
+        self.n_int, self.n_holes, self.n_shared, self.n_terminals = len(interior), len(self.holes), len(self.shared), len(kept)
+        self.nfree = self.n_int + self.n_holes + self.n_shared  # the unknowns
         self.ndof = self.nfree + self.n_terminals  # with the prescribed terminal values behind them
-        col = -np.ones(self.N, int)
-        col[interior] = np.arange(self.n_int)
-        for k, lp in enumerate(self.holes + self.terminals):
-            col[lp] = self.n_int + k
-        cols = col[rep]
-        rows = np.nonzero(cols >= 0)[0]
-        self.Q = sp.csr_matrix((np.ones(len(rows)), (rows, cols[rows])), shape=(self.N, self.ndof))  # T_nodes = Q x
+        rr, cc, vv = [interior], [np.arange(self.n_int)], [np.ones(self.n_int)]
+        for k, lp in enumerate(self.holes):
+            rr, cc, vv = [*rr, lp], [*cc, np.full(len(lp), self.n_int + k)], [*vv, np.ones(len(lp))]
+        for j, k in enumerate(self.shared):
+            lp, last = self.strands[k], self.strands[last_of[k]]
+            c = self.n_int + self.n_holes + j
+            rr, cc, vv = [*rr, lp, last], [*cc, np.full(len(lp), c), np.full(len(last), c)], [*vv, np.ones(len(lp)), -np.ones(len(last))]
+        for j, lp in enumerate(self.terminals):
+            rr, cc, vv = [*rr, lp], [*cc, np.full(len(lp), self.nfree + j)], [*vv, np.ones(len(lp))]
+        Qrep = sp.csr_matrix((np.concatenate(vv), (np.concatenate(rr).astype(int), np.concatenate(cc).astype(int))), shape=(self.N, self.ndof))
+        self.Q = Qrep[rep].tocsr()  # T_nodes = Q x
+        self.Qstrand = Qrep[[int(lp[0]) for lp in self.strands]].tocsr() if self.strands else sp.csr_matrix((0, self.ndof))  # strand currents = Qstrand x
+
+    def _parallel_groups(self, n):
+        par = self.parallel
+        if par is None or n == 0:
+            return []
+        groups = [list(range(n))] if isinstance(par, str) and par == "all" else [[int(k) for k in g] for g in par]
+        flat = [k for g in groups for k in g]
+        if len(set(flat)) != len(flat) or any(k < 0 or k >= n for k in flat):
+            raise ValueError(f"parallel: groups of distinct terminal numbers below {n} (the strands in the order of mesh.strands)")
+        return [g for g in groups if len(g) > 1]
+
+    def joined(self, parallel="all"):
+        """The same mesh with strands joined at the ends of the cable: ``parallel`` = "all", or groups of
+        strand numbers [[0, 1, 2], [3, 4]] (in the order of ``strands``, which is the order of ``terminals`` of
+        the mesh without joints)."""
+        return SurfaceMesh(self.p, self.t, self.region, merge=self.merge, open_ends=self.open_ends, parallel=parallel)
 
     def grad(self, T):
         """grad_s T per triangle (Ne, 3); |grad T| = |K|."""
@@ -196,6 +237,7 @@ class SurfaceMesh:
 
     def info(self):
         return dict(nodes=self.N, triangles=self.Ne, sheets=self.n_sheets, holes=self.n_holes, terminals=self.n_terminals, unknowns=self.nfree,
+                    strands=len(self.strands), strands_joined=[list(g) for g in self.terminal_strands if len(g) > 1],
                     seam_node_pairs=len(self.merge), area_m2=float(self.area.sum()),
                     edge_min_m=float(np.min(self.diam)), edge_max_m=float(np.max(self.diam)), regions=[int(r) for r in np.unique(self.region)])  # fmt: skip
 

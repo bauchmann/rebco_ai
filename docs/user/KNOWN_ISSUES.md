@@ -4,6 +4,56 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.45.0 (cables: tapes joined at the ends, several layers, the SCSC samples with bridges)
+
+- **`SurfaceMesh(parallel=)`, `mesh.joined("all" | [[0, 1, 2], ...])`, `helical_layers(..., parallel=)`**: the
+  strands of an endless cable joined at both ends. They share the voltage per period and only the sum of
+  their currents is given (`run(currents=)` has one entry per group). The current of every strand but the
+  last of a group is an ordinary unknown, so there is no extra solve per strand (a network with one circuit
+  per strand, `run(network=)`, costs one linear solve per strand and Newton iteration: do not use it for
+  this). `model.strand_currents(x)` gives each strand's share. Against the research code's
+  `surfT_pc.StrandProblem(connection="parallel")` on the same mesh, field and transport current together, one
+  layer and two layers of opposite helicity: stream function 7e-10, strand currents 1e-12, loss 6e-10, voltage
+  per period 2e-10.
+- **Strands that are NOT joined** carry the currents you give them, one per strand: zero for tapes that are
+  insulated from each other and open at the ends, equal shares for tapes in series. That was always so.
+- **The flux between joined strands.** The difference of two strands' voltages has the flux between them
+  in it, which the surface of neither holds. With joined strands the model takes the applied field through
+  int K . A in a gauge that is periodic along the cable (for closed currents this is the flux through the
+  basis functions, as before). Two ohmic strips joined, in a field ramp: the circulating current is exact to
+  1e-6; with the flux through the surfaces alone it came out as +0.67 mA instead of -6.67 mA. **A strand's
+  voltage per period (`record["V"]`) is then referred to the axis through the origin along the period**: only
+  the common voltage of a group and differences have a meaning.
+- **Endless strands in contact must be joined.** With different voltages per period the potential across a
+  contact is not periodic, and the model's periodic potential cannot hold it: `Model3D` now refuses such a
+  contact and says to join the strands. (Until 0.45.0 it was accepted and solved something else.) Joined and
+  in contact, two stacked strips with a resistive stretch against a resistive ladder: voltage -1.4 / -0.39 /
+  -0.10 %, contact loss +4.5 / +1.8 / +0.5 % on 16 / 32 / 64 cells per period.
+- **With contacts a strand's "current" is the stream function's part only**: the current also flows as
+  grad psi, across the contacts and along the strands, so `strand_currents` is not the current through a
+  cross-section there.
+- **`helical_layers`**: several layers in one periodic cell, each on its own radius, alternating helicity,
+  the first layer's pitch for all (so one period and one image set; the lay angle steepens outwards). The
+  layers interact through the full inductance. NOT ported: the research code's shell-coupled model
+  (`corcN.CorcShellN`: layers interacting through their z-averaged currents only), an approximation that the
+  full coupling makes unnecessary at these sizes.
+- **`benchmarks.scsc.build(sample=31e-3 | 21e-3 | 11e-3)`**: the samples with bridges. Their period is 7, 3
+  or 5 pitches, so that a whole number of bridge intervals fits (31.2, 20.1, 11.1 mm for the nominal 31, 21,
+  11). **Where the bridges of one tape sit against those of the next is not in the source**; the research
+  code's choice is kept and is an assumption.
+- **Signed field angles in 3D: `Model3D(tape_direction=)`**, the direction along the tape per triangle, for
+  laws with a tilted ab peak (`KcFromFit(fit, signed=True)`). The law gets the tangential field with the sign
+  of its component across the tape, w = n x direction. Reversing the direction mirrors the angle; which side
+  the REBCO is on does not matter. An endless tape in a field at 45 degrees against the 2D solver, both
+  orientations: +0.24 % and +0.003 % in the loss (they differ by 1.7 % from each other). **A field along
+  the tape**: by default it counts as field in the tape's plane (the angle is that between B and the
+  normal); `angle_plane="transverse"` is the research code's convention (the angle of the components
+  across the tape and along the normal, with all of |B|), which treats a field along the tape as if it
+  stood where the rest stands. They differ on helical cables; neither is measured here.
+- **Not done:** the measured losses of the bridged samples (the plot of slide 22 has not been read for
+  them); the cable study's regression cases G1 to G7, which need the stack and Roebel generators and the
+  field-angle fit (later items of the list).
+
 ## 0.44.0 (3D iron and permanent magnets)
 
 - **`em3d.iron.Iron3D(p, tet, bh, Br=)`**: nonlinear iron and permanent magnets as a tetrahedral mesh, total
