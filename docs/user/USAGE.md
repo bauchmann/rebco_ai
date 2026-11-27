@@ -407,8 +407,12 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - The unknown is a stream function T on the nodes; K = grad T x n. T is zero on the rim of every sheet and one
   unknown per hole (a ring carries a net current, driven by the flux through its hole).
 - The applied field is uniform in space, any direction, any waveform. SI units throughout.
-- What this stage cannot do is listed in `KNOWN_ISSUES.md` (0.21.0): images, transport current, large meshes,
-  self field in Kc.
+- `images=periodic_images(period, K, axis=1)` or `mirror_images("x", signs=[1.0])` (from
+  `rebco_ai.linalg.hmat_point`); `rect_mesh(..., periodic=True)` is one period of an endless strip, whose
+  second edge is a terminal: `model.run(None, t_end, currents=lambda t: np.array([I(t)]))`.
+- `Model3D(mesh, law, compress={})` for more than a few thousand triangles (`compress=dict(tol=1e-7)`).
+- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.23.0): Kc from the self field, contacts, iron,
+  heat, the primal-dual Newton.
 
 ## Large models: compressed operators
 

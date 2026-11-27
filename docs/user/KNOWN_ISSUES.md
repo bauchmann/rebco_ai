@@ -4,6 +4,28 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.23.0 (3D: the compressed model)
+
+- **`Model3D(compress={})` is the path for more than a few thousand triangles.** Same equations; the
+  inductance is an H-matrix far field plus an exact sparse near field, the Newton systems go through GMRES
+  with a sparse factorisation of the near field. On a strip of 12 288 triangles: 105 MB, 1.5 s of set-up,
+  0.6 s per time step (8.6 Newton iterations of 8 GMRES iterations each), against 1.2 s per step for the
+  research code on the same mesh and steps, with the same result (max T equal to 2e-10).
+- **Where the time goes at that size:** 80 % in the operator's product (6 ms each, 8 threads; 26 ms at 57 600
+  triangles), of which the far field's low-rank factors are the larger part (397 MB at 57 600 triangles: the
+  product is bound by memory traffic). The levers not pulled yet: single-precision factors, nested bases
+  (H2) or a fast multipole far field, and the GPU.
+- **The Newton count is the research code's primal one, not its primal-dual one**: 172 iterations where its
+  hybrid Newton needs 150 on the same steps. The hybrid Newton is not ported yet.
+- **The preconditioner's near field is cut at 2 triangle sizes with the shifted kernel** (`pc_factor`, `shift`).
+  On single sheets both the plain and the shifted cut are positive definite; the research code needed the
+  shift for stacks of many tapes, which are not tested here yet.
+- **`threads`**: the far field and the near field are applied in parallel on meshes above a few thousand
+  triangles (8 threads by default). In a container with two virtual CPUs set `compress=dict(threads=1)`:
+  dispatching threads there cost more than the product (parent repository's notes).
+- **Not covered by a test on the compressed path:** more than one conductor law region with a normal region
+  (the dense path is), sheets stacked closer than their element size.
+
 ## 0.22.0 (3D: images, endless strips, transport current; the point-kernel H-matrix)
 
 - **A periodic chain is finite.** `periodic_images(period, K)` is 2K + 1 periods, not an endless conductor.
@@ -24,8 +46,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   along it: on an endless strip 1 % of Kc flows across the tape where nothing should.
 - **`sub_factor` is 0.5 by default now** (pairs closer than half their size get the subdivided outer rule, the
   research code's compressed setting); its dense solver had none, which `sub_factor=0` reproduces.
-- **`linalg.hmat_point.PointHMatrix` is in, the compressed 3D model is not yet**: the dense model is still
-  limited to a few thousand triangles.
+- (`linalg.hmat_point.PointHMatrix` came in here; the compressed model that uses it in 0.23.0.)
 
 ## 0.21.0 (3D: the dense stream-function model)
 

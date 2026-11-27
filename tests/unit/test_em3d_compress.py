@@ -1,0 +1,95 @@
+"""The compressed path of the 3D model (``Model3D(compress=...)``): the inductance as an H-matrix far field plus
+an exact sparse near field, Newton systems by GMRES with a sparse factorisation of the near field.
+
+The reference is the dense path of the same model, which is tested against a closed form, the 2D solvers and
+the research code in ``test_em3d_model.py``. Tolerances: the operator to a few times its ACA tolerance; a run
+to the same, since the two paths solve the same equations to the Newton tolerance.
+"""
+
+import numpy as np
+import pytest
+
+from rebco_ai.em3d import MU0, Model3D, annulus_mesh, operators, rect_mesh
+from rebco_ai.em3d.compressed import CompressedInductance
+from rebco_ai.linalg.hmat_point import mirror_images, periodic_images
+from rebco_ai.materials.critical_current import KcConst
+from rebco_ai.materials.sheet import Ohmic, PowerLaw
+from rebco_ai.report import RunReport
+
+BEND = lambda p: np.column_stack([p[:, 0], np.sin(p[:, 1] / 2.0) * 2.0, 2.0 * (1.0 - np.cos(p[:, 1] / 2.0)) + 0.1 * p[:, 0]])
+LAW = PowerLaw(KcConst(1.0), n=25.0, Ec=MU0)
+CASES = {
+    "bent strip": (lambda: rect_mesh(np.linspace(-1, 1, 13), np.linspace(-3, 3, 37), transform=BEND), None),
+    "periodic strip": (lambda: rect_mesh(np.linspace(-1, 1, 13), np.linspace(0, 6, 37), periodic=True), periodic_images(6.0, 2, axis=1)),
+    "mirrored strip": (lambda: rect_mesh(np.linspace(0.2, 2.2, 13), np.linspace(-3, 3, 37)), mirror_images("x", signs=[1.0])),
+}
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_operator_against_the_dense_matrix(name):
+    make, imgs = CASES[name]
+    mesh, img = make(), operators.Images(imgs)
+    Md = operators.inductance_dense(mesh, operators.laplace_dense(mesh, img))
+    C = CompressedInductance(mesh, img, tol=1e-8)
+    v = np.random.default_rng(0).normal(size=mesh.N)
+    assert np.linalg.norm(C.apply(v) - Md @ v) < 5e-8 * np.linalg.norm(Md @ v)  # measured 2e-9 to 5e-9
+    loose = CompressedInductance(mesh, img, tol=1e-4)
+    assert 1e-7 < np.linalg.norm(loose.apply(v) - Md @ v) / np.linalg.norm(Md @ v) < 1e-3
+    # the near field alone, as the preconditioner sees it: positive definite, and close enough to M that the
+    # preconditioned operator's spectrum lies in a narrow band (measured 0.91 to 3.1 with the shifted kernel)
+    Q = mesh.Q
+    Mf = np.asarray(Q.T @ (Q.T @ Md).T)[: mesh.nfree, : mesh.nfree]
+    for shift in (True, False):
+        Mn = (Q.T @ C.near_matrix(2.0, shift) @ Q).toarray()[: mesh.nfree, : mesh.nfree]
+        assert np.linalg.eigvalsh(0.5 * (Mn + Mn.T)).min() > 0.0
+        w = np.linalg.eigvals(np.linalg.solve(Mn, Mf)).real
+        assert 0.5 < w.min() and w.max() < 4.0
+    assert np.count_nonzero(Mn) < 0.5 * Mn.size and C.info()["triangles"] == mesh.Ne
+    with pytest.raises(ValueError, match="kept up to pc_store"):
+        C.near_matrix(3.0)
+
+
+@pytest.mark.parametrize("scheme", ["euler", "bdf2"])
+def test_field_ramp_matches_the_dense_path(scheme):
+    xe = np.sin(0.5 * np.pi * np.linspace(-1, 1, 13))
+    B = lambda t: np.array([0.0, 0.0, MU0 * 2.0 * min(t, 0.3)])
+    out = {}
+    for comp in (None, dict(tol=1e-8)):
+        m = Model3D(rect_mesh(xe, np.linspace(-4.0, 4.0, 33)), LAW, compress=comp)
+        out[comp is None] = (m.run(B, 0.4, breakpoints=[0.3], record=[0.3, 0.4], dt_max=0.02, scheme=scheme), m)
+    (dense, md), (comp, mc) = out[True], out[False]
+    assert mc.compressed and not md.compressed and mc.nsteps == md.nsteps and mc.nrej == 0
+    for a, b in zip(dense, comp, strict=True):
+        np.testing.assert_allclose(b["T"], a["T"], rtol=0, atol=2e-7 * np.abs(a["T"]).max())  # measured 3e-9
+        assert b["Qtr"] == pytest.approx(a["Qtr"], rel=1e-7) and b["W"] == pytest.approx(a["W"], rel=1e-7)
+        np.testing.assert_allclose(b["m"], a["m"], rtol=0, atol=1e-7 * np.abs(a["m"]).max())
+    if scheme == "euler":
+        assert comp[-1]["Wext"] == pytest.approx(comp[-1]["Q"] + comp[-1]["W"] + comp[-1]["Dnum"], rel=1e-7)
+    st = mc.stats
+    # the linear systems are solved only as accurately as the Newton residual deserves (Eisenstat-Walker), which
+    # costs a few Newton iterations (142 against 136) and saves half of the GMRES iterations
+    assert st["gmres_failures"] == 0 and st["newton"] <= 1.15 * md.stats["newton"]
+    assert st["gmres"] < 12 * st["newton"] and st["factorisations"] < 0.2 * st["newton"]  # measured: 6 to 8 iterations per system
+
+
+def test_transport_current_holes_and_regions_on_the_compressed_path(tmp_path):
+    """An endless strip with a transport current (images, a terminal), and a normal-conducting ring (a hole):
+    the compressed path against the dense one; and the report says what was compressed."""
+    L, a, Kc = 2.0, 1.0, 1.0
+    cur = lambda t: np.array([0.7 * 2 * a * Kc * min(t, 1.0)])
+    res = []
+    for comp in (None, {}):
+        m = Model3D(rect_mesh(np.linspace(-a, a, 13), np.linspace(0.0, L, 9), periodic=True), LAW, images=periodic_images(L, 6, axis=1), compress=comp)
+        res.append(m.run(None, 1.0, record=[1.0], dt_max=0.05, currents=cur)[-1])
+    assert res[1]["Q"] == pytest.approx(res[0]["Q"], rel=1e-5) and res[1]["V"][0] == pytest.approx(res[0]["V"][0], rel=1e-5)
+    assert res[1]["Wsrc"] == pytest.approx(res[1]["Q"] + res[1]["W"] + res[1]["Dnum"], rel=1e-6)
+    ring = []
+    for comp in (None, {}):
+        m = Model3D(annulus_mesh(0.02, 0.03, nr=6, nt=36), Ohmic(1e-5), compress=comp)
+        with RunReport("em3d_compress_test", purpose="a ring", path=tmp_path / f"ring{comp is None}.html") as rep:
+            ring.append(m.run(lambda t: np.array([0.0, 0.0, min(t, 1e-3)]), 2e-3, breakpoints=[1e-3], record=[2e-3], dt_max=1e-4, scheme="bdf2", report=rep)[-1])
+        assert (rep.rec["solver"]["compression"] is None) == (comp is None)
+    assert m.hole_currents(ring[1]["x"])[0] == pytest.approx(m.hole_currents(ring[0]["x"])[0], rel=1e-5)
+    assert "sparse LU of the near field" in rep.rec["solver"]["linear_solver"] and rep.rec["counters"]["gmres"] > 0
+    with pytest.raises(ValueError, match="unknown compress option"):
+        Model3D(annulus_mesh(0.02, 0.03, nr=2, nt=12), Ohmic(1e-5), compress=dict(rank=3))

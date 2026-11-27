@@ -446,3 +446,12 @@ same products to the ACA tolerance; set-up 3.7 to 5 times faster (blocks compres
 memory (symmetric image sets stored once), products 1.2 to 1.4 times faster.
 A bug of mine on the way, caught by comparing a periodic cell with the same strip written out: the outer
 triangle of an image pair was taken from the first image instead of from the mesh (loss off by 80 %).
+
+**0.23.0: the compressed 3D model** (`em3d/compressed.py` from `striation/surfT_fast.py` `FastM` and
+`surfT_img.py` `ImgFastM`; the Newton-Krylov loop of `run_waveform` in `Model3D._solve_compressed`).
+Kept from the research code because it was measured there: Eisenstat-Walker forcing (its second choice,
+gamma 0.9, safeguard), the shifted near kernel for the preconditioner, replacing a factorisation at 1.6 times
+the iterations it needed when new. Different: flexible GMRES on the true residual without restart
+(`linalg.gmres`) instead of scipy's restarted GMRES; the near-field product in parallel; one H-matrix class.
+Not ported yet: the hybrid primal-dual Newton (`pdnewton`), the factorisation back-ends (`pcsolve`: PARDISO,
+CHOLMOD), error-driven steps in 3D.

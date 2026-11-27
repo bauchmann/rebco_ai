@@ -27,9 +27,11 @@ import time
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
+import scipy.sparse.linalg as spla
 
 from ..linalg.gmres import fgmres
 from . import operators
+from .compressed import CompressedInductance
 
 __all__ = ["Model3D"]
 
@@ -38,9 +40,12 @@ class Model3D:
     """mesh: ``SurfaceMesh``. law: a sheet law (``materials.sheet``), or {region: law}.
     images: [(R, t, s)] with T(R x + t) = s T(x), from ``linalg.hmat_point.periodic_images`` / ``mirror_images``
     (default: none). The mesh is then the fundamental domain; energies, losses and moments are of that domain.
-    near_factor, self_term, sub_factor: see ``operators.laplace_dense``."""
+    near_factor, self_term, sub_factor: see ``operators.laplace_dense``.
+    compress: None (dense matrices: a few thousand triangles) or a dict of options for the compressed operator
+    (``compressed.CompressedInductance``: tol, pc_factor, shift, threads, leaf, eta; {} for the defaults). The
+    Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field."""
 
-    def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, verbose=False):
+    def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False):
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -56,13 +61,25 @@ class Model3D:
         self.rsel = {r: np.nonzero(mesh.region == r)[0] for r in self.laws}
         self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor)
         self.images = operators.Images(images)
-        self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor)
         Q = mesh.Q
         self.Q, self.N, self.nt = Q, mesh.nfree, mesh.n_terminals  # unknowns; prescribed terminal values behind them
-        Mall = np.asarray(Q.T @ (Q.T @ operators.inductance_dense(mesh, self.P)).T)  # on unknowns and terminals, symmetric
-        Mall = 0.5 * (Mall + Mall.T)
-        self.M, self.Mft = Mall[: self.N, : self.N], Mall[: self.N, self.N :]
-        self.Mall = Mall
+        self.QT = Q.T.tocsr()
+        self.compressed = compress is not None
+        if self.compressed:
+            opt = dict(compress)
+            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta"}
+            if bad:
+                raise ValueError(f"unknown compress option {sorted(bad)}")
+            self.pc_factor, self.pc_shift = float(opt.pop("pc_factor", 2.0)), bool(opt.pop("shift", True))
+            self.cop = CompressedInductance(mesh, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)
+            Mn = (self.QT @ self.cop.near_matrix(self.pc_factor, self.pc_shift) @ Q).tocsr()
+            self.Mn = Mn[: self.N][:, : self.N].tocsc()
+            self.Mall = self.M = self.P = None
+        else:
+            self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor)
+            Mall = np.asarray(Q.T @ (Q.T @ operators.inductance_dense(mesh, self.P)).T)  # on unknowns and terminals, symmetric
+            self.Mall = 0.5 * (Mall + Mall.T)
+            self.M = self.Mall[: self.N, : self.N]
         # flux of a unit field along x, y, z: through the basis functions, and through the holes themselves
         bn = mesh.n * (mesh.area / 3.0)[:, None]
         b = np.zeros((mesh.N, 3))
@@ -78,8 +95,15 @@ class Model3D:
         self.T_elem = None
         self.linear = "direct"  # a dense solve at every Newton iteration; "krylov": GMRES with a kept factorisation (no faster at 900 unknowns)
         self.krylov = dict(eta=1e-9, m=30, refresh=10)
+        # compressed path: forcing by Eisenstat-Walker's second choice, eta_0 at the first Newton iteration of a step, then
+        # clip(gamma (|r_k| / |r_k-1|)^2, eta_min, eta_max) with its safeguard (the research code's measured setting); the
+        # Krylov basis; and when the sparse factorisation is replaced: when GMRES needs more than max(refresh, drift x what
+        # it needed with that factorisation when new), or dt has changed by dt_change
+        self.krylov_compressed = dict(eta_0=1e-2, eta_max=0.1, eta_min=1e-7, gamma=0.9, m=200, refresh=15, drift=1.6, dt_change=0.3)
+        self._slu = None
+        self._eta = None
         self._lu = None
-        self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0)
+        self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0)
         self.setup_s = time.time() - tw
         self.update_kc(np.zeros(3))
         if verbose:
@@ -154,14 +178,16 @@ class Model3D:
 
         def res(xx):
             F, J, s, E = self.resistive(xx)
-            return self.Mall @ (xx - x_old) / dt + F + rhs0, J, s, E
+            return self.Mv(xx - x_old) / dt + F + rhs0, J, s, E
 
         r, J, s, E = res(x)
         f0 = np.linalg.norm(r[:N])
         nN, ok = 0, False
         dxf = np.zeros(len(x))
+        f_prev = None
         for _ in range(maxit):
-            dxf[:N] = self._solve(dt, J[:N][:, :N], -r[:N])
+            dxf[:N] = self._solve(dt, J[:N][:, :N].tocsc(), -r[:N], None if f_prev is None else f0 / f_prev)
+            f_prev = f0
             dk = np.linalg.norm(m.grad(self.Q @ dxf), axis=1) / self.kc
             ratio = float(dk.max(initial=0.0))
             nN += 1
@@ -182,11 +208,62 @@ class Model3D:
         self.stats["newton"] += nN
         return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
 
-    def _solve(self, dt, J, rhs):
-        """(M / dt + J) dx = rhs. "direct": factorise and solve. "krylov": flexible GMRES on the exact matrix,
-        preconditioned by the LU factors of an earlier Newton matrix, which are replaced when GMRES needs more
-        than ``krylov["refresh"]`` iterations (the research code's scheme, with the true residual as the
-        stopping test)."""
+    def Mv(self, v):
+        """Mall v for a full state vector (unknowns, then terminals)."""
+        if self.compressed:
+            return self.QT @ self.cop.apply(self.Q @ v)
+        return self.Mall @ v
+
+    def _solve_compressed(self, dt, J, rhs, decrease):
+        """(M / dt + J) dx = rhs with M as an operator: flexible GMRES, preconditioned by a sparse LU of
+        M_near / dt + J. The tolerance follows the Newton residual (Eisenstat-Walker): loose while the residual
+        is far from zero, tight as it falls, so that no accuracy is spent on steps that will be corrected."""
+        kr, N = self.krylov_compressed, self.N
+        if decrease is None or self._eta is None:
+            eta = kr["eta_0"]
+        else:
+            e_new, guard = kr["gamma"] * decrease**2, kr["gamma"] * self._eta**2
+            eta = float(min(max(max(e_new, guard) if guard > 0.1 else e_new, kr["eta_min"]), kr["eta_max"]))
+        self._eta = eta
+        pad = np.zeros(N + self.nt)
+
+        def op(v):
+            pad[:N] = v
+            return self.Mv(pad)[:N] / dt + J @ v
+
+        def factor():
+            self._slu = [spla.splu((self.Mn / dt + J).tocsc(), permc_spec="MMD_AT_PLUS_A"), dt, None]
+            self.stats["factorisations"] += 1
+
+        if self._slu is None or abs(dt / self._slu[1] - 1.0) > kr["dt_change"]:
+            factor()
+        solve = lambda: fgmres(op, lambda v: self._slu[0].solve(v), rhs, eta, kr["m"], atol=1e-14 * float(np.linalg.norm(rhs)) + 1e-300)
+        first_use = self._slu[2] is None
+        y, its, ok, _ = solve()
+        self.stats["gmres"] += its
+        if first_use:
+            self._slu[2] = max(its, 3)  # what this factorisation needs when new
+        elif not ok or its > max(kr["refresh"], kr["drift"] * self._slu[2]):
+            factor()  # it has drifted: the next system gets a new one
+            if not ok:
+                y, its, ok, _ = solve()
+                self.stats["gmres"] += its
+                self._slu[2] = max(its, 3)
+        if not ok:
+            self.stats["gmres_failures"] += 1
+            import warnings
+
+            warnings.warn(f"Model3D: GMRES did not reach {eta:g} in {kr['m']} iterations with a new preconditioner; the Newton correction is inexact. "
+                          "Widen the near field of the preconditioner (compress=dict(pc_factor=...)) or raise krylov_compressed['m'].", stacklevel=3)  # fmt: skip
+        return y
+
+    def _solve(self, dt, J, rhs, decrease=None):
+        """(M / dt + J) dx = rhs. Dense, "direct": factorise and solve. Dense, "krylov": flexible GMRES on the
+        exact matrix, preconditioned by the LU factors of an earlier Newton matrix, which are replaced when
+        GMRES needs more than ``krylov["refresh"]`` iterations (the research code's scheme, with the true
+        residual as the stopping test). Compressed: ``_solve_compressed``."""
+        if self.compressed:
+            return self._solve_compressed(dt, J, rhs, decrease)
 
         def factor():
             self._lu = sla.lu_factor(self.M / dt + J.toarray(), check_finite=False)
@@ -208,7 +285,7 @@ class Model3D:
     # ------------------------------------------------------------------------------------------- post
     def energy(self, x):
         """Magnetic energy of the sheet currents (J), of the fundamental domain (per period)."""
-        return 0.5 * float(x @ (self.Mall @ x))
+        return 0.5 * float(x @ self.Mv(x))
 
     def moment(self, x):
         """Magnetic moment (A m^2) of the fundamental domain, 1/2 int r x K dS. For a periodic strip use
@@ -330,7 +407,7 @@ class Model3D:
             V = info["V"]
             Wsrc += h * float(xn[self.N :] @ V)
             dxn = xn - x
-            Dnum = float("nan") if bdf else Dnum + 0.5 * float(dxn @ (self.Mall @ dxn))
+            Dnum = float("nan") if bdf else Dnum + 0.5 * float(dxn @ self.Mv(dxn))
             x_prev, B_prev, dt_prev = x, Bt, h
             x, t, Bt = xn, t1, B1
             hist_ok = True
@@ -374,10 +451,14 @@ class Model3D:
         for law, regs in seen.values():
             rep.add_material(law, role="sheet law" + ("" if len(self.laws) == 1 else f", regions {regs[:12]}"))
         rep.add_solver_settings(dict(
-            formulation="stream function T on triangulated surfaces, K = grad T x n, Galerkin 1/r integral equation (dense), SI units",
+            formulation="stream function T on triangulated surfaces, K = grad T x n, Galerkin 1/r integral equation ("
+            + ("compressed: H-matrix far field, exact sparse near field" if self.compressed else "dense") + "), SI units",
+            compression=self.cop.info() if self.compressed else None,
             unknowns=self.N, triangles=m.Ne, holes=m.n_holes, terminals=m.n_terminals, images=self.images.n, operators=self.settings, time_integration=(stepping or {}).get("scheme", "euler"),
             nonlinear="Newton, step capped at |dK| <= 2 Kc, backtracking on the residual",
-            linear_solver="dense LU at every Newton iteration" if self.linear == "direct" else "flexible GMRES on the exact matrix to a relative true residual "
+            linear_solver="flexible GMRES on the compressed operator, preconditioned by a sparse LU of the near field"
+            + (" with the shifted kernel" if self.pc_shift else "") + f" within {self.pc_factor:g} triangle sizes; tolerance by Eisenstat-Walker forcing" if self.compressed
+            else "dense LU at every Newton iteration" if self.linear == "direct" else "flexible GMRES on the exact matrix to a relative true residual "
             f"{self.krylov['eta']:g}, preconditioned by the dense LU of an earlier Newton matrix (replaced when GMRES needs more than {self.krylov['refresh']} iterations)",
             newton_tolerance="max |dK| / Kc < 1e-8", critical_current_field="applied field only (self field not included)",
             stepping=stepping or {}, setup_time_s=round(self.setup_s, 3)))  # fmt: skip
@@ -404,7 +485,8 @@ class Model3D:
             data=[dict(type="mesh3d", x=m.p[:, 0], y=m.p[:, 1], z=m.p[:, 2], i=m.t[:, 0], j=m.t[:, 1], k=m.t[:, 2], intensity=s / self.kc,
                        intensitymode="cell", colorscale="Viridis", colorbar=dict(title="|K| / Kc"), flatshading=True)],
             layout=dict(scene=dict(aspectmode="data"), height=560)))  # fmt: skip
-        rep.rec["counters"] = dict(steps=nsteps, rejected_steps=nrej, newton=self.stats["newton"], factorisations=self.stats["factorisations"], gmres=self.stats["gmres"])
+        rep.rec["counters"] = dict(steps=nsteps, rejected_steps=nrej, newton=self.stats["newton"], factorisations=self.stats["factorisations"], gmres=self.stats["gmres"],
+                                   gmres_failures=self.stats["gmres_failures"])  # fmt: skip
         rep.rec["scalars"] = [s_ for s_ in rep.rec.get("scalars", []) if not s_["name"].startswith("[model] ")]
         rep.add_scalar("[model] loss, trapezoid book" + (" (so far)" if partial else ""), float(trace["Qtr"][-1]), "J")
         rep.add_scalar("[model] time reached", float(t[-1]), "s")
