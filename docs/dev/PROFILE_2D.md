@@ -241,9 +241,17 @@ What it means:
 Tried and dropped: steps longer than Newton's along the Newton direction (doubling up to 16 times while the
 residual norm fell by 30 % or more). 60 -> 50 iterations on 15 x 4, 41 -> 35 on 3 x 20, results equal to 1e-12,
 no gain in time (each trial costs a residual with a yoke solve). One step length for all elements is held back
-by the elements that are not in the slow phase. Not tried: treating the slow elements one by one (a
-nonlinear elimination per element), a better predictor for elements at their critical current, a looser
-Newton tolerance (1e-8 of the current scale costs the last of the 7 iterations above).
+by the elements that are not in the slow phase. Not tried: a better predictor for elements at their critical
+current, a looser Newton tolerance (1e-8 of the current scale costs the last of the 7 iterations above).
+
+**Correction (2026-11-27): the research code already has a remedy for this, in 3D.** Its hybrid primal-dual
+Newton (`striation/pdnewton.py`, `../docs/PROFILE_3D.md` section 4.8) treats exactly the slow elements one by
+one: an element above Jc carries its field E as a dual variable and is linearised through the inverse law,
+which is flat where the power law is stiff. Measured there: Newton iterations 38 -> 26 and 29 -> 18 on two
+magnets' heavy steps, 195 -> 134 on a strip above Ic, unchanged where elements are only mildly above Jc; same
+solutions to 1e-7 or better. It was not ported with the 2D solver (the 2D research code did not use it), and
+what was said here and to the user, that nothing reduces the Newton count, was wrong. It comes with the 3D
+port (`linalg`), after which it can be tried on the 2D sheets.
 
 ## Which loss book: Euler's, Euler's plus its numerical dissipation, or the trapezoid (2026-11-26)
 

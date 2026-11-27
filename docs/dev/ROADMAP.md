@@ -61,11 +61,24 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       heat conduction; whether it becomes the default (the reference values are implicit Euler's). Contact resistance as a function of the
       temperature: 0.16.0
 
-## Phase 3 — 3D core
-- [ ] T-V-ψ 3D, mortar contacts, iron
-- [ ] Reference: FiQuS benchmark (`../fiqus_benchmark`)
-- [ ] 3D thermal; bulk eddy currents with the volume-T formulation (`volT`)
-- [ ] GPU paths for the matvec and near field
+## Phase 3 — 3D core (started 2026-11-27; 2D speed work is done here, where it serves both)
+Proposed order, each stage with its reference test and its runtime against the research code:
+- [ ] 0. What every 3D solver needs: exact near-field integrals on triangles (`nearfield_nb`), the field of
+      surface currents with its exact near part (`bsfield`, `bsnear`), the point-kernel H-matrix with image
+      sums (`hmat`, `hmat_img`), sparse factorisation back-ends (`pcsolve`), the hybrid primal-dual Newton
+      (`pdnewton`), surface meshes
+- [ ] 1. Surface-T solver for one conductor or a few: `surfT`, `surfT_img`, `surfT_fast` (images, transport
+      current, waveforms, AC loss, moment). References: Brandt-Indenbom strip in 3D (A1), image sums (A3),
+      striated tape against the 2D long-tape result (B1), the research code's regression tests
+- [ ] 2. Resistive contacts between sheets with the exact mortar (`surfT_contact`, `mortar`): B2, B3
+- [ ] 3. Periodic multi-strand cables (`surfT_pc`): G1 to G7
+- [ ] 4. 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
+- [ ] 5. 3D thermal (face-to-face and edge-to-face interfaces, coupling); FiQuS Pancake3D benchmark
+- [ ] 6. Volume eddy currents: port `volT` or build on RAT-EC (to be decided on a same-hardware timing);
+      then the coupled operator for sheets, volumes and circuits (`ec3d_*`)
+- [ ] GPU paths for the matvec and near field, measured on lxplus once stage 1 runs; with them the
+      preconditioner work for large models (the research code's shifted near kernel made its truncated
+      near field positive definite: GMRES 221 -> 4.7 per Newton iteration on 24-tape stacks)
 
 ## Phase 4 — Cables and homogenisation
 - [ ] Cable generator: stack, Roebel, T², DTM, SCSC, oblong SCSC
