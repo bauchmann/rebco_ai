@@ -198,7 +198,13 @@ Answers to the decisions listed in `REVIEW_2026-11-27.md`, section 6:
   hold, and the earlier rule does: nothing from the presentation is committed. Open: whether to compare
   against it from the private data folder at run time, to ask the author, or to benchmark the published
   four-layer cable instead.
-- Still open: the source of the SuperPower Jc fit, the order of the next stages, the default for Kc(B) in 3D.
+- **SuperPower Jc fit:** "just publish the SuperPower fit parameters together with the FiQuS benchmark, but
+  don't make it available otherwise." So its parameter set lives in the Pancake3D benchmark module only, with
+  its origin stated (FiQuS material HTSSuperPower, STEAM material library CFUN_HTS_JcFit_SUPERPOWER_v1); it is
+  not offered as a conductor law in `materials`.
+- **Next stage: volume eddy currents with TEAM 7**, then the others ("ok" to the proposal).
+- **Kc(B) in 3D stays as it is by default**: evaluated at the extrapolated state, one solve per step;
+  `kappa_iters = 2` where Kc collapses within a step (a quench).
 
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
