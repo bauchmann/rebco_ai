@@ -85,6 +85,13 @@ Proposed order, each stage with its reference test and its runtime against the r
 - [ ] 5. 3D thermal (face-to-face and edge-to-face interfaces, coupling); FiQuS Pancake3D benchmark
 - [ ] 6. Volume eddy currents: port `volT` or build on RAT-EC (to be decided on a same-hardware timing);
       then the coupled operator for sheets, volumes and circuits (`ec3d_*`)
+- [ ] Found missing from the stages above in the review of 2026-11-27 (`REVIEW_2026-11-27.md`, section 5; the
+      order is one of its open decisions): a source field that is not uniform (coils, a prescribed A(x, t));
+      the cable mesh generators before the cables (they are in Phase 4); small-signal frequency response and
+      Debye fit; contacts on curved faces; terminals on open sheets, current through a joint, a supply circuit;
+      sheet-volume contact; signed field angles in 3D; Kc(B) inside the 3D Newton iteration; error-driven steps
+      in 3D; reference data with a publishable provenance for SCSC, TEAM 7 and the SuperPower Jc fit; a speed
+      target per benchmark
 - [ ] GPU paths for the matvec and near field, measured on lxplus once stage 1 runs; with them the
       preconditioner work for large models (the research code's shifted near kernel made its truncated
       near field positive definite: GMRES 221 -> 4.7 per Newton iteration on 24-tape stacks)
