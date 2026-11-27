@@ -437,3 +437,12 @@ code held T = 0 on every boundary node); sheet laws from `materials.sheet` inste
 any direction and waveform of the applied field; BDF2; loss and energy books; the exact diagonal; a report.
 Independent check that the old code did not have: a flat ring against the axisymmetric 2D solver (current,
 moment, loss, energy within 0.5 %).
+
+**0.22.0: images, periodic strips, transport current; the point-kernel H-matrix.**
+`em3d.operators` (`Images`, `near_field` with images, from `striation/surfT_img.py` `ImgFastM`),
+`SurfaceMesh(merge=...)` with terminals, `Model3D(images=..., run(currents=...))`.
+`linalg/hmat_point.py` replaces `striation/hmat.py` `HMatrix` and `hmat_img.py` `ImgHMatrix` together: the
+same products to the ACA tolerance; set-up 3.7 to 5 times faster (blocks compressed in threads), half the
+memory (symmetric image sets stored once), products 1.2 to 1.4 times faster.
+A bug of mine on the way, caught by comparing a periodic cell with the same strip written out: the outer
+triangle of an image pair was taken from the first image instead of from the mesh (loss off by 80 %).

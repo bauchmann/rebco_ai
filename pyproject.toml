@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rebco_ai"
-version = "0.21.0"
+version = "0.22.0"
 description = "Screening currents, coupling currents, AC loss and heat transport in REBCO tapes, cables and magnets"
 readme = "README.md"
 requires-python = ">=3.11"

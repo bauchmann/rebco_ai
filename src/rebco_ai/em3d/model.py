@@ -36,9 +36,11 @@ __all__ = ["Model3D"]
 
 class Model3D:
     """mesh: ``SurfaceMesh``. law: a sheet law (``materials.sheet``), or {region: law}.
+    images: [(R, t, s)] with T(R x + t) = s T(x), from ``linalg.hmat_point.periodic_images`` / ``mirror_images``
+    (default: none). The mesh is then the fundamental domain; energies, losses and moments are of that domain.
     near_factor, self_term, sub_factor: see ``operators.laplace_dense``."""
 
-    def __init__(self, mesh, law, near_factor=4.0, self_term="exact", sub_factor=0.0, verbose=False):
+    def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, verbose=False):
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -53,19 +55,23 @@ class Model3D:
             self.laws = {regions[0]: law}
         self.rsel = {r: np.nonzero(mesh.region == r)[0] for r in self.laws}
         self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor)
-        self.P = operators.laplace_dense(mesh, near_factor, self_term, sub_factor)
+        self.images = operators.Images(images)
+        self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor)
         Q = mesh.Q
-        self.Q, self.N = Q, mesh.ndof
-        self.M = np.asarray(Q.T @ (Q.T @ operators.inductance_dense(mesh, self.P)).T)  # on the unknowns, symmetric
-        self.M = 0.5 * (self.M + self.M.T)
+        self.Q, self.N, self.nt = Q, mesh.nfree, mesh.n_terminals  # unknowns; prescribed terminal values behind them
+        Mall = np.asarray(Q.T @ (Q.T @ operators.inductance_dense(mesh, self.P)).T)  # on unknowns and terminals, symmetric
+        Mall = 0.5 * (Mall + Mall.T)
+        self.M, self.Mft = Mall[: self.N, : self.N], Mall[: self.N, self.N :]
+        self.Mall = Mall
         # flux of a unit field along x, y, z: through the basis functions, and through the holes themselves
         bn = mesh.n * (mesh.area / 3.0)[:, None]
         b = np.zeros((mesh.N, 3))
         for k in range(3):
             np.add.at(b, mesh.t[:, k], bn)
-        self.b = np.asarray(Q.T @ b)
+        self.b_all = np.asarray(Q.T @ b)
         self.hole_area = np.array([self._hole_area(lp) for lp in mesh.holes]).reshape(-1, 3)
-        self.b[mesh.n_int :] += self.hole_area
+        self.b_all[mesh.n_int : mesh.nfree] += self.hole_area
+        self.b = self.b_all[: self.N]
         self.Gg_rows = np.repeat(np.arange(mesh.Ne), 3)
         self.kc = np.ones(mesh.Ne)
         self.aux = np.zeros(mesh.Ne)
@@ -119,7 +125,8 @@ class Model3D:
         return E, dE
 
     def resistive(self, x):
-        """F (on the unknowns), its Jacobian (sparse), the magnitude of K and E per triangle."""
+        """F and its Jacobian (sparse) on unknowns and terminals, the magnitude of K and E per triangle, for the
+        full state x (unknowns, then terminal currents)."""
         m = self.mesh
         g = m.grad(self.Q @ x)
         s = np.sqrt(np.sum(g * g, axis=1) + (1e-6 * self.kc) ** 2)
@@ -133,42 +140,47 @@ class Model3D:
         return self.Q.T @ F, (self.Q.T @ J @ self.Q).tocsr(), s, E
 
     # ------------------------------------------------------------------------------------------- one step
-    def step(self, x_old, B_old, B_new, dt, x_guess=None, tol=1e-8, maxit=60):
-        """Implicit Euler step: M (x - x_old) / dt + F(x) + b (B_new - B_old) / dt = 0. (A BDF2 step is this
-        step from combined old values over a shortened interval, see ``em2d.Model2D._bdf2``.)
-        Returns x, info (newton, ok)."""
-        m = self.mesh
+    def step(self, x_old, B_old, B_new, dt, I_new=None, x_guess=None, tol=1e-8, maxit=60):
+        """Implicit Euler step for the full state x (unknowns, then the terminal currents, which are set to
+        I_new): rows of the unknowns of  Mall (x - x_old) / dt + F(x) + b (B_new - B_old) / dt = 0.
+        (A BDF2 step is this step from combined old values over a shortened interval, see
+        ``em2d.Model2D._bdf2``.) Returns x, info (newton, ok, s, E per triangle, V: the same expression on the
+        terminal rows, the voltage along each terminal's sheet per period)."""
+        m, N = self.mesh, self.N
         x = (x_old if x_guess is None else x_guess).copy()
-        rhs0 = self.b @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
+        if self.nt:
+            x[N:] = 0.0 if I_new is None else np.asarray(I_new, float)
+        rhs0 = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
 
         def res(xx):
             F, J, s, E = self.resistive(xx)
-            return self.M @ (xx - x_old) / dt + F + rhs0, J, s, E
+            return self.Mall @ (xx - x_old) / dt + F + rhs0, J, s, E
 
         r, J, s, E = res(x)
-        f0 = np.linalg.norm(r)
+        f0 = np.linalg.norm(r[:N])
         nN, ok = 0, False
+        dxf = np.zeros(len(x))
         for _ in range(maxit):
-            dx = self._solve(dt, J, -r)
-            dk = np.linalg.norm(m.grad(self.Q @ dx), axis=1) / self.kc
+            dxf[:N] = self._solve(dt, J[:N][:, :N], -r[:N])
+            dk = np.linalg.norm(m.grad(self.Q @ dxf), axis=1) / self.kc
             ratio = float(dk.max(initial=0.0))
             nN += 1
             if ratio < tol:
-                x = x + dx
+                x = x + dxf
                 r, J, s, E = res(x)
                 ok = True
                 break
             lam = 1.0 if ratio < 2.0 else 2.0 / ratio
             for ls in range(12):
-                xt = x + lam * dx
+                xt = x + lam * dxf
                 rt, Jt, st, Et = res(xt)
-                ft = np.linalg.norm(rt)
+                ft = np.linalg.norm(rt[:N])
                 if ft <= (1.0 - 1e-4 * lam) * f0 or ls == 11:
                     break
                 lam *= 0.5
             x, r, J, s, E, f0 = xt, rt, Jt, st, Et, ft
         self.stats["newton"] += nN
-        return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E)
+        return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
 
     def _solve(self, dt, J, rhs):
         """(M / dt + J) dx = rhs. "direct": factorise and solve. "krylov": flexible GMRES on the exact matrix,
@@ -195,37 +207,57 @@ class Model3D:
 
     # ------------------------------------------------------------------------------------------- post
     def energy(self, x):
-        """Magnetic energy of the sheet currents (J)."""
-        return 0.5 * float(x @ (self.M @ x))
+        """Magnetic energy of the sheet currents (J), of the fundamental domain (per period)."""
+        return 0.5 * float(x @ (self.Mall @ x))
 
     def moment(self, x):
-        """Magnetic moment (A m^2), 1/2 int r x K dS."""
+        """Magnetic moment (A m^2) of the fundamental domain, 1/2 int r x K dS. For a periodic strip use
+        ``moment_periodic``: half of the moment of an endless conductor sits in the return at infinity."""
         m = self.mesh
         K = m.current_density(self.Q @ x)
         return 0.5 * np.sum(m.area[:, None] * np.cross(m.cent, K), axis=0)
 
+    def moment_periodic(self, x, axis=1):
+        """Transverse moment per period (A m^2) of a structure periodic along ``axis``:
+        int r_perp x (K_axis e_axis) dS; the currents across the axis close at infinity."""
+        m = self.mesh
+        K = m.current_density(self.Q @ x)
+        Ka = np.zeros_like(K)
+        Ka[:, axis] = K[:, axis]
+        mm = np.sum(m.area[:, None] * np.cross(m.cent, Ka), axis=0)
+        mm[axis] = 0.0
+        return mm
+
     def hole_currents(self, x):
         """Net current circulating around each hole (A): the value of T on its rim."""
-        return x[self.mesh.n_int :].copy()
+        return x[self.mesh.n_int : self.N].copy()
 
-    def record(self, x, t, B, books):
+    def terminal_currents(self, x):
+        """Transport current of each terminal (A): the value of T on it. It flows along (grad T) x n."""
+        return x[self.N :].copy()
+
+    def record(self, x, t, B, books, V=None):
         m = self.mesh
         T = self.Q @ x
         s = np.linalg.norm(m.grad(T), axis=1)
-        return dict(t=t, x=x.copy(), T=T, B=np.asarray(B, float).copy(), K=s, kc=self.kc.copy(), m=self.moment(x), W=self.energy(x), **books)
+        return dict(t=t, x=x.copy(), T=T, B=np.asarray(B, float).copy(), K=s, kc=self.kc.copy(), m=self.moment(x), W=self.energy(x),
+                    I=self.terminal_currents(x), V=np.zeros(self.nt) if V is None else V.copy(), **books)  # fmt: skip
 
     # ------------------------------------------------------------------------------------------- time loop
     def run(self, B, t_end, t_start=0.0, breakpoints=(), record=None, record_all=False, dt_max=1.0, dt_min=1e-12, dt_corner=None, growth=1.3,
-            x0=None, scheme="euler", on_record=None, callback=None, report=None, verbose=False):  # fmt: skip
-        """B: t -> applied field (3,) in tesla, uniform in space. Steps of dt_max, landing on ``breakpoints``
-        (corners of B(t)) and ``record`` times; halved when Newton fails and grown back by ``growth``.
+            x0=None, scheme="euler", on_record=None, callback=None, report=None, verbose=False, currents=None):  # fmt: skip
+        """B: t -> applied field (3,) in tesla, uniform in space (None: no field). currents: t -> the transport
+        current of every terminal (A), default zero. Steps of dt_max, landing on ``breakpoints``
+        (corners of B(t) and of the currents) and ``record`` times; halved when Newton fails and grown back by
+        ``growth``.
         dt_corner: the first step after every breakpoint (it then grows by ``growth`` up to dt_max).
         scheme: "euler" or "bdf2" (second order; an Euler step at the start and after every breakpoint; quote
         ``Qtr``, not ``Q``). Records carry t, x, T (nodes), B, K and kc (triangles), the moment m (A m^2), the
         magnetic energy W, and the books:
           Q, Qtr   loss (J): dt x power at the end of the step, and the trapezoid
           Wext     work of the applied field on the currents, -sum x . b dB (rectangle book)
-          Dnum     implicit Euler's numerical dissipation: Wext = Q + (W - W_0) + Dnum (nan with bdf2)
+          Wsrc     work of the current sources at the terminals, sum I V dt (rectangle book); I, V per terminal
+          Dnum     implicit Euler's numerical dissipation: Wext + Wsrc = Q + (W - W_0) + Dnum (nan with bdf2)
         Returns the list of records."""
         if scheme not in ("euler", "bdf2"):
             raise ValueError("scheme must be 'euler' or 'bdf2'")
@@ -236,21 +268,25 @@ class Model3D:
         corner_set = set(np.round([b for b in breakpoints if t_start < b < t_end], 9))
         bps = sorted({t_start, t_end, *[b for b in breakpoints if t_start < b < t_end], *([r for r in record if t_start < r < t_end] if record is not None else [])})
         rec_set = set(np.round(record, 9)) if record is not None else set()
-        x = np.zeros(self.N) if x0 is None else x0.copy()
+        Bf = (lambda t_: np.zeros(3)) if B is None else (lambda t_: np.asarray(B(t_), float))
+        If = (lambda t_: np.zeros(self.nt)) if currents is None else (lambda t_: np.asarray(currents(t_), float).reshape(self.nt))
+        x = np.zeros(self.N + self.nt) if x0 is None else x0.copy()
         t = t_start
-        Bt = np.asarray(B(t), float)
+        Bt = Bf(t)
+        x[self.N :] = If(t)
         self.update_kc(Bt)
         _, _, s, E = self.resistive(x)
         P_prev = float((self.mesh.area * E * s).sum())
-        Q = Qtr = Wext = Dnum = 0.0
-        out, trace = [], dict(t=[t], B=[Bt.copy()], Q=[0.0], Qtr=[0.0], W=[self.energy(x)], m=[self.moment(x)])
-        books = lambda: dict(Q=Q, Qtr=Qtr, Wext=Wext, Dnum=Dnum)
+        Q = Qtr = Wext = Wsrc = Dnum = 0.0
+        V = np.zeros(self.nt)
+        out, trace = [], dict(t=[t], B=[Bt.copy()], Q=[0.0], Qtr=[0.0], W=[self.energy(x)], m=[self.moment(x)], I=[x[self.N :].copy()], V=[V.copy()])
+        books = lambda: dict(Q=Q, Qtr=Qtr, Wext=Wext, Wsrc=Wsrc, Dnum=Dnum)
         if report is not None:
             self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max,
                                            dt_corner=dt_corner, growth=growth, record=None if record is None else list(record)))  # fmt: skip
 
         def rec():
-            r = self.record(x, t, Bt, books())
+            r = self.record(x, t, Bt, books(), V)
             out.append(r)
             if on_record is not None:
                 on_record(r)
@@ -270,7 +306,7 @@ class Model3D:
             land = nrem <= 1.0 + 1e-9
             t1 = tb if land else (t + 0.5 * (tb - t) if nrem < 2.0 else t + h)
             h = t1 - t
-            B1 = np.asarray(B(t1), float)
+            B1 = Bf(t1)
             kc_save = self.kc.copy()
             self.update_kc(B1)
             guess = None if x_prev is None else x + (x - x_prev) * min(h / dt_prev, 2.0)
@@ -278,7 +314,7 @@ class Model3D:
             if bdf and hist_ok and h <= 2.0 * dt_prev * (1.0 + 1e-12):
                 c1, c2, a0 = Model2D._bdf2(h, dt_prev)
                 xo, Bo, he = c1 * x + c2 * x_prev, c1 * Bt + c2 * B_prev, h / a0
-            xn, info = self.step(xo, Bo, B1, he, x_guess=x if guess is None else guess)
+            xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=x if guess is None else guess)
             if not info["ok"]:
                 self.kc = kc_save
                 nrej += 1
@@ -290,9 +326,11 @@ class Model3D:
             Q += h * p
             Qtr += 0.5 * h * (P_prev + p)
             P_prev = p
-            Wext += -float(xn @ (self.b @ (B1 - Bt)))
+            Wext += -float(xn @ (self.b_all @ (B1 - Bt)))
+            V = info["V"]
+            Wsrc += h * float(xn[self.N :] @ V)
             dxn = xn - x
-            Dnum = float("nan") if bdf else Dnum + 0.5 * float(dxn @ (self.M @ dxn))
+            Dnum = float("nan") if bdf else Dnum + 0.5 * float(dxn @ (self.Mall @ dxn))
             x_prev, B_prev, dt_prev = x, Bt, h
             x, t, Bt = xn, t1, B1
             hist_ok = True
@@ -304,7 +342,7 @@ class Model3D:
                     hist_ok = False
                     if dt_corner is not None:
                         dt = min(dt_max, dt_corner)
-            for k, v in (("t", t), ("B", Bt.copy()), ("Q", Q), ("Qtr", Qtr), ("W", self.energy(x)), ("m", self.moment(x))):
+            for k, v in (("t", t), ("B", Bt.copy()), ("Q", Q), ("Qtr", Qtr), ("W", self.energy(x)), ("m", self.moment(x)), ("I", x[self.N :].copy()), ("V", V.copy())):
                 trace[k].append(v)
             if record_all or round(t, 9) in rec_set:
                 rec()
@@ -328,7 +366,8 @@ class Model3D:
     # ------------------------------------------------------------------------------------------- run report
     def report_setup(self, rep, stepping=None):
         m = self.mesh
-        rep.add_mesh_3d(m.p, m.t, title="Surface mesh of the sheets, to scale", params=dict(m.info(), hole_area_vectors_m2=self.hole_area.tolist()))
+        rep.add_mesh_3d(m.p, m.t, title="Surface mesh of the sheets (fundamental domain), to scale",
+                        params=dict(m.info(), hole_area_vectors_m2=self.hole_area.tolist(), images=self.images.info()))  # fmt: skip
         seen = {}
         for r, law in self.laws.items():
             seen.setdefault(id(law), (law, []))[1].append(r)
@@ -336,7 +375,7 @@ class Model3D:
             rep.add_material(law, role="sheet law" + ("" if len(self.laws) == 1 else f", regions {regs[:12]}"))
         rep.add_solver_settings(dict(
             formulation="stream function T on triangulated surfaces, K = grad T x n, Galerkin 1/r integral equation (dense), SI units",
-            unknowns=self.N, triangles=m.Ne, holes=m.n_holes, operators=self.settings, time_integration=(stepping or {}).get("scheme", "euler"),
+            unknowns=self.N, triangles=m.Ne, holes=m.n_holes, terminals=m.n_terminals, images=self.images.n, operators=self.settings, time_integration=(stepping or {}).get("scheme", "euler"),
             nonlinear="Newton, step capped at |dK| <= 2 Kc, backtracking on the residual",
             linear_solver="dense LU at every Newton iteration" if self.linear == "direct" else "flexible GMRES on the exact matrix to a relative true residual "
             f"{self.krylov['eta']:g}, preconditioned by the dense LU of an earlier Newton matrix (replaced when GMRES needs more than {self.krylov['refresh']} iterations)",
@@ -348,6 +387,10 @@ class Model3D:
         Bv, mv = np.array(trace["B"]), np.array(trace["m"])
         rep.rec["excitation"], rep.rec["results"] = [], []
         rep.add_excitation(t, {f"B{c} (T)": Bv[:, k] for k, c in enumerate("xyz") if np.any(Bv[:, k])} or {"Bz (T)": Bv[:, 2]}, title="Applied field")
+        if self.nt:
+            Iv, Vv = np.array(trace["I"]), np.array(trace["V"])
+            rep.add_excitation(t, {f"terminal {k} (A)": Iv[:, k] for k in range(min(self.nt, 12))}, title="Transport currents")
+            rep.add_result("Voltage along the sheet of each terminal, per period", t, {f"terminal {k} (V)": Vv[:, k] for k in range(min(self.nt, 12))}, xlabel="t (s)", ylabel="V")
         second = np.all(np.isnan(self.last["Dnum"])) if hasattr(self, "last") and not partial else False
         loss = {"Qtr: trapezoid book": trace["Qtr"]}
         if not second:

@@ -162,6 +162,21 @@ time constant is identified (candidates nobody has examined: current paths that 
 turn, which a 2D model cannot hold; eddy loops in the co-wound tape; contact resistance that differs between
 turns), it is modelled as that cause.
 
+## D16 — 3D: order, benchmarks, speed, and what it is for (2026-11-27, B. Auchmann)
+Move on to 3D and do the speed work there. Order as proposed in `ROADMAP.md` (shared pieces, one conductor,
+contacts, periodic cables, iron and magnets, thermal, volume eddy currents). Benchmarks to use: FiQuS
+(Pancake3D), TEAM, SCSC. "don't forget to strive for fast performance. in 3D this is of the essence."
+- **SCSC reference values may be published**: "we took them from a published paper." (The research code's
+  notes cite them as read off slides of a talk; the paper has to be named in the test that uses them.)
+- **Volume eddy currents: RAT-EC or a port of our own (`volT`)**: to be decided "based on performance and
+  compatibility with our BEM-FEM and sheet-current formulations. RAT-EC runs with FMM compression and on GPU."
+- **A use case to design towards:** "one day I want to be able to model a tape that, on its connection
+  terminal, is soldered to a copper block, and see the behavior of the copper block in case of quench". That
+  is a sheet (stream function) joined to a volume conductor (eddy currents and current transfer through a
+  contact) with heat in both: the coupled operator of stage 6 plus 3D thermal.
+- **BDF2 becomes the default time integration** once the finest-mesh benchmark run has finished cleanly
+  (2026-11-27, "After the big run").
+
 ## D8 — Cluster job flow (2026-11-24, B. Auchmann; design to be agreed)
 Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session) writes a job directory
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,

@@ -1,0 +1,292 @@
+"""H-matrix of the 3D point kernel summed over images: the far field of the surface-current solvers.
+
+    K_ij = sum_m  w_m / |x_i - (R_m x_j + t_m)|            (the identity image leaves out i = j)
+
+One cluster tree for rows and columns; a block is admissible if it is far from EVERY image of the other one;
+admissible blocks by ACA with partial pivoting, the others stored. The storage and the product are those of
+``hmat.KernelHMatrix``; what differs is that the kernel is compiled, which is what makes the set-up fast (a
+row of an ACA step is a loop here, not a Python call), and that one matrix holds all images.
+
+Against the research code (``striation/hmat.py`` ``HMatrix`` and ``hmat_img.py`` ``ImgHMatrix``, which this
+replaces together):
+  * blocks are compressed in parallel (threads; the compiled ACA releases the interpreter lock);
+  * a symmetric image set (closed under inversion, as periodic and mirror sets are) is stored once: half the
+    memory and half the set-up;
+  * the near blocks are always stored (the research code re-evaluated them in every product where there were
+    no images);
+  * a block whose ACA meets rows that vanish (points on a mirror plane with an odd weight) is stored exactly
+    instead of being declared zero after six of them.
+"""
+
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numba as nb
+import numpy as np
+
+from .hmat import _matvec_serial, _matvec_threads, cluster_tree
+
+__all__ = ["PointHMatrix", "mirror_images", "periodic_images"]
+
+
+def periodic_images(period, n, axis=2):
+    """Translations by k x period along ``axis`` for k = -n .. n: [(R, t, weight)]."""
+    out = []
+    for k in range(-n, n + 1):
+        t = np.zeros(3)
+        t[axis] = k * period
+        out.append((np.eye(3), t, 1.0))
+    return out
+
+
+def mirror_images(planes, signs=None):
+    """Mirror planes through the origin, ``planes`` a subset of "xyz" (the plane NORMAL to that axis), with the
+    weight ``signs[k]`` (+1 even, -1 odd) for a reflection in the k-th: all 2^k combinations, [(R, t, weight)]."""
+    import itertools
+
+    axes = ["xyz".index(c) for c in planes]
+    out = []
+    for combo in itertools.product([0, 1], repeat=len(axes)):
+        R, s = np.eye(3), 1.0
+        for k, (a, on) in enumerate(zip(axes, combo, strict=True)):
+            if on:
+                R[a, a] = -1.0
+                if signs is not None:
+                    s *= signs[k]
+        out.append((R, np.zeros(3), s))
+    return out
+
+
+@nb.njit(cache=True, fastmath=True, nogil=True)
+def _k(X, i, j, R, t, w, idm):
+    s = 0.0
+    for m in range(w.shape[0]):
+        if m == idm and i == j:
+            continue
+        yx = R[m, 0, 0] * X[j, 0] + R[m, 0, 1] * X[j, 1] + R[m, 0, 2] * X[j, 2] + t[m, 0]
+        yy = R[m, 1, 0] * X[j, 0] + R[m, 1, 1] * X[j, 1] + R[m, 1, 2] * X[j, 2] + t[m, 1]
+        yz = R[m, 2, 0] * X[j, 0] + R[m, 2, 1] * X[j, 1] + R[m, 2, 2] * X[j, 2] + t[m, 2]
+        dx = X[i, 0] - yx
+        dy = X[i, 1] - yy
+        dz = X[i, 2] - yz
+        s += w[m] / np.sqrt(dx * dx + dy * dy + dz * dz)
+    return s
+
+
+@nb.njit(cache=True, nogil=True)
+def _aca(X, rs, re, cs, ce, tol, kmax, R, t, w, idm):
+    """ACA with partial pivoting of the block rows rs:re, columns cs:ce. Returns (U, V, k); k = -1: not
+    converged within kmax, or a vanishing row was met (the block is then stored exactly by the caller)."""
+    m = re - rs
+    n = ce - cs
+    U = np.zeros((m, kmax))
+    V = np.zeros((n, kmax))
+    used = np.zeros(m, np.bool_)
+    row = np.empty(n)
+    k = 0
+    norm2 = 0.0
+    i = 0
+    while k < kmax:
+        used[i] = True
+        for j in range(n):
+            s = _k(X, rs + i, cs + j, R, t, w, idm)
+            for q in range(k):
+                s -= U[i, q] * V[j, q]
+            row[j] = s
+        jm = 0
+        am = 0.0
+        for j in range(n):
+            if abs(row[j]) > am:
+                am = abs(row[j])
+                jm = j
+        if am < 1e-300:
+            return U, V, -1
+        piv = row[jm]
+        for j in range(n):
+            V[j, k] = row[j] / piv
+        for ii in range(m):
+            s = _k(X, rs + ii, cs + jm, R, t, w, idm)
+            for q in range(k):
+                s -= U[ii, q] * V[jm, q]
+            U[ii, k] = s
+        nu2 = 0.0
+        nv2 = 0.0
+        for ii in range(m):
+            nu2 += U[ii, k] * U[ii, k]
+        for j in range(n):
+            nv2 += V[j, k] * V[j, k]
+        cr = 0.0
+        for q in range(k):
+            a = 0.0
+            b = 0.0
+            for ii in range(m):
+                a += U[ii, k] * U[ii, q]
+            for j in range(n):
+                b += V[j, k] * V[j, q]
+            cr += a * b
+        norm2 += nu2 * nv2 + 2.0 * cr
+        k += 1
+        if np.sqrt(nu2 * nv2) <= tol * np.sqrt(abs(norm2)):
+            return U, V, k
+        am = -1.0
+        nxt = -1
+        for ii in range(m):
+            if not used[ii] and abs(U[ii, k - 1]) > am:
+                am = abs(U[ii, k - 1])
+                nxt = ii
+        if nxt < 0:
+            return U, V, k
+        i = nxt
+    return U, V, -1
+
+
+@nb.njit(parallel=True, cache=True)
+def _fill(X, rs_a, re_a, cs_a, ce_a, off, D, R, t, w, idm):
+    for b in nb.prange(len(rs_a)):
+        rs = rs_a[b]
+        cs = cs_a[b]
+        nn = ce_a[b] - cs
+        o = off[b]
+        for i in range(rs, re_a[b]):
+            for j in range(cs, ce_a[b]):
+                D[o + (i - rs) * nn + (j - cs)] = _k(X, i, j, R, t, w, idm)
+
+
+def _box_images(lo, hi, R, t):
+    """Bounding boxes of the images of the boxes lo..hi (nc, 3) under x -> R x + t: (nc, 3) each."""
+    corners = np.stack([np.where(np.array(c)[None, :] == 0, lo, hi) for c in ((a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1))], axis=1)
+    Y = corners @ R.T + t
+    return Y.min(axis=1), Y.max(axis=1)
+
+
+class PointHMatrix:
+    """X (N, 3). images: [(R (3, 3), t (3,), weight)], default the identity alone; the identity must be among
+    them. tol: ACA tolerance (relative, Frobenius, per block). sym: None stores half if the image set allows
+    it. threads: for the set-up and, on large matrices, the product (default: up to 8)."""
+
+    def __init__(self, X, images=None, leaf=64, eta=1.5, tol=1e-7, kmax=128, sym=None, threads=None, verbose=False):
+        t0 = time.time()
+        X = np.ascontiguousarray(X, float)
+        N = len(X)
+        images = [(np.eye(3), np.zeros(3), 1.0)] if images is None else images
+        Rm = np.ascontiguousarray([np.asarray(r, float) for r, _, _ in images]).reshape(-1, 3, 3)
+        tm = np.ascontiguousarray([np.asarray(t, float) for _, t, _ in images]).reshape(-1, 3)
+        wm = np.ascontiguousarray([float(w) for _, _, w in images])
+        ident = [m for m in range(len(wm)) if np.allclose(Rm[m], np.eye(3)) and np.allclose(tm[m], 0.0)]
+        if len(ident) != 1:
+            raise ValueError("the images must contain the identity exactly once")
+        idm = ident[0]
+        self.R, self.t, self.w, self.idm = Rm, tm, wm, idm
+        self.threads = max(1, min(8, nb.get_num_threads())) if threads is None else int(threads)
+        closed = self._closed_under_inversion()
+        if sym and not closed:
+            raise ValueError("sym=True needs an image set that contains the inverse of each image with the same weight")
+        sym = closed if sym is None else bool(sym)
+        perm, st, en, lo, hi, kids = cluster_tree(X, leaf)
+        self.perm, self.iperm, self.N = perm, np.argsort(perm), N
+        Xp = np.ascontiguousarray(X[perm])
+        diam = np.linalg.norm(hi - lo, axis=1)
+        ib = [_box_images(lo, hi, Rm[m], tm[m]) for m in range(len(wm))]
+        ilo, ihi = np.stack([b[0] for b in ib], axis=1), np.stack([b[1] for b in ib], axis=1)  # (nc, nimg, 3)
+        lr, dn, stack = [], [], [(0, 0)]
+        while stack:
+            s, t = stack.pop()
+            gap = np.maximum(0.0, np.maximum(lo[s][None, :] - ihi[t], ilo[t] - hi[s][None, :]))
+            dist = float(np.min(np.linalg.norm(gap, axis=1)))
+            if dist > 0 and min(diam[s], diam[t]) <= eta * dist:
+                lr.append((s, t))
+                continue
+            (ls, rs_), (lt, rt) = kids[s], kids[t]
+            if ls < 0 and lt < 0:
+                dn.append((s, t))
+            elif ls < 0:
+                stack += [(s, lt), (s, rt)]
+            elif lt < 0:
+                stack += [(ls, t), (rs_, t)]
+            else:
+                stack += [(ls, lt), (ls, rt), (rs_, lt), (rs_, rt)]
+        if sym and (set(lr) != {(t, s) for s, t in lr} or set(dn) != {(t, s) for s, t in dn}):
+            sym = False  # boxes of images need not mirror exactly: store everything
+        if sym:
+            lr = [(s, t) for s, t in lr if s < t]
+            dn = [(s, t) for s, t in dn if s <= t]
+        self.sym = bool(sym)
+
+        def compress(st_):
+            s, t = st_
+            km = int(min(kmax, en[s] - st[s], en[t] - st[t]))
+            U, V, k = _aca(Xp, st[s], en[s], st[t], en[t], tol, km, Rm, tm, wm, idm)
+            m, n = en[s] - st[s], en[t] - st[t]
+            if k < 0 or k * (m + n) >= m * n:
+                return None
+            return np.ascontiguousarray(U[:, :k]), np.ascontiguousarray(V[:, :k])
+
+        order = sorted(range(len(lr)), key=lambda b: -(en[lr[b][0]] - st[lr[b][0]]) * (en[lr[b][1]] - st[lr[b][1]]))
+        res = [None] * len(lr)
+        if self.threads > 1 and len(lr) > 8:
+            _aca(Xp, 0, min(N, 2), 0, min(N, 2), tol, 1, Rm, tm, wm, idm)  # compile before the threads start
+            with ThreadPoolExecutor(self.threads) as ex:
+                for b, r in zip(order, ex.map(lambda b: compress(lr[b]), order), strict=True):
+                    res[b] = r
+        else:
+            for b in order:
+                res[b] = compress(lr[b])
+        Ul, Vl, meta, extra = [], [], [], []
+        uo = vo = 0
+        for (s, t), r in zip(lr, res, strict=True):
+            if r is None:
+                extra.append((s, t))
+                continue
+            U, V = r
+            k = U.shape[1]
+            Ul.append(U.ravel())
+            Vl.append(V.ravel())
+            meta.append((st[s], en[s], st[t], en[t], k, uo, vo, sym and s != t))
+            uo += U.size
+            vo += V.size
+        self.n_exact_far = len(extra)  # admissible blocks stored exactly (not compressible, or a vanishing row)
+        meta = np.array(meta, dtype=np.int64).reshape(-1, 8)
+        self.lr = [np.ascontiguousarray(meta[:, i]) for i in range(7)]
+        self.lr_tr = np.ascontiguousarray(meta[:, 7].astype(np.bool_))
+        self.Uf = np.concatenate(Ul) if Ul else np.zeros(0)
+        self.Vf = np.concatenate(Vl) if Vl else np.zeros(0)
+        dn = dn + extra
+        dm = np.array([(st[s], en[s], st[t], en[t]) for s, t in dn], dtype=np.int64).reshape(-1, 4)
+        sizes = (dm[:, 1] - dm[:, 0]) * (dm[:, 3] - dm[:, 2])
+        off = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64) if len(dm) else np.zeros(0, np.int64)
+        self.Df = np.empty(int(sizes.sum()))
+        if len(dm):
+            _fill(Xp, dm[:, 0].copy(), dm[:, 1].copy(), dm[:, 2].copy(), dm[:, 3].copy(), off, self.Df, Rm, tm, wm, idm)
+        self.dn = [np.ascontiguousarray(dm[:, i]) for i in range(4)] + [off]
+        self.dn_tr = np.ascontiguousarray(np.array([sym and s != t for s, t in dn], np.bool_))
+        self.nlr, self.ndn = len(meta), len(dm)
+        self.ranks = meta[:, 4] if len(meta) else np.zeros(0, np.int64)
+        self.kmax = int(self.ranks.max()) if len(self.ranks) else 0
+        self.storage, self.dense_entries = len(self.Uf) + len(self.Vf), len(self.Df)
+        self.t_setup = time.time() - t0
+        if verbose:
+            print(f"  PointHMatrix: N = {N}, {len(wm)} images, {self.nlr} low-rank blocks (mean rank {self.ranks.mean() if self.nlr else 0:.1f}), "
+                  f"{self.ndn} stored; {(self.storage + self.dense_entries) * 8 / 1e6:.0f} MB; sym = {self.sym}; setup {self.t_setup:.1f} s", flush=True)  # fmt: skip
+
+    def _closed_under_inversion(self):
+        for m in range(len(self.w)):
+            Ri, ti = self.R[m].T, -self.R[m].T @ self.t[m]
+            if not any(np.allclose(self.R[k], Ri) and np.allclose(self.t[k], ti, atol=1e-12 * (1.0 + np.abs(ti).max())) and self.w[k] == self.w[m]
+                       for k in range(len(self.w))):  # fmt: skip
+                return False
+        return True
+
+    def apply(self, Q):
+        """K Q for Q (N,) or (N, nd), in the original order of the points."""
+        one = Q.ndim == 1
+        Qp = np.ascontiguousarray((Q[:, None] if one else Q)[self.perm], dtype=np.float64)
+        args = (self.N, Qp, Qp.shape[1], *self.lr, self.lr_tr, self.Uf, self.Vf, self.kmax, *self.dn, self.dn_tr, self.Df)
+        big = (self.storage + self.dense_entries) * Qp.shape[1] > 2_000_000
+        Y = _matvec_threads(*args, self.threads) if self.threads > 1 and big else _matvec_serial(*args)
+        Y = Y[self.iperm]
+        return Y[:, 0] if one else Y
+
+    def info(self):
+        return dict(points=self.N, images=len(self.w), low_rank_blocks=self.nlr, stored_blocks=self.ndn, mean_rank=float(self.ranks.mean()) if self.nlr else 0.0,
+                    max_rank=self.kmax, megabytes=(self.storage + self.dense_entries) * 8 / 1e6, symmetric_storage=self.sym,
+                    far_blocks_stored_exactly=self.n_exact_far, setup_s=round(self.t_setup, 3))  # fmt: skip

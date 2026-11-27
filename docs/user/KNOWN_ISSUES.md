@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.22.0 (3D: images, endless strips, transport current; the point-kernel H-matrix)
+
+- **A periodic chain is finite.** `periodic_images(period, K)` is 2K + 1 periods, not an endless conductor.
+  Against the 2D solver (a 4 mm tape): loss per length under transport current -8.4 % with a chain of 10 mm,
+  -0.9 % with 34 mm, -0.2 % with 122 mm; in a perpendicular field +1.5 %, +0.2 %, +0.08 %. Make the chain many
+  conductor widths long, most of all when there is a net current.
+- **The voltage per length of an endless strip with a net current is not a number**: it grows with the
+  logarithm of the chain's length (no return conductor is in the model). The loss and the current
+  distribution converge; `V` is for comparing like with like, or for go-and-return arrangements.
+- **A terminal's current is prescribed, a hole's is free.** A loop of the boundary that closes only through a
+  periodic seam is a terminal (zero current unless `run(currents=...)` says otherwise): an applied field
+  cannot be allowed to drive a net current along an endless strip without a return path. Strands joined at
+  their ends, where the field does drive currents between them, come with the cable stage.
+- **A mirror plane must not cut a sheet.** Images work for sheets that stay on one side (two tapes, mirrored).
+  A sheet that crosses a mirror plane needs its nodes on the plane as unknowns on an edge that is not a
+  boundary; the mesh has no such edges yet.
+- **The triangles' diagonals alternate**, so a straight strip is not meshed identically at every position
+  along it: on an endless strip 1 % of Kc flows across the tape where nothing should.
+- **`sub_factor` is 0.5 by default now** (pairs closer than half their size get the subdivided outer rule, the
+  research code's compressed setting); its dense solver had none, which `sub_factor=0` reproduces.
+- **`linalg.hmat_point.PointHMatrix` is in, the compressed 3D model is not yet**: the dense model is still
+  limited to a few thousand triangles.
+
 ## 0.21.0 (3D: the dense stream-function model)
 
 - **What exists:** `em3d.Model3D` on a triangulated surface, dense operators, a uniform applied field B(t),

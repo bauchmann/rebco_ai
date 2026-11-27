@@ -4,11 +4,19 @@ A sheet carries the surface current density K = grad_s T x n (A/m), with T (A) a
 each triangle. div K = 0 by construction; no current crosses a boundary edge if T is constant along it.
 
     boundary loops   every closed chain of boundary edges is one loop. T is constant on a loop: zero on the
-                     first loop of each connected sheet (its outer rim) and ONE unknown on every further loop
-                     (a hole: its value is the net current circulating around the hole).
+                     first loop of each connected sheet (its rim) and ONE value on every further loop, the net
+                     current that flows between the rim and that loop. A further loop is either
+                       a hole      closed in space: its value is an unknown (the current circulating around
+                                   the hole, driven by the flux through it), or
+                       a terminal  closed only through a periodic seam (the second edge of an endless
+                                   strip): its value is the transport current, which is prescribed.
+    periodic seams   ``merge`` identifies pairs of nodes (the two ends of one period): they share their value
+                     of T, and the edges between them are interior. The images that make the period are the
+                     model's business (``linalg.hmat_point.periodic_images``).
     regions          an integer per triangle, mapped to a sheet law by the model.
 
-Ported from ``striation/surfT.py`` (``SurfaceMesh``, ``rect_mesh``); holes as unknowns are new.
+Ported from ``striation/surfT.py`` (``SurfaceMesh``, ``rect_mesh``); holes and terminals as loops with one
+value each are new (the research code listed fixed nodes by hand).
 """
 
 import numpy as np
@@ -22,9 +30,10 @@ class SurfaceMesh:
     triangles of one sheet should be oriented alike (the generators here do that), or the sign of T means
     different things on the two sides of an edge."""
 
-    def __init__(self, nodes, tris, region=None):
+    def __init__(self, nodes, tris, region=None, merge=None):
         self.p = np.asarray(nodes, float)
         self.t = np.asarray(tris, int)
+        self.merge = np.zeros((0, 2), int) if merge is None else np.asarray(merge, int).reshape(-1, 2)
         if self.p.ndim != 2 or self.p.shape[1] != 3 or self.t.ndim != 2 or self.t.shape[1] != 3:
             raise ValueError("SurfaceMesh needs nodes (N, 3) and triangles (M, 3)")
         P, T = self.p, self.t
@@ -54,14 +63,25 @@ class SurfaceMesh:
 
     def _boundary(self):
         """Boundary edges (used by one triangle), their loops, and the map from unknowns to nodal values."""
-        T = self.t
-        E = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
-        Eu, cnt = np.unique(E, axis=0, return_counts=True)
+        rep = np.arange(self.N)  # the node that stands for each node: itself, or its master across a seam
+        for slave, master in self.merge:
+            rep[slave] = master
+        for _ in range(8):
+            rep = rep[rep]
+        self.rep = rep
+        T = rep[self.t]
+        Eo = np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])  # oriented as in their triangles
+        Go = np.vstack([self.t[:, [0, 1]], self.t[:, [1, 2]], self.t[:, [2, 0]]])  # the same edges by their own nodes
+        E = np.sort(Eo, axis=1)
+        Eu, inv, cnt = np.unique(E, axis=0, return_inverse=True, return_counts=True)
         if np.any(cnt > 2):
             raise ValueError("an edge belongs to more than two triangles: sheets that meet in a line are not one surface")
+        on_b = cnt[inv.ravel()] == 1
         bedges = Eu[cnt == 1]
         self.bedges = bedges
-        self.bnodes = np.unique(bedges)
+        self.bedges_oriented = Go[on_b]  # geometric nodes, the sheet on the left
+        self._bedges_rep = Eo[on_b]
+        self.bnodes = np.nonzero(np.isin(rep, np.unique(bedges)))[0]
         # loops: connected components of the boundary-edge graph
         nb_of = {}
         for a, b in bedges:
@@ -81,7 +101,7 @@ class SurfaceMesh:
                         seen.add(w)
                         stack.append(w)
             loops.append(np.array(sorted(comp)))
-        # sheets: connected components of the triangles (through shared nodes)
+        # sheets: connected components of the triangles (through shared nodes, seams included)
         parent = np.arange(self.N)
 
         def find(i):
@@ -94,28 +114,42 @@ class SurfaceMesh:
             ra, rb, rc = find(a), find(b), find(c)
             parent[rb] = ra
             parent[rc] = ra
-        root = np.array([find(i) for i in range(self.N)])
+        root = np.array([find(i) for i in rep])
         _, self.sheet_of_node = np.unique(root, return_inverse=True)
         self.n_sheets = int(self.sheet_of_node.max()) + 1 if self.N else 0
-        # the rim of each sheet: its boundary loop with the largest extent; the others are holes
+        # a loop that does not close in space closes through a seam: sum its edge vectors
+        loop_of = {}
+        for k, lp in enumerate(loops):
+            for i in lp:
+                loop_of[int(i)] = k
+        gap = np.zeros((len(loops), 3))
+        for (a, b), (ra, _) in zip(self.bedges_oriented, self._bedges_rep, strict=True):
+            gap[loop_of[int(ra)]] += self.p[b] - self.p[a]
+        scale = float(np.ptp(self.p, axis=0).max())
+        open_loop = np.linalg.norm(gap, axis=1) > 1e-9 * scale
+        # the rim of each sheet: its boundary loop of largest extent (the first of equals); then holes and terminals
         by_sheet = {}
-        for lp in loops:
-            by_sheet.setdefault(int(self.sheet_of_node[lp[0]]), []).append(lp)
-        self.rims, self.holes = [], []
+        for k, lp in enumerate(loops):
+            by_sheet.setdefault(int(self.sheet_of_node[lp[0]]), []).append(k)
+        self.rims, self.holes, self.terminals, self._rim_open = [], [], [], []
         for s in sorted(by_sheet):
-            lps = sorted(by_sheet[s], key=lambda lp: -float(np.ptp(self.p[lp], axis=0).max()))
-            self.rims.append(lps[0])
-            self.holes += lps[1:]
-        interior = np.setdiff1d(np.arange(self.N), self.bnodes)
+            ks = sorted(by_sheet[s], key=lambda k: (-round(float(np.ptp(self.p[np.isin(rep, loops[k])], axis=0).max()) / scale, 9), int(loops[k][0])))
+            self.rims.append(loops[ks[0]])
+            self._rim_open.append(bool(open_loop[ks[0]]))
+            for k in ks[1:]:
+                (self.terminals if open_loop[k] else self.holes).append(loops[k])
+        interior = np.setdiff1d(np.unique(rep), np.unique(bedges))
         self.interior = interior
-        self.n_int, self.n_holes = len(interior), len(self.holes)
-        self.ndof = self.n_int + self.n_holes
-        rows = list(interior)
-        cols = list(range(self.n_int))
-        for k, lp in enumerate(self.holes):
-            rows += list(lp)
-            cols += [self.n_int + k] * len(lp)
-        self.Q = sp.csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(self.N, self.ndof))  # T_nodes = Q x
+        self.n_int, self.n_holes, self.n_terminals = len(interior), len(self.holes), len(self.terminals)
+        self.nfree = self.n_int + self.n_holes  # the unknowns
+        self.ndof = self.nfree + self.n_terminals  # with the prescribed terminal values behind them
+        col = -np.ones(self.N, int)
+        col[interior] = np.arange(self.n_int)
+        for k, lp in enumerate(self.holes + self.terminals):
+            col[lp] = self.n_int + k
+        cols = col[rep]
+        rows = np.nonzero(cols >= 0)[0]
+        self.Q = sp.csr_matrix((np.ones(len(rows)), (rows, cols[rows])), shape=(self.N, self.ndof))  # T_nodes = Q x
 
     def grad(self, T):
         """grad_s T per triangle (Ne, 3); |grad T| = |K|."""
@@ -126,15 +160,19 @@ class SurfaceMesh:
         return np.cross(self.grad(T), self.n)
 
     def info(self):
-        return dict(nodes=self.N, triangles=self.Ne, sheets=self.n_sheets, holes=self.n_holes, unknowns=self.ndof, area_m2=float(self.area.sum()),
+        return dict(nodes=self.N, triangles=self.Ne, sheets=self.n_sheets, holes=self.n_holes, terminals=self.n_terminals, unknowns=self.nfree,
+                    seam_node_pairs=len(self.merge), area_m2=float(self.area.sum()),
                     edge_min_m=float(np.min(self.diam)), edge_max_m=float(np.max(self.diam)), regions=[int(r) for r in np.unique(self.region)])  # fmt: skip
 
 
-def rect_mesh(xe, ye, transform=None, region=None):
+def rect_mesh(xe, ye, transform=None, region=None, periodic=False):
     """Structured triangulation of the rectangle with node coordinates xe (across) and ye (along) in the plane
     z = 0, diagonals alternating so that the mesh has no preferred direction. ``region``: per x-column (len(xe)-1)
     or per cell (len(ye)-1, len(xe)-1). ``transform``: a function (N, 3) -> (N, 3) applied to the nodes (bending
-    the sheet). Nodes are numbered j * len(xe) + i."""
+    the sheet). Nodes are numbered j * len(xe) + i.
+    periodic=True: one period of an endless strip along y. The nodes at the last y are identified with those at
+    the first (a seam), so the two long edges are separate loops: x = xe[0] is the rim, x = xe[-1] the terminal
+    whose value is the transport current. The number of cells along y must be even (the diagonals alternate)."""
     xe, ye = np.asarray(xe, float), np.asarray(ye, float)
     Nx, Ny = len(xe) - 1, len(ye) - 1
     X, Y = np.meshgrid(xe, ye)
@@ -150,7 +188,12 @@ def rect_mesh(xe, ye, transform=None, region=None):
                 mat += [reg[j, i] if reg.ndim == 2 else reg[i]] * 2
     if transform is not None:
         nodes = transform(nodes)
-    return SurfaceMesh(nodes, np.array(tris), None if reg is None else np.array(mat))
+    merge = None
+    if periodic:
+        if Ny % 2:
+            raise ValueError("a periodic strip needs an even number of cells along y")
+        merge = np.array([[idx(i, Ny), idx(i, 0)] for i in range(Nx + 1)])
+    return SurfaceMesh(nodes, np.array(tris), None if reg is None else np.array(mat), merge=merge)
 
 
 def annulus_mesh(r_in, r_out, nr=8, nt=48, grade=0.0):

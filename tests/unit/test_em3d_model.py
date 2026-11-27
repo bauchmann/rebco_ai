@@ -21,6 +21,7 @@ import pytest
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d.circuit import Diagonal
 from rebco_ai.em3d import MU0, Model3D, SurfaceMesh, annulus_mesh, operators, rect_mesh
+from rebco_ai.linalg.hmat_point import mirror_images, periodic_images
 from rebco_ai.materials.critical_current import KcConst, KcKim
 from rebco_ai.materials.sheet import Ohmic, PowerLaw
 from rebco_ai.report import RunReport
@@ -54,8 +55,10 @@ def test_mesh_geometry_and_boundary_loops():
 
 def test_operators_are_symmetric_positive_and_scale():
     m = rect_mesh(np.linspace(-1, 1, 5), np.linspace(-2, 2, 7), transform=BEND)
-    P = operators.laplace_dense(m)
-    M = operators.inductance_dense(m, P)
+    Pc = operators.laplace_dense(m)
+    M = operators.inductance_dense(m, Pc)
+    P = Pc[0]
+    assert sorted(Pc) == [0, 1, 2] and Pc[1] is P and Pc[2] is P  # a bent sheet has all three components; without images one matrix
     Mi = M[np.ix_(m.interior, m.interior)]
     assert np.abs(P - P.T).max() == 0.0 and np.abs(M - M.T).max() < 1e-12 * np.abs(M).max()
     assert np.linalg.eigvalsh(Mi).min() > 0.0  # energy of any current distribution is positive
@@ -63,9 +66,10 @@ def test_operators_are_symmetric_positive_and_scale():
     big = rect_mesh(2 * np.linspace(-1, 1, 5), 2 * np.linspace(-2, 2, 7), transform=lambda p: 2 * BEND(p / 2))
     np.testing.assert_allclose(operators.inductance_dense(big, operators.laplace_dense(big)), 2.0 * M, rtol=0, atol=1e-11 * np.abs(M).max())  # an inductance is a length
     # the far field (areas over centroid distance) meets the near field: moving the boundary changes little
-    P6 = operators.laplace_dense(m, near_factor=6.0)
+    P6 = operators.laplace_dense(m, near_factor=6.0)[0]
     assert 0.0 < np.max(np.abs(P6 - P) / P) < 0.01
-    assert np.max(np.abs(np.diag(operators.laplace_dense(m, self_term=4)) / np.diag(P) - 1.0)) < 5e-4
+    assert np.max(np.abs(np.diag(operators.laplace_dense(m, self_term=4)[0]) / np.diag(P) - 1.0)) < 5e-4
+    assert sorted(operators.laplace_dense(rect_mesh(np.linspace(-1, 1, 3), np.linspace(-1, 1, 3)))) == [0, 1]  # flat in z = 0: no z current
 
 
 @pytest.mark.parametrize("name", ["flat", "bent", "striated"])
@@ -74,9 +78,10 @@ def test_field_ramp_matches_the_research_code(name):
     col = np.array(r["col"])
     mesh = rect_mesh(r["xe"], r["ye"], transform=BEND if name == "bent" else None, region=col)
     laws = {1: NORMALISED, 0: Ohmic(50.0 * MU0)} if 0 in col else NORMALISED  # the research code's rho_n = 50
-    m = Model3D(mesh, laws, self_term=4)  # its diagonal: the outer triangle cut 4 x 4
-    P = operators.laplace_dense(mesh, self_term=4)
-    np.testing.assert_allclose(P[:3, :12], r["P_sample"], rtol=2e-9)
+    old = dict(self_term=4, sub_factor=0.0)  # its diagonal: the outer triangle cut 4 x 4; no subdivision of close pairs
+    m = Model3D(mesh, laws, **old)
+    P = operators.laplace_dense(mesh, **old)
+    np.testing.assert_allclose(P[0][:3, :12], r["P_sample"], rtol=2e-9)
     np.testing.assert_allclose(np.diag(operators.inductance_dense(mesh, P)) / MU0, r["M_diag"], rtol=3e-9)
     out = m.run(lambda t: np.array([0.0, 0.0, MU0 * t]), 0.6, record=[0.6], dt_max=0.04)[-1]
     T_old = np.array(r["T"])
@@ -185,3 +190,86 @@ def test_laws_by_region_and_field_dependent_kc():
     assert kim.kc(0.2 * one, 0.0 * one, None)[0] != pytest.approx(kim.kc(0.0 * one, 0.2 * one, None)[0], rel=1e-3)  # the law is anisotropic
     out = m.run(lambda t: np.array([0.0, 0.0, 0.02 * t]), 1.0, record=[1.0], dt_max=0.1)[-1]
     assert out["kc"][sc][0] == pytest.approx(kim.kc(0.0 * one, 0.02 * one, None)[0], rel=1e-12) and out["Q"] > 0.0
+
+
+# ------------------------------------------------------------------ images, periodic strips, transport current
+def test_periodic_cell_is_the_strip_written_out():
+    """One period of a strip with 2K + 1 periodic images against the same strip meshed over all 2K + 1 periods:
+    the Laplace matrix of the cell is the sum of the long strip's blocks (exactly where both are exact; 1e-3
+    where one of them uses the far-field rule for a pair that the other treats as near), and M T on the central
+    period agrees for a periodic T. This is what found the wrong triangle in the image near field."""
+    a, L, ny, K = 2e-3, 4e-3, 4, 2
+    xe = np.linspace(-a, a, 7)
+    cell = rect_mesh(xe, np.linspace(0.0, L, ny + 1), periodic=True)
+    assert (cell.n_sheets, cell.n_holes, cell.n_terminals, cell.nfree) == (1, 0, 1, 5 * ny)
+    assert np.allclose(cell.p[cell.rims[0], 0], -a) and np.allclose(cell.p[cell.terminals[0], 0], a)
+    Pc = operators.laplace_dense(cell, periodic_images(L, K, axis=1))
+    long_ = rect_mesh(xe, np.linspace(-K * L, (K + 1) * L, (2 * K + 1) * ny + 1))
+    Pl = operators.laplace_dense(long_)[0]
+    ntp = ny * 6 * 2
+    Psum = sum(Pl[K * ntp : (K + 1) * ntp, m * ntp : (m + 1) * ntp] for m in range(2 * K + 1))
+    rel = np.abs(Pc[0] - Psum) / np.abs(Psum)
+    assert np.median(rel) < 1e-13 and rel.max() < 2e-3
+    x = np.random.default_rng(0).normal(size=cell.ndof)
+    Tc = (cell.Q @ x).reshape(ny + 1, 7)
+    np.testing.assert_allclose(Tc[0], Tc[-1])  # the seam: one value at both ends of the period
+    assert np.all(Tc[:, 0] == 0.0) and np.all(Tc[:, -1] == x[-1])  # rim, and the terminal's current
+    yc = (operators.inductance_dense(cell, Pc) @ Tc.ravel()).reshape(ny + 1, 7)
+    yc[0] += yc[-1]  # the seam node's test function has a half on either side
+    Tl = np.vstack([Tc[:-1]] * (2 * K + 1) + [Tc[-1:]]).ravel()
+    yl = (operators.inductance_dense(long_, {0: Pl, 1: Pl}) @ Tl).reshape(-1, 7)[K * ny : (K + 1) * ny]
+    np.testing.assert_allclose(yc[:-1], yl, rtol=0, atol=5e-3 * np.abs(yl).max())
+
+
+def test_endless_strip_against_the_2d_solver():
+    """A 4 mm tape, endless: one period with periodic images in 3D, a single sheet per unit length in 2D, the
+    same nodes across the width and the same power law. Transport current ramped to 0.8 Ic and held; a
+    perpendicular field ramped to 30 mT. Loss per length with a chain of 34 mm (17 images of 2 mm): transport
+    -0.9 %, field +0.2 %; with 10 mm -8.4 % and +1.5 %, with 122 mm -0.2 % and +0.08 %: the chain has to be many
+    widths long, most of all for a net current. The source's energy balance closes to 1e-13."""
+    a, Kc, L = 2e-3, 2e4, 2e-3
+    law = PowerLaw(KcConst(Kc), n=25.0)
+    sh = Sheet((-a, 0.0), (a, 0.0), law, group=0, ne=16, grade=0.6)
+    xe = -a + 2 * a * sh.s
+    cur = lambda t: np.array([0.8 * Kc * 2 * a * min(t, 1.0)])
+    o2 = Model2D([sh], [dict(circuit=0, weight=1.0)]).run(cur, 1.5, breakpoints=[1.0], record=[1.0, 1.5], dt_max=0.02, dt_plateau=(0.02, 1.0))
+    m2 = Model2D([Sheet((-a, 0.0), (a, 0.0), law, group=0, ne=16, grade=0.6)], [dict(circuit=0, weight=1.0)])
+    m2.Bext = lambda t: (0.0, 0.03 * min(t, 1.0))
+    o2b = m2.run(lambda t: np.array([0.0]), 1.0, record=[1.0], dt_max=0.02, dt_plateau=(0.02, 1.0))[-1]
+    m3 = Model3D(rect_mesh(xe, np.linspace(0.0, L, 5), periodic=True), law, images=periodic_images(L, 8, axis=1))
+    o3 = m3.run(None, 1.5, breakpoints=[1.0], record=[1.0, 1.5], dt_max=0.02, currents=cur)
+    for r3, r2 in zip(o3, o2, strict=True):
+        assert r3["Q"] / L == pytest.approx(r2["Q"], rel=0.02) and r3["I"][0] == pytest.approx(cur(r3["t"])[0])
+        assert r3["Wsrc"] + r3["Wext"] == pytest.approx(r3["Q"] + r3["W"] + r3["Dnum"], rel=1e-9)
+    assert o3[0]["V"][0] > 0.0 and o3[1]["V"][0] < 0.2 * o3[0]["V"][0]  # the voltage of the ramp is inductive
+    # the current flows along (grad T) x n = -y for T rising with x, and spreads from the edges inwards
+    K3 = m3.mesh.current_density(o3[0]["T"])
+    # (the triangles' diagonals alternate, so the mesh is not the same at every y: 1 % of Kc flows across)
+    assert np.all(K3[:, 1] <= 1e-9 * Kc) and np.abs(K3[:, 0]).max() < 0.02 * Kc and m3.terminal_currents(o3[0]["x"])[0] == pytest.approx(64.0)
+    o3b = m3.run(lambda t: np.array([0.0, 0.0, 0.03 * min(t, 1.0)]), 1.0, record=[1.0], dt_max=0.02)[-1]
+    assert o3b["Q"] / L == pytest.approx(o2b["Q"], rel=0.01) and abs(o3b["I"][0]) == 0.0
+    # the moment per length of an endless strip is int T dx: the periodic formula has all of it, 1/2 int r x K half
+    mz = m3.moment_periodic(o3b["x"], axis=1)[2] / L
+    Tm = o3b["T"].reshape(5, 17)[2]
+    assert mz == pytest.approx(np.trapezoid(Tm, xe), rel=1e-3) and o3b["m"][2] == pytest.approx(0.5 * mz * L, rel=1e-3)
+
+
+def test_two_tapes_by_mirror_image():
+    """Two tapes side by side in a perpendicular field, meshed both, against one of them with its mirror image
+    in the plane x = 0. A uniform axial field is odd under that mirror and the stream function even (s = +1)."""
+    law = PowerLaw(KcConst(2e4), n=25.0)
+    xe, ye = np.linspace(1e-3, 5e-3, 7), np.linspace(-4e-3, 4e-3, 9)
+    one = rect_mesh(xe, ye)
+    left = rect_mesh(-xe[::-1], ye)
+    both = SurfaceMesh(np.vstack([one.p, left.p]), np.vstack([one.t, left.t + one.N]))
+    B = lambda t: np.array([0.0, 0.0, 0.02 * t])
+    full = Model3D(both, law).run(B, 1.0, record=[1.0], dt_max=0.05)[-1]
+    half_model = Model3D(one, law, images=mirror_images("x", signs=[1.0]))
+    half = half_model.run(B, 1.0, record=[1.0], dt_max=0.05)[-1]
+    np.testing.assert_allclose(half["T"], full["T"][: one.N], rtol=0, atol=2e-3 * np.abs(full["T"]).max())  # far-field rule on different pairs
+    assert half["Q"] == pytest.approx(0.5 * full["Q"], rel=2e-3) and half["W"] == pytest.approx(0.5 * full["W"], rel=2e-3)
+    alone = Model3D(one, law).run(B, 1.0, record=[1.0], dt_max=0.05)[-1]
+    assert abs(alone["Q"] / half["Q"] - 1.0) > 0.02  # the neighbour matters
+    assert half_model.images.n == 2 and half_model.images.W[:, 1].tolist() == [1.0, -1.0, -1.0]  # s det(R) R_cc
+    with pytest.raises(ValueError, match="identity exactly once"):
+        Model3D(one, law, images=[(np.diag([-1.0, 1.0, 1.0]), np.zeros(3), 1.0)])
