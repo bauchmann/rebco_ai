@@ -59,7 +59,7 @@ GEOMETRY = dict(r_in=5.0e-3, t_tape=120e-6, t_contact=10e-6, height=4.042e-3, tu
                 t_terminal=1.0e-3, axial_margin=22e-3)  # fmt: skip
 RHO_CONTACT = 1.12e-4  # ohm m, of the layer between the wraps and under the terminals
 RHO_NOTCH = 1.12e-3  # ohm m: FiQuS's 'transitionNotch', the stretch of a terminal's contact where the spiral leaves the tube
-NOTCH_TURNS = 1.0 / 60.0  # its length in turns: one azimuthal element of FiQuS's mesh of 60 per turn (read from its geometry, not from its input)
+NOTCH_TURNS = 1.0 / 60.0  # its length in turns: FiQuS takes 2 pi / (azimuthal elements per turn), 60 in its input (getTransitionNotchAngle in its DataFiQuSPancake3D.py)
 FRACTIONS = dict(Cu=0.35, Hastelloy=0.625, Ag=0.0125, HTS=0.0125)
 SHUNT_RELATIVE_HEIGHT = 0.0104
 RHO_HASTELLOY = 1.25e-6  # ohm m, as the research code took it

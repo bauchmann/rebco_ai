@@ -52,3 +52,19 @@ for f in team7.FREQUENCIES:
     best = float(ds[int(np.argmin([np.sum(np.square(turned(d))) for d in ds]))])
     out.append(f"with the measurement's phase turned by {best:+.2f} deg: " + ", ".join(f"{100 * e:.1f}" for e in turned(best)) + " %")
     print(f"{f:g} Hz: " + "; ".join(out) + f"; power in the plate {model.power(x):.4g} W; GMRES {model.stats['gmres']} so far; solve {t3 - t2:.1f} s, fields {time.perf_counter() - t3:.1f} s", flush=True)
+if "transient" in opt:
+    # as the time-domain codes run the benchmark (RAT-EC: at most 1 / (100 f) per step, some periods until the
+    # response is periodic): the coil current sin(2 pi f t) from rest, the mean power of the last period against
+    # the frequency domain's
+    f, n = 50.0, float(opt["transient"])
+    T = 1.0 / f
+    model.stats["gmres"] = 0
+    t4 = time.perf_counter()
+    rec = model.run(n * T, source_currents=lambda t: [np.sin(2 * np.pi * f * t)], dt_max=T / 100, rtol=float(opt.get("rtol", 1e-4)), record_all=True)
+    t5, its = time.perf_counter(), model.stats["gmres"]
+    tt, PP = np.array([r["t"] for r in rec]), np.array([r["P"] for r in rec])
+    last = tt >= (n - 1) * T - 1e-12
+    mean = np.trapezoid(PP[last], tt[last]) / (tt[last][-1] - tt[last][0])
+    Pf = model.power(model.frequency(f, source_currents=[1.0]))
+    print(f"transient, {n:g} periods of 50 Hz: {t5 - t4:.1f} s, {model.stats['steps']} steps ({model.stats['rejected']} rejected), {(t5 - t4) / model.stats['steps']:.3f} s per step, "
+          f"{its / model.stats['steps']:.1f} GMRES per step, {model.stats['factorisations']} factorisations; mean power of the last period {mean / Pf - 1:+.3%} from the frequency domain's")
