@@ -210,7 +210,10 @@ class Model3D:
             bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "needle_far", "device"}
             if bad:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
-            self.pc_factor, self.pc_shift = float(opt.pop("pc_factor", 2.0)), bool(opt.pop("shift", True))
+            # the preconditioner's reach: 2 sizes; with the needle far field 1, where a size is a needle's length (on
+            # 24 tapes of 14 m: 1511 GMRES and a run of 54 s against 1261 and 90 s with 2, for a sixth of the pairs)
+            needles_far = bool(opt.get("needle_far")) and extruded
+            self.pc_factor, self.pc_shift = float(opt.pop("pc_factor", 1.0 if needles_far else 2.0)), bool(opt.pop("shift", True))
             if volume is None:
                 # the pairs kept for the preconditioner are those it uses, no more (in a wound stack the pairs within
                 # 2 sizes are all of the near field: 24 bytes each for a preconditioner of half a size)

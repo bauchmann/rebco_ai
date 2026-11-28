@@ -480,6 +480,17 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   period, `currents=` then has one entry per group, and `model.strand_currents(x)` tells how they share it.
   Strands in contact (`contacts=`) must be joined.
 - `Model3D(mesh, law, compress={})` for more than a few thousand triangles (`compress=dict(tol=1e-7)`).
+- **Long straight tapes: elements stretched along the tape.** The current changes along a straight tape only
+  near its ends, so the mesh may have cells hundreds of times longer than wide in between:
+  `ye = graded_nodes(length, width / 12, 1.6)` (cells of a twelfth of the width at the ends, growing by 1.6 per
+  cell), `rect_mesh(xe, ye)` per tape, `join_meshes([...])` (`graded_nodes` and `join_meshes` are in
+  `rebco_ai.em3d.mesh`), and
+  `Model3D(mesh, law, pair_rule="extruded", compress=dict(needle_far=10))`. The extruded rule integrates pairs of
+  such needles exactly along their length (the general rules are 6 % off at aspect 100); `needle_far` lets the far
+  field take a needle as 10 points along its length, so that only needles that overlap are near. 24 tapes of 14 m
+  with 12 elements across are 24 192 triangles: set-up 5 min, operator 0.8 GB, a field ramp in 10 steps 54 s
+  (`KNOWN_ISSUES.md`, 0.55.1; the set-up's memory peaks at 6 GB there). A field-dependent Kc on needles is not
+  optimised: its field evaluation still takes everything within four lengths as near.
 - `model.newton = "pd"` before a run: the hybrid primal-dual Newton, for heavy steps (elements far above Kc)
   and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).
 - A law whose Kc depends on B sees the applied field plus the field of the sheet currents (`self_field`, on

@@ -4,6 +4,35 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.55.1 (long tapes on needle elements: the preconditioner; whole runs on a GPU)
+
+- **The needle far field (`compress=dict(needle_far=10)`) no longer costs GMRES iterations on long tapes.** With
+  it a pair is near by the needles' width, and the preconditioner, which held the near pairs only, had lost the
+  needles of the other tapes of the same row: metres long, a millimetre apart, and what a row's current
+  distribution is decided by. It now also takes the pairs within its reach that are not near, with the far
+  field's value. On 24 tapes of 14 m (10 944 triangles), the same code but for this: **2705 GMRES iterations and
+  22 factorisations before, 574 and 4 after; the run 41.8 s -> 9.2 s**, the loss the same to 7 digits. (The 9656
+  iterations noted under 0.54.0 were this.)
+- **Its default reach is one length (`pc_factor` = 1 with `needle_far`, 2 otherwise).** On 24 tapes of 14 m with
+  12 elements across (24 192 triangles):
+
+  | | set-up | operator | GMRES | run |
+  |---|---|---|---|---|
+  | point far field | 701 s | 3.7 GB | 1424 | 248 s |
+  | needle far field, reach 2 | 395 s | 0.8 GB | 1261 | 90 s |
+  | needle far field, reach 1 (the default) | 316 s | 0.8 GB | 1511 | 54 s |
+
+  The same loss to 3e-6 in all three. On 12 tapes of 1.5 m: 784 iterations and 6.1 s with reach 1, 797 and 10.6 s
+  with reach 2. A reach of half a length is too short (twice the iterations).
+- **Long straight tapes should be run this way now**: `Model3D(mesh, law, pair_rule="extruded",
+  compress=dict(needle_far=10))` on a mesh from `graded_nodes` (`USAGE.md`).
+- **Not solved: the memory of the set-up.** The process peaked at 5.9 GB on that case where the operator is
+  0.8 GB: the candidates for near pairs are found by the centroids' distance, and within a needle's length that
+  is most of the mesh. It limits the size before the operator does.
+- **TEAM 7 on a GPU** (48 340 unknowns, five periods in the time domain, cluster): 1714 s on 4 cores and a GPU,
+  511 steps; the afternoon's run on 4 cores of a batch node took 3441 s for 516 steps. Its CPU twin on the same
+  code was still running when this was written. RAT-EC publishes 8.6 min at 51 989 unknowns.
+
 ## 0.55.0 (the far field on a GPU)
 
 - **`Model3D(mesh, law, compress=dict(device="gpu"))` and `VolumeModel(mesh, compress=dict(device="gpu"))` run
@@ -125,7 +154,7 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   integrated exactly: 6e-7 in the operator (the point far field: 3e-7).
 - **Off by default**, and only with the extruded rule. `near_factor` keeps its meaning for ordinary triangles; for
   a needle it counts twice its width.
-- **More GMRES iterations than with the point far field**, because the preconditioner can hold near pairs only
+- **(Repaired in 0.55.1, see there.) More GMRES iterations than with the point far field**, because the preconditioner can hold near pairs only
   and there are fewer: 15 % more on tapes of 1.5 m, **14 times more on 24 tapes of 14 m** (rows of 2.4 m: 9656
   iterations against 682, and 310 Newton iterations against 90). There the set-up falls from 332 s to 120 s and
   the memory from 1.5 GB to 0.37 GB, the run rises from 40 s to 132 s, and the loss agrees to 1.4e-6. Use it

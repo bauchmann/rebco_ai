@@ -203,11 +203,11 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
 - [x] N2. (0.54.1: `meander_tape`, `meander_pair`; the research code's nodes and triangles to rounding; an endless pair with a contact runs.) A mesh generator for meander-striated (DTM) tapes in `em3d.cables`: port of `striation/meander_mesh.py`, with
       the research code's mesh as reference. The cable project needs it and must not write it itself.
 - [x] N2b. (asked by the owner at 18:00: "you are now profiling the code to find out what could still be accelerated, e.g. by moving to gpu?") The profile of six benchmark cases, `profile_3d/where.py`, the table in PERFORMANCE: the far field is 28 to 73 % of a run; a GPU for it buys 1.4 (wound coil) to 3.5 (2D); on the wound coil the field evaluation and the preconditioner come first.
-- [~] N3. (COMMITTED LOCALLY as 0.55.1 at 20:25 when the usage limit was reached, NOT pushed. Measured: 24 tapes of 14 m with 12 elements across (24 192 triangles): 1261 GMRES, set-up 395 s, 0.8 GB, run 90 s, against the point far field's 1424, 700 s, 3.7 GB, 248 s. THE BEFORE/AFTER ON ONE CASE, read at 20:21 (24 tapes of 14 m, 6 across, 10 944 triangles, the same code but for this change): 2705 GMRES, 22 factorisations, run 41.8 s before; 574 GMRES, 4 factorisations, 9.2 s after; the loss the same to 7 digits. With pc_factor 1: 690 GMRES, 7.3 s, a sixth of the preconditioner's pairs (580 against 3411 per triangle); with 0.5: 1313 GMRES, 12.6 s. So the change is what repairs it, and a reach of 1 is the faster choice there. STILL OPEN: the reach (pc_factor 1 and 0.5 cost few iterations on small stacks for a tenth of the pairs), KNOWN_ISSUES and the PERFORMANCE row, the full test suite, the push. Earlier note: `NearField.beyond` gives the preconditioner the pairs within pc_store
-      lengths that are not near by width, with the far field's value. 12 tapes of 1.5 m: unchanged, 797 GMRES against
-      753 with the point far field. The 14 m case was started in the background when the owner's question on the
-      STEAM model came in: read its result before anything else, then test, record, commit.) The preconditioner for long needles with the needle far field (24 tapes of 14 m: 9656 GMRES iterations
-      against 682 with the point far field).
+- [x] N3. (0.55.1: `NearField.beyond` gives the preconditioner the pairs within its reach that are not near by width, with the
+      far field's value; default reach 1 length with the needle far field. 24 tapes of 14 m, 10 944 triangles: 2705 -> 574
+      GMRES, run 41.8 -> 9.2 s. At 24 192 triangles against the point far field: set-up 701 -> 316 s, 3.7 -> 0.8 GB, run
+      248 -> 54 s. Left: the set-up's memory, peak 5.9 GB there.) The preconditioner for long needles with the needle
+      far field (24 tapes of 14 m: 9656 GMRES iterations against 682 with the point far field).
 - [~] N4. The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
       Done in 0.54.4: the cable project's slow stack was not the field evaluation's cost per call (47 ms at 13 824
       triangles) but a Newton iteration with Kc inside that stood still at long steps, 780 field evaluations per

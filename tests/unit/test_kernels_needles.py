@@ -247,11 +247,17 @@ def test_preconditioner_pairs_beyond_the_needle_near_field():
     assert dev.max() < 5e-3 and np.median(dev) < 1e-4  # measured 1.8e-3 at worst, 2e-5 in the median
     law = PowerLaw(KcConst(2e4), n=25.0)
     point = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-8))
-    needle = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-8, needle_far=8))
-    assert needle.cop.n_near < 0.5 * point.cop.n_near
+    needle = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-8, needle_far=8, pc_factor=reach))
+    assert needle.cop.n_near < 0.5 * point.cop.n_near and point.pc_factor == reach
     assert sum(len(p[0]) for p in needle.cop.pairs) == sum(len(p[0]) for p in point.cop.pairs) == len(got)
     assert (needle.Mn != 0).nnz == (point.Mn != 0).nnz
     field = lambda t: np.array([0.0, 0.0, 0.05 * min(t, 1.0)])
     rp, rn = (m.run(field, 1.0, dt_max=0.1, record=[1.0])[-1] for m in (point, needle))
     assert rn["Qtr"] == pytest.approx(rp["Qtr"], rel=5e-6) and needle.stats["gmres_failures"] == 0
     assert needle.stats["gmres"] < 1.15 * point.stats["gmres"]
+    # the default reach with the needle far field is one length: a fraction of the pairs, about as many iterations
+    lean = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-8, needle_far=8))
+    assert lean.pc_factor == 1.0 and sum(len(p[0]) for p in lean.cop.pairs) < 0.5 * len(got)
+    rl = lean.run(field, 1.0, dt_max=0.1, record=[1.0])[-1]
+    assert rl["Qtr"] == pytest.approx(rp["Qtr"], rel=5e-6) and lean.stats["gmres_failures"] == 0
+    assert lean.stats["gmres"] < 1.3 * point.stats["gmres"]
