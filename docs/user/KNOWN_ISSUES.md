@@ -43,9 +43,10 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **Not solved: the memory of the set-up.** The process peaked at 5.9 GB on that case where the operator is
   0.8 GB. It limits the size before the operator does. (0.55.2 looked into it: see there. The cause given here
   at first, the candidates for near pairs, was a guess and only part of it.)
-- **TEAM 7 on a GPU** (48 340 unknowns, five periods in the time domain, cluster): 1714 s on 4 cores and a GPU,
-  511 steps; the afternoon's run on 4 cores of a batch node took 3441 s for 516 steps. Its CPU twin on the same
-  code was still running when this was written. RAT-EC publishes 8.6 min at 51 989 unknowns.
+- **TEAM 7 on a GPU** (48 340 unknowns, five periods in the time domain, cluster): 1714 s on 4 cores and a GPU
+  against 4917 s for its CPU twin of the same code and minute, both 511 steps: **2.87**. (The afternoon's run on
+  another batch node took 3441 s: batch nodes differ that much.) RAT-EC publishes 8.6 min at 51 989 unknowns:
+  five times faster per step than this code with a GPU.
 
 ## 0.55.0 (the far field on a GPU)
 
