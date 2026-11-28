@@ -18,9 +18,12 @@ grep -qs '"gpus": [1-9]' "$JOBDIR/job.json" && [ -f "$JOBDIR/../../env-gpu.sh" ]
 ENV_FAILED=""
 if [ -f "$ENVSH" ]; then source "$ENVSH" || ENV_FAILED=1; fi
 
+# mkdir -p that walks up from the path and not down from the top: the results are in a folder shared with the
+# account that runs the job, which may not look at the folder above the shared one ("mkdir -p" stops there).
+mkdirs() { [ -d "$1" ] || { mkdirs "$(dirname "$1")" && mkdir "$1"; }; }
 put() {  # put FILE RELATIVE_NAME
     local dst="$RESULTS/$2"
-    mkdir -p "$(dirname "$dst")" 2>/dev/null
+    mkdirs "$(dirname "$dst")" 2>/dev/null
     if [[ "$RESULTS" == /eos/* ]] && command -v xrdcp >/dev/null 2>&1; then
         local host=${EOS_MGM_HOST:-eosuser.cern.ch}
         xrdcp -f -s "$1" "root://$host/$dst.inflight" 2>/dev/null && xrdfs "$host" mv "$dst.inflight" "$dst" 2>/dev/null && return 0

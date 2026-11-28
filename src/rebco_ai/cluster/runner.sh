@@ -28,6 +28,11 @@ KEEP_DAYS=30                                          # finished jobs lose their
 # What a pass says goes to the caller (the acron job's log) AND into <box>/runner.log, so that the laptop sees a
 # failure without a login; a pass with nothing to do says nothing. setup/LAST_PASS is rewritten every half hour:
 # while it is fresh, the scheduled job is alive.
+# mkdir -p for a path in the box. The box is a folder SHARED with the account that runs this: that account may not
+# even look at the folder above it (/eos/user/r/rebcoai), and "mkdir -p" walks down from the top and stops there
+# ("cannot create directory '/eos/user/r/rebcoai': Permission denied", the second run on lxplus). This one walks up
+# from the path and stops at the first directory that exists.
+mkdirs() { [ -d "$1" ] || { mkdirs "$(dirname "$1")" && mkdir "$1"; }; }
 pass() {
     mkdir -p "$WORK" || { echo "[runner] cannot create $WORK"; exit 1; }
 
@@ -80,7 +85,7 @@ pass() {
             fi
             "$tmp/venv/bin/python" -m pip list 2>/dev/null | grep -i "^cupy" | sed 's/^/[runner] /' >&2
             cat "$@" > "$tmp/venv/requirements.txt"; echo "$ok" > "$tmp/venv/BUILT_FROM"
-            mkdir -p "$BOX/env" && tar -czf "$tmp/env.tgz" -C "$tmp/venv" . && cp "$tmp/env.tgz" "$ARCH.inflight" && mv -f "$ARCH.inflight" "$ARCH" \
+            mkdirs "$BOX/env" && tar -czf "$tmp/env.tgz" -C "$tmp/venv" . && cp "$tmp/env.tgz" "$ARCH.inflight" && mv -f "$ARCH.inflight" "$ARCH" \
                 || { rm -rf "$tmp" "$ARCH.inflight"; echo "[runner] $(date) the $name environment could not be written to $ARCH" >&2; return 1; }
             echo "[runner] $(date) $(basename "$ARCH"): $(du -m "$tmp/env.tgz" | cut -f1) MB" >&2
             rm -rf "$tmp"
@@ -120,7 +125,7 @@ export NUMBA_CACHE_DIR=\${_CONDOR_SCRATCH_DIR:-\${TMPDIR:-/tmp}}/numba_cache"
             point "$BOX/env-gpu.sh" "$GACT"
         else
             echo "[runner] jobs that ask for a GPU would run without cupy: they stay in the queue until this is repaired"
-            mkdir -p "$BOX/held" && for j in $(grep -ls '"gpus": [1-9]' "$BOX"/queue/*/job.json); do mv "$(dirname "$j")" "$BOX/held/" 2>/dev/null; done
+            mkdirs "$BOX/held" && for j in $(grep -ls '"gpus": [1-9]' "$BOX"/queue/*/job.json); do mv "$(dirname "$j")" "$BOX/held/" 2>/dev/null; done
         fi
     fi
     # the pass itself needs the standard library only
