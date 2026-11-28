@@ -240,7 +240,18 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       * to use it: the owner asks STEAM for the parameter files and a licence statement; the toolkit then needs an
         adapter of about a hundred lines (`KcFromFit` takes any fit object). The closed-form law with its 88 numbers
         is on their slide 17 and could be ported from the publication under D6.
-- [ ] N9. (reported by the cable session at 21:25, with the owner's agreement that it belongs here; NOT looked into.) The Newton
+- [x] N9. (0.55.3. Reproduced: step 6 fails in 0.55.2 as reported. The reading given below was half of it. The causes:
+      (1) Kc falls under the state, so that a hundred triangles START the step at up to 27 Kc: the primal iteration needs
+      n ln(K / Kc) iterations from there, and no shorter step changes the start; (2) the notch walls' triangles are too
+      small to have an inductance and below Kc have no resistance, so the linearised system overloads them by tens to
+      thousands of Kc, the cut to 2 Kc of each element left a few percent of every update, and one element was put right
+      per iteration; (3) the primal-dual iteration's linear systems were solved to a forcing tolerance that follows a
+      residual which jumps there. Changed: such a start goes to the primal-dual iteration, which begins those elements at
+      the threshold; an update beyond 10 Kc is taken in full from a system solved to 1e-4. All 188 steps of the probe
+      pass without a retry; `tests/unit/test_em3d_newton.py` has the failure in small; KNOWN_ISSUES and PERFORMANCE have
+      the counts. The 18 iterations per step of T² in the toolkit's own scheme: a third of the steps fall back for
+      want of dKc/dx (N4 b), and the small triangles cost the primal iteration 11 against a stack's 4 to 8: NOT changed.
+      Open: the networks' step (`step_net`) still has the cut to 2 Kc and no primal-dual path.) The Newton
       iteration stalls when a few elements have a Kc far below the rest. Case: `rebco_cable` `t2_ladder`, res 0.5 (6912
       triangles), 20 mT, 150 steps, implicit Euler through `Model3D.step`, Kc held per step from an emulated point-source
       self field, which reaches 3.2 T on notch-wall triangles of 1.4e-10 m^2 (Kc 1.4 kA/m against 50 kA/m elsewhere). In

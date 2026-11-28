@@ -4,6 +4,55 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.55.3 (the Newton iteration where Kc falls under the state, and on very small elements)
+
+Reported by the cable project (roadmap N9): its T² cable stopped in step 6 of a loop that sets Kc once per step,
+with the primal iteration, the primal-dual one and every halving of the step.
+
+- **A step that starts with elements far above their Kc did not converge, and no shorter step could help.**
+  When Kc is lowered under a converged state (a defect switched on, a quench front, a loop of your own that sets
+  `model.kc` between steps) an element can start the step at many times its new Kc. From K = x Kc the primal
+  iteration comes back by a factor (1 - 1/n) per iteration: n ln(x) of them, 33 from 10 Kc at n = 25 and more
+  than the limit of 60 from 100 Kc; the start does not depend on the time step, so `run`'s halving ended in "the
+  step collapsed". The primal-dual iteration began such an element at its own E = Ec x^n, a source in the first
+  linear system that nothing answers, and with its update cut to 2 Kc of each element it needed about x / 2
+  iterations. **Now** `step` takes a step with a bare power-law element above 3 Kc at its start with the
+  primal-dual iteration (`model.stats["pd_starts"]`; not while Kc is inside the Newton iteration, where `run`'s
+  second attempt with Kc held gets it), and that iteration begins such elements at its threshold, as it treats
+  an overshoot. The four most loaded triangles of a strip losing Kc between two steps: to a tenth, 33 -> 9
+  iterations; to a hundredth, failed -> 5. The root is the old one (1e-7 of the stream function against the
+  primal iteration given 400 iterations).
+- **On elements far smaller than their neighbours the primal-dual iteration crawled or wandered.** A triangle
+  microns wide (the wall of a T² notch) has no inductance to speak of and, below Kc, no resistance: the
+  linearised system sends through it whatever its neighbours cannot carry, tens to thousands of Kc. The update
+  was then cut to 2 Kc OF THAT ELEMENT, a few percent of the step for the whole model, and one such element was
+  put right per iteration. **Now** an update beyond 10 Kc somewhere is taken in full: every element it overloads
+  becomes critical at once (the linearisation point pulled back to the threshold), and the next system has them
+  all stiff. That needs the update to be right, and on the compressed path it was not: the linear systems are
+  solved to a forcing tolerance that follows the residual, which here is a model residual that jumps as elements
+  change sides. Those systems (and only those: for every system it costs 3.8 times the run on the same cable in
+  an ordinary field) are solved to 1e-4. Updates below 10 Kc are cut to 2 Kc as before, so runs that never
+  meet such an update are unchanged, iteration for iteration (the four cases of
+  `tests/unit/test_em3d_newton.py`: 134, 311, 155, 326 before and after).
+- **Measured on the cable project's case** (`t2_ladder`, 6912 triangles, 20 mT, its own loop with Kc from an
+  emulated point-source field of up to 3.2 T on the notch walls): 0.55.2 fails in step 6; 0.55.3 takes all 188
+  steps in 2760 Newton iterations (14.7 per step, at most 51) without repeating or halving one. In small, without the cable project:
+  `test_narrow_elements_and_a_kc_that_falls_in_every_step`. Tables in `docs/dev/PERFORMANCE.md`.
+- **Not changed, and still so:**
+  - the T² cable in the toolkit's own scheme takes 15 Newton iterations per step where stacks take 4 to 8. Two
+    causes (PERFORMANCE): a third of its steps fall back from the iteration with Kc inside (no dKc/dx in the
+    Jacobian), and the small triangles cost the primal iteration 11 per step with Kc held. `model.newton = "pd"`
+    takes 9 there, with Kc held at the extrapolated state and corrected in passes (the loss differs by 4e-4);
+  - the step with a circuit network (`run(network=)`) has neither the primal-dual iteration nor these rules: its
+    update is cut to 2 Kc of each element and it has no line search. A Kc that falls far under the state will
+    stop it as it stopped `step`;
+  - the primal iteration itself still cuts its update to 2 Kc of each element before its line search;
+  - GMRES can fail to reach 1e-4 in its 200 iterations on such a step (9 of 2800 systems on the case above:
+    resistances that differ by twelve orders of magnitude between neighbours, and a preconditioner factorised
+    for an earlier state). The warning is printed and counted (`gmres_failures`); the step converged each time.
+- `model.pd_overshoot` (3), `model.pd_cap` (2), `model.pd_full` (10), `model.pd_eta` (1e-4): the rules above.
+  `pd_overshoot = None` and `pd_full = None` give the iteration of 0.55.2.
+
 ## 0.55.2 (the memory of a set-up with needle elements)
 
 - **The set-up of a model on needle elements took a kilobyte of working memory per near pair** where the pair

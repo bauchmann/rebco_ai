@@ -493,6 +493,11 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   optimised: its field evaluation still takes everything within four lengths as near.
 - `model.newton = "pd"` before a run: the hybrid primal-dual Newton, for heavy steps (elements far above Kc)
   and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).
+  Since 0.55.3 the primal iteration hands a step to it by itself where a bare power-law element starts the
+  step above three times its Kc (a Kc lowered under the state: a defect switched on, a Kc set between steps;
+  `model.stats["pd_starts"]` counts them, `model.pd_overshoot = None` switches it off). Its knobs, for a study
+  of the iteration and not for a run: `pd_threshold` (1.1), `pd_overshoot` (3), `pd_cap` (2), `pd_full` (10),
+  `pd_eta` (1e-4); `KNOWN_ISSUES.md`, 0.55.3.
 - A law whose Kc depends on B sees the applied field plus the field of the sheet currents (`self_field`, on
   by default for such laws), at the new state of every step (`model.kc_in_newton`, `model.kc_newton_tol = 1e-4`;
   tighten the tolerance where an energy balance is the check; `model.stats["kc_fallbacks"]` counts the steps
@@ -542,7 +547,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `model.self_field_at_centroids(x)`, `model.report_setup(report)`. Names that begin with an underscore are not.
   **`step` does not repeat a step that failed: check `info["ok"]`.** `run` then halves the step (and, with Kc
   inside the Newton iteration, first redoes it with Kc held); a loop of your own has to do the like: a shorter
-  step, or the same step again with `model.newton = "pd"`. `update_kc(..., self_field=B)` (0.54.4) takes the
+  step, or the same step again with `model.newton = "pd"`. (A loop that sets `model.kc` itself between steps
+  can leave elements far above their new Kc at the start of a step. No shorter step helps there; since 0.55.3
+  `step` takes such a step with the primal-dual iteration by itself.) `update_kc(..., self_field=B)` (0.54.4) takes the
   sheet currents' field where you have it already.
   A change to any of the listed ones is announced in `KNOWN_ISSUES.md` under the version that makes it.
 

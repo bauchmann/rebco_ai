@@ -341,6 +341,10 @@ class Model3D:
         for r, lw in self.laws.items():
             self.stiff[self.rsel[r]] = isinstance(lw, PowerLaw)
             self.shunted[self.rsel[r]] = isinstance(lw, PowerLaw) and hasattr(lw, "aux")
+        # The primal-dual Newton (``_step_pd``; its text says why): elements that start a step above pd_overshoot Kc
+        # are linearised at the threshold; an update is cut to pd_cap Kc in every element, unless it is beyond
+        # pd_full Kc somewhere: then it is taken in full, from a linear system solved to pd_eta.
+        self.pd_overshoot, self.pd_eta, self.pd_cap, self.pd_full = 3.0, 1e-4, 2.0, 10.0
         # dense models: "direct", a dense solve at every Newton iteration; "krylov", GMRES with a kept
         # factorisation; "auto", direct below ``linear_auto`` unknowns (no faster at 900) and krylov above
         # (seven times faster at 3100)
@@ -901,11 +905,26 @@ class Model3D:
 
     def _step_pd(self, x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit, flux_rate=0.0):
         """``step`` with the hybrid primal-dual Newton: elements above the threshold are linearised through the
-        inverse law (``linalg.pdnewton``). No line search: the step is capped at |dK| <= 2 Kc only."""
+        inverse law (``linalg.pdnewton``). No line search. An update is cut to |dK| <= pd_cap Kc (2) in every
+        element, as long as that leaves a fair part of it. An update beyond pd_full Kc (10) somewhere is taken in
+        FULL, from a linear system solved to pd_eta (0.55.3). Such an update comes from an element below Kc that
+        is too small to have an inductance (the wall of a notch, microns wide beside elements of a quarter
+        millimetre): below Kc it has no resistance either, and the linearised system sends through it whatever
+        its neighbours cannot carry. Cut to 2 Kc of that element, the step moved everything by a few percent and
+        made that one element critical: one element per iteration, and the iteration did not arrive. Taken in
+        full, every element that the update overloads is made critical at once (``DualState.update``: the
+        linearisation point is pulled back to the threshold), and the next system is solved with all of them
+        stiff. That decision is only as good as the update: with the forcing tolerance of an inexact Newton
+        method (which here follows a model residual that jumps as elements change sides) it was made on wrong
+        currents, and the iteration wandered; hence the fixed tolerance for these systems, and only for these
+        (taken for every system it costs 3.8 times the run on a cable that needs it nowhere).
+        An element that STARTS the step above pd_overshoot Kc (Kc has fallen under the state) is linearised at
+        the threshold and not at its own E, which is that of a state that never was."""
         N = self.N
         rhs0 = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt + flux_rate
         x = self._start(x_old, x_last, x_guess, rhs0, dt, I_new)
-        ds = DualState(self, self.g(x_last), self.pd_threshold)
+        ds = DualState(self, self.g(x_last), self.pd_threshold, None if self.pd_overshoot is None else np.where(self.shunted, np.inf, self.pd_overshoot))
+        tight = ds.n_start > 0
         n0 = float(np.linalg.norm(rhs0[:N]))
         nN, ok = 0, False
         dxf = np.zeros(len(x))
@@ -922,11 +941,20 @@ class Model3D:
             if nN and float(np.linalg.norm((Mx + self._F(Et) + rhs0 + lin)[:N])) < 1e-11 * self._scale:
                 ok = True
                 break
-            dxf[:N] = self._solve(dt, self._jac(J), -r[:N], None if f_prev is None else f0 / f_prev)
+            Jn = self._jac(J)
+            dxf[:N] = self._solve(dt, Jn, -r[:N], None if f_prev is None else f0 / f_prev, eta=self.pd_eta if tight else None)
             f_prev = f0
             dg = self.g(dxf)
             ratio, cap = self._update_size(dg, x)
-            lam = 1.0 if cap < 2.0 else 2.0 / cap
+            wild = self.pd_full is not None and cap >= self.pd_full
+            if wild and not tight and self.pd_eta is not None and self.compressed and self._eta > self.pd_eta:
+                dxf[:N] = self._solve(dt, Jn, -r[:N], eta=self.pd_eta)  # again, to the tolerance such a step needs
+                dg = self.g(dxf)
+                ratio, cap = self._update_size(dg, x)
+                wild = cap >= self.pd_full
+                self.stats["pd_tight"] = self.stats.get("pd_tight", 0) + 1
+            tight = wild
+            lam = 1.0 if wild or cap < self.pd_cap else self.pd_cap / cap
             cons = ds.update(dg, lam)
             x = x + lam * dxf
             Mx = Mx + lam * self.Mv(dxf) / dt
@@ -951,6 +979,11 @@ class Model3D:
         period)."""
         x_last = x_old if x_last is None else x_last
         if self.newton == "pd":
+            return self._step_pd(x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit, flux_rate)
+        if self._kc_live is None and self._far_above(x_last):
+            # Kc has fallen under the state (a defect switched on, a quench, a Kc set from outside): from K = x Kc
+            # the primal iteration needs n ln(x) iterations, and no shorter time step changes that
+            self.stats["pd_starts"] = self.stats.get("pd_starts", 0) + 1
             return self._step_pd(x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit, flux_rate)
         N = self.N
         rhs0 = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt + flux_rate
@@ -1168,6 +1201,13 @@ class Model3D:
         V = voltages(r, x, Ic)
         self.stats["newton"] += nN
         return x, Ic, z, V, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s_, E=E, V=r[N:].copy(), r3=float(np.max(np.abs(net.rows(t, he, V, Ic, z, z_old)[0]), initial=0.0)))
+
+    def _far_above(self, x):
+        """Some element with a bare power law carries more than pd_overshoot times its Kc in the state x."""
+        st = self.stiff & ~self.shunted
+        if self.pd_overshoot is None or not st.any():
+            return False
+        return bool(np.any(np.linalg.norm(self.g(x)[st], axis=1) > self.pd_overshoot * self.kc[st]))
 
     def _update_size(self, dg, x):
         """How large a Newton update dg (per triangle) is: for the convergence test, relative to Kc in the

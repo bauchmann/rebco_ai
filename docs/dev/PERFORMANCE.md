@@ -148,7 +148,53 @@ on like that to its limit of 60 before the step was redone with Kc held. Since 0
 evaluated once (it is linear in the state) and the first exhausted line search ends the iteration.
 
 On the T² cable the iteration still takes 18 Newton iterations per step (the stacks 4 to 8): its notches have
-stations 2 um apart. Not looked into.
+stations 2 um apart. Looked into in 0.55.3, next section: two causes, neither removed for the default scheme.
+
+### The T² cable's Newton iterations, and a Kc that falls under the state (0.55.3)
+
+The cable project's `t2_ladder` at res 0.5 (6912 triangles, 3026 unknowns, compressed, 20 mT at 65.44 Hz, 150
+steps in 1.25 periods, implicit Euler), laptop, beside other jobs (times are indicative, iterations are not).
+
+The first 40 steps in the toolkit's own scheme (`Model3D.run`):
+
+| iteration | Newton per step | GMRES | Kc fallbacks | time | loss to there (J) |
+|---|---|---|---|---|---|
+| primal, Kc inside (the default) | 14.7 | 5734 | 13 of 40 steps | 72 s | 5.96596e-6 |
+| primal, Kc held (`kc_in_newton = False`) | 10.8 | 7071 | | 80 s | 5.96823e-6 |
+| primal-dual (Kc held), 0.55.2 | 8.5 | 5131 | | 69 s | 5.96823e-6 |
+| primal-dual (Kc held), 0.55.3 | 8.8 | 5976 | | 59 s | 5.96823e-6 |
+
+So the 18 (here 14.7) of the default have two causes. A third of the steps fall back: the iteration with Kc
+inside does not converge (the Jacobian has no dKc/dx: roadmap N4 b), and the step is done again with Kc held.
+And with Kc held the primal iteration still takes 10.8 where a stack takes 4 to 8: the notch walls' triangles are
+microns wide beside triangles of a quarter millimetre, have no inductance to speak of and below Kc no
+resistance, so a Newton update overloads them and the line search cuts the step. The primal-dual iteration is
+at 8.5 to 8.8. Version 0.55.3 changes none of the first three rows.
+
+The cable project's own loop on the same model (`rebco_cable.acloss.research_step`: Kc set once per step from
+the old state, here from an emulated point-source self field that reaches 3.2 T on notch-wall triangles of
+2.5e-10 m^2, Kc 1.1 to 1.4 kA/m there against 50 kA/m; up to a hundred triangles then START a step at up to 27
+times their Kc):
+
+| | 0.55.2 | 0.55.3 |
+|---|---|---|
+| steps 1 to 5, Newton iterations | 37, 39, 18, 22, 18 | 37, 13, 18, 22, 15 |
+| step 6 | primal 60, primal-dual 60, both again at half and a quarter of the step: failed | 16 |
+| all 188 steps | not reached | 2760 iterations (14.7 per step, at most 51), no step repeated or halved, 37 steps handed to the primal-dual iteration, 29 systems solved a second time to 1e-4, 9 of 2800 GMRES solves short of their tolerance; 417 s |
+
+The same failure without the cable project: `tests/unit/test_em3d_newton.py`
+(`test_narrow_elements_and_a_kc_that_falls_in_every_step`: 576 triangles, three columns a hundredth as wide as
+the rest, a tenth of the triangles at 5 % of Kc before each step; the test takes two such steps). Newton iterations of four:
+
+| | 0.55.2, primal | 0.55.2, primal-dual | 0.55.3, either |
+|---|---|---|---|
+| dense | 58, then failed | 34, 49, 34, 33 | 21, 18, 16, 18 |
+| compressed | failed in the first | failed in the first | 18 to 22, 20 to 21, 30 to 31, 21 to 22 |
+
+A uniform strip whose four most loaded triangles lose Kc between two steps (`test_kc_lowered_under_the_most_loaded_elements`):
+to a tenth, primal 33 -> 9, primal-dual 8 -> 9; to a hundredth, primal failed (it needs n ln 100 = 115) -> 5,
+primal-dual 55 -> 5. The four cases of that file that existed before take the iterations they took (primal 122,
+272, 173, 444; primal-dual 134, 311, 155, 326).
 
 After the change the shares at 13 824 triangles are: far field 24.8 %, factorisation 18.0 % (23 of them, 2.5 s
 each: the near field of three tapes 0.1 mm apart is nearly dense), triangular solves 15.8 %, field 16.3 %,

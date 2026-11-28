@@ -110,3 +110,95 @@ def test_compressed_solves_have_a_floor_on_a_flat_top():
         for a, b in zip(oc, od, strict=True):
             assert np.max(np.abs(a["T"] - b["T"])) < 2e-7 * np.abs(b["T"]).max()
             assert a["Q"] == pytest.approx(b["Q"], rel=1e-6)
+
+
+# ---- a Kc that falls under the state (0.55.3): a defect switched on, a quench, a Kc set from outside between steps
+
+
+def _ramp_then_weaken(mesh, weaken, newton, old=False, compress=None, pre=15, post=1, maxit=60):
+    """A strip ramped for ``pre`` steps to partial penetration, then ``post`` steps before each of which
+    ``weaken(model, x, k)`` lowers Kc in some elements. old=True: the iteration as it was until 0.55.2 (no hand-over
+    of the primal iteration, the dual start at the elements' own E, every update cut to 2 Kc of each element from a
+    linear system solved to the forcing tolerance). Returns the model, the state, and per weakened step (ok, Newton
+    iterations)."""
+    m = Model3D(mesh, LAW, compress=compress)
+    m.newton = newton
+    if old:
+        m.pd_overshoot, m.pd_full = None, None
+    B = lambda k: np.array([0.0, 0.0, MU0 * 2.0 * 0.02 * k])
+    x, log = np.zeros(m.N + m.nt), []
+    for k in range(pre + post):
+        if k >= pre:
+            weaken(m, x, k)
+        xn, info = m.step(x, B(k), B(k + 1), 0.02, x_last=x, maxit=maxit)
+        if k >= pre:
+            log.append((info["ok"], info["newton"]))
+        if not info["ok"]:
+            break
+        x = xn
+    return m, x, log
+
+
+@pytest.mark.parametrize("weak", [0.1, 0.01])
+def test_kc_lowered_under_the_most_loaded_elements(weak):
+    """The four triangles that carry the most lose all but ``weak`` of their Kc between two steps, so the step
+    starts with them at 10 and 100 times Kc. From K = x Kc the primal iteration needs about n ln(x) iterations
+    (33 at x = 10; at x = 100 it did not arrive in 60, and halving the time step changes nothing about the
+    start), and the primal-dual one, with its update cut to 2 Kc of each element, about x / 2 (8 and 55). Now
+    the primal iteration hands such a step to the primal-dual one, which starts those elements at the threshold
+    and takes an update that is far out in full: 9 and 5 iterations for either. The root is the primal iteration's
+    own, given the iterations it needs: 1e-7 of the stream function (both stop at 1e-8 of each element's Kc in
+    the sheet current density)."""
+
+    chosen = []
+
+    def weaken(m, x, k):
+        if not chosen:  # once, for every run: the strip is symmetric, and rounding decides between equal currents
+            chosen.extend(np.argsort(-np.linalg.norm(m.g(x), axis=1))[:4])
+        m.kc[chosen] = weak
+
+    mesh = rect_mesh(XE, YE)
+    _, x_ref, log_ref = _ramp_then_weaken(mesh, weaken, "primal", old=True, maxit=400)
+    assert log_ref[0][0] and log_ref[0][1] > 25
+    old_pd = _ramp_then_weaken(mesh, weaken, "pd", old=True)[2]
+    scale = np.abs(x_ref).max()
+    for newton in ("primal", "pd"):
+        m, x, log = _ramp_then_weaken(mesh, weaken, newton)
+        assert log[0][0] and log[0][1] <= 15
+        assert m.stats.get("pd_starts", 0) == (1 if newton == "primal" else 0)
+        assert np.max(np.abs(x - x_ref)) < 1e-7 * scale
+        assert weak > 0.05 or old_pd[0][1] > 4 * log[0][1]  # measured 55 against 5 (at 0.1: 8 against 9)
+
+
+def test_narrow_elements_and_a_kc_that_falls_in_every_step():
+    """What stopped the cable project's T2 cable (roadmap N9), in small: three columns of triangles a hundred
+    times narrower than the rest (the walls of a notch), and before each of two steps a tenth of all triangles,
+    chosen at random, at 5 % of the others' Kc. A narrow triangle below Kc has neither inductance nor resistance,
+    so the linearised system sends many Kc through it. Until 0.55.2 the update was then cut to 2 Kc of that
+    triangle, a few percent of the step, and only that one triangle was corrected per iteration; and on the
+    compressed path the linear systems were solved to a forcing tolerance that follows a model residual which
+    jumps, so that the iteration decided on wrong currents which elements are critical. Both iterations then
+    failed in the first such step on the compressed path (60 iterations; on the dense path 33 to 58).
+    Now an update beyond 10 Kc somewhere is taken in full, from a linear system solved to 1e-4. Measured 18 to
+    22 iterations per step, dense 18 to 21.
+    The compressed state against the dense one: 1e-5 of the stream function (the operator's tolerance is 1e-8,
+    amplified by the stiff law)."""
+
+    def weaken(m, x, k):
+        m.kc[:] = 1.0
+        m.kc[np.random.default_rng(k).choice(m.mesh.Ne, m.mesh.Ne // 10, replace=False)] = 0.05
+
+    w = np.ones(12)
+    w[[3, 4, 8]] = 1e-2
+    xe = np.concatenate([[0.0], np.cumsum(w)])
+    mesh = lambda: rect_mesh(2.0 * xe / xe[-1] - 1.0, YE)
+    _, x_dense, log_dense = _ramp_then_weaken(mesh(), weaken, "pd", post=2)
+    assert all(ok for ok, _ in log_dense)
+    comp = dict(tol=1e-8)
+    for newton in ("primal", "pd"):
+        m, x, log = _ramp_then_weaken(mesh(), weaken, newton, compress=comp, post=2)
+        assert all(ok and it <= 50 for ok, it in log), log
+        assert m.stats["gmres_failures"] == 0
+        assert np.max(np.abs(x - x_dense)) < 1e-5 * np.abs(x_dense).max()
+    log_old = _ramp_then_weaken(mesh(), weaken, "pd", old=True, compress=comp, post=2)[2]
+    assert not log_old[0][0]  # the iteration of 0.55.2 does not arrive in 60

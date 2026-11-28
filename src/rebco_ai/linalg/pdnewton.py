@@ -38,16 +38,31 @@ def dapply(a, b, e, v):
 
 
 class DualState:
-    def __init__(self, prob, g0, x_thr=1.1):
+    def __init__(self, prob, g0, x_thr=1.1, x_over=None):
         """From a converged element field g0. x_thr: elements are linearised through the dual map above
-        |K| / Kc = x_thr; below, the primal tangent is used (elements only just above Kc converge with it)."""
+        |K| / Kc = x_thr; below, the primal tangent is used (elements only just above Kc converge with it).
+        x_over (a number, or one per element; None: no such rule): an element that starts above x_over Kc is
+        not at a converged state of this Kc (Kc was lowered under it). Its own E, (K / Kc)^n, is a source in the
+        first linear system that no neighbour can answer; it starts at the pulled-back point |K| = x_thr Kc
+        instead, as an overshoot does in ``update``. ``n_start`` counts them."""
         self.p, self.x_thr = prob, float(x_thr)
         self.stiff = np.asarray(prob.stiff, bool)
         self.E_thr = prob.law_magnitude(self.x_thr * prob.kc)  # |E| at the threshold, per element
         self.Es, self.a, self.b, self.e = prob.law(g0)
         self.dm = self.stiff & (np.linalg.norm(self.Es, axis=1) > self.E_thr)
         self.gs = g0.copy()
-        self.n_dual = self.n_clip = 0
+        self.n_dual = self.n_clip = self.n_start = 0
+        if x_over is not None:
+            sn = np.linalg.norm(g0, axis=1)
+            over = self.stiff & (sn > np.asarray(x_over, float) * prob.kc)
+            if over.any():
+                gc = g0 * (self.x_thr * prob.kc / np.maximum(sn, 1e-300))[:, None]
+                Ec_, ac, bc, ec = prob.law(gc)
+                self.gs = np.where(over[:, None], gc, self.gs)
+                self.Es = np.where(over[:, None], Ec_, self.Es)
+                self.a, self.b = np.where(over, ac, self.a), np.where(over, bc, self.b)
+                self.e = np.where(over[:, None], ec, self.e)
+                self.n_start = int(over.sum())
         self.cons = 0.0
         self._prim = None
 
