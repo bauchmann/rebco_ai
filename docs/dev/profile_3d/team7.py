@@ -40,9 +40,15 @@ for f in team7.FREQUENCIES:
     t2 = time.perf_counter()
     x = model.frequency(f, source_currents=[1.0])
     t3 = time.perf_counter()
-    out = []
+    out, sim, meas = [], {}, {}
     for line in ("A1-B1", "A2-B2"):
         _, re, im = team7.bz(line, f)
         B = model.field_at(x, team7.points(line), source_currents=[1.0])[:, 2]
+        sim[line], meas[line] = B, re - 1j * im
         out.append(f"{line}: in phase {100 * rms(B.real, re):.2f} %, quarter period later {100 * rms(-B.imag, im):.2f} %")
+    # one phase offset of the measurement for both lines (its reference turned by delta): the least total difference
+    turned = lambda d, sim=sim, meas=meas: [e for line in sim for e in (rms(sim[line].real, (meas[line] * np.exp(1j * np.radians(d))).real), rms(sim[line].imag, (meas[line] * np.exp(1j * np.radians(d))).imag))]
+    ds = np.linspace(-8.0, 8.0, 321)
+    best = float(ds[int(np.argmin([np.sum(np.square(turned(d))) for d in ds]))])
+    out.append(f"with the measurement's phase turned by {best:+.2f} deg: " + ", ".join(f"{100 * e:.1f}" for e in turned(best)) + " %")
     print(f"{f:g} Hz: " + "; ".join(out) + f"; power in the plate {model.power(x):.4g} W; GMRES {model.stats['gmres']} so far; solve {t3 - t2:.1f} s, fields {time.perf_counter() - t3:.1f} s", flush=True)

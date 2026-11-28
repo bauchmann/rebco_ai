@@ -4,6 +4,47 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.47.0 (leaner near field; Pancake3D at FiQuS's mesh; stack and Roebel cables; cluster jobs; TEAM 7 at 200 Hz)
+
+- **The compressed operator's near part is built a range of triangles at a time** (`operators.NearField`),
+  straight into compressed rows, and the model keeps for the preconditioner only the pairs it uses. On a wound
+  stack of 9600 triangles with 7.9 million near pairs: peak memory of the set-up 0.66 GB instead of 1.38 GB
+  (66 instead of 157 bytes per pair, of which the operator itself is 27), same time, the same matrix to
+  1e-13. `MixedCompressed` (sheets with a volume conductor) still builds its near part at once.
+- **Corrected from 0.40.0: FiQuS's mesh count of the Pancake3D benchmark (60 x 8, 76 800 triangles, 120 022
+  unknowns) does fit a 24 GB machine**, with a near field of one element size: 14 GB at its peak. 0.40.0 said
+  it did not, from an estimate of "16 times as many pairs" that was never counted. Counted: 9 million pairs at
+  60 x 8 against 13 million at 30 x 8 (the elements shrink and the turns do not, so a radius of one element
+  size holds fewer turns). What takes the memory is the factorisation of the preconditioner, 10 GB (848
+  million entries). Results of the run: below, when it has ended.
+- **`em3d.cables`: `stack_cable`, `roebel_paths`, `roebel_cable`, `ribbon_strands`** (flat strands along z, one
+  period with a seam; strands whose width varies through `XL`, `XR`). The research code's meshes, node for
+  node. `info["direction"]` is the direction ALONG each strand, which is not the cable's axis in a crossover:
+  use it for `Model3D(tape_direction=)` and for a critical current. What transposition is for, as a test:
+  ohmic strands joined at the ends in a field parallel to their faces carry -+ dB/dt d w / R_s in a stack of
+  three (met to 1e-6) and nothing in a Roebel cable of three (1e-18 A).
+  **Not ported:** the T^2 cable (`t2_mesh.py`: one cable concept's notches and interleaving; an application,
+  D7. `ribbon_strands(XL=, XR=)` is the general part it needs).
+- **`rebco_ai.cluster`: jobs through a drop box** (DECISIONS D8): `submit`, `run`, `status`, a worker script,
+  HTCondor and local executors. **Tested on one machine only and not deployed**: nothing has touched lxplus,
+  HTCondor or EOS, and the design is a proposal (`docs/dev/CLUSTER.md` lists what needs the owner's login and
+  what could not be tested).
+- **A product of the far field for an array library** (`PointHMatrix.batches`, `apply_batched`): the blocks
+  grouped by shape, the product as a few batched matrix products and scattered sums. With numpy it is the
+  compiled product to 1e-15, and slower than it (8 to 18 ms against 4 to 9); it exists so that a GPU run,
+  which no machine here can do, differs from a tested path by the array library only (`xp=cupy`,
+  `scatter_add=cupyx.scatter_add`). **Never run on a GPU.** The near part is a sparse matrix product, which
+  an array library has.
+- **TEAM 7 at 200 Hz: the quadrature values agree if the measurement's phase is turned by 2.9 degrees.** One
+  angle for both lines takes the difference a quarter period later from 39 % and 55 % to 7.6 % and 8.9 % (the
+  scatter of the tabulated values themselves) and leaves the in-phase values at 1.4 % and 2.6 %; fitted line
+  by line it is -2.4 and -3.2 degrees. At 50 Hz the same fit gives 0.0 degrees (+0.1 and -0.15 by line). The
+  quadrature field at 200 Hz is 2 to 5 G on an in-phase field of 50 to 75 G, so 2.9 degrees of phase is all of
+  it. This is a statement about consistency, not about its cause: a phase reference of the 200 Hz measurement
+  off by that angle would do it, and so would anything else that turns the plate's response by 2.9 degrees at
+  200 Hz and not at 50 Hz (which a wrong conductivity does not: it moves the in-phase values too).
+  `docs/dev/profile_3d/team7.py` prints the fit. Same on 2640 and on 56 974 tetrahedra.
+
 ## 0.46.0 (Kc(B) inside the 3D Newton iteration; heat across a periodic seam; a resolved layer in 3D)
 
 - **Kc is now inside the Newton iteration in 3D (`model.kc_in_newton = True`, the default).** Every residual

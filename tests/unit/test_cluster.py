@@ -1,0 +1,104 @@
+"""The drop box for cluster jobs (``rebco_ai.cluster``, DECISIONS D8), end to end with the local executor: a
+job is packed with the code that submitted it, claimed once, run with the thread counts of its cores, its log
+and outputs come back, and its exit code decides its state. HTCondor itself is not reachable from a test: its
+submit file is checked as text and ``condor_submit`` is stood in for by a script that answers as it does."""
+
+import json
+import os
+import stat
+import sys
+
+import pytest
+
+from rebco_ai import cluster
+from rebco_ai.cluster.__main__ import main
+
+SCRIPT = """
+import os, sys, pathlib
+import rebco_ai
+out = pathlib.Path(os.environ["REBCO_OUT"])
+(out / "sub").mkdir()
+(out / "sub" / "result.txt").write_text(f"{os.environ['NUMBA_NUM_THREADS']} {os.environ['OMP_NUM_THREADS']} {os.environ.get('MY_SETTING')} {pathlib.Path(rebco_ai.__file__).parent.parent.name}")
+print("data says", pathlib.Path("data.txt").read_text().strip(), "argument", sys.argv[1])
+sys.exit(int(sys.argv[1]))
+"""
+
+
+@pytest.fixture
+def job_files(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "run.py").write_text(SCRIPT)
+    (tmp_path / "src" / "data.txt").write_text("forty-two\n")
+    return [tmp_path / "src" / "run.py", tmp_path / "src" / "data.txt"]
+
+
+def test_a_job_goes_through_the_box(tmp_path, job_files):
+    box, work = tmp_path / "box", tmp_path / "work"
+    jid = cluster.submit(box, [sys.executable, "run.py", "0"], name="ok", cpus=3, files=job_files, env=dict(MY_SETTING="x y"))
+    bad = cluster.submit(box, f"{sys.executable} run.py 7", name="bad", cpus=1, files=job_files)
+    half = box / "queue" / "20000101_000000_half_abcdef"  # a directory still being written (no READY): not a job yet
+    (half / "payload").mkdir(parents=True)
+    assert [j["state"] for j in cluster.status(box)] == ["queued", "queued"]
+    job = json.loads((box / "queue" / jid / "job.json").read_text())
+    assert job["command"][1:] == ["run.py", "0"] and job["cpus"] == 3 and job["code"] and (box / "queue" / jid / "code.tgz").stat().st_size > 10_000
+    seen = []
+    touched = cluster.run(box, work, cluster.Local(wait=True), log=seen.append)
+    assert touched == {jid: "done", bad: "failed"} and half.exists() and not (box / "queue" / jid).exists()
+    res = box / "results" / jid
+    assert (res / "EXIT").read_text().strip() == "0"
+    # the thread counts are the job's cores (numba's too), the job's own variable is there, and the package the
+    # job imported is the packed one, not the one installed where the worker runs
+    assert (res / "sub" / "result.txt").read_text() == "3 3 x y code"
+    log = (res / "log.txt").read_text()
+    assert "data says forty-two argument 0" in log and "exit code 0" in log and "cpus=3" in log
+    assert (box / "results" / bad / "EXIT").read_text().strip() == "7" and "exit code 7" in (box / "results" / bad / "log.txt").read_text()
+    st = {j["id"]: j for j in cluster.status(box)}
+    assert (st[jid]["state"], st[jid]["exit"], st[bad]["state"], st[bad]["exit"]) == ("done", "0", "failed", "7") and "exit code 0" in st[jid]["log_tail"][-1]
+    assert not list((box / "results" / jid).rglob("*.inflight"))
+    # a second pass has nothing to do, and a claimed job is not claimed again
+    assert cluster.run(box, work, cluster.Local(wait=True), log=seen.append) == {}
+    with pytest.raises(ValueError, match="name of letters"):
+        cluster.submit(box, ["true"], name="no spaces please")
+    with pytest.raises(ValueError, match="empty command"):
+        cluster.submit(box, [])
+
+
+def test_command_line(tmp_path, job_files, capsys):
+    box = tmp_path / "box"
+    assert main(["submit", "--box", str(box), "--name", "cli", "--cpus", "2", "--file", str(job_files[0]), "--file", str(job_files[1]), "--", sys.executable, "run.py", "0"]) == 0
+    jid = capsys.readouterr().out.strip()
+    assert (box / "queue" / jid / "READY").exists()
+    cluster.run(box, tmp_path / "work", cluster.Local(wait=True), log=lambda s: None)
+    assert main(["status", "--box", str(box)]) == 0
+    line = capsys.readouterr().out
+    assert jid in line and "done" in line
+
+
+def test_condor_submit_file_and_a_lost_job(tmp_path, job_files):
+    """What HTCondor is asked for, and what the runner does with its answers: the cluster number is kept, a job
+    that is in the queue stays "submitted", one that has left the queue without writing EXIT is "lost" after the
+    grace time, and a failed submission is a failed job with the reason, not a job that vanishes."""
+    box, work = tmp_path / "box", tmp_path / "work"
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "condor_submit").write_text("#!/bin/bash\necho 'Submitting job(s).'\necho '1 job(s) submitted to cluster 4242.'\n")
+    (fake / "condor_q").write_text("#!/bin/bash\n[ -f \"$(dirname \"$0\")/gone\" ] || echo 2\n")
+    (fake / "broken").write_text("#!/bin/bash\necho 'ERROR: no schedd' >&2\nexit 1\n")
+    for f in fake.iterdir():
+        f.chmod(f.stat().st_mode | stat.S_IEXEC)
+    condor = cluster.Condor(submit=str(fake / "condor_submit"), queue=str(fake / "condor_q"))
+    jid = cluster.submit(box, ["python3", "run.py", "0"], name="big", cpus=16, memory_gb=48, hours=20, files=job_files)
+    assert cluster.run(box, work, condor, log=lambda s: None) == {jid: "submitted"}
+    sub = (work / f"{jid}.sub").read_text()
+    for line in ("request_cpus = 16", "request_memory = 49152", '+JobFlavour = "tomorrow"', "+MaxRuntime = 72000", f"arguments = {box / 'claimed' / jid / 'worker.sh'} {box / 'claimed' / jid} {box / 'results' / jid} 16"):
+        assert line in sub
+    st = json.loads((box / "claimed" / jid / "status.json").read_text())
+    assert st["handle"] == {"cluster": 4242} and st["state"] == "submitted"
+    assert cluster.run(box, work, condor, log=lambda s: None) == {} and cluster.status(box)[0]["state"] == "submitted"
+    (fake / "gone").write_text("")  # the queue no longer has it, and no EXIT was written
+    assert cluster.run(box, work, condor, grace=3600.0, log=lambda s: None) == {}
+    assert cluster.run(box, work, condor, grace=0.0, log=lambda s: None) == {jid: "lost"}
+    j2 = cluster.submit(box, ["true"], name="nosched")
+    assert cluster.run(box, work, cluster.Condor(submit=str(fake / "broken")), log=lambda s: None) == {j2: "failed"}
+    assert "no schedd" in json.loads((box / "claimed" / j2 / "status.json").read_text())["error"]
+    assert next(n for n, h in cluster.Condor.FLAVOURS if h >= 0.2) == "espresso" and os.access(box / "claimed" / jid / "worker.sh", os.R_OK)

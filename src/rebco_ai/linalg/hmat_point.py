@@ -286,6 +286,62 @@ class PointHMatrix:
         Y = Y[self.iperm]
         return Y[:, 0] if one else Y
 
+    # ------------------------------------------------------------------ a product for an array library (GPU)
+    def batches(self, xp=np):
+        """The blocks grouped by shape, for a product made of batched matrix products: per group of low-rank
+        blocks of m x n points (rs, cs (nb,), U (nb, m, k), V (nb, n, k), transposed too (nb,)), the ranks
+        padded with zeros to the group's largest; per group of stored blocks (rs, cs, D (nb, m, n), transposed
+        too). xp: the array library that holds them (numpy, or cupy on a GPU: the same calls).
+        This is the form a GPU wants: a few large products instead of ``nlr`` small ones. On the CPU the compiled
+        ``apply`` is the faster one; ``apply_batched`` with numpy is there to be tested against it, so that the
+        GPU path, which this machine cannot run, differs from a tested one by the array library only."""
+        rs, re, cs, ce, kk, uo, vo = self.lr
+        low = {}
+        for b in range(self.nlr):
+            low.setdefault((int(re[b] - rs[b]), int(ce[b] - cs[b])), []).append(b)
+        out_low = []
+        for (m, n), bl in low.items():
+            kb = int(max(kk[b] for b in bl))
+            U, V = np.zeros((len(bl), m, kb)), np.zeros((len(bl), n, kb))
+            for q, b in enumerate(bl):
+                k = int(kk[b])
+                U[q, :, :k] = self.Uf[uo[b] : uo[b] + m * k].reshape(m, k)
+                V[q, :, :k] = self.Vf[vo[b] : vo[b] + n * k].reshape(n, k)
+            out_low.append((xp.asarray(rs[bl]), xp.asarray(cs[bl]), xp.asarray(U), xp.asarray(V), xp.asarray(self.lr_tr[bl])))
+        ds, de, dcs, dce, off = self.dn
+        dense = {}
+        for b in range(self.ndn):
+            dense.setdefault((int(de[b] - ds[b]), int(dce[b] - dcs[b])), []).append(b)
+        out_dense = []
+        for (m, n), bl in dense.items():
+            D = np.stack([self.Df[off[b] : off[b] + m * n].reshape(m, n) for b in bl])
+            out_dense.append((xp.asarray(ds[bl]), xp.asarray(dcs[bl]), xp.asarray(D), xp.asarray(self.dn_tr[bl])))
+        return dict(low=out_low, dense=out_dense, perm=xp.asarray(self.perm), iperm=xp.asarray(self.iperm))
+
+    def apply_batched(self, Q, batches=None, xp=np, scatter_add=None):
+        """K Q as ``apply``, from ``batches`` (made once, with the same xp): gathers, batched products and
+        scattered sums only. scatter_add(Y, index, values): the library's unbuffered ``Y[index] += values``
+        (default ``xp.add.at``; with cupy pass ``cupyx.scatter_add``). Q and the result live in xp."""
+        bt = self.batches(xp) if batches is None else batches
+        add = (lambda Y, idx, v: xp.add.at(Y, idx, v)) if scatter_add is None else scatter_add
+        one = Q.ndim == 1
+        Qp = (Q[:, None] if one else Q)[bt["perm"]]
+        Y = xp.zeros(Qp.shape, dtype=Qp.dtype)
+
+        def block(rs, cs, m, n, left, right, tr):
+            ri, ci = rs[:, None] + xp.arange(m)[None, :], cs[:, None] + xp.arange(n)[None, :]
+            add(Y, ri, left(Qp[ci]))  # (nb, m, nd) onto the rows of each block
+            if bool(tr.any()):  # the blocks stored once for a symmetric kernel: their transpose as well
+                add(Y, ci[tr], right(Qp[ri[tr]], tr))
+
+        for rs, cs, U, V, tr in bt["low"]:
+            Ut, Vt = xp.swapaxes(U, 1, 2), xp.swapaxes(V, 1, 2)
+            block(rs, cs, U.shape[1], V.shape[1], lambda q, U=U, Vt=Vt: xp.matmul(U, xp.matmul(Vt, q)), lambda q, tr, V=V, Ut=Ut: xp.matmul(V[tr], xp.matmul(Ut[tr], q)), tr)
+        for rs, cs, D, tr in bt["dense"]:
+            block(rs, cs, D.shape[1], D.shape[2], lambda q, D=D: xp.matmul(D, q), lambda q, tr, D=D: xp.matmul(xp.swapaxes(D, 1, 2)[tr], q), tr)
+        Y = Y[bt["iperm"]]
+        return Y[:, 0] if one else Y
+
     def info(self):
         return dict(points=self.N, images=len(self.w), low_rank_blocks=self.nlr, stored_blocks=self.ndn, mean_rank=float(self.ranks.mean()) if self.nlr else 0.0,
                     max_rank=self.kmax, megabytes=(self.storage + self.dense_entries) * 8 / 1e6, symmetric_storage=self.sym,

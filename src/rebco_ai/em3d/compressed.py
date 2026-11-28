@@ -45,36 +45,74 @@ def _csr_matmat(indptr, indices, data, X):
 
 class CompressedInductance:
     """mesh, images (``operators.Images``), and the settings of ``operators.near_field``. tol: ACA tolerance.
-    pc_store: pairs up to this many sizes are kept for ``near_matrix``. threads: for the H-matrices."""
+    pc_store: pairs up to this many sizes are kept for ``near_matrix``. threads: for the H-matrices.
+    chunk: the most triangles whose near pairs are found and integrated at a time (fewer where a triangle has
+    many: about 300 000 pairs at a time)."""
 
     def __init__(self, mesh, images, near_factor=4.0, self_term="exact", sub_factor=0.5, tol=1e-7, pc_store=2.0, threads=None, leaf=64, eta=1.5,
-                 verbose=False):  # fmt: skip
+                 verbose=False, chunk=4000):  # fmt: skip
         t0 = time.time()
         self.mesh, self.images = mesh, images
         Ne, diam = mesh.Ne, mesh.diam
-        nf = operators.near_field(mesh, images, near_factor, sub_factor)
         sv = operators.self_terms(mesh, self_term)
         self.comps = operators.active_components(mesh)
         self.C, self.H, self.group = {}, {}, {}
-        rows = np.concatenate([x[0] for x in nf])
-        cols = np.concatenate([x[1] for x in nf])
+        keys = {}
         for c in self.comps:
-            key = tuple(np.round(images.W[c], 12))
-            if key not in self.group:
-                vals = np.concatenate([images.W[c, m] * (x[2] - x[3]) for m, x in enumerate(nf)])
-                C = (sp.coo_matrix((vals, (rows, cols)), shape=(Ne, Ne)).tocsr() + sp.diags(images.W[c, images.idm] * sv)).tocsr()
-                self.group[key] = (0.5 * (C + C.T)).tocsr(), PointHMatrix(mesh.cent, images.weighted(c), leaf=leaf, eta=eta, tol=tol, threads=threads), [c]
-            else:
-                self.group[key][2].append(c)
-            self.C[c], self.H[c] = self.group[key][0], self.group[key][1]
-        # what the preconditioner needs: the pairs within pc_store sizes, with their exact values
-        keep = [x[4] < pc_store * np.maximum(diam[x[0]], diam[x[1]]) for x in nf]
+            keys.setdefault(tuple(np.round(images.W[c], 12)), []).append(c)
+        # The near part, a range of rows at a time, straight into compressed rows (12 bytes per pair and kernel).
+        # All at once it took 250 bytes per pair: the whole of the memory of a wound stack.
+        nfr = operators.NearField(mesh, images, near_factor, sub_factor)
+        parts = {key: ([], [], []) for key in keys}  # per kernel: row counts, column indices, values
+        pc = [([], [], [], []) for _ in range(images.n)]  # what the preconditioner needs: the pairs within pc_store sizes
         self.pc_store = pc_store
-        self.pairs = [(x[0][k].astype(np.int32), x[1][k].astype(np.int32), x[2][k], x[4][k]) for x, k in zip(nf, keep, strict=True)]
+        self.n_near = 0
+        a, rows_now = 0, min(int(chunk), 256)
+        while a < Ne:
+            b = min(Ne, a + rows_now)
+            nf = nfr.rows(a, b)
+            got = int(sum(len(x[0]) for x in nf))
+            self.n_near += got
+            # the next range: about 300 000 pairs (60 MB while they are integrated), at most ``chunk`` triangles
+            rows_next = int(np.clip(300_000 * (b - a) / max(got, 1), 32, chunk))
+            rows = np.concatenate([x[0] - a for x in nf] + [np.arange(b - a)])
+            cols = np.concatenate([x[1] for x in nf] + [np.arange(a, b)])
+            for key, cs in keys.items():
+                c0 = cs[0]
+                vals = np.concatenate([images.W[c0, m] * (x[2] - x[3]) for m, x in enumerate(nf)] + [images.W[c0, images.idm] * sv[a:b]])
+                Cc = sp.coo_matrix((vals, (rows, cols)), shape=(b - a, Ne)).tocsr()
+                Cc.sort_indices()
+                parts[key][0].append(np.diff(Cc.indptr))
+                parts[key][1].append(Cc.indices.astype(np.int32))
+                parts[key][2].append(Cc.data)
+            for m, x in enumerate(nf):
+                k = x[4] < pc_store * np.maximum(diam[x[0]], diam[x[1]])
+                for lst, v in zip(pc[m], (x[0][k].astype(np.int32), x[1][k].astype(np.int32), x[2][k], x[4][k]), strict=True):
+                    lst.append(v)
+            del nf, rows, cols
+            a, rows_now = b, rows_next
+        for key, cs in keys.items():
+            counts, idx, dat = (np.concatenate(v) for v in parts[key])
+            parts[key] = None
+            indptr = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64 if len(idx) > 2**31 - 2 else np.int32)
+            C = sp.csr_matrix((dat, idx, indptr), shape=(Ne, Ne))
+            # symmetric part: the pattern is symmetric (the pair rule is, and the images come with their inverses),
+            # so the transpose's values are a permutation of the same array
+            ri = np.repeat(np.arange(Ne, dtype=np.int32), counts)
+            perm = np.lexsort((ri, C.indices))
+            if np.array_equal(C.indices[perm], ri):
+                C.data = 0.5 * (C.data + C.data[perm])
+            else:
+                C = (0.5 * (C + C.T)).tocsr()
+            del ri, perm
+            H = PointHMatrix(mesh.cent, images.weighted(cs[0]), leaf=leaf, eta=eta, tol=tol, threads=threads)
+            self.group[key] = C, H, list(cs)
+            for c in cs:
+                self.C[c], self.H[c] = C, H
+        self.pairs = [tuple(np.concatenate(v) if v else np.zeros(0, t_) for v, t_ in zip(pm, (np.int32, np.int32, float, float), strict=True)) for pm in pc]
         self.selfv = sv
         self.Wc = {c: mesh.Wc[c] for c in self.comps}
         self.WcT = {c: mesh.Wc[c].T.tocsr() for c in self.comps}
-        self.n_near = int(sum(len(x[0]) for x in nf))
         self.n_matvec = 0
         self.t_setup = time.time() - t0
         if verbose:

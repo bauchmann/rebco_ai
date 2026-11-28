@@ -56,47 +56,61 @@ def active_components(mesh):
     return [c for c in range(3) if abs(mesh.Wc[c]).max() > 1e-14 * top]
 
 
+class NearField:
+    """The near pairs of a mesh and its images, a range of triangles at a time: a triangle i and the image m of a
+    triangle j are near if their centroids are closer than near_factor x the larger of their sizes. In a wound
+    stack that is hundreds to thousands of pairs per triangle; found and integrated for all triangles at once
+    they took 250 bytes each (7 GB at 19 200 triangles), row range by row range they take what the caller keeps."""
+
+    def __init__(self, mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4):
+        self.mesh = mesh
+        self.img = img = images if isinstance(images, Images) else Images(images)
+        self.sub_factor, self.sub_ns = sub_factor, sub_ns
+        self.rad = near_factor * mesh.diam
+        self.rmax = float(self.rad.max())
+        # the mesh itself, then its images: triangle i is always taken from the first block, the image of j from block m + 1
+        self.P_aug = np.vstack([mesh.p] + [mesh.p @ img.R[m].T + img.t[m] for m in range(img.n)])
+        self.T_aug = np.vstack([mesh.t] + [mesh.t + (m + 1) * mesh.N for m in range(img.n)])
+        self.A_aug = np.tile(mesh.area, img.n + 1)
+        self.Y = [mesh.cent @ img.R[m].T + img.t[m] for m in range(img.n)]
+        self.trees = [cKDTree(Y) for Y in self.Y]
+
+    def rows(self, a, b):
+        """For the triangles i in [a, b): per image m (I, J, exact, point, distance), sorted by I, then J; the
+        identity image without i = j. (A pair AT the radius counts: on a uniform mesh there are many.)"""
+        mesh, img = self.mesh, self.img
+        Ne, c, diam, A, rad = mesh.Ne, mesh.cent, mesh.diam, mesh.area, self.rad
+        out = []
+        local = cKDTree(c[a:b])
+        for m in range(img.n):
+            sd = local.sparse_distance_matrix(self.trees[m], self.rmax * (1.0 + 1e-9), output_type="coo_matrix")
+            I, J = a + sd.row.astype(np.int64), sd.col.astype(np.int64)
+            keep = sd.data <= np.maximum(rad[I], rad[J]) * (1.0 + 1e-12)
+            if m == img.idm:
+                keep &= I != J
+            I, J = I[keep], J[keep]
+            order = np.argsort(I * Ne + J, kind="stable")
+            I, J = I[order], J[order]
+            d = np.linalg.norm(c[I] - self.Y[m][J], axis=1)
+            ex = tri3d.pair_integrals(self.P_aug, self.T_aug, I, J + (m + 1) * Ne, self.A_aug)
+            if self.sub_factor > 0.0:
+                close = d < self.sub_factor * np.minimum(diam[I], diam[J])
+                if np.any(close):
+                    ex[close] = tri3d.pair_integrals_subdivided(self.P_aug, self.T_aug, I[close], J[close] + (m + 1) * Ne, self.sub_ns, self.A_aug)
+            with np.errstate(divide="ignore"):
+                pt = A[I] * A[J] / d
+            out.append((I, J, ex, pt, d))
+        return out
+
+
 def near_field(mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4, chunk=4000):
     """The pairs of a triangle i and the image m of a triangle j that are closer than near_factor x the larger
     of their sizes (centroid distance), with their exact integral and their point value. Returns per image m:
-    (I, J, exact, point, distance); the identity image without i = j."""
-    img = images if isinstance(images, Images) else Images(images)
-    Ne, c, diam, A = mesh.Ne, mesh.cent, mesh.diam, mesh.area
-    tree = cKDTree(c)
-    rad = near_factor * diam
-    # the mesh itself, then its images: triangle i is always taken from the first block, the image of j from block m + 1
-    P_aug = np.vstack([mesh.p] + [mesh.p @ img.R[m].T + img.t[m] for m in range(img.n)])
-    T_aug = np.vstack([mesh.t] + [mesh.t + (m + 1) * mesh.N for m in range(img.n)])
-    A_aug = np.tile(A, img.n + 1)
-    out = []
-    for m in range(img.n):
-        Y = c @ img.R[m].T + img.t[m]
-        keys = []
-        rmax = float(rad.max())
-        for a in range(0, Ne, chunk):
-            b = min(Ne, a + chunk)
-            # all pairs within the largest radius as arrays (lists of Python integers, as query_ball_point
-            # returns them, took ten times the memory of the operator on a wound stack), then those within
-            # near_factor x the larger of the two sizes
-            # (a pair AT the radius counts, as with query_ball_point: on a uniform mesh there are many)
-            sd = tree.sparse_distance_matrix(cKDTree(Y[a:b]), rmax * (1.0 + 1e-9), output_type="coo_matrix")
-            keep = sd.data <= np.maximum(rad[sd.row], rad[a + sd.col]) * (1.0 + 1e-12)
-            keys.append(np.sort(sd.row[keep].astype(np.int64) * Ne + (a + sd.col[keep])))
-        key = np.sort(np.concatenate(keys))
-        I, J = key // Ne, key % Ne
-        if m == img.idm:
-            keep = I != J
-            I, J = I[keep], J[keep]
-        d = np.linalg.norm(c[I] - Y[J], axis=1)
-        ex = tri3d.pair_integrals(P_aug, T_aug, I, J + (m + 1) * Ne, A_aug)
-        if sub_factor > 0.0:
-            close = d < sub_factor * np.minimum(diam[I], diam[J])
-            if np.any(close):
-                ex[close] = tri3d.pair_integrals_subdivided(P_aug, T_aug, I[close], J[close] + (m + 1) * Ne, sub_ns, A_aug)
-        with np.errstate(divide="ignore"):
-            pt = A[I] * A[J] / d
-        out.append((I, J, ex, pt, d))
-    return out
+    (I, J, exact, point, distance); the identity image without i = j. All triangles at once (``NearField.rows``
+    for a range of them)."""
+    nf = NearField(mesh, images, near_factor, sub_factor, sub_ns)
+    parts = [nf.rows(a, min(mesh.Ne, a + chunk)) for a in range(0, mesh.Ne, chunk)]
+    return [tuple(np.concatenate([p[m][k] for p in parts]) for k in range(5)) for m in range(nf.img.n)]
 
 
 def self_terms(mesh, self_term="exact"):

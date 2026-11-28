@@ -1,0 +1,49 @@
+#!/bin/bash
+# The job itself: worker.sh JOBDIR RESULTS CPUS
+# Unpacks the code beside the payload in a scratch directory, runs the job's command there with the thread
+# counts set from CPUS, and sends the log and what the job writes into $REBCO_OUT to RESULTS: every PUSH_S
+# seconds while it runs, and at the end, where EXIT (the exit code) is written last.
+# Files go to RESULTS under a temporary name and are renamed, so that a half-written one is never seen (by a
+# reader, or by the CERNbox client that syncs the box). On /eos the copy is xrdcp where there is one.
+set -u
+JOBDIR=$1; RESULTS=$2; CPUS=$3
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/rebco_job.XXXXXX")
+cp -R "$JOBDIR/payload" "$SCRATCH/payload"
+mkdir -p "$SCRATCH/code" "$SCRATCH/out" && tar xzf "$JOBDIR/code.tgz" -C "$SCRATCH/code"
+for v in OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS VECLIB_MAXIMUM_THREADS NUMBA_NUM_THREADS; do export $v="$CPUS"; done
+export PYTHONPATH="$SCRATCH/code${PYTHONPATH:+:$PYTHONPATH}" REBCO_OUT="$SCRATCH/out" PYTHONUNBUFFERED=1
+[ -f "$JOBDIR/../../env.sh" ] && source "$JOBDIR/../../env.sh"      # the box's own environment (a venv, modules)
+
+put() {  # put FILE RELATIVE_NAME
+    local dst="$RESULTS/$2"
+    mkdir -p "$(dirname "$dst")" 2>/dev/null
+    if [[ "$RESULTS" == /eos/* ]] && command -v xrdcp >/dev/null 2>&1; then
+        local host=${EOS_MGM_HOST:-eosuser.cern.ch}
+        xrdcp -f -s "$1" "root://$host/$dst.inflight" 2>/dev/null && xrdfs "$host" mv "$dst.inflight" "$dst" 2>/dev/null && return 0
+    fi
+    cp "$1" "$dst.inflight" 2>/dev/null && mv -f "$dst.inflight" "$dst"
+}
+push() {  # everything in out/ that has changed since it was last sent, and the log
+    put "$SCRATCH/log.txt" log.txt
+    ( cd "$SCRATCH/out" && find . -type f ) | while read -r f; do
+        f=${f#./}
+        key="$f:$(wc -c < "$SCRATCH/out/$f" | tr -d ' '):$(date -r "$SCRATCH/out/$f" +%s 2>/dev/null)"
+        grep -qxF "$key" "$SCRATCH/.sent" 2>/dev/null && continue
+        put "$SCRATCH/out/$f" "$f" && echo "$key" >> "$SCRATCH/.sent"
+    done
+}
+
+cd "$SCRATCH/payload"
+CMD=$(python3 -c 'import json, shlex, sys; j = json.load(open(sys.argv[1])); print(" ".join("export %s=%s;" % (k, shlex.quote(str(v))) for k, v in j["env"].items()), " ".join(shlex.quote(c) for c in j["command"]))' "$JOBDIR/job.json")
+echo "[worker] $(date) host=$(hostname) cpus=$CPUS job=$(basename "$JOBDIR")" > "$SCRATCH/log.txt"
+echo "[worker] $CMD" >> "$SCRATCH/log.txt"
+( while true; do sleep "${PUSH_S:-300}"; push; done ) &
+PUSHER=$!
+bash -c "$CMD" >> "$SCRATCH/log.txt" 2>&1
+rc=$?
+kill "$PUSHER" 2>/dev/null; wait "$PUSHER" 2>/dev/null
+echo "[worker] $(date) exit code $rc" >> "$SCRATCH/log.txt"
+push
+echo "$rc" > "$SCRATCH/EXIT" && put "$SCRATCH/EXIT" EXIT
+rm -rf "$SCRATCH"
+exit $rc

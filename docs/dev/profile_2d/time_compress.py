@@ -1,7 +1,7 @@
 """Time the compressed path (``Model2D(compress=...)``) on the 14 T block-coil benchmark, first part of its
 first ramp at 20.6 A/s in steps of 10 s, nonlinear yoke, Kc(B).
 
-    python time_compress.py [lines=3] [ne=20] [T=100] [tol=1e-7] [leaf=64] [threads=1] [dense=1] [picard=1] [sheet_modes=0]
+    python time_compress.py [lines=3] [ne=20] [T=100] [tol=1e-7] [leaf=64] [eta=1.5] [threads=1] [dense=1] [picard=1] [sheet_modes=0]
     python time_compress.py old=/path/to/research/repo [lines=3] [ne=20] [T=100] [tol=1e-7]
 
 dense=1: this code's dense path, where it fits (the reference for the result).
@@ -21,7 +21,7 @@ import numpy as np
 opt = dict(a.split("=", 1) for a in sys.argv[1:])
 old = opt.get("old")
 nl, ne, T = int(opt.get("lines", 3)), int(opt.get("ne", 20)), float(opt.get("T", 100.0))
-comp = None if opt.get("dense") else dict(tol=float(opt.get("tol", 1e-7)), leaf=int(opt.get("leaf", 64)))
+comp = None if opt.get("dense") else dict(tol=float(opt.get("tol", 1e-7)), leaf=int(opt.get("leaf", 64)), **({"eta": float(opt["eta"])} if "eta" in opt else {}))
 t0 = time.perf_counter()
 if old:
     sys.path.insert(0, old)

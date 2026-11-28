@@ -8,6 +8,7 @@ to the same, since the two paths solve the same equations to the Newton toleranc
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
 from rebco_ai.em3d import MU0, Model3D, annulus_mesh, operators, rect_mesh
 from rebco_ai.em3d.compressed import CompressedInductance
@@ -93,3 +94,32 @@ def test_transport_current_holes_and_regions_on_the_compressed_path(tmp_path):
     assert "sparse LU of the near field" in rep.rec["solver"]["linear_solver"] and rep.rec["counters"]["gmres"] > 0
     with pytest.raises(ValueError, match="unknown compress option"):
         Model3D(annulus_mesh(0.02, 0.03, nr=2, nt=12), Ohmic(1e-5), compress=dict(rank=3))
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_near_part_built_by_row_ranges_is_the_one_built_at_once(name):
+    """The exact near part is assembled a range of triangles at a time (0.47.0: all at once it took 250 bytes
+    per pair, 7 GB on a wound stack of 19 200 triangles). Whatever the range, it is the matrix that the pairs
+    of ``operators.near_field`` make: sum over images of weight x (exact - point value), the self terms on the
+    diagonal, symmetric part; and the pairs kept for the preconditioner are the same."""
+    make, imgs = CASES[name]
+    mesh, img = make(), operators.Images(imgs)
+    nf = operators.near_field(mesh, img)
+    by_rows = operators.NearField(mesh, img)
+    parts = [by_rows.rows(a, min(mesh.Ne, a + 97)) for a in range(0, mesh.Ne, 97)]
+    for m in range(img.n):
+        for k in range(5):
+            np.testing.assert_array_equal(np.concatenate([p[m][k] for p in parts]), nf[m][k])
+    sv = operators.self_terms(mesh, "exact")
+    for chunk in (2000, 50):
+        C = CompressedInductance(mesh, img, tol=1e-6, chunk=chunk)
+        for c in C.comps:
+            ref = sum(sp.coo_matrix((img.W[c, m] * (x[2] - x[3]), (x[0], x[1])), shape=(mesh.Ne, mesh.Ne)).tocsr() for m, x in enumerate(nf))
+            ref = ref + sp.diags(img.W[c, img.idm] * sv)
+            ref = 0.5 * (ref + ref.T)
+            assert abs(C.C[c] - ref).max() < 1e-13 * abs(ref).max() and abs(C.C[c] - C.C[c].T).max() < 1e-15 * abs(ref).max()
+        assert C.n_near == sum(len(x[0]) for x in nf)
+        for m, x in enumerate(nf):
+            k = x[4] < C.pc_store * np.maximum(mesh.diam[x[0]], mesh.diam[x[1]])
+            np.testing.assert_array_equal(C.pairs[m][0], x[0][k])
+            np.testing.assert_array_equal(C.pairs[m][2], x[2][k])

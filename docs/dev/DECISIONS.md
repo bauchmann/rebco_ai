@@ -239,3 +239,6 @@ Replace the ssh bridge on the Mac with an EOS drop box: the Mac (or any session)
 into a queue folder on EOS via CERNbox; a scheduled job on lxplus picks it up, submits it to HTCondor,
 and results and run reports come back to EOS. No ssh, no 2FA prompt, and the Mac may be off. See
 `ROADMAP.md` Phase 1.
+**2026-11-28:** a proposal is implemented and tested on one machine (`rebco_ai.cluster`, `docs/dev/CLUSTER.md`);
+not deployed, and its open questions (where the box is, the environment on the workers, the scheduler,
+cleaning up) are the owner's to answer.

@@ -66,3 +66,26 @@ def test_image_sets_and_refusals():
         PointHMatrix(X, SETS["one-sided chain"], sym=True)
     info = PointHMatrix(X).info()
     assert info["points"] == N and info["images"] == 1 and info["symmetric_storage"] and info["low_rank_blocks"] > 0
+
+
+@pytest.mark.parametrize("name", list(SETS))
+def test_batched_product_is_the_compiled_one(name):
+    """The product as batched matrix products over groups of blocks of one shape (``batches``, ``apply_batched``):
+    the form for an array library on a GPU, which no machine of the tests has. With numpy it must be the
+    compiled product to rounding, for stored-once (symmetric) and full storage, one density and several; the
+    scattered sum goes through the caller's function when one is given (cupy's is not ``add.at``)."""
+    for kw in ({}, dict(sym=False)):
+        H = PointHMatrix(X, SETS[name], tol=1e-7, **kw)
+        bt = H.batches()
+        ref = H.apply(Q)
+        assert sum(len(g[0]) for g in bt["low"]) == H.nlr and sum(len(g[0]) for g in bt["dense"]) == H.ndn
+        np.testing.assert_allclose(H.apply_batched(Q, bt), ref, rtol=0, atol=1e-12 * np.abs(ref).max())
+        np.testing.assert_allclose(H.apply_batched(Q[:, 0]), ref[:, 0], rtol=0, atol=1e-12 * np.abs(ref).max())
+    calls = []
+
+    def scatter(Y, idx, v):
+        calls.append(v.shape)
+        np.add.at(Y, idx, v)
+
+    np.testing.assert_allclose(H.apply_batched(Q, bt, scatter_add=scatter), ref, rtol=0, atol=1e-12 * np.abs(ref).max())
+    assert len(calls) >= len(bt["low"]) + len(bt["dense"])
