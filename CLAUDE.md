@@ -47,6 +47,11 @@ either be fixed in the port or carried over into `docs/user/KNOWN_ISSUES.md`.
   a simulation without one is incomplete.
 - **Commit messages are the lab notebook.** State the finding, not the diff; say what was wrong before.
 - **Record decisions** in `docs/dev/DECISIONS.md` when the user makes one, with the reason.
+- **Critical-current fits: ASK the user, raw or self-field corrected** (DECISIONS D26), before fitting data or
+  choosing a shipped fit for a run. Never pick one silently. A raw fit is Ic against the APPLIED field. Our
+  solvers add the sheet currents' own field before they evaluate Kc, so at low field a raw fit counts the self
+  field twice: 5-8 % of Ic at zero field, and 3-12 % in the ab peak up to 8 T at 20-40 K
+  (`docs/dev/KC_SELF_FIELD.md`). A self-field-corrected fit is meant for models with the self field on.
 - **Never block on a long computation.** Long runs go to lxplus/HTCondor or a background job.
 
 ## Reusing other code

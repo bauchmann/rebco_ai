@@ -48,6 +48,13 @@ python -m rebco_ai.cluster status --box ~/rebcoai/rebco_ai_jobs
 
 ## Materials (available now)
 
+**Before you fit a dataset or pick a shipped critical-current fit, ask the user: raw or self-field corrected?**
+(DECISIONS D26.) Do not choose for them. A raw fit is the measured Ic against the APPLIED field. `Model2D`, and
+`Model3D` with `self_field`, add the sheet currents' own field before they evaluate Kc, so a raw fit counts the
+self field twice. On the shipped datasets that costs 5-8 % of Ic at zero field, and 3-12 % in the ab peak up to
+8 T at 20-40 K (`docs/dev/KC_SELF_FIELD.md`). The self-field-corrected fits are in preparation. Until they ship,
+only raw fits exist: say so to the user.
+
 ```python
 import numpy as np
 from rebco_ai.materials import critical_current as cc, sheet, senatore, thermal
