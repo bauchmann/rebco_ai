@@ -126,10 +126,17 @@ on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked he
 - [x] e. (0.45.0: signed angles. 0.46.0: Kc inside the Newton iteration, the default, at the old cost and some hundred times
       closer; heat across a periodic seam; the resolved layer between two shells. Open: dKc/dx in the Jacobian.) Signed field angles in 3D; Kc(B) inside the 3D Newton iteration; heat with periodic images; a resolved
       layer between surfaces tested in 3D
-- [ ] f. A leaner near field for wound stacks; Pancake3D at FiQuS's 60 x 8
-- [ ] g. Discrepancies: TEAM 7 at 200 Hz, SCSC below 20 mT, the Pancake3D voltage (FiQuS's notch)
-- [ ] h. 2D speed at the converged mesh
-- [ ] i. Cluster job flow (D8), as far as it can be built without the user's login; GPU paths: what can be
+- [~] f. (0.47.0: near part built by row ranges, half the peak memory; FiQuS's 60 x 8 fits in 14 GB. RUNNING since
+      2026-11-28 01:25: the ramp case at 60 x 8, about 4 minutes per step, `/private/tmp/claude-501/-Users-auchmann-Documents-rebco-ai/f97beff9-bc1c-44f3-a9de-73a6943ab48e/scratchpad/p3d_ramp_60x8.out` and `.csv`;
+      when it has ended, its table goes into KNOWN_ISSUES 0.47.0 and PERFORMANCE.) A leaner near field for wound stacks; Pancake3D at FiQuS's 60 x 8
+- [~] g. (TEAM 7 at 200 Hz: a phase of 2.9 degrees, 0.47.0. SCSC below 20 mT: half of it was the mesh across the filaments
+      (10 mT: -45 % at 4 elements, -18 % at 12); runs with lower n in `/private/tmp/claude-501/-Users-auchmann-Documents-rebco-ai/f97beff9-bc1c-44f3-a9de-73a6943ab48e/scratchpad/scsc_cf_n.out`, to be written up.
+      Pancake3D voltage: open, to be looked at with the 60 x 8 run.) Discrepancies: TEAM 7 at 200 Hz, SCSC below 20 mT, the Pancake3D voltage (FiQuS's notch)
+- [~] h. (GMRES per Newton system at 15 200 unknowns against the leaf size of the H-matrix, i.e. the width of the near field
+      the preconditioner factorises: 44.5 / 24.8 / 20.8 / 17.5 at 64 / 128 / 256 / 512. Timings on a quiet machine, also at
+      45 600: `/private/tmp/claude-501/-Users-auchmann-Documents-rebco-ai/f97beff9-bc1c-44f3-a9de-73a6943ab48e/scratchpad/timing2d.out`, to be written up and the default changed if it pays.) 2D speed at the converged mesh
+- [~] i. (0.47.0: `rebco_ai.cluster` as a proposal, tested locally, not deployed; `PointHMatrix.apply_batched` for an array
+      library, never run on a GPU; stack and Roebel generators. Open: everything that needs lxplus or a GPU.) Cluster job flow (D8), as far as it can be built without the user's login; GPU paths: what can be
       prepared without a GPU; cable generators (stack, Roebel, ...)
 Not on the list: homogenised models ("a project apart"; the user is thinking of a vector Preisach model).
 

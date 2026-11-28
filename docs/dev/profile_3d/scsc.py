@@ -2,7 +2,7 @@
 without bridges, against the values of the source.
 
     python scsc.py tau [cf=4] [ns=48] [rg=2.6e-3] [bridges=31] small-signal sweep at 0.15 mT, Debye fit
-    python scsc.py ac B=0.05 [f=65.44] [cf=4] [ns=48] [rg=...] [steps=160] [newton=primal]
+    python scsc.py ac B=0.05 [f=65.44] [cf=4] [ns=48] [rg=...] [steps=160] [newton=primal] [n=15]
                                                                 1.25 periods, loss of the last full period
 
 rg: sheet resistance of the grooves (ohm). steps: per period. bridges: the sample with bridges every 31, 21 or
@@ -23,7 +23,7 @@ opt = dict(a.split("=", 1) for a in sys.argv[2:])
 cf, ns, rg = int(opt.get("cf", 4)), int(opt.get("ns", 48)), float(opt.get("rg", scsc.GROOVE_SHEET_RESISTANCE))
 t0 = time.perf_counter()
 sample = float(opt["bridges"]) * 1e-3 if "bridges" in opt else None  # bridges=31 | 21 | 11: the interval in mm
-model, info = scsc.build(cf=cf, ns=ns, groove_resistance=rg, sample=sample)
+model, info = scsc.build(cf=cf, ns=ns, groove_resistance=rg, sample=sample, n=float(opt.get("n", scsc.N_VALUE)))
 L = info["period"]
 print(f"{model.mesh.Ne} triangles, {model.N} unknowns, set-up {time.perf_counter() - t0:.1f} s, {model.cop.megabytes():.0f} MB; "
       f"Kc {scsc.kc(sample):.5g} A/m, winding angle {info['alpha_deg']:.1f} deg, groove sheet resistance {rg:.4g} ohm", flush=True)  # fmt: skip
