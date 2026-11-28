@@ -4,6 +4,15 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.54.3 (where the time goes; the volume solver's near-field product)
+
+- **`docs/dev/profile_3d/where.py SCRIPT ARGS`** says where the time of any run goes (far field, near field,
+  triangular solves, factorisations, the field for Kc(B), the law, heat, set-up). The table for six benchmark
+  cases, and what a GPU could buy at most per case, is in `docs/dev/PERFORMANCE.md`: 1.4 to 1.5 on a wound coil,
+  2 to 3.5 on cables, volume conductors and the 2D compressed path, from the far field alone.
+- **The volume solver's near-field product was serial** (a third of a time-domain run on TEAM 7). It is threaded
+  now, as the sheet operator's has been since 0.47.0. Results are unchanged.
+
 ## 0.54.2 (what the cable project found: reports of cluster jobs, regions for contacts, the meander's directions)
 
 Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`, 2026-11-28) and changed here.

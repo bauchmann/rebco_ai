@@ -79,6 +79,44 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-28 | Set-up of the compressed 3D operator on a wound stack (two pancakes of 20 turns, 30 x 4 per turn: 9600 triangles, 7.9 million near pairs at 2 element sizes), near part built by row ranges (0.47.0) against all at once (0.46.0) | Mac (ARM), other runs beside it | 0.46.0: 4.0 to 8.6 s, peak 1.38 GB | 4.2 to 4.8 s, peak 0.66 GB | time 1, memory 2.1 | 66 instead of 157 bytes per pair at the peak; the operator itself is 27. The research code is not compared: its near field of this case was timed in the Pancake3D row above |
 | 2026-11-28 | 2D compressed path, 14 T block coil with yoke, the width of the near field the preconditioner factorises (H-matrix leaf 64 / 128 / 256), 4 threads, machine idle (`docs/dev/profile_2d/time_compress.py lines=5|15 ne=40 leaf=...`) | Mac (ARM) | not applicable | 15 200 unknowns, 10 steps: 83 / 196 / 98 s (44.5 / 24.8 / 20.8 GMRES per Newton system). 45 600 unknowns, 2 steps: 260 / 218 / 392 s (209 / 128 / 85) | at best 1.19 (45 600, leaf 128); 0.4 to 0.85 elsewhere | fewer iterations, dearer factorisations and solves: the default stays. KNOWN_ISSUES 0.48.0 |
 
+
+## Where the time goes, and what a GPU could buy (2026-11-28, 0.54.1)
+
+Asked by the owner: "you are now profiling the code to find out what could still be accelerated, e.g. by moving
+to gpu?" `docs/dev/profile_3d/where.py SCRIPT ARGS` times the package's Python-level entry points while any profile
+script runs (exclusive times) and prints the shares. Laptop (ARM), 4 threads, other work beside it (a test suite):
+the shares are what counts, not the seconds.
+
+| case | run (s) | far field | near field | triangular solves | factorisation | field for Kc(B) | law | heat | set-up | rest |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Pancake3D 30 x 4, the charge to 130 A (`pancake3d.py n_az=30 n_z=4 t_end=60`) | 412 | 31.5 % | 6.0 % | 18.9 % | 6.9 % | 18.4 % | 1.0 % | 3.4 % | 10.8 % | 3.2 % |
+| Pancake3D 30 x 8, the first 30 s (`n_az=30 n_z=8 nf=1 t_end=30`) | 541 | 27.5 % | 1.3 % | 27.7 % | 15.3 % | 14.4 % | 0.6 % | 2.1 % | 7.1 % | 4.1 % |
+| SCSC cable, AC loss at 50 mT (`scsc.py ac B=0.05`) | 161 | 67.5 % | 9.8 % | 12.8 % | 1.4 % | none (constant Kc) | 2.7 % | - | 3.2 % | 2.7 % |
+| TEAM 7 at 48 340 unknowns, both frequencies and one period in time (`team7.py ... transient=1 scheme=bdf3`) | 559 | 52.6 % | 32.4 % | 3.4 % | 0.5 % | - | - | - | 10.2 % | 1.0 % |
+| Sphere at 37 660 unknowns (`sphere.py mesh=...h1.5.npz`) | 344 | 59.9 % | 17.3 % | 4.7 % | 3.6 % | - | - | - | 14.1 % | 0.4 % |
+| 2D block coil, compressed, 15 200 unknowns (`../profile_2d/time_compress.py lines=5 ne=40`) | 239 | 73.4 % | in the far field | 13.6 % | 1.9 % | in the far field | not separated | - | 7.1 % | 4.0 % |
+
+What it says:
+
+- **The far-field product is the largest single part everywhere, and it is the part that is ready for a GPU**
+  (`PointHMatrix.apply_batched`; the 2D `KernelHMatrix` is not yet). At ten times its present speed the run
+  (without the set-up) would be 1.4 to 1.5 times faster on the wound coil, 2.1 on TEAM 7, 2.7 on the cable and on
+  the sphere, 3.5 on the 2D coil. With the near-field product on the GPU as well (a sparse product: also easy) the
+  ceiling is 4 to 7 on the cable and the volume cases. No GPU number of our own exists yet: the test job has been
+  waiting for a GPU machine in the batch queue since 15:30.
+- **On the wound coil a GPU far field alone buys little.** There the preconditioner (triangular solves 19 to 28 %,
+  factorisation 7 to 15 %, growing with the mesh) and the field of the currents for Kc(B) (14 to 18 %) weigh as
+  much as the far field together. Sparse triangular solves do not move well to a GPU; the field evaluation would
+  (it is a sum over sources like the far field, by a tree code today). The order of work there: the field
+  evaluation, then the preconditioner.
+- **The volume solver's near-field product was a third of a time-domain run, and serial**: scipy's sparse
+  product, where the sheet operator has had a threaded one since 0.47.0. Changed the same evening (0.54.3):
+  one product at 48 340 unknowns from about 240 ms to 130 ms on 4 threads.
+- **The set-up is 7 to 14 %** on runs of a few minutes, more on short ones (on a run of 90 s it was half, part of
+  it the compilation of the kernels at their first use in a process).
+- **The conductor law, the heat steps and "the rest" (the Krylov iteration's own arithmetic, the books, Python)
+  are small**: 1 to 4 % each. There is nothing to gain in Python overhead.
+
 Reproduce a PSI row with `python docs/dev/profile_2d/time_psi.py CASE [krylov|direct]`, an axisymmetric one
 with `python docs/dev/profile_2d/time_axi.py NT NE [graded=0] [linear=direct] [old=/path/to/research/code]`, a
 circuit one with `python docs/dev/profile_2d/time_circuit.py NT NE [linear=direct] [old=...]`, a thermal one with

@@ -33,6 +33,7 @@ import scipy.sparse.linalg as spla
 from scipy.spatial import cKDTree
 
 from ..kernels import tet3d
+from .compressed import _csr_matmat
 
 MU0 = 4e-7 * np.pi
 _LOC_EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
@@ -432,7 +433,10 @@ class VolumeInductance:
         k = X.shape[1]
         Q = np.hstack([W @ X for W in self.W])  # (Nt, 3 k): the current densities
         v = self.mesh.vol[:, None]
-        PQ = v * self.H.apply(np.ascontiguousarray(Q * v)) + self.C @ Q
+        # the near part with the threaded product of ``compressed``: scipy's is serial, and on TEAM 7 it was a third
+        # of a time-domain run (181 of 502 s on 4 threads, beside 294 s for the far field)
+        Qc = np.ascontiguousarray(Q)
+        PQ = v * self.H.apply(np.ascontiguousarray(Q * v)) + (_csr_matmat(self.C.indptr, self.C.indices, self.C.data, Qc) if self.C.nnz > 200_000 else self.C @ Qc)
         out = MU0 / (4.0 * np.pi) * sum(WT @ PQ[:, c * k : (c + 1) * k] for c, WT in enumerate(self.WT))
         return out[:, 0] if one else out
 

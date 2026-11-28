@@ -202,6 +202,7 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
 - [ ] N1. Tag `v0.54.0` once the pipeline of the last push is green (the cable project pins it).
 - [x] N2. (0.54.1: `meander_tape`, `meander_pair`; the research code's nodes and triangles to rounding; an endless pair with a contact runs.) A mesh generator for meander-striated (DTM) tapes in `em3d.cables`: port of `striation/meander_mesh.py`, with
       the research code's mesh as reference. The cable project needs it and must not write it itself.
+- [x] N2b. (asked by the owner at 18:00: "you are now profiling the code to find out what could still be accelerated, e.g. by moving to gpu?") The profile of six benchmark cases, `profile_3d/where.py`, the table in PERFORMANCE: the far field is 28 to 73 % of a run; a GPU for it buys 1.4 (wound coil) to 3.5 (2D); on the wound coil the field evaluation and the preconditioner come first.
 - [ ] N3. The preconditioner for long needles with the needle far field (24 tapes of 14 m: 9656 GMRES iterations
       against 682 with the point far field).
 - [ ] N4. The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
