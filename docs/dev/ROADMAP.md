@@ -107,9 +107,10 @@ Proposed order, each stage with its reference test and its runtime against the r
       target per benchmark.
       Status 2026-11-27 (0.41.0): done are the frequency response (0.35.0), contacts on curved faces (0.36.0),
       current through a joint and the sheet-volume contact (0.34.0), terminals on open sheets (0.40.0), the
-      reference data (D17, D19). STILL OPEN: a supply circuit or voltage source in 3D, signed field angles in
-      3D, Kc(B) inside the 3D Newton iteration, error-driven steps in 3D, a prescribed A(x, t), a speed target
-      per benchmark
+      reference data (D17, D19). Status 2026-11-28 (0.51.1): done since are the supply circuit in 3D (0.42.0,
+      `network=`), error-driven steps in 3D (0.43.0, `lte=`), signed field angles in 3D (0.45.0), Kc(B) inside
+      the 3D Newton iteration (0.46.0). STILL OPEN: a prescribed A(x, t) from a table, a speed target per
+      benchmark (the measured times against FiQuS and RAT-EC are in PERFORMANCE: a target can now be set)
 - [ ] GPU paths for the matvec and near field, measured on lxplus once stage 1 runs; with them the
       preconditioner work for large models (the research code's shifted near kernel made its truncated
       near field positive definite: GMRES 221 -> 4.7 per Newton iteration on 24-tape stacks)
