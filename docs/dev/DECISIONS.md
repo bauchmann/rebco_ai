@@ -257,3 +257,10 @@ alternative (15 % more Newton iterations, ten times tighter). `model.kc_newton_t
 Asked whether the T² transposed-tape cable (one cable concept: `striation/t2_mesh.py`) should stay out as an
 application under D7 or be ported: "Port it here". An exception to D7 by the owner's decision: the generator
 goes into `em3d.cables` with the other cable generators; the studies made with it do not.
+
+## D23 — Sector symmetry of the iron: non-matching cut faces, one symmetry for iron and conductors (2026-11-28, B. Auchmann)
+Asked the two questions of `docs/dev/SECTOR_SYMMETRY.md`: "the two faces of the mesh better do not need to have
+the same mesh. iron and conductors always shall have the same symmetry." So the potential on the two cut faces of
+a sector of iron is tied weakly (a mortar condition, as between the sheets in 3D), not by eliminating matching
+nodes; and a model has ONE set of images, which the iron and the sheets share.
+

@@ -175,6 +175,25 @@ loss runs and the cable cases G1 to G7.
       (PERFORMANCE). Open: the levers found there (linear tolerance, H-matrix tolerance, refactorisations), TEAM 7 in the
       time domain (`profile_3d/team7.py transient=5`), the ring, and the same on a batch node.
 
+### The list of 2026-11-28, 15:40 (B. Auchmann: "very good, work off the list please")
+
+Asked what there is to do while the cluster jobs run; the five candidates, to be worked off in this order:
+
+- [ ] A. 2D iron with sector symmetry. Decided (D23): the cut faces need NOT have matching meshes (a weak tie),
+      and iron and conductors always share one symmetry. Formulation written down in `SECTOR_SYMMETRY.md` first.
+- [ ] B. Long magnets on needle elements: the set-up cost of the near field with the extruded rule (86 s for 5760
+      triangles on a stack of 12 tapes; the solve takes 5 s). The colleague's note: reuse along straight sections,
+      a needle-aware far field.
+- [ ] C. Mirror symmetry for the 3D iron (it has no images at all). The owner's "work off the list" covers it;
+      the formulation follows the 2D iron's and is written down before it is built.
+- [ ] D. Fewer time steps in the volume solver: a third-order option (TEAM 7 in the time domain takes twice the
+      steps of RAT-EC's variable-order integrator).
+- [ ] E. On the cluster, what was set aside as too heavy for the laptop: the bridged SCSC loss runs, the cable
+      cases G1 to G7, the RAT multipole benchmark on a GPU against the H-matrix.
+- [ ] F. (standing) The results of the six jobs submitted at 15:20 into PERFORMANCE and KNOWN_ISSUES as they
+      arrive: GPU far field, Pancake3D ramp and defect at 60 x 8 on 4 cores, the sphere on 4 and 8 cores, TEAM 7
+      in the time domain. Then pin the cupy version (14.2.0 was installed) in `requirements-gpu.txt`.
+
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
 
 "We may need periodic and antiperiodic boundary conditions in 2D (for quadrupole, sextupole, etc. symmetries) and
