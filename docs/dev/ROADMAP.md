@@ -132,9 +132,9 @@ on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked he
 - [~] g. (TEAM 7 at 200 Hz: a phase of 2.9 degrees, 0.47.0. SCSC below 20 mT: half of it was the mesh across the filaments
       (10 mT: -45 % at 4 elements, -18 % at 12); runs with lower n in `/private/tmp/claude-501/-Users-auchmann-Documents-rebco-ai/f97beff9-bc1c-44f3-a9de-73a6943ab48e/scratchpad/scsc_cf_n.out`, to be written up.
       Pancake3D voltage: open, to be looked at with the 60 x 8 run.) Discrepancies: TEAM 7 at 200 Hz, SCSC below 20 mT, the Pancake3D voltage (FiQuS's notch)
-- [~] h. (GMRES per Newton system at 15 200 unknowns against the leaf size of the H-matrix, i.e. the width of the near field
-      the preconditioner factorises: 44.5 / 24.8 / 20.8 / 17.5 at 64 / 128 / 256 / 512. Timings on a quiet machine, also at
-      45 600: `/private/tmp/claude-501/-Users-auchmann-Documents-rebco-ai/f97beff9-bc1c-44f3-a9de-73a6943ab48e/scratchpad/timing2d.out`, to be written up and the default changed if it pays.) 2D speed at the converged mesh
+- [x] h. (0.48.0: measured. A wider near field for the preconditioner halves the iterations and does not pay in time:
+      83 s at the default against 98 to 196 s at 15 200 unknowns; 260 against 218 s at 45 600. Default unchanged. Open, and
+      not a night's work: a coarse space or deflation, an H-LU, a GPU product.) 2D speed at the converged mesh
 - [~] i. (0.47.0: `rebco_ai.cluster` as a proposal, tested locally, not deployed; `PointHMatrix.apply_batched` for an array
       library, never run on a GPU; stack and Roebel generators. Open: everything that needs lxplus or a GPU.) Cluster job flow (D8), as far as it can be built without the user's login; GPU paths: what can be
       prepared without a GPU; cable generators (stack, Roebel, ...)

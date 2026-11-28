@@ -4,6 +4,51 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.48.0 (the SCSC benchmark below 20 mT; the 2D near field; Pancake3D on FiQuS's mesh)
+
+- **SCSC below 20 mT: about half of the deficit was the mesh across the filaments, and the rest is not the
+  n value.** 0.35.0 found the model 45 % low at 10 mT and 83 % low at 5 mT (65.44 Hz) and left it open.
+  - *The mesh.* At 10 mT the flux front is 18 um deep in a filament of 184 um; with 4 elements per filament
+    (46 um) the hysteresis loss is not resolved, with 2 it is not there at all (the loss is the coupling
+    loss alone). Loss at 65.44 Hz with 4 / 8 / 12 elements per filament: 10 mT 3.27e-5 / 4.80e-5 / 4.95e-5 J/m
+    (-45 / -20 / -18 % of the reading); 5 mT 2.1e-6 / 4.86e-6 (-83 / -60 %, not converged: the front is 5 um
+    deep); 20 mT 2.41e-4 / 2.44e-4 (-7 / -6 %: converged). **Below 20 mT use 8 or more elements per filament**
+    (`scsc.build(cf=8)`); a mesh graded towards the filaments' edges would do it with fewer, and is not there.
+  - *The n value.* The source gives 4 to 23 for the tapes; the model has one, 15. With 8 elements per filament,
+    n = 15 / 8 / 5 at 65.44 Hz: 10 mT -20 / -12 / -3 %, 5 mT -60 / . / -29 %; but 50 mT +7 / +17 / +30 %, and
+    at 10 mT with n = 5 the loss hardly depends on frequency (+34 % at 13.4 Hz, -31 % at 200 Hz), where the
+    readings double. No single exponent fits both ends, and a low one gets the frequency dependence wrong.
+  - *What the readings themselves say.* Split into a part that does not depend on frequency and a slope, the
+    slope at 5 / 10 / 20 / 50 / 100 mT is 2.8 / 2.5 / 2.0 / 1.4 / 1.5 times what the source's own time constant
+    and geometry factor (14 us, 3.4e-5 m^2, measured at 0.15 mT) give for the coupling loss. At 50 and 100 mT
+    the model has that factor too (a power law's hysteresis loss rises with frequency above penetration) and
+    matches the readings' slope within 6 %. At 5 to 20 mT it does not, and what makes the loss rise that fast
+    with frequency there is not identified. Not examined: the E-J curve below the criterion (creep), losses
+    in the copper and the core's surroundings, and the readings themselves, which at 5 mT are the lowest
+    points of a logarithmic plot.
+  - The benchmark stands for 20 to 100 mT as before, and at 10 mT within 20 % on 8 elements per filament.
+- **2D at the converged mesh: a wider near field buys iterations, not time.** The compressed 2D solve factorises
+  the near part of M, which is the H-matrix's inadmissible blocks; larger leaves (or a smaller eta) widen it.
+  14 T block coil with its yoke, first steps of the ramp, 4 threads, machine otherwise idle:
+
+  | unknowns | leaf | GMRES per Newton system | near part | run | peak memory |
+  |---|---|---|---|---|---|
+  | 15 200 (10 steps) | 64 (default) | 44.5 | 94 MB | **83 s** | 2.3 GB |
+  | | 128 | 24.8 | 221 MB | 196 s | 4.3 GB |
+  | | 256 | 20.8 | 374 MB | 98 s | 5.2 GB |
+  | 45 600 (2 steps) | 64 (default) | 209 | 251 MB | 260 s | 5.2 GB |
+  | | 128 | 128 | 483 MB | **218 s** | 5.7 GB |
+  | | 256 | 85 | 895 MB | 392 s | 9.0 GB |
+
+  (With eta 0.75 or 1.0 at leaf 64 and 128: 24.6, 19.2, 19.8 iterations at 15 200 for 204 to 420 MB; not
+  timed on an idle machine.) The iterations fall as the research notes predicted; the sparse factorisations
+  and every solve with them grow faster. At 45 600 unknowns leaf 128 is 16 % faster; nowhere is there a
+  factor. **The default stays.** A Newton system at 45 600 costs 209 products of about 96 ms: what would help
+  is fewer iterations at the same factorisation (a coarse space or deflation, an H-LU) or a faster product.
+  Neither is built. Against 0.14.0 on the same case at 15 200 unknowns the iterations per system are the same
+  (46 then, 44.5 now) and the Newton iterations fewer (90 then, 65 now); the "91 per system" that 0.14.0
+  recorded at 45 600 was with twice the Newton iterations of today, each solved less tightly.
+
 ## 0.47.0 (leaner near field; Pancake3D at FiQuS's mesh; stack and Roebel cables; cluster jobs; TEAM 7 at 200 Hz)
 
 - **The compressed operator's near part is built a range of triangles at a time** (`operators.NearField`),
