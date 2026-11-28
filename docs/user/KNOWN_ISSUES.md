@@ -20,6 +20,12 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **`rtol` is close to a bound on the error of the state, not a local tolerance** as a variable-order integrator
   uses it (measured on a ramp and on a forced oscillation: the state's error is 0.6 to 1.4 times rtol with "bdf2", 0.2 to 0.5 times with "bdf3"). An rtol of 1e-3 here and of 1e-5 there are not
   the same request.
+- **The SCSC cable with bridges: first loss runs** (`benchmarks.scsc.build(sample=21e-3)`, on the cluster): with
+  superconducting bridges every 21 mm the magnetisation loss per cycle at 65.44 Hz is 1.83e-3 J/m at 50 mT and
+  2.88e-4 J/m at 20 mT. The benchmark's data hold a loss curve of the sample WITHOUT bridges only; against the
+  reading of that curve these are +42 % and +11 % (the model of the sample without bridges is within 7 % of it
+  from 20 to 100 mT). So the bridges raise the loss, more at the higher field; whether by this much is not
+  checked against any measurement. Mesh convergence of the bridged model has not been studied.
 - **Timings on lxplus batch nodes are 3.4 times those on the development laptop**, core for core
   (`docs/dev/PERFORMANCE.md`): the figures of this file and that one are the laptop's unless they say otherwise.
 
