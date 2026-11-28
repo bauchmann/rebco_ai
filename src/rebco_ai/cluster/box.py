@@ -264,9 +264,14 @@ def run(box, work, executor=None, grace=1800.0, log=print, keep_days=30.0, submi
         (box / sub).mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
     touched = {}
-    for ready in sorted((box / "queue").glob("*/READY")):
-        src = ready.parent
-        if not _complete(src):
+    for src in sorted(d for d in (box / "queue").iterdir() if d.is_dir()):
+        # By listing the directory, not by asking for queue/<id>/READY by name: on lxplus the EOS mount went on
+        # answering "no such file" for a READY that a sync client had uploaded after the first look (2026-11-28).
+        try:
+            names = os.listdir(src)
+        except OSError:
+            continue
+        if "READY" not in names or not _complete(src):
             continue  # still arriving (a sync client does not keep the order in which the files were written)
         jid = src.name
         dst = box / "claimed" / jid
@@ -341,8 +346,14 @@ def status(box):
     box = Path(box)
     out = []
     for d in sorted((box / "queue").glob("*")) if (box / "queue").exists() else []:
-        if (d / "READY").exists() and (d / "job.json").exists():
-            out.append(dict(json.loads((d / "job.json").read_text()), state="queued"))
+        names = os.listdir(d) if d.is_dir() else []
+        if "READY" in names and "job.json" in names:
+            try:
+                out.append(dict(json.loads((d / "job.json").read_text()), state="queued"))
+            except (OSError, ValueError):
+                out.append(dict(id=d.name, name=d.name, state="queued", code="?", submitted="?"))
+        elif d.is_dir():
+            out.append(dict(id=d.name, name=d.name, state="arriving", code="?", submitted="?"))
     for d in sorted((box / "claimed").glob("*")) if (box / "claimed").exists() else []:
         job = json.loads((d / "job.json").read_text())
         st = _status_of(d)

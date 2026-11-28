@@ -141,7 +141,8 @@ export NUMBA_CACHE_DIR=\${_CONDOR_SCRATCH_DIR:-\${TMPDIR:-/tmp}}/numba_cache"
         for c in $(pythons); do at_least "$c" 3.11 && { RUNPY=$c; break; }; done
         [ -n "$RUNPY" ] || { echo "[runner] $(date) no Python 3.11 or later found for the pass: set PYTHON in $SETUP/config.sh"; exit 1; }
     fi
-    note "before the pass: $(ls -d "$BOX"/queue/*/ 2>/dev/null | wc -l | tr -d ' ') job directories in queue/, $(ls "$BOX"/queue/*/READY 2>/dev/null | wc -l | tr -d ' ') of them marked READY; $(ls "$BOX/claimed" 2>/dev/null | wc -l | tr -d ' ') in claimed/"
+    note "before the pass: $(ls -d "$BOX"/queue/*/ 2>/dev/null | wc -l | tr -d ' ') job directories in queue/; marked READY: $(ls "$BOX"/queue/*/READY 2>/dev/null | wc -l | tr -d ' ') asked by name, $(ls "$BOX"/queue/*/ 2>/dev/null | grep -c '^READY$') by listing; $(ls "$BOX/claimed" 2>/dev/null | wc -l | tr -d ' ') in claimed/"
+    [ "$TTY" = 1 ] && for q in "$BOX"/queue/*/; do [ -d "$q" ] && ls -la "$q" >&3 2>&1; done
     PYTHONPATH="$SETUP/code" "$RUNPY" -m rebco_ai.cluster run --box "$BOX" --work "$WORK" --executor "$EXECUTOR" --keep-days "$KEEP_DAYS"
     local rc=$?
     note "pass done with $RUNPY (exit $rc); the jobs now:"

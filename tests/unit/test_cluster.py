@@ -38,7 +38,7 @@ def test_a_job_goes_through_the_box(tmp_path, job_files):
     bad = cluster.submit(box, f"{sys.executable} run.py 7", name="bad", cpus=1, files=job_files)
     half = box / "queue" / "20000101_000000_half_abcdef"  # a directory still being written (no READY): not a job yet
     (half / "payload").mkdir(parents=True)
-    assert [j["state"] for j in cluster.status(box)] == ["queued", "queued"]
+    assert [j["state"] for j in cluster.status(box)] == ["arriving", "queued", "queued"]  # status shows what is on its way; the runner leaves it
     job = json.loads((box / "queue" / jid / "job.json").read_text())
     assert job["command"][1:] == ["run.py", "0"] and job["cpus"] == 3 and job["code"] and (box / "queue" / jid / "code.tgz").stat().st_size > 10_000
     seen = []
