@@ -23,3 +23,14 @@ for name, N in (("roebel3", 3), ("roebel4", 4)):
 mesh, Q, fixed, info = rm.stack_cable(N=3, w=2.0, d=0.1, L=6.0, nz=4, nu=2)
 ref["stack"] = dict(p=mesh.p.tolist(), t=mesh.t.tolist())
 Path(__file__).with_name("em3d_ribbon_reference.json").write_text(json.dumps(ref))
+
+# the T^2 cable (striation/t2_mesh.py), both schemes, coarse stations; appended to the same file
+import t2_mesh
+
+ref = json.loads(Path(__file__).with_name("em3d_ribbon_reference.json").read_text())
+for scheme in ("step", "jump"):
+    z, XL, XR, Y, info = t2_mesh.t2_paths(N=3, dz_fine=0.25, dz_coarse=3.0, scheme=scheme)
+    mesh, master, strand, e1, e2 = rm.ribbon_strands_var(z, XL, XR, Y, 2)
+    ref["t2_" + scheme] = dict(z=z.tolist(), XL=XL.tolist(), XR=XR.tolist(), Y=Y.tolist(), p=mesh.p.tolist(), t=mesh.t.tolist(), order=info["order"])
+    print("t2", scheme, len(z), "stations", len(mesh.t), "triangles, smallest width", (XR - XL).min())
+Path(__file__).with_name("em3d_ribbon_reference.json").write_text(json.dumps(ref))

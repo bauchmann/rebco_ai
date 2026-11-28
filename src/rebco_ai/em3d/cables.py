@@ -28,7 +28,7 @@ import numpy as np
 
 from .mesh import SurfaceMesh, join_meshes
 
-__all__ = ["crossover_length", "helical_layers", "helical_tapes", "ribbon_strands", "roebel_cable", "roebel_paths", "stack_cable", "stadium"]
+__all__ = ["crossover_length", "helical_layers", "helical_tapes", "ribbon_strands", "roebel_cable", "roebel_paths", "stack_cable", "stadium", "t2_cable", "t2_paths"]
 
 
 def stadium(xi, R, flat):
@@ -179,13 +179,16 @@ def ribbon_strands(z, X, Y, w, nu=12, XL=None, XR=None, parallel=None):
     same nodes and triangles)."""
     z = np.asarray(z, float)
     Y = np.atleast_2d(np.asarray(Y, float))
+    varying = XL is not None
     if XL is None:
         X = np.atleast_2d(np.asarray(X, float))
         XL, XR = X - 0.5 * w, X + 0.5 * w
     XL, XR = np.atleast_2d(np.asarray(XL, float)), np.atleast_2d(np.asarray(XR, float))
     N, nzp = XL.shape
     nz, Nu = nzp - 1, nu + 1
-    if nz % 2:
+    if nz % 2 and varying is False:
+        # (strands of varying width take the stations their notches need; an odd count leaves two rows of cells with
+        # the same diagonals at the seam, which is a valid mesh)
         raise ValueError("an odd number of cells along the strands: the alternating diagonals do not close at the seam")
     u = np.linspace(0.0, 1.0, Nu)
     nodes, tris, merge = [], [], []
@@ -317,4 +320,115 @@ def roebel_cable(N=3, w=1.9, g=0.2, d=0.1, r=5.0, Lv=1.0, gap=0.5, ns_per_move=8
     z, X, Y, _, moves, loop = roebel_paths(N, w, g, d, r, Lv, gap, ns_per_move)
     mesh, info = ribbon_strands(z, X, Y, w, nu, parallel=parallel)
     info.update(z=z, X=X, Y=Y, moves=moves, loop=loop)
+    return mesh, info
+
+
+# ------------------------------------------------------------------------------------------- the T^2 cable
+def _notch_depth(s, D, rf):
+    """Depth of a notch from the tape's edge against the distance s from the edge of its mouth: vertical walls with
+    fillets of radius rf at the mouth (convex) and at the bottom (concave), a flat bottom at the depth D."""
+    s = np.asarray(s, float)
+    out = np.full(s.shape, float(D))
+    m1 = s <= rf
+    out[m1] = rf - np.sqrt(np.maximum(rf * rf - s[m1] ** 2, 0.0))
+    m2 = (s > rf) & (s < 2 * rf)
+    out[m2] = D - rf + np.sqrt(np.maximum(rf * rf - (2 * rf - s[m2]) ** 2, 0.0))
+    return out
+
+
+def _t2_schedule(N, scheme):
+    """The stacking order (bottom to top) in every segment between two crossings, and the swaps."""
+    order, orders, swaps = list(range(N)), [list(range(N))], []
+    if scheme == "jump":  # at every crossing the bottom tape climbs over all the others; N crossings
+        for _ in range(N):
+            order = order[1:] + order[:1]
+            swaps.append([(0, N - 1)])
+            orders.append(order[:])
+        return swaps, orders[:-1]
+    if scheme != "step":
+        raise ValueError("scheme is \"step\" or \"jump\"")
+    c = 0
+    while True:  # odd-even ladder: neighbouring pairs swap, (0,1),(2,3).. then (1,2),(3,4)..; 2 N crossings for N = 3
+        pairs = [(i, i + 1) for i in range(c % 2, N - 1, 2)]
+        c += 1
+        if not pairs:
+            continue
+        for i, j in pairs:
+            order[i], order[j] = order[j], order[i]
+        swaps.append(pairs)
+        orders.append(order[:])
+        if order == list(range(N)):
+            return swaps, orders[:-1]
+
+
+def t2_paths(N=3, w=4e-3, d=1e-4, L=45.8e-3, lm=1e-3, rf=0.2e-3, dz_fine=0.05e-3, dz_coarse=0.6e-3, scheme="step", zcut=None):
+    """The T^2 (transposed-tape) cable: N full-width tapes stacked face to face (levels d apart) and transposed by
+    changing levels through interlocking notches. Lengths in metres.
+    scheme "step": at each crossing neighbouring pairs of tapes swap levels, so every tape moves one level at a
+    time (2 N crossings per transposition length L for N = 3); "jump": the bottom tape climbs over all the others
+    at every crossing (N crossings, every tape notched at each).
+    The two tapes of a swap interlock through opposite notches (the one moving up keeps one side, the one moving
+    down the other; the side alternates from crossing to crossing): depth w / 2, mouth lm along z, vertical walls
+    with fillets rf at the mouth and at the bottom (lm >= 4 rf). The level change happens over the flat bottom and
+    the bottom fillets. z stations: dz_fine in the notches, dz_coarse between them. zcut: only z in [0, zcut].
+    Returns z (stations), XL, XR (N, nz + 1: each tape's two edges), Y (levels), info: for ``ribbon_strands``.
+    The concept is that of the "T^2 cable" slides (assembled by T. Kramer); ported from ``striation/t2_mesh.py``
+    by the owner's decision (DECISIONS D22)."""
+    # The construction runs in millimetres, as the research code's does: stations sit exactly on the notches' mouths and
+    # walls, where the depth is discontinuous or steep, and a change of unit moves them by a rounding error across it.
+    w, d, L, lm, rf, dz_fine, dz_coarse = (1e3 * v for v in (w, d, L, lm, rf, dz_fine, dz_coarse))
+    D, a = w / 2.0, lm / 2.0
+    b = a - 2 * rf
+    if b < 0:
+        raise ValueError("the notch's mouth must be at least 4 rf long")
+    swaps, order = _t2_schedule(N, scheme)
+    nc = len(swaps)
+    Ls = L / nc
+    zc = (np.arange(nc) + 0.5) * Ls
+    zend = L if zcut is None else 1e3 * float(zcut)
+    pts = [0.0, zend]
+    for c in zc[zc < zend]:
+        pts += list(np.arange(c - a - 0.2, c + a + 0.2 + 1e-9, dz_fine))
+        pts += [c - a + rf - 1e-3, c - a + rf + 1e-3, c + a - rf - 1e-3, c + a - rf + 1e-3]  # the walls
+    pts = np.unique(np.round(np.array(pts), 9))
+    z = [pts[0]]
+    for p in pts[1:]:
+        gap = p - z[-1]
+        z += list(np.linspace(z[-1], p, int(np.ceil(gap / dz_coarse)) + 1)[1:]) if gap > dz_coarse else [p]
+    z = np.array(z)
+    z = z[(z >= 0) & (z <= zend + 1e-9)]
+    level = np.zeros((N, nc + 1))
+    for s_, o in enumerate([*order, list(range(N))]):
+        for lev, k in enumerate(o):
+            level[k, s_] = lev
+    nzp = len(z)
+    XL, XR, Y = np.full((N, nzp), -w / 2), np.full((N, nzp), w / 2), np.zeros((N, nzp))
+    rh = b + rf  # half the length of the level change
+    for k in range(N):
+        y = np.full(nzp, level[k, 0] * d)
+        for c in range(nc):
+            y0, y1 = level[k, c] * d, level[k, c + 1] * d
+            if y1 != y0:  # tape k takes part in this crossing
+                sigma = 1 if c % 2 == 0 else -1
+                keep = sigma if y1 > y0 else -sigma
+                zeta = np.abs(z - zc[c])
+                m = zeta < a
+                Dz = np.zeros(nzp)
+                Dz[m] = _notch_depth(a - zeta[m], D, rf)
+                if keep > 0:
+                    XL[k] = np.maximum(XL[k], -w / 2 + Dz)
+                else:
+                    XR[k] = np.minimum(XR[k], w / 2 - Dz)
+            sel = z >= zc[c] - rh
+            y[sel] = y0 + (y1 - y0) * _smooth((z[sel] - zc[c] + rh) / (2 * rh))
+        Y[k] = y
+    return 1e-3 * z, 1e-3 * XL, 1e-3 * XR, 1e-3 * Y, dict(period=1e-3 * L, station_spacing=1e-3 * Ls, stations=1e-3 * zc, order=order, swaps=swaps, level=level, scheme=scheme)
+
+
+def t2_cable(N=3, w=4e-3, d=1e-4, L=45.8e-3, nu=12, parallel=None, **kw):
+    """One transposition length of a T^2 cable (``t2_paths``; kw: lm, rf, dz_fine, dz_coarse, scheme, zcut) as flat
+    ribbons whose width follows the notches. Returns the mesh and info as ``ribbon_strands``, with the paths."""
+    z, XL, XR, Y, t2 = t2_paths(N, w, d, L, **kw)
+    mesh, info = ribbon_strands(z, None, Y, w, nu, XL=XL, XR=XR, parallel=parallel)
+    info.update(z=z, XL=XL, XR=XR, Y=Y, **{k: v for k, v in t2.items() if k != "period"})
     return mesh, info

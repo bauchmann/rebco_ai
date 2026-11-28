@@ -10,7 +10,15 @@ import numpy as np
 import pytest
 
 from rebco_ai.em3d import Model3D
-from rebco_ai.em3d.cables import crossover_length, ribbon_strands, roebel_cable, roebel_paths, stack_cable
+from rebco_ai.em3d.cables import (
+    crossover_length,
+    ribbon_strands,
+    roebel_cable,
+    roebel_paths,
+    stack_cable,
+    t2_cable,
+    t2_paths,
+)
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.sheet import Ohmic
 
@@ -77,3 +85,24 @@ def test_transposition_removes_the_circulating_currents():
     r = m.run(field, 80 * tau, dt_max=4 * tau, record=[80 * tau], scheme="euler")[-1]
     I_roebel = m.strand_currents(r["x"])
     assert np.abs(I_roebel).max() < 1e-9 * abs(I_stack[0])
+
+
+@pytest.mark.parametrize("scheme", ["step", "jump"])
+def test_t2_cable_is_the_research_codes(scheme):
+    """The T^2 transposed-tape cable (``t2_paths``, ``t2_cable``; ported by the owner's decision D22): stations, edges
+    and levels of the research code (``striation/t2_mesh.py``, which works in millimetres) and its mesh, node for
+    node. Every tape returns to its level after the transposition length, moves one level at a time in the "step"
+    scheme, and is cut to half its width in a notch."""
+    c = REF["t2_" + scheme]
+    z, XL, XR, Y, t2 = t2_paths(N=3, dz_fine=0.25e-3, dz_coarse=3.0e-3, scheme=scheme)
+    for got, key in ((z, "z"), (XL, "XL"), (XR, "XR"), (Y, "Y")):
+        np.testing.assert_allclose(got, 1e-3 * np.array(c[key]), rtol=0, atol=1e-12)
+    assert t2["order"] == c["order"] and t2["period"] == pytest.approx(45.8e-3)
+    mesh, info = t2_cable(N=3, nu=2, dz_fine=0.25e-3, dz_coarse=3.0e-3, scheme=scheme)
+    assert np.abs(mesh.p - 1e-3 * np.array(c["p"])).max() < 1e-12 and np.array_equal(mesh.t, np.array(c["t"]))
+    assert (mesh.n_sheets, len(mesh.strands)) == (3, 3) and info["period"] == pytest.approx(45.8e-3)
+    assert np.allclose(Y[:, 0], Y[:, -1]) and (XR - XL).min() == pytest.approx(2e-3) and (XR - XL).max() == pytest.approx(4e-3)
+    steps = np.abs(np.diff(t2["level"], axis=1)).max()
+    assert steps == (1 if scheme == "step" else 2) and len(t2["stations"]) == (6 if scheme == "step" else 3)
+    with pytest.raises(ValueError, match="at least 4 rf"):
+        t2_paths(lm=0.5e-3, rf=0.2e-3)
