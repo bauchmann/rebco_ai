@@ -505,16 +505,10 @@ def _needle_pair(t1, t2):
 
 
 @nb.njit(parallel=True, cache=True)
-def _needle_pairs(P, T, I, J):
-    out = np.empty(len(I))
-    for k in nb.prange(len(I)):
-        t1 = np.empty((3, 3))
-        t2 = np.empty((3, 3))
-        for a in range(3):
-            for c in range(3):
-                t1[a, c] = P[T[I[k], a], c]
-                t2[a, c] = P[T[J[k], a], c]
-        out[k] = _needle_pair(t1, t2)
+def _needle_pairs_coords(V1, V2):
+    out = np.empty(len(V1))
+    for k in nb.prange(len(V1)):
+        out[k] = _needle_pair(V1[k], V2[k])
     return out
 
 
@@ -545,9 +539,33 @@ def needle_pair(t1, t2):
     return float(_needle_pair(np.ascontiguousarray(t1, float), np.ascontiguousarray(t2, float)))
 
 
-def needle_pairs(P, T, I, J):
-    """The same for the pairs (I[k], J[k]) of the mesh P (N, 3), T (M, 3), in parallel."""
-    return _needle_pairs(np.ascontiguousarray(P, float), np.ascontiguousarray(T, np.int64), np.ascontiguousarray(I, np.int64), np.ascontiguousarray(J, np.int64))
+def needle_pairs(P, T, I, J, dedup=True):
+    """The same for the pairs (I[k], J[k]) of the mesh P (N, 3), T (M, 3), in parallel.
+    dedup: pairs that are translates of each other are computed once. On a structured straight every row of
+    elements is a translate of the next, so the entries repeat thousands of times: the pairs are grouped by their
+    15 relative vertex coordinates (rounded to 2^-30 of the median shortest edge), one of each group is computed,
+    and its value is copied only to members whose coordinates agree to max(1e-12 x that edge, 16 eps |x|); the
+    others are computed themselves. (As the description of the method says: never copy on the key alone.)"""
+    P, T = np.ascontiguousarray(P, float), np.asarray(T, np.int64)
+    I, J = np.asarray(I, np.int64), np.asarray(J, np.int64)
+    V1, V2 = np.ascontiguousarray(P[T[I]]), np.ascontiguousarray(P[T[J]])
+    n = len(I)
+    if not dedup or n < 64:
+        return _needle_pairs_coords(V1, V2)
+    rel = np.concatenate([(V1[:, 1:] - V1[:, :1]).reshape(n, 6), (V2 - V1[:, :1]).reshape(n, 9)], axis=1)
+    e = np.stack([V1[:, 1] - V1[:, 0], V1[:, 2] - V1[:, 1], V1[:, 0] - V1[:, 2]], axis=1)
+    width = float(np.median(np.sqrt(np.min(np.sum(e * e, axis=2), axis=1))))
+    key = np.round(rel / (2.0**-30 * width)).astype(np.int64)
+    _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    inv = np.asarray(inv).ravel()
+    if len(first) > 0.8 * n:  # nothing repeats (a curved mesh): no point in the detour
+        return _needle_pairs_coords(V1, V2)
+    out = _needle_pairs_coords(np.ascontiguousarray(V1[first]), np.ascontiguousarray(V2[first]))[inv]
+    tol = np.maximum(1e-12 * width, 16.0 * np.finfo(float).eps * np.abs(rel))
+    bad = np.nonzero(np.any(np.abs(rel - rel[first][inv]) > tol, axis=1))[0]
+    if len(bad):
+        out[bad] = _needle_pairs_coords(np.ascontiguousarray(V1[bad]), np.ascontiguousarray(V2[bad]))
+    return out
 
 
 def aspect(P, T):

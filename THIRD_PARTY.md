@@ -20,3 +20,14 @@ Every file copied or adapted from another project is listed here, with its licen
 | `src/rebco_ai/materials/data/fits/*_extended_ic.json` | our fits to the RRI datasets, extended with ratios of the table above | derived from CC BY 4.0 data |
 
 Details: `src/rebco_ai/materials/data/README.md`.
+
+## The extruded pair rule for needle elements (`src/rebco_ai/kernels/needles.py`)
+
+The method (slicing along a common edge direction, the closed form along it, the split points and gradings, the
+Gauss orders from the Bernstein ellipse through the integrand's complex singularities, the choice of the parallel
+edges, the grouping of translated pairs) and the reference values in `tests/unit/test_kernels_needles.py` are those
+of the htsbem code, taken from its authors' written description "Needle elements: Galerkin 1/R integrals over
+long, thin triangles" (2026-11-06, htsbem commit 666d327), which was written so that the method can be
+re-implemented without the code. No htsbem source file is in this repository; the compiled implementation here
+follows the description's formulas and its reference implementation's logic. The authors state that the method is
+checked numerically, not proven, and ask that it be described so and that htsbem be credited where it is used.

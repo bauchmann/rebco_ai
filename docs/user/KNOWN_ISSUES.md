@@ -4,6 +4,60 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.49.0 (needle elements; GPU jobs; the T^2 cable; the Pancake3D voltage)
+
+- **`kernels.needles`: the extruded pair rule for long, thin triangles**, the method of the htsbem code,
+  re-implemented from its authors' description ("Needle elements", 2026-11-06). It is theirs, and "checked
+  numerically, not proven", as they put it; so is this implementation: against the description's reference values
+  on six kinds of pairs at aspect 10 / 100 / 1000, 5.2e-12 at most; the rule's own values at 10 000 to 1e-15; the
+  value independent of vertex and pair order to 2.8e-12. 0.01 ms (end to end) to 3 ms (a common edge) per pair.
+- **What it found in the near field as it was.** The general rules (`kernels.tri3d`: the outer 7-point rule, or
+  the outer triangle cut 4 x 4, of the exact inner potential), as the solver routes pairs, against the reference:
+
+  | pair | aspect 3 | 10 | 100 | 1000 |
+  |---|---|---|---|---|
+  | common short edge (neighbours along the tape) | -0.9 % | -2.7 % | -5.6 % | -6.1 % |
+  | common vertex | -0.09 % | -0.18 % | -0.33 % | -0.34 % |
+  | common long edge (the two of one cell) | -0.02 % | -0.01 % | -0.003 % | -0.002 % |
+  | side by side, one column apart | -4e-5 | -1e-6 | +0.04 % | +0.21 % |
+  | stacked, half a width apart | +8e-7 | -0.01 % | +0.16 % | +0.20 % |
+
+  **Not a needle problem only**: neighbours across a short edge are 0.7 % off at aspect 2. Every 3D result so far
+  has this in its near field. What it does to a result is measured on two cases only (next entries).
+- **`Model3D(pair_rule="extruded")`** (default "classic", so that published numbers stand): pairs that share a
+  vertex, and pairs with a needle (aspect above 10), are integrated by the extruded rule where the two triangles
+  have parallel edges; structured meshes of straight or wound tapes have them, free triangulations do not and keep
+  the classic rule. Translated copies of a pair are computed once (every row of a straight is a translate of the
+  next), with an exact check of the coordinates before a value is copied: the set-up of 12 288 isotropic triangles
+  with the rule takes 1.0 s instead of 26 s.
+- **A long tape on needles** (`em3d.mesh.graded_nodes`: rows of a sixteenth of the width at the ends, growing by
+  1.6 to whatever the middle allows; `docs/dev/profile_3d/needle_strip.py`), field ramp, against the isotropic mesh:
+
+  | tape | isotropic | needles | largest aspect | loss, classic rule | loss, extruded rule | run |
+  |---|---|---|---|---|---|---|
+  | 4 x 96 mm | 12 288 triangles | 704 | 69 | +0.38 % | +0.006 % | 9.6 s -> 0.2 s |
+  | 4 x 384 mm | 27 648 | 624 | 176 | +0.49 % | -0.010 % | 10.8 s -> 0.2 s |
+
+  The moment is 0.13 % and 0.03 % low on the needles with either rule (the end rows' discretisation). So a straight
+  section costs what its two ends cost, whatever its length: this is the route to long magnets.
+- **What needles still cost, measured before the rule** (`needles.py` in the same folder): the near field is "centroid
+  distance within 4 of the longest edge", so with elements stretched along z every element of the cross-section
+  within four element lengths is near. A stack of 10 tapes x 12 elements across: 908 near pairs per triangle at
+  aspect 1, 1647 (43 % of all pairs) from aspect 4 on. On a real cross-section that is the whole cross-section
+  times nine rows, uncompressed. **Not done** (the description names all three): a preconditioner pattern by the
+  triangles' WIDTH instead of their longest edge; a far field that is accurate for needles closer than their
+  length (so that the near field can shrink); the block-Toeplitz structure of a uniform straight.
+- **Not done either:** the rule's use with a volume conductor; the description's other rules (adaptive bisection for
+  a needle next to a short end-row triangle without long parallel edges, graded Gauss or Sauter-Schwab for pairs
+  without parallel edges): those pairs keep the classic rule.
+- **`em3d.cables.t2_paths`, `t2_cable`**: the T^2 transposed-tape cable, ported by the owner's decision (D22); the
+  research code's stations, edges and mesh, node for node. Its construction runs in millimetres inside: in metres
+  two of 222 edge values came out on the other side of a notch's mouth.
+- **Cluster jobs can ask for a GPU** (`submit(gpus=1)`): HTCondor gets `request_gpus`, and the runner builds a second
+  environment with cupy (`requirements-gpu.txt`, not pinned yet) when the first such job waits.
+  `docs/dev/profile_3d/gpu_farfield.py` is the test of `PointHMatrix.apply_batched` on a GPU. **None of it has run
+  on the cluster yet.**
+
 ## 0.48.0 (the SCSC benchmark below 20 mT; the 2D near field; Pancake3D on FiQuS's mesh)
 
 - **`numpy>=1.26` in the package's requirements was wrong**: the package uses `np.trapezoid` (numpy 2) and nothing
