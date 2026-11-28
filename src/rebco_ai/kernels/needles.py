@@ -587,3 +587,88 @@ def aspect(P, T):
     v = np.asarray(P, float)[np.asarray(T)]
     e = np.stack([v[:, 1] - v[:, 0], v[:, 2] - v[:, 1], v[:, 0] - v[:, 2]], axis=1)
     return np.max(np.sum(e * e, axis=2), axis=1) / np.linalg.norm(np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]), axis=1)
+
+
+# ------------------------------------------------------------------------- a far field that knows the needle
+def sub_points(P, T, q=10, aspect_min=NEEDLE_ASPECT):
+    """Points that stand for the triangles in a far field (``docs/dev/NEEDLE_FAR_FIELD.md``): one, the centroid,
+    for an ordinary triangle; for a needle (aspect above aspect_min) q points on its median, from the midpoint of
+    its shortest edge to the opposite corner, at the nodes of the Gauss-Jacobi rule with the weight (1 - s): a
+    needle carries its area linearly along its length. Returns ptr (M + 1,), Y (n, 3), W (n,) with the weights of
+    every triangle summing to 1, and the axis of every triangle (A0, A1 (M, 3): the two ends of the median; the
+    centroid twice for an ordinary triangle)."""
+    from scipy.special import roots_jacobi
+
+    P, T = np.asarray(P, float), np.asarray(T, np.int64)
+    V = P[T]
+    e = np.stack([V[:, 1] - V[:, 0], V[:, 2] - V[:, 1], V[:, 0] - V[:, 2]], axis=1)
+    l2 = np.sum(e * e, axis=2)
+    needle = aspect(P, T) > aspect_min
+    k = np.argmin(l2, axis=1)  # the shortest edge runs from vertex k to k + 1; the apex is vertex k + 2
+    rows = np.arange(len(T))
+    mid = 0.5 * (V[rows, k] + V[rows, (k + 1) % 3])
+    apex = V[rows, (k + 2) % 3]
+    cen = V.mean(axis=1)
+    x, w = roots_jacobi(int(q), 1.0, 0.0)
+    s_, w = 0.5 * (x + 1.0), w / w.sum()
+    cnt = np.where(needle, int(q), 1)
+    ptr = np.concatenate([[0], np.cumsum(cnt)]).astype(np.int64)
+    Y, W = np.empty((ptr[-1], 3)), np.empty(ptr[-1])
+    plain = np.nonzero(~needle)[0]
+    Y[ptr[plain]], W[ptr[plain]] = cen[plain], 1.0
+    nd = np.nonzero(needle)[0]
+    if len(nd):
+        idx = ptr[nd][:, None] + np.arange(int(q))[None, :]
+        Y[idx] = mid[nd][:, None, :] + s_[None, :, None] * (apex[nd] - mid[nd])[:, None, :]
+        W[idx] = w[None, :]
+    A0, A1 = np.where(needle[:, None], mid, cen), np.where(needle[:, None], apex, cen)
+    return ptr, Y, W, np.ascontiguousarray(A0), np.ascontiguousarray(A1)
+
+
+@nb.njit(parallel=True, cache=True)
+def _sub_kernel(ptr, Y, W, I, J, Yj):
+    out = np.full(len(I), np.nan)
+    for k in nb.prange(len(I)):
+        i, j = I[k], J[k]
+        s = 0.0
+        for a in range(ptr[i], ptr[i + 1]):
+            for b in range(ptr[j], ptr[j + 1]):
+                dx, dy, dz = Y[a, 0] - Yj[b, 0], Y[a, 1] - Yj[b, 1], Y[a, 2] - Yj[b, 2]
+                r2 = dx * dx + dy * dy + dz * dz
+                if r2 > 0.0:
+                    s += W[a] * W[b] / math.sqrt(r2)
+                else:
+                    s = np.inf
+        out[k] = s
+    return out
+
+
+def sub_kernel(ptr, Y, W, I, J, Yj=None):
+    """sum_a sum_b W_a W_b / |Y_a - Yj_b| for the pairs (I[k], J[k]): what the far field holds for a pair. Yj: the
+    sub-points of the second triangle if it is an image (default: Y)."""
+    return _sub_kernel(ptr, np.ascontiguousarray(Y), np.ascontiguousarray(W), np.asarray(I, np.int64), np.asarray(J, np.int64), np.ascontiguousarray(Y if Yj is None else Yj))
+
+
+@nb.njit(parallel=True, cache=True)
+def _segment_distance(P0, P1, Q0, Q1):
+    """Distance between the segments P0-P1 and Q0-Q1, pair by pair (either may be a point)."""
+    out = np.full(len(P0), np.nan)
+    for k in nb.prange(len(P0)):
+        ux, uy, uz = P1[k, 0] - P0[k, 0], P1[k, 1] - P0[k, 1], P1[k, 2] - P0[k, 2]
+        vx, vy, vz = Q1[k, 0] - Q0[k, 0], Q1[k, 1] - Q0[k, 1], Q1[k, 2] - Q0[k, 2]
+        wx, wy, wz = P0[k, 0] - Q0[k, 0], P0[k, 1] - Q0[k, 1], P0[k, 2] - Q0[k, 2]
+        a, b, c = ux * ux + uy * uy + uz * uz, ux * vx + uy * vy + uz * vz, vx * vx + vy * vy + vz * vz
+        d, e = ux * wx + uy * wy + uz * wz, vx * wx + vy * wy + vz * wz
+        den = a * c - b * b
+        s = 0.0
+        if den > 1e-300 * (a * c + 1e-300):
+            s = min(1.0, max(0.0, (b * e - c * d) / den))
+        t = 0.0 if c <= 0.0 else min(1.0, max(0.0, (b * s + e) / c))
+        s = 0.0 if a <= 0.0 else min(1.0, max(0.0, (b * t - d) / a))
+        rx, ry, rz = wx + s * ux - t * vx, wy + s * uy - t * vy, wz + s * uz - t * vz
+        out[k] = math.sqrt(rx * rx + ry * ry + rz * rz)
+    return out
+
+
+def segment_distance(P0, P1, Q0, Q1):
+    return _segment_distance(np.ascontiguousarray(P0, float), np.ascontiguousarray(P1, float), np.ascontiguousarray(Q0, float), np.ascontiguousarray(Q1, float))

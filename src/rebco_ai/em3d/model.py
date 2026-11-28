@@ -205,7 +205,7 @@ class Model3D:
         self.compressed = compress is not None
         if self.compressed:
             opt = dict(compress)
-            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta"}
+            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "needle_far"}
             if bad:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
             self.pc_factor, self.pc_shift = float(opt.pop("pc_factor", 2.0)), bool(opt.pop("shift", True))

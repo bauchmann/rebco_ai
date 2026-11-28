@@ -87,23 +87,28 @@ def combine_images(first, second):
 
 
 @nb.njit(cache=True, fastmath=True, nogil=True)
-def _k(X, i, j, R, t, w, idm):
+def _k(X, sp, i, j, R, t, w, idm):
+    """sum over the images m and the sub-points a of i and b of j of  w_m W_a W_b / |x_a - g_m x_b|.  X (M, 4): the
+    sub-points and their weights; sp (N + 1,): where each point's sub-points start. A plain point is one sub-point
+    of weight 1, and the sum is the point kernel it always was."""
     s = 0.0
     for m in range(w.shape[0]):
         if m == idm and i == j:
             continue
-        yx = R[m, 0, 0] * X[j, 0] + R[m, 0, 1] * X[j, 1] + R[m, 0, 2] * X[j, 2] + t[m, 0]
-        yy = R[m, 1, 0] * X[j, 0] + R[m, 1, 1] * X[j, 1] + R[m, 1, 2] * X[j, 2] + t[m, 1]
-        yz = R[m, 2, 0] * X[j, 0] + R[m, 2, 1] * X[j, 1] + R[m, 2, 2] * X[j, 2] + t[m, 2]
-        dx = X[i, 0] - yx
-        dy = X[i, 1] - yy
-        dz = X[i, 2] - yz
-        s += w[m] / np.sqrt(dx * dx + dy * dy + dz * dz)
+        for b in range(sp[j], sp[j + 1]):
+            yx = R[m, 0, 0] * X[b, 0] + R[m, 0, 1] * X[b, 1] + R[m, 0, 2] * X[b, 2] + t[m, 0]
+            yy = R[m, 1, 0] * X[b, 0] + R[m, 1, 1] * X[b, 1] + R[m, 1, 2] * X[b, 2] + t[m, 1]
+            yz = R[m, 2, 0] * X[b, 0] + R[m, 2, 1] * X[b, 1] + R[m, 2, 2] * X[b, 2] + t[m, 2]
+            for a in range(sp[i], sp[i + 1]):
+                dx = X[a, 0] - yx
+                dy = X[a, 1] - yy
+                dz = X[a, 2] - yz
+                s += w[m] * X[a, 3] * X[b, 3] / np.sqrt(dx * dx + dy * dy + dz * dz)
     return s
 
 
 @nb.njit(cache=True, nogil=True)
-def _aca(X, rs, re, cs, ce, tol, kmax, R, t, w, idm):
+def _aca(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm):
     """ACA with partial pivoting of the block rows rs:re, columns cs:ce. Returns (U, V, k); k = -1: not
     converged within kmax, or a vanishing row was met (the block is then stored exactly by the caller)."""
     m = re - rs
@@ -118,7 +123,7 @@ def _aca(X, rs, re, cs, ce, tol, kmax, R, t, w, idm):
     while k < kmax:
         used[i] = True
         for j in range(n):
-            s = _k(X, rs + i, cs + j, R, t, w, idm)
+            s = _k(X, sp, rs + i, cs + j, R, t, w, idm)
             for q in range(k):
                 s -= U[i, q] * V[j, q]
             row[j] = s
@@ -134,7 +139,7 @@ def _aca(X, rs, re, cs, ce, tol, kmax, R, t, w, idm):
         for j in range(n):
             V[j, k] = row[j] / piv
         for ii in range(m):
-            s = _k(X, rs + ii, cs + jm, R, t, w, idm)
+            s = _k(X, sp, rs + ii, cs + jm, R, t, w, idm)
             for q in range(k):
                 s -= U[ii, q] * V[jm, q]
             U[ii, k] = s
@@ -170,7 +175,7 @@ def _aca(X, rs, re, cs, ce, tol, kmax, R, t, w, idm):
 
 
 @nb.njit(parallel=True, cache=True)
-def _fill(X, rs_a, re_a, cs_a, ce_a, off, D, R, t, w, idm):
+def _fill(X, sp, rs_a, re_a, cs_a, ce_a, off, D, R, t, w, idm):
     for b in nb.prange(len(rs_a)):
         rs = rs_a[b]
         cs = cs_a[b]
@@ -178,7 +183,7 @@ def _fill(X, rs_a, re_a, cs_a, ce_a, off, D, R, t, w, idm):
         o = off[b]
         for i in range(rs, re_a[b]):
             for j in range(cs, ce_a[b]):
-                D[o + (i - rs) * nn + (j - cs)] = _k(X, i, j, R, t, w, idm)
+                D[o + (i - rs) * nn + (j - cs)] = _k(X, sp, i, j, R, t, w, idm)
 
 
 def _box_images(lo, hi, R, t):
@@ -193,7 +198,7 @@ class PointHMatrix:
     them. tol: ACA tolerance (relative, Frobenius, per block). sym: None stores half if the image set allows
     it. threads: for the set-up and, on large matrices, the product (default: up to 8)."""
 
-    def __init__(self, X, images=None, leaf=64, eta=1.5, tol=1e-7, kmax=128, sym=None, threads=None, verbose=False):
+    def __init__(self, X, images=None, leaf=64, eta=1.5, tol=1e-7, kmax=128, sym=None, threads=None, verbose=False, sub=None):
         t0 = time.time()
         X = np.ascontiguousarray(X, float)
         N = len(X)
@@ -213,7 +218,23 @@ class PointHMatrix:
         sym = closed if sym is None else bool(sym)
         perm, st, en, lo, hi, kids = cluster_tree(X, leaf)
         self.perm, self.iperm, self.N = perm, np.argsort(perm), N
-        Xp = np.ascontiguousarray(X[perm])
+        # sub = (ptr (N + 1,), Y (M, 3), W (M,)): point i stands for an element that is not small against the
+        # distances the far field begins at (a needle), and its part of the kernel is the sum over its sub-points
+        # Y[ptr[i] : ptr[i + 1]] with the weights W (which sum to 1). The clusters' boxes are then those of the
+        # sub-points, so that the admissibility test sees the elements' extent. Without it: the points themselves.
+        if sub is None:
+            sp = np.arange(N + 1, dtype=np.int64)
+            Xs = np.ascontiguousarray(np.column_stack([X[perm], np.ones(N)]))
+        else:
+            ptr, Ys, Ws = np.asarray(sub[0], np.int64), np.asarray(sub[1], float), np.asarray(sub[2], float)
+            cnt = np.diff(ptr)[perm]
+            sp = np.concatenate([[0], np.cumsum(cnt)]).astype(np.int64)
+            take = np.concatenate([np.arange(ptr[i], ptr[i + 1]) for i in perm]) if N else np.zeros(0, np.int64)
+            Xs = np.ascontiguousarray(np.column_stack([Ys[take], Ws[take]]))
+            for c in range(len(st)):  # the boxes of the sub-points of every cluster
+                seg = Xs[sp[st[c]] : sp[en[c]], :3]
+                lo[c], hi[c] = seg.min(axis=0), seg.max(axis=0)
+        self.n_sub = len(Xs)
         diam = np.linalg.norm(hi - lo, axis=1)
         ib = [_box_images(lo, hi, Rm[m], tm[m]) for m in range(len(wm))]
         ilo, ihi = np.stack([b[0] for b in ib], axis=1), np.stack([b[1] for b in ib], axis=1)  # (nc, nimg, 3)
@@ -244,7 +265,7 @@ class PointHMatrix:
         def compress(st_):
             s, t = st_
             km = int(min(kmax, en[s] - st[s], en[t] - st[t]))
-            U, V, k = _aca(Xp, st[s], en[s], st[t], en[t], tol, km, Rm, tm, wm, idm)
+            U, V, k = _aca(Xs, sp, st[s], en[s], st[t], en[t], tol, km, Rm, tm, wm, idm)
             m, n = en[s] - st[s], en[t] - st[t]
             if k < 0 or k * (m + n) >= m * n:
                 return None
@@ -253,7 +274,7 @@ class PointHMatrix:
         order = sorted(range(len(lr)), key=lambda b: -(en[lr[b][0]] - st[lr[b][0]]) * (en[lr[b][1]] - st[lr[b][1]]))
         res = [None] * len(lr)
         if self.threads > 1 and len(lr) > 8:
-            _aca(Xp, 0, min(N, 2), 0, min(N, 2), tol, 1, Rm, tm, wm, idm)  # compile before the threads start
+            _aca(Xs, sp, 0, min(N, 2), 0, min(N, 2), tol, 1, Rm, tm, wm, idm)  # compile before the threads start
             with ThreadPoolExecutor(self.threads) as ex:
                 for b, r in zip(order, ex.map(lambda b: compress(lr[b]), order), strict=True):
                     res[b] = r
@@ -285,7 +306,7 @@ class PointHMatrix:
         off = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64) if len(dm) else np.zeros(0, np.int64)
         self.Df = np.empty(int(sizes.sum()))
         if len(dm):
-            _fill(Xp, dm[:, 0].copy(), dm[:, 1].copy(), dm[:, 2].copy(), dm[:, 3].copy(), off, self.Df, Rm, tm, wm, idm)
+            _fill(Xs, sp, dm[:, 0].copy(), dm[:, 1].copy(), dm[:, 2].copy(), dm[:, 3].copy(), off, self.Df, Rm, tm, wm, idm)
         self.dn = [np.ascontiguousarray(dm[:, i]) for i in range(4)] + [off]
         self.dn_tr = np.ascontiguousarray(np.array([sym and s != t for s, t in dn], np.bool_))
         self.nlr, self.ndn = len(meta), len(dm)

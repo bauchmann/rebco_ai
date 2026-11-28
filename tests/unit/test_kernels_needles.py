@@ -164,3 +164,54 @@ def test_stack_of_needle_tapes_by_row_ranges_and_compressed():
     x = np.random.default_rng(0).normal(size=dense.N)
     assert np.linalg.norm(comp.Mv(x) - dense.M @ x) < 1e-7 * np.linalg.norm(dense.M @ x)
     assert np.linalg.eigvalsh(dense.M).min() > 0.0
+
+
+def test_points_that_stand_for_a_needle_in_the_far_field():
+    """``needles.sub_points``: an ordinary triangle is its centroid; a needle is q points on its median with weights
+    that sum to one and put the area where a split rectangle has it (linearly along the length). Two needles of
+    0.5 x 100 mm, 40 to 105 mm apart: the centroid's point value is 3 to 15 % off the exact integral, eight points
+    a few parts in a million (what is left is the width, which the points on the median ignore)."""
+    t1 = np.array([[0.0, 0.0, 0.0], [0.5e-3, 0.0, 0.0], [0.0, 0.1, 0.0]])
+    area = 0.5 * 0.5e-3 * 0.1
+    for off, point in (([0.0, 0.14, 0.0], 6.4e-2), ([0.0, 0.0, 0.05], 0.15), ([0.03, 0.2, 0.01], 2.7e-2)):
+        P, T = np.vstack([t1, t1 + np.array(off)]), np.array([[0, 1, 2], [3, 4, 5]])
+        exact = needles.needle_pair(P[:3], P[3:])
+        ptr, Y, W, A0, A1 = needles.sub_points(P, T, 8)
+        assert ptr.tolist() == [0, 8, 16] and np.allclose([W[:8].sum(), W[8:].sum()], 1.0)
+        assert np.allclose(A0[0], [0.25e-3, 0.0, 0.0]) and np.allclose(A1[0], [0.0, 0.1, 0.0])  # from the short edge's midpoint to the apex
+        assert np.allclose(W[:8] @ Y[:8], P[:3].mean(axis=0), atol=1e-12)  # the weighted points have the triangle's centroid
+        assert abs(area * area * needles.sub_kernel(ptr, Y, W, [0], [1])[0] / exact - 1.0) < 5e-6
+        assert abs(area * area / np.linalg.norm(off) / exact - 1.0) == pytest.approx(point, rel=0.05)
+    # an ordinary triangle keeps its centroid
+    P = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    ptr, Y, W, A0, A1 = needles.sub_points(P, np.array([[0, 1, 2]]), 8)
+    assert ptr.tolist() == [0, 1] and np.allclose(Y[0], [1 / 3, 1 / 3, 0.0]) and W[0] == 1.0 and np.allclose(A0, A1)
+    # the distance of two segments (either may be a point)
+    P0, P1 = np.array([[0.0, 0, 0], [0.0, 0, 0], [0.0, 0, 0], [0.0, 0, 0]]), np.array([[1.0, 0, 0], [1.0, 0, 0], [1.0, 0, 0], [0.0, 0, 0]])
+    Q0, Q1 = np.array([[0.5, 2.0, 0], [2.0, 1.0, 0], [0.2, 0.0, 3.0], [3.0, 4.0, 0]]), np.array([[0.5, 5.0, 0], [3.0, 1.0, 0], [0.8, 0.0, 3.0], [3.0, 4.0, 0]])
+    assert needles.segment_distance(P0, P1, Q0, Q1) == pytest.approx([2.0, np.sqrt(2.0), 3.0, 5.0], rel=1e-12)
+
+
+def test_far_field_that_knows_the_needle():
+    """``compress=dict(needle_far=q)``: the far field takes a needle as q points along its length, so only the
+    needles that overlap are near (``docs/dev/NEEDLE_FAR_FIELD.md``). On a stack of four tapes on needles, against
+    the matrix with EVERY pair integrated exactly: the operator to 5e-6 (the point far field: 3e-7 with three
+    times the near pairs), the loss of a field ramp to 5e-6."""
+    from rebco_ai.em3d.mesh import join_meshes
+
+    w = 4e-3
+    ye = graded_nodes(0.384, w / 4, 1.6)
+    mesh = join_meshes([rect_mesh(np.linspace(-w / 2, w / 2, 5), ye, transform=lambda p, k=k: p + np.array([0.0, 0.0, 0.3e-3 * k])) for k in range(4)])
+    law = PowerLaw(KcConst(2e4), n=25.0)
+    field = lambda t: np.array([0.0, 0.0, 0.05 * min(t, 1.0)])
+    exact = Model3D(mesh, law, pair_rule="extruded", near_factor=1e4)
+    x = np.random.default_rng(0).normal(size=exact.N)
+    Mx = exact.M @ x
+    point = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-8))
+    needle = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-8, needle_far=8))
+    assert np.linalg.norm(point.Mv(x) - Mx) < 2e-6 * np.linalg.norm(Mx)
+    assert np.linalg.norm(needle.Mv(x) - Mx) < 5e-6 * np.linalg.norm(Mx)
+    assert needle.cop.n_near < 0.5 * point.cop.n_near and needle.cop.megabytes() < 0.7 * point.cop.megabytes()
+    re, rn = (m.run(field, 1.0, dt_max=0.1, record=[1.0])[-1] for m in (exact, needle))
+    assert rn["Qtr"] == pytest.approx(re["Qtr"], rel=5e-6) and needle.stats["gmres_failures"] == 0  # measured 1.2e-6
+    assert np.abs(needle.Mn - needle.Mn.T).max() < 1e-12 * np.abs(needle.Mn).max()

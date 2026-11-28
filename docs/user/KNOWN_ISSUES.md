@@ -4,6 +4,23 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.54.0 (long tapes on needle elements: a far field that knows the needle)
+
+- **`Model3D(..., pair_rule="extruded", compress=dict(needle_far=10))`**: the far field takes a needle (a triangle
+  of aspect above 10) as 10 points along its length instead of one at its centroid. Then only needles that
+  overlap along their length, or lie within 8 widths, are "near"; with the point far field every triangle within
+  4 LENGTHS is, which on a stack of long tapes is half of all pairs. On 12 tapes of 1.5 m: set-up 11 s instead
+  of 38 s (88 s in 0.50.1), a third of the memory, the loss the same to 1e-6. Against the matrix with every pair
+  integrated exactly: 6e-7 in the operator (the point far field: 3e-7).
+- **Off by default**, and only with the extruded rule. `near_factor` keeps its meaning for ordinary triangles; for
+  a needle it counts twice its width.
+- **15 % more GMRES iterations** than with the point far field: the preconditioner can hold near pairs only, and
+  there are fewer.
+- **Kc(B) on needles is not helped by this**: the field evaluation (`field.SheetField`) has its own near field by
+  the longest edge. With a field-dependent Kc on long needles that part is now the larger cost.
+- **`linalg.hmat_point.PointHMatrix(sub=...)`**: a point may stand for an element with extent (weighted
+  sub-points). Without `sub` the matrix is what it was.
+
 ## 0.53.1 (the volume solver: a third-order scheme; the step tolerance)
 
 - **`VolumeModel.run(scheme="bdf3")`**: third order from the third step on (one first-order and one second-order

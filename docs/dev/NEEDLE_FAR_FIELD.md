@@ -1,4 +1,4 @@
-# A far field that knows the needle (design, 2026-11-28; list item B)
+# A far field that knows the needle (designed and built 2026-11-28, 0.54.0; list item B)
 
 ## The problem, measured
 
@@ -52,3 +52,20 @@ a row further on they are far. On the stack above: about 600 pairs per triangle 
 The compressed operator against the dense one on a stack of needle tapes (as `test_kernels_needles.py` does for
 the present far field): 1e-6 with q = 10; the count of near pairs; a run against the dense run. And the existing
 suite unchanged: without needles the kernel is the old one.
+
+## As built (0.54.0), and what the measurements changed
+
+`Model3D(mesh, law, pair_rule="extruded", compress=dict(needle_far=10))`. Off by default: the point far field
+stays what `compress={}` gives.
+- **Near by width means 8 widths, not 4.** Against the matrix with every pair integrated exactly, needles near
+  within `near_factor` = 4 widths left 6.9e-5 in the operator: the points on the median ignore the needle's
+  width. Within 8 widths it is 5.8e-7, the level of the point far field with its near field of 4 lengths
+  (2.9e-7). So a needle's "size" in the near criterion is twice its width.
+- **The number of points hardly matters** from 6 on (the criterion on the axes keeps z >= 4/3).
+- On 12 tapes of 1.5 m: 762 near pairs per triangle instead of 2914, set-up 11.4 s instead of 38 s, 77 MB
+  instead of 220 MB, the loss the same to 1e-6, 15 % more GMRES iterations.
+- `PointHMatrix(sub=(ptr, Y, W))` is general: any element that is not small against the distance at which the
+  far field begins can be given sub-points.
+Not done: the field evaluation for Kc(B) (`field.SheetField`) still has a near field by the longest edge;
+block-Toeplitz storage of straight sections (the research notes: `docs/projects/toeplitz-long-straight.md`).
+

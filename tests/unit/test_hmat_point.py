@@ -89,3 +89,33 @@ def test_batched_product_is_the_compiled_one(name):
 
     np.testing.assert_allclose(H.apply_batched(Q, bt, scatter_add=scatter), ref, rtol=0, atol=1e-12 * np.abs(ref).max())
     assert len(calls) >= len(bt["low"]) + len(bt["dense"])
+
+
+def test_points_with_sub_points():
+    """``PointHMatrix(sub=...)``: a point may stand for an element with extent, as a few weighted sub-points; the
+    kernel is the sum over them, and the clusters' boxes are those of the sub-points. Against the kernel summed
+    by hand, with a mirror image; without sub-points the matrix is the plain point kernel (the other tests)."""
+    rng = np.random.default_rng(3)
+    N, q = 300, 4
+    C = rng.uniform(0.0, 1.0, size=(N, 3)) * np.array([1.0, 0.2, 0.05]) + np.array([0.0, 0.0, 0.1])
+    half = rng.uniform(0.02, 0.08, size=N)  # every point is a little rod along x
+    s = np.linspace(-1.0, 1.0, q)
+    Y = (C[:, None, :] + (half[:, None] * s[None, :])[:, :, None] * np.array([1.0, 0.0, 0.0])).reshape(-1, 3)
+    W = np.tile(np.array([0.1, 0.4, 0.4, 0.1]), N)
+    ptr = np.arange(0, N * q + 1, q)
+    images = mirror_images("z", signs=[-1.0])
+    K = np.zeros((N, N))
+    for R, t, sg in images:
+        Yj = Y @ np.asarray(R).T + t
+        d = np.linalg.norm(Y[:, None, :] - Yj[None, :, :], axis=2)
+        with np.errstate(divide="ignore"):
+            k = np.where(d > 0, W[:, None] * W[None, :] / d, 0.0).reshape(N, q, N, q).sum(axis=(1, 3))
+        if np.allclose(R, np.eye(3)):
+            np.fill_diagonal(k, 0.0)
+        K += sg * k
+    H = PointHMatrix(C, images, leaf=16, tol=1e-9, sub=(ptr, Y, W))
+    v = rng.normal(size=(N, 2))
+    assert np.linalg.norm(H.apply(v) - K @ v) < 1e-7 * np.linalg.norm(K @ v)
+    assert H.n_sub == N * q and H.info()["low_rank_blocks"] > 0
+    plain = PointHMatrix(C, images, leaf=16, tol=1e-9)
+    assert plain.n_sub == N and np.linalg.norm(plain.apply(v) - K @ v) > 1e-3 * np.linalg.norm(K @ v)  # the rods are not points

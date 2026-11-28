@@ -93,8 +93,14 @@ class NearField:
     stack that is hundreds to thousands of pairs per triangle; found and integrated for all triangles at once
     they took 250 bytes each (7 GB at 19 200 triangles), row range by row range they take what the caller keeps."""
 
-    def __init__(self, mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4, extruded=False):
+    def __init__(self, mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4, extruded=False, needle_far=0):
         self.mesh = mesh
+        # needle_far = q > 0 (with extruded): the far field takes a needle as q points along its length
+        # (``needles.sub_points``, docs/dev/NEEDLE_FAR_FIELD.md), so a pair is near only if the two triangles are
+        # within 2 near_factor of their WIDTH, or if their axes are closer than 3/8 of the longer needle: not
+        # everything within some lengths of a needle. The "point value" of a near pair is then that far kernel.
+        self.needle_far = int(needle_far) if extruded else 0
+        self.sub = None
         # extruded=True: pairs that share a vertex, and pairs with a needle (aspect above ``needles.NEEDLE_ASPECT``),
         # are integrated by the extruded rule of ``kernels.needles`` where the two triangles have parallel edges:
         # exact along the common direction, graded Gauss across. The general rules (the outer 7-point rule, or the
@@ -106,6 +112,18 @@ class NearField:
         self.sub_factor, self.sub_ns = sub_factor, sub_ns
         self.rad = near_factor * mesh.diam
         self.rmax = float(self.rad.max())
+        if self.needle_far:
+            ptr, Ys, Ws, A0, A1 = needles.sub_points(mesh.p, mesh.t, self.needle_far)
+            self.sub = (ptr, Ys, Ws)
+            self.axis = (A0, A1)
+            nd = np.diff(ptr) > 1
+            self.length = np.where(nd, np.linalg.norm(A1 - A0, axis=1), 0.0)
+            # an ordinary triangle's longest edge; for a needle TWICE its width: beyond near_factor = 4 widths the points on
+            # the median leave 7e-5 in the operator (the width they ignore), beyond 8 widths 6e-7, the point far field's own level
+            self.size = np.where(nd, 4.0 * mesh.area / mesh.diam, mesh.diam)
+            self.rad = near_factor * self.size
+            # candidates by the centroids: the axes are at most 2/3 of a length from them
+            self.rmax = float(near_factor * self.size.max() + (0.375 + 4.0 / 3.0) * self.length.max())
         # the mesh itself, then its images: triangle i is always taken from the first block, the image of j from block m + 1
         self.P_aug = np.vstack([mesh.p] + [mesh.p @ img.R[m].T + img.t[m] for m in range(img.n)])
         self.T_aug = np.vstack([mesh.t] + [mesh.t + (m + 1) * mesh.N for m in range(img.n)])
@@ -123,9 +141,18 @@ class NearField:
         for m in range(img.n):
             sd = local.sparse_distance_matrix(self.trees[m], self.rmax * (1.0 + 1e-9), output_type="coo_matrix")
             I, J = a + sd.row.astype(np.int64), sd.col.astype(np.int64)
-            keep = sd.data <= np.maximum(rad[I], rad[J]) * (1.0 + 1e-12)
-            if m == img.idm:
-                keep &= I != J
+            if self.needle_far:
+                thr = np.maximum(np.maximum(rad[I], rad[J]), 0.375 * np.maximum(self.length[I], self.length[J]))
+                keep = sd.data <= thr + (2.0 / 3.0) * (self.length[I] + self.length[J])
+                if m == img.idm:
+                    keep &= I != J
+                I, J, thr = I[keep], J[keep], thr[keep]
+                A0, A1 = self.axis
+                keep = needles.segment_distance(A0[I], A1[I], A0[J] @ img.R[m].T + img.t[m], A1[J] @ img.R[m].T + img.t[m]) <= thr * (1.0 + 1e-12)
+            else:
+                keep = sd.data <= np.maximum(rad[I], rad[J]) * (1.0 + 1e-12)
+                if m == img.idm:
+                    keep &= I != J
             I, J = I[keep], J[keep]
             order = np.argsort(I * Ne + J, kind="stable")
             I, J = I[order], J[order]
@@ -155,8 +182,12 @@ class NearField:
                     close = g[d[g] < self.sub_factor * np.minimum(diam[I[g]], diam[J[g]])]
                     if len(close):
                         ex[close] = tri3d.pair_integrals_subdivided(self.P_aug, self.T_aug, I[close], Jg[close], self.sub_ns, self.A_aug)
-            with np.errstate(divide="ignore"):
-                pt = A[I] * A[J] / d
+            if self.needle_far:  # what the far field holds for the pair: the sum over the two triangles' sub-points
+                ptr, Ys, Ws = self.sub
+                pt = A[I] * A[J] * needles.sub_kernel(ptr, Ys, Ws, I, J, Ys @ img.R[m].T + img.t[m])
+            else:
+                with np.errstate(divide="ignore"):
+                    pt = A[I] * A[J] / d
             out.append((I, J, ex, pt, d))
         return out
 
