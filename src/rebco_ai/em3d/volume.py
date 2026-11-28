@@ -396,9 +396,16 @@ class VolumeInductance:
     pc_factor sizes with the shifted kernel 1/r - 1/r_c (``shift``), which is what makes the truncated matrix
     positive definite (research code, where the unshifted near field was not).
     near_factor: pairs within this many sizes are exact. nq: points per direction of the outer rule. tol: of
-    the H-matrix. Ported from ``striation/volT_fast.py`` (FastL)."""
+    the H-matrix. Ported from ``striation/volT_fast.py`` (FastL).
 
-    def __init__(self, mesh, near_factor=1.5, nq=3, tol=1e-6, shift=True, pc_factor=0.5, threads=None, leaf=64, eta=1.5):
+    The defaults since 0.51.1, measured on TEAM 7 (18 730 unknowns) against tol = 1e-8: with tol = 1e-5 the power
+    moves by 2.5e-6, the field on the measurement lines by 4e-6, the largest current density by 2e-5 (1e-4: 1e-5,
+    2e-5, 4e-4; 1e-6, the default before: 1e-7, 1e-7, 2e-6), for 15 % less memory and time per product than 1e-6.
+    pc_factor = 0.25 (0.5 before): a third of the preconditioner's entries for the same GMRES counts (25 and 44
+    at 50 and 200 Hz against 25 and 43; on a ball in a field ramp 1494 against 1539). Below about 0.2 the shifted
+    near field is no longer positive definite."""
+
+    def __init__(self, mesh, near_factor=1.5, nq=3, tol=1e-5, shift=True, pc_factor=0.25, threads=None, leaf=64, eta=1.5):
         from ..linalg.hmat_point import PointHMatrix
 
         self.mesh, Nt = mesh, mesh.Nt
@@ -449,7 +456,10 @@ def _spd_factor(A):
     1.35 s and 30 million entries against 3.4 s and 39 million for the general factorisation, the same solves to
     2e-13 (``docs/dev/PERFORMANCE.md``, 2026-11-28)."""
     A = A.tocsc()
-    sc = 1.0 / np.sqrt(A.diagonal())
+    d = A.diagonal()
+    if not np.all(d > 0.0):  # not positive definite after all (a near field cut too short: pc_factor 0.1): the general one
+        return spla.splu(A)
+    sc = 1.0 / np.sqrt(d)
     return _ScaledLU(spla.splu((sp.diags(sc) @ A @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
 
 
@@ -482,8 +492,13 @@ class VolumeModel:
         self.phi_uniform = np.column_stack([mesh.rhs_uniform(np.eye(3)[k]) for k in range(3)])  # per tesla along x, y, z
         self.stats = dict(gmres=0, solves=0)
         self._lu = None
-        self.time_tol = 1e-8  # of the linear solves in ``run``, relative to the right-hand side
-        self.refactor = 1.5  # the preconditioner is factorised again when c = (a0 / dt) has moved by this factor
+        # The linear solves of ``run`` (compressed path), relative to the right-hand side. None: a hundredth of the
+        # step control's rtol, at most 1e-6. It was 1e-8 whatever the step tolerance: on RAT-EC's sphere case
+        # (rtol 1e-4) half of the 2887 GMRES iterations bought nothing; the dissipated energy moved by 2e-9.
+        self.time_tol = None
+        # The preconditioner is factorised again when c = a0 / dt has moved by this factor. 1.5 until 0.51.0: 19
+        # factorisations on that case against 7 with 3, for 2 % more iterations (10: 4, and 8 % more).
+        self.refactor = 3.0
 
     def Lv(self, v):
         return self.op.apply(v) if self.compressed else self.L @ v
@@ -571,7 +586,7 @@ class VolumeModel:
         A = lambda v: c * self.op.apply(v) + self.R @ v
         r0 = rhs - A(x0)  # solve for the correction to the predictor: its right-hand side is small
         scale = float(np.linalg.norm(rhs)) + 1e-300
-        dx, its, ok, _ = fgmres(A, self._lu[1].solve, r0, self.time_tol * scale / max(float(np.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale)
+        dx, its, ok, _ = fgmres(A, self._lu[1].solve, r0, self._lin_tol * scale / max(float(np.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale)
         self.stats["gmres"] += its
         if not ok:
             self.stats["gmres_failures"] += 1
@@ -590,6 +605,9 @@ class VolumeModel:
         "euler". Step control on the local error of the state, estimated from the difference between the
         solution and its linear extrapolation: rtol relative to the largest unknown, plus atol. dt0: the first
         step and the one after a breakpoint (default: 1e-3 of the interval to the next breakpoint).
+        With ``compress=`` every step is a GMRES solve to ``self.time_tol`` relative to its right-hand side
+        (default: rtol / 100, at most 1e-6), preconditioned by a factorisation that is renewed when the step has
+        changed by ``self.refactor`` (3).
         breakpoints: corners of the excitation. record: times at which a record is made (steps land on them);
         record_all: every step. Records: t, x, P (ohmic power, W), W (magnetic energy of the eddy currents, J),
         Q (dissipated energy since t_start, trapezoid book, J). Returns the list of records."""
@@ -607,6 +625,7 @@ class VolumeModel:
         rec_set = set(np.round(record, 12)) if record is not None else set()
         x = np.zeros(self.n) if x0 is None else np.asarray(x0, float).copy()
         t, self._lu = t_start, None
+        self._lin_tol = float(self.time_tol) if self.time_tol is not None else min(1e-6, 1e-2 * rtol)
         self.stats.setdefault("factorisations", 0)
         self.stats.setdefault("gmres_failures", 0)
         self.stats.update(steps=0, rejected=0)

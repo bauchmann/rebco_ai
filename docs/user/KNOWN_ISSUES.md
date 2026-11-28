@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.51.1 (the volume solver's time integration: three settings that cost a factor of 3)
+
+- **The compressed `VolumeModel.run` solved every step to 1e-8, whatever the step tolerance.** With the step
+  control at 1e-4 half of the GMRES iterations bought nothing. Now `time_tol = None`: a hundredth of `rtol`, at
+  most 1e-6 (set `model.time_tol` to override). On RAT-EC's sphere case the dissipated energy moved by 2e-9.
+- **The preconditioner was factorised again whenever the step had changed by 1.5**: 19 times on that case. Now
+  `model.refactor = 3`: 7 times, for 2 % more iterations (with 10: 4 times and 8 % more, slower).
+- **Defaults of the compressed volume operator changed: `tol` 1e-6 -> 1e-5, `pc_factor` 0.5 -> 0.25.** Measured on
+  TEAM 7 against `tol = 1e-8`: at 1e-5 the power moves by 2.5e-6, the field on the measurement lines by 4e-6,
+  the largest current density by 2e-5. **Results of earlier versions with `compress={}` are reproduced to those
+  figures, not to rounding**; pass `compress=dict(tol=1e-6, pc_factor=0.5)` for the old operator. A `pc_factor`
+  below about 0.2 leaves a near field that is not positive definite (the factorisation then falls back to the
+  general one; at 0.1 it was singular).
+- Together with the symmetric factorisation of 0.50.1: the sphere case at 16 664 unknowns in a third of the time
+  (`docs/dev/PERFORMANCE.md`). The frequency domain gains the leaner preconditioner only.
+- **`Model3D` with a volume conductor is not touched by this** (its operator is `MixedCompressed`, its solver
+  the sheet model's).
+
 ## 0.51.0 (sector symmetry for the 3D sheets)
 
 - **`linalg.hmat_point.sector_images(n, antiperiodic=True, axis=2)`** with `Model3D(images=...)`: one sector of

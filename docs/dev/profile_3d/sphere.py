@@ -8,7 +8,7 @@ to 40 ms with rtol 1e-4. Measured as that repository's table does:
 
 with  P_exact(t) = P_inf (90 / pi^4) sum_n (1 - exp(-t n^2 / tau))^2 / n^4,  P_inf = 2 pi sigma a^5 Bdot^2 / 15.
 
-    python sphere.py mesh=/path/to/ec3d_sphere_h2.npz [tol=1e-6] [dense=1]
+    python sphere.py mesh=/path/to/ec3d_sphere_h2.npz [tol=1e-5] [dense=1]
 
 The npz meshes (p, t) are the research code's (gmsh, ``sc2d/data/ec3d_sphere_h*.npz`` in the parent repository).
 Results: ../PERFORMANCE.md.
@@ -32,7 +32,7 @@ shape = lambda t, tau1: (90 / np.pi**4) * np.sum((1.0 - np.exp(-np.atleast_1d(t)
 t0 = time.perf_counter()
 d = np.load(opt["mesh"])
 mesh = TetMesh(d["p"], d["t"], rho)
-model = VolumeModel(mesh, compress=None if opt.get("dense") else dict(tol=float(opt.get("tol", 1e-6))))
+model = VolumeModel(mesh, compress=None if opt.get("dense") else ({"tol": float(opt["tol"])} if "tol" in opt else {}))
 t1 = time.perf_counter()
 size = "" if opt.get("dense") else f", {model.op.megabytes():.0f} MB"
 print(f"{mesh.Nt} tetrahedra, {mesh.ndof} unknowns, volume {mesh.vol.sum() / (4 / 3 * np.pi * a**3) - 1:+.2%}, set-up {t1 - t0:.1f} s{size}", flush=True)

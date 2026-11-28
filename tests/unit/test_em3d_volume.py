@@ -192,6 +192,26 @@ def test_time_stepping_against_the_exact_modal_solution(path, tmp_path):
     assert "Ohmic power in the conductor" in (tmp_path / "bdf20.0001.html").read_text()
 
 
+def test_settings_of_the_compressed_time_integration():
+    """The linear solves of a compressed run stop at a hundredth of the step tolerance (at most 1e-6), not at 1e-8
+    whatever the step tolerance; ``time_tol`` overrides. The preconditioner is renewed when the step has changed by
+    ``refactor`` (3; 1.5 before). Neither moves the result beyond the step tolerance: the dissipated energy of a
+    field ramp agrees to 1e-6 between the old settings and the new, with fewer iterations and factorisations."""
+    B = lambda t: np.array([2.0 * t, 0.0, 0.0])
+    old, new = ball_model(compress=dict(tol=1e-8, near_factor=2.0)), ball_model(compress=dict(tol=1e-8, near_factor=2.0))
+    old.time_tol, old.refactor = 1e-8, 1.5
+    ro, rn = old.run(20e-3, B=B, rtol=1e-4, record=[20e-3])[-1], new.run(20e-3, B=B, rtol=1e-4, record=[20e-3])[-1]
+    assert new._lin_tol == 1e-6 and old._lin_tol == 1e-8 and new.refactor == 3.0
+    assert rn["Q"] == pytest.approx(ro["Q"], rel=1e-6) and np.abs(rn["x"] - ro["x"]).max() < 1e-5 * np.abs(ro["x"]).max()
+    assert new.stats["steps"] == old.stats["steps"] and new.stats["gmres"] < 0.75 * old.stats["gmres"]
+    assert new.stats["factorisations"] < old.stats["factorisations"] and new.stats["gmres_failures"] == 0
+    tight = ball_model(compress=dict(tol=1e-8, near_factor=2.0))
+    tight.run(1e-3, B=B, rtol=1e-7)
+    assert tight._lin_tol == pytest.approx(1e-9)
+    # the defaults of the compressed operator: H-matrix tolerance 1e-5, preconditioner within a quarter of a size
+    assert ball_model(compress=dict(pc_factor=0.5)).op.Lnear.nnz > ball_model(compress={}).op.Lnear.nnz
+
+
 def test_time_domain_reaches_the_frequency_domain_state():
     """A sinusoidal field switched on smoothly over one period: after six periods of the slowest decay the
     state at the source's maximum and a quarter period later are the real part and minus the imaginary part of
