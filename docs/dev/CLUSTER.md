@@ -121,9 +121,21 @@ The box exists (`/eos/user/r/rebcoai/rebco_ai_jobs`, synced to the laptop) and h
 
 1. `bash /eos/user/r/rebcoai/rebco_ai_jobs/setup/runner.sh` once by hand. The first pass builds the environment
    (minutes) and says which Python it took; it fails loudly if it finds none or cannot install.
-   **First attempt, 2026-11-28 10:29:** failed after three minutes on the Python it chose (3.11.9) and had
-   started a venv in the synced EOS home (above). `acrontab -l` was empty at that time: the entry made earlier
-   in the day had not been kept (the acron subscription was still being activated), so it has to be made again.
+   **The runs of 2026-11-28, by the owner, and what each one found:**
+   - 10:29: failed after three minutes on the Python it chose (3.11.9) and had started a venv in the synced EOS
+     home (above). `acrontab -l` was empty: the entry made earlier in the day had not been kept (the acron
+     subscription was still being activated), so it has to be made again.
+   - 14:37: Python 3.13.11 from CVMFS (gcc16 build), the environment built in 34 s in `/tmp/<user>`. Then
+     `mkdir -p <box>/env` failed: "cannot create directory '/eos/user/r/rebcoai': Permission denied". The box is
+     a folder SHARED with the account that runs the runner, which may not look at the folder above it, and
+     `mkdir -p` walks down from the top. The scripts now create directories walking up from the path.
+   - 14:41: the archive (144 MB) and `env.sh` written into the box, the first job claimed (the rename on EOS
+     works). `condor_submit` refused: "store_cred of Kerberos credential failed - The credmon did not process
+     credentials within the timeout period", which the research code's notes know as transient. The box made it
+     a failed job at once; now a failed submission goes back to the queue and is tried by the next passes, twelve
+     times before the job fails.
+   **Verified on lxplus so far:** the Python on CVMFS, the build, the archive in the shared folder, the claim.
+   **Not yet:** an accepted submission, the worker on a node (the archive's Python there, `xrdcp` back).
 2. Submit a two-minute job from the laptop, wait for the sync, run the runner again: this is the test of what is
    listed under "not tested" (HTCondor's answer to the submit file, the claim by renaming on EOS, the worker's
    copies back).
