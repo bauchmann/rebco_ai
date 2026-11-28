@@ -261,3 +261,35 @@ def test_preconditioner_pairs_beyond_the_needle_near_field():
     rl = lean.run(field, 1.0, dt_max=0.1, record=[1.0])[-1]
     assert rl["Qtr"] == pytest.approx(rp["Qtr"], rel=5e-6) and lean.stats["gmres_failures"] == 0
     assert lean.stats["gmres"] < 1.3 * point.stats["gmres"]
+
+
+def test_translated_pairs_are_computed_once_and_only_copied_where_they_are_translates():
+    """``needle_pairs`` computes one pair of every set of translates and copies its value. On three tapes of
+    needles, 24 rows of 12 mm: the same values as with every pair computed (to rounding: a translate's coordinates
+    differ in the last bits), from four tenths of these randomly chosen pairs. A mesh with one node moved by 1e-10 of a width has pairs
+    with the same key that are NOT translates (the key rounds to 2^-30 of a width): they are found and computed
+    themselves, and the values are again those of every pair computed.
+    The recognition works on the mesh itself, in compiled loops (0.55.2): as array expressions on the pairs'
+    vertex coordinates it held a kilobyte per pair and was the memory peak of the set-up."""
+    from rebco_ai.em3d.mesh import join_meshes
+
+    w = 4e-3
+    mesh = join_meshes([rect_mesh(np.linspace(-w / 2, w / 2, 5), np.linspace(0.0, 0.288, 25), transform=lambda p, k=k: p + np.array([0.0, 0.0, 0.3e-3 * k])) for k in range(3)])
+    P, T = mesh.p.copy(), mesh.t
+    rng = np.random.default_rng(3)
+    I, J = rng.integers(0, mesh.Ne, 20000), rng.integers(0, mesh.Ne, 20000)
+    keep = I != J
+    I, J = I[keep], J[keep]
+    for moved in (False, True):
+        if moved:
+            P[T[100, 0], 0] += 1e-10 * (w / 4)  # below the key's resolution (9e-10 of a width), above the tolerance of a copy (1e-12)
+        full = needles.needle_pairs(P, T, I, J, dedup=False)
+        fast = needles.needle_pairs(P, T, I, J)
+        ok = np.isfinite(full)
+        assert ok.sum() > 0.9 * len(I) and np.array_equal(ok, np.isfinite(fast))
+        np.testing.assert_allclose(fast[ok], full[ok], rtol=1e-10)  # measured 3e-12: a translate's coordinates differ in the last bits
+        h = needles._pair_keys(np.ascontiguousarray(P), np.ascontiguousarray(T, np.int64), I, J, 1.0 / (2.0**-30 * (w / 4)), needles._HASH)
+        _, first, inv = np.unique(h, return_index=True, return_inverse=True)
+        bad = needles._not_translates(np.ascontiguousarray(P), np.ascontiguousarray(T, np.int64), I, J, first[inv], w / 4)
+        assert len(first) < 0.5 * len(I)  # measured 0.41 of these random pairs (the near pairs of a set-up repeat far more often)
+        assert bad.any() == moved  # only the moved node makes pairs that share a key without being translates

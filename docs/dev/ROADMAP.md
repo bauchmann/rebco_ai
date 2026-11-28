@@ -206,7 +206,7 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
 - [x] N3. (0.55.1: `NearField.beyond` gives the preconditioner the pairs within its reach that are not near by width, with the
       far field's value; default reach 1 length with the needle far field. 24 tapes of 14 m, 10 944 triangles: 2705 -> 574
       GMRES, run 41.8 -> 9.2 s. At 24 192 triangles against the point far field: set-up 701 -> 316 s, 3.7 -> 0.8 GB, run
-      248 -> 54 s. Left: the set-up's memory, peak 5.9 GB there.) The preconditioner for long needles with the needle
+      248 -> 54 s. The set-up's memory, 0.55.2: 4.4 -> 1.6 GB at 9216 triangles (the recognition of translates held a kilobyte per pair), but still 5.7 GB at 24 192, spread over the integration ranges, the lists and the preconditioner: see KNOWN_ISSUES 0.55.2 before trying again.) The preconditioner for long needles with the needle
       far field (24 tapes of 14 m: 9656 GMRES iterations against 682 with the point far field).
 - [~] N4. The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
       Done in 0.54.4: the cable project's slow stack was not the field evaluation's cost per call (47 ms at 13 824

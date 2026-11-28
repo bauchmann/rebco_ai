@@ -556,30 +556,86 @@ def needle_pairs(P, T, I, J, dedup=True):
     15 relative vertex coordinates (rounded to 2^-30 of the median shortest edge), one of each group is computed,
     and its value is copied only to members whose coordinates agree to max(1e-12 x that edge, 16 eps |x|); the
     others are computed themselves. (As the description of the method says: never copy on the key alone.)"""
-    P, T = np.ascontiguousarray(P, float), np.asarray(T, np.int64)
-    I, J = np.asarray(I, np.int64), np.asarray(J, np.int64)
-    V1, V2 = np.ascontiguousarray(P[T[I]]), np.ascontiguousarray(P[T[J]])
+    P, T = np.ascontiguousarray(P, float), np.ascontiguousarray(T, np.int64)
+    I, J = np.ascontiguousarray(I, np.int64), np.ascontiguousarray(J, np.int64)
     n = len(I)
+    coords = lambda k: (np.ascontiguousarray(P[T[I[k]]]), np.ascontiguousarray(P[T[J[k]]]))
     if not dedup or n < 64:
-        return _needle_pairs_coords(V1, V2)
-    rel = np.concatenate([(V1[:, 1:] - V1[:, :1]).reshape(n, 6), (V2 - V1[:, :1]).reshape(n, 9)], axis=1)
-    e = np.stack([V1[:, 1] - V1[:, 0], V1[:, 2] - V1[:, 1], V1[:, 0] - V1[:, 2]], axis=1)
-    width = float(np.median(np.sqrt(np.min(np.sum(e * e, axis=2), axis=1))))
-    key = np.round(rel / (2.0**-30 * width)).astype(np.int64)
-    # One number per pair from its 15 rounded coordinates (a multiplicative hash, wrapping), and the distinct
-    # numbers: sorting the 15-column rows themselves took 27 s of a 42 s set-up on 15 million pairs. Two different
-    # pairs with the same number are told apart below, where every copy is compared with what it copies.
-    h = (key.view(np.uint64) * _HASH).sum(axis=1, dtype=np.uint64)
+        return _needle_pairs_coords(*coords(slice(None)))
+    v = P[T]
+    e = np.stack([v[:, 1] - v[:, 0], v[:, 2] - v[:, 1], v[:, 0] - v[:, 2]], axis=1)
+    width = float(np.median(np.sqrt(np.min(np.sum(e * e, axis=2), axis=1))[I]))  # the median shortest edge of the pairs' first triangles
+    del v, e
+    # One number per pair from its 15 rounded relative coordinates (a multiplicative hash, wrapping), and the
+    # distinct numbers: sorting the 15-column rows themselves took 27 s of a 42 s set-up on 15 million pairs. Two
+    # different pairs with the same number are told apart below, where every copy is compared with what it copies.
+    # Both in compiled loops over the pairs, straight from the mesh: as array expressions on the pairs' vertex
+    # coordinates they held a kilobyte per pair (the coordinates, their rounded copy, the products, the
+    # tolerances), 4 GB on the two million pairs of a range of rows, and were the memory peak of a model whose
+    # operator is 0.2 GB.
+    h = _pair_keys(P, T, I, J, 1.0 / (2.0**-30 * width), _HASH)
     _, first, inv = np.unique(h, return_index=True, return_inverse=True)
     inv = np.asarray(inv).ravel()
+    del h
     if len(first) > 0.8 * n:  # nothing repeats (a curved mesh): no point in the detour
-        return _needle_pairs_coords(V1, V2)
-    out = _needle_pairs_coords(np.ascontiguousarray(V1[first]), np.ascontiguousarray(V2[first]))[inv]
-    tol = np.maximum(1e-12 * width, 16.0 * np.finfo(float).eps * np.abs(rel))
-    bad = np.nonzero(np.any(np.abs(rel - rel[first][inv]) > tol, axis=1))[0]
+        return _needle_pairs_coords(*coords(slice(None)))
+    out = _needle_pairs_coords(*coords(first))[inv]
+    bad = np.nonzero(_not_translates(P, T, I, J, first[inv], width))[0]
     if len(bad):
-        out[bad] = _needle_pairs_coords(np.ascontiguousarray(V1[bad]), np.ascontiguousarray(V2[bad]))
+        out[bad] = _needle_pairs_coords(*coords(bad))
     return out
+
+
+@nb.njit(parallel=True, cache=True)
+def _pair_keys(P, T, I, J, scale, mult):
+    """Per pair (I[k], J[k]) the wrapped sum of its 15 relative vertex coordinates (the first triangle's two edges
+    from its first vertex, the second triangle's vertices from that vertex), rounded to 1 / scale, times mult."""
+    n = len(I)
+    h = np.empty(n, np.uint64)
+    for k in nb.prange(n):
+        t1, t2 = T[I[k]], T[J[k]]
+        o = P[t1[0]]
+        s = np.uint64(0)
+        c = 0
+        for a in range(1, 3):
+            for d in range(3):
+                s += np.uint64(np.int64(np.round((P[t1[a], d] - o[d]) * scale))) * mult[c]
+                c += 1
+        for a in range(3):
+            for d in range(3):
+                s += np.uint64(np.int64(np.round((P[t2[a], d] - o[d]) * scale))) * mult[c]
+                c += 1
+        h[k] = s
+    return h
+
+
+@nb.njit(parallel=True, cache=True)
+def _not_translates(P, T, I, J, rep, width):
+    """Which pairs are NOT translates of their representative, the pair rep[k]: a relative coordinate differs by
+    more than max(1e-12 width, 16 eps |x|)."""
+    n = len(I)
+    bad = np.zeros(n, np.bool_)
+    eps16 = 16.0 * 2.220446049250313e-16
+    floor = 1e-12 * width
+    for k in nb.prange(n):
+        r = rep[k]
+        if r == k:
+            continue
+        t1, t2, u1, u2 = T[I[k]], T[J[k]], T[I[r]], T[J[r]]
+        o, q = P[t1[0]], P[u1[0]]
+        differs = False
+        for a in range(1, 3):
+            for d in range(3):
+                x = P[t1[a], d] - o[d]
+                if abs(x - (P[u1[a], d] - q[d])) > max(floor, eps16 * abs(x)):
+                    differs = True
+        for a in range(3):
+            for d in range(3):
+                x = P[t2[a], d] - o[d]
+                if abs(x - (P[u2[a], d] - q[d])) > max(floor, eps16 * abs(x)):
+                    differs = True
+        bad[k] = differs
+    return bad
 
 
 def aspect(P, T):
@@ -650,13 +706,14 @@ def sub_kernel(ptr, Y, W, I, J, Yj=None):
 
 
 @nb.njit(parallel=True, cache=True)
-def _segment_distance(P0, P1, Q0, Q1):
-    """Distance between the segments P0-P1 and Q0-Q1, pair by pair (either may be a point)."""
-    out = np.full(len(P0), np.nan)
-    for k in nb.prange(len(P0)):
-        ux, uy, uz = P1[k, 0] - P0[k, 0], P1[k, 1] - P0[k, 1], P1[k, 2] - P0[k, 2]
-        vx, vy, vz = Q1[k, 0] - Q0[k, 0], Q1[k, 1] - Q0[k, 1], Q1[k, 2] - Q0[k, 2]
-        wx, wy, wz = P0[k, 0] - Q0[k, 0], P0[k, 1] - Q0[k, 1], P0[k, 2] - Q0[k, 2]
+def _segment_distance(P0, P1, Q0, Q1, I, J):
+    """Distance between the segments P0[i]-P1[i] and Q0[j]-Q1[j] for the pairs (i, j) = (I[k], J[k]) (either may be a point)."""
+    out = np.full(len(I), np.nan)
+    for k in nb.prange(len(I)):
+        i, j = I[k], J[k]
+        ux, uy, uz = P1[i, 0] - P0[i, 0], P1[i, 1] - P0[i, 1], P1[i, 2] - P0[i, 2]
+        vx, vy, vz = Q1[j, 0] - Q0[j, 0], Q1[j, 1] - Q0[j, 1], Q1[j, 2] - Q0[j, 2]
+        wx, wy, wz = P0[i, 0] - Q0[j, 0], P0[i, 1] - Q0[j, 1], P0[i, 2] - Q0[j, 2]
         a, b, c = ux * ux + uy * uy + uz * uz, ux * vx + uy * vy + uz * vz, vx * vx + vy * vy + vz * vz
         d, e = ux * wx + uy * wy + uz * wz, vx * wx + vy * wy + vz * wz
         den = a * c - b * b
@@ -670,5 +727,11 @@ def _segment_distance(P0, P1, Q0, Q1):
     return out
 
 
-def segment_distance(P0, P1, Q0, Q1):
-    return _segment_distance(np.ascontiguousarray(P0, float), np.ascontiguousarray(P1, float), np.ascontiguousarray(Q0, float), np.ascontiguousarray(Q1, float))
+def segment_distance(P0, P1, Q0, Q1, I=None, J=None):
+    """Distance between segments (either may be a point): P0[k]-P1[k] and Q0[k]-Q1[k] pair by pair, or, with index
+    arrays I and J, P0[I[k]]-P1[I[k]] and Q0[J[k]]-Q1[J[k]] (no copies of the coordinates: on the millions of
+    candidate pairs of a near-field search they were its memory)."""
+    P0, P1, Q0, Q1 = (np.ascontiguousarray(a, float) for a in (P0, P1, Q0, Q1))
+    if I is None:
+        I = J = np.arange(len(P0), dtype=np.int64)
+    return _segment_distance(P0, P1, Q0, Q1, np.ascontiguousarray(I, np.int64), np.ascontiguousarray(J, np.int64))

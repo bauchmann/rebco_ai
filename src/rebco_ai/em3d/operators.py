@@ -116,6 +116,7 @@ class NearField:
             ptr, Ys, Ws, A0, A1 = needles.sub_points(mesh.p, mesh.t, self.needle_far)
             self.sub = (ptr, Ys, Ws)
             self.axis = (A0, A1)
+            self._axis_img = [(np.ascontiguousarray(A0 @ img.R[m].T + img.t[m]), np.ascontiguousarray(A1 @ img.R[m].T + img.t[m])) for m in range(img.n)]
             nd = np.diff(ptr) > 1
             self.length = np.where(nd, np.linalg.norm(A1 - A0, axis=1), 0.0)
             # an ordinary triangle's longest edge; for a needle TWICE its width: beyond near_factor = 4 widths the points on
@@ -133,11 +134,12 @@ class NearField:
 
     def _near_needles(self, I, J, m, dist):
         """With ``needle_far``: which of the pairs (I, the image m of J), their centroids dist apart, are near."""
-        img, (A0, A1) = self.img, self.axis
+        A0, A1 = self.axis
         thr = np.maximum(np.maximum(self.rad[I], self.rad[J]), 0.375 * np.maximum(self.length[I], self.length[J]))
         near = dist <= thr + (2.0 / 3.0) * (self.length[I] + self.length[J])  # the axes are at most 2/3 of a length from the centroids
         k = np.nonzero(near)[0]
-        near[k] = needles.segment_distance(A0[I[k]], A1[I[k]], A0[J[k]] @ img.R[m].T + img.t[m], A1[J[k]] @ img.R[m].T + img.t[m]) <= thr[k] * (1.0 + 1e-12)
+        B0, B1 = self._axis_img[m]
+        near[k] = needles.segment_distance(A0, A1, B0, B1, I[k], J[k]) <= thr[k] * (1.0 + 1e-12)
         return near
 
     def beyond(self, a, b, factor):
@@ -150,21 +152,39 @@ class NearField:
         cross-section's problem). A preconditioner of the near pairs alone took 14 times the GMRES iterations
         on 24 tapes of 14 m."""
         mesh, img = self.mesh, self.img
-        c, diam, A = mesh.cent, mesh.diam, mesh.area
+        diam, A = mesh.diam, mesh.area
         ptr, Ys, Ws = self.sub
-        local = cKDTree(c[a:b])
         out = []
         for m in range(img.n):
-            sd = local.sparse_distance_matrix(self.trees[m], factor * float(diam.max()) * (1.0 + 1e-9), output_type="coo_matrix")
-            I, J, d = a + sd.row.astype(np.int64), sd.col.astype(np.int64), sd.data
-            keep = d < factor * np.maximum(diam[I], diam[J])
-            if m == img.idm:
-                keep &= I != J
-            I, J, d = I[keep], J[keep], d[keep]
-            far = ~self._near_needles(I, J, m, d)
-            I, J, d = I[far], J[far], d[far]
+
+            def pick(I, J, d, m=m):
+                keep = d < factor * np.maximum(diam[I], diam[J])
+                k = np.nonzero(keep)[0]
+                keep[k] = ~self._near_needles(I[k], J[k], m, d[k])
+                return keep
+
+            I, J, d = self._candidates(a, b, m, factor * float(diam.max()), pick)
             out.append((I, J, A[I] * A[J] * needles.sub_kernel(ptr, Ys, Ws, I, J, Ys @ img.R[m].T + img.t[m]), d))
         return out
+
+    def _candidates(self, a, b, m, radius, pick):
+        """The pairs (i in [a, b), the image m of j) with centroids within radius that pick(I, J, distance) keeps,
+        without i = j for the identity: I, J, distance. Found a block of rows at a time, about a million
+        candidates each (the test on the needles' axes takes 250 bytes per candidate): within a needle's length of a needle lies most of a long stack, and the candidates of a
+        whole range of rows were the memory peak of the set-up (4 GB where the operator is 0.2 GB)."""
+        c, idm = self.mesh.cent, self.img.idm
+        parts, a0, rows = [], a, 64
+        while a0 < b:
+            b0 = min(b, a0 + rows)
+            sd = cKDTree(c[a0:b0]).sparse_distance_matrix(self.trees[m], radius * (1.0 + 1e-9), output_type="coo_matrix")
+            I, J, d = a0 + sd.row.astype(np.int64), sd.col.astype(np.int64), sd.data
+            rows = int(np.clip(1_000_000 * (b0 - a0) / max(len(I), 1), 16, 4000))
+            keep = pick(I, J, d)
+            if m == idm:
+                keep &= I != J
+            parts.append((I[keep], J[keep], d[keep]))
+            a0 = b0
+        return tuple(np.concatenate([p[k] for p in parts]) for k in range(3))
 
     def rows(self, a, b):
         """For the triangles i in [a, b): per image m (I, J, exact, point, distance), sorted by I, then J; the
@@ -172,19 +192,11 @@ class NearField:
         mesh, img = self.mesh, self.img
         Ne, c, diam, A, rad = mesh.Ne, mesh.cent, mesh.diam, mesh.area, self.rad
         out = []
-        local = cKDTree(c[a:b])
         for m in range(img.n):
-            sd = local.sparse_distance_matrix(self.trees[m], self.rmax * (1.0 + 1e-9), output_type="coo_matrix")
-            I, J = a + sd.row.astype(np.int64), sd.col.astype(np.int64)
             if self.needle_far:
-                keep = self._near_needles(I, J, m, sd.data)
-                if m == img.idm:
-                    keep &= I != J
+                I, J, _ = self._candidates(a, b, m, self.rmax, lambda I, J, d, m=m: self._near_needles(I, J, m, d))
             else:
-                keep = sd.data <= np.maximum(rad[I], rad[J]) * (1.0 + 1e-12)
-                if m == img.idm:
-                    keep &= I != J
-            I, J = I[keep], J[keep]
+                I, J, _ = self._candidates(a, b, m, self.rmax, lambda I, J, d: d <= np.maximum(rad[I], rad[J]) * (1.0 + 1e-12))
             order = np.argsort(I * Ne + J, kind="stable")
             I, J = I[order], J[order]
             d = np.linalg.norm(c[I] - self.Y[m][J], axis=1)

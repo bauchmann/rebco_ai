@@ -4,7 +4,21 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.55.1 (long tapes on needle elements: the preconditioner; whole runs on a GPU)
+## 0.55.2 (the memory of a set-up with needle elements)
+
+- **The set-up of a model on needle elements took a kilobyte of working memory per near pair** where the pair
+  itself is stored in 12 bytes: the recognition of translated pairs (which lets one pair of every set of
+  translates be integrated) was written as array expressions on copies of every pair's vertex coordinates. It now
+  works on the mesh itself, in compiled loops, and the candidates for near pairs are searched a million at a
+  time. Peak of the process on 12 tapes of 1.5 m (9216 triangles, operator 0.17 GB): **4.4 GB -> 1.6 GB**, the
+  set-up 24 s -> 21 s, the run unchanged iteration for iteration.
+- **On 24 tapes of 14 m (24 192 triangles, operator 0.8 GB) the peak is still 5.7 GB** (5.9 before). There it is
+  spread: about 2 GB while a range of rows is integrated (two million pairs at a time; smaller ranges save
+  0.3 GB and cost twice the set-up time, because fewer translates meet in a range), 1.6 GB for the near part
+  held twice while it is assembled and the preconditioner's pairs, 0.6 GB for the preconditioner's matrix,
+  0.3 GB for its factorisation. Plan 6 GB per 25 000 needle triangles in a stack this dense.
+- `kernels.needles.segment_distance(P0, P1, Q0, Q1, I, J)` takes index arrays.
+
 
 - **The needle far field (`compress=dict(needle_far=10)`) no longer costs GMRES iterations on long tapes.** With
   it a pair is near by the needles' width, and the preconditioner, which held the near pairs only, had lost the
@@ -27,8 +41,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **Long straight tapes should be run this way now**: `Model3D(mesh, law, pair_rule="extruded",
   compress=dict(needle_far=10))` on a mesh from `graded_nodes` (`USAGE.md`).
 - **Not solved: the memory of the set-up.** The process peaked at 5.9 GB on that case where the operator is
-  0.8 GB: the candidates for near pairs are found by the centroids' distance, and within a needle's length that
-  is most of the mesh. It limits the size before the operator does.
+  0.8 GB. It limits the size before the operator does. (0.55.2 looked into it: see there. The cause given here
+  at first, the candidates for near pairs, was a guess and only part of it.)
 - **TEAM 7 on a GPU** (48 340 unknowns, five periods in the time domain, cluster): 1714 s on 4 cores and a GPU,
   511 steps; the afternoon's run on 4 cores of a batch node took 3441 s for 516 steps. Its CPU twin on the same
   code was still running when this was written. RAT-EC publishes 8.6 min at 51 989 unknowns.
