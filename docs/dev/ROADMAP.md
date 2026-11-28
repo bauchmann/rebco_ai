@@ -138,6 +138,22 @@ on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked he
 - [x] i. (0.47.0, as far as it goes without a login or a GPU: `rebco_ai.cluster` as a proposal, tested locally, not deployed; `PointHMatrix.apply_batched` for an array
       library, never run on a GPU; stack and Roebel generators. Open: everything that needs lxplus or a GPU.) Cluster job flow (D8), as far as it can be built without the user's login; GPU paths: what can be
       prepared without a GPU; cable generators (stack, Roebel, ...)
+## While the owner is away, 2026-11-28 (answers given before leaving)
+
+Allowed: jobs on HTCondor through the job box under the owner's account, tests and real runs. Chosen to work on:
+Pancake3D, 2D speed, sector symmetry; and the T² cable is to be ported here (D22). Not chosen: the bridged SCSC
+loss runs and the cable cases G1 to G7.
+
+- [ ] 1. GPU jobs in the flow (`gpus=`, an environment with cupy), the first CPU job through the box, a GPU test
+      of `PointHMatrix.apply_batched`
+- [ ] 2. Pancake3D: the defect case on FiQuS's 60 x 8 mesh, as a cluster job
+- [ ] 3. Pancake3D: the terminal tubes' resistance and the transition notch in the benchmark (the notch's
+      definition from FiQuS's public source), to turn the voltage estimate into a result
+- [ ] 4. 2D speed at 45 600 unknowns: deflation, i.e. reusing the slow modes between Newton systems
+- [ ] 5. Sector symmetry (periodic / antiperiodic under a rotation by 2 pi / n) for the sheets, 2D and 3D
+- [ ] 6. Sector symmetry for the iron: a written proposal only (a formulation step, to be agreed)
+- [ ] 7. The T² cable generator (`striation/t2_mesh.py`) into `em3d.cables`
+
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
 
 "We may need periodic and antiperiodic boundary conditions in 2D (for quadrupole, sextupole, etc. symmetries) and

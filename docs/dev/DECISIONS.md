@@ -242,3 +242,18 @@ and results and run reports come back to EOS. No ssh, no 2FA prompt, and the Mac
 **2026-11-28:** a proposal is implemented and tested on one machine (`rebco_ai.cluster`, `docs/dev/CLUSTER.md`);
 not deployed, and its open questions (where the box is, the environment on the workers, the scheduler,
 cleaning up) are the owner's to answer.
+**Answered 2026-11-28 (B. Auchmann), details in `docs/dev/CLUSTER.md`:** the box is `rebco_ai_jobs` on the service
+account `rebcoai`, shared read/write with the owner and synced to the laptop; the runner runs under the owner's
+personal account (the service account has no lxplus), from its acrontab every 5 minutes; the workers use a venv
+with pinned versions ("isn't tight control better?"), built by the runner; a finished job's directory is deleted
+after 30 days, results never. Jobs may be submitted under the owner's account without asking, tests and real runs.
+
+## D21 — Kc(B) inside the 3D Newton iteration: tolerance 1e-4 (2026-11-28, B. Auchmann)
+Asked which tolerance the default of 0.46.0 should use: "1e-4": the cost of the old scheme, loss within about
+1e-6 of a converged Kc, a step's energy balance closing to about 1e-6 rather than to rounding. 1e-5 was the
+alternative (15 % more Newton iterations, ten times tighter). `model.kc_newton_tol` where a balance is the check.
+
+## D22 — The T² cable generator is ported into this repository (2026-11-28, B. Auchmann)
+Asked whether the T² transposed-tape cable (one cable concept: `striation/t2_mesh.py`) should stay out as an
+application under D7 or be ported: "Port it here". An exception to D7 by the owner's decision: the generator
+goes into `em3d.cables` with the other cable generators; the studies made with it do not.
