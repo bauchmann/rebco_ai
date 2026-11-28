@@ -126,16 +126,16 @@ on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked he
 - [x] e. (0.45.0: signed angles. 0.46.0: Kc inside the Newton iteration, the default, at the old cost and some hundred times
       closer; heat across a periodic seam; the resolved layer between two shells. Open: dKc/dx in the Jacobian.) Signed field angles in 3D; Kc(B) inside the 3D Newton iteration; heat with periodic images; a resolved
       layer between surfaces tested in 3D
-- [~] f. (0.47.0: near part built by row ranges, half the peak memory; FiQuS's 60 x 8 fits in 14 GB. RUNNING since
-      2026-11-28 01:25: the ramp case at 60 x 8, about 4 minutes per step, `/private/tmp/claude-501/-Users-auchmann-Documents-rebco-ai/f97beff9-bc1c-44f3-a9de-73a6943ab48e/scratchpad/p3d_ramp_60x8.out` and `.csv`;
-      when it has ended, its table goes into KNOWN_ISSUES 0.47.0 and PERFORMANCE.) A leaner near field for wound stacks; Pancake3D at FiQuS's 60 x 8
-- [~] g. (TEAM 7 at 200 Hz: a phase of 2.9 degrees, 0.47.0. SCSC below 20 mT: half of it was the mesh across the filaments
-      (10 mT: -45 % at 4 elements, -18 % at 12); runs with lower n in `/private/tmp/claude-501/-Users-auchmann-Documents-rebco-ai/f97beff9-bc1c-44f3-a9de-73a6943ab48e/scratchpad/scsc_cf_n.out`, to be written up.
-      Pancake3D voltage: open, to be looked at with the 60 x 8 run.) Discrepancies: TEAM 7 at 200 Hz, SCSC below 20 mT, the Pancake3D voltage (FiQuS's notch)
+- [x] f. (0.47.0: near part built by row ranges, half the peak memory. 0.48.0: the ramp case at FiQuS's 60 x 8 run here, 15 GB and
+      65 minutes: field +0.8 to +1.2 %, energy -0.7 to -1.4 %, voltage -2.7 %, as on the coarser meshes. Open: the defect case on
+      that mesh; a lighter preconditioner than a 10 GB factorisation.) A leaner near field for wound stacks; Pancake3D at FiQuS's 60 x 8
+- [x] g. (0.47.0: TEAM 7 at 200 Hz is a phase of 2.9 degrees. 0.48.0: SCSC below 20 mT was half the mesh across the filaments and
+      is not the n value; the readings' frequency slope there is unexplained. Pancake3D voltage: an estimate (terminal tubes and
+      the notch give 0.5 to 0.6 of the missing 0.74 micro-ohm), not run.) Discrepancies: TEAM 7 at 200 Hz, SCSC below 20 mT, the Pancake3D voltage (FiQuS's notch)
 - [x] h. (0.48.0: measured. A wider near field for the preconditioner halves the iterations and does not pay in time:
       83 s at the default against 98 to 196 s at 15 200 unknowns; 260 against 218 s at 45 600. Default unchanged. Open, and
       not a night's work: a coarse space or deflation, an H-LU, a GPU product.) 2D speed at the converged mesh
-- [~] i. (0.47.0: `rebco_ai.cluster` as a proposal, tested locally, not deployed; `PointHMatrix.apply_batched` for an array
+- [x] i. (0.47.0, as far as it goes without a login or a GPU: `rebco_ai.cluster` as a proposal, tested locally, not deployed; `PointHMatrix.apply_batched` for an array
       library, never run on a GPU; stack and Roebel generators. Open: everything that needs lxplus or a GPU.) Cluster job flow (D8), as far as it can be built without the user's login; GPU paths: what can be
       prepared without a GPU; cable generators (stack, Roebel, ...)
 Not on the list: homogenised models ("a project apart"; the user is thinking of a vector Preisach model).

@@ -27,6 +27,31 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
     in the copper and the core's surroundings, and the readings themselves, which at 5 mT are the lowest
     points of a logarithmic plot.
   - The benchmark stands for 20 to 100 mT as before, and at 10 mT within 20 % on 8 elements per filament.
+- **Pancake3D on FiQuS's own mesh** (60 x 8 elements per turn: 76 800 triangles, 120 022 unknowns, 46 338 heat
+  nodes; near field of one element size), the charge to 130 A with heat, against FiQuS:
+
+  | t (s) | B_z at the centre (mT), FiQuS / here | voltage (mV) | energy (J) | T at turn 10.2 (K) | T max (K) |
+  |---|---|---|---|---|---|
+  | 10 | -127.71 / -129.18 (+1.2 %) | 0.848 / 0.826 (-2.7 %) | 0.0196 / 0.0194 (-1.4 %) | 4.037 / 4.034 | 4.052 / 4.047 |
+  | 25 | -322.96 / -326.10 (+1.0 %) | 1.885 / 1.834 (-2.7 %) | 0.1241 / 0.1233 (-0.7 %) | 4.224 / 4.212 | 4.315 / 4.294 |
+  | 50 | -667.71 / -673.73 (+0.9 %) | 3.631 / 3.532 (-2.7 %) | 0.5084 / 0.5043 (-0.8 %) | 4.819 / 4.785 | 5.117 / 5.059 |
+  | 60 | -673.56 / -678.99 (+0.8 %) | 3.458 / 3.362 (-2.8 %) | 0.5138 / 0.5092 (-0.9 %) | 4.819 / 4.790 | 5.116 / 5.067 |
+
+  129 steps, 212 Newton iterations, 3696 GMRES, 2 factorisations, none failed or redone; the supply's energy
+  balance closes to 1.3e-5; 15.2 GB at the peak. 65 minutes of computing on a machine that ran other jobs
+  beside it (88 minutes of wall time, 23 of them paused). Not run on this mesh: the case with the defect.
+  **Refining to FiQuS's mesh does not close the differences**: field +0.8 to +1.2 % (30 x 4: +0.7 %), energy
+  -0.7 to -1.4 % (-1.6 %), voltage -2.7 % (-2.6 %), temperatures 0.03 to 0.06 K lower. They are differences
+  between the two models, not errors of discretisation.
+- **The voltage, -2.7 % on every mesh: an estimate, not a result.** At the flat top the terminal voltage is the
+  current times the resistance of the terminals' contact layers and nothing else (here 0.4369 W / 130 A =
+  3.36 mV, 25.9 micro-ohm; FiQuS 26.6). FiQuS therefore has 0.74 micro-ohm more in series. Two things it
+  models and this benchmark does not would add resistance there: the copper of the terminal tubes themselves
+  (about 0.14 micro-ohm for the three tubes at RRR 100 without field, more in the coil's field), and the
+  transition notch (one azimuthal element in sixty at ten times the resistivity: if that element's contact
+  conducts a tenth, each terminal's layer is 1.5 % more resistive, 0.39 micro-ohm in all). Together 0.5 to
+  0.6 of the 0.74. Neither has been put into the model and run, and how FiQuS's notch enters the contact is
+  read from its description, not from its input.
 - **2D at the converged mesh: a wider near field buys iterations, not time.** The compressed 2D solve factorises
   the near part of M, which is the H-matrix's inadmissible blocks; larger leaves (or a smaller eta) widen it.
   14 T block coil with its yoke, first steps of the ramp, 4 threads, machine otherwise idle:
@@ -61,7 +86,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   it did not, from an estimate of "16 times as many pairs" that was never counted. Counted: 9 million pairs at
   60 x 8 against 13 million at 30 x 8 (the elements shrink and the turns do not, so a radius of one element
   size holds fewer turns). What takes the memory is the factorisation of the preconditioner, 10 GB (848
-  million entries). Results of the run: below, when it has ended.
+  million entries). Results of the run: 0.48.0 above.
 - **`em3d.cables`: `stack_cable`, `roebel_paths`, `roebel_cable`, `ribbon_strands`** (flat strands along z, one
   period with a seam; strands whose width varies through `XL`, `XR`). The research code's meshes, node for
   node. `info["direction"]` is the direction ALONG each strand, which is not the cable's axis in a crossover:
