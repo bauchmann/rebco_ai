@@ -33,7 +33,7 @@ if "kcn" in opt:  # Kc inside the Newton iteration (1) or by passes (0); default
     model.kc_newton_tol = float(opt.get("kctol", model.kc_newton_tol))
 th = P3.heat(model, info, dT_max=1.0)
 print(f"{model.mesh.Ne} triangles, {model.N} unknowns ({model.nT} T, {model.npsi} psi, {model.nV} V), {th.heat.N} heat nodes; operator "
-      f"{model.cop.megabytes():.0f} MB; set-up {time.perf_counter() - t0:.1f} s, peak memory {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9:.1f} GB", flush=True)  # fmt: skip
+      f"{model.cop.megabytes():.0f} MB; set-up {time.perf_counter() - t0:.1f} s, peak memory {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1e9 if sys.platform == "darwin" else 1e6):.1f} GB", flush=True)  # fmt: skip
 
 outdir = os.environ.get("REBCO_OUT", ".")  # a cluster job's outputs come back from there
 csv = open(opt.get("out", os.path.join(outdir, "pancake3d.csv")), "w")  # noqa: SIM115  (written to through the run, closed after it)
@@ -66,7 +66,7 @@ with RunReport("pancake3d", purpose="FiQuS Pancake3D benchmark: no-insulation do
 csv.close()
 wall = time.perf_counter() - t1
 print(f"run {wall:.0f} s: {model.nsteps} steps, {model.nrej} redone, {model.stats['newton']} Newton, {model.stats['gmres']} GMRES ({model.stats['gmres_failures']} failed), "
-      f"{model.stats['factorisations']} factorisations, {model.stats.get('thermal_iterations', 0)} coupling passes; peak memory {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9:.1f} GB")  # fmt: skip
+      f"{model.stats['factorisations']} factorisations, {model.stats.get('thermal_iterations', 0)} coupling passes; peak memory {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1e9 if sys.platform == "darwin" else 1e6):.1f} GB")  # fmt: skip
 print(f"{'t (s)':>6} | {'Bz0 (mT) FiQuS / here':>26} | {'V (mV)':>22} | {'W (J)':>24} | {'T turn 10.2 (K)':>18} | {'T max (K)':>18}")
 for r in out:
     o = P3.observables(model, info, r, tubes=tubes)

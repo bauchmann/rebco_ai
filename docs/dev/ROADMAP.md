@@ -152,7 +152,7 @@ loss runs and the cable cases G1 to G7.
       there (`acrontab -l` empty). WAITS for the owner to run the runner again and to make the entry.) GPU jobs in
       the flow, the first CPU job through the box, a GPU test
       of `PointHMatrix.apply_batched`
-- [ ] 2. (waits for 1.) Pancake3D: the defect case on FiQuS's 60 x 8 mesh, as a cluster job; and the ramp on 4 cores, for a
+- [~] 2. (the ramp: done on 4 batch cores, 7755 s against FiQuS's 5332 s, PERFORMANCE; the defect case is running, at t = 40 of 100 s after 2.3 h.) Pancake3D: the defect case on FiQuS's 60 x 8 mesh, as a cluster job; and the ramp on 4 cores, for a
       time on the batch system that FiQuS's 5332 s (4 cores) can be compared with
 - [x] 3. (run on 30 x 4: the voltage is -0.6 to -0.8 % of FiQuS's with both, where it was -2.6 %; the notch's resistivity from
       FiQuS's input on disk, its length from the mesh count.) Pancake3D: the terminal tubes' resistance and the transition notch in the benchmark

@@ -36,7 +36,7 @@ s = io.StringIO(); st = pstats.Stats(pr, stream=s); st.sort_stats("tottime").pri
 s2 = io.StringIO(); pstats.Stats(pr, stream=s2).sort_stats("cumulative").print_stats(30)
 info = dict(case=case, params=p, wall_s=wall, setup_s=getattr(m, "setup_s", None), N=m.N, Ne=m.Ne,
             n_factor=getattr(m, "n_factor", 0), n_gmres=getattr(m, "n_gmres", 0),
-            peak_rss_GB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9, machine=platform.machine(),
+            peak_rss_GB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1e9 if sys.platform == "darwin" else 1e6), machine=platform.machine(),
             numba_threads=os.environ.get("NUMBA_NUM_THREADS"), veclib_threads=os.environ.get("VECLIB_MAXIMUM_THREADS"), **res)
 json.dump(info, open(out + ".json", "w"), indent=1)
 open(out + "_tottime.txt", "w").write(s.getvalue()); open(out + "_cum.txt", "w").write(s2.getvalue())

@@ -48,4 +48,4 @@ for a in aspects:
         ref = Md @ v
         err = float(np.linalg.norm(y - ref) / np.linalg.norm(ref))
     print(f"{a:7g} {ze[-1]:8.3f} {C.n_near / mesh.Ne:9.0f} {near_mb:8.1f} {far_mb:7.1f} {rank:5.1f} {ts:8.1f} {1e3 * tp:10.1f} {err:9.1e} "
-          f"{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9:8.2f}", flush=True)
+          f"{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1e9 if sys.platform == "darwin" else 1e6):8.2f}", flush=True)

@@ -20,6 +20,12 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   the memory from 1.5 GB to 0.37 GB, the run rises from 40 s to 132 s, and the loss agrees to 1.4e-6. Use it
   where the set-up or the memory is the limit; for needles longer than about a metre the preconditioner needs
   work first (`docs/dev/PERFORMANCE.md`).
+- **FiQuS's Pancake3D benchmark at FiQuS's own mesh, on the batch system FiQuS ran on (4 cores): 7755 s against
+  FiQuS's 5332 s.** At equal mesh this code is 1.45 times slower. It is ahead only in that a mesh four times
+  coarser gives the same voltage, energy and temperatures (about 1000 s on the same cores). The results at 60 x 8:
+  field +0.8 %, energy -0.9 %, voltage -2.8 % (without the notch and the terminal tubes), temperatures within 50 mK.
+- **A cluster job that needs more memory than it asked for disappears** (the box says `lost`, with no reason: HTCondor
+  removed it). CERN gives 2 GB per core; ask for what the job needs (`--memory`).
 - **Kc(B) on needles is not helped by this**: the field evaluation (`field.SheetField`) has its own near field by
   the longest edge. With a field-dependent Kc on long needles that part is now the larger cost.
 - **`linalg.hmat_point.PointHMatrix(sub=...)`**: a point may stand for an element with extent (weighted
