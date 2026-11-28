@@ -86,7 +86,7 @@ def _tri_pot(rx, ry, rz, v):
 
 @nb.njit(parallel=True, cache=True)
 def _points(R, v):
-    out = np.empty(len(R))
+    out = np.full(len(R), np.nan)  # nan, not empty: numba ends a thread's share of a parallel loop silently when an iteration raises (0.50.1)
     for i in nb.prange(len(R)):
         out[i] = _tri_pot(R[i, 0], R[i, 1], R[i, 2], v)
     return out
@@ -131,7 +131,7 @@ def _outer(vi, vj, ns, Q):
 @nb.njit(parallel=True, cache=True)
 def _pairs(P, T, area, I, J, ns, Q):
     n = len(I)
-    out = np.empty(n)
+    out = np.full(n, np.nan)  # nan, not empty: numba ends a thread's share of a parallel loop silently when an iteration raises (0.50.1)
     for p in nb.prange(n):
         i = I[p]
         j = J[p]

@@ -144,9 +144,12 @@ Allowed: jobs on HTCondor through the job box under the owner's account, tests a
 Pancake3D, 2D speed, sector symmetry; and the T² cable is to be ported here (D22). Not chosen: the bridged SCSC
 loss runs and the cable cases G1 to G7.
 
-- [~] 1. (code done and tested locally: `submit(gpus=)`, a GPU environment built on demand, `gpu_farfield.py`. BLOCKED: the
-      runner on lxplus has not shown itself in the box since the acrontab entry of 09:20 on 2026-11-28; a test job
-      `hello` waits in the queue. The owner has to look at `~/rebco_ai_jobs.log` on lxplus.) GPU jobs in the flow, the first CPU job through the box, a GPU test
+- [~] 1. (code done and tested locally: `submit(gpus=)`, a GPU environment built on demand, `gpu_farfield.py`. First run of the
+      runner on lxplus, by the owner at 10:29 on 2026-11-28: failed on the Python it chose (3.11.9; the pinned numpy
+      needs 3.12) and had started a venv in the synced EOS home. Both repaired the same morning: the environment is
+      one archive in the box, built from the newest Python on CVMFS (`CLUSTER.md`). The acrontab entry was not
+      there (`acrontab -l` empty). WAITS for the owner to run the runner again and to make the entry.) GPU jobs in
+      the flow, the first CPU job through the box, a GPU test
       of `PointHMatrix.apply_batched`
 - [ ] 2. (waits for 1.) Pancake3D: the defect case on FiQuS's 60 x 8 mesh, as a cluster job; and the ramp on 4 cores, for a
       time on the batch system that FiQuS's 5332 s (4 cores) can be compared with
@@ -158,7 +161,10 @@ loss runs and the cable cases G1 to G7.
 - [x] 6. (`docs/dev/SECTOR_SYMMETRY.md`, with two questions for the owner.) Sector symmetry for the iron: a written proposal only
 - [x] 7. (0.49.0) The T² cable generator into `em3d.cables`
 - [x] 8. (asked while away: "needle elements", a colleague's note.) `kernels.needles`, `Model3D(pair_rule="extruded")`: 0.49.0.
-      Open from the note: preconditioner pattern by width, a needle-aware far field, block-Toeplitz straights
+      **0.50.1: the rule was wrong on stacked tapes with the same mesh** (a division by zero swallowed by the parallel
+      loop; KNOWN_ISSUES 0.50.1), found by the preconditioner comparison below.
+      Open from the note: a needle-aware far field, block-Toeplitz straights. The preconditioner pattern by width
+      is measured (see PERFORMANCE): it loses to the pattern by edge on a stack.
 - [ ] 9. (asked while away) Speed benchmarks against FiQuS, RAT and RAT-EC, 3D first: FiQuS's times are on disk (ramp 5332 s,
       defect 3.1 h, 4 cores on lxplus); ours on the same batch system waits for 1. RAT-EC: its validation cases run in a
       Docker image on HTCondor (GPU); not started, needs the owner's go-ahead to run that image

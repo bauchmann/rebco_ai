@@ -47,7 +47,7 @@ __all__ = ["Iron3D", "IronState", "halbach_remanence"]
 def _single(X, V):
     """int_T dS / (4 pi |x - y|), exact, for the points X (n, 3) and the triangles V (m, 3, 3): (n, m)."""
     n, m = len(X), len(V)
-    out = np.empty((n, m))
+    out = np.full((n, m), np.nan)  # nan, not empty: numba ends a thread's share of a parallel loop silently when an iteration raises (0.50.1)
     for i in nb.prange(n):
         for j in range(m):
             out[i, j] = _tri_pot(X[i, 0], X[i, 1], X[i, 2], V[j]) / (4.0 * np.pi)

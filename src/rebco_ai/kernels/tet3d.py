@@ -127,7 +127,7 @@ def tet_potential_gradient(rx, ry, rz, v):
 def pair_integrals(p, t, vol, I, J, B, w):
     """P_ij = int_i dV int_j dV' / |r - r'| for the pairs (I, J): the rule (B barycentric, w) on i, exact on j."""
     n = len(I)
-    out = np.empty(n)
+    out = np.full(n, np.nan)  # nan, not empty: numba ends a thread's share of a parallel loop silently when an iteration raises (0.50.1)
     nq = len(w)
     for q in nb.prange(n):
         i = I[q]
@@ -178,7 +178,7 @@ def field(p, t, Jt, X):
 def pair_integrals_image(p, t, vol, I, J, M, Rm, tm, B, w):
     """As ``pair_integrals`` with tetrahedron J[q] moved by the map M[q]: x -> Rm[m] x + tm[m] (an image)."""
     n = len(I)
-    out = np.empty(n)
+    out = np.full(n, np.nan)  # nan, not empty: numba ends a thread's share of a parallel loop silently when an iteration raises (0.50.1)
     nq = len(w)
     for q in nb.prange(n):
         i = I[q]
@@ -206,7 +206,7 @@ def triangle_tet_integrals(Pt, Tt, area, Pv, Tv, I, J, M, Rm, tm, NS, Q):
     the 7-point rule Q (barycentric coordinates and weights) on the triangle, cut NS[q] x NS[q] where the two
     are close, and the tetrahedron's potential in closed form."""
     n = len(I)
-    out = np.empty(n)
+    out = np.full(n, np.nan)  # nan, not empty: numba ends a thread's share of a parallel loop silently when an iteration raises (0.50.1)
     for p_ in nb.prange(n):
         i = I[p_]
         j = J[p_]

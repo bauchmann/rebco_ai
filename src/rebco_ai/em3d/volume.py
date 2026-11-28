@@ -433,6 +433,26 @@ class VolumeInductance:
         return self.H.info()["megabytes"] + (self.C.data.nbytes + self.C.indices.nbytes + self.Lnear.data.nbytes + self.Lnear.indices.nbytes) / 1e6
 
 
+class _ScaledLU:
+    """A factorisation of S A S with a diagonal S, used as one of A."""
+
+    def __init__(self, lu, scale):
+        self.lu, self.scale = lu, scale
+
+    def solve(self, v):
+        return self.scale * self.lu.solve(self.scale * v)
+
+
+def _spd_factor(A):
+    """Factorisation of a symmetric positive definite sparse matrix (R + c L_near: both are), scaled to a unit
+    diagonal and without pivoting, with the ordering of the symmetric pattern. On a ball of 18 239 tetrahedra:
+    1.35 s and 30 million entries against 3.4 s and 39 million for the general factorisation, the same solves to
+    2e-13 (``docs/dev/PERFORMANCE.md``, 2026-11-28)."""
+    A = A.tocsc()
+    sc = 1.0 / np.sqrt(A.diagonal())
+    return _ScaledLU(spla.splu((sp.diags(sc) @ A @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
+
+
 class VolumeModel:
     """Linear eddy currents in a volume conductor: R x + L dx/dt = -dPhi/dt, J = W x per tetrahedron.
 
@@ -515,7 +535,7 @@ class VolumeModel:
         self.stats["solves"] += 1
         if not self.compressed:
             return np.linalg.solve(self.R.toarray() + 1j * w * self.L, rhs)
-        lu = spla.splu((self.R + w * self.op.Lnear).tocsc())
+        lu = _spd_factor(self.R + w * self.op.Lnear)
         A = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: self.R @ v + 1j * w * (self.op.apply(np.ascontiguousarray(v.real)) + 1j * self.op.apply(np.ascontiguousarray(v.imag))))
         M = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: lu.solve(np.ascontiguousarray(v.real)) + 1j * lu.solve(np.ascontiguousarray(v.imag)))
         it = [0]
@@ -545,7 +565,7 @@ class VolumeModel:
         from ..linalg.gmres import fgmres
 
         if self._lu is None or max(c / self._lu[0], self._lu[0] / c) > 1.5:
-            self._lu = (c, spla.splu((self.R + c * self.op.Lnear).tocsc()))
+            self._lu = (c, _spd_factor(self.R + c * self.op.Lnear))
             self.stats["factorisations"] += 1
         A = lambda v: c * self.op.apply(v) + self.R @ v
         r0 = rhs - A(x0)  # solve for the correction to the predictor: its right-hand side is small
