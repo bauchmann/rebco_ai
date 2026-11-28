@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.53.1 (the volume solver: a third-order scheme; the step tolerance)
+
+- **`VolumeModel.run(scheme="bdf3")`**: third order from the third step on (one first-order and one second-order
+  step start it, also after every breakpoint). At rtol 1e-4, against exact solutions of the discrete system: a
+  field ramp in 101 steps where "bdf2" takes 207, at half the error; a forced oscillation in 87 steps per period
+  against 244, at a fifth of the error. TEAM 7, five periods: 293 s against 687 s. "bdf2" stays the default.
+  It is not A-stable (stable for the decaying modes of a diffusion problem, which is what this is); steps grow by
+  at most 1.5.
+- **The step tolerance is now relative to the largest state of the run so far**, not of the instant. An
+  oscillating state passes through zero, and a tolerance relative to it there rejected a quarter of the steps.
+  **This changes the steps of every run with an oscillating excitation** (BDF2 on a sinusoid: 244 steps per
+  period instead of 311 at rtol 1e-4, the error against the exact state unchanged at 1.4e-4); a monotonic ramp
+  changes by a few steps.
+- **`rtol` is close to a bound on the error of the state, not a local tolerance** as a variable-order integrator
+  uses it (measured: the state's error is 0.3 to 1 times rtol). An rtol of 1e-3 here and of 1e-5 there are not
+  the same request.
+- **Timings on lxplus batch nodes are 3.4 times those on the development laptop**, core for core
+  (`docs/dev/PERFORMANCE.md`): the figures of this file and that one are the laptop's unless they say otherwise.
+
 ## 0.53.0 (mirror symmetry for the 3D iron; the needle set-up)
 
 - **`Iron3D(p, tet, bh, images=mirror_images(...))`**: the iron in 3D can be meshed as the part in the

@@ -186,9 +186,9 @@ Asked what there is to do while the cluster jobs run; the five candidates, to be
       a needle-aware far field.
 - [x] C. (0.53.0: `Iron3D(images=)`; a half, a quarter, an eighth against the whole 1e-12, with sheets 1e-6. A sector in 3D: refused, `SECTOR_SYMMETRY.md` says what it needs.) Mirror symmetry for the 3D iron (it has no images at all). The owner's "work off the list" covers it;
       the formulation follows the 2D iron's and is written down before it is built.
-- [ ] D. Fewer time steps in the volume solver: a third-order option (TEAM 7 in the time domain takes twice the
+- [x] D. (0.53.1: `scheme="bdf3"`, and the tolerance relative to the run's largest state: TEAM 7's five periods in 293 s and 515 steps, from 912 s and 1535.) Fewer time steps in the volume solver: a third-order option (TEAM 7 in the time domain takes twice the
       steps of RAT-EC's variable-order integrator).
-- [ ] E. On the cluster, what was set aside as too heavy for the laptop: the bridged SCSC loss runs, the cable
+- [~] E. (submitted 16:04: the loss of the sample with bridges every 21 mm at 20 and 50 mT, 42 924 triangles each, 8 cores. NOT submitted: G1 to G7, whose definitions are the cable project's and not in this repository (the owner proposed a cable project the same afternoon); the RAT benchmark needs RAT built on lxplus, not started.) On the cluster, what was set aside as too heavy for the laptop: the bridged SCSC loss runs, the cable
       cases G1 to G7, the RAT multipole benchmark on a GPU against the H-matrix.
 - [ ] F. (standing) The results of the six jobs submitted at 15:20 into PERFORMANCE and KNOWN_ISSUES as they
       arrive: GPU far field, Pancake3D ramp and defect at 60 x 8 on 4 cores, the sphere on 4 and 8 cores, TEAM 7

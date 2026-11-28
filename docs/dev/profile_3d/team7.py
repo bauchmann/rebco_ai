@@ -60,10 +60,11 @@ if "transient" in opt:
     T = 1.0 / f
     model.stats["gmres"] = 0
     t4 = time.perf_counter()
-    rec = model.run(n * T, source_currents=lambda t: [np.sin(2 * np.pi * f * t)], dt_max=T / 100, rtol=float(opt.get("rtol", 1e-4)), scheme=opt.get("scheme", "bdf2"), record_all=True)
+    rec = model.run(n * T, source_currents=lambda t: [np.sin(2 * np.pi * f * t)], dt_max=T / 100, rtol=float(opt.get("rtol", 1e-4)), scheme=opt.get("scheme", "bdf2"), record_all=True,
+                    record=[(n - 1) * T, n * T])  # a step lands on the start of the last period: its mean is over exactly one
     t5, its = time.perf_counter(), model.stats["gmres"]
     tt, PP = np.array([r["t"] for r in rec]), np.array([r["P"] for r in rec])
-    last = tt >= (n - 1) * T - 1e-12
+    last = tt >= (n - 1) * T * (1 - 1e-12)
     mean = np.trapezoid(PP[last], tt[last]) / (tt[last][-1] - tt[last][0])
     Pf = model.power(model.frequency(f, source_currents=[1.0]))
     print(f"transient, {n:g} periods of 50 Hz: {t5 - t4:.1f} s, {model.stats['steps']} steps ({model.stats['rejected']} rejected), {(t5 - t4) / model.stats['steps']:.3f} s per step, "
