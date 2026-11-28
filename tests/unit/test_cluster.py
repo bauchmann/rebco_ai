@@ -106,11 +106,12 @@ def test_condor_submit_file_and_a_lost_job(tmp_path, job_files):
     fake = tmp_path / "bin"
     fake.mkdir()
     (fake / "condor_submit").write_text("#!/bin/bash\necho 'Submitting job(s).'\necho '1 job(s) submitted to cluster 4242.'\n")
-    (fake / "condor_q").write_text("#!/bin/bash\n[ -f \"$(dirname \"$0\")/gone\" ] || echo 2\n")
+    (fake / "condor_q").write_text("#!/bin/bash\nd=$(dirname \"$0\")\n[ -f \"$d/held\" ] && { echo '5 memory usage exceeded request_memory'; exit 0; }\n[ -f \"$d/gone\" ] || echo '2 undefined'\n")
+    (fake / "condor_rm").write_text("#!/bin/bash\ntouch \"$(dirname \"$0\")/removed_$1\"\n")
     (fake / "broken").write_text("#!/bin/bash\necho 'ERROR: no schedd' >&2\nexit 1\n")
     for f in fake.iterdir():
         f.chmod(f.stat().st_mode | stat.S_IEXEC)
-    condor = cluster.Condor(submit=str(fake / "condor_submit"), queue=str(fake / "condor_q"))
+    condor = cluster.Condor(submit=str(fake / "condor_submit"), queue=str(fake / "condor_q"), rm=str(fake / "condor_rm"))
     jid = cluster.submit(box, ["python3", "run.py", "0"], name="big", cpus=16, memory_gb=48, hours=20, files=job_files)
     assert cluster.run(box, work, condor, log=lambda s: None) == {jid: "submitted"}
     sub = (work / f"{jid}.sub").read_text()
@@ -119,9 +120,24 @@ def test_condor_submit_file_and_a_lost_job(tmp_path, job_files):
     st = json.loads((box / "claimed" / jid / "status.json").read_text())
     assert st["handle"] == {"cluster": 4242} and st["state"] == "submitted"
     assert cluster.run(box, work, condor, log=lambda s: None) == {} and cluster.status(box)[0]["state"] == "submitted"
+    assert cluster.status(box)[0]["batch"] == "running"  # what the batch system says of it: idle, running
     (fake / "gone").write_text("")  # the queue no longer has it, and no EXIT was written
     assert cluster.run(box, work, condor, grace=3600.0, log=lambda s: None) == {}
     assert cluster.run(box, work, condor, grace=0.0, log=lambda s: None) == {jid: "lost"}
+    # A job that the batch system holds (too much memory, a file it could not reach) stays in its queue for ever
+    # and would look "submitted": it is failed with the batch system's reason and taken out of the queue. (The
+    # first long job through the box, 2026-11-28, sat there for 90 minutes with nothing to tell it from a slow one.)
+    jh = cluster.submit(box, ["true"], name="hungry")
+    assert cluster.run(box, work, condor, log=lambda s: None)[jh] == "submitted"
+    (fake / "gone").unlink()
+    (fake / "held").write_text("")
+    said_h = []
+    assert cluster.run(box, work, condor, log=said_h.append)[jh] == "failed"
+    sth = next(j for j in cluster.status(box) if j["id"] == jh)
+    assert sth["state"] == "failed" and "memory usage exceeded" in sth["error"] and "held by the batch system" in said_h[-1]
+    assert (fake / "removed_4242").exists()
+    (fake / "held").unlink()
+    (fake / "gone").write_text("")
     # A submission that fails: the job goes back to the queue and the next passes try again (HTCondor at CERN
     # refuses for minutes at a time: "store_cred ... The credmon did not process credentials", the first job
     # ever sent through the box); said once, not at every pass. After the last attempt it is a failed job with

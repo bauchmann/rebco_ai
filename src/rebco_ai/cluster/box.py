@@ -196,8 +196,8 @@ class Condor:
 
     FLAVOURS = (("espresso", 1 / 3), ("microcentury", 1.0), ("longlunch", 2.0), ("workday", 8.0), ("tomorrow", 24.0), ("testmatch", 72.0), ("nextweek", 168.0))
 
-    def __init__(self, submit="condor_submit", queue="condor_q", extra=()):
-        self.submit, self.queue, self.extra = submit, queue, list(extra)
+    def __init__(self, submit="condor_submit", queue="condor_q", extra=(), rm="condor_rm"):
+        self.submit, self.queue, self.extra, self.rm = submit, queue, list(extra), rm
 
     def submit_file(self, job, jobdir, results, work):
         flavour = next((n for n, h in self.FLAVOURS if job["hours"] <= h), "nextweek")
@@ -230,14 +230,36 @@ class Condor:
             raise RuntimeError(f"condor_submit failed ({out.returncode}): {out.stdout.strip()} {out.stderr.strip()}")
         return dict(cluster=int(m.group(1)))
 
-    def alive(self, handle):
-        """True while the cluster is in the queue; True also when the queue cannot be asked (the EXIT file, not
-        this, says that a job has ended: a schedd that does not answer must not fail a running job)."""
+    STATES = (("1", "idle"), ("2", "running"), ("3", "removed"), ("4", "completed"), ("5", "held"), ("6", "transferring"), ("7", "suspended"))
+
+    def state(self, handle):
+        """(what the batch system says of the job, a reason): "idle" (waiting for a machine), "running", "held"
+        (stopped by the batch system, with its reason: it stays in the queue for ever, and is not running),
+        "gone" (no longer in the queue), or "unknown" when the queue cannot be asked (a schedd that does not
+        answer must not fail a running job: the EXIT file, not this, says that a job has ended)."""
         try:
-            out = subprocess.run([self.queue, str(handle["cluster"]), "-af", "JobStatus"], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, check=False)
+            out = subprocess.run([self.queue, str(handle["cluster"]), "-af", "JobStatus", "HoldReason"], capture_output=True, text=True, timeout=120,
+                                 stdin=subprocess.DEVNULL, check=False)  # fmt: skip
         except (OSError, subprocess.SubprocessError, KeyError):
-            return True
-        return out.returncode != 0 or bool(out.stdout.strip())
+            return "unknown", ""
+        if out.returncode != 0:
+            return "unknown", ""
+        line = out.stdout.strip().splitlines()[0].strip() if out.stdout.strip() else ""
+        if not line:
+            return "gone", ""
+        code, _, why = line.partition(" ")
+        name = dict(self.STATES).get(code, "running")  # anything else in the queue: taken as there
+        return name, (why.strip() if name == "held" and why.strip() != "undefined" else "")
+
+    def alive(self, handle):
+        return self.state(handle)[0] != "gone"
+
+    def remove(self, handle):
+        """Take a job out of the queue (a held one would stay there)."""
+        try:
+            subprocess.run([self.rm, str(handle["cluster"])], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, check=False)
+        except (OSError, subprocess.SubprocessError, KeyError):
+            pass
 
 
 def _status_of(d):
@@ -310,16 +332,27 @@ def run(box, work, executor=None, grace=1800.0, log=print, keep_days=30.0, submi
         if ex.exists():
             code = ex.read_text().strip()
             st.update(state="done" if code == "0" else "failed", exit=code, ended=time.time())
-        elif executor.alive(st.get("handle", {})):
-            st["seen"] = time.time()
-        elif time.time() - st.get("seen", st.get("claimed", 0.0)) > grace:
-            st.update(state="lost", ended=time.time())
         else:
-            continue
+            handle = st.get("handle", {})
+            batch, why = executor.state(handle) if hasattr(executor, "state") else (("running" if executor.alive(handle) else "gone"), "")
+            if batch == "held":
+                # The batch system has stopped the job (too much memory, a file it could not reach): it would sit
+                # in the queue for ever and look "submitted". It is failed with the batch system's reason.
+                st.update(state="failed", error=f"held by the batch system: {why or 'no reason given'}", ended=time.time(), batch=batch)
+                executor.remove(handle)
+            elif batch != "gone":
+                st["seen"] = time.time()
+                if st.get("batch") == batch and batch != "unknown":
+                    continue  # nothing new to write (the box is synced: no file is rewritten for nothing)
+                st["batch"] = batch if batch != "unknown" else st.get("batch", "unknown")
+            elif time.time() - st.get("seen", st.get("claimed", 0.0)) > grace:
+                st.update(state="lost", ended=time.time())
+            else:
+                continue
         _write_atomic(d / "status.json", json.dumps(st, indent=1))
         if st["state"] != "submitted":
             touched[d.name] = st["state"]
-            log(f"{d.name}: {st['state']}" + (f" (exit {st.get('exit')})" if "exit" in st else ""))
+            log(f"{d.name}: {st['state']}" + (f" (exit {st.get('exit')})" if "exit" in st else "") + (f" ({st['error']})" if st.get("error") else ""))
     if keep_days:
         hist = box / "history.csv"
         for d in sorted((box / "claimed").iterdir()):
@@ -363,5 +396,6 @@ def status(box):
         state = st.get("state", "claimed")
         if state == "submitted" and ex.exists():  # ended, and the runner has not passed yet
             state = "done" if ex.read_text().strip() == "0" else "failed"
-        out.append(dict(job, state=state, exit=st.get("exit", ex.read_text().strip() if ex.exists() else None), log_tail=tail))
+        out.append(dict(job, state=state, exit=st.get("exit", ex.read_text().strip() if ex.exists() else None), log_tail=tail,
+                        batch=st.get("batch") if state == "submitted" else None, error=st.get("error")))
     return sorted(out, key=lambda j: j["id"])

@@ -37,7 +37,8 @@ def main(argv=None):
         run(a.box, a.work, Condor() if a.executor == "condor" else Local(wait=False), keep_days=a.keep_days)
     else:
         for j in status(a.box):
-            print(f"{j['id']:48s} {j['state']:10s} {j.get('exit') or '':>4} {j['code']:16s} " + (j.get("log_tail") or [""])[-1][:80])
+            state = j["state"] + (f" ({j['batch']})" if j.get("batch") else "")  # submitted (idle): waiting for a machine; (running)
+            print(f"{j['id']:48s} {state:20s} {j.get('exit') or '':>4} {j['code']:16s} " + (j.get("error") or (j.get("log_tail") or [""])[-1])[:80])
     return 0
 
 
