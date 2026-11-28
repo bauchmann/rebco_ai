@@ -156,6 +156,54 @@ def test_runner_script_runs_a_pass(tmp_path, job_files):
     assert "exit 0" in (box / "setup" / "LAST_PASS").read_text()
 
 
+def test_runner_points_the_jobs_at_the_environment_archive(tmp_path):
+    """The environment is one archive in the box, ``env/jobs-<hash of the pinned versions>.tgz``, which the job
+    unpacks into its own scratch (a venv of thousands of files is neither synced to a laptop nor imported file by
+    file over EOS). Here the archive is a stand-in, a ``bin/python`` that starts this test's interpreter and leaves
+    a mark: the runner must find it under the name it would have built, write ``env.sh``, and the job must run the
+    archive's Python and nothing else. An archive that cannot be unpacked fails the job without running it."""
+    import hashlib
+    import subprocess
+    import tarfile
+    import time
+
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "run.py").write_text("import os, shutil\nopen(os.path.join(os.environ['REBCO_OUT'], 'which.txt'), 'w').write(shutil.which('python') + ' ' + os.environ.get('FROM_ARCHIVE', 'no'))\n")
+    box = tmp_path / "box"
+    jid = cluster.submit(box, ["python", "run.py"], name="archive", files=[src / "run.py"])
+    (box / "setup" / "config.sh").write_text(f'EXECUTOR=local\nWORK="{tmp_path / "work"}"\nPYTHON="{sys.executable}"\n')
+    stand_in = tmp_path / "venv" / "bin"
+    stand_in.mkdir(parents=True)
+    (stand_in / "python").write_text(f'#!/bin/bash\nFROM_ARCHIVE=yes exec "{sys.executable}" "$@"\n')
+    (stand_in / "python").chmod(0o755)
+    want = hashlib.sha256((box / "setup" / "requirements.txt").read_bytes()).hexdigest()[:16]
+    (box / "env").mkdir()
+    with tarfile.open(box / "env" / f"jobs-{want}.tgz", "w:gz") as tar:
+        tar.add(tmp_path / "venv", arcname=".")
+    call = lambda: subprocess.run(["/bin/bash", str(box / "setup" / "runner.sh")], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, check=False)
+
+    def wait(j):
+        for _ in range(300):
+            if (box / "results" / j / "EXIT").exists():
+                return (box / "results" / j / "EXIT").read_text().strip()
+            time.sleep(0.1)
+        return None
+
+    out = call()
+    assert out.returncode == 0 and f"{jid}: submitted" in out.stdout, out.stdout + out.stderr
+    assert f"jobs-{want}.tgz" in (box / "env.sh").read_text()
+    assert wait(jid) == "0", (box / "results" / jid / "log.txt").read_text()
+    which, mark = (box / "results" / jid / "which.txt").read_text().split()
+    assert which.endswith("/env/bin/python") and "rebco_job." in which and mark == "yes"  # the archive's, in the job's scratch
+    # a broken archive: the command is not run with whatever Python the machine has
+    (box / "env" / f"jobs-{want}.tgz").write_bytes(b"not an archive")
+    bad = cluster.submit(box, ["python", "run.py"], name="broken", files=[src / "run.py"])
+    assert f"{bad}: submitted" in call().stdout
+    assert wait(bad) == "97" and "the command was not run" in (box / "results" / bad / "log.txt").read_text()
+    assert not (box / "results" / bad / "which.txt").exists()
+
+
 def test_finished_jobs_are_cleared_after_their_time(tmp_path, job_files):
     """30 days after a job has ended (decided 2026-11-28) the runner removes its directory in ``claimed`` and its
     files in the work directory. A line in ``history.csv`` remains and the results are not touched; a job that

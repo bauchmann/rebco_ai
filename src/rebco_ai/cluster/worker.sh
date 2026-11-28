@@ -15,7 +15,8 @@ export PYTHONPATH="$SCRATCH/code${PYTHONPATH:+:$PYTHONPATH}" REBCO_OUT="$SCRATCH
 # the box's environment: the one with cupy for a job that asked for a GPU, if the runner has built it
 ENVSH="$JOBDIR/../../env.sh"
 grep -qs '"gpus": [1-9]' "$JOBDIR/job.json" && [ -f "$JOBDIR/../../env-gpu.sh" ] && ENVSH="$JOBDIR/../../env-gpu.sh"
-[ -f "$ENVSH" ] && source "$ENVSH"
+ENV_FAILED=""
+if [ -f "$ENVSH" ]; then source "$ENVSH" || ENV_FAILED=1; fi
 
 put() {  # put FILE RELATIVE_NAME
     local dst="$RESULTS/$2"
@@ -42,8 +43,12 @@ echo "[worker] $(date) host=$(hostname) cpus=$CPUS job=$(basename "$JOBDIR") env
 echo "[worker] $CMD" >> "$SCRATCH/log.txt"
 ( while true; do sleep "${PUSH_S:-300}"; push; done ) &
 PUSHER=$!
-bash -c "$CMD" >> "$SCRATCH/log.txt" 2>&1
-rc=$?
+if [ -n "$ENV_FAILED" ]; then   # never with whatever Python the node happens to have
+    echo "[worker] the environment ($ENVSH) could not be set up: the command was not run" >> "$SCRATCH/log.txt"; rc=97
+else
+    bash -c "$CMD" >> "$SCRATCH/log.txt" 2>&1
+    rc=$?
+fi
 kill "$PUSHER" 2>/dev/null; wait "$PUSHER" 2>/dev/null
 echo "[worker] $(date) exit code $rc" >> "$SCRATCH/log.txt"
 push

@@ -5,20 +5,22 @@
 #   acrontab line:   */5 * * * * lxplus.cern.ch bash /eos/.../rebco_ai_jobs/setup/runner.sh >> $HOME/rebco_ai_jobs.log 2>&1
 #
 # What a pass does:
-#   1. the environment: a venv with the versions pinned in setup/requirements.txt, in ENV_ROOT/<hash of that
-#      file>. If it is not there it is built (minutes, once per change of the file), and <box>/env.sh, which
-#      every job sources, is pointed at it. Change the pinned versions and the next pass builds the new one;
-#      jobs that are running keep theirs.
-#   2. `python -m rebco_ai.cluster run` with the code in setup/code: claims the jobs that are READY, submits
-#      them, closes those that have ended.
-# Settings: setup/config.sh (ENV_ROOT, WORK, PYTHON, EXECUTOR, ENV_ACTIVATE, KEEP_DAYS), written once with its defaults
+#   1. the environment: a venv with the versions pinned in setup/requirements.txt, kept as ONE archive in the box,
+#      <box>/env/jobs-<hash of that file>.tgz. If it is not there it is built in local scratch (minutes, once per
+#      change of the file) and packed, and <box>/env.sh, which every job sources, is pointed at it: a job unpacks
+#      the archive into its own scratch. Change the pinned versions and the next pass builds the new archive.
+#      Why an archive: a venv is thousands of files, and the box (and the owner's EOS home) is synced to a
+#      laptop; and a worker that imports numpy, scipy and numba file by file over EOS is slow. A venv made from
+#      a Python on CVMFS can be moved: its bin/python is a link to that Python, which every worker has.
+#   2. `python -m rebco_ai.cluster run` with the code in setup/code (it needs the standard library only): claims
+#      the jobs that are READY, submits them, closes those that have ended.
+# Settings: setup/config.sh (WORK, PYTHON, EXECUTOR, ENV_ACTIVATE, KEEP_DAYS), written once with its defaults
 # explained and never overwritten.
 set -u
 SETUP=$(cd "$(dirname "$0")" && pwd)
 BOX=$(dirname "$SETUP")
-ENV_ROOT="$(dirname "$BOX")/$(basename "$BOX")_env"   # beside the box, NOT in it: a venv is thousands of files, and the box is synced
 WORK="$HOME/rebco_ai_jobs_work"                       # submit files and the batch system's logs (AFS at CERN)
-PYTHON=""                                             # the interpreter the venv is made from; empty: the first found below
+PYTHON=""                                             # the interpreter the venv is made from; empty: the newest found below
 EXECUTOR=condor
 ENV_ACTIVATE=""                                       # an existing environment's activate script: nothing is built then
 KEEP_DAYS=30                                          # finished jobs lose their directory in claimed/ after this many days (0: never); results stay
@@ -40,54 +42,96 @@ pass() {
     fi
     trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 
-    ensure_env() {   # ensure_env NAME REQUIREMENTS...: prints the activate script of the environment built from them
-        local name=$1; shift
-        if [ -n "$ENV_ACTIVATE" ]; then echo "$ENV_ACTIVATE"; return 0; fi
-        local want ENV
-        want=$(cat "$@" | (command -v sha256sum >/dev/null && sha256sum || shasum -a 256) | cut -c1-16)
-        ENV="$ENV_ROOT/$want"
-        if [ ! -f "$ENV/OK" ]; then
-            if [ -z "$PYTHON" ]; then   # 3.11 or later, under a path that every worker node has: CVMFS first
-                for c in /cvmfs/sft.cern.ch/lcg/releases/Python/3.1[1-9]*/x86_64-el9-gcc1*-opt/bin/python3 "$(command -v python3.13)" "$(command -v python3.12)" "$(command -v python3.11)"; do
-                    [ -x "$c" ] && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && { PYTHON=$c; break; }
-                done
-            fi
-            [ -n "$PYTHON" ] || { echo "[runner] $(date) no Python 3.11 or later found: set PYTHON in $SETUP/config.sh" >&2; return 1; }
-            echo "[runner] $(date) building the $name environment $ENV from $PYTHON" >&2
-            echo "[runner] $(date) $(hostname): building the $name environment (some minutes) ..." >> "$BOX/runner.log"   # at once: the pass's own messages come at its end
-            rm -rf "$ENV" && mkdir -p "$ENV_ROOT" && "$PYTHON" -m venv "$ENV" \
-                && "$ENV/bin/python" -m pip install --quiet --upgrade pip >&2 \
-                && "$ENV/bin/python" -m pip install --quiet -r "${@: -1}" >&2 \
-                && "$ENV/bin/python" -c 'import numba, numpy, scipy, sys; print("[runner] python", sys.version.split()[0], "numpy", numpy.__version__, "scipy", scipy.__version__, "numba", numba.__version__)' >&2 \
-                && { "$ENV/bin/python" -m pip list 2>/dev/null | grep -i "^cupy" | sed 's/^/[runner] /' >&2; cat "$@" > "$ENV/requirements.txt"; touch "$ENV/OK"; } \
-                || { echo "[runner] $(date) the $name environment could not be built" >&2; return 1; }
-        fi
-        echo "$ENV/bin/activate"
+    # Pythons, newest first, under a path that every worker node has (CVMFS), then what the login node has. The
+    # pinned versions say which they need ("# python>=3.12" in setup/requirements.txt): the first run took
+    # 3.11.9, the first in the alphabet, and the pinned numpy has no build for it.
+    pythons() {
+        if [ -n "$PYTHON" ]; then echo "$PYTHON"; return; fi
+        ls -d /cvmfs/sft.cern.ch/lcg/releases/Python/3.*/x86_64-el9-gcc1*-opt/bin/python3 2>/dev/null | sort -V -r
+        for v in 3.15 3.14 3.13 3.12 3.11; do command -v "python$v" 2>/dev/null; done
     }
-    point() {   # point FILE ACTIVATE: what a job sources (cluster/worker.sh); rewritten only when it changes
-        local new="# written by setup/runner.sh; sourced by the jobs
+    at_least() {   # at_least PYTHON MAJOR.MINOR
+        [ -x "$1" ] && "$1" -c "import sys; sys.exit(sys.version_info[:2] < tuple(int(v) for v in '$2'.split('.')))" 2>/dev/null
+    }
+    ensure_env() {   # ensure_env SLUG NAME REQUIREMENTS...: prints the archive of the environment built from them
+        local slug=$1 name=$2; shift 2
+        local want ARCH need tmp c ok=""
+        want=$(cat "$@" | (command -v sha256sum >/dev/null && sha256sum || shasum -a 256) | cut -c1-16)
+        ARCH="$BOX/env/$slug-$want.tgz"
+        if [ ! -f "$ARCH" ]; then
+            need=$(cat "$@" | sed -n 's/^# *python>=\([0-9.]*\).*/\1/p' | head -1); need=${need:-3.11}
+            tmp=$(mktemp -d "${TMPDIR:-/tmp}/rebco_env_build.XXXXXX") || { echo "[runner] no scratch directory for the build" >&2; return 1; }
+            echo "[runner] $(date) $(hostname): building the $name environment (some minutes) ..." >> "$BOX/runner.log"   # at once: the pass's own messages come at its end
+            for c in $(pythons); do
+                at_least "$c" "$need" || continue
+                echo "[runner] $(date) building the $name environment in $tmp from $c" >&2
+                rm -rf "$tmp/venv"
+                "$c" -m venv "$tmp/venv" \
+                    && "$tmp/venv/bin/python" -m pip install --quiet --no-cache-dir --upgrade pip >&2 \
+                    && "$tmp/venv/bin/python" -m pip install --quiet --no-cache-dir -r "${@: -1}" >&2 \
+                    && "$tmp/venv/bin/python" -c 'import numba, numpy, scipy, sys; print("[runner] python", sys.version.split()[0], "numpy", numpy.__version__, "scipy", scipy.__version__, "numba", numba.__version__)' >&2 \
+                    && { ok=$c; break; }
+                echo "[runner] $(date) not with $c; trying the next Python" >&2
+            done
+            if [ -z "$ok" ]; then
+                rm -rf "$tmp"
+                echo "[runner] $(date) the $name environment could not be built (it needs Python $need or later: set PYTHON in $SETUP/config.sh)" >&2
+                return 1
+            fi
+            "$tmp/venv/bin/python" -m pip list 2>/dev/null | grep -i "^cupy" | sed 's/^/[runner] /' >&2
+            cat "$@" > "$tmp/venv/requirements.txt"; echo "$ok" > "$tmp/venv/BUILT_FROM"
+            mkdir -p "$BOX/env" && tar -czf "$tmp/env.tgz" -C "$tmp/venv" . && cp "$tmp/env.tgz" "$ARCH.inflight" && mv -f "$ARCH.inflight" "$ARCH" \
+                || { rm -rf "$tmp" "$ARCH.inflight"; echo "[runner] $(date) the $name environment could not be written to $ARCH" >&2; return 1; }
+            echo "[runner] $(date) $(basename "$ARCH"): $(du -m "$tmp/env.tgz" | cut -f1) MB" >&2
+            rm -rf "$tmp"
+            for old in "$BOX/env/$slug"-*.tgz; do [ "$old" != "$ARCH" ] && rm -f "$old"; done
+        fi
+        echo "$ARCH"
+    }
+    point() {   # point FILE ARCHIVE_OR_ACTIVATE: what a job sources (cluster/worker.sh); rewritten only when it changes
+        local new
+        if [ "${2%.tgz}" != "$2" ]; then   # an archive: unpacked into the job's own scratch (the worker's $SCRATCH), gone with it
+            new="# written by setup/runner.sh; sourced by the jobs
+unset PYTHONHOME
+REBCO_ENV=\"\${SCRATCH:-\${_CONDOR_SCRATCH_DIR:-\${TMPDIR:-/tmp}}}/env\"
+mkdir -p \"\$REBCO_ENV\" && tar -xzf \"$2\" -C \"\$REBCO_ENV\" && [ -x \"\$REBCO_ENV/bin/python\" ] || { echo \"[env] $2 could not be unpacked into \$REBCO_ENV\" >&2; return 1; }
+export VIRTUAL_ENV=\"\$REBCO_ENV\" PATH=\"\$REBCO_ENV/bin:\$PATH\"
+export NUMBA_CACHE_DIR=\${_CONDOR_SCRATCH_DIR:-\${TMPDIR:-/tmp}}/numba_cache"
+        else
+            new="# written by setup/runner.sh; sourced by the jobs
 unset PYTHONHOME
 source \"$2\"
 export NUMBA_CACHE_DIR=\${_CONDOR_SCRATCH_DIR:-\${TMPDIR:-/tmp}}/numba_cache"
+        fi
         if [ "$(cat "$1" 2>/dev/null)" != "$new" ]; then
             printf '%s\n' "$new" > "$1.inflight" && mv -f "$1.inflight" "$1"
             echo "[runner] $(date) $(basename "$1") now points at $2"
         fi
     }
-    ACT=$(ensure_env "jobs'" "$SETUP/requirements.txt") || { echo "[runner] jobs stay in the queue"; exit 1; }
+    if [ -n "$ENV_ACTIVATE" ]; then
+        ACT=$ENV_ACTIVATE
+    else
+        ACT=$(ensure_env jobs "jobs'" "$SETUP/requirements.txt") || { echo "[runner] jobs stay in the queue"; exit 1; }
+    fi
     point "$BOX/env.sh" "$ACT"
     # jobs that ask for a GPU get an environment with cupy as well, built when the first of them is waiting
-    if grep -lqs '"gpus": [1-9]' "$BOX"/queue/*/job.json; then
-        if GACT=$(ensure_env "GPU jobs'" "$SETUP/requirements.txt" "$SETUP/requirements-gpu.txt"); then
+    if [ -z "$ENV_ACTIVATE" ] && grep -lqs '"gpus": [1-9]' "$BOX"/queue/*/job.json; then
+        if GACT=$(ensure_env gpu "GPU jobs'" "$SETUP/requirements.txt" "$SETUP/requirements-gpu.txt"); then
             point "$BOX/env-gpu.sh" "$GACT"
         else
             echo "[runner] jobs that ask for a GPU would run without cupy: they stay in the queue until this is repaired"
             mkdir -p "$BOX/held" && for j in $(grep -ls '"gpus": [1-9]' "$BOX"/queue/*/job.json); do mv "$(dirname "$j")" "$BOX/held/" 2>/dev/null; done
         fi
     fi
-    ENV_ACTIVATE=$ACT
-    source "$ENV_ACTIVATE"
-    PYTHONPATH="$SETUP/code" python -m rebco_ai.cluster run --box "$BOX" --work "$WORK" --executor "$EXECUTOR" --keep-days "$KEEP_DAYS"
+    # the pass itself needs the standard library only
+    if [ -n "$ENV_ACTIVATE" ]; then
+        source "$ENV_ACTIVATE"; RUNPY=python
+    else
+        RUNPY=""
+        for c in $(pythons); do at_least "$c" 3.11 && { RUNPY=$c; break; }; done
+        [ -n "$RUNPY" ] || { echo "[runner] $(date) no Python 3.11 or later found for the pass: set PYTHON in $SETUP/config.sh"; exit 1; }
+    fi
+    PYTHONPATH="$SETUP/code" "$RUNPY" -m rebco_ai.cluster run --box "$BOX" --work "$WORK" --executor "$EXECUTOR" --keep-days "$KEEP_DAYS"
 }
 out=$(pass 2>&1)
 rc=$?

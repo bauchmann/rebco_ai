@@ -35,9 +35,8 @@ def _code_version():
 CONFIG = """# Settings of the runner (setup/runner.sh). Written once; edit it, it is not overwritten.
 # Every line is commented out: these are the defaults.
 #
-# ENV_ROOT=/eos/user/r/rebcoai/rebco_ai_jobs_env   # where the environments are built: beside the box, never in it
 # WORK=$HOME/rebco_ai_jobs_work                    # submit files and the batch system's logs (on AFS)
-# PYTHON=/cvmfs/.../bin/python3                    # the interpreter the venv is made from (3.11 or later, the same path on every worker)
+# PYTHON=/cvmfs/.../bin/python3                    # the interpreter the venv is made from (the same path on every worker); default: the newest on CVMFS
 # EXECUTOR=condor                                  # or local: jobs run as processes on the machine that runs the runner
 # ENV_ACTIVATE=/path/to/venv/bin/activate          # use this environment and build none
 # KEEP_DAYS=30                                    # finished jobs lose their directory in claimed/ after this many days (0: never); results stay
@@ -45,7 +44,8 @@ CONFIG = """# Settings of the runner (setup/runner.sh). Written once; edit it, i
 
 README = """# rebco_ai job box
 
-Jobs for HTCondor go through this folder (rebco_ai, docs/dev/CLUSTER.md). It is synced: do not put large things here.
+Jobs for HTCondor go through this folder (rebco_ai, docs/dev/CLUSTER.md). It is synced: do not put large things here
+(the one large thing in it is the environment's archive, env/: about 150 MB).
 
     queue/     jobs waiting to be picked up        (written by `python -m rebco_ai.cluster submit --box <this folder> ...`)
     claimed/   jobs the runner has taken, with their state
@@ -53,10 +53,11 @@ Jobs for HTCondor go through this folder (rebco_ai, docs/dev/CLUSTER.md). It is 
     setup/     the runner, the pinned versions of the environment, the runner's own code; refreshed by every submit
     history.csv  one line per job whose directory in claimed/ was removed (30 days after it ended); results stay
     runner.log   what the runner's passes said (a pass with nothing to do says nothing); setup/LAST_PASS: its last sign of life
-    env.sh     what every job sources: written by the runner
+    env/       the Python environment of the jobs, one archive per set of pinned versions: built by the runner
+    env.sh     what every job sources (it unpacks the archive into the job's scratch): written by the runner
 
 On lxplus, as an account that can write here and submit to HTCondor, once:   bash <this folder>/setup/runner.sh
-(the first pass builds the Python environment beside the folder: some minutes), then in `acrontab -e`:
+(the first pass builds the Python environment: some minutes), then in `acrontab -e`:
 
     */5 * * * * lxplus.cern.ch bash <this folder>/setup/runner.sh >> $HOME/rebco_ai_jobs.log 2>&1
 

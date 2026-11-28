@@ -20,7 +20,8 @@ A directory on EOS, which the Mac reaches as a CERNbox folder and lxplus as `/eo
 <box>/queue/<id>/      job.json, code.tgz, worker.sh, payload/, READY     written by `submit`, READY last
 <box>/claimed/<id>/    the same directory, moved here by the runner; + status.json
 <box>/results/<id>/    log.txt, what the job wrote into $REBCO_OUT, EXIT (the exit code, written last)
-<box>/env.sh           optional: sourced by every job (activate a venv, load a view)
+<box>/env/             the jobs' Python environment, one archive per set of pinned versions (built by the runner)
+<box>/env.sh           sourced by every job: unpacks the archive into the job's scratch (written by the runner)
 ```
 
 - **Submit** (`python -m rebco_ai.cluster submit --box BOX --name NAME --cpus 8 --memory 16 --hours 8
@@ -71,21 +72,34 @@ directions; quotas.
    is shown as not available (it "requires AFS subscription to allow SSH access", and the AFS subscription
    was still pending when this was written: to be looked at again). So for now **the runner runs under the
    owner's personal account**: its acrontab, its
-   HTCondor quota, its AFS for the work directory. The box stays on `rebcoai`. The environments are built
-   where the personal account can write (`ENV_ROOT` in the box's `setup/config.sh`: its AFS work area if it
-   has one, else its EOS home, where the folder must be unselected in the CERNBox client or it syncs down).
+   HTCondor quota, its AFS for the work directory. The box stays on `rebcoai`.
 2. **The Python environment on the workers.** DECIDED 2026-11-28 (B. Auchmann, on the question "isn't tight
    control better?"): a venv with pinned versions, those the unit suite passes with
-   (`src/rebco_ai/cluster/requirements.txt`, copied into the box as `setup/requirements.txt`). The runner
-   (`setup/runner.sh`) builds it on lxplus in `<box>_env/<hash of the pinned list>`, BESIDE the box and not in
-   it (a venv is thousands of files and the box is synced to a laptop), and rebuilds it by itself when the list
-   changes; `<box>/env.sh`, which every job sources, always points at the current one. NOT an LCG view: the
-   view the old flow used (LCG_107) has numpy 1.26, and this package already needs numpy 2 (`np.trapezoid`);
+   (`src/rebco_ai/cluster/requirements.txt`, copied into the box as `setup/requirements.txt`). NOT an LCG view:
+   the view the old flow used (LCG_107) has numpy 1.26, and this package already needs numpy 2 (`np.trapezoid`);
    the lower bound in `pyproject.toml` said 1.26 and was never tested, corrected to 2.0. The first proposal
-   here recommended the view from its version list without checking the package against it. Unverified until
-   the first run: which Python of 3.11 or later the runner finds on CVMFS (it looks under
-   `/cvmfs/sft.cern.ch/lcg/releases/Python/`; `PYTHON` in `setup/config.sh` overrides) and that it is there on
-   every worker; that pip reaches PyPI from where the runner runs.
+   here recommended the view from its version list without checking the package against it.
+   **Where the environment is, changed the same day after the first run on lxplus.** As first built, the
+   runner made the venv as a directory beside the box (`<box>_env/<hash>`), and, the runner being the personal
+   account's, in that account's EOS home. Two things were wrong with it. The EOS home is the laptop's synced
+   `~/Documents`, so the venv's thousands of files started arriving on the laptop (3243 files after the pip
+   upgrade alone); and the personal account has no AFS work area to put it in instead. And building on EOS is
+   slow: three minutes to the first error. Now the runner builds the venv in local scratch on the login node,
+   packs it, and keeps **one archive in the box**, `env/jobs-<hash of the pinned list>.tgz` (113 MB); `env.sh`,
+   which every job sources, unpacks it into the job's own scratch (4 s) and puts its `bin` first in the path. A
+   venv made from a Python on CVMFS can be moved, because its `bin/python` is a link to that Python, which every
+   worker has; its console scripts cannot (their first line names the build directory), so a job calls
+   `python -m ...`, never a script of the environment. Nothing outside the box is needed any more, and a worker
+   reads one file from EOS instead of importing numpy, scipy and numba file by file over it. The runner's own
+   pass needs the standard library only and runs with the CVMFS Python directly.
+   **Which Python.** The first run took 3.11.9, the first in the alphabet under
+   `/cvmfs/sft.cern.ch/lcg/releases/Python/`, and failed: the pinned numpy has no build for it. The pinned list
+   now says what it needs (`# python>=3.12`, its first line), and the runner tries the Pythons newest first and
+   goes on to the next if one cannot install the list. `PYTHON` in `setup/config.sh` overrides. pip runs with
+   `--no-cache-dir` (its cache would be in the AFS home, which has filled twice).
+   Tested on the development machine with the local executor and a real build (80 s); with a stand-in archive
+   in the unit suite. Unverified until the next run on lxplus: which Pythons CVMFS holds, and that the archive's
+   Python starts on a worker.
 3. **The scheduler.** DECIDED 2026-11-28 (B. Auchmann): every 5 minutes. In `acrontab -e` of the account that
    owns the box:
    `*/5 * * * * lxplus.cern.ch bash /eos/user/r/rebcoai/rebco_ai_jobs/setup/runner.sh >> $HOME/rebco_ai_jobs.log 2>&1`
@@ -107,6 +121,9 @@ The box exists (`/eos/user/r/rebcoai/rebco_ai_jobs`, synced to the laptop) and h
 
 1. `bash /eos/user/r/rebcoai/rebco_ai_jobs/setup/runner.sh` once by hand. The first pass builds the environment
    (minutes) and says which Python it took; it fails loudly if it finds none or cannot install.
+   **First attempt, 2026-11-28 10:29:** failed after three minutes on the Python it chose (3.11.9) and had
+   started a venv in the synced EOS home (above). `acrontab -l` was empty at that time: the entry made earlier
+   in the day had not been kept (the acron subscription was still being activated), so it has to be made again.
 2. Submit a two-minute job from the laptop, wait for the sync, run the runner again: this is the test of what is
    listed under "not tested" (HTCondor's answer to the submit file, the claim by renaming on EOS, the worker's
    copies back).

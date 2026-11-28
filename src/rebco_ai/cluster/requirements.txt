@@ -1,6 +1,8 @@
-# The versions the cluster's environment is built with (ci/build_cluster_env.sh): those the unit suite passes
+# python>=3.12
+# The versions the cluster's environment is built with (by setup/runner.sh in the job box): those the unit suite passes
 # with on the development machine, 2026-11-28. The cluster runs what is tested, not what a software release
 # happens to hold. To move a version: change it here in a commit, run the suite, rebuild the environment.
+# The first line is read by the runner: the oldest Python these versions have builds for (numpy 2.5 needs 3.12).
 numpy==2.5.5
 scipy==1.18.1
 numba==0.68.1
