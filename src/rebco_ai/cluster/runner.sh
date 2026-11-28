@@ -97,6 +97,6 @@ if [ -n "$out" ]; then
     if [ "$(wc -l < "$BOX/runner.log")" -gt 1000 ]; then tail -n 500 "$BOX/runner.log" > "$BOX/runner.log.inflight" && mv -f "$BOX/runner.log.inflight" "$BOX/runner.log"; fi
 fi
 if [ ! -f "$SETUP/LAST_PASS" ] || [ -n "$(find "$SETUP/LAST_PASS" -mmin +30 2>/dev/null)" ]; then
-    echo "$(date '+%Y-%m-%dT%H:%M:%S') $(hostname) $USER exit $rc" > "$SETUP/LAST_PASS.inflight" && mv -f "$SETUP/LAST_PASS.inflight" "$SETUP/LAST_PASS"
+    echo "$(date '+%Y-%m-%dT%H:%M:%S') $(hostname) ${USER:-$(id -un)} exit $rc" > "$SETUP/LAST_PASS.inflight" && mv -f "$SETUP/LAST_PASS.inflight" "$SETUP/LAST_PASS"
 fi
 exit $rc

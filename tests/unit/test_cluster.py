@@ -138,7 +138,8 @@ def test_runner_script_runs_a_pass(tmp_path, job_files):
     box = tmp_path / "box"
     jid = cluster.submit(box, [sys.executable, "run.py", "0"], name="viarunner", cpus=2, files=job_files)
     (box / "setup" / "config.sh").write_text(f'ENV_ACTIVATE="{activate}"\nEXECUTOR=local\nWORK="{tmp_path / "work"}"\n')
-    call = lambda: subprocess.run(["/bin/bash", str(box / "setup" / "runner.sh")], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, check=False)
+    env = {k: v for k, v in os.environ.items() if k != "USER"}   # a container's root has none: the runner must not need it (it did, 0.49.0)
+    call = lambda: subprocess.run(["/bin/bash", str(box / "setup" / "runner.sh")], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, check=False, env=env)
     out = call()
     assert out.returncode == 0, out.stdout + out.stderr
     assert f"{jid}: submitted" in out.stdout and str(activate) in (box / "env.sh").read_text() and "NUMBA_CACHE_DIR" in (box / "env.sh").read_text()
