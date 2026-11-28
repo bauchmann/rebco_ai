@@ -98,9 +98,22 @@ def test_condor_submit_file_and_a_lost_job(tmp_path, job_files):
     (fake / "gone").write_text("")  # the queue no longer has it, and no EXIT was written
     assert cluster.run(box, work, condor, grace=3600.0, log=lambda s: None) == {}
     assert cluster.run(box, work, condor, grace=0.0, log=lambda s: None) == {jid: "lost"}
+    # A submission that fails: the job goes back to the queue and the next passes try again (HTCondor at CERN
+    # refuses for minutes at a time: "store_cred ... The credmon did not process credentials", the first job
+    # ever sent through the box); said once, not at every pass. After the last attempt it is a failed job with
+    # the batch system's words.
     j2 = cluster.submit(box, ["true"], name="nosched")
-    assert cluster.run(box, work, cluster.Condor(submit=str(fake / "broken")), log=lambda s: None) == {j2: "failed"}
-    assert "no schedd" in json.loads((box / "claimed" / j2 / "status.json").read_text())["error"]
+    broken, said = cluster.Condor(submit=str(fake / "broken")), []
+    assert cluster.run(box, work, broken, log=said.append, submit_attempts=3) == {j2: "queued"}
+    assert (box / "queue" / j2 / "READY").exists() and cluster.status(box)[-1]["state"] == "queued" and "no schedd" in said[0] and len(said) == 1
+    assert cluster.run(box, work, broken, log=said.append, submit_attempts=3) == {j2: "queued"} and len(said) == 1
+    assert cluster.run(box, work, broken, log=said.append, submit_attempts=3) == {j2: "failed"}
+    st2 = json.loads((box / "claimed" / j2 / "status.json").read_text())
+    assert "no schedd" in st2["error"] and st2["submit_attempts"] == 3 and (box / "results" / j2 / "EXIT").read_text() == "submit failed\n"
+    # and one that succeeds at the second attempt
+    j3 = cluster.submit(box, ["true"], name="later")
+    assert cluster.run(box, work, broken, log=lambda s: None) == {j3: "queued"}
+    assert cluster.run(box, work, condor, log=lambda s: None)[j3] == "submitted"
     assert next(n for n, h in cluster.Condor.FLAVOURS if h >= 0.2) == "espresso" and os.access(box / "claimed" / jid / "worker.sh", os.R_OK)
 
 

@@ -213,14 +213,19 @@ def _status_of(d):
     return json.loads(f.read_text()) if f.exists() else {}
 
 
-def run(box, work, executor=None, grace=1800.0, log=print, keep_days=30.0):
+def run(box, work, executor=None, grace=1800.0, log=print, keep_days=30.0, submit_attempts=12):
     """One pass of the runner: claim the jobs that are READY and start them; close the claimed ones whose EXIT
     has appeared in their results; mark as lost those that the executor no longer knows and that have written
     no EXIT ``grace`` seconds after they were last seen. Returns {id: state} for what it touched.
     Safe to call from several places at once: a job is claimed by renaming its directory, which one caller wins.
     keep_days: a job that ended longer ago loses its directory in ``claimed`` (the code tarball, the payload) and
     its files in ``work``; a line in ``<box>/history.csv`` remains, and its results are never touched. None or 0:
-    nothing is deleted."""
+    nothing is deleted.
+    submit_attempts: a job whose submission fails goes back to the queue and is tried again by the next passes,
+    this many times in all (12 passes of five minutes: an hour) before it is a failed job with the batch
+    system's message. HTCondor at CERN refuses submissions now and then for minutes ("store_cred of Kerberos
+    credential failed - The credmon did not process credentials within the timeout period": the first job ever
+    sent through the box met it)."""
     box, work = Path(box), Path(work)
     executor = Local() if executor is None else executor
     for sub in ("queue", "claimed", "results"):
@@ -242,7 +247,18 @@ def run(box, work, executor=None, grace=1800.0, log=print, keep_days=30.0):
             handle = executor.start(job, dst, results, work)
             st = dict(state="submitted", handle=handle, claimed=time.time(), seen=time.time(), executor=type(executor).__name__)
         except Exception as e:  # noqa: BLE001  (whatever the batch system says: the job is marked, not lost)
-            st = dict(state="failed", error=str(e), claimed=time.time())
+            tries = int((dst / "submit_attempts").read_text()) + 1 if (dst / "submit_attempts").exists() else 1
+            if tries < submit_attempts:
+                _write_atomic(dst / "submit_attempts", f"{tries}\n")
+                try:
+                    os.rename(dst, src)  # back to the queue, READY as it was
+                    touched[jid] = "queued"
+                    if tries == 1:  # once, not every five minutes
+                        log(f"{jid}: not submitted ({e}); it stays in the queue and is tried again, {submit_attempts} times in all")
+                    continue
+                except OSError:
+                    pass
+            st = dict(state="failed", error=str(e), claimed=time.time(), submit_attempts=tries)
             _write_atomic(results / "EXIT", "submit failed\n")
         _write_atomic(dst / "status.json", json.dumps(st, indent=1))
         touched[jid] = st["state"]
