@@ -141,3 +141,17 @@ def test_what_a_sector_refuses():
     with pytest.raises(NotImplementedError, match="volume conductor"):
         operators.Images(sector_images(4)).require_diagonal("sheets together with a volume conductor")
     operators.Images(mirror_images("z")).require_diagonal("anything")  # mirrors and translations pass
+
+
+def test_uniform_field_and_mirror_images():
+    """The same condition for mirrors, s R B = B, as a warning (the check is newer than the feature): two tapes side
+    by side, mirror images in the plane x = 0 with an even stream function, admit a field in that plane (the
+    perpendicular field of ``test_two_tapes_by_mirror_image``) and not one along x."""
+    one = rect_mesh(np.linspace(1e-3, 5e-3, 5), np.linspace(-4e-3, 4e-3, 7))
+    model = Model3D(one, LAW, images=mirror_images("x", signs=[1.0]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model.run(lambda t: np.array([0.0, 0.0, 0.02 * t]), 0.2, dt_max=0.1)
+    with pytest.warns(UserWarning, match="does not have the symmetry of the images"):
+        model.run(lambda t: np.array([0.02 * t, 0.0, 0.0]), 0.2, dt_max=0.1)
+    assert [operators.Images(mirror_images("z", signs=[-1.0])).field_mismatch(b) for b in np.eye(3)] == [2.0, 2.0, 0.0]
