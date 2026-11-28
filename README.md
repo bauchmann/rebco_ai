@@ -3,8 +3,10 @@
 Fast, tested solvers for screening currents, coupling currents, AC loss and heat transport in REBCO
 tapes, cables and magnets.
 
-> **Status: scaffold.** The physics is being ported from the research code in
-> github.com/bauchmann/rebco_ai (`striation/`, `sc2d/`). See `docs/dev/ROADMAP.md`.
+> **Status (0.54.0):** the 2D and 3D solvers are ported from the research code in github.com/bauchmann/rebco_ai
+> (`striation/`, `sc2d/`), tested and measured against it. `docs/user/CAPABILITIES.md` lists what there is,
+> `docs/dev/ROADMAP.md` what is being built. Applications (magnets, cables) live in their own repositories and
+> use this package: `docs/user/README.md`.
 
 ## Scope
 

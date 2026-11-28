@@ -1,12 +1,48 @@
 # Usage
 
-Still to be written:
+## Using the package from another project
 
-- installation (Mac, lxplus with the LCG view, a GPU node);
-- the structure of a study: geometry → conductor and material laws → excitation → solver settings →
-  run → report;
-- running locally versus submitting to HTCondor;
-- where results and reports go, and how to find an old run.
+A study or a project of its own (a magnet, the cables: `gitlab.cern.ch/auchmann/rebco_cable`) does not live in
+this repository (decisions D7, D24). It installs the package at a version it names, so that every result says which
+code produced it:
+
+```bash
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.54.0"
+```
+
+(Kerberos: a valid `kinit` is needed for gitlab.cern.ch.) On the development laptop the checkout itself can be
+installed instead, `pip install -e ~/Documents/rebco_ai/code`, when a study needs the code as it is being changed;
+the run report then records the commit. `python -c "import rebco_ai; print(rebco_ai.__version__)"` says what
+is installed; read `KNOWN_ISSUES.md` for that version before trusting a result.
+
+The structure of a study: geometry -> conductor and material laws -> excitation -> solver settings -> run -> run
+report (`DOCUMENTATION_STANDARD.md`: a computation without its report is incomplete). The sections below are in
+that order per kind of model. What is missing in the package (a formulation, a speed problem, a wrong result) is
+reported to this repository's `docs/user/KNOWN_ISSUES.md` and fixed HERE, with a test, not worked around in the
+project.
+
+## Running on the cluster (HTCondor at CERN)
+
+Jobs go through a drop box, a folder that is synced between the laptop and EOS; no login is needed
+(`docs/dev/CLUSTER.md` has the design and its history). On the owner's laptop the box is
+`~/rebcoai/rebco_ai_jobs`; a scheduled job on lxplus picks jobs up every five minutes.
+
+```bash
+python -m rebco_ai.cluster submit --box ~/rebcoai/rebco_ai_jobs --name my_run --cpus 8 --memory 16 --hours 8 --file run.py --file mesh.npz -- python run.py h=5
+```
+
+```bash
+python -m rebco_ai.cluster status --box ~/rebcoai/rebco_ai_jobs
+```
+
+- The job runs the package AS IT IS IN THE SUBMITTING CHECKOUT (it is packed with the job), in an environment
+  with pinned numpy, scipy and numba. Call `python`, never a console script. Files named with `--file` are in the
+  job's working directory; what the job writes into the directory `$REBCO_OUT`, and its output, come back to
+  `<box>/results/<job>/` every five minutes while it runs, and `EXIT` (the exit code) at the end.
+- `--gpus 1` asks for a GPU and an environment with cupy.
+- Thread counts are set to `--cpus`. **A batch core is about 3.4 times slower than a core of the laptop** for this
+  code (`docs/dev/PERFORMANCE.md`): size `--hours` accordingly.
+- From Python: `rebco_ai.cluster.submit(box, ["python", "run.py"], name=..., cpus=..., files=[...])`.
 
 ## Materials (available now)
 

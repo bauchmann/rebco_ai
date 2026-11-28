@@ -6,6 +6,9 @@ transport in REBCO tapes, cables and magnets, 2D and 3D. Owner: Bernhard Auchman
 
 **This repository is the numerical tool, not its applications** (DECISIONS D7). Magnet studies and design
 work happen in other sessions that use this package; do not add application-specific code here.
+The cable work (definitions, n-value analysis, homogenisation) is `gitlab.cern.ch/auchmann/rebco_cable` (D24):
+formulation and performance are done here, cable-specific modelling there. A session there reports what it
+finds missing or wrong in the tool; the change is made here, with a test, and released as a tag (`vX.Y.Z`).
 
 **Read first:** `README.md` (layout), `docs/dev/ROADMAP.md` (what is being built, in what order),
 `docs/dev/DECISIONS.md` (what has been decided and why). Users of the code read `docs/user/` instead.

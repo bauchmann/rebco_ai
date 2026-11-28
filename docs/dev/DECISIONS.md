@@ -264,3 +264,12 @@ the same mesh. iron and conductors always shall have the same symmetry." So the 
 a sector of iron is tied weakly (a mortar condition, as between the sheets in 3D), not by eliminating matching
 nodes; and a model has ONE set of images, which the iron and the sheets share.
 
+## D24 — Cables are a project of their own, `rebco_cable`; this repository is where the tool is developed (2026-11-28, B. Auchmann)
+"so we do all work on formulation, performance, etc. in rebco_ai, and all cable-specific modeling in rebco_cable."
+The owner created the private project `gitlab.cern.ch/auchmann/rebco_cable` for cable development, n-value
+analysis and homogenisation (2D, and faster 3D runs), starting with the cable definitions (T² in two variants,
+DTM, and what the research project holds). It uses this package at a named version (git tags `vX.Y.Z` from
+0.54.0 on) and the cluster through the job box. This sharpens D7: generators and methods that are general are
+here (D22 put the T² generator here); a cable's dimensions, conductor data, studies and homogenised models are
+there; what the cable work finds missing or wrong in the tool is changed here, with a test.
+
