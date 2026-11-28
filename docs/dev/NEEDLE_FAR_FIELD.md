@@ -66,6 +66,10 @@ stays what `compress={}` gives.
   instead of 220 MB, the loss the same to 1e-6, 15 % more GMRES iterations.
 - `PointHMatrix(sub=(ptr, Y, W))` is general: any element that is not small against the distance at which the
   far field begins can be given sub-points.
-Not done: the field evaluation for Kc(B) (`field.SheetField`) still has a near field by the longest edge;
+- **At 14 m the preconditioner is the weak part**: 24 tapes, rows of 2.4 m: 14 times the GMRES iterations of the
+  point far field (9656 against 682), because the preconditioner holds the near pairs only. Set-up and memory still
+  win (120 s and 0.37 GB against 332 s and 1.5 GB), the run loses (132 s against 40 s).
+Not done: a preconditioner for long needles (pairs beyond the near field, or the 2D cross-section's operator);
+the field evaluation for Kc(B) (`field.SheetField`) still has a near field by the longest edge;
 block-Toeplitz storage of straight sections (the research notes: `docs/projects/toeplitz-long-straight.md`).
 

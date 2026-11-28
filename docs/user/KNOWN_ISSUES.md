@@ -14,8 +14,12 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   integrated exactly: 6e-7 in the operator (the point far field: 3e-7).
 - **Off by default**, and only with the extruded rule. `near_factor` keeps its meaning for ordinary triangles; for
   a needle it counts twice its width.
-- **15 % more GMRES iterations** than with the point far field: the preconditioner can hold near pairs only, and
-  there are fewer.
+- **More GMRES iterations than with the point far field**, because the preconditioner can hold near pairs only
+  and there are fewer: 15 % more on tapes of 1.5 m, **14 times more on 24 tapes of 14 m** (rows of 2.4 m: 9656
+  iterations against 682, and 310 Newton iterations against 90). There the set-up falls from 332 s to 120 s and
+  the memory from 1.5 GB to 0.37 GB, the run rises from 40 s to 132 s, and the loss agrees to 1.4e-6. Use it
+  where the set-up or the memory is the limit; for needles longer than about a metre the preconditioner needs
+  work first (`docs/dev/PERFORMANCE.md`).
 - **Kc(B) on needles is not helped by this**: the field evaluation (`field.SheetField`) has its own near field by
   the longest edge. With a field-dependent Kc on long needles that part is now the larger cost.
 - **`linalg.hmat_point.PointHMatrix(sub=...)`**: a point may stand for an element with extent (weighted
