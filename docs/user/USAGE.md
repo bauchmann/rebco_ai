@@ -342,6 +342,19 @@ st = model.iron_state(out[-1]["x"])  # the iron's state for any recorded x: it h
 np.sqrt(st["b2"])                    # |B| per iron triangle; model.iron.B_points(st, px, py): its field in the air
 ```
 
+A magnet with a sector symmetry (a quadrupole: `Images.sector(4)`, a sextupole: `Images.sector(6)`) with its yoke
+as one sector:
+
+```python
+from rebco_ai.em2d.iron import IronMesh, sector_mesh
+mesh = IronMesh(p, tri, iface, cut=(nodes_on_one_cut_face, nodes_on_the_other))    # from any mesher; the faces need not match
+mesh = sector_mesh(R_in, R, np.pi / 2, nr=8, nt=12)                                # or a structured sector of a ring
+model = Model2D(sheets, groups, images=Images.sector(4), iron=Iron(mesh, bh), aperture=dict(...))
+```
+
+With `Images.sector(4, mirror=+1)` the model is half a sector and its straight faces are mirror lines: hold the
+nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_ISSUES.md`, 0.52.0).
+
 - **What is meshed.** Only the iron (triangles). The air is not: the iron couples to the sheets through boundary
   elements on its surface. `interface_edges` are the edges of the iron's boundary that face air, `held_nodes` the
   nodes where the potential is zero by symmetry (on a mirror line across which the current changes sign). A

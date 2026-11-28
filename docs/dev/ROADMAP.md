@@ -179,7 +179,7 @@ loss runs and the cable cases G1 to G7.
 
 Asked what there is to do while the cluster jobs run; the five candidates, to be worked off in this order:
 
-- [ ] A. 2D iron with sector symmetry. Decided (D23): the cut faces need NOT have matching meshes (a weak tie),
+- [x] A. (0.52.0: `IronMesh(cut=)`, `cut_face_tie`, `sector_mesh`; one sector against the whole ring 1e-12.) 2D iron with sector symmetry. Decided (D23): the cut faces need NOT have matching meshes (a weak tie),
       and iron and conductors always share one symmetry. Formulation written down in `SECTOR_SYMMETRY.md` first.
 - [ ] B. Long magnets on needle elements: the set-up cost of the near field with the extruded rule (86 s for 5760
       triangles on a stack of 12 tapes; the solve takes 5 s). The colleague's note: reuse along straight sections,

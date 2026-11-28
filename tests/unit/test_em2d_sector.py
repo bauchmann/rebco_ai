@@ -3,7 +3,7 @@ under a rotation, with the same current (periodic) or the opposite one (antiperi
 
 The reference is the full cross-section written out: every conductor and its n - 1 rotated copies as sheets of
 their own, carrying the signed current. Kernels to rounding; a quadrupole and a sextupole through a current ramp
-(loss, energy, harmonics); the harmonics a sector lets through; what is refused (iron, axisymmetry)."""
+(loss, energy, harmonics); the harmonics a sector lets through; what is refused (axisymmetry)."""
 
 import numpy as np
 import pytest
@@ -100,13 +100,8 @@ def test_multipole_magnet_on_one_sector_against_the_full_cross_section(n, mirror
 
 
 def test_sector_symmetry_where_it_is_not_built():
-    """Refused with a reason: the iron (its cut faces would have to be tied with the sector's sign: a formulation
-    step that is not agreed) and the axisymmetric metric (a rotation about the machine axis is the metric)."""
-    from rebco_ai.em2d.iron import Iron, disc_mesh
-    from rebco_ai.materials.bh import BHCurve
-
+    """Refused with a reason: the axisymmetric metric (a rotation about the machine axis is the metric). The iron
+    takes a sector since 0.52.0 (``test_em2d_iron_sector.py``)."""
     sh = lambda: Sheet((0.020, 0.004), (0.026, 0.011), PowerLaw(KcConst(2e4), n=25.0), group=0, ne=6)
     with pytest.raises(NotImplementedError, match="mirror images only"):
         Model2D([sh()], [dict(circuit=0, weight=1.0)], images=Images.sector(4), metric="axi")
-    with pytest.raises(NotImplementedError, match="sector symmetry"):
-        Model2D([sh()], [dict(circuit=0, weight=1.0)], images=Images.sector(4), iron=Iron(disc_mesh(0.004, 3, 12, x0=0.05, y0=0.05), BHCurve.linear(100.0)))

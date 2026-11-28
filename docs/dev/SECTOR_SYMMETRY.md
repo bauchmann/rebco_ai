@@ -12,7 +12,7 @@ quadrupole 4, sextupole 6. Only one sector is then modelled. A mirror plane insi
 | part | state |
 |---|---|
 | 2D sheets, Cartesian, dense and compressed | **done, 0.50.0**: `kernels.log2d.Images.sector(n, antiperiodic=True, mirror=None)`; a quadrupole and a sextupole on one sector against the full cross-section written out, loss, energy and harmonics to 1e-7 (`tests/unit/test_em2d_sector.py`) |
-| 2D iron | **refused with a message. Proposal below, to be agreed** |
+| 2D iron | **done, 0.52.0** (D23): rotated images in the boundary elements, the two cut faces tied weakly so that their nodes need not match (`em2d.iron.cut_face_tie`, `IronMesh(cut=...)`); one sector against the whole ring 1e-9, static and in a run (`tests/unit/test_em2d_iron_sector.py`) |
 | 2D axisymmetric | not applicable: the rotation about the machine axis is the metric itself |
 | 3D sheets | **done, 0.51.0**: `linalg.hmat_point.sector_images(n, antiperiodic)`, `combine_images` with a mirror or a period; dense and compressed, the field of the image currents; one sector against all sectors, 1e-10 dense and 1e-7 compressed (`tests/unit/test_em3d_sector.py`). Not: sheets that cross the cut, contacts across it, a volume conductor |
 | 3D iron | not built: it has no images of any kind yet (mirrors come first) |
@@ -51,39 +51,56 @@ antisymmetric matrix. What was changed:
 Not built: a sheet that crosses the cut between two sectors (its stream function would have to be tied across,
 as a periodic seam is along a period), contacts across the cut, a volume conductor with rotated images.
 
-## 2D iron: proposal (a formulation step: nothing is built until it is agreed)
+## 2D iron: as built (0.52.0; decided in D23)
+
+The owner's answers to the two questions of the proposal: "the two faces of the mesh better do not need to have the
+same mesh. iron and conductors always shall have the same symmetry."
 
 The iron is P1 finite elements for the potential A in the iron, coupled to boundary elements on its surface for
-the air. Mirrors are there: a mirror plane is either a natural boundary or a line of held nodes (A = 0), and the
-boundary elements carry the mirror images. A sector needs two things.
+the air. A sector needs two things.
 
-**1. The cut faces.** The iron of one sector is cut along the two radial lines at the sector's edges (a yoke that
-goes all the way round). The potential on the two faces is tied: A(R x) = s A(x), with R the rotation by 2 pi / n.
-Proposal: the mesh carries matching nodes on the two faces (as the surface meshes carry periodic seams in 3D: a
-list of node pairs), and the node on the second face is eliminated: its unknown IS s times its partner's. The
-assembled matrix stays symmetric, and for s = -1 it is the standard antiperiodic condition of rotating-machine
-finite elements. A mesh generator for a sector with matching faces is needed (the structured `disc_mesh` has
-them by construction).
+**1. The boundary elements.** The iron's surface is what of it lies inside the sector; the cut faces are NOT
+boundary (the iron continues there). The single and double layer take the images of the boundary segments as they
+took mirror images: the image of a segment under y -> M y with sign s carries the image of its normal, M n, and
+s times its density. `Iron` now reads the model's images as linear maps (`Images.maps`), mirrors and rotations
+alike; the free term of the collocation is unchanged, because the images complete the contour to a closed one.
+A piece of iron that does not reach the sector's edge needs nothing else.
 
-**2. The boundary elements.** The iron's surface is its inner and outer contour inside the sector; the cut faces
-are NOT boundary (the iron continues there). The single and double layer kernels take the rotated images of the
-boundary segments with the sign s^k, as the sheets' kernel does. The double layer's free term (the solid angle)
-is unchanged, because the images complete the contour to a closed one.
+**2. The cut faces** of iron that goes all the way round. The potential on the second face is the image of the
+first: A(M x) = s A(x) for the rotation M with sign s that takes the first face onto the second (found among the
+model's images). With different nodes on the two faces that cannot hold point by point. It is asked for in the
+mean against the second face's own shape functions (a mortar condition):
 
-**3. Iron pieces that do not cross the cut** (a pole piece inside one sector) need only point 2.
+    int_face N_i^b ( A^b - s A^a o M^-1 ) dt = 0        for every node i of the second face,
 
-**What I am not sure of and would test first:** whether the corner where a cut face meets the boundary contour
-needs anything special in the collocation (in the mirror case such a corner is a held node or a natural one; here
-it is an interior point of the completed contour, so I expect nothing, but the existing code's corner handling was
-written for mirrors). The test would be a full yoke written out against its sector, linear and saturated, with a
-quadrupole coil.
+so the second face's nodal values are the L2 projection of the first face's trace, A^b = s P A^a with
+P = Mbb^-1 Mba, the two mass matrices integrated exactly on the merged partition of the two sets of nodes
+(parametrised by arc length along the first face; a node of the second face is put on it by its foot on the
+first face's polyline, and refused if it is more than 5 % of an edge length off). The second face's values are
+not unknowns: all nodal values are T a for the unknowns a, with T the identity on free nodes and s P on the
+second face, and the equations are T^T (...). The normal flux needs no condition: it is the natural one of the
+weak form, as across any interior line. With the same nodes on both faces P is the identity and this is the
+standard (anti)periodic condition of rotating-machine finite elements. Held nodes of the first face drop out
+of P's columns (their value is zero); a node on both faces of an antiperiodic sector (the apex on the axis) has
+A = -A and must be held.
 
-**Questions for the owner:**
-- Is tying the faces by eliminating nodes (matching meshes required) acceptable, or must the two faces be allowed
-  non-matching meshes (a mortar condition, as between the sheets in 3D)? Matching is far simpler and is what a
-  structured or a mirrored-then-cut mesh gives.
-- Are there cases where the iron has the sector symmetry and the conductors do not (or the reverse)? The proposal
-  assumes one symmetry for both.
+**3. Half a sector with a mirror** has no cut face at all: its two straight faces are mirror lines, on one of
+which the potential is odd (held nodes) and on the other even (nothing to do); which is which follows from the
+mirror's sign. Only point 1 is needed.
+
+**What was tested** (`tests/unit/test_em2d_iron_sector.py`): quadrupole, sextupole and a three-fold periodic
+sector of a ring yoke against the ring written out, linear and at 3 T: potential, field in the bore, reaction on
+the conductor, linearisation, 1e-12; half a sector with either mirror sign; faces graded differently: the error
+against a fine mesh is that of matching faces at every refinement (7.6e-2, 1.9e-2, 3.2e-3: second order); a run
+of tapes with Kc(B) in a saturating yoke: loss, energy and state 1e-13 dense, the compressed path the same; only
+the harmonics 2 and 6 of a quadrupole are there.
+**The corner worry of the proposal** (whether the point where a cut face meets the iron's surface needs special
+care in the collocation) did not materialise: the collocation points are edge midpoints, and the completed
+contour is smooth there.
+**Refused:** iron that reaches the edge of a sector without a mirror and names no cut faces (it would silently
+get an even mirror's condition); faces that are not images of each other under one of the model's rotations.
+**Not built / not checked:** the axisymmetric metric (no sector there); a uniform applied field `Bext` is not
+checked for the sector's symmetry in 2D (in 3D it is).
 
 ## 3D iron
 

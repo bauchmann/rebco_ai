@@ -4,6 +4,30 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.52.0 (2D iron with a sector symmetry)
+
+- **A yoke that goes all the way round can be meshed as one sector**: `Model2D(sheets, groups,
+  images=Images.sector(4), iron=Iron(mesh, bh))` with `IronMesh(p, tri, iface, cut=(nodes of one cut face, nodes of
+  the other))`. The two cut faces need not have the same nodes (decision D23): the potential of the second is the
+  L2 projection of the first's, times the sector's sign (`docs/dev/SECTOR_SYMMETRY.md` has the formulation).
+  `em2d.iron.sector_mesh` makes a structured sector of a ring, with matching or non-matching faces. Against the
+  whole ring: 1e-12 static (linear and at 3 T) and 1e-13 in a run with Kc(B); with non-matching faces the error
+  is that of the mesh (second order), the tie adding none that can be seen.
+- **Half a sector with a mirror** (`Images.sector(n, mirror=+1 or -1)`) has no cut faces: hold the nodes
+  (`dir_nodes`) of the straight face on which the potential is odd and leave the other alone. For a quadrupole
+  with `mirror=+1` the odd face is the one at 45 degrees, with `mirror=-1` the one on the x axis.
+- **Iron and conductors share the model's images** (D23). A piece of iron inside the sector needs no cut.
+- **Refused with a message:** iron that reaches the sector's edge without `cut` (and without a mirror among the
+  images); cut faces that are not images of each other under one of the model's rotations (a node more than 5 %
+  of an edge length off the other face).
+- **A cut face is found by its nodes, not by its shape**: any line will do, straight or not, as long as the
+  second face is the rotated first. On a curved cut the two polylines differ slightly where the nodes differ.
+- **`Model2D.Bext` is not checked against the sector's symmetry** (3D checks it): a uniform field has the
+  symmetry of an antiperiodic sector only for a dipole (n = 2). With any other sector it gives the answer of
+  another problem.
+- **Until 0.51.1 iron with a sector was refused**, so no earlier result is affected. The boundary elements now
+  read mirror images as linear maps too: the reference tests against the research code pass unchanged.
+
 ## 0.51.1 (the volume solver's time integration: three settings that cost a factor of 3)
 
 - **The compressed `VolumeModel.run` solved every step to 1e-8, whatever the step tolerance.** With the step

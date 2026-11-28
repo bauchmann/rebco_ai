@@ -60,7 +60,7 @@ import scipy.sparse.linalg as spla
 from ..kernels import log2d, ring
 from ..materials.bh import MU0, NU0, BHCurve, PermanentMagnet
 
-__all__ = ["BHCurve", "Iron", "IronAxisymmetric", "IronCartesian", "IronMesh", "PermanentMagnet", "axi_ball_mesh", "axi_torus_mesh", "disc_mesh"]
+__all__ = ["BHCurve", "Iron", "IronAxisymmetric", "IronCartesian", "IronMesh", "PermanentMagnet", "axi_ball_mesh", "axi_torus_mesh", "cut_face_tie", "disc_mesh", "sector_mesh"]
 
 
 def _f4(f1, f2):
@@ -100,9 +100,7 @@ class IronCartesian:
         return log2d.potential_points(px, py, E, images=images)
 
     def check_images(self, images):
-        if not getattr(images, "mirrors_only", True):
-            raise NotImplementedError("iron with a sector symmetry: the iron's cut faces would have to be tied with the sector's sign, "
-                                      "which is not built (docs/dev/SECTOR_SYMMETRY.md)")
+        pass  # mirrors and rotations (a sector): the boundary elements take the images as linear maps
 
 
 class IronAxisymmetric:
@@ -161,8 +159,12 @@ class IronMesh:
     The iron may consist of several disconnected pieces. ``region``: an integer per triangle (default 0) that
     ``Iron`` maps to a material: different steels, permanent magnets with their own magnetisation."""
 
-    def __init__(self, p, tri, iface, dir_nodes=(), region=None):
+    def __init__(self, p, tri, iface, dir_nodes=(), region=None, cut=None):
         self.p = np.asarray(p, float)
+        # cut: (nodes on one cut face, nodes on the other) of a sector of iron that goes all the way round: the
+        # second face is the image of the first under one of the model's rotations, and the potential on it is
+        # that of the first times the rotation's sign. The two faces need not have the same nodes (``Iron``).
+        self.cut = None if cut is None else (np.unique(np.asarray(cut[0], int)), np.unique(np.asarray(cut[1], int)))
         self.tri = np.asarray(tri, int)
         self.region = np.zeros(len(self.tri), int) if region is None else np.asarray(region, int).reshape(-1)
         if self.region.shape != (len(self.tri),):
@@ -217,18 +219,89 @@ class IronMesh:
         return cls(p[used], remap[tri], remap[iface], remap[dirn[np.isin(dirn, used)]], region=region if len(tags_2d) > 1 else None)
 
     def save(self, fname):
-        np.savez(fname, p=self.p, tri=self.tri, iface=self.iface, dir_nodes=self.dir_nodes, region=self.region)
+        extra = {} if self.cut is None else dict(cut_a=self.cut[0], cut_b=self.cut[1])
+        np.savez(fname, p=self.p, tri=self.tri, iface=self.iface, dir_nodes=self.dir_nodes, region=self.region, **extra)
 
     @classmethod
     def load(cls, fname):
         d = np.load(fname)
-        return cls(d["p"], d["tri"], d["iface"], d["dir_nodes"], region=d["region"] if "region" in d.files else None)
+        return cls(d["p"], d["tri"], d["iface"], d["dir_nodes"], region=d["region"] if "region" in d.files else None,
+                   cut=(d["cut_a"], d["cut_b"]) if "cut_a" in d.files else None)
+
+
+def _hat_products(ta, tb):
+    """G[i, j] = int N_i^a N_j^b dt for the piecewise-linear hat functions on the nodes ta and tb (sorted, on the
+    same interval): exact, by two Gauss points on every piece of the merged partition."""
+    G = np.zeros((len(ta), len(tb)))
+    cuts = np.unique(np.concatenate([ta, tb]))
+    g = 0.5 / np.sqrt(3.0)
+    for ic in range(len(cuts) - 1):
+        lo, hi = cuts[ic], cuts[ic + 1]
+        ia = int(np.clip(np.searchsorted(ta, 0.5 * (lo + hi)) - 1, 0, len(ta) - 2))
+        ib = int(np.clip(np.searchsorted(tb, 0.5 * (lo + hi)) - 1, 0, len(tb) - 2))
+        for q in (0.5 - g, 0.5 + g):
+            t = lo + q * (hi - lo)
+            wa = (t - ta[ia]) / (ta[ia + 1] - ta[ia])
+            wb = (t - tb[ib]) / (tb[ib + 1] - tb[ib])
+            G[np.ix_([ia, ia + 1], [ib, ib + 1])] += 0.5 * (hi - lo) * np.outer([1.0 - wa, wa], [1.0 - wb, wb])
+    return G
+
+
+def cut_face_tie(p, master, slave, maps):
+    """The weak tie of the two cut faces of a sector (D23: the faces need not have the same nodes).
+
+    The potential on the second face is the image of the first: A(M x) = s A(x) for the rotation M with sign s
+    that takes the first face onto the second. With different nodes on the two that cannot hold point by point;
+    it is asked for in the mean against the second face's own shape functions (a mortar condition),
+
+        int_face N_i^b ( A^b - s A^a o M^-1 ) dt = 0      for every node i of the second face,
+
+    which makes the second face's values the L2 projection of the first's: A^b = s P A^a, P = Mbb^-1 Mba. The
+    normal flux needs no condition: it is the natural one, as across any interior line of the iron.
+    Returns (nodes of the first face in order, nodes of the second in order, P, s). With the same nodes on both
+    faces P is the identity. p: node coordinates; maps: [(M (2, 2), sign)] of the model's images."""
+    pa = p[master]
+    c = pa.mean(axis=0)
+    _, _, vt = np.linalg.svd(pa - c)
+    oa = np.argsort((pa - c) @ vt[0])
+    master, pa = np.asarray(master)[oa], pa[oa]
+    seg = np.diff(pa, axis=0)
+    seglen = np.linalg.norm(seg, axis=1)
+    ta = np.concatenate([[0.0], np.cumsum(seglen)])
+    best = None
+    for M, sg in maps:
+        if np.allclose(M, np.eye(2)):
+            continue
+        y = p[slave] @ M  # M^-1 x for an orthogonal M, row-wise
+        # the foot of every back-mapped node on the first face's polyline
+        w = np.einsum("ikj,kj->ik", y[:, None, :] - pa[None, :-1, :], seg) / seglen[None, :] ** 2
+        w = np.clip(w, 0.0, 1.0)
+        foot = pa[None, :-1, :] + w[:, :, None] * seg[None, :, :]
+        d = np.linalg.norm(y[:, None, :] - foot, axis=2)
+        k = np.argmin(d, axis=1)
+        off = float(np.max(d[np.arange(len(y)), k] / seglen[k]))
+        if best is None or off < best[0]:
+            best = (off, sg, ta[k] + w[np.arange(len(y)), k] * seglen[k])
+    if best is None or best[0] > 0.05:
+        raise ValueError("the two cut faces of the iron are not images of each other under any rotation of the model's images"
+                         + ("" if best is None else f" (the nearest leaves a node {best[0]:.2g} of an edge length off the other face)"))
+    _, sg, tb = best
+    ob = np.argsort(tb)
+    slave, tb = np.asarray(slave)[ob], tb[ob]
+    if abs(tb[0] - ta[0]) > 0.05 * seglen[0] or abs(tb[-1] - ta[-1]) > 0.05 * seglen[-1]:
+        raise ValueError("the two cut faces of the iron do not have the same length")
+    tb[0], tb[-1] = ta[0], ta[-1]
+    P = np.linalg.solve(_hat_products(tb, tb), _hat_products(tb, ta))
+    P[np.abs(P) < 1e-14] = 0.0
+    return master, slave, P, sg
 
 
 class Iron:
     """FEM-BEM iron coupled to a ``Model2D``: ``Model2D(..., iron=Iron(mesh, bh, metric=...))``.
     mesh: ``IronMesh``; bh: a ``materials.bh.BHCurve``, or {region: law} for a mesh with regions, where a law is
-    a ``BHCurve`` or a ``PermanentMagnet``; images: mirror images of the iron (default: the model's);
+    a ``BHCurve`` or a ``PermanentMagnet``; images: the images of the iron (default, and what D23 asks for: the
+    model's), mirrors or the rotations of a sector (then iron that reaches the sector's edge needs
+    ``IronMesh(cut=...)``: ``cut_face_tie``);
     metric: "cart", "axi" or an instance; tol: Newton tolerance on the potential, relative to the source.
     magnet_scale: None, or a callable t -> factor on every remanence (see the module text)."""
 
@@ -268,6 +341,9 @@ class Iron:
         if self.metric.axisym != model.metric.axisym:
             raise ValueError(f"iron metric '{self.metric.name}' does not match the model's '{model.metric.name}'")
         self.metric.check_images(self.images)
+        # the images as linear maps y -> M y with the sign of the potential: mirrors, and the rotations of a sector.
+        # The image of a boundary segment carries the image of its normal, M n; nothing else changes in the kernels.
+        self._maps = [(np.array([[a, b], [c, d]]), float(sg)) for a, b, c, d, sg in self.images.maps]
         m = self.mesh
         p, tri = m.p, m.tri
         Np = len(p)
@@ -309,10 +385,45 @@ class Iron:
         # unknowns: free nodes (not held), then q per interface edge
         free = np.ones(Np, bool)
         free[m.dir_nodes] = False
+        self.tie = None
+        if m.cut is not None:
+            # A sector of iron that goes all the way round: the values on the second cut face follow from those
+            # on the first (``cut_face_tie``) and are not unknowns. A node on both faces (the apex of a sector
+            # that reaches the axis) stays with the first.
+            ma, sl, P, sg = cut_face_tie(p, m.cut[0], np.setdiff1d(m.cut[1], m.cut[0]), self._maps)
+            if sg < 0 and len(np.intersect1d(m.cut[0], m.cut[1])) and not np.all(np.isin(np.intersect1d(m.cut[0], m.cut[1]), m.dir_nodes)):
+                raise ValueError("a node on both cut faces of an antiperiodic sector has A = -A: it must be among the held nodes")
+            free[sl] = False
+            self.tie = (ma, sl, P, sg)
+        if not self.images.mirrors_only and all(np.linalg.det(Mi) > 0.0 for Mi, _ in self._maps):
+            # A sector without a mirror has no symmetry LINE: every boundary edge of the iron is then interface
+            # or cut face. An edge that is neither would silently get the natural condition of an even mirror.
+            edges = np.sort(np.vstack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
+            uniq, count = np.unique(edges, axis=0, return_counts=True)
+            bnd = {tuple(e) for e in uniq[count == 1]} - {tuple(e) for e in np.sort(m.iface, axis=1)}
+            on_cut = [set(c.tolist()) for c in (m.cut if m.cut is not None else ())]
+            loose = [e for e in bnd if not any(e[0] in c and e[1] in c for c in on_cut)]
+            if loose:
+                a_, b_ = p[loose[0][0]], p[loose[0][1]]
+                raise ValueError(f"{len(loose)} boundary edges of the iron are neither interface nor cut face (one from ({a_[0]:.4g}, {a_[1]:.4g}) to "
+                                 f"({b_[0]:.4g}, {b_[1]:.4g})): with a sector symmetry, iron that reaches the sector's edge needs IronMesh(cut=(nodes of "
+                                 "one face, nodes of the other))")  # fmt: skip
         self.free = np.nonzero(free)[0]
         self.nf = len(self.free)
         self.fidx = -np.ones(Np, int)
         self.fidx[self.free] = np.arange(self.nf)
+        # T (Np, nf): the nodal values from the unknowns. A selection without a cut; with one, the rows of the
+        # second face hold s P (the columns of held nodes of the first face drop out: their value is zero).
+        rows, cols, vals = [self.free], [np.arange(self.nf)], [np.ones(self.nf)]
+        if self.tie is not None:
+            ma, sl, P, sg = self.tie
+            ii, jj = np.nonzero(P)
+            ok = self.fidx[ma[jj]] >= 0
+            rows.append(sl[ii[ok]])
+            cols.append(self.fidx[ma[jj[ok]]])
+            vals.append(sg * P[ii[ok], jj[ok]])
+        self.T = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(Np, self.nf))
+        self.TT = self.T.T.tocsr()
         Nb = len(m.iface)
         self.Nb = Nb
         self.gnodes = np.unique(m.iface.ravel())
@@ -329,8 +440,8 @@ class Iron:
         self.xm = xm
         self.V = np.zeros((Nb, Nb))
         self.KA = np.zeros((Nb, self.NG))
-        for sx, sy, sg in self.images:
-            f1, f2, nn = p[e1] * [sx, sy], p[e2] * [sx, sy], m.n * [sx, sy]
+        for Mi, sg in self._maps:
+            f1, f2, nn = p[e1] @ Mi.T, p[e2] @ Mi.T, m.n @ Mi.T
             self.V += sg * self.metric.single(xm[:, 0, None], xm[:, 1, None], f1[None], f2[None])
             D1, D2 = self.metric.double(xm[:, 0, None], xm[:, 1, None], f1[None], f2[None], nn[None])
             np.add.at(self.KA.T, self.gidx[e1], (sg * D1).T)
@@ -356,8 +467,8 @@ class Iron:
         p, e1, e2 = m.p, m.iface[:, 0], m.iface[:, 1]
         Rq = np.zeros((len(px), self.Nb))
         RA = np.zeros((len(px), self.NG))
-        for sx, sy, sg in self.images:
-            f1, f2, nn = p[e1] * [sx, sy], p[e2] * [sx, sy], m.n * [sx, sy]
+        for Mi, sg in self._maps:
+            f1, f2, nn = p[e1] @ Mi.T, p[e2] @ Mi.T, m.n @ Mi.T
             Rq += sg * self.metric.single(px[:, None], py[:, None], f1[None], f2[None])
             D1, D2 = self.metric.double(px[:, None], py[:, None], f1[None], f2[None], nn[None])
             np.add.at(RA.T, self.gidx[e1], -(sg * D1).T)
@@ -385,8 +496,8 @@ class Iron:
         Gqy = np.zeros_like(Gqx)
         GAx = np.zeros((len(px), self.NG))
         GAy = np.zeros_like(GAx)
-        for sx, sy, sg in self.images:
-            f1, f2, nn = p[e1] * [sx, sy], p[e2] * [sx, sy], m.n * [sx, sy]
+        for Mi, sg in self._maps:
+            f1, f2, nn = p[e1] @ Mi.T, p[e2] @ Mi.T, m.n @ Mi.T
             bx, by = self.metric.single_field(px[:, None], py[:, None], f1[None], f2[None])
             Gqx += sg * bx
             Gqy += sg * by
@@ -453,15 +564,23 @@ class Iron:
         fpm = magnet * self.fpm
         # the scale of the potential: the sources', or the magnets' (remanence times the size of the mesh)
         scale = max(np.max(np.abs(As), initial=0.0), abs(magnet) * float(np.max(np.abs(self.Brem), initial=0.0)) * float(np.ptp(self.mesh.p, axis=0).max()), 1e-30)
+        tied = self.tie is not None
         if self._BAf is None:
-            gfree = self.fidx[self.gnodes]
-            ok = gfree >= 0
-            r_, c_ = np.nonzero(self.BA[:, ok])
-            self._BAf = sp.csr_matrix((NU0 * self.BA[:, ok][r_, c_], (r_, gfree[ok][c_])), shape=(Nb, nf))
+            if tied:
+                self._BAf = sp.csr_matrix(NU0 * (self.BA @ self.T[self.gnodes].toarray()))
+                self._Mqf = (self.TT @ self.Mq).tocsr()
+            else:
+                gfree = self.fidx[self.gnodes]
+                ok = gfree >= 0
+                r_, c_ = np.nonzero(self.BA[:, ok])
+                self._BAf = sp.csr_matrix((NU0 * self.BA[:, ok][r_, c_], (r_, gfree[ok][c_])), shape=(Nb, nf))
+                self._Mqf = self.Mq[fr]
             self._Vs = sp.csr_matrix(-NU0 * self.V)
+        reduce = (lambda v: self.TT @ v) if tied else (lambda v: v[fr])
+
         def resid(A_, q_):
             r, Jm, _, nu, b2 = self._fem(A_)
-            return (r - fpm + self.Mq @ q_)[fr], NU0 * (self.BA @ A_[self.gnodes] - self.V @ q_ - As), Jm, nu, b2
+            return reduce(r - fpm + self.Mq @ q_), NU0 * (self.BA @ A_[self.gnodes] - self.V @ q_ - As), Jm, nu, b2
 
         # Plain Newton first, as the research code: it converges in a few iterations except deep in saturation,
         # where the kinks of a B-H curve make full steps overshoot for good. If it has not converged after
@@ -474,13 +593,16 @@ class Iron:
             f0 = np.sqrt(r1 @ r1 + r2 @ r2)
             for it in range(maxit if damp else min(plain, maxit)):
                 nit += 1
-                Jt = sp.bmat([[Jm[fr][:, fr], self.Mq[fr]], [self._BAf, self._Vs]], format="csc")
+                Jt = sp.bmat([[(self.TT @ Jm @ self.T) if tied else Jm[fr][:, fr], self._Mqf], [self._BAf, self._Vs]], format="csc")
                 lu = spla.splu(Jt)
                 d = -lu.solve(np.concatenate([r1, r2]))
                 lam = 1.0
                 for ls in range(10):
-                    At = A.copy()
-                    At[fr] += lam * d[:nf]
+                    if tied:
+                        At = A + self.T @ (lam * d[:nf])
+                    else:
+                        At = A.copy()
+                        At[fr] += lam * d[:nf]
                     qt = q + lam * d[nf : nf + Nb]
                     r1, r2, Jm, nu, b2 = resid(At, qt)
                     ft = np.sqrt(r1 @ r1 + r2 @ r2)
@@ -545,10 +667,13 @@ class Iron:
         rhs = np.zeros((self.nf + self.Nb, self.Nb))
         rhs[self.nf : self.nf + self.Nb] = NU0 * np.eye(self.Nb)
         Z = st["lu"].solve(rhs)
-        dAg = np.zeros((self.NG, self.Nb))
-        gfree = self.fidx[self.gnodes]
-        ok = gfree >= 0
-        dAg[ok] = Z[gfree[ok]]
+        if self.tie is not None:
+            dAg = self.T[self.gnodes] @ Z[: self.nf]
+        else:
+            dAg = np.zeros((self.NG, self.Nb))
+            gfree = self.fidx[self.gnodes]
+            ok = gfree >= 0
+            dAg[ok] = Z[gfree[ok]]
         U = self.Rq @ Z[self.nf : self.nf + self.Nb] + self.RA @ dAg
         self._lin_cache = (st["nu"].copy(), U, self.S)
         self.stats["linearizations"] += 1
@@ -627,6 +752,33 @@ def disc_mesh(R, nr=12, nt=48, x0=0.0, y0=0.0, R_in=0.0):
     if not solid:
         iface += [[nid(0, j), nid(0, j + 1)] for j in range(nt)]
     return IronMesh(np.array(pts), tri, np.array(iface), [])
+
+
+def sector_mesh(R_in, R, angle, nr=8, nt=12, theta0=0.0, grade=(1.0, 1.0), cut=True, hold=""):
+    """Cartesian iron ring R_in < r < R between the angles theta0 and theta0 + angle: a structured polar mesh of
+    nr x nt cells. The interface is the two arcs. cut=True: the two straight faces are the cut faces of a sector
+    (``IronMesh.cut``: the face at theta0 first), to be tied by a rotation of the model's images. hold: "a", "b"
+    or "ab": the nodes of the face at theta0 (a) and / or at theta0 + angle (b) are held at A = 0 instead (a
+    mirror line on which the potential is odd; a face that is neither held nor cut is a mirror line on which it
+    is even). grade: the radial spacing goes as (i / nr)^g with g from grade[0] on face a to grade[1] on face b:
+    with two different values the two faces do not have the same nodes."""
+    pts = []
+    for j in range(nt + 1):
+        f = j / nt
+        u = (np.arange(nr + 1) / nr) ** ((1.0 - f) * grade[0] + f * grade[1])
+        rr = R_in + (R - R_in) * u
+        th = theta0 + f * angle
+        pts.append(np.column_stack([rr * np.cos(th), rr * np.sin(th)]))
+    nid = lambda i, j: j * (nr + 1) + i
+    tri = []
+    for j in range(nt):
+        for i in range(nr):
+            tri.append([nid(i, j), nid(i + 1, j), nid(i, j + 1)])
+            tri.append([nid(i + 1, j), nid(i + 1, j + 1), nid(i, j + 1)])
+    iface = [[nid(0, j), nid(0, j + 1)] for j in range(nt)] + [[nid(nr, j), nid(nr, j + 1)] for j in range(nt)]
+    fa, fb = [nid(i, 0) for i in range(nr + 1)], [nid(i, nt) for i in range(nr + 1)]
+    held = (fa if "a" in hold else []) + (fb if "b" in hold else [])
+    return IronMesh(np.vstack(pts), np.array(tri), np.array(iface), held, cut=(fa, fb) if cut and not hold else None)
 
 
 def axi_torus_mesh(r0, r1, z0, z1, nr=8, nz=16):
