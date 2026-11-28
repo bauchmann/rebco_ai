@@ -6,6 +6,12 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## 0.48.0 (the SCSC benchmark below 20 mT; the 2D near field; Pancake3D on FiQuS's mesh)
 
+- **`numpy>=1.26` in the package's requirements was wrong**: the package uses `np.trapezoid` (numpy 2) and nothing
+  ever tested the bound (CI and the development machine install current versions). It is `numpy>=2.0` now.
+  The other lower bounds (scipy 1.11, numba 0.58) are as untested as that one was.
+- **Cluster jobs: the box carries its runner and the environment's pinned versions** (`cluster.install`, done by
+  every `submit`; `setup/runner.sh` builds and rebuilds the environment on the cluster). Still not run on
+  lxplus: `docs/dev/CLUSTER.md`.
 - **SCSC below 20 mT: about half of the deficit was the mesh across the filaments, and the rest is not the
   n value.** 0.35.0 found the model 45 % low at 10 mT and 83 % low at 5 mT (65.44 Hz) and left it open.
   - *The mesh.* At 10 mT the flux front is 18 um deep in a filament of 184 um; with 4 elements per filament

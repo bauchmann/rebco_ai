@@ -102,3 +102,51 @@ def test_condor_submit_file_and_a_lost_job(tmp_path, job_files):
     assert cluster.run(box, work, cluster.Condor(submit=str(fake / "broken")), log=lambda s: None) == {j2: "failed"}
     assert "no schedd" in json.loads((box / "claimed" / j2 / "status.json").read_text())["error"]
     assert next(n for n, h in cluster.Condor.FLAVOURS if h >= 0.2) == "espresso" and os.access(box / "claimed" / jid / "worker.sh", os.R_OK)
+
+
+def test_box_carries_its_runner_and_the_pinned_versions(tmp_path, job_files):
+    """``install`` (and every ``submit``) puts the runner, the pinned versions of the environment and the
+    runner's own code into the box, so that the cluster side needs nothing installed and follows the checkout
+    that submits. The settings file is the user's: written once and left alone."""
+    box = tmp_path / "box"
+    assert cluster.install(box) and not cluster.install(box)  # the second time there is nothing to write
+    setup = box / "setup"
+    for f in ("runner.sh", "requirements.txt", "config.sh", "STAMP", "code/rebco_ai/__init__.py", "code/rebco_ai/cluster/box.py", "code/rebco_ai/cluster/worker.sh"):
+        assert (setup / f).exists(), f
+    req = (setup / "requirements.txt").read_text()
+    assert all(f"{p}==" in req for p in ("numpy", "scipy", "numba", "plotly", "psutil")) and (box / "README.md").exists()
+    (setup / "config.sh").write_text("EXECUTOR=local\n")
+    (setup / "requirements.txt").write_text("changed by hand\n")
+    (setup / "STAMP").write_text("old\n")
+    cluster.submit(box, ["true"], name="refresh", files=job_files)
+    assert (setup / "requirements.txt").read_text() == req and (setup / "config.sh").read_text() == "EXECUTOR=local\n"
+    assert not list(setup.rglob("*.inflight"))
+
+
+def test_runner_script_runs_a_pass(tmp_path, job_files):
+    """``setup/runner.sh`` as the scheduled job calls it, with an environment that exists already (this test's own)
+    and the local executor: it writes the box's ``env.sh``, runs the pass with the code in the box, and a second
+    call closes the job. (Building the environment from the pinned versions needs the network and minutes: on
+    the cluster, never in a test.)"""
+    import subprocess
+    import time
+    from pathlib import Path
+
+    activate = Path(sys.prefix) / "bin" / "activate"
+    if not activate.exists():
+        pytest.skip("the tests do not run in a virtual environment")
+    box = tmp_path / "box"
+    jid = cluster.submit(box, [sys.executable, "run.py", "0"], name="viarunner", cpus=2, files=job_files)
+    (box / "setup" / "config.sh").write_text(f'ENV_ACTIVATE="{activate}"\nEXECUTOR=local\nWORK="{tmp_path / "work"}"\n')
+    call = lambda: subprocess.run(["/bin/bash", str(box / "setup" / "runner.sh")], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, check=False)
+    out = call()
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert f"{jid}: submitted" in out.stdout and str(activate) in (box / "env.sh").read_text() and "NUMBA_CACHE_DIR" in (box / "env.sh").read_text()
+    for _ in range(300):
+        if (box / "results" / jid / "EXIT").exists():
+            break
+        time.sleep(0.1)
+    assert (box / "results" / jid / "EXIT").read_text().strip() == "0"
+    out = call()
+    assert f"{jid}: done" in out.stdout and cluster.status(box)[0]["state"] == "done"
+    assert not (tmp_path / "work" / "runner.lock.d").exists()  # the lock is released

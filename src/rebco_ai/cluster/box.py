@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 
 WORKER = Path(__file__).with_name("worker.sh")
+RUNNER = Path(__file__).with_name("runner.sh")
+REQUIREMENTS = Path(__file__).with_name("requirements.txt")
 PACKAGE = Path(__file__).resolve().parents[1]  # .../src/rebco_ai
 
 
@@ -29,6 +31,71 @@ def _code_version():
         return "unknown"
 
 
+CONFIG = """# Settings of the runner (setup/runner.sh). Written once; edit it, it is not overwritten.
+# Every line is commented out: these are the defaults.
+#
+# ENV_ROOT=/eos/user/r/rebcoai/rebco_ai_jobs_env   # where the environments are built: beside the box, never in it
+# WORK=$HOME/rebco_ai_jobs_work                    # submit files and the batch system's logs (on AFS)
+# PYTHON=/cvmfs/.../bin/python3                    # the interpreter the venv is made from (3.11 or later, the same path on every worker)
+# EXECUTOR=condor                                  # or local: jobs run as processes on the machine that runs the runner
+# ENV_ACTIVATE=/path/to/venv/bin/activate          # use this environment and build none
+"""
+
+README = """# rebco_ai job box
+
+Jobs for HTCondor go through this folder (rebco_ai, docs/dev/CLUSTER.md). It is synced: do not put large things here.
+
+    queue/     jobs waiting to be picked up        (written by `python -m rebco_ai.cluster submit --box <this folder> ...`)
+    claimed/   jobs the runner has taken, with their state
+    results/   per job: log.txt, its outputs, EXIT (the exit code) when it has ended
+    setup/     the runner, the pinned versions of the environment, the runner's own code; refreshed by every submit
+    env.sh     what every job sources: written by the runner
+
+On lxplus, as the account that owns the folder, once:   bash <this folder>/setup/runner.sh
+(the first pass builds the Python environment beside the folder: some minutes), then in `acrontab -e`:
+
+    */5 * * * * lxplus.cern.ch bash <this folder>/setup/runner.sh >> $HOME/rebco_ai_jobs.log 2>&1
+
+The environment is rebuilt by the runner whenever setup/requirements.txt changes. Settings: setup/config.sh.
+"""
+
+
+def _stamp():
+    import hashlib
+
+    h = hashlib.sha256()
+    for f in [RUNNER, REQUIREMENTS, WORKER, *sorted(Path(__file__).parent.glob("*.py")), PACKAGE / "__init__.py"]:
+        h.update(f.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def install(box, force=False):
+    """Put into ``<box>/setup`` what the runner on the cluster needs: ``runner.sh``, the pinned versions of the
+    environment (``requirements.txt``; the runner builds the environment from them and rebuilds it when they
+    change), and the runner's own code (this subpackage). ``config.sh`` and ``README.md`` are written if they
+    are not there and left alone otherwise. Returns True if anything was written. ``submit`` calls this, so a
+    box always holds the runner and the versions of the checkout that last submitted to it."""
+    box = Path(box)
+    setup = box / "setup"
+    stamp = _stamp()
+    if not force and (setup / "STAMP").exists() and (setup / "STAMP").read_text().strip() == stamp:
+        return False
+    code = setup / "code" / "rebco_ai" / "cluster"
+    code.mkdir(parents=True, exist_ok=True)
+    for src, dst in [(RUNNER, setup / "runner.sh"), (REQUIREMENTS, setup / "requirements.txt"), (PACKAGE / "__init__.py", code.parent / "__init__.py"),
+                     *[(f, code / f.name) for f in sorted(Path(__file__).parent.glob("*.py"))], (WORKER, code / "worker.sh"), (RUNNER, code / "runner.sh"),
+                     (REQUIREMENTS, code / "requirements.txt")]:  # fmt: skip
+        tmp = dst.with_name(dst.name + ".inflight")
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dst)
+    if not (setup / "config.sh").exists():
+        _write_atomic(setup / "config.sh", CONFIG)
+    if not (box / "README.md").exists():
+        _write_atomic(box / "README.md", README)
+    _write_atomic(setup / "STAMP", stamp + "\n")
+    return True
+
+
 def submit(box, command, name="job", cpus=8, memory_gb=16.0, hours=8.0, files=(), env=None):
     """Put a job into the box. command: a list (or a string, split as a shell would): what the worker runs in the
     payload directory, e.g. ["python", "run.py", "h=5"]. files: paths copied into the payload directory (the
@@ -41,6 +108,7 @@ def submit(box, command, name="job", cpus=8, memory_gb=16.0, hours=8.0, files=()
         raise ValueError("submit: an empty command")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", name):
         raise ValueError("submit: name of letters, digits, '_', '.', '-' (at most 60)")
+    install(box)  # the runner and the pinned versions of this checkout, if the box has others
     jid = f"{time.strftime('%Y%m%d_%H%M%S')}_{name}_{secrets.token_hex(3)}"
     d = box / "queue" / jid
     (d / "payload").mkdir(parents=True)

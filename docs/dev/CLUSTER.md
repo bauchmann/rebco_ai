@@ -67,23 +67,37 @@ directions; quotas.
    writes the authoritative content owns it. To be confirmed on the first run: that `rebcoai` can submit to
    HTCondor and hold an acrontab, and that the laptop's client syncs the shared folder.
 2. **The Python environment on the workers.** DECIDED 2026-11-28 (B. Auchmann, on the question "isn't tight
-   control better?"): a venv owned by `rebcoai` in the box, built by `ci/build_cluster_env.sh` from the pinned
-   versions in `ci/cluster-requirements.txt`, which are those the unit suite passes with. NOT an LCG view: the
+   control better?"): a venv with pinned versions, those the unit suite passes with
+   (`src/rebco_ai/cluster/requirements.txt`, copied into the box as `setup/requirements.txt`). The runner
+   (`setup/runner.sh`) builds it on lxplus in `<box>_env/<hash of the pinned list>`, BESIDE the box and not in
+   it (a venv is thousands of files and the box is synced to a laptop), and rebuilds it by itself when the list
+   changes; `<box>/env.sh`, which every job sources, always points at the current one. NOT an LCG view: the
    view the old flow used (LCG_107) has numpy 1.26, and this package already needs numpy 2 (`np.trapezoid`);
    the lower bound in `pyproject.toml` said 1.26 and was never tested, corrected to 2.0. The first proposal
    here recommended the view from its version list without checking the package against it. Unverified until
-   the first run: the base interpreter's path on CVMFS (the script's default is a guess at the release's
-   directory name) and that it is there on every worker.
-3. **The scheduler.** `acrontab -e` on lxplus with a line such as
-   `*/5 * * * * lxplus.cern.ch /eos/.../venv/bin/python -m rebco_ai.cluster run --box /eos/.../box --work /afs/cern.ch/work/a/auchmann/rebco_jobs >> /afs/.../runner.log 2>&1`
-   (the runner needs a `rebco_ai` to import: a checkout or the venv). acron jobs get their own Kerberos and
-   AFS tokens. Every 5 minutes is a guess.
+   the first run: which Python of 3.11 or later the runner finds on CVMFS (it looks under
+   `/cvmfs/sft.cern.ch/lcg/releases/Python/`; `PYTHON` in `setup/config.sh` overrides) and that it is there on
+   every worker; that pip reaches PyPI from where the runner runs.
+3. **The scheduler.** DECIDED 2026-11-28 (B. Auchmann): every 5 minutes. In `acrontab -e` of the account that
+   owns the box:
+   `*/5 * * * * lxplus.cern.ch bash /eos/user/r/rebcoai/rebco_ai_jobs/setup/runner.sh >> $HOME/rebco_ai_jobs.log 2>&1`
+   The runner, its settings and its code are in the box (`python -m rebco_ai.cluster install`, which every
+   `submit` repeats when the submitting checkout has other versions), so nothing is installed on lxplus. One
+   pass at a time: a lock directory in the work directory, removed after 90 minutes if a pass died.
 4. **Cleaning up.** Nothing deletes or archives `claimed/` and `results/`; the AFS work directory collects one
    submit file and three logs per job. The old bridge had to archive batches when the AFS home filled.
 5. **Reference data and the nightly tier** are a different channel (the CI's account, D4) and stay so.
 
 ## What needs the owner's login
 
-Creating the box and `env.sh` on EOS; one manual `python -m rebco_ai.cluster run ...` on lxplus with a
-two-minute job, to see what HTCondor and EOS say to the points under "not tested"; then the acrontab line.
+The box exists (`/eos/user/r/rebcoai/rebco_ai_jobs`, synced to the laptop) and holds its `setup/` since
+2026-11-28. Left to do on lxplus, as `rebcoai`:
+
+1. `bash /eos/user/r/rebcoai/rebco_ai_jobs/setup/runner.sh` once by hand. The first pass builds the environment
+   (minutes) and says which Python it took; it fails loudly if it finds none or cannot install.
+2. Submit a two-minute job from the laptop, wait for the sync, run the runner again: this is the test of what is
+   listed under "not tested" (HTCondor's answer to the submit file, the claim by renaming on EOS, the worker's
+   copies back).
+3. The acrontab line above.
+
 Until then the old bridge keeps serving the research code, as the roadmap says.

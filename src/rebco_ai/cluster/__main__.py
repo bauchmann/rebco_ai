@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from .box import Condor, Local, run, status, submit
+from .box import Condor, Local, install, run, status, submit
 
 
 def main(argv=None):
@@ -23,10 +23,14 @@ def main(argv=None):
     r.add_argument("--executor", choices=("condor", "local"), default="condor")
     t = sub.add_parser("status", help="list the jobs of the box")
     t.add_argument("--box", required=True)
+    i = sub.add_parser("install", help="put the runner, the pinned versions and the runner's code into the box's setup folder")
+    i.add_argument("--box", required=True)
     a = ap.parse_args(argv)
     if a.what == "submit":
         cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
         print(submit(a.box, cmd, name=a.name, cpus=a.cpus, memory_gb=a.memory, hours=a.hours, files=a.file))
+    elif a.what == "install":
+        print("written" if install(a.box, force=True) else "nothing to do")
     elif a.what == "run":
         run(a.box, a.work, Condor() if a.executor == "condor" else Local(wait=False))
     else:
