@@ -51,7 +51,8 @@ def _terms(model):
     E = model.E
     if model.metric.axisym:
         return [(ring._mirror_z(E, sz), sg, sz == 1.0) for sz, sg in ring.axi_terms(model.images)]
-    return [(E * np.array([sx, sy, sx, sy], float), float(sg), sx == 1 and sy == 1) for sx, sy, sg in model.images]
+    return [(np.column_stack([x1, y1, x2, y2]), float(sg), mp[:4] == (1.0, 0.0, 0.0, 1.0))
+            for (x1, y1, x2, y2, sg), mp in zip(model.images.images_of(E), model.images.maps, strict=True)]
 
 
 class CompressedM:

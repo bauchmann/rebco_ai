@@ -213,7 +213,7 @@ class Model2D:
                 raise ValueError(f"metric must be 'cart' or 'axi', not {metric!r}")
             metric = _METRICS[metric]()
         self.metric = metric
-        self.n_copies = len(images.terms)
+        self.n_copies = len(images)
         if self.metric.axisym:
             ring.axi_terms(images)  # refuses a mirror in r
             if aperture is not None:
@@ -1477,9 +1477,10 @@ class Model2D:
                 pad = 0.35 * (hi - lo).max()
                 x0, y0 = lo - pad
                 x1, y1 = hi + pad
-                if any(sx < 0 for sx, _, _ in self.images):
+                mir = self.images.terms if self.images.mirrors_only else []  # no map is cut at a sector's faces
+                if any(sx < 0 for sx, _, _ in mir):
                     x0 = max(x0, 0.0)
-                if any(sy < 0 for _, sy, _ in self.images) or self.metric.axisym:
+                if any(sy < 0 for _, sy, _ in mir) or self.metric.axisym:
                     y0 = max(y0, 0.0)
                 maps.append((", around the conductor", (x0, x1, y0, y1)))
         for suffix, bounds in maps:
@@ -1852,7 +1853,7 @@ class Model2D:
             metric=self.metric.name, **(dict(ring_kernel_gauss_order=self.metric.order, ring_kernel_graded=self.metric.graded) if axi else {}),
             sheets=[dict(tag=sh.tag, p1=sh.p1, p2=sh.p2, ne=sh.ne, grade=sh.grade, group=sh.group, face=getattr(sh, "face", 1), law=type(sh.law).__name__) for sh in self.sheets[:400]],
             sheets_listed=min(len(self.sheets), 400), sheets_total=len(self.sheets), groups=self.groups[:400], **iron_params,
-            images=[list(tm) for tm in self.images.terms], aperture=None if self.ap is None else {k: self.ap[k] for k in ("x0", "y0", "R_ref")}))  # fmt: skip
+            images=[list(tm) for tm in self.images.maps], aperture=None if self.ap is None else {k: self.ap[k] for k in ("x0", "y0", "R_ref")}))  # fmt: skip
         for law in self.law_of.values():
             n_el = len(self.law_elems[id(law)])
             rep.add_material(law, role=f"sheet law of {n_el} elements")
@@ -2031,9 +2032,9 @@ class Model2D:
         K = self.Dx @ x
         mx = 0.0
         my = 0.0
-        for sx, sy, sg in self.images:
-            mx += sg * np.sum(sy * self.yc * K * self.h)
-            my += -sg * np.sum(sx * self.xc * K * self.h)
+        for a, b, c, d, sg in self.images.maps:
+            mx += sg * np.sum((c * self.xc + d * self.yc) * K * self.h)
+            my += -sg * np.sum((a * self.xc + b * self.yc) * K * self.h)
         return np.array([mx, my])
 
     # ------------------------------------------------------------------------- axisymmetric post-processing

@@ -226,10 +226,26 @@ def _seg_seg_skew(X1, Y1, X2, Y2, F1, G1, F2, G2):
 
 
 class Images:
-    """Mirror symmetry: list of (sx, sy, sign). The source at (x, y) has images at (sx x, sy y) carrying sign x the
-    current. Default: no symmetry."""
+    """The images that complete a symmetric cross-section: a list of terms (sx, sy, sign) or (sx, sy, sign, angle).
+    The source at (x, y) has an image at Rot(angle) (sx x, sy y) carrying sign x its current. Default: none.
+
+    Mirrors (angle 0): ``quarter_odd``, ``half_odd_x``, ``half_even_x``. Rotations: ``sector(n)``, one sector of
+    2 pi / n of a cross-section that repeats under the rotation, with the same current (periodic) or the opposite
+    one (antiperiodic) from sector to sector: a quadrupole is ``sector(4)``, a sextupole ``sector(6)``, and a
+    mirror plane inside the sector halves it again.
+    ``maps``: (a, b, c, d, sign) per term, the image of (x, y) being (a x + b y, c x + d y). ``terms`` holds the
+    (sx, sy, sign) of the mirror terms; code that reasons about mirror planes iterates over the object and is
+    refused (NotImplementedError) when there is a rotation among the terms."""
+
     def __init__(self, terms=((1, 1, 1.0),)):
-        self.terms = [(float(a), float(b), float(c)) for a, b, c in terms]
+        self.terms, self.maps = [], []
+        for t in terms:
+            sx, sy, sg = float(t[0]), float(t[1]), float(t[2])
+            ang = float(t[3]) if len(t) > 3 else 0.0
+            ca, sa = (1.0, 0.0) if ang == 0.0 else (float(np.cos(ang)), float(np.sin(ang)))
+            self.maps.append((ca * sx, -sa * sy, sa * sx, ca * sy, sg))
+            self.terms.append((sx, sy, sg) if ang == 0.0 else None)
+        self.mirrors_only = all(t is not None for t in self.terms)
 
     @classmethod
     def quarter_odd(cls):
@@ -248,7 +264,38 @@ class Images:
         metric, where x is read as the machine axis z, it is the only mirror that exists (see kernels_axi)."""
         return cls(((1, 1, 1.0), (-1, 1, 1.0)))
 
+    @classmethod
+    def sector(cls, n, antiperiodic=True, mirror=None):
+        """One sector of 2 pi / n about the origin: the conductors of the model and their n - 1 copies turned by
+        2 pi k / n, carrying (-1)^k times the current (antiperiodic: n even; a 2m-pole magnet has n = 2m: a
+        quadrupole 4, a sextupole 6) or the same current (antiperiodic=False).
+        mirror: None, or the sign of the current under y -> -y (+1 or -1) if the sector is itself symmetric about
+        the x axis: the model is then HALF a sector, the part with y > 0, and there are 2 n images.
+        Only the field harmonics of order n / 2, 3 n / 2, 5 n / 2, ... survive an antiperiodic sector (n, 2 n, ...
+        a periodic one), whatever the conductor does."""
+        n = int(n)
+        if n < 2 or (antiperiodic and n % 2):
+            raise ValueError("sector(n): n >= 2, and even for an antiperiodic sector")
+        terms = []
+        for k in range(n):
+            sg = (-1.0) ** k if antiperiodic else 1.0
+            ang = 2.0 * np.pi * k / n
+            terms.append((1.0, 1.0, sg, ang))
+            if mirror is not None:
+                terms.append((1.0, -1.0, sg * float(mirror), ang))
+        return cls(terms)
+
+    def images_of(self, F):
+        """Per term the end points (x1, y1, x2, y2) of the images of the segments F (N, 4), and the sign."""
+        for a, b, c, d, sg in self.maps:
+            yield a * F[:, 0] + b * F[:, 1], c * F[:, 0] + d * F[:, 1], a * F[:, 2] + b * F[:, 3], c * F[:, 2] + d * F[:, 3], sg
+
+    def __len__(self):
+        return len(self.maps)
+
     def __iter__(self):
+        if not self.mirrors_only:
+            raise NotImplementedError("this part of the code knows mirror images only; the model has a sector symmetry (rotated images)")
         return iter(self.terms)
 
 
@@ -261,9 +308,7 @@ def potential_matrix(E, F=None, images=None, chunk=2000000):
     images = NO_IMAGES if images is None else images
     P = np.zeros((len(E), len(F)))
     rows = max(1, chunk // max(1, len(F)))
-    for sx, sy, sg in images:
-        f1x, f2x = sx * F[:, 0], sx * F[:, 2]
-        f1y, f2y = sy * F[:, 1], sy * F[:, 3]
+    for f1x, f1y, f2x, f2y, sg in images.images_of(F):
         for i0 in range(0, len(E), rows):
             e = E[i0:i0 + rows]
             P[i0:i0 + rows] += sg * seg_seg(e[:, 0, None], e[:, 1, None], e[:, 2, None], e[:, 3, None],
@@ -279,9 +324,7 @@ def field_matrix(px, py, F, images=None, chunk=2000000):
     Bx = np.zeros((len(px), len(F)))
     By = np.zeros((len(px), len(F)))
     rows = max(1, chunk // max(1, len(F)))
-    for sx, sy, sg in images:
-        f1x, f2x = sx * F[:, 0], sx * F[:, 2]
-        f1y, f2y = sy * F[:, 1], sy * F[:, 3]
+    for f1x, f1y, f2x, f2y, sg in images.images_of(F):
         for i0 in range(0, len(px), rows):
             bx, by = seg_field(px[i0:i0 + rows, None], py[i0:i0 + rows, None], f1x[None], f1y[None], f2x[None], f2y[None])
             Bx[i0:i0 + rows] += sg * bx
@@ -296,9 +339,7 @@ def potential_points(px, py, F, images=None, chunk=2000000):
     py = np.asarray(py, float)
     A = np.zeros((len(px), len(F)))
     rows = max(1, chunk // max(1, len(F)))
-    for sx, sy, sg in images:
-        f1x, f2x = sx * F[:, 0], sx * F[:, 2]
-        f1y, f2y = sy * F[:, 1], sy * F[:, 3]
+    for f1x, f1y, f2x, f2y, sg in images.images_of(F):
         for i0 in range(0, len(px), rows):
             A[i0:i0 + rows] += sg * seg_potential(px[i0:i0 + rows, None], py[i0:i0 + rows, None],
                                                   f1x[None], f1y[None], f2x[None], f2y[None])

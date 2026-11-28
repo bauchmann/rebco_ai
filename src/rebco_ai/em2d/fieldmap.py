@@ -32,7 +32,7 @@ class FieldMap:
             lo, hi = P.min(axis=0), P.max(axis=0)
             pad = margin * max(hi - lo)
             x0, x1, y0, y1 = lo[0] - pad, hi[0] + pad, lo[1] - pad, hi[1] + pad
-            sym = {(sx, sy) for sx, sy, _ in m.images}  # do not draw beyond a mirror plane or the axis
+            sym = {(sx, sy) for sx, sy, _ in m.images} if m.images.mirrors_only else set()  # do not draw beyond a mirror plane or the axis
             if any(sx < 0 for sx, _ in sym):
                 x0 = max(x0, 0.0)
             if any(sy < 0 for _, sy in sym):
@@ -42,7 +42,7 @@ class FieldMap:
         else:
             x0, x1, y0, y1 = bounds
         if budget is None:
-            budget = 5.0e6 if m.metric.axisym else 2.0e8 / len(m.images.terms)
+            budget = 5.0e6 if m.metric.axisym else 2.0e8 / len(m.images)
         ng = min(n_max * n_max, budget / max(m.Ne, 1))
         if fe is not None and m.metric.axisym:
             ng = min(ng, budget_axi_iron / max(fe.Nb, 1))  # the ring double layer is expensive per pair

@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.50.0 (sector symmetry in 2D)
+
+- **`kernels.log2d.Images.sector(n, antiperiodic=True, mirror=None)`**: one sector of 2 pi / n of a cross-section
+  that maps onto itself under the rotation, the current changing sign from sector to sector (antiperiodic: a
+  2m-pole magnet has n = 2m, so a quadrupole is `sector(4)`, a sextupole `sector(6)`) or keeping it. `mirror=+1`
+  or `-1`: the sector is itself symmetric about the x axis with that sign of the current, and the model is half a
+  sector. Sheets only, Cartesian, dense and compressed. A quadrupole and a sextupole of tapes with Kc(B) on one
+  sector against the full cross-section written out: loss 1e-7, energy 1e-8, harmonics 1e-8; the kernels 1e-12.
+  Books (loss, energy) are of the full cross-section, as with mirrors.
+- **The harmonics a sector lets through** are the orders n / 2, 3 n / 2, 5 n / 2, ... (antiperiodic), whatever the
+  conductor does; the others are zero to rounding. Comparing one of those with a measurement is not a comparison
+  (the same caution as for mirrors).
+- **Not with iron** (refused with a message: the iron's cut faces would have to be tied with the sector's sign; a
+  proposal is in `docs/dev/SECTOR_SYMMETRY.md`, to be agreed) **and not in 3D** (the plan is in the same file:
+  a rotation turns the current's components, so three operators replace one per component; about a day's work).
+  In the axisymmetric metric there is nothing to do.
+- **Code that reasons about mirror planes** (the field map's clipping at a mirror, the axisymmetric kernels)
+  iterates over the images and is refused with a sector; the field map of a sector model is simply not clipped.
+
 ## 0.49.0 (needle elements; GPU jobs; the T^2 cable; the Pancake3D voltage)
 
 - **`kernels.needles`: the extruded pair rule for long, thin triangles**, the method of the htsbem code,
@@ -53,6 +72,9 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **`em3d.cables.t2_paths`, `t2_cable`**: the T^2 transposed-tape cable, ported by the owner's decision (D22); the
   research code's stations, edges and mesh, node for node. Its construction runs in millimetres inside: in metres
   two of 222 edge values came out on the other side of a notch's mouth.
+- **The extruded rule changes nothing on the Pancake3D benchmark**: the ramp on 30 x 4 elements per turn with
+  `pair_rule="extruded"` gives the same field, voltage, energy and temperatures to four digits (the sheets' loss
+  0.01552 against 0.01553 J). Its elements have aspect 1.5 to 2, and its energy is in the far field.
 - **Cluster jobs can ask for a GPU** (`submit(gpus=1)`): HTCondor gets `request_gpus`, and the runner builds a second
   environment with cupy (`requirements-gpu.txt`, not pinned yet) when the first such job waits.
   `docs/dev/profile_3d/gpu_farfield.py` is the test of `PointHMatrix.apply_batched` on a GPU. **None of it has run

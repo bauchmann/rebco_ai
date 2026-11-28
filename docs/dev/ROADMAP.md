@@ -144,15 +144,23 @@ Allowed: jobs on HTCondor through the job box under the owner's account, tests a
 Pancake3D, 2D speed, sector symmetry; and the T² cable is to be ported here (D22). Not chosen: the bridged SCSC
 loss runs and the cable cases G1 to G7.
 
-- [ ] 1. GPU jobs in the flow (`gpus=`, an environment with cupy), the first CPU job through the box, a GPU test
+- [~] 1. (code done and tested locally: `submit(gpus=)`, a GPU environment built on demand, `gpu_farfield.py`. BLOCKED: the
+      runner on lxplus has not shown itself in the box since the acrontab entry of 09:20 on 2026-11-28; a test job
+      `hello` waits in the queue. The owner has to look at `~/rebco_ai_jobs.log` on lxplus.) GPU jobs in the flow, the first CPU job through the box, a GPU test
       of `PointHMatrix.apply_batched`
-- [ ] 2. Pancake3D: the defect case on FiQuS's 60 x 8 mesh, as a cluster job
+- [ ] 2. (waits for 1.) Pancake3D: the defect case on FiQuS's 60 x 8 mesh, as a cluster job; and the ramp on 4 cores, for a
+      time on the batch system that FiQuS's 5332 s (4 cores) can be compared with
 - [x] 3. (run on 30 x 4: the voltage is -0.6 to -0.8 % of FiQuS's with both, where it was -2.6 %; the notch's resistivity from
       FiQuS's input on disk, its length from the mesh count.) Pancake3D: the terminal tubes' resistance and the transition notch in the benchmark
 - [ ] 4. 2D speed at 45 600 unknowns: deflation, i.e. reusing the slow modes between Newton systems
-- [ ] 5. Sector symmetry (periodic / antiperiodic under a rotation by 2 pi / n) for the sheets, 2D and 3D
-- [ ] 6. Sector symmetry for the iron: a written proposal only (a formulation step, to be agreed)
-- [ ] 7. The T² cable generator (`striation/t2_mesh.py`) into `em3d.cables`
+- [~] 5. (2D done, 0.50.0: `Images.sector`. 3D: planned in `SECTOR_SYMMETRY.md`, not built.) Sector symmetry for the sheets, 2D and 3D
+- [x] 6. (`docs/dev/SECTOR_SYMMETRY.md`, with two questions for the owner.) Sector symmetry for the iron: a written proposal only
+- [x] 7. (0.49.0) The T² cable generator into `em3d.cables`
+- [x] 8. (asked while away: "needle elements", a colleague's note.) `kernels.needles`, `Model3D(pair_rule="extruded")`: 0.49.0.
+      Open from the note: preconditioner pattern by width, a needle-aware far field, block-Toeplitz straights
+- [ ] 9. (asked while away) Speed benchmarks against FiQuS, RAT and RAT-EC, 3D first: FiQuS's times are on disk (ramp 5332 s,
+      defect 3.1 h, 4 cores on lxplus); ours on the same batch system waits for 1. RAT-EC: its validation cases run in a
+      Docker image on HTCondor (GPU); not started, needs the owner's go-ahead to run that image
 
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
 

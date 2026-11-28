@@ -100,7 +100,9 @@ class IronCartesian:
         return log2d.potential_points(px, py, E, images=images)
 
     def check_images(self, images):
-        return None
+        if not getattr(images, "mirrors_only", True):
+            raise NotImplementedError("iron with a sector symmetry: the iron's cut faces would have to be tied with the sector's sign, "
+                                      "which is not built (docs/dev/SECTOR_SYMMETRY.md)")
 
 
 class IronAxisymmetric:
