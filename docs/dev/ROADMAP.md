@@ -138,6 +138,20 @@ on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked he
 - [x] i. (0.47.0, as far as it goes without a login or a GPU: `rebco_ai.cluster` as a proposal, tested locally, not deployed; `PointHMatrix.apply_batched` for an array
       library, never run on a GPU; stack and Roebel generators. Open: everything that needs lxplus or a GPU.) Cluster job flow (D8), as far as it can be built without the user's login; GPU paths: what can be
       prepared without a GPU; cable generators (stack, Roebel, ...)
+## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
+
+"We may need periodic and antiperiodic boundary conditions in 2D (for quadrupole, sextupole, etc. symmetries) and
+in 3D (same symmetries, but also a longitudinal periodic symmetry)."
+
+Where the code stands: 2D images are mirrors in x and y with a sign (`kernels.log2d.Images`: half and quarter
+models); 3D images are mirrors and translations (`em3d.operators.Images` refuses any map that is not diagonal), so
+a longitudinal period exists and a rotation does not; the 2D iron has mirrors, the 3D iron no images at all.
+Missing: a sector of 2 pi / n with the current repeating (periodic) or alternating (antiperiodic) from sector to
+sector, in the sheets' kernels (2D: a sign per rotated copy; 3D: the rotation also turns the current's
+components, so the three per-component operators become one kernel per image with the rotation's weights) and
+in the iron (the finite elements' cut faces tied with the sign, the boundary elements' images rotated). The
+iron's part is a formulation step: to be agreed before it is built. Not scheduled yet.
+
 Not on the list: homogenised models ("a project apart"; the user is thinking of a vector Preisach model).
 
 ## Phase 4 — Cables and homogenisation
