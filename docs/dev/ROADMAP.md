@@ -152,7 +152,8 @@ loss runs and the cable cases G1 to G7.
       time on the batch system that FiQuS's 5332 s (4 cores) can be compared with
 - [x] 3. (run on 30 x 4: the voltage is -0.6 to -0.8 % of FiQuS's with both, where it was -2.6 %; the notch's resistivity from
       FiQuS's input on disk, its length from the mesh count.) Pancake3D: the terminal tubes' resistance and the transition notch in the benchmark
-- [ ] 4. 2D speed at 45 600 unknowns: deflation, i.e. reusing the slow modes between Newton systems
+- [x] 4. (measured, not built: the preconditioned inductance has N / 45 outlying eigenvalues, 89 at 4560 unknowns and 219 at
+      9120, so about a thousand at 45 600: a few dozen recycled vectors cannot do it. KNOWN_ISSUES 0.50.0.) 2D speed at 45 600 unknowns: deflation
 - [~] 5. (2D done, 0.50.0: `Images.sector`. 3D: planned in `SECTOR_SYMMETRY.md`, not built.) Sector symmetry for the sheets, 2D and 3D
 - [x] 6. (`docs/dev/SECTOR_SYMMETRY.md`, with two questions for the owner.) Sector symmetry for the iron: a written proposal only
 - [x] 7. (0.49.0) The T² cable generator into `em3d.cables`

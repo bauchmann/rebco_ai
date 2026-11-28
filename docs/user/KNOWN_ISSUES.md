@@ -20,6 +20,15 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   proposal is in `docs/dev/SECTOR_SYMMETRY.md`, to be agreed) **and not in 3D** (the plan is in the same file:
   a rotation turns the current's components, so three operators replace one per component; about a day's work).
   In the axisymmetric metric there is nothing to do.
+- **2D at the converged mesh: deflation would not help either (measured, not built).** The idea was to reuse the
+  slowly converging modes from one Newton system to the next. The spectrum of the preconditioned inductance,
+  inv(M_near) M, on the 14 T block coil: at 4560 unknowns 89 eigenvalues (2.0 %) lie further than 0.5 from 1 (67
+  below, some negative, down to -7; 22 above, up to 144); at 9120 unknowns 219 (2.4 %). **The outliers grow with
+  the mesh, about N / 45**: at the converged mesh of 45 600 unknowns about a thousand. A recycled space of a few
+  dozen vectors removes a few dozen of them and costs a product each per Newton system; a space of a thousand is
+  a second solver. This is the research notes' finding seen from the other side (the far field is low rank block
+  by block, never as a whole). What remains for 2D at that size: a hierarchical factorisation (H-LU), or a
+  faster product (GPU). Neither is a quick lever; the width of the near field was the last one (0.48.0).
 - **Code that reasons about mirror planes** (the field map's clipping at a mirror, the axisymmetric kernels)
   iterates over the images and is refused with a sector; the field map of a sector model is simply not clipped.
 
