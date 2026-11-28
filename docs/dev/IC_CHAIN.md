@@ -53,6 +53,35 @@ Write the critical sheet current of a piece of conductor at position x along a r
   uncorrelated from piece to piece. The answer for the magnet lies between the two, and the gap between them is the
   value of a cold reel-to-reel measurement.
 
+**Is the lift factor constant along a reel?** (The owner's question, 2026-11-28; unknown, and nothing in hand
+settles it.) Local variations seen at 77 K come in two kinds that transfer differently to low temperature:
+- *Cross-section defects*: missing width, cracks, particulates, thin spots. They remove the same fraction of
+  current at every temperature and field, so the lift factor stays the same through them.
+- *Defects that depress Tc or the links between grains*, for example oxygen deficiency. These cut Ic at 77 K far
+  more than at 20 K (77 K is close to Tc), so the lift factor is locally HIGHER there. A 77 K drop-out then
+  overstates the deficit at low temperature.
+
+A third kind is invisible at 77 K: a stretch with a poor pinning landscape (fewer artificial or native pinning
+particles, from drifting deposition conditions) but a good Tc. It carries normal 77 K self-field Ic and low Ic at
+low temperature and high field. Within one reel this most likely varies slowly (one deposition run), on a scale of
+metres to the whole reel, rather than from centimetre to centimetre.
+
+The producer's correlation plot does NOT answer this. Its spread mixes reels, batches and years, so applying it
+point by point along Ic(x, 77 K) treats the variation between reels as if it were variation along one reel. The
+data that would separate the two:
+- several pieces of ONE reel measured at both conditions; quality control often cuts both ends of a reel;
+- the same plot with reel and batch identifiers, so the variance can be split into between batches, between reels
+  and within a reel.
+
+Default until then:
+- the lift factor is constant per reel and drawn from the between-reel distribution, and the 77 K profile, drop-outs
+  included, is carried over in full. This is conservative for the minimum (Tc-type drop-outs are less severe when
+  cold);
+- an optional slowly varying factor along the reel, with a stated correlation length and amplitude, stands for the
+  third kind.
+
+The toolkit should provide the variance decomposition as soon as data with identifiers exist.
+
 **The output** is not one Ic but a distribution: a best guess (the median), and a band (for example the 5th and
 95th percentile) at the operating point, for each reel and for the winding. The minimum over the winding governs
 protection and margin; the average governs the screening currents and field quality. These two are different
