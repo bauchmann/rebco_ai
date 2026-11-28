@@ -660,6 +660,7 @@ st = fe.solve(np.zeros((fe.nt, 3)))
 - **Symmetry: mesh the part of the iron in the model's fundamental domain** and give `Iron3D` the model's own
   images (`Model3D` insists that they are the same list):
   ```python
+  from rebco_ai.linalg.hmat_point import combine_images, mirror_images, sector_images
   images = combine_images(sector_images(4), mirror_images("z", signs=[-1.0]))   # a quadrupole, odd in z
   fe = Iron3D(p, tet, bh, images=images)          # an eighth of the yoke
   model = Model3D(mesh, law, images=images, sources=all_the_coils, iron=fe)
