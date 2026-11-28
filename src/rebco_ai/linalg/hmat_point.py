@@ -26,7 +26,7 @@ import numpy as np
 
 from .hmat import _matvec_serial, _matvec_threads, cluster_tree
 
-__all__ = ["PointHMatrix", "mirror_images", "periodic_images"]
+__all__ = ["PointHMatrix", "combine_images", "mirror_images", "periodic_images", "sector_images"]
 
 
 def periodic_images(period, n, axis=2):
@@ -54,6 +54,35 @@ def mirror_images(planes, signs=None):
                 if signs is not None:
                     s *= signs[k]
         out.append((R, np.zeros(3), s))
+    return out
+
+
+def sector_images(n, antiperiodic=True, axis=2):
+    """The rotations by k x 2 pi / n about ``axis`` through the origin, k = 0 .. n - 1, with the weight (-1)^k
+    (antiperiodic: the current changes sign from one sector to the next, n even; a 2m-pole magnet has n = 2m) or
+    1 (periodic): [(R, t, weight)]. The model is then one sector of 2 pi / n."""
+    n = int(n)
+    if n < 1 or (antiperiodic and n % 2):
+        raise ValueError("sector_images: n >= 1, and even for an antiperiodic sector")
+    a, b = [(1, 2), (2, 0), (0, 1)][axis]
+    out = []
+    for k in range(n):
+        phi = 2.0 * np.pi * k / n
+        R = np.eye(3)
+        R[a, a] = R[b, b] = np.cos(phi)
+        R[a, b], R[b, a] = -np.sin(phi), np.sin(phi)
+        R[np.abs(R) < 1e-15] = 0.0
+        out.append((R, np.zeros(3), -1.0 if (antiperiodic and k % 2) else 1.0))
+    return out
+
+
+def combine_images(first, second):
+    """All products of two sets of images, x -> R1 (R2 x + t2) + t1 with the weight w1 w2: a sector with a mirror
+    plane or with a period along its axis. The two sets must commute (as those do), or the result is not a group."""
+    out = []
+    for R1, t1, w1 in first:
+        for R2, t2, w2 in second:
+            out.append((np.asarray(R1, float) @ np.asarray(R2, float), np.asarray(R1, float) @ np.asarray(t2, float) + np.asarray(t1, float), float(w1) * float(w2)))
     return out
 
 

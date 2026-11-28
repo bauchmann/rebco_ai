@@ -70,10 +70,25 @@ class CompressedInductance:
         keys = {}
         for c in self.comps:
             keys.setdefault(tuple(np.round(images.W[c], 12)), []).append(c)
+        # Rotated images (a sector) couple components: the pair (c, d) has the kernel with the weights T[m, c, d].
+        # Kernels with opposite weights are one kernel with a sign (for a rotation about an axis, yx is -xy).
+        xkeys = {}  # key -> [(c, d, sign)]
+        for c, d in images.cross:
+            if c in self.comps and d in self.comps:
+                key = tuple(np.round(images.T[:, c, d], 12))
+                neg = tuple(-v for v in key)
+                if key in xkeys:
+                    xkeys[key].append((c, d, 1.0))
+                elif neg in xkeys:
+                    xkeys[neg].append((c, d, -1.0))
+                else:
+                    xkeys[key] = [(c, d, 1.0)]
+        weights = {key: np.array(key) for key in list(keys) + list(xkeys)}
+        self.cross = []  # (C, H, [(c, d, sign)], weights per image)
         # The near part, a range of rows at a time, straight into compressed rows (12 bytes per pair and kernel).
         # All at once it took 250 bytes per pair: the whole of the memory of a wound stack.
         nfr = operators.NearField(mesh, images, near_factor, sub_factor, extruded=extruded)
-        parts = {key: ([], [], []) for key in keys}  # per kernel: row counts, column indices, values
+        parts = {key: ([], [], []) for key in weights}  # per kernel: row counts, column indices, values
         pc = [([], [], [], []) for _ in range(images.n)]  # what the preconditioner needs: the pairs within pc_store sizes
         self.pc_store = pc_store
         self.n_near = 0
@@ -87,9 +102,8 @@ class CompressedInductance:
             rows_next = int(np.clip(300_000 * (b - a) / max(got, 1), 32, chunk))
             rows = np.concatenate([x[0] - a for x in nf] + [np.arange(b - a)])
             cols = np.concatenate([x[1] for x in nf] + [np.arange(a, b)])
-            for key, cs in keys.items():
-                c0 = cs[0]
-                vals = np.concatenate([images.W[c0, m] * (x[2] - x[3]) for m, x in enumerate(nf)] + [images.W[c0, images.idm] * sv[a:b]])
+            for key, wk in weights.items():
+                vals = np.concatenate([wk[m] * (x[2] - x[3]) for m, x in enumerate(nf)] + [wk[images.idm] * sv[a:b]])
                 Cc = sp.coo_matrix((vals, (rows, cols)), shape=(b - a, Ne)).tocsr()
                 Cc.sort_indices()
                 parts[key][0].append(np.diff(Cc.indptr))
@@ -101,6 +115,16 @@ class CompressedInductance:
                     lst.append(v)
             del nf, rows, cols
             a, rows_now = b, rows_next
+        for key, pairs in xkeys.items():
+            counts, idx, dat = (np.concatenate(v) for v in parts[key])
+            parts[key] = None
+            indptr = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64 if len(idx) > 2**31 - 2 else np.int32)
+            C = sp.csr_matrix((dat, idx, indptr), shape=(Ne, Ne))
+            if any(sg < 0 for _, _, sg in pairs):  # used for (d, c) too, as minus itself: make it exactly antisymmetric
+                C = (0.5 * (C - C.T)).tocsr()
+            C.sort_indices()
+            H = PointHMatrix(mesh.cent, [(images.R[m], images.t[m], key[m]) for m in range(images.n)], leaf=leaf, eta=eta, tol=tol, threads=threads)
+            self.cross.append((C, H, pairs, np.array(key)))
         for key, cs in keys.items():
             counts, idx, dat = (np.concatenate(v) for v in parts[key])
             parts[key] = None
@@ -131,7 +155,7 @@ class CompressedInductance:
                   f"{self.megabytes():.0f} MB, set up in {self.t_setup:.1f} s", flush=True)  # fmt: skip
 
     def megabytes(self):
-        return sum(h.info()["megabytes"] + (C.data.nbytes + C.indices.nbytes) / 1e6 for C, h, _ in self.group.values())
+        return sum(h.info()["megabytes"] + (C.data.nbytes + C.indices.nbytes) / 1e6 for C, h, *_ in [*self.group.values(), *self.cross])
 
     def apply_currents(self, K):
         """P K per component for sheet current densities K (Ne, 3) per triangle: the integral over the triangle
@@ -141,6 +165,11 @@ class CompressedInductance:
         for C, H, cs in self.group.values():
             Qd = np.ascontiguousarray(K[:, cs])
             out[:, cs] = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if C.nnz > 200_000 else C @ Qd)
+        for C, H, pairs, _w in self.cross:  # component c of the potential from component d of the current
+            Qd = np.ascontiguousarray(K[:, [d for _, d, _ in pairs]])
+            Y = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if C.nnz > 200_000 else C @ Qd)
+            for k, (c, _, sg) in enumerate(pairs):
+                out[:, c] += sg * Y[:, k]
         self.n_matvec += 1
         return out
 
@@ -176,8 +205,22 @@ class CompressedInductance:
             Pn = 0.5 * (Pn + Pn.T)
             for c in cs:
                 out = out + WcT[c] @ Pn @ Wc[c]
+        for _C, _H, pairs, wk in self.cross:
+            Pn = sp.csr_matrix((Ne, Ne))
+            for m, (I, J, ex, d) in enumerate(self.pairs):
+                if wk[m] == 0.0:
+                    continue
+                rc = pc_factor * np.maximum(diam[I], diam[J])
+                k = d < rc
+                vals = ex[k] - (A[I[k]] * A[J[k]] / rc[k] if shift else 0.0)
+                Pn = Pn + sp.coo_matrix((wk[m] * vals, (I[k], J[k])), shape=(Ne, Ne)).tocsr()
+            for c, d_, sg in pairs:
+                out = out + sg * (WcT[c] @ Pn @ Wc[d_])
+        if self.cross:
+            out = 0.5 * (out + out.T)  # the pair rule is not symmetric to rounding, and the factorisation assumes it
         return (MU0 / (4.0 * np.pi) * out).tocsr()
 
     def info(self):
         return dict(triangles=self.mesh.Ne, images=self.images.n, near_pairs_per_triangle=round(self.n_near / self.mesh.Ne, 1), megabytes=round(self.megabytes(), 1),
-                    kernels=[dict(components=cs, **h.info()) for _, h, cs in self.group.values()], matvecs=self.n_matvec, setup_s=round(self.t_setup, 3))  # fmt: skip
+                    kernels=[dict(components=cs, **h.info()) for _, h, cs in self.group.values()] + [dict(component_pairs=[list(q) for q in pairs], **h.info()) for _, h, pairs, _ in self.cross],
+                    matvecs=self.n_matvec, setup_s=round(self.t_setup, 3))  # fmt: skip

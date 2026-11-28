@@ -118,6 +118,8 @@ class Model3D:
         extruded = pair_rule == "extruded"
         self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor, pair_rule=pair_rule)
         self.images = operators.Images(images)
+        if iron is not None:
+            self.images.require_diagonal("iron")
         # The state x: [T at the unknown nodes and holes (nT) | psi (npsi) | V (nV) | volume (nvol) | terminal
         # currents (nt)]. psi and V exist on the nodes of every conductor with a contact or an electrode
         # (``_contact_setup``): a sheet's current is then K = grad T x n + grad psi, the volume's J = curl T +
@@ -1407,6 +1409,13 @@ class Model3D:
         bps = sorted({t_start, t_end, *[b for b in breakpoints if t_start < b < t_end], *([r for r in record if t_start < r < t_end] if record is not None else [])})
         rec_set = set(np.round(record, 9)) if record is not None else set()
         Bf = (lambda t_: np.zeros(3)) if B is None else (lambda t_: np.asarray(B(t_), float))
+        if B is not None and not self.images.diagonal:
+            # a sector: the image m sees the field s R^T B, so a uniform field must satisfy s R B = B for every image
+            for t_ in sorted({t_start, t_end, 0.5 * (t_start + t_end), *[b for b in breakpoints if t_start < b < t_end]}):
+                if self.images.field_mismatch(Bf(t_)) > 1e-9:
+                    raise ValueError(f"Model3D.run: the uniform field {Bf(t_).tolist()} T at t = {t_:g} s does not have the symmetry of the rotated images "
+                                     "(s R B = B for every image: along the axis of a periodic sector, across the axis of a dipole's antiperiodic "
+                                     "one, none for a quadrupole). Drive a sector model by sources that have the symmetry.")  # fmt: skip
         If = (lambda t_: np.zeros(self.nt)) if currents is None else (lambda t_: np.asarray(currents(t_), float).reshape(self.nt))
         ns = len(self.sources)
         Sf = (lambda t_: np.zeros(ns)) if source_currents is None else (lambda t_: np.asarray(source_currents(t_), float).reshape(ns))

@@ -3,9 +3,12 @@
     P_ef = sum_m w_m int_e int_(g_m f) dS dS' / |r - r'|          the scalar Laplace matrix on triangles
     M    = mu0 / (4 pi) sum_c Wc^T P^c Wc     (c = x, y, z)       inductance matrix on the nodes (H)
 
-Images g_m x = R_m x + t_m with T(g_m x) = s_m T(x) (R_m diagonal: mirrors; translations: a period). The image
-of a basis current w is s det(R) R w, so component c of the current carries the weight
-w_m^c = s_m det(R_m) R_m[c, c], and with mirrors P differs between the components.
+Images g_m x = R_m x + t_m with T(g_m x) = s_m T(x), R_m orthogonal (mirrors and translations: diagonal; a
+rotation: a sector symmetry). The image of a sheet current K is T_m K with T_m = s_m det(R_m) R_m, so component c
+of the current carries the weight w_m^c = T_m[c, c], and with mirrors P differs between the components. A rotation
+couples the components as well: the pair (c, d) has the kernel P^cd with the weights T_m[c, d], and
+
+    M = mu0 / (4 pi) sum_cd Wc^T P^cd Wd,      P^dc = (P^cd)^T  (the images are a group).
 
 P is exact where it matters and cheap where it does not: pairs (and pairs with images) closer than
 ``near_factor`` triangle sizes by the near-field integrals of ``kernels.tri3d`` (7-point outer rule, the outer
@@ -26,28 +29,56 @@ IDENTITY = [(np.eye(3), np.zeros(3), 1.0)]
 
 
 class Images:
-    """A list of (R (3, 3) diagonal, t (3,), s): see the module text. The identity must be among them."""
+    """A list of (R (3, 3) orthogonal, t (3,), s): see the module text. The identity must be among them, and with
+    every map its inverse (with the same s).
+
+    T (n, 3, 3): the image m of a current K is T[m] K. W (3, n): its diagonal, the weight of component c.
+    cross: the pairs (c, d), c != d, that some image couples (none for mirrors and translations)."""
 
     def __init__(self, images=None):
         images = IDENTITY if images is None else list(images)
         self.R = np.array([np.asarray(r, float) for r, _, _ in images]).reshape(-1, 3, 3)
         self.t = np.array([np.asarray(t, float) for _, t, _ in images]).reshape(-1, 3)
         self.s = np.array([float(s) for _, _, s in images])
-        if np.any(np.abs(self.R - np.einsum("mii->mi", self.R)[:, :, None] * np.eye(3)) > 0.0):
-            raise ValueError("image maps must be diagonal (mirrors and translations)")
+        if np.abs(np.einsum("mij,mkj->mik", self.R, self.R) - np.eye(3)).max() > 1e-10:
+            raise ValueError("image maps must be orthogonal (mirrors, rotations) with translations")
         ident = [m for m in range(len(self.s)) if np.allclose(self.R[m], np.eye(3)) and np.allclose(self.t[m], 0.0)]
         if len(ident) != 1 or self.s[ident[0]] != 1.0:
             raise ValueError("the images must contain the identity exactly once, with s = 1")
         self.idm, self.n = ident[0], len(self.s)
-        det = np.linalg.det(self.R)
-        self.W = np.array([self.s * det * self.R[:, c, c] for c in range(3)])  # (3, n): weight per component and image
+        self.diagonal = not np.any(np.abs(self.R - np.einsum("mii->mi", self.R)[:, :, None] * np.eye(3)) > 0.0)
+        T = (self.s * np.linalg.det(self.R))[:, None, None] * self.R
+        T[np.abs(T) < 1e-14] = 0.0  # cos(pi / 2) is 6e-17
+        self.T = T
+        self.W = np.array([T[:, c, c] for c in range(3)])  # (3, n): weight per component and image
+        self.cross = [(c, d) for c in range(3) for d in range(3) if c != d and np.any(T[:, c, d] != 0.0)]
+        if not self.diagonal:  # P^dc = (P^cd)^T and the symmetry of M rest on it
+            scale = 1.0 + np.abs(self.t).max()
+            for m in range(self.n):
+                Ri, ti = self.R[m].T, -self.R[m].T @ self.t[m]
+                if not any(np.allclose(self.R[k], Ri, atol=1e-12) and np.allclose(self.t[k], ti, atol=1e-12 * scale) and self.s[k] == self.s[m] for k in range(self.n)):
+                    raise ValueError("images with rotations must contain the inverse of every map, with the same sign")
 
-    def weighted(self, c):
-        """[(R, t, weight of component c)]: the kernel of component c, for ``linalg.hmat_point``."""
-        return [(self.R[m], self.t[m], self.W[c, m]) for m in range(self.n)]
+    def weighted(self, c, d=None):
+        """[(R, t, weight)]: the kernel of component c, or of the pair (c, d), for ``linalg.hmat_point``."""
+        d = c if d is None else d
+        return [(self.R[m], self.t[m], self.T[m, c, d]) for m in range(self.n)]
+
+    def field_mismatch(self, B):
+        """How far a uniform field B (3,) is from having the symmetry of the images: max over the images of
+        |s R B - B| / |B| (0: it has it). The image m of the model sees the field s R^T B, so only a field with
+        s R B = B for every image is one field for the whole arrangement: along the axis for a periodic sector,
+        across it for the antiperiodic one of a dipole (n = 2), none at all for a quadrupole."""
+        B = np.asarray(B, float)
+        nb = float(np.linalg.norm(B))
+        return 0.0 if nb == 0.0 else float(max(np.linalg.norm(self.s[m] * self.R[m] @ B - B) for m in range(self.n)) / nb)
+
+    def require_diagonal(self, what):
+        if not self.diagonal:
+            raise NotImplementedError(f"{what} with rotated images (a sector symmetry) is not implemented: mirrors and translations only")
 
     def info(self):
-        return [dict(R=np.diag(self.R[m]).tolist(), t=self.t[m].tolist(), s=float(self.s[m])) for m in range(self.n)]
+        return [dict(R=(np.diag(self.R[m]) if self.diagonal else self.R[m]).tolist(), t=self.t[m].tolist(), s=float(self.s[m])) for m in range(self.n)]
 
 
 def active_components(mesh):
@@ -140,31 +171,43 @@ def self_terms(mesh, self_term="exact"):
 
 
 def laplace_dense(mesh, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, sub_ns=4, chunk=2000, extruded=False):
-    """{c: P^c (Ne, Ne)} for the active components, symmetrised; components with equal weights share one array."""
+    """{c: P^c (Ne, Ne)} for the active components, symmetrised; components with equal weights share one array.
+    With rotated images also {(c, d): P^cd} for the pairs they couple (not symmetric: P^dc is its transpose)."""
     img = images if isinstance(images, Images) else Images(images)
     Ne, c, A = mesh.Ne, mesh.cent, mesh.area
     nf = near_field(mesh, img, near_factor, sub_factor, sub_ns, extruded=extruded)
     sv = self_terms(mesh, self_term)
     out, cache = {}, {}
-    for comp in active_components(mesh):
+    comps = active_components(mesh)
+
+    def kernel(w):
+        P = np.zeros((Ne, Ne))
+        for m in range(img.n):
+            if w[m] == 0.0:
+                continue
+            Y = c @ img.R[m].T + img.t[m]
+            for i0 in range(0, Ne, chunk):
+                i1 = min(Ne, i0 + chunk)
+                d = np.linalg.norm(c[i0:i1, None, :] - Y[None, :, :], axis=2)
+                if m == img.idm:
+                    d[np.arange(i0, i1) - i0, np.arange(i0, i1)] = np.inf
+                P[i0:i1] += w[m] * A[i0:i1, None] * A[None, :] / d
+            I, J, ex, pt, _ = nf[m]
+            np.add.at(P, (I, J), w[m] * (ex - pt))
+        e = np.arange(Ne)
+        P[e, e] += w[img.idm] * sv
+        return P
+
+    for comp in comps:
         key = tuple(np.round(img.W[comp], 12))
         if key not in cache:
-            P = np.zeros((Ne, Ne))
-            for m in range(img.n):
-                w = img.W[comp, m]
-                Y = c @ img.R[m].T + img.t[m]
-                for i0 in range(0, Ne, chunk):
-                    i1 = min(Ne, i0 + chunk)
-                    d = np.linalg.norm(c[i0:i1, None, :] - Y[None, :, :], axis=2)
-                    if m == img.idm:
-                        d[np.arange(i0, i1) - i0, np.arange(i0, i1)] = np.inf
-                    P[i0:i1] += w * A[i0:i1, None] * A[None, :] / d
-                I, J, ex, pt, _ = nf[m]
-                np.add.at(P, (I, J), w * (ex - pt))
-            e = np.arange(Ne)
-            P[e, e] += img.W[comp, img.idm] * sv
+            P = kernel(img.W[comp])
             cache[key] = 0.5 * (P + P.T)
         out[comp] = cache[key]
+    for cc, dd in img.cross:
+        if cc < dd and cc in comps and dd in comps:
+            # the two halves of one coupling, P^cd and (P^dc)^T, are the same matrix: the mean of the two rules
+            out[(cc, dd)] = 0.5 * (kernel(img.T[:, cc, dd]) + kernel(img.T[:, dd, cc]).T)
     return out
 
 
@@ -174,7 +217,12 @@ def inductance_dense(mesh, P, S=None):
     unknowns to the components of the sheet current: M (n, n) on those unknowns."""
     n = mesh.N if S is None else S[0].shape[1]
     M = np.zeros((n, n))
+    Wof = lambda comp: mesh.Wc[comp] if S is None else S[comp]
     for comp, Pc in P.items():
-        WT = (mesh.Wc[comp] if S is None else S[comp]).T.tocsr()
-        M += WT @ (WT @ Pc).T
+        if isinstance(comp, tuple):  # a pair of components coupled by rotated images: Wc^T P^cd Wd and its transpose
+            X = Wof(comp[0]).T.tocsr() @ (Wof(comp[1]).T.tocsr() @ Pc.T).T
+            M += X + X.T
+        else:
+            WT = Wof(comp).T.tocsr()
+            M += WT @ (WT @ Pc).T
     return MU0 / (4.0 * np.pi) * M

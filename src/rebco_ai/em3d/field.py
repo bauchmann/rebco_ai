@@ -177,8 +177,9 @@ def _direct(X, Y, C):
 
 
 @nb.njit(parallel=True, cache=True)
-def _near_apply(ptr, col, img, g, W, K, B):
-    """B[i] -= sum over the pairs of row i of (W[:, m] * K[j]) x g: exact minus point, B = -(1 / 4 pi) K x grad."""
+def _near_apply(ptr, col, img, g, T, K, B):
+    """B[i] -= sum over the pairs of row i of (T[m] K[j]) x g: exact minus point, B = -(1 / 4 pi) K x grad. T[m] K
+    is the image m of the current K (diagonal for mirrors and translations)."""
     for i in nb.prange(len(ptr) - 1):
         bx = 0.0
         by = 0.0
@@ -186,9 +187,9 @@ def _near_apply(ptr, col, img, g, W, K, B):
         for q in range(ptr[i], ptr[i + 1]):
             j = col[q]
             m = img[q]
-            kx = W[0, m] * K[j, 0]
-            ky = W[1, m] * K[j, 1]
-            kz = W[2, m] * K[j, 2]
+            kx = T[m, 0, 0] * K[j, 0] + T[m, 0, 1] * K[j, 1] + T[m, 0, 2] * K[j, 2]
+            ky = T[m, 1, 0] * K[j, 0] + T[m, 1, 1] * K[j, 1] + T[m, 1, 2] * K[j, 2]
+            kz = T[m, 2, 0] * K[j, 0] + T[m, 2, 1] * K[j, 1] + T[m, 2, 2] * K[j, 2]
             bx += ky * g[q, 2] - kz * g[q, 1]
             by += kz * g[q, 0] - kx * g[q, 2]
             bz += kx * g[q, 1] - ky * g[q, 0]
@@ -255,7 +256,7 @@ class SheetField:
     def _sources(self, K):
         """Point sources (A K of every image) in tree order."""
         m, img = self.mesh, self.img
-        C = np.vstack([(m.area[:, None] * K) * img.W[:, k][None, :] for k in range(img.n)])
+        C = np.vstack([(m.area[:, None] * K) @ img.T[k].T for k in range(img.n)])
         return np.ascontiguousarray(C[self.perm])
 
     def at_centroids(self, K):
@@ -265,7 +266,7 @@ class SheetField:
         _moments(self.Yp, Cp, self.st, self.en, self.cen, self.J0, self.J1)
         B = _tree_eval(self.mesh.cent, np.arange(self.mesh.Ne), self.Yp, Cp, self.pself, self.st, self.en, self.kids,
                        self.cen, self.rad, self.J0, self.J1, self.theta)  # fmt: skip
-        _near_apply(self.ptr, self.col, self.pimg, self.g, self.img.W, np.ascontiguousarray(K), B)
+        _near_apply(self.ptr, self.col, self.pimg, self.g, np.ascontiguousarray(self.img.T), np.ascontiguousarray(K), B)
         return MU0 / (4.0 * np.pi) * B
 
     def at_points(self, K, X):
@@ -277,7 +278,7 @@ class SheetField:
         for im in range(img.n):
             for l1, l2, l3, w in tri3d.DUNAVANT7:
                 Y.append((l1 * v[0] + l2 * v[1] + l3 * v[2]) @ img.R[im].T + img.t[im])
-                C.append((w * m.area)[:, None] * K * img.W[:, im][None, :])
+                C.append((w * m.area)[:, None] * (K @ img.T[im].T))
         B = _direct(X, np.ascontiguousarray(np.vstack(Y)), np.ascontiguousarray(np.vstack(C)))
         # exact in place of the quadrature for points close to a triangle
         tree = cKDTree(X)
@@ -291,7 +292,7 @@ class SheetField:
             I = np.concatenate([np.asarray(q, np.int64) for q in lists])
             vi = [vk[J] @ R.T + t for vk in v]
             g = tri3d.potential_gradient(X[I], *vi)
-            Kim = K[J] * img.W[:, im][None, :]
+            Kim = K[J] @ img.T[im].T
             quad = np.zeros((len(I), 3))
             for l1, l2, l3, w in tri3d.DUNAVANT7:
                 r = X[I] - (l1 * vi[0] + l2 * vi[1] + l3 * vi[2])

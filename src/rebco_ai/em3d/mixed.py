@@ -118,6 +118,7 @@ class MixedDense:
         img = images if isinstance(images, operators.Images) else operators.Images(images)
         ns, nv, cent, meas, _ = _elements(sheet, vol)
         Ne = ns + nv
+        img.require_diagonal("sheets together with a volume conductor")
         self.ns, self.nv, self.Ne, self.images = ns, nv, Ne, img
         Pss = operators.laplace_dense(sheet, img, near_factor, self_term, sub_factor) if ns else {}
         near = near_pairs_mixed(sheet, vol, img, near_factor, nf_tet, nf_mix, sub_factor, nq_tet) if nv else []
@@ -167,6 +168,7 @@ class MixedCompressed:
         img = images if isinstance(images, operators.Images) else operators.Images(images)
         ns, nv, cent, meas, diam = _elements(sheet, vol)
         Ne = ns + nv
+        img.require_diagonal("sheets together with a volume conductor")
         self.ns, self.nv, self.Ne, self.images, self.meas, self.diam = ns, nv, Ne, img, meas, diam
         # near pairs of all kinds over the combined numbering: (I, J, exact, distance) per image
         near = [[np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0), np.zeros(0)] for _ in range(img.n)]
