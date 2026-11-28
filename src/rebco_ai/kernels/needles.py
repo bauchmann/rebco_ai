@@ -310,6 +310,8 @@ def _inner(s, g, A, B, C, n_fixed):
         m = _graded_panels(lo, hi, lev_lo, lev_hi, pa, pb)
         for k in range(m):
             a, b = pa[k], pb[k]
+            if b <= a:  # graded down to nothing (two split points that differ by rounding only): no contribution
+                continue
             ng = n_fixed if n_fixed > 0 else _panel_order(sp, sq, ns, a, b)
             for q in range(ng):
                 acc += _GW[ng, q] * (b - a) * _F(s, a + (b - a) * _GX[ng, q], g, A, B, C)
@@ -474,6 +476,8 @@ def _pair_separated(t1, t2, k1, k2):
         m = _graded_panels(sa, sb, la, lb, pa, pb)
         for k in range(m):
             a, b = pa[k], pb[k]
+            if b <= a:
+                continue
             ng = _panel_order(osp, osq, nos, a, b)
             for q in range(ng):
                 acc += _GW[ng, q] * (b - a) * _inner(a + (b - a) * _GX[ng, q], g, A, B, C, 0)
@@ -506,7 +510,10 @@ def _needle_pair(t1, t2):
 
 @nb.njit(parallel=True, cache=True)
 def _needle_pairs_coords(V1, V2):
-    out = np.empty(len(V1))
+    # nan first: an entry the loop does not reach (numba ends a thread's share of a parallel loop silently when one
+    # iteration raises, as a division by zero did on stacked needles until 0.50.1) keeps the general rule's value
+    # instead of whatever the memory held.
+    out = np.full(len(V1), np.nan)
     for k in nb.prange(len(V1)):
         out[k] = _needle_pair(V1[k], V2[k])
     return out

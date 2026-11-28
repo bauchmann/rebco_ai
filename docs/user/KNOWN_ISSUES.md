@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.50.1 (a wrong inductance with the extruded rule on stacked needle tapes: fixed)
+
+- **`pair_rule="extruded"` (0.49.0, 0.50.0) on tapes that lie on top of each other with the same mesh gave wrong
+  inductances in the compressed path, and could in the dense one. Fixed in 0.50.1.** A needle and its copy in the
+  next tape are a pair whose closest approach and whose slice cusp coincide to rounding. The graded panels between
+  two such split points have no width, and the Gauss order of a panel of no width was computed with a division
+  by it. One pair at a time that raises an error. Inside the parallel loop over the pairs numba ends that
+  thread's share of the loop without a word, and the output of the pairs it had not reached was whatever the
+  memory held. Measured on six tapes of 4 x 384 mm, 0.3 mm apart, on needles: the compressed product was wrong by
+  a factor of 1e7 against the dense matrix, the near matrix indefinite, and **every run collapsed**, with every
+  preconditioner. With all rows evaluated in one call (the dense path at this size) the same loop happened to
+  come through, which is why 0.49.0's tests, a single tape and a wound coil, passed.
+  **How to recognise it in a result of 0.49.0 or 0.50.0:** a stack of flat tapes with the same mesh, the extruded
+  rule, `compress=`: the run stops with "the step collapsed", or GMRES fails. A single tape, a wound coil and
+  the classic rule are not affected (Pancake3D with the extruded rule was compared with the classic one in
+  0.49.0 and agreed).
+  **Now:** panels of no width are skipped (they contribute nothing); the loop's output starts as "not computed",
+  so a pair the loop does not reach keeps the general rule's value instead of memory contents; the near field by
+  ranges of rows is tested against all rows at once (1.7e-12), and the stacked pair against the general rule with
+  the outer triangle cut 128 x 128 (2e-10, where the classic rule is 1 % high).
+- **The cluster's environment is one archive in the job box** (`env/jobs-<hash>.tgz`), not a directory of files;
+  jobs call `python`, never a console script of the environment. `docs/dev/CLUSTER.md`.
+
 ## 0.50.0 (sector symmetry in 2D)
 
 - **`kernels.log2d.Images.sector(n, antiperiodic=True, mirror=None)`**: one sector of 2 pi / n of a cross-section

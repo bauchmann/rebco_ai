@@ -119,3 +119,48 @@ def test_long_tape_on_needles_against_the_isotropic_mesh():
     ref = run(np.linspace(0.0, 0.048, 97), "extruded")
     assert run(ye, "extruded") == pytest.approx(ref, rel=1.5e-3)
     assert abs(run(ye, "classic") / ref - 1.0) > 1.5e-3
+
+
+def test_identical_needles_one_above_the_other():
+    """Two tapes 0.1 to 1 mm apart with the same mesh: a needle and its copy in the next tape. There the closest
+    approach and a cusp of the slices coincide to rounding, the graded panels between the two split points have no
+    width, and until 0.50.1 the order of such a panel divided by zero. Reference: the general rule with the outer
+    triangle cut 128 x 128 (it converges to the extruded value: 6e-4, 1e-5, 2e-8, 2e-10 at 4, 16, 64, 128)."""
+    t1 = np.array([[-0.002, 0.3275671, 0.0], [-0.0015, 0.3275671, 0.0], [-0.002, 0.34904194, 0.0]])
+    area = np.full(2, 0.5 * np.linalg.norm(np.cross(t1[1] - t1[0], t1[2] - t1[0])))
+    for dz, coarse in ((1e-4, 1.01e-2), (3e-4, 1.01e-2), (1e-3, 5.3e-3)):
+        t2 = t1 + np.array([0.0, 0.0, dz])
+        P, T = np.vstack([t1, t2]), np.array([[0, 1, 2], [3, 4, 5]])
+        v = needles.needle_pair(t1, t2)
+        ref = tri3d.pair_integrals_subdivided(P, T, np.array([0]), np.array([1]), 128, area)[0]
+        assert v == pytest.approx(ref, rel=2e-9)
+        # what the fix replaces on such pairs: the general rule is 0.5 to 1 % high
+        assert tri3d.pair_integrals(P, T, np.array([0]), np.array([1]), area)[0] / v - 1.0 == pytest.approx(coarse, rel=0.05)
+
+
+def test_stack_of_needle_tapes_by_row_ranges_and_compressed():
+    """A stack of three tapes 0.3 mm apart on needles. The near field by ranges of rows (as the compressed operator
+    builds it) must be the near field of all rows at once: until 0.50.1 it was not. A pair of stacked needles
+    raised a division by zero inside the parallel loop, numba ended that thread's share of the loop without a
+    word, and the rest of the output was whatever the memory held (the compressed inductance was wrong by a
+    factor of 1e7, and every run on such a stack collapsed). Then the compressed operator against the dense one."""
+    from rebco_ai.em3d.mesh import join_meshes
+
+    w = 4e-3
+    ye = graded_nodes(0.192, w / 4, 1.6)
+    mesh = join_meshes([rect_mesh(np.linspace(-w / 2, w / 2, 5), ye, transform=lambda p, k=k: p + np.array([0.0, 0.0, 0.3e-3 * k])) for k in range(3)])
+    whole = operators.near_field(mesh, None, 4.0, extruded=True)[0]
+    assert np.all(np.isfinite(whole[2])) and np.all(whole[2] > 0.0)
+    nf = operators.NearField(mesh, None, 4.0, extruded=True)
+    parts = [nf.rows(a, min(mesh.Ne, a + 50))[0] for a in range(0, mesh.Ne, 50)]
+    assert np.array_equal(np.concatenate([p[0] for p in parts]), whole[0])
+    assert np.concatenate([p[2] for p in parts]) == pytest.approx(whole[2], rel=1e-10)
+    # every pair of the near field took the extruded rule, and none is far from the general rule's value
+    classic = operators.near_field(mesh, None, 4.0, extruded=False)[0]
+    assert np.abs(whole[2] / classic[2] - 1.0).max() < 0.1
+    law = PowerLaw(KcConst(2e4), n=25.0)
+    dense = Model3D(mesh, law, pair_rule="extruded")
+    comp = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-9))
+    x = np.random.default_rng(0).normal(size=dense.N)
+    assert np.linalg.norm(comp.Mv(x) - dense.M @ x) < 1e-7 * np.linalg.norm(dense.M @ x)
+    assert np.linalg.eigvalsh(dense.M).min() > 0.0
