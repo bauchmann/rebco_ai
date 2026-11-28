@@ -253,3 +253,31 @@ def test_coil_in_a_circuit_round_an_iron_sphere():
     for _ in range(n):
         I.append((I[-1] + V0 * dt / L) / (1.0 + R1 * dt / L))
     np.testing.assert_allclose([r["circuit_current"][0] for r in out], I, rtol=1e-6, atol=1e-9 * V0 / R1)
+
+
+def test_a_linear_solve_that_misses_its_tolerance_by_rounding_is_not_redone_densely(monkeypatch):
+    """GMRES on the surface unknowns is asked for 1e-11 and is judged on the true residual, which it misses by
+    rounding in about a third of the solves (1.1e-11 to 1.9e-11 measured). Until 0.56.0 each such solve was
+    thrown away and the Schur complement formed densely: 5 of 12 Newton iterations on a brick of 23 040
+    tetrahedra, and 91 s instead of 30 s on a ring of 82 944. Here GMRES is made to report a miss every time:
+    its iterate is taken (far below what the Newton iteration needs), the result is the same to 1e-9, and an
+    iterate that is really wrong still goes to the dense solve."""
+    import rebco_ai.em3d.iron as iron_module
+
+    p, t = box_tets(np.linspace(-0.02, 0.02, 9), np.linspace(-0.015, 0.015, 7), np.linspace(-0.01, 0.01, 6))
+    steel = BHCurve(np.array([0.0, 0.5, 1.0, 1.4, 1.6, 1.8, 2.0, 2.4]), np.array([0.0, 60.0, 150.0, 400.0, 1500.0, 8000.0, 30000.0, 3.4e5]))
+    Hs = lambda Y: np.tile(5e5 * np.array([1.0, 0.3, 0.2]), (len(Y), 1))
+    Xp = np.array([[0.0, 0.0, 0.03], [0.03, 0.005, 0.004]])
+    fe = Iron3D(p, t, steel)
+    assert len(fe.inner) > 0
+    ref = fe.field_at(fe.solve(Hs), Xp)
+    gmres = iron_module.spla.gmres
+    monkeypatch.setattr(iron_module.spla, "gmres", lambda *a, **k: (gmres(*a, **k)[0], 2))
+    fe.stats.update(gmres_fallbacks=0, gmres_near=0)
+    st = fe.solve(Hs)
+    assert st.converged and fe.stats["gmres_fallbacks"] == 0 and fe.stats["gmres_near"] == st.it
+    assert np.abs(fe.field_at(st, Xp) - ref).max() < 1e-9 * np.abs(ref).max()
+    monkeypatch.setattr(iron_module.spla, "gmres", lambda *a, **k: (0.0 * gmres(*a, **k)[0], 2))
+    st = fe.solve(Hs)
+    assert st.converged and fe.stats["gmres_fallbacks"] == st.it
+    assert np.abs(fe.field_at(st, Xp) - ref).max() < 1e-9 * np.abs(ref).max()

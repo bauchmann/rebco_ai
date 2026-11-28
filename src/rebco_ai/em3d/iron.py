@@ -657,6 +657,13 @@ class Iron3D:
             op = spla.LinearOperator((nd, nd), matvec=lambda v: Kdd @ v - Kdi @ lu.solve(Kid @ v) + self._W @ v)
             a[D], info = spla.gmres(op, rhs, M=spla.LinearOperator((nd, nd), matvec=lambda v: sla.lu_solve(P, v)), rtol=1e-11,
                                     atol=1e-300, restart=min(300, nd), maxiter=2)  # fmt: skip
+            if info != 0:
+                # GMRES stops on its own estimate of the residual and is then judged on the true one, which at
+                # 1e-11 is a matter of rounding: it came back with 1.1e-11 to 1.9e-11 in a third of the solves
+                # and was sent to the dense Schur complement for it (several times the cost of the solve, until
+                # 0.56.0). Far below what the Newton iteration needs, the iterate is taken.
+                info = int(np.linalg.norm(op.matvec(a[D]) - rhs) > 1e-9 * np.linalg.norm(rhs))
+                self.stats["gmres_near"] = self.stats.get("gmres_near", 0) + (info == 0)
             self.stats["gmres_fallbacks"] = self.stats.get("gmres_fallbacks", 0) + (info != 0)
             if info != 0:  # not converged: the Schur complement itself
                 a[D] = np.linalg.solve(Kdd - Kdi @ lu.solve(Kid.toarray()) + self._W, rhs)

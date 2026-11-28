@@ -245,6 +245,12 @@ tetrahedra; `tests/unit/test_em3d_iron_sector.py` has the generator. Laptop, bes
 The set-up is cubic in the boundary triangles (the dense single layer), so a quarter costs a sixteenth; the cut
 faces (144 triangles each) are not surface. The field operator sums over the four images and gains less.
 
+**0.56.1: no dense fallbacks.** They were near misses of GMRES's tolerance by rounding (KNOWN_ISSUES 0.56.1),
+each answered by forming the interior's Schur complement densely. With the iterate taken instead: the whole
+ring's solve 91 s -> 30 s, the quarter's 2.7 s -> 1.6 s (measured on a machine at load 16, where the same
+set-ups took 14.5 and 0.7 s). A brick of 23 040 tetrahedra (1506 boundary nodes) in 14 source fields, 118
+Newton iterations in all: 21 fallbacks before (20 in 0.55.3, at other fields), none after.
+
 A body WITHOUT images runs the code of 0.53.0 operation for operation (the reduction T is the identity and is
 skipped). `docs/dev/profile_3d/time_iron.py h=15` (22 464 tetrahedra, 4264 boundary triangles), 0.55.3 against
 0.56.0, the second of two runs each: set-up 1.03 / 1.11 s, linear solve 0.28 / 0.31 s, nonlinear 1.92 / 1.96 s,

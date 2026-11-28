@@ -4,6 +4,19 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.56.1 (the 3D iron's linear solve: a near miss is no longer redone densely)
+
+- **About a third of the iron's linear solves were thrown away and done again the expensive way.** The Newton
+  system on the surface unknowns is solved by GMRES to 1e-11. GMRES stops on its own estimate of the residual and
+  is then judged on the true one, which at that level is rounding: it came back with 1.1e-11 to 1.9e-11, was
+  reported as not converged, and the Schur complement of the interior was formed densely instead (one sparse
+  solve per surface unknown): a fallback written for solves that really fail, there since the iron was ported. Now an
+  iterate whose true residual is below 1e-9 is taken (the Newton iteration stops at 1e-9 of its own residual and
+  corrects the rest); one that is not still goes to the dense solve. Measured: a brick of 23 040 tetrahedra over
+  14 source fields, 21 fallbacks in 118 Newton iterations before and none after; a ring of 82 944 tetrahedra,
+  solve 91 s -> 30 s; its quarter as a sector 2.7 s -> 1.6 s. Results move by less than 1e-9.
+  `fe.stats["gmres_near"]` counts the iterates taken this way, `gmres_fallbacks` the dense solves that remain.
+
 ## 0.56.0 (the 3D iron in a sector)
 
 - **`Iron3D(images=sector_images(n, antiperiodic))`, alone or joined with mirrors, is taken now** (it was refused;
@@ -36,7 +49,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   the constant that it leaves free is found by walking the surface with the ties' signs.
 - **Not built:** a period along the axis is not tied (iron that spans a period ends at the period's planes, as
   before); a volume conductor with rotated images; sheets or contacts across the cut; helical symmetry.
-- **Seen while timing, older than this version and not changed:** the iron's linear solve (GMRES on the surface
+- **Seen while timing, older than this version; changed in 0.56.1:** the iron's linear solve (GMRES on the surface
   unknowns, preconditioned by the LU of the surface block) is asked for 1e-11 and sometimes does not get there
   in its 600 iterations; it then forms the Schur complement densely, which costs as much as several solves (on a
   brick of 23 040 tetrahedra a solve of 7 Newton iterations takes 0.93 s without and 1.3 s with two such
