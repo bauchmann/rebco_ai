@@ -233,7 +233,7 @@ def test_preconditioner_pairs_beyond_the_needle_near_field():
     nf = operators.NearField(mesh, None, extruded=True, needle_far=8)
     Ne, c, diam = mesh.Ne, mesh.cent, mesh.diam
     reach = 2.0
-    (I, J, ex, _pt, d), (Ib, Jb, vb, db) = nf.rows(0, Ne)[0], nf.beyond(0, Ne, reach)[0]
+    (I, J, _ex, _pt, d), (Ib, Jb, vb, db) = nf.rows(0, Ne)[0], nf.beyond(0, Ne, reach)[0]
     k = d < reach * np.maximum(diam[I], diam[J])
     got = np.concatenate([I[k] * Ne + J[k], Ib * Ne + Jb])
     D = np.linalg.norm(c[:, None, :] - c[None, :, :], axis=2)
