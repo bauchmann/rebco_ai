@@ -194,6 +194,22 @@ Asked what there is to do while the cluster jobs run; the five candidates, to be
       arrive: GPU far field, Pancake3D ramp and defect at 60 x 8 on 4 cores, the sphere on 4 and 8 cores, TEAM 7
       in the time domain. Then pin the cupy version (14.2.0 was installed) in `requirements-gpu.txt`.
 
+### The night of 2026-11-28 to 29 (B. Auchmann, 17:55: "keep it [the restart clock] for the moment - I think we'll work through another night")
+
+No list was given for the night; this one is the toolkit session's own, in the order it will be worked, from what
+the day left open. The cable project has its own session (`rebco_cable`, D24), started at 17:20.
+
+- [ ] N1. Tag `v0.54.0` once the pipeline of the last push is green (the cable project pins it).
+- [ ] N2. A mesh generator for meander-striated (DTM) tapes in `em3d.cables`: port of `striation/meander_mesh.py`, with
+      the research code's mesh as reference. The cable project needs it and must not write it itself.
+- [ ] N3. The preconditioner for long needles with the needle far field (24 tapes of 14 m: 9656 GMRES iterations
+      against 682 with the point far field).
+- [ ] N4. The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
+- [ ] N5. Cluster results as they arrive: the Pancake3D defect case at 60 x 8, the GPU far-field test (then pin
+      cupy 14.2.0 in `requirements-gpu.txt`).
+- [ ] N6. Whatever the cable session reports as missing, slow or wrong in the toolkit.
+- [ ] N7. If the night is long enough: the sector symmetry of the 3D iron (the tie of two cut SURFACES).
+
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
 
 "We may need periodic and antiperiodic boundary conditions in 2D (for quadrupole, sextupole, etc. symmetries) and
