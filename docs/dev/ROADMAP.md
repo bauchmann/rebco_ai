@@ -240,7 +240,7 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       * to use it: the owner asks STEAM for the parameter files and a licence statement; the toolkit then needs an
         adapter of about a hundred lines (`KcFromFit` takes any fit object). The closed-form law with its 88 numbers
         is on their slide 17 and could be ported from the publication under D6.
-- [ ] N7. If the night is long enough: the sector symmetry of the 3D iron (the tie of two cut SURFACES).
+- [~] N7. (PROPOSAL written 21:15, `SECTOR_SYMMETRY.md`, last section: the condition, what is new (the product of two meshes of one face), three choices for the owner. No code: the house rule halts here.) If the night is long enough: the sector symmetry of the 3D iron (the tie of two cut SURFACES).
 
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
 

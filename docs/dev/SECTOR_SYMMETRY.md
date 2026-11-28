@@ -133,3 +133,49 @@ the potential on the second cut face as the L2 projection of the first's (two tr
 their product integrated on the intersection of the triangles), and rotated images in the boundary elements
 (which the kernels take as they are). The mirror planes of a magnet's half sector need none of that, and are
 there.
+
+## 3D iron in a sector: PROPOSAL (2026-11-28, not built; to be agreed before any code)
+
+The house rule is to halt before this formulation. What follows is what would be built, and the three choices
+that are the owner's.
+
+**The condition.** For a rotation g by 2 pi / n about the axis with the sign s (s = -1 for an n-pole's sector),
+psi(g x) = s psi(x), as for a mirror (above). The sector's iron has two cut faces, a and b = g a. So on b:
+
+    psi^b = s P psi^a,      P = Mbb^-1 Mba,     Mbb = int_b N^b N^b,   Mba = int_b N^b (N^a o g^-1)
+
+the L2 projection of the turned trace of face a onto the trial functions of face b. It is the 2D tie
+(`em2d.iron.cut_face_tie`) with surfaces for lines; psi is a scalar, so no component is turned (in 2D A_z was
+one too). The nodes of b are eliminated with T = [I; s P] as in 2D, the faces a and b are not boundary, and the
+flux through them needs no equation: it is the natural condition of the reduced system.
+
+**The boundary elements** take rotated images already in 2D; in 3D the single and double layer need the image
+triangle with its turned normal and the sign s, which is what the mirror version passes: nothing new in the
+kernels. The free term is the row sum over the unsigned images (the closed surface), as for mirrors. The field
+operators and the dipole vector potential turn M with s R, also as for mirrors.
+
+**The new piece** is Mba: the product of two piecewise linear functions on two DIFFERENT triangulations of the
+same plane face (D23: the two faces need not have the same mesh). It is integrated on the intersection of
+every overlapping pair of triangles (convex polygons of up to six corners, cut into triangles, three-point
+rule: exact for the product of two linear functions). `em3d.mortar` already cuts the triangles of two facing
+sheets against each other for the contacts: its clipping is to be reused, not rewritten.
+
+**The axis.** Nodes on the rotation axis are their own image. For s = -1 and even n they are held at zero (psi
+is odd under the half turn that g^(n/2) is); for s = +1 they are free and in both faces at once: they stay
+masters. In 2D this was the origin, a single node; in 3D it is a line of nodes and needs the same care on each.
+
+**Choices for the owner.**
+1. Scope: rotation about a fixed axis only (z, as `sector_images`), combined with mirrors through
+   `combine_images` (a half sector of a magnet: the usual case). Not: helical or screw symmetry.
+2. Which face is master: proposed the face with the COARSER trace (the projection then loses nothing the
+   master can hold); the 2D code takes the first. An argument, or a mesh-dependent rule?
+3. Acceptance: (a) a ring of iron in an n-pole source field, one sector against the whole ring, linear and
+   saturated, with matching and with non-matching face meshes: reaction field and potential to 1e-10 and 1e-3;
+   (b) one sector of sheets with the sector's iron against the whole, loss to 1e-6, as for the mirrors.
+   Is a magnet's yoke with its real cut (ROCCO, RS2) wanted as a reference case in this repository, or only in
+   the magnet's project (D7)?
+
+**Cost.** Two days: the face-to-face product (half a day, with tests of its own: the mass of the face, a linear
+function carried over exactly), the tie and the reduction in `Iron3D` (half a day), the tests (a day). Nothing
+in the sheets' code changes.
+
