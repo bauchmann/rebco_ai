@@ -66,8 +66,11 @@ directions; quotas.
    reference data stays where it is, on the personal account and read-only for `rebcoai`: the account that
    writes the authoritative content owns it. To be confirmed on the first run: that `rebcoai` can submit to
    HTCondor and hold an acrontab, and that the laptop's client syncs the shared folder.
-   **Outcome, the same day:** the laptop syncs the shared folder. `rebcoai` cannot log in to lxplus and a service
-   account cannot be given AFS, so **the runner runs under the owner's personal account**: its acrontab, its
+   **Outcome, the same day:** the laptop syncs the shared folder. `rebcoai` cannot log in to lxplus: in the
+   resources portal (https://resources-portal.web.cern.ch/) it can subscribe to AFS and to acron, while LXPLUS
+   is shown as not available (it "requires AFS subscription to allow SSH access", and the AFS subscription
+   was still pending when this was written: to be looked at again). So for now **the runner runs under the
+   owner's personal account**: its acrontab, its
    HTCondor quota, its AFS for the work directory. The box stays on `rebcoai`. The environments are built
    where the personal account can write (`ENV_ROOT` in the box's `setup/config.sh`: its AFS work area if it
    has one, else its EOS home, where the folder must be unselected in the CERNBox client or it syncs down).
