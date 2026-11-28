@@ -17,6 +17,16 @@ once and eliminated, the interior nodes are eliminated sparsely, and what is sol
 system on the boundary nodes. The field in the air follows from the boundary data (psi on Gamma, u, q) alone:
 ``field_operator`` assembles the map to fixed points once, after which every evaluation is two products.
 
+Mirror symmetry (``images``, the model's own: [(R, t, s)] with the stream function T(R x + t) = s T(x)). The
+field of currents with that symmetry obeys H(g x) = s R H(x), so the scalar potentials have the parity of the
+stream function: psi(g x) = s psi(x), and phi, q and u with it. For a mirror plane that means
+    s = -1  (the field crosses the plane at right angles):  psi = 0 on the plane, held nodes;
+    s = +1  (no flux crosses the plane):                    d psi / dn = 0, the natural condition, nothing to do.
+The iron's faces in a mirror plane are not boundary (the iron goes on behind them). The boundary elements see the
+images of Gamma: every image of a triangle with the image of its normal and the sign s. The free term c_e is
+the row sum over the images WITHOUT their signs, because that is the closed surface. Rotated images (a sector)
+are refused: the cut faces would have to be tied (as in 2D), which is not built in 3D.
+
 Why not a magnetisation (volume-integral) method: one scalar per node against three per element, and no loss of
 accuracy at high permeability (the same error at mu_r = 5000 as at 100; steels sit at 1e3 to 5e3 between 0.5
 and 2 T, where the volume-integral operator is ill-conditioned).
@@ -165,11 +175,22 @@ class Iron3D:
     elements are permanent magnets on their recoil line B = mu0 mu_r_magnet H + Br, in the same solve
     (integrating the remanence's load by parts makes the surface charges Br . n on the magnets' faces by
     itself). The boundary triangles are found and oriented outwards.
+    images: the model's mirror images, [(R, t, s)]; the mesh is then the part of the iron in the fundamental
+    domain, with flat faces in the mirror planes (module text).
     """
 
-    def __init__(self, p, tet, bh, Br=None, mu_r_magnet=1.05, verbose=False):
+    def __init__(self, p, tet, bh, Br=None, mu_r_magnet=1.05, verbose=False, images=None):
         t0 = time.time()
         self.p, self.bh = np.ascontiguousarray(p, float), bh
+        # images: the model's (mirror planes; see the module text). The mesh is then the part of the iron in the
+        # fundamental domain, with flat faces in the mirror planes.
+        imgs = [(np.eye(3), np.zeros(3), 1.0)] if images is None else [(np.asarray(R, float), np.asarray(t, float), float(sg)) for R, t, sg in images]
+        if any(np.abs(R - np.diag(np.diag(R))).max() > 0.0 for R, _, _ in imgs):
+            raise NotImplementedError("iron with rotated images (a sector): the cut faces would have to be tied, which is not built in 3D (mirrors only)")
+        ident = [k for k, (R, t, _) in enumerate(imgs) if np.allclose(R, np.eye(3)) and np.allclose(t, 0.0)]
+        if len(ident) != 1 or imgs[ident[0]][2] != 1.0:
+            raise ValueError("the images must contain the identity exactly once, with s = 1")
+        self.images = [imgs[ident[0]]] + [im for k, im in enumerate(imgs) if k != ident[0]]
         tet = np.array(tet, np.int64)
         e = self.p[tet[:, 1:]] - self.p[tet[:, :1]]
         vol = np.einsum("ij,ij->i", np.cross(e[:, 0], e[:, 1]), e[:, 2]) / 6.0
@@ -187,6 +208,18 @@ class Iron3D:
         _, idx, cnt = np.unique(np.sort(f, axis=1), axis=0, return_index=True, return_counts=True)
         tri, opp = f[idx[cnt == 1]], opp[idx[cnt == 1]]
         self.tri_tet = idx[cnt == 1] % len(tet)  # the tetrahedron behind each boundary triangle
+        # Faces in a mirror plane (every corner is its own image) are not boundary; nodes that are their own image
+        # under an odd map (s = -1) are held at psi = 0.
+        scale = float(np.ptp(self.p, axis=0).max())
+        held = np.zeros(len(self.p), bool)
+        on_plane = np.zeros(len(tri), bool)
+        for R, t_, sg in self.images[1:]:
+            fixed = np.linalg.norm(self.p @ R.T + t_ - self.p, axis=1) < 1e-9 * scale
+            on_plane |= fixed[tri].all(axis=1)
+            if sg < 0:
+                held |= fixed
+        tri, opp, self.tri_tet = tri[~on_plane], opp[~on_plane], self.tri_tet[~on_plane]
+        self.held = np.nonzero(held)[0]
         a, b, c = (self.p[tri[:, k]] for k in range(3))
         nv = np.cross(b - a, c - a)
         flip = np.einsum("ij,ij->i", (a + b + c) / 3.0 - self.p[opp], nv) < 0
@@ -203,14 +236,23 @@ class Iron3D:
         bidx = -np.ones(self.nv, np.int64)
         bidx[self.bnodes] = np.arange(self.nb)
         self.bidx, self.tnode = bidx, np.ascontiguousarray(bidx[tri])
-        self.inner = np.setdiff1d(np.arange(self.nv), self.bnodes)
+        self.inner = np.setdiff1d(np.arange(self.nv), np.union1d(self.bnodes, self.held))  # the free nodes that are not on Gamma
+        self._bheld = np.nonzero(held[self.bnodes])[0]  # held nodes on Gamma (where it meets an odd mirror plane), as boundary indices
+        self._bfree = np.nonzero(~held[self.bnodes])[0]
         self.Br = None if Br is None else np.asarray(Br, float).reshape(len(tet), 3)
         self.pm = None if self.Br is None else np.linalg.norm(self.Br, axis=1) > 0
         self.mu_pm = MU0 * float(mu_r_magnet)
         # boundary elements, collocated at the centroids
         self.S = _single(self.cen, self.V)
         Dn = _double(self.cen, self.V, self.n, self.area, self.tnode, self.nb, DUNAVANT7)
-        c_e = 1.0 + Dn.sum(axis=1)  # 1 - c_i, c_i = -(row sum): the interior free term
+        closed = Dn.sum(axis=1)
+        for R, t_, sg in self.images[1:]:  # the images of Gamma, each with the image of its normal and its sign
+            Vm, nm = np.ascontiguousarray(self.V @ R.T + t_), np.ascontiguousarray(self.n @ R.T)
+            Dm = _double(self.cen, Vm, nm, self.area, self.tnode, self.nb, DUNAVANT7)
+            self.S += sg * _single(self.cen, Vm)
+            Dn += sg * Dm
+            closed += Dm.sum(axis=1)
+        c_e = 1.0 + closed  # 1 - c_i, c_i = -(row sum over the CLOSED surface, the images without their signs): the interior free term
         P = np.zeros((self.nt, self.nb))
         for j in range(3):
             P[np.arange(self.nt), self.tnode[:, j]] += 1.0 / 3.0
@@ -233,7 +275,9 @@ class Iron3D:
         self._Gs = G
         A = np.einsum("t,tik,tjk->tij", self.area, G, G)
         L = sp.coo_matrix((A.ravel(), (np.repeat(self.tnode, 3, axis=1).ravel(), np.tile(self.tnode, (1, 3)).ravel())), shape=(self.nb, self.nb)).tolil()
-        self._bpin = np.array([np.nonzero(lab == k)[0][0] for k in range(ncomp)])
+        # u is pinned at one node of every closed surface; where a surface meets an odd mirror plane, u is odd as
+        # psi is, and it is pinned to zero at all its nodes there instead
+        self._bpin = np.unique(np.concatenate([self._bheld] + [np.nonzero(lab == k)[0][:1] for k in range(ncomp) if not np.any(lab[self._bheld] == k)])).astype(np.int64)
         for i in self._bpin:
             L[i, :] = 0.0
             L[i, i] = 1.0
@@ -292,6 +336,7 @@ class Iron3D:
             Hs = Hs(self.cen)
         Hsn, u = self.source(Hs)
         psi = np.zeros(self.nv) if state is None else state.psi.copy()
+        psi[self.held] = 0.0
         q = np.zeros(self.nt) if state is None else state.q.copy()
         rhs_b = -self.Bpsi @ u
         fsrc = self.Mb @ (MU0 * Hsn)
@@ -302,6 +347,7 @@ class Iron3D:
         def resid(psi_, q_):
             K, r = self._fem(psi_)
             r[bn] += fsrc - self.Mb @ (MU0 * q_)
+            r[self.held] = 0.0  # held at zero: no equation
             bp, sq = self.Bpsi @ psi_[bn], self.S @ q_
             rB = bp + sq - rhs_b
             return K, r, rB, max(np.linalg.norm(r) / nrmF, np.linalg.norm(rB) / max(nrmB0, np.linalg.norm(bp), np.linalg.norm(sq)))
@@ -333,22 +379,30 @@ class Iron3D:
         bn, inn = self.bnodes, self.inner
         Kbb = K[bn][:, bn].toarray()
         SirB = sla.lu_solve(self._Slu, rB)
+        hb = self._bheld
+        W = self._W
+        if len(hb):  # boundary nodes held at zero: their rows and columns become the identity (rF is zero there already)
+            Kbb, W = Kbb.copy(), W.copy()
+            Kbb[hb, :], Kbb[:, hb], W[hb, :], W[:, hb] = 0.0, 0.0, 0.0, 0.0
+            Kbb[hb, hb] = 1.0
+        keep = np.ones(self.nb)
+        keep[hb] = 0.0
         if not len(inn):
-            dpsi_b = np.linalg.solve(Kbb + self._W, -rF[bn] - MU0 * (self.Mb @ SirB))
+            dpsi_b = np.linalg.solve(Kbb + W, keep * (-rF[bn] - MU0 * (self.Mb @ SirB)))
             dpsi = np.zeros(self.nv)
             dpsi[bn] = dpsi_b
             return dpsi, -SirB - self._SiB @ dpsi_b
         lu = spla.splu(K[inn][:, inn].tocsc())
         Kib, Kbi = K[inn][:, bn].tocsr(), K[bn][:, inn].tocsr()
         yi = lu.solve(rF[inn])
-        rhs = -(rF[bn] - Kbi @ yi) - MU0 * (self.Mb @ SirB)
-        P = sla.lu_factor(Kbb + self._W)
-        op = spla.LinearOperator((self.nb, self.nb), matvec=lambda v: Kbb @ v - Kbi @ lu.solve(Kib @ v) + self._W @ v)
+        rhs = keep * (-(rF[bn] - Kbi @ yi) - MU0 * (self.Mb @ SirB))
+        P = sla.lu_factor(Kbb + W)
+        op = spla.LinearOperator((self.nb, self.nb), matvec=lambda v: Kbb @ v - keep * (Kbi @ lu.solve(Kib @ (keep * v))) + W @ v)
         dpsi_b, info = spla.gmres(op, rhs, M=spla.LinearOperator((self.nb, self.nb), matvec=lambda v: sla.lu_solve(P, v)), rtol=1e-11,
                                   atol=1e-300, restart=min(300, self.nb), maxiter=2)  # fmt: skip
         self.stats["gmres_fallbacks"] = self.stats.get("gmres_fallbacks", 0) + (info != 0)
         if info != 0:  # not converged: the Schur complement itself
-            dpsi_b = np.linalg.solve(Kbb - Kbi @ lu.solve(Kib.toarray()) + self._W, rhs)
+            dpsi_b = np.linalg.solve(Kbb - keep[:, None] * (Kbi @ lu.solve(Kib.toarray())) * keep[None, :] + W, rhs)
         dpsi = np.zeros(self.nv)
         dpsi[bn] = dpsi_b
         dpsi[inn] = -yi - lu.solve(Kib @ dpsi_b)
@@ -369,6 +423,10 @@ class Iron3D:
                               "raise max_bytes with the memory to hold it, or coarsen the iron's surface mesh")  # fmt: skip
         eps = 1e-3 * float(np.sqrt(self.area.min()))
         D, S_ = _field_ops(X, self.V, self.n, self.area, self.tnode, self.nb, DUNAVANT7, eps)
+        for R, t_, sg in self.images[1:]:  # the images of the boundary data: the mirrored triangles and normals, with their sign
+            Dm, Sm = _field_ops(X, np.ascontiguousarray(self.V @ R.T + t_), np.ascontiguousarray(self.n @ R.T), self.area, self.tnode, self.nb, DUNAVANT7, eps)
+            D += sg * Dm
+            S_ += sg * Sm
         return (MU0 * D).astype(dtype), (MU0 * S_).astype(dtype)
 
     def field_from(self, op, state):
@@ -389,7 +447,11 @@ class Iron3D:
     def potential_at(self, state, X):
         """The reduced potential phi (A) of the iron at points in the air."""
         X = np.ascontiguousarray(X, float).reshape(-1, 3)
-        return _double(X, self.V, self.n, self.area, self.tnode, self.nb, DUNAVANT7) @ (state.psi[self.bnodes] + state.u) - _single(X, self.V) @ state.q
+        phiG, out = state.psi[self.bnodes] + state.u, np.zeros(len(X))
+        for R, t_, sg in self.images:
+            Vm, nm = np.ascontiguousarray(self.V @ R.T + t_), np.ascontiguousarray(self.n @ R.T)
+            out += sg * (_double(X, Vm, nm, self.area, self.tnode, self.nb, DUNAVANT7) @ phiG - _single(X, Vm) @ state.q)
+        return out
 
     def B_iron(self, state):
         """B (m, 3) in tesla per tetrahedron of the iron (in a magnet with its remanence)."""
@@ -407,8 +469,12 @@ class Iron3D:
         per tetrahedron at its centroid. For points further from the iron than its elements are large (the
         edges of sheets, whose line integral of A is the iron's flux through a hole): closer, a tetrahedron
         is not a point."""
-        return _dipole_A(np.ascontiguousarray(X, float).reshape(-1, 3), np.ascontiguousarray(self.p[self.tet].mean(axis=1)),
-                         np.ascontiguousarray(self.magnetisation(state) * self.vol[:, None]))  # fmt: skip
+        X = np.ascontiguousarray(X, float).reshape(-1, 3)
+        cen, mom = self.p[self.tet].mean(axis=1), self.magnetisation(state) * self.vol[:, None]
+        out = np.zeros_like(X)
+        for R, t_, sg in self.images:  # the magnetisation of the image: M(g x) = s R M(x), as H
+            out += _dipole_A(X, np.ascontiguousarray(cen @ R.T + t_), np.ascontiguousarray(sg * (mom @ R.T)))
+        return out
 
     def H_iron(self, state):
         """H (m, 3) in A/m per tetrahedron."""

@@ -15,7 +15,7 @@ quadrupole 4, sextupole 6. Only one sector is then modelled. A mirror plane insi
 | 2D iron | **done, 0.52.0** (D23): rotated images in the boundary elements, the two cut faces tied weakly so that their nodes need not match (`em2d.iron.cut_face_tie`, `IronMesh(cut=...)`); one sector against the whole ring 1e-9, static and in a run (`tests/unit/test_em2d_iron_sector.py`) |
 | 2D axisymmetric | not applicable: the rotation about the machine axis is the metric itself |
 | 3D sheets | **done, 0.51.0**: `linalg.hmat_point.sector_images(n, antiperiodic)`, `combine_images` with a mirror or a period; dense and compressed, the field of the image currents; one sector against all sectors, 1e-10 dense and 1e-7 compressed (`tests/unit/test_em3d_sector.py`). Not: sheets that cross the cut, contacts across it, a volume conductor |
-| 3D iron | not built: it has no images of any kind yet (mirrors come first) |
+| 3D iron | **mirrors done, 0.53.0**: `Iron3D(images=mirror_images(...))`; a half, a quarter and an eighth of a brick against the whole, 1e-12; with sheets 1e-6 (`tests/unit/test_em3d_iron_mirror.py`). A sector (rotated images) is refused: the cut faces would need the tie in 3D |
 | 3D longitudinal period | exists since 0.22.0 (`periodic_images`), with strands joined across it since 0.45.0 |
 
 ## Why the sheets are easy
@@ -102,9 +102,34 @@ get an even mirror's condition); faces that are not images of each other under o
 **Not built / not checked:** the axisymmetric metric (no sector there); a uniform applied field `Bext` is not
 checked for the sector's symmetry in 2D (in 3D it is).
 
-## 3D iron
+## 3D iron: mirrors as built (0.53.0); a sector not
 
-Has no images at all (0.44.0). Order of work: mirrors first (they are what a dipole needs), then the sector, with
-the same two ingredients as in 2D: tied degrees of freedom on the cut faces of the tetrahedral mesh, and rotated
-images in the boundary-element kernels. The scalar potential makes the tying simpler than in 2D: psi(R x) = s psi(x)
-on matching face nodes.
+The iron in 3D is finite elements for the total scalar potential psi (H = -grad psi) with boundary elements for
+the reduced potential phi of the air. Currents with the symmetry T(g x) = s T(x) have a field with
+H(g x) = s R H(x) (the image of a current K is s det(R) R K, and a field is a pseudovector, which brings a second
+det(R)). So **the scalar potentials have the parity of the stream function**: psi(g x) = s psi(x), and phi, its
+normal derivative q and the source's surface potential u with it. For a mirror plane:
+
+    s = -1   the field crosses the plane at right angles    psi = 0 on the plane: its nodes are held
+    s = +1   no flux crosses the plane                       d psi / dn = 0: the natural condition, nothing to do
+
+What was changed in `em3d.iron.Iron3D(images=...)`:
+- the faces of the mesh that lie in a mirror plane are not boundary (the iron goes on behind them); nodes that are
+  their own image under an odd map are held at zero, in the finite elements and in the reduced boundary system;
+- the boundary elements take the images of the surface, each triangle with the image of its normal and the sign
+  s, in the single and the double layer; the free term is the row sum over the images WITHOUT their signs,
+  because that is the closed surface;
+- u, which is free by a constant on every closed surface, is pinned to zero where a surface meets an odd plane;
+- the field, the potential and the vector potential (of the magnetisation, M(g x) = s R M(x)) in the air sum
+  over the images; the flux linked with a source coil (reciprocity) takes the coil's field at the image
+  centroids, turned back;
+- `Model3D` demands that the iron was set up with the model's own images (D23: one symmetry for both).
+Tested: a brick in a uniform source field as a half (odd and even), a quarter and an eighth against the whole,
+linear and at 6 T: reaction field, potential, vector potential 1e-12, psi up to the constant that the whole body
+leaves free; two strips over a block, one strip and half the block against both: loss, state, field 1e-6.
+
+**A sector (rotated images) is refused in 3D.** It needs what 2D has since 0.52.0, on surfaces instead of lines:
+the potential on the second cut face as the L2 projection of the first's (two triangulations of the same surface,
+their product integrated on the intersection of the triangles), and rotated images in the boundary elements
+(which the kernels take as they are). The mirror planes of a magnet's half sector need none of that, and are
+there.

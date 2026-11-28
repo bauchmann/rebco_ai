@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.53.0 (mirror symmetry for the 3D iron; the needle set-up)
+
+- **`Iron3D(p, tet, bh, images=mirror_images(...))`**: the iron in 3D can be meshed as the part in the
+  fundamental domain, with flat faces in the mirror planes. Give it the same images as the model
+  (`Model3D(..., images=imgs, iron=Iron3D(..., images=imgs))`; anything else is refused). The potential has the
+  parity of the stream function: with s = -1 (the field crosses the plane at right angles) it is held at zero on
+  the plane, with s = +1 (no flux crosses) nothing is to be done. A half, a quarter and an eighth of a brick
+  against the whole: 1e-12, linear and at 6 T; strips over a block with a mirror: 1e-6.
+- **Until 0.52.0 a model with images and iron ran, with an iron that knew nothing of the images** (the whole of
+  the iron had to be in the mesh, and the sheets' images saw it; an iron meshed as a part gave the answer of
+  that part alone, without a word). It is now refused unless the iron carries the model's images.
+- **The mesh must have its faces IN the mirror planes** (nodes on the plane to 1e-9 of the body's size). A sheet
+  that is cut by a mirror plane is still not supported (its stream function is zero on every rim).
+- **A sector (rotated images) with iron is refused in 3D** (`docs/dev/SECTOR_SYMMETRY.md` says what it needs). In
+  2D it is there (0.52.0).
+- **Needle elements: the set-up is 2.2 times faster** on a stack of long tapes (88 s -> 40 s at 16.8 million near
+  pairs; `docs/dev/PERFORMANCE.md`). The values are the same; half of all pairs are still "near".
+
 ## 0.52.0 (2D iron with a sector symmetry)
 
 - **A yoke that goes all the way round can be meshed as one sector**: `Model2D(sheets, groups,

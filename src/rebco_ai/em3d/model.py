@@ -122,6 +122,13 @@ class Model3D:
         self.images = operators.Images(images)
         if iron is not None:
             self.images.require_diagonal("iron")
+            # iron and conductors share one symmetry (D23): the iron was set up with its images, the model's
+            mine = [(self.images.R[m], self.images.t[m], self.images.s[m]) for m in range(self.images.n)]
+            same = len(mine) == len(iron.images) and all(
+                any(np.allclose(R, R2) and np.allclose(t_, t2, atol=1e-12 * (1.0 + np.abs(t2).max())) and s_ == s2 for R2, t2, s2 in iron.images) for R, t_, s_ in mine)
+            if not same:
+                raise ValueError("the iron and the model must have the same images: Iron3D(..., images=...) with the list given to Model3D "
+                                 f"(the model has {len(mine)}, the iron {len(iron.images)})")  # fmt: skip
         # The state x: [T at the unknown nodes and holes (nT) | psi (npsi) | V (nV) | volume (nvol) | terminal
         # currents (nt)]. psi and V exist on the nodes of every conductor with a contact or an electrode
         # (``_contact_setup``): a sheet's current is then K = grad T x n + grad psi, the volume's J = curl T +
@@ -644,7 +651,10 @@ class Model3D:
         centroids). It is the iron's part of the coil's voltage when the coil is in a network."""
         fe = self.iron
         if self._iron_src is None:
-            self._iron_src = np.array([src.B(fe.p[fe.tet].mean(axis=1)) for src in self.sources]).reshape(len(self.sources), len(fe.tet), 3)
+            cen = fe.p[fe.tet].mean(axis=1)
+            # with images the iron is all its copies: the moment of the copy m is s R m at g c, so the coil's field
+            # per ampere is taken there and turned back, sum_m s R^T B(g_m c)
+            self._iron_src = np.array([sum(sg * (src.B(cen @ R.T + t_) @ R) for R, t_, sg in fe.images) for src in self.sources]).reshape(len(self.sources), len(fe.tet), 3)
         return np.einsum("ktc,tc->k", self._iron_src, fe.magnetisation(state) * fe.vol[:, None])
 
     def _iron_fluxes(self, state):

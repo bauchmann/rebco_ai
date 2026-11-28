@@ -184,7 +184,7 @@ Asked what there is to do while the cluster jobs run; the five candidates, to be
 - [~] B. (set-up 88 -> 40 s on that case: hash for the translated pairs, no discarded general rule, larger row ranges; PERFORMANCE. OPEN, the structural step: a needle-aware far field, entries of the H-matrix by Gauss points along the needles' long axes and clusters by element boxes, which would cut the near pairs from 2900 to about 600 per needle; and block-Toeplitz storage of straight sections.) Long magnets on needle elements: the set-up cost of the near field with the extruded rule (86 s for 5760
       triangles on a stack of 12 tapes; the solve takes 5 s). The colleague's note: reuse along straight sections,
       a needle-aware far field.
-- [ ] C. Mirror symmetry for the 3D iron (it has no images at all). The owner's "work off the list" covers it;
+- [x] C. (0.53.0: `Iron3D(images=)`; a half, a quarter, an eighth against the whole 1e-12, with sheets 1e-6. A sector in 3D: refused, `SECTOR_SYMMETRY.md` says what it needs.) Mirror symmetry for the 3D iron (it has no images at all). The owner's "work off the list" covers it;
       the formulation follows the 2D iron's and is written down before it is built.
 - [ ] D. Fewer time steps in the volume solver: a third-order option (TEAM 7 in the time domain takes twice the
       steps of RAT-EC's variable-order integrator).
