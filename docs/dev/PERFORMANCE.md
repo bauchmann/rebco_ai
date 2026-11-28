@@ -117,6 +117,50 @@ What it says:
 - **The conductor law, the heat steps and "the rest" (the Krylov iteration's own arithmetic, the books, Python)
   are small**: 1 to 4 % each. There is nothing to gain in Python overhead.
 
+### Stacked tapes with Kc(B): the field evaluation was 45 to 72 % of the run (0.54.4)
+
+The cable project's stack of three tapes (2 mm wide, 0.1 mm apart, the database fit of Kc(B, angle) inside the
+Newton iteration, 50 mT at 65 Hz, BDF2; `rebco_cable/runs/ac_loss.py cable=stack3 B=0.05`, under `where.py`),
+laptop, 4 threads:
+
+| case | before (0.54.3) | 0.54.4 | field evaluations | Newton iterations | loss (J/m) |
+|---|---|---|---|---|---|
+| 864 triangles, dense, 40 steps | 22.5 s | 2.1 s | 11 045 -> 230 | 1121 -> 318 | 5.52276e-3, unchanged |
+| 864 triangles, dense, 150 steps | 3.0 s | 3.9 s (the same work: timing noise) | 768 -> 768 | 618 -> 618 | 5.45946e-3, unchanged |
+| 3456 triangles, dense, 40 steps | 174 s, field 71.6 % | not rerun | 15 061 | 1496 | 5.47662e-3 |
+| 13 824 triangles, compressed, 150 steps | 616 s, field 45.5 % | 317 s, field 16.3 % | 5924 -> 1133 | 1234 -> 879 | 5.43272e-3 -> 5.43251e-3 |
+| T² cable, jump variant, 4320 triangles, compressed, 20 mT (`cable=t2_jump B=0.02 res=0.5`; before: the cable project's run, 3 threads beside other jobs) | 1021 s | 140 s, field 9.6 % | not counted -> 1895 | 8351 -> 2814 | 4.15464e-4 -> 4.15514e-4 |
+
+The same case without the cable project: `python docs/dev/profile_3d/time_stack.py steps=40` (864 triangles; `nu=48
+nz=48 compress=1` for the largest).
+
+The cost of one field evaluation was not the matter (7 ms at 3456 triangles, 47 ms at 13 824, against 10 ms for
+the operator's far field there): their number was. The Jacobian leaves dKc/dx out, and on a step where the self
+field's hold on Kc is strong no step length along the Newton update lowers the residual with Kc following. The
+line search then tried its 12 lengths, each with a field evaluation, took the shortest, and the iteration went
+on like that to its limit of 60 before the step was redone with Kc held. Since 0.54.4 the field of the update is
+evaluated once (it is linear in the state) and the first exhausted line search ends the iteration.
+
+On the T² cable the iteration still takes 18 Newton iterations per step (the stacks 4 to 8): its notches have
+stations 2 um apart. Not looked into.
+
+After the change the shares at 13 824 triangles are: far field 24.8 %, factorisation 18.0 % (23 of them, 2.5 s
+each: the near field of three tapes 0.1 mm apart is nearly dense), triangular solves 15.8 %, field 16.3 %,
+near field 11.1 %, set-up 10.4 %.
+
+The field evaluation's own accuracy and cost on that mesh, against the opening angle of its tree (error against
+the direct sum, relative to the largest field; one call on 4 threads):
+
+| theta | 3456 triangles | 13 824 triangles |
+|---|---|---|
+| direct | 48 ms | 763 ms |
+| 0.1 (the default) | 7.0 ms, 1.3e-4 | 47 ms, 1.5e-4 |
+| 0.2 | 5.2 ms, 2.2e-3 | 28 ms, 2.0e-3 |
+| 0.4 | 3.5 ms, 2.9e-2 | 20 ms, 1.9e-2 |
+
+About 15 ms of the 47 are the exact near pairs (1438 per triangle: everything within 4 long edges, in three tapes
+0.1 mm apart), read from 400 MB at the memory's speed. A wider angle buys little and costs accuracy.
+
 Reproduce a PSI row with `python docs/dev/profile_2d/time_psi.py CASE [krylov|direct]`, an axisymmetric one
 with `python docs/dev/profile_2d/time_axi.py NT NE [graded=0] [linear=direct] [old=/path/to/research/code]`, a
 circuit one with `python docs/dev/profile_2d/time_circuit.py NT NE [linear=direct] [old=...]`, a thermal one with

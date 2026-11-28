@@ -753,18 +753,22 @@ class Model3D:
             self.stats["thermal_unconverged"] = self.stats.get("thermal_unconverged", 0) + 1  # accepted as it is
         return xn, info, move <= 2.0 * th.dT_max
 
-    def update_kc(self, B, T=None, x=None, source_currents=None):
+    def update_kc(self, B, T=None, x=None, source_currents=None, self_field=None):
         """Kc per triangle from the field at its centroid (normal component along the triangle's normal,
         tangential component its magnitude) and the element temperatures (T, or those a thermal coupling has
         set). The field is the applied uniform
         one, B (3,) in tesla, plus that of the ``sources`` at the given currents, plus, with ``self_field``
-        and a state x, that of the sheet currents. Returns the largest relative change of Kc."""
+        and a state x, that of the sheet currents. self_field (Ne, 3): that field, where the caller has it
+        already (``self_field_at_centroids`` is linear in the state, so the field of x + lam dx needs no
+        evaluation of its own). Returns the largest relative change of Kc."""
         m = self.mesh
         T = self.T_elem if T is None else T
         B = np.asarray(B, float)[None, :]
         if source_currents is not None and len(self.sources):
             B = B + np.einsum("k,kec->ec", np.asarray(source_currents, float), self.src_B)
-        if self.self_field and x is not None:
+        if self_field is not None:
+            B = B + self_field
+        elif self.self_field and x is not None:
             B = B + self.self_field_at_centroids(x)
         if self._B_iron is not None:
             B = B + self._B_iron
@@ -949,27 +953,33 @@ class Model3D:
         n0 = float(np.linalg.norm(rhs0[:N]))
 
         live = self._kc_live
+
+        def own_field(v):  # the field of the currents of v at the centroids: linear in v, so one evaluation per
+            # Newton update serves every step length tried along it
+            self.stats["kc_evaluations"] = self.stats.get("kc_evaluations", 0) + 1
+            return self.self_field_at_centroids(v)
+
+        Bs = Bd = None
         if live is not None:
             tol = max(tol, self.kc_newton_tol)
+            Bs = own_field(x)
 
-        def res(xx, Mx):
+        def res(xx, Mx, Bx):
             if live is not None:
-                self.update_kc(live[0], x=xx, source_currents=live[1])
-                self.stats["kc_evaluations"] = self.stats.get("kc_evaluations", 0) + 1
+                self.update_kc(live[0], source_currents=live[1], self_field=Bx)
             F, J, s, E = self.resistive(xx)
             lin = self._lin(xx)
             # the linear part is a sum of terms that cancel (rho J against grad V): its size is that of its parts
             self._terms = (Mx, F, rhs0, 0.0 if self.Lin is None else self._absLin @ np.abs(xx))
             return Mx + F + rhs0 + lin, J, s, E, float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + n0)
 
-        def fnorm(xx, Mx):  # the norm of the residual alone: no Jacobian, no product with M
+        def fnorm(xx, Mx, Bx):  # the norm of the residual alone: no Jacobian, no product with M, no field evaluation
             if live is not None:
-                self.update_kc(live[0], x=xx, source_currents=live[1])
-                self.stats["kc_evaluations"] = self.stats.get("kc_evaluations", 0) + 1
+                self.update_kc(live[0], source_currents=live[1], self_field=Bx)
             return float(np.linalg.norm((Mx + self._F(self.law(self.g(xx))[0]) + rhs0 + self._lin(xx))[:N]))
 
         Mx = self.Mv(x - x_old) / dt
-        r, J, s, E, self._scale = res(x, Mx)
+        r, J, s, E, self._scale = res(x, Mx, Bs)
         f0 = float(np.linalg.norm(r[:N]))
         nN, ok = 0, False
         dxf = np.zeros(len(x))
@@ -983,9 +993,12 @@ class Model3D:
             ratio, cap = self._update_size(self.g(dxf), x)
             nN += 1
             Md = self.Mv(dxf) / dt  # the one product of the iteration: every step length shares it
+            if live is not None:
+                Bd = own_field(dxf)  # and the one field evaluation
+            at = (lambda lam, Bs=Bs, Bd=Bd: Bs + lam * Bd) if live is not None else (lambda lam: None)  # the field of x + lam dx
             if ratio < tol and self._potential_settled(dxf, x):
-                x, Mx = x + dxf, Mx + Md
-                r, J, s, E, self._scale = res(x, Mx)
+                x, Mx, Bs = x + dxf, Mx + Md, at(1.0)
+                r, J, s, E, self._scale = res(x, Mx, Bs)
                 ok = True
                 break
             lam = 1.0 if cap < 2.0 else 2.0 / cap
@@ -994,22 +1007,31 @@ class Model3D:
                 # linear problem, or one whose update no current scale can judge), and a line search on the
                 # norm of a residual that is already rounding noise would only cut the step for nothing
                 xt, Mt = x + dxf, Mx + Md
-                rt, Jt, st, Et, sct = res(xt, Mt)
+                rt, Jt, st, Et, sct = res(xt, Mt, at(1.0))
                 ft = float(np.linalg.norm(rt[:N]))
                 done = self._residual_at_rounding(rt, self._terms)
                 if done or ft <= (1.0 - 1e-4) * f0:
-                    x, Mx, r, J, s, E, self._scale, f0 = xt, Mt, rt, Jt, st, Et, sct, ft
+                    x, Mx, Bs, r, J, s, E, self._scale, f0 = xt, Mt, at(1.0), rt, Jt, st, Et, sct, ft
                     if done:
                         ok = True
                         break
                     continue
                 lam = 0.5
             for _ls in range(11):
-                if fnorm(x + lam * dxf, Mx + lam * Md) <= (1.0 - 1e-4 * lam) * f0:
+                if fnorm(x + lam * dxf, Mx + lam * Md, at(lam)) <= (1.0 - 1e-4 * lam) * f0:
                     break
                 lam *= 0.5
-            x, Mx = x + lam * dxf, Mx + lam * Md
-            r, J, s, E, self._scale = res(x, Mx)
+            else:
+                if live is not None:
+                    # No step length along the update lowers the residual: the Jacobian leaves dKc/dx out, and
+                    # where the self field's hold on Kc is strong (a long step, a stack) its direction is not a
+                    # descent direction of the residual with Kc following. Further iterations would stand still
+                    # (60 of them, each with 12 residuals, until 0.54.4): the step is not converged, and the
+                    # caller redoes it with Kc held.
+                    r, J, s, E, self._scale = res(x, Mx, Bs)
+                    break
+            x, Mx, Bs = x + lam * dxf, Mx + lam * Md, at(lam)
+            r, J, s, E, self._scale = res(x, Mx, Bs)
             f0 = float(np.linalg.norm(r[:N]))
         self.stats["newton"] += nN
         return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())

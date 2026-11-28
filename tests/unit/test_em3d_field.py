@@ -182,3 +182,42 @@ def test_field_at_points_of_a_model():
         d = np.linalg.norm(xk)
         dip = MU0 / (4.0 * np.pi) * (3.0 * xk * (mom @ xk) / d**5 - mom / d**3)
         np.testing.assert_allclose(bk, dip, rtol=5e-3, atol=1e-3 * np.abs(dip).max())
+
+
+def test_kc_inside_newton_gives_up_at_once_where_its_update_is_no_descent_direction():
+    """Three tapes of 2 mm stacked 0.1 mm apart, joined at the ends, in 50 mT at 65 Hz, with the database fit of
+    Kc(B, angle) and 32 steps per period: the self field's hold on Kc is strong, the Jacobian leaves dKc/dx out,
+    and on 7 of the 40 steps no step length along the Newton update lowers the residual with Kc following. Until
+    0.54.4 the iteration then stood still for its 60 iterations, each with 12 residuals and a field evaluation
+    for each (5698 evaluations in this run, 9 of 10 of its time; 72 % of a run of the cable project with 3456
+    triangles), before the step was redone with Kc held. Now the field of the update is evaluated once and
+    serves every step length (it is linear in the state), and the first exhausted line search ends the
+    iteration: 212 evaluations, the same loss to 14 digits.
+    The loss with 400 steps is 5.4135e-3 J/m: the 40 steps are 1.7 % above it, as before."""
+    from rebco_ai.em3d.cables import stack_cable
+    from rebco_ai.materials import senatore
+    from rebco_ai.materials.sheet import KcFromFit
+
+    L, f = 12e-3, 65.44
+    mesh, info = stack_cable(3, 2e-3, 0.1e-3, L, nz=4, nu=6, parallel="all")
+    law = PowerLaw(KcFromFit(senatore.superox(77.5), Bfloor=0.0, signed=True), n=25.0)
+    m = Model3D(mesh, {r: law for r in range(3)}, images=periodic_images(L, 3, axis=2), tape_direction=info["direction"], angle_plane="transverse")
+    solves, live, step = [], [], m.step
+
+    def counted(*a, **k):
+        e0 = m.stats.get("kc_evaluations", 0)
+        x, i = step(*a, **k)
+        solves.append((i["newton"], m.stats.get("kc_evaluations", 0) - e0, i["ok"]))
+        live.append(m._kc_live is not None)
+        return x, i
+
+    m.step = counted
+    T = 1.0 / f
+    out = m.run(lambda t: np.array([0.0, 0.05 * np.sin(2 * np.pi * f * t), 0.0]), 1.25 * T, record=[0.25 * T, 1.25 * T], dt_max=1.25 * T / 40)
+    assert (out[1]["Qtr"] - out[0]["Qtr"]) / L == pytest.approx(5.4135e-3, rel=0.03)  # measured +1.7 %
+    assert m.stats["steps"] == 40 and m.stats["rejected"] == 0
+    assert 3 <= m.stats["kc_fallbacks"] <= 12  # measured 7 (the count depends on rounding at the line search's threshold)
+    for (newton, evaluations, ok), inside in zip(solves, live, strict=True):
+        assert evaluations == (newton + 1 if inside else 0)  # one for the start, one per update
+        assert ok or (inside and newton <= 3)  # a stalled iteration ends at its first exhausted line search (measured: at the first update)
+    assert sum(not ok for _, _, ok in solves) == m.stats["kc_fallbacks"]

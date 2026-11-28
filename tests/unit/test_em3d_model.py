@@ -317,7 +317,7 @@ def test_interface_for_stepping_a_model_yourself():
     for name in ("N", "nt", "stats", "step", "update_kc", "report_setup", "K", "energy", "strand_currents", "field_at", "self_field_at_centroids"):
         assert hasattr(m, name), name
     assert list(inspect.signature(m.step).parameters)[:5] == ["x_old", "B_old", "B_new", "dt", "I_new"]
-    assert list(inspect.signature(m.update_kc).parameters) == ["B", "T", "x", "source_currents"]
+    assert list(inspect.signature(m.update_kc).parameters) == ["B", "T", "x", "source_currents", "self_field"]  # self_field: added at the end in 0.54.4
     B = lambda t: np.array([0.0, 0.0, 0.02 * t])
     x, dt = np.zeros(m.N + m.nt), 0.05
     for k in range(4):

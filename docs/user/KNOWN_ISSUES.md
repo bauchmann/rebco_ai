@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.54.4 (Kc(B) inside the Newton iteration at long steps)
+
+- **A step on which the Newton iteration with Kc inside does not converge cost up to 780 field evaluations before
+  the step was redone with Kc held; it costs 2 now.** The Jacobian leaves dKc/dx out. Where the self field's hold
+  on Kc is strong and the step long (found on the cable project's stack of three tapes in 50 mT with 32 steps per
+  period), the Newton update is then no descent direction of the residual with Kc following: no step length lowers
+  it, and the iteration stood still for its 60 iterations, each trying 12 step lengths with a field evaluation for
+  each. That was 72 % of the run at 3456 triangles. Two changes: the field of the update is evaluated once per
+  iteration and serves every step length (the field is linear in the state), and the first exhausted line search
+  ends the iteration. Measured on that case with 864 triangles: 22.5 s -> 2.1 s, the loss the same to 14 digits.
+  At 13 824 triangles with 120 steps per period: 616 s -> 317 s. The cable project's T² cable (jump variant, 4320
+  triangles, 20 mT): 1021 s -> 140 s, 8351 -> 2814 Newton iterations, the loss the same to 1e-4.
+  Runs whose steps converge (150 steps and more on that case) are unchanged, evaluation for evaluation.
+- **What is not changed: on such a step Kc is held at the extrapolated state** (second order in the step, as
+  before 0.46.0), and `model.stats["kc_fallbacks"]` counts them. On the case above that is 14 of 40 steps at 32
+  steps per period and none at 120. If the count is not small beside the number of steps, shorten the steps: the
+  time integration itself is 1.7 % off there.
+- `Model3D.update_kc(..., self_field=B)` takes the field of the sheet currents where the caller has it.
+
 ## 0.54.3 (where the time goes; the volume solver's near-field product)
 
 - **`docs/dev/profile_3d/where.py SCRIPT ARGS`** says where the time of any run goes (far field, near field,
@@ -475,7 +494,7 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
 - **Where it does not apply:** with a network (`run(network=)`) and with the primal-dual Newton
   (`model.newton = "pd"`) the old scheme runs (Kc at the extrapolated state, `kappa_iters` passes). If the
   iteration with Kc inside fails, the step is redone the old way (`model.stats["kc_fallbacks"]`; none seen
-  so far). `model.kc_in_newton = False` gives the old scheme everywhere, e.g. to reproduce the research
+  until 0.54.4, which found them at long steps on stacked tapes, see there). `model.kc_in_newton = False` gives the old scheme everywhere, e.g. to reproduce the research
   code, which lags Kc.
 - **Not measured:** a wound stack near its critical current (the Pancake3D ramp stays far below it; there
   the two schemes give the same numbers).

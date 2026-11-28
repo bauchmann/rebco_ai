@@ -205,7 +205,13 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
 - [x] N2b. (asked by the owner at 18:00: "you are now profiling the code to find out what could still be accelerated, e.g. by moving to gpu?") The profile of six benchmark cases, `profile_3d/where.py`, the table in PERFORMANCE: the far field is 28 to 73 % of a run; a GPU for it buys 1.4 (wound coil) to 3.5 (2D); on the wound coil the field evaluation and the preconditioner come first.
 - [ ] N3. The preconditioner for long needles with the needle far field (24 tapes of 14 m: 9656 GMRES iterations
       against 682 with the point far field).
-- [ ] N4. The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
+- [~] N4. The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
+      Done in 0.54.4: the cable project's slow stack was not the field evaluation's cost per call (47 ms at 13 824
+      triangles) but a Newton iteration with Kc inside that stood still at long steps, 780 field evaluations per
+      such step; now 2. Open: (a) the near field by the longest edge (1438 exact pairs per triangle on that
+      stack at aspect 6; on needles far more): sub-points along a needle as in the inductance's far field;
+      (b) dKc/dx in the 3D Jacobian, matrix-free (one field evaluation per Krylov iteration), so that long steps
+      converge with Kc inside instead of falling back (2D has the term).
 - [ ] N5. Cluster results as they arrive: the Pancake3D defect case at 60 x 8, the GPU far-field test (then pin
       cupy 14.2.0 in `requirements-gpu.txt`).
 - [~] N6. (its first list, `rebco_cable/docs/TOOLKIT_REQUESTS.md`, is worked off in 0.54.2 except the slow stack of 13 824 triangles, which belongs to N4.) Whatever the cable session reports as missing, slow or wrong in the toolkit.

@@ -482,7 +482,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).
 - A law whose Kc depends on B sees the applied field plus the field of the sheet currents (`self_field`, on
   by default for such laws), at the new state of every step (`model.kc_in_newton`, `model.kc_newton_tol = 1e-4`;
-  tighten the tolerance where an energy balance is the check). For a fit with a tilted ab peak
+  tighten the tolerance where an energy balance is the check; `model.stats["kc_fallbacks"]` counts the steps
+  on which that iteration did not converge and Kc was held at the extrapolated state: shorten the steps if they
+  are not few). For a fit with a tilted ab peak
   (`KcFromFit(fit, signed=True)`) give `Model3D(tape_direction=info["direction"])`. `model.field_at(x, X)` is the sheet currents' field at points off the sheets;
   records carry `Bself` at the triangles. Accuracy and cost: `KNOWN_ISSUES.md`, 0.26.0.
 - A source field that is not uniform: `Model3D(mesh, law, sources=[circular_loop(0.1, center=(0, 0, 0.05))])`
@@ -525,6 +527,10 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   I_new=None, ...)` (one implicit step: returns the new state and an info with `newton`, `ok`, `s`, `E`),
   `model.K(x)`, `model.energy(x)`, `model.strand_currents(x)`, `model.field_at(...)`,
   `model.self_field_at_centroids(x)`, `model.report_setup(report)`. Names that begin with an underscore are not.
+  **`step` does not repeat a step that failed: check `info["ok"]`.** `run` then halves the step (and, with Kc
+  inside the Newton iteration, first redoes it with Kc held); a loop of your own has to do the like: a shorter
+  step, or the same step again with `model.newton = "pd"`. `update_kc(..., self_field=B)` (0.54.4) takes the
+  sheet currents' field where you have it already.
   A change to any of the listed ones is announced in `KNOWN_ISSUES.md` under the version that makes it.
 
 ## Coupling time constants: the small-signal frequency response
