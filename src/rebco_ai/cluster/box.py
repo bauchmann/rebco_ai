@@ -107,7 +107,10 @@ def submit(box, command, name="job", cpus=8, memory_gb=16.0, hours=8.0, files=()
     script, meshes, data; a directory is copied whole). env: {name: value} for the job.
     cpus, memory_gb, hours: what the job asks the batch system for; the thread counts follow cpus.
     gpus: GPUs asked for; such a job runs in the environment that has cupy as well (``requirements-gpu.txt``).
-    Returns the job's id. The directory appears in the queue complete or not at all (READY is written last)."""
+    Returns the job's id. The directory is put together beside the box and moved into the queue in one piece, and
+    READY lists its files with their sizes: the runner takes a job only when all of them are there. (Written in
+    place, a sync client between the laptop and EOS skipped the files that were still changing and uploaded READY
+    before the code: 2026-11-28.)"""
     box = Path(box)
     command = shlex.split(command) if isinstance(command, str) else [str(c) for c in command]
     if not command:
@@ -116,8 +119,18 @@ def submit(box, command, name="job", cpus=8, memory_gb=16.0, hours=8.0, files=()
         raise ValueError("submit: name of letters, digits, '_', '.', '-' (at most 60)")
     install(box)  # the runner and the pinned versions of this checkout, if the box has others
     jid = f"{time.strftime('%Y%m%d_%H%M%S')}_{name}_{secrets.token_hex(3)}"
-    d = box / "queue" / jid
-    (d / "payload").mkdir(parents=True)
+    (box / "queue").mkdir(parents=True, exist_ok=True)
+    final = box / "queue" / jid
+    # built outside the box (beside it: the same file system, so that the move is one rename), or in place where
+    # the folder above the box cannot be written
+    try:
+        stage = box.parent / f".{box.name}_staging"
+        stage.mkdir(exist_ok=True)
+        d = stage / jid
+        (d / "payload").mkdir(parents=True)
+    except OSError:
+        d = final
+        (d / "payload").mkdir(parents=True)
     for f in files:
         f = Path(f)
         if f.is_dir():
@@ -129,9 +142,28 @@ def submit(box, command, name="job", cpus=8, memory_gb=16.0, hours=8.0, files=()
     shutil.copy2(WORKER, d / "worker.sh")
     job = dict(id=jid, name=name, command=command, cpus=int(cpus), memory_gb=float(memory_gb), hours=float(hours), gpus=int(gpus), env=dict(env or {}),
                code=_code_version(), submitted=time.strftime("%Y-%m-%dT%H:%M:%S"), host=os.uname().nodename)  # fmt: skip
-    _write_atomic(d / "job.json", json.dumps(job, indent=1))
-    _write_atomic(d / "READY", jid + "\n")
+    (d / "job.json").write_text(json.dumps(job, indent=1))
+    manifest = {str(f.relative_to(d)): f.stat().st_size for f in sorted(d.rglob("*")) if f.is_file()}
+    ready = json.dumps(dict(id=jid, files=manifest), indent=1) + "\n"
+    if d is final:
+        _write_atomic(d / "READY", ready)
+    else:
+        (d / "READY").write_text(ready)
+        os.rename(d, final)
     return jid
+
+
+def _complete(jobdir):
+    """Whether every file that READY lists is there with its size (a READY of an earlier version, a line of text,
+    lists none: the job is taken as it is)."""
+    try:
+        files = json.loads((jobdir / "READY").read_text())["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return (jobdir / "job.json").exists()
+    try:
+        return all((jobdir / name).stat().st_size == size for name, size in files.items())
+    except OSError:
+        return False
 
 
 class Local:
@@ -234,6 +266,8 @@ def run(box, work, executor=None, grace=1800.0, log=print, keep_days=30.0, submi
     touched = {}
     for ready in sorted((box / "queue").glob("*/READY")):
         src = ready.parent
+        if not _complete(src):
+            continue  # still arriving (a sync client does not keep the order in which the files were written)
         jid = src.name
         dst = box / "claimed" / jid
         try:
@@ -307,7 +341,7 @@ def status(box):
     box = Path(box)
     out = []
     for d in sorted((box / "queue").glob("*")) if (box / "queue").exists() else []:
-        if (d / "READY").exists():
+        if (d / "READY").exists() and (d / "job.json").exists():
             out.append(dict(json.loads((d / "job.json").read_text()), state="queued"))
     for d in sorted((box / "claimed").glob("*")) if (box / "claimed").exists() else []:
         job = json.loads((d / "job.json").read_text())

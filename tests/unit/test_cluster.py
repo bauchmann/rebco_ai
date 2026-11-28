@@ -63,6 +63,30 @@ def test_a_job_goes_through_the_box(tmp_path, job_files):
         cluster.submit(box, [])
 
 
+def test_a_job_is_taken_only_when_it_has_arrived_whole(tmp_path, job_files):
+    """The box is synced between a laptop and EOS by a client that keeps neither the order of the files nor
+    their completeness: on 2026-11-28 it uploaded READY three seconds before the code, and skipped files that
+    were still being written. So the job directory is built beside the box and moved in by one rename, READY
+    lists every file with its size, and the runner leaves a job alone until all of them are there."""
+    box = tmp_path / "box"
+    jid = cluster.submit(box, [sys.executable, "run.py", "0"], name="whole", files=job_files)
+    d = box / "queue" / jid
+    listed = json.loads((d / "READY").read_text())["files"]
+    assert set(listed) == {"job.json", "code.tgz", "worker.sh", "payload/run.py", "payload/data.txt"} and listed["code.tgz"] == (d / "code.tgz").stat().st_size
+    assert not list((tmp_path / ".box_staging").iterdir())  # moved, nothing left where it was built
+    code = (d / "code.tgz").read_bytes()
+    (d / "code.tgz").unlink()  # not arrived yet
+    assert cluster.run(box, tmp_path / "work", log=lambda s: None) == {} and cluster.status(box)[0]["state"] == "queued"
+    (d / "code.tgz").write_bytes(code[:1000])  # arriving
+    assert cluster.run(box, tmp_path / "work", log=lambda s: None) == {}
+    (d / "code.tgz").write_bytes(code)
+    assert cluster.run(box, tmp_path / "work", log=lambda s: None) == {jid: "done"}
+    # a READY of an earlier version (a line of text) is taken as it is
+    j2 = cluster.submit(box, [sys.executable, "run.py", "0"], name="older", files=job_files)
+    (box / "queue" / j2 / "READY").write_text(j2 + "\n")
+    assert cluster.run(box, tmp_path / "work", log=lambda s: None) == {j2: "done"}
+
+
 def test_command_line(tmp_path, job_files, capsys):
     box = tmp_path / "box"
     assert main(["submit", "--box", str(box), "--name", "cli", "--cpus", "2", "--file", str(job_files[0]), "--file", str(job_files[1]), "--", sys.executable, "run.py", "0"]) == 0
