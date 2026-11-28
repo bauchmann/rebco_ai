@@ -232,6 +232,27 @@ during the call but before it loaded the machine visibly. Later the same afterno
 time by 4-6 (E1: 7.1 s instead of 1.19 s, code unchanged), which shows how much a busy machine can distort a
 BLAS-bound run. Treat "4.0" as "about 4"; re-measure both on a quiet machine before quoting it.
 
+## The 3D iron as one sector (0.56.0)
+
+A ring of steel, 20 to 40 mm in radius and 20 mm high, in a quadrupole's source field (steel at 2 T), structured
+tetrahedra; `tests/unit/test_em3d_iron_sector.py` has the generator. Laptop, beside other jobs:
+
+| | tetrahedra | boundary triangles | set-up | solve (11 Newton) | field operator, 1000 points |
+|---|---|---|---|---|---|
+| the whole ring | 82 944 | 9216 | 10.9 s | 91 s (4 dense fallbacks) | 1.8 s |
+| a quarter, `sector_images(4)` | 20 736 | 2304 | 0.7 s | 2.7 s (3 fallbacks) | 1.0 s |
+
+The set-up is cubic in the boundary triangles (the dense single layer), so a quarter costs a sixteenth; the cut
+faces (144 triangles each) are not surface. The field operator sums over the four images and gains less.
+
+A body WITHOUT images runs the code of 0.53.0 operation for operation (the reduction T is the identity and is
+skipped). `docs/dev/profile_3d/time_iron.py h=15` (22 464 tetrahedra, 4264 boundary triangles), 0.55.3 against
+0.56.0, the second of two runs each: set-up 1.03 / 1.11 s, linear solve 0.28 / 0.31 s, nonlinear 1.92 / 1.96 s,
+field operator 0.91 / 0.89 s: the same within the noise of a shared machine (the search for cut faces is skipped
+without images). What does vary between runs and versions is the number of dense fallbacks of the linear solve
+(KNOWN_ISSUES 0.56.0): a brick of 23 040 tetrahedra solved in 0.93 s without one and 1.3 s with two, and which
+of the two versions had them changed with the source field.
+
 ## Axisymmetric setup: Gauss order graded by distance (0.9.0)
 
 In the Cartesian metric the element integrals are closed forms and the setup is negligible (0.1 s for the

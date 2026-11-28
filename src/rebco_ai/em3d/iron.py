@@ -24,8 +24,27 @@ stream function: psi(g x) = s psi(x), and phi, q and u with it. For a mirror pla
     s = +1  (no flux crosses the plane):                    d psi / dn = 0, the natural condition, nothing to do.
 The iron's faces in a mirror plane are not boundary (the iron goes on behind them). The boundary elements see the
 images of Gamma: every image of a triangle with the image of its normal and the sign s. The free term c_e is
-the row sum over the images WITHOUT their signs, because that is the closed surface. Rotated images (a sector)
-are refused: the cut faces would have to be tied (as in 2D), which is not built in 3D.
+the row sum over the images WITHOUT their signs, because that is the closed surface.
+
+Sector symmetry (rotated images, ``linalg.hmat_point.sector_images``, alone or combined with mirrors; D25). The
+same parity holds: psi(g x) = s psi(x) for the rotation g by 2 pi / n. A body that goes all the way round is
+meshed as one sector, with two CUT FACES a and b = g a where it goes on into its own image. They are found
+(a face of the mesh whose image under g lies in another face with the opposite normal), they are not boundary,
+and they are tied: on b,
+
+    psi^b = s P psi^a,    P = Mbb^-1 Mba,    Mbb = int_b N^b N^b,    Mba = int_b N^b (N^a o g^-1),
+
+the L2 projection of the turned trace of a onto the shape functions of b (``cut_face_tie``), so that the two
+faces need not have the same mesh (D23); Mba is integrated on the intersection of every overlapping pair of
+triangles (``em3d.mortar``'s clipping). The master a is the face with the fewer nodes. The slave's nodes are not
+unknowns: all nodal values are T a with T = [I; s P], and the equations are T^T (...). The flux through the cut
+needs no equation (the natural condition). Nodes on the axis are their own image: held at zero where s = -1,
+free and in both faces where s = +1 (they stay unknowns, and enter the projection of the others as data).
+The boundary elements, the field operators and the magnetisation's vector potential take rotated images as they
+took mirrors. The source's surface potential u has the same parity: on the rim of b it is s times the value on
+the rim of a, carried over by linear interpolation along the rim (u is the source's own trace, fitted by least
+squares; it is not an unknown of the iron). A piece of iron that does not reach the sector's edge has no cut
+face and needs nothing.
 
 Why not a magnetisation (volume-integral) method: one scalar per node against three per element, and no loss of
 accuracy at high permeability (the same error at mu_r = 5000 as at 100; steels sit at 1e3 to 5e3 between 0.5
@@ -46,11 +65,13 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
+from .mortar import _pairs_kernel, planar_chart
 
 MU0 = 4e-7 * np.pi
-__all__ = ["Iron3D", "IronState", "halbach_remanence"]
+__all__ = ["Iron3D", "IronState", "cut_face_tie", "halbach_remanence"]
 
 
 @nb.njit(parallel=True, cache=True)
@@ -158,6 +179,71 @@ def halbach_remanence(centroids, Br, nseg=0, k=1, phase=0.0):
     return np.column_stack([Br * np.cos(a), Br * np.sin(a), np.zeros(len(c))])
 
 
+def cut_face_tie(p, tri_m, tri_s, R, t):
+    """The weak tie of the two cut faces of a sector of iron (D23, D25): the L2 projection of the master face's
+    turned trace onto the slave face's own shape functions.
+
+    tri_m (nm, 3), tri_s (ns, 3): the triangles of the two faces, as node indices into p; g x = R x + t takes the
+    master face onto the slave face. The two triangulations need not match. With N^s the slave face's P1 functions
+    and N^m the master's,
+
+        Mss = int_s N^s_i N^s_j,        Msm = int_s N^s_i (N^m_j o g^-1),
+
+    the second on the intersection of every overlapping pair of triangles (clipped exactly, ``em3d.mortar``), so
+    that a function that is linear on the face is carried over exactly, and with the same nodes on both faces
+    Mss^-1 Msm is the identity. Returns the master face's nodes, the slave face's nodes, Mss and Msm (dense, in
+    that order of nodes). Raises where the faces are not images of each other (their areas, or the area of their
+    overlap, differ by more than 1e-6)."""
+    tri_m, tri_s = np.asarray(tri_m, np.int64), np.asarray(tri_s, np.int64)
+    nm_, ns_ = np.unique(tri_m), np.unique(tri_s)
+    a, b, c = (p[tri_s[:, k]] for k in range(3))
+    nrm = np.cross(b - a, c - a).sum(axis=0)
+    cs, hs = planar_chart(p[ns_], nrm)
+    cm, hm = planar_chart(p[nm_] @ np.asarray(R, float).T + np.asarray(t, float), nrm)
+    size = float(np.sqrt(np.abs(np.cross(b - a, c - a)).sum()))
+    if max(np.ptp(hs), np.ptp(hm), abs(hs.mean() - hm.mean())) > 1e-7 * size:
+        raise ValueError("cut_face_tie: the two faces do not lie in one plane after the map")
+    Xs = np.ascontiguousarray(cs[np.searchsorted(ns_, tri_s)])
+    Xm = np.ascontiguousarray(cm[np.searchsorted(nm_, tri_m)])
+    area = lambda X: 0.5 * np.abs((X[:, 1, 0] - X[:, 0, 0]) * (X[:, 2, 1] - X[:, 0, 1]) - (X[:, 2, 0] - X[:, 0, 0]) * (X[:, 1, 1] - X[:, 0, 1]))
+    As, Am = area(Xs), area(Xm)
+    ck, cl = Xs.mean(axis=1), Xm.mean(axis=1)
+    rk = np.max(np.linalg.norm(Xs - ck[:, None, :], axis=2), axis=1)
+    rl = np.max(np.linalg.norm(Xm - cl[:, None, :], axis=2), axis=1)
+    lists = cKDTree(cl).query_ball_point(ck, rk + rl.max() + 1e-12)
+    I = np.repeat(np.arange(len(tri_s)), [len(q) for q in lists]).astype(np.int64)
+    J = np.concatenate([np.asarray(q, np.int64) for q in lists]) if len(I) else np.zeros(0, np.int64)
+    keep = np.linalg.norm(ck[I] - cl[J], axis=1) <= rk[I] + rl[J] + 1e-12
+    I, J = I[keep], J[keep]
+    _, Mkl, _, _, _, _, qw, _ = _pairs_kernel(Xs, Xm, I, J, 1e-14 * float(rk.max()) ** 2)
+    if abs(Am.sum() / As.sum() - 1.0) > 1e-6 or abs(qw.sum() / As.sum() - 1.0) > 1e-6:
+        raise ValueError(f"cut_face_tie: the two cut faces are not images of each other (areas {As.sum():.6g} and {Am.sum():.6g} m^2, overlap {qw.sum():.6g})")
+    ls, lm = np.searchsorted(ns_, tri_s), np.searchsorted(nm_, tri_m)
+    Msm = np.zeros((len(ns_), len(nm_)))
+    np.add.at(Msm, (np.repeat(ls[I], 3, axis=1).ravel(), np.tile(lm[J], (1, 3)).ravel()), Mkl.ravel())
+    Mss = np.zeros((len(ns_), len(ns_)))
+    loc = (np.ones((3, 3)) + np.eye(3)) / 12.0
+    np.add.at(Mss, (np.repeat(ls, 3, axis=1).ravel(), np.tile(ls, (1, 3)).ravel()), (As[:, None, None] * loc[None]).ravel())
+    return nm_, ns_, Mss, Msm
+
+
+def _rim_interpolation(p, nodes, edges, R, t):
+    """For the points p[nodes], the two ends and the weights of the nearest of the edges (ne, 2) after the map
+    x -> R x + t of the edges' nodes: (i0, i1, w) with value = (1 - w) v[i0] + w v[i1]; and the largest distance
+    in units of that edge's length."""
+    a, b = p[edges[:, 0]] @ R.T + t, p[edges[:, 1]] @ R.T + t
+    d = b - a
+    L2 = np.einsum("ek,ek->e", d, d)
+    x = p[nodes]
+    w = np.clip(np.einsum("iek,ek->ie", x[:, None, :] - a[None, :, :], d) / L2[None, :], 0.0, 1.0)
+    dist = np.linalg.norm(x[:, None, :] - (a[None, :, :] + w[:, :, None] * d[None, :, :]), axis=2)
+    k = np.argmin(dist, axis=1)
+    r = np.arange(len(nodes))
+    w = w[r, k]
+    w[w < 1e-9], w[w > 1.0 - 1e-9] = 0.0, 1.0
+    return edges[k, 0], edges[k, 1], w, float(np.max(dist[r, k] / np.sqrt(L2[k]), initial=0.0))
+
+
 class IronState:
     """psi on the iron's nodes, q on its boundary triangles, the source's trace (u at the boundary nodes,
     H_s . n per triangle), Newton iterations and residual. psi on the boundary, u and q determine the field in
@@ -175,18 +261,17 @@ class Iron3D:
     elements are permanent magnets on their recoil line B = mu0 mu_r_magnet H + Br, in the same solve
     (integrating the remanence's load by parts makes the surface charges Br . n on the magnets' faces by
     itself). The boundary triangles are found and oriented outwards.
-    images: the model's mirror images, [(R, t, s)]; the mesh is then the part of the iron in the fundamental
-    domain, with flat faces in the mirror planes (module text).
+    images: the model's images, [(R, t, s)]: mirrors (``mirror_images``), the rotations of a sector
+    (``sector_images``) or both (``combine_images``). The mesh is then the part of the iron in the fundamental
+    domain, with flat faces in the mirror planes and, where the iron goes all the way round, on the two cuts of
+    the sector, whose meshes need not match (module text). ``ties`` lists what was tied: per pair of cut faces
+    the nodes of the master and of the slave face and the numbers of nodes and triangles of each.
     """
 
     def __init__(self, p, tet, bh, Br=None, mu_r_magnet=1.05, verbose=False, images=None):
         t0 = time.time()
         self.p, self.bh = np.ascontiguousarray(p, float), bh
-        # images: the model's (mirror planes; see the module text). The mesh is then the part of the iron in the
-        # fundamental domain, with flat faces in the mirror planes.
         imgs = [(np.eye(3), np.zeros(3), 1.0)] if images is None else [(np.asarray(R, float), np.asarray(t, float), float(sg)) for R, t, sg in images]
-        if any(np.abs(R - np.diag(np.diag(R))).max() > 0.0 for R, _, _ in imgs):
-            raise NotImplementedError("iron with rotated images (a sector): the cut faces would have to be tied, which is not built in 3D (mirrors only)")
         ident = [k for k, (R, t, _) in enumerate(imgs) if np.allclose(R, np.eye(3)) and np.allclose(t, 0.0)]
         if len(ident) != 1 or imgs[ident[0]][2] != 1.0:
             raise ValueError("the images must contain the identity exactly once, with s = 1")
@@ -202,28 +287,43 @@ class Iron3D:
         Mi[:, :, 0] = 1.0
         Mi[:, :, 1:] = self.p[tet]
         self.gradN = np.ascontiguousarray(np.linalg.inv(Mi)[:, 1:, :].transpose(0, 2, 1))  # (m, 4, 3)
-        # boundary faces, the iron on the inside
+        self.nv = len(self.p)
+        # the faces of the mesh that no second tetrahedron shares, the iron on the inside
         f = np.concatenate([tet[:, [1, 2, 3]], tet[:, [0, 3, 2]], tet[:, [0, 1, 3]], tet[:, [0, 2, 1]]])
         opp = np.concatenate([tet[:, 0], tet[:, 1], tet[:, 2], tet[:, 3]])
         _, idx, cnt = np.unique(np.sort(f, axis=1), axis=0, return_index=True, return_counts=True)
         tri, opp = f[idx[cnt == 1]], opp[idx[cnt == 1]]
         self.tri_tet = idx[cnt == 1] % len(tet)  # the tetrahedron behind each boundary triangle
+        a, b, c = (self.p[tri[:, k]] for k in range(3))
+        flip = np.einsum("ij,ij->i", (a + b + c) / 3.0 - self.p[opp], np.cross(b - a, c - a)) < 0
+        tri[flip] = tri[flip][:, [0, 2, 1]]
         # Faces in a mirror plane (every corner is its own image) are not boundary; nodes that are their own image
-        # under an odd map (s = -1) are held at psi = 0.
+        # under an odd map (s = -1) are held at psi = 0: the nodes of an odd mirror plane, and those on the axis
+        # of an antiperiodic sector.
         scale = float(np.ptp(self.p, axis=0).max())
-        held = np.zeros(len(self.p), bool)
+        held = np.zeros(self.nv, bool)
         on_plane = np.zeros(len(tri), bool)
         for R, t_, sg in self.images[1:]:
             fixed = np.linalg.norm(self.p @ R.T + t_ - self.p, axis=1) < 1e-9 * scale
             on_plane |= fixed[tri].all(axis=1)
             if sg < 0:
                 held |= fixed
-        tri, opp, self.tri_tet = tri[~on_plane], opp[~on_plane], self.tri_tet[~on_plane]
+        tri, self.tri_tet = tri[~on_plane], self.tri_tet[~on_plane]
         self.held = np.nonzero(held)[0]
-        a, b, c = (self.p[tri[:, k]] for k in range(3))
-        nv = np.cross(b - a, c - a)
-        flip = np.einsum("ij,ij->i", (a + b + c) / 3.0 - self.p[opp], nv) < 0
-        tri[flip] = tri[flip][:, [0, 2, 1]]
+        # The cut faces of a sector: where the iron goes on into its own turned image. Not boundary either; the
+        # potential on one is tied to the other's (``_tie_cut_faces``).
+        cut, pairs = self._find_cut_faces(tri, scale)
+        self.ties = [self._tie_cut_faces(tri[fa], tri[fb], R, t_, sg, held) for fa, fb, (R, t_, sg) in pairs]
+        tri, self.tri_tet = tri[~cut], self.tri_tet[~cut]
+        slave = np.zeros(self.nv, bool)
+        for tie in self.ties:
+            if slave[tie["slave"]].any() or slave[tie["master"]].any():
+                raise NotImplementedError("a node of the iron on more than one pair of cut faces")
+            slave[tie["slave"]] = True
+        for tie in self.ties:
+            if slave[tie["master"]].any():
+                raise NotImplementedError("a node of the iron on more than one pair of cut faces")
+        self.slave = np.nonzero(slave)[0]
         a, b, c = (self.p[tri[:, k]] for k in range(3))
         nv = np.cross(b - a, c - a)
         self.tri = tri
@@ -232,13 +332,31 @@ class Iron3D:
         self.cen = (a + b + c) / 3.0
         self.V = np.ascontiguousarray(self.p[tri])
         self.bnodes = np.unique(tri)
-        self.nb, self.nt, self.nv = len(self.bnodes), len(tri), len(self.p)
+        self.nb, self.nt = len(self.bnodes), len(tri)
         bidx = -np.ones(self.nv, np.int64)
         bidx[self.bnodes] = np.arange(self.nb)
         self.bidx, self.tnode = bidx, np.ascontiguousarray(bidx[tri])
-        self.inner = np.setdiff1d(np.arange(self.nv), np.union1d(self.bnodes, self.held))  # the free nodes that are not on Gamma
         self._bheld = np.nonzero(held[self.bnodes])[0]  # held nodes on Gamma (where it meets an odd mirror plane), as boundary indices
         self._bfree = np.nonzero(~held[self.bnodes])[0]
+        # All nodal values are T a for the unknowns a: the identity on free nodes, s P on the slave face of a tie,
+        # nothing on held nodes. The equations are T^T (...).
+        free = ~held & ~slave
+        Tm = sp.lil_matrix((self.nv, self.nv))
+        Tm.setdiag(free.astype(float))
+        for tie in self.ties:
+            Tm[np.ix_(tie["slave"], tie["master"])] = tie["sP"]
+        self._T = Tm.tocsr()
+        self._plain = not len(self.ties) and not held.any()  # T is the identity
+        # What is solved densely: the unknowns that the boundary elements see, which are the free nodes of Gamma
+        # and, where a slave node lies on Gamma, the master face's nodes it is projected from.
+        dense = np.zeros(self.nv, bool)
+        dense[self.bnodes] = True
+        for tie in self.ties:
+            if dense[tie["slave"]].any():
+                dense[tie["master"]] = True
+        self._D = np.nonzero(dense & free)[0]
+        self.inner = np.nonzero(free & ~dense)[0]  # the unknowns that are eliminated sparsely
+        self._Tb = self._T[self.bnodes][:, self._D].toarray()  # psi on Gamma from the dense unknowns
         self.Br = None if Br is None else np.asarray(Br, float).reshape(len(tet), 3)
         self.pm = None if self.Br is None else np.linalg.norm(self.Br, axis=1) > 0
         self.mu_pm = MU0 * float(mu_r_magnet)
@@ -263,29 +381,166 @@ class Iron3D:
         # the BEM block is geometry only: factorised once, q eliminated from every Newton system
         self._Slu = sla.lu_factor(self.S)
         self._SiB = sla.lu_solve(self._Slu, self.Bpsi)
-        self._W = MU0 * (self.Mb @ self._SiB)
+        # the boundary load on the dense unknowns, and their part in q (without held or slave nodes Tb is the identity)
+        self._MbT = self.Mb if self._plain else self._Tb.T @ self.Mb
+        self._SiBT = self._SiB if self._plain else self._SiB @ self._Tb
+        self._W = MU0 * (self._MbT @ self._SiBT)
         # the surface potential u of the source: a constant per closed surface is free
         ei = np.concatenate([self.tnode[:, i] for i in (0, 1, 2)])
         ej = np.concatenate([self.tnode[:, j] for j in (1, 2, 0)])
-        ncomp, lab = connected_components(sp.coo_matrix((np.ones(len(ei)), (ei, ej)), shape=(self.nb, self.nb)), directed=False)
-        self.n_bodies = int(ncomp)
         G = np.zeros((self.nt, 3, 3))  # surface gradients of the three linear functions on each triangle
         for j, (pk, pl) in enumerate(((b, c), (c, a), (a, b))):
             G[:, j, :] = np.cross(self.n, pl - pk) / (2.0 * self.area[:, None])
         self._Gs = G
         A = np.einsum("t,tik,tjk->tij", self.area, G, G)
-        L = sp.coo_matrix((A.ravel(), (np.repeat(self.tnode, 3, axis=1).ravel(), np.tile(self.tnode, (1, 3)).ravel())), shape=(self.nb, self.nb)).tolil()
-        # u is pinned at one node of every closed surface; where a surface meets an odd mirror plane, u is odd as
-        # psi is, and it is pinned to zero at all its nodes there instead
-        self._bpin = np.unique(np.concatenate([self._bheld] + [np.nonzero(lab == k)[0][:1] for k in range(ncomp) if not np.any(lab[self._bheld] == k)])).astype(np.int64)
-        for i in self._bpin:
-            L[i, :] = 0.0
-            L[i, i] = 1.0
-        self._Lu = spla.splu(L.tocsc())
+        L = sp.coo_matrix((A.ravel(), (np.repeat(self.tnode, 3, axis=1).ravel(), np.tile(self.tnode, (1, 3)).ravel())), shape=(self.nb, self.nb)).tocsr()
+        # u has the parity of psi. Where Gamma meets an odd mirror plane it is zero (pinned); on the rim of a
+        # slave face it is s times the master rim's, carried over by interpolation along the rim (u is the
+        # source's trace, fitted by least squares, not an unknown of the iron; with the same nodes on both rims
+        # that is the identity). On every closed surface of the WHOLE body that these conditions leave free by a
+        # constant, u is pinned at one node.
+        link_i, link_j, link_s = [ei], [ej], [np.ones(len(ei))]
+        tied = np.zeros(self.nb, bool)
+        rows, cols, vals = [], [], []
+        for tie in self.ties:
+            sl = tie["slave"][bidx[tie["slave"]] >= 0]
+            if not len(sl):
+                continue
+            em = tie["rim"][np.all(bidx[tie["rim"]] >= 0, axis=1)] if len(tie["rim"]) else tie["rim"]
+            if not len(em):
+                raise ValueError("a slave face of the iron reaches its surface where the master face does not")
+            i0, i1, w, off = _rim_interpolation(self.p, sl, em, tie["R"], tie["t"])
+            if off > 0.05:
+                raise ValueError(f"the rims of the iron's two cut faces are not images of each other (a node {off:.2g} of an edge length off)")
+            tied[bidx[sl]] = True
+            for ii, ww in ((i0, 1.0 - w), (i1, w)):
+                nz = ww > 0.0
+                rows.append(bidx[sl][nz])
+                cols.append(bidx[ii][nz])
+                vals.append(tie["s"] * ww[nz])
+            link_i += rows[-2:]
+            link_j += cols[-2:]
+            link_s += [np.sign(v) for v in vals[-2:]]
+        link_i, link_j, link_s = np.concatenate(link_i), np.concatenate(link_j), np.concatenate(link_s)
+        ncomp, lab = connected_components(sp.coo_matrix((np.ones(len(link_i)), (link_i, link_j)), shape=(self.nb, self.nb)), directed=False)
+        self.n_bodies = int(ncomp)
+        # a component keeps a free constant unless a held node is in it, or a walk through it comes back with the
+        # opposite sign (an antiperiodic tie between two rims of one surface)
+        odd = np.zeros(ncomp, bool)
+        odd[lab[self._bheld]] = True
+        sign = np.zeros(self.nb)
+        adj = sp.coo_matrix((link_s, (link_i, link_j)), shape=(self.nb, self.nb))
+        adj = (adj + adj.T).tocsr()
+        pins = [self._bheld]
+        for k in range(ncomp):
+            if odd[k]:
+                continue
+            nodes_k = np.nonzero(lab == k)[0]
+            sign[nodes_k[0]] = 1.0
+            stack, consistent = [nodes_k[0]], True
+            while stack and consistent:
+                i = stack.pop()
+                for j, sg in zip(adj.indices[adj.indptr[i] : adj.indptr[i + 1]], np.sign(adj.data[adj.indptr[i] : adj.indptr[i + 1]]), strict=True):
+                    if sign[j] == 0.0:
+                        sign[j] = sign[i] * sg
+                        stack.append(j)
+                    elif sign[j] != sign[i] * sg:
+                        consistent = False
+                        break
+            if consistent:
+                free_k = nodes_k[~tied[nodes_k]]
+                pins.append(free_k[:1])
+        self._bpin = np.unique(np.concatenate(pins)).astype(np.int64)
+        ub = np.ones(self.nb)
+        ub[tied], ub[self._bpin] = 0.0, 0.0  # the unknowns of u
+        Tu = sp.diags(ub).tolil()
+        if rows:
+            Tu[np.concatenate(rows), np.concatenate(cols)] = np.concatenate(vals)
+            Tu = Tu.tocsr() @ sp.diags(ub)  # a master that is pinned gives nothing
+        self._Tu = Tu.tocsr()
+        self._Lu = spla.splu((self._Tu.T @ L @ self._Tu + sp.diags(1.0 - ub)).tocsc())
         self.setup_s = time.time() - t0
         self.stats = dict(solves=0, newton=0)
         if verbose:
             print(f"Iron3D: {len(tet)} tetrahedra, {self.nv} nodes, {self.nt} boundary triangles, {self.nb} boundary nodes, {ncomp} bodies, set up in {self.setup_s:.1f} s", flush=True)
+
+    # ------------------------------------------------------------------------------------------- a sector's cut
+    def _find_cut_faces(self, tri, scale):
+        """The faces of the mesh where the iron goes on into its own image under a rotation of the images: a
+        triangle (outward normal n) whose image under g lies in another such triangle with the normal -R n.
+        Returns the mask of those triangles and, per pair of faces, (triangles of a, triangles of b, g) with
+        b = g a. Translations are left alone (a period along the axis is not tied)."""
+        cut, pairs = np.zeros(len(tri), bool), []
+        if len(self.images) == 1 or not len(tri):
+            return cut, pairs
+        a, b, c = (self.p[tri[:, k]] for k in range(3))
+        nv = np.cross(b - a, c - a)
+        n = nv / np.linalg.norm(nv, axis=1)[:, None]
+        cen = (a + b + c) / 3.0
+        tree = cKDTree(cen)
+        rad = 2.0 * float(np.max(np.linalg.norm(a - cen, axis=1)))
+        tol = 1e-7 * scale
+        found = {}
+        for k, (R, t_, _) in enumerate(self.images):
+            if k == 0 or np.abs(t_).max() > 0.0:
+                continue
+            ci, ni = cen @ R.T, n @ R.T
+            near = tree.query_ball_point(ci, rad)
+            I = np.repeat(np.arange(len(tri)), [len(q) for q in near])
+            J = np.concatenate([np.asarray(q, np.int64) for q in near]) if len(I) else np.zeros(0, np.int64)
+            d = ci[I] - a[J]
+            ok = (np.einsum("ek,ek->e", n[J], ni[I]) < -1.0 + 1e-6) & (np.abs(np.einsum("ek,ek->e", d, n[J])) < tol)
+            I, J, d = I[ok], J[ok], d[ok]
+            # barycentric coordinates of the image of A's centroid in B
+            e1, e2 = b[J] - a[J], c[J] - a[J]
+            g11, g12, g22 = np.einsum("ek,ek->e", e1, e1), np.einsum("ek,ek->e", e1, e2), np.einsum("ek,ek->e", e2, e2)
+            d1, d2 = np.einsum("ek,ek->e", d, e1), np.einsum("ek,ek->e", d, e2)
+            det = g11 * g22 - g12 * g12
+            l1, l2 = (g22 * d1 - g12 * d2) / det, (g11 * d2 - g12 * d1) / det
+            hit = np.zeros(len(tri), bool)
+            hit[I[np.minimum(np.minimum(l1, l2), 1.0 - l1 - l2) > -1e-9]] = True
+            if hit.any():
+                found[k] = np.nonzero(hit)[0]
+        for k, fa in found.items():
+            R, t_, sg = self.images[k]
+            inv = [m for m, (R2, t2, _) in enumerate(self.images) if np.allclose(R2 @ R, np.eye(3)) and np.abs(t2).max() == 0.0]
+            if not inv or (inv[0] != k and inv[0] not in found):
+                raise ValueError("the iron meets its image under a map of the images whose inverse is not among them, or does not meet it back")
+            if inv[0] == k:  # a half turn takes the two halves of one plane onto each other: a is the half with the larger first coordinate that differs
+                d = cen[fa] - cen[fa] @ R.T
+                first = np.argmax(np.abs(d) > 1e-9 * scale, axis=1)
+                side = d[np.arange(len(fa)), first] > 0.0
+                pairs.append((fa[side], fa[~side], (R, t_, sg)))
+            elif k < inv[0]:
+                pairs.append((fa, found[inv[0]], (R, t_, sg)))
+            cut[fa] = True
+        return cut, pairs
+
+    def _tie_cut_faces(self, tri_a, tri_b, R, t_, sg, held):
+        """The tie of the cut faces a and b = g a (psi(g x) = s psi(x)): the master is the face with the coarser
+        trace (D25: the projection then loses nothing the master can hold; a tie: a), and the slave's nodal
+        values are s P times the master's, P the L2 projection of the turned trace (``cut_face_tie``). Slave
+        nodes that are held, or that are nodes of the master face too (on the axis of a periodic sector, where
+        they are their own image), keep their own value and enter the projection of the others as data."""
+        if len(np.unique(tri_b)) < len(np.unique(tri_a)):
+            tri_m, tri_s, R, t_ = tri_b, tri_a, R.T, -R.T @ t_
+        else:
+            tri_m, tri_s = tri_a, tri_b
+        nm_, ns_, Mss, Msm = cut_face_tie(self.p, tri_m, tri_s, R, t_)
+        shared = np.isin(ns_, nm_) & ~held[ns_]
+        fr = ~np.isin(ns_, nm_) & ~held[ns_]
+        rhs = sg * Msm[fr]
+        if shared.any():
+            rhs[:, np.searchsorted(nm_, ns_[shared])] -= Mss[np.ix_(fr, shared)]
+        sP = np.linalg.solve(Mss[np.ix_(fr, fr)], rhs) if fr.any() else np.zeros((0, len(nm_)))
+        sP[:, held[nm_]] = 0.0
+        near = np.round(sP)
+        snap = np.abs(sP - near) < 1e-11  # the same nodes on both faces: exactly s times a permutation
+        sP[snap] = near[snap]
+        e = np.sort(np.concatenate([tri_m[:, [0, 1]], tri_m[:, [1, 2]], tri_m[:, [2, 0]]]), axis=1)
+        ue, cnt = np.unique(e, axis=0, return_counts=True)
+        return dict(master=nm_, slave=ns_[fr], sP=sP, s=float(sg), R=np.asarray(R, float), t=np.asarray(t_, float), rim=ue[cnt == 1],
+                    nodes=(len(nm_), len(ns_)), triangles=(len(tri_m), len(tri_s)))  # fmt: skip
 
     # ------------------------------------------------------------------------------------------- pieces
     def _mu(self, Hm):
@@ -325,8 +580,7 @@ class Iron3D:
         rhs = np.zeros(self.nb)
         for i in range(3):
             np.add.at(rhs, self.tnode[:, i], self.area * np.einsum("tk,tk->t", self._Gs[:, i, :], Hst))
-        rhs[self._bpin] = 0.0
-        return Hsn, self._Lu.solve(rhs)
+        return Hsn, self._Tu @ self._Lu.solve(self._Tu.T @ rhs)
 
     def solve(self, Hs, state=None, tol=1e-9, maxit=30):
         """The iron's state in the source field Hs: (nt, 3) at ``self.cen`` in A/m, or a function of points.
@@ -337,6 +591,8 @@ class Iron3D:
         Hsn, u = self.source(Hs)
         psi = np.zeros(self.nv) if state is None else state.psi.copy()
         psi[self.held] = 0.0
+        for tie in self.ties:
+            psi[tie["slave"]] = tie["sP"] @ psi[tie["master"]]
         q = np.zeros(self.nt) if state is None else state.q.copy()
         rhs_b = -self.Bpsi @ u
         fsrc = self.Mb @ (MU0 * Hsn)
@@ -347,7 +603,8 @@ class Iron3D:
         def resid(psi_, q_):
             K, r = self._fem(psi_)
             r[bn] += fsrc - self.Mb @ (MU0 * q_)
-            r[self.held] = 0.0  # held at zero: no equation
+            if not self._plain:  # the equations of the unknowns: T^T (...); none for held and slave nodes
+                r = self._T.T @ r
             bp, sq = self.Bpsi @ psi_[bn], self.S @ q_
             rB = bp + sq - rhs_b
             return K, r, rB, max(np.linalg.norm(r) / nrmF, np.linalg.norm(rB) / max(nrmB0, np.linalg.norm(bp), np.linalg.norm(sq)))
@@ -370,43 +627,38 @@ class Iron3D:
         return IronState(psi, q, u, Hsn, it=it, res=float(res), converged=bool(res < tol))
 
     def _linear_solve(self, K, rF, rB):
-        """Interior nodes eliminated sparsely, q through the factorised BEM block; what remains is a system on
-        the boundary nodes, (S_bb + mu0 Mb S^-1 Bpsi) dpsi_b = -r_b - mu0 Mb S^-1 r_B, with S_bb the Schur
-        complement of the interior. It is solved by GMRES with S_bb applied as it is (one sparse solve per
-        product) and the dense LU of K_bb + W as preconditioner: forming S_bb takes one sparse triangular solve
-        per boundary node, which was 14.5 of the 16.5 s of a solve with 4880 boundary nodes (the research
-        code's scheme; 5.4 s per Newton iteration, 1.1 s this way). If GMRES does not converge, S_bb is formed."""
-        bn, inn = self.bnodes, self.inner
-        Kbb = K[bn][:, bn].toarray()
+        """Interior unknowns eliminated sparsely, q through the factorised BEM block; what remains is a system on
+        the dense unknowns d (the free nodes of Gamma; with a tie whose slave face reaches Gamma also the master
+        face's nodes), (S_dd + mu0 Tb^T Mb S^-1 Bpsi Tb) dpsi_d = -r_d - mu0 Tb^T Mb S^-1 r_B, with S_dd the Schur
+        complement of the interior and Tb the map from d to psi on Gamma. It is solved by GMRES with S_dd applied
+        as it is (one sparse solve per product) and the dense LU of K_dd + W as preconditioner: forming S_dd
+        takes one sparse triangular solve per boundary node, which was 14.5 of the 16.5 s of a solve with 4880
+        boundary nodes (the research code's scheme; 5.4 s per Newton iteration, 1.1 s this way). If GMRES does
+        not converge, S_dd is formed. K and rF arrive unreduced and reduced: the matrix is T^T K T."""
+        D, inn = self._D, self.inner
+        if not self._plain:
+            K = (self._T.T @ K @ self._T).tocsr()
+        Kdd = K[D][:, D].toarray()
         SirB = sla.lu_solve(self._Slu, rB)
-        hb = self._bheld
-        W = self._W
-        if len(hb):  # boundary nodes held at zero: their rows and columns become the identity (rF is zero there already)
-            Kbb, W = Kbb.copy(), W.copy()
-            Kbb[hb, :], Kbb[:, hb], W[hb, :], W[:, hb] = 0.0, 0.0, 0.0, 0.0
-            Kbb[hb, hb] = 1.0
-        keep = np.ones(self.nb)
-        keep[hb] = 0.0
+        load = MU0 * (self._MbT @ SirB)
+        a = np.zeros(self.nv)
         if not len(inn):
-            dpsi_b = np.linalg.solve(Kbb + W, keep * (-rF[bn] - MU0 * (self.Mb @ SirB)))
-            dpsi = np.zeros(self.nv)
-            dpsi[bn] = dpsi_b
-            return dpsi, -SirB - self._SiB @ dpsi_b
-        lu = spla.splu(K[inn][:, inn].tocsc())
-        Kib, Kbi = K[inn][:, bn].tocsr(), K[bn][:, inn].tocsr()
-        yi = lu.solve(rF[inn])
-        rhs = keep * (-(rF[bn] - Kbi @ yi) - MU0 * (self.Mb @ SirB))
-        P = sla.lu_factor(Kbb + W)
-        op = spla.LinearOperator((self.nb, self.nb), matvec=lambda v: Kbb @ v - keep * (Kbi @ lu.solve(Kib @ (keep * v))) + W @ v)
-        dpsi_b, info = spla.gmres(op, rhs, M=spla.LinearOperator((self.nb, self.nb), matvec=lambda v: sla.lu_solve(P, v)), rtol=1e-11,
-                                  atol=1e-300, restart=min(300, self.nb), maxiter=2)  # fmt: skip
-        self.stats["gmres_fallbacks"] = self.stats.get("gmres_fallbacks", 0) + (info != 0)
-        if info != 0:  # not converged: the Schur complement itself
-            dpsi_b = np.linalg.solve(Kbb - keep[:, None] * (Kbi @ lu.solve(Kib.toarray())) * keep[None, :] + W, rhs)
-        dpsi = np.zeros(self.nv)
-        dpsi[bn] = dpsi_b
-        dpsi[inn] = -yi - lu.solve(Kib @ dpsi_b)
-        return dpsi, -SirB - self._SiB @ dpsi_b
+            a[D] = np.linalg.solve(Kdd + self._W, -rF[D] - load)
+        else:
+            lu = spla.splu(K[inn][:, inn].tocsc())
+            Kid, Kdi = K[inn][:, D].tocsr(), K[D][:, inn].tocsr()
+            yi = lu.solve(rF[inn])
+            rhs = -(rF[D] - Kdi @ yi) - load
+            P = sla.lu_factor(Kdd + self._W)
+            nd = len(D)
+            op = spla.LinearOperator((nd, nd), matvec=lambda v: Kdd @ v - Kdi @ lu.solve(Kid @ v) + self._W @ v)
+            a[D], info = spla.gmres(op, rhs, M=spla.LinearOperator((nd, nd), matvec=lambda v: sla.lu_solve(P, v)), rtol=1e-11,
+                                    atol=1e-300, restart=min(300, nd), maxiter=2)  # fmt: skip
+            self.stats["gmres_fallbacks"] = self.stats.get("gmres_fallbacks", 0) + (info != 0)
+            if info != 0:  # not converged: the Schur complement itself
+                a[D] = np.linalg.solve(Kdd - Kdi @ lu.solve(Kid.toarray()) + self._W, rhs)
+            a[inn] = -yi - lu.solve(Kid @ a[D])
+        return (a if self._plain else self._T @ a), -SirB - self._SiBT @ a[D]
 
     # ------------------------------------------------------------------------------------------- the field
     def field_operator(self, X, dtype=np.float32, max_bytes=8e9):
@@ -482,5 +734,7 @@ class Iron3D:
 
     def info(self):
         return dict(tetrahedra=len(self.tet), nodes=self.nv, boundary_triangles=self.nt, boundary_nodes=self.nb, bodies=self.n_bodies,
+                    images=len(self.images), held_nodes=len(self.held), cut_faces=[dict(master_nodes=tie["nodes"][0], slave_nodes=tie["nodes"][1],
+                    master_triangles=tie["triangles"][0], slave_triangles=tie["triangles"][1], sign=tie["s"]) for tie in self.ties],
                     magnets=int(self.pm.sum()) if self.pm is not None else 0, curve=self.bh.info() if hasattr(self.bh, "info") else str(self.bh),
                     setup_s=round(self.setup_s, 3), solves=self.stats["solves"], newton=self.stats["newton"])  # fmt: skip

@@ -15,7 +15,7 @@ quadrupole 4, sextupole 6. Only one sector is then modelled. A mirror plane insi
 | 2D iron | **done, 0.52.0** (D23): rotated images in the boundary elements, the two cut faces tied weakly so that their nodes need not match (`em2d.iron.cut_face_tie`, `IronMesh(cut=...)`); one sector against the whole ring 1e-9, static and in a run (`tests/unit/test_em2d_iron_sector.py`) |
 | 2D axisymmetric | not applicable: the rotation about the machine axis is the metric itself |
 | 3D sheets | **done, 0.51.0**: `linalg.hmat_point.sector_images(n, antiperiodic)`, `combine_images` with a mirror or a period; dense and compressed, the field of the image currents; one sector against all sectors, 1e-10 dense and 1e-7 compressed (`tests/unit/test_em3d_sector.py`). Not: sheets that cross the cut, contacts across it, a volume conductor |
-| 3D iron | **mirrors done, 0.53.0**: `Iron3D(images=mirror_images(...))`; a half, a quarter and an eighth of a brick against the whole, 1e-12; with sheets 1e-6 (`tests/unit/test_em3d_iron_mirror.py`). A sector (rotated images) is refused: the cut faces would need the tie in 3D |
+| 3D iron | **mirrors done, 0.53.0**: `Iron3D(images=mirror_images(...))`; a half, a quarter and an eighth of a brick against the whole, 1e-12; with sheets 1e-6 (`tests/unit/test_em3d_iron_mirror.py`). **A sector done, 0.56.0** (D25): `Iron3D(images=sector_images(...))`, alone or with mirrors; the two cut faces found and tied weakly, their meshes need not match; a ring and a cylinder as one sector against the whole 1e-12, with sheets 1e-7 (`tests/unit/test_em3d_iron_sector.py`). Not: a volume conductor, a period along the axis tied |
 | 3D longitudinal period | exists since 0.22.0 (`periodic_images`), with strands joined across it since 0.45.0 |
 
 ## Why the sheets are easy
@@ -179,3 +179,72 @@ masters. In 2D this was the origin, a single node; in 3D it is a line of nodes a
 function carried over exactly), the tie and the reduction in `Iron3D` (half a day), the tests (a day). Nothing
 in the sheets' code changes.
 
+
+## 3D iron in a sector: as built (0.56.0; agreed in D25)
+
+The owner on the proposal above: scope and master rule agreed; no magnet's yoke in this repository.
+What was built is the proposal. `Iron3D(p, tet, bh, images=sector_images(n, antiperiodic))`, alone or joined
+with mirrors by `combine_images`; `Model3D` takes such an iron with the same images (it refused before).
+
+**The cut faces are found, not named.** A face of the mesh that no second tetrahedron shares, with the outward
+normal n, is on a cut if its centroid's image under a map g of the images lies in another such face with the
+normal -R n: there the iron goes on into its own image. The faces found with g and with its inverse are the pair
+a, b = g a. (A half turn, n = 2, is its own inverse and takes the two halves of ONE plane onto each other; the
+halves are told apart by the side of the axis.) Translations are left alone: a period along the axis is not tied.
+In 2D the user names the cut (`IronMesh(cut=)`); here there is nothing to name, and a face that only looks like a
+cut (flat, radial, but with air behind it) has no partner and stays surface.
+
+**The tie** is `em3d.iron.cut_face_tie`: psi^b = s P psi^a, P = Mbb^-1 Mba, with Mba integrated on the
+intersection of every overlapping pair of triangles of the two meshes (the clipping of `em3d.mortar`, three-point
+rule on the fan of each intersection: exact). The master is the face with fewer nodes; where b has fewer, the tie
+is written with g^-1. The areas of the two faces and of their overlap must agree to 1e-6, or the faces are not
+images of each other and it is an error. With the same triangles on both, P is a permutation to 1e-14 and is
+rounded to one.
+
+**Nodes with a condition of their own.** Held nodes (an odd mirror plane; the axis of an antiperiodic sector,
+which every rotation maps onto itself with s = -1) are zero on either face: they drop out of P's columns and are
+not projected. Nodes on the axis of a PERIODIC sector are in both faces and are their own image: they stay
+unknowns, and enter the projection of the slave face's other nodes as data,
+psi_free = Mbb[free, free]^-1 (s Mba[free, :] psi^a - Mbb[free, shared] psi_shared).
+
+**The reduction.** All nodal values are T a (identity on free nodes, s P on the slave face's, nothing on held
+ones); residual and tangent are T^T r and T^T K T. The boundary elements see psi on Gamma = Tb d, with d the
+unknowns that are solved densely: the free nodes of Gamma and, since a slave node on the rim of its face is on
+Gamma too, the master face's nodes (P is a full matrix: every slave node depends on all of them). Without images
+T is the identity and the solve is the one of 0.53.0, operation for operation.
+
+**Two things the proposal did not spell out. Both were decided here, and are the owner's to overrule:**
+1. *The source's surface potential u on the rim.* The proposal says u has the parity of psi and stops there. u
+   lives on Gamma only, so on the slave face it is known on the rim, a closed line, and cannot be projected with
+   P (which needs the master's values inside the face). It is carried over by LINEAR INTERPOLATION along the
+   master's rim, a node of the slave rim taking its value from the nearest master rim edge (refused if that is
+   more than 5 % of the edge's length away): u_b = s Pi u_a, eliminated in the least-squares fit of u as the
+   slave nodes are in the finite elements. Why not a mortar on the rim as well: u is not an unknown of the iron
+   but the source's own trace, fitted by least squares to H_s at the triangles' centroids; interpolation
+   reproduces a linear u exactly, which is what the patch test needs, and it is second order like the fit.
+   With the same nodes on both rims it is the identity.
+2. *Which constant of u is free.* u is free by a constant on every closed surface of the WHOLE body. In one
+   sector that is not "one per connected piece of Gamma": an antiperiodic tie between two rims of one piece
+   forces the constant to zero, a periodic one leaves it, and two pieces tied to each other share one. It is
+   found by walking the surface with the ties' signs: a piece that the walk closes with the opposite sign has no
+   free constant, any other is pinned at one node.
+
+**Tested** (`tests/unit/test_em3d_iron_sector.py`, generic bodies as D25 asks):
+- one sector against the whole body, linear and at 6 to 30 T: half a ring in a dipole field (n = 2), a quarter in
+  a quadrupole's, a sixth in a sextupole's, a third periodic; a quarter and a third of a solid CYLINDER (the axis
+  held, the axis in both faces); an eighth of a ring (a quarter with an odd mirror in z). Reaction field,
+  potential, vector potential: 1e-13 to 2e-10 (asserted 1e-9);
+- `cut_face_tie` on two different triangulations of a face askew in space: the mass of the face, unit row sums,
+  a linear function carried over to 1e-12, the identity for equal meshes;
+- cut faces with different meshes: nodes moved on one face (inside it and along its rim), a node more on either
+  face. The master is the coarser face in each. A patch test: iron of mu_r = 1 in an axial field leaves a
+  reaction of 5e-13 of mu0 H, and psi is -H z to 1e-11 (a pointwise tie of moved nodes would not do that). Against
+  the sector with equal faces in steel at 2 T: 2.2e-3 with nodes moved by a tenth of the face, 4.7e-4 on a mesh
+  twice as fine (second order: the two are different discretisations of one problem);
+- a sector of sheets with its iron against the whole: three strips over a ring in an axial field (periodic),
+  loss 4e-9, state 9e-9, the iron's field at the strips 1e-7; four strips over a ring driven by four loops with
+  alternating currents (the quadrupole), loss and state 1e-6 asserted. The ring changes the loss by 18 %.
+
+**Not built / not checked:** a period along the axis is not tied (iron that spans a period is, as before, cut
+off at its ends); a volume conductor with rotated images; contacts or sheets across the cut; helical symmetry
+(D25); a body with more than one pair of cut faces per node (refused).

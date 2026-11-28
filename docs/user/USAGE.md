@@ -468,7 +468,8 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   to the next; `sector_images(6)` a sextupole, `sector_images(2)` a dipole, `sector_images(3, antiperiodic=False)`
   three alike), about the z axis through the origin. The mesh is ONE sector; losses, energies and moments are
   that sector's. With a mirror plane inside the sector or a period along the axis:
-  `combine_images(sector_images(4), mirror_images("z", signs=[-1.0]))`. Drive it by `sources=` that have the
+  `combine_images(sector_images(4), mirror_images("z", signs=[-1.0]))`. Iron in the same sector:
+  `Iron3D(..., images=)` with the same list (below). Drive it by `sources=` that have the
   symmetry as a whole (all the coils, with their signs): a uniform field has it only along the axis of a periodic
   sector or across the axis of a dipole, and `run` refuses any other.
 - Meander-striated tapes (DTM): `em3d.cables.meander_tape(width, length, centres, wf, amp, pitch, periodic=True)` and
@@ -656,6 +657,20 @@ fe = Iron3D(p, tet, BHCurve.linear(1.0), Br=halbach_remanence(p[tet].mean(axis=1
 st = fe.solve(np.zeros((fe.nt, 3)))
 ```
 
+- **Symmetry: mesh the part of the iron in the model's fundamental domain** and give `Iron3D` the model's own
+  images (`Model3D` insists that they are the same list):
+  ```python
+  images = combine_images(sector_images(4), mirror_images("z", signs=[-1.0]))   # a quadrupole, odd in z
+  fe = Iron3D(p, tet, bh, images=images)          # an eighth of the yoke
+  model = Model3D(mesh, law, images=images, sources=all_the_coils, iron=fe)
+  fe.ties                                         # what was tied: per pair of cut faces, nodes and triangles
+  ```
+  Faces of the mesh in a mirror plane and on the two cuts of a sector must be FLAT and lie exactly in those
+  planes; they are recognised and are not surface. The two cut faces of a sector need not have the same mesh
+  (they are tied in the mean, the coarser one the master), but they must be the same face turned: an error says
+  so if their areas differ. A piece of iron that does not reach the sector's edge needs nothing. Results (field
+  operators, `field_at`, the vector potential) are of the whole arrangement; `fe.B_iron` is the sector's.
+  (`KNOWN_ISSUES.md`, 0.53.0 and 0.56.0; `docs/dev/SECTOR_SYMMETRY.md`.)
 - **What you mesh:** the iron and the magnets only, as tetrahedra. The air is not meshed. gmsh meshes work
   (pass nodes and tetrahedra); `box_tets`, `delaunay_ball` and `annulus_tets` need no mesher.
 - **`fe.field_at` and `record["B_iron"]` are the iron's REACTION** (what it adds to the field of the currents

@@ -63,7 +63,7 @@ class _ScaledLU:
 class Model3D:
     """mesh: ``SurfaceMesh``. law: a sheet law (``materials.sheet``), or {region: law}.
     images: [(R, t, s)] with T(R x + t) = s T(x), from ``linalg.hmat_point.periodic_images`` / ``mirror_images``
-    / ``sector_images`` (rotations about an axis: one sector of a multipole; sheets only), joined by
+    / ``sector_images`` (rotations about an axis: one sector of a multipole; sheets and iron, no volume conductor), joined by
     ``combine_images`` (default: none). The mesh is then the fundamental domain; energies, losses and moments
     are of that domain. A uniform applied field must have the symmetry of rotated images (``run`` checks it).
     near_factor, self_term, sub_factor: see ``operators.laplace_dense``.
@@ -123,7 +123,6 @@ class Model3D:
         self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor, pair_rule=pair_rule)
         self.images = operators.Images(images)
         if iron is not None:
-            self.images.require_diagonal("iron")
             # iron and conductors share one symmetry (D23): the iron was set up with its images, the model's
             mine = [(self.images.R[m], self.images.t[m], self.images.s[m]) for m in range(self.images.n)]
             same = len(mine) == len(iron.images) and all(

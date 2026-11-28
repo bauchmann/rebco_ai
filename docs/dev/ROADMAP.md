@@ -261,7 +261,12 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       relative to each element's Kc, so one element at 3 % of the others' Kc holds the whole update. The field is
       wrong physics, but a defect, a quench or a Kc near its floor makes such elements in a real model. Related: T²
       takes 18 Newton iterations per step in the toolkit's scheme (stacks 4 to 8).
-- [~] N7. (PROPOSAL written 21:15, `SECTOR_SYMMETRY.md`, last section: the condition, what is new (the product of two meshes of one face), three choices for the owner. No code: the house rule halts here.) If the night is long enough: the sector symmetry of the 3D iron (the tie of two cut SURFACES).
+- [x] N7. (0.56.0, after the owner agreed scope and master rule in D25: `Iron3D(images=sector_images(...))`; the cut faces found
+      and tied by the L2 projection on the product of the two meshes (`em3d.iron.cut_face_tie`), the coarser face the
+      master; one sector of a ring and of a cylinder against the whole 1e-12, non-matching faces by a patch test and
+      second-order convergence, sheets with iron 1e-7. Two details the proposal left open are decided and written down
+      for the owner in `SECTOR_SYMMETRY.md`: the source's surface potential on the rim, and which constant of it is
+      free. Before that: PROPOSAL written 21:15, `SECTOR_SYMMETRY.md`: the condition, what is new (the product of two meshes of one face), three choices for the owner. No code: the house rule halts here.) If the night is long enough: the sector symmetry of the 3D iron (the tie of two cut SURFACES).
 
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
 

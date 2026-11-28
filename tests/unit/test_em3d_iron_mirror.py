@@ -105,5 +105,5 @@ def test_iron_and_model_share_their_images():
         Model3D(one, law, images=mirror_images("x", signs=[1.0]), iron=Iron3D(p, t, STEEL))
     with pytest.raises(ValueError, match="same images"):
         Model3D(one, law, images=mirror_images("x", signs=[1.0]), iron=Iron3D(p, t, STEEL, images=mirror_images("x", signs=[-1.0])))
-    with pytest.raises(NotImplementedError, match="rotated images"):
-        Iron3D(p, t, STEEL, images=sector_images(4))
+    with pytest.raises(ValueError, match="same images"):  # rotated images are taken since 0.56.0 (test_em3d_iron_sector.py); the rule stays
+        Model3D(one, law, images=mirror_images("x", signs=[1.0]), iron=Iron3D(p, t, STEEL, images=sector_images(4)))

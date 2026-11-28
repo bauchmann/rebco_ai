@@ -4,6 +4,46 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.56.0 (the 3D iron in a sector)
+
+- **`Iron3D(images=sector_images(n, antiperiodic))`, alone or joined with mirrors, is taken now** (it was refused;
+  decided in D25, as built in `docs/dev/SECTOR_SYMMETRY.md`). Iron that goes all the way round is meshed as one
+  sector. Its two cut faces are found (flat faces of the mesh whose turned image lies in another face of the
+  mesh), are not surface, and are tied: the potential on one is s times the L2 projection of the other's turned
+  trace, so that **the two faces need not have the same mesh**; the master is the face with fewer nodes.
+  `Model3D(..., images=, iron=)` takes such an iron with the same images. One sector against the whole body:
+  1e-13 to 2e-10 in the field, linear and saturated, for n = 2, 3, 4, 6, a ring and a solid cylinder, with a
+  mirror; sheets with their iron, periodic and antiperiodic: 1e-7. A quarter of a ring (20 736 tetrahedra, 2304
+  boundary triangles) sets up in 0.7 s and solves in 2.7 s where the whole ring takes 10.9 s and 91 s.
+- **Corrected: a half-turn symmetry (`sector_images(2)`) with iron across the plane was accepted and wrong** in
+  0.53.0 to 0.55.3. A rotation by pi is a diagonal map, so it passed the check that refused rotated images, and
+  the two halves of the cut plane were left as surface of the iron: a slit of zero width through the yoke, with
+  the boundary elements of both sides on top of each other. Found by reading the code while building the tie; no
+  test or documented run used it. They are cut faces now, tied like any other.
+- **How to recognise that the tie was made:** `fe.ties` (one entry per pair of cut faces: master and slave nodes,
+  their counts) and `cut_faces` in the run report; `fe.nt` is the number of surface triangles WITHOUT the cut
+  faces. Iron that was meant to go round and shows no tie did not have its end faces exactly in the two planes
+  2 pi / n apart (the test is 1e-7 of the body's size), or not flat.
+- **Refused, with a message:** cut faces whose areas, or whose overlap after the turn, differ by more than 1e-6
+  (not the same face); a slave face whose rim nodes are more than 5 % of an edge off the master's rim; a node on
+  more than one pair of cut faces.
+- **Where the faces differ, the result is another discretisation, not the same one.** With nodes moved by a tenth
+  of the face on one side the reaction field differs by 2.2e-3 from the sector with equal faces, and by 4.7e-4 on
+  a mesh twice as fine. A node added at a triangle's centroid changes nothing at all (1e-16: the projection puts
+  it on the plane of its triangle).
+- **Two choices the proposal had not spelled out**, made here and listed for the owner in `SECTOR_SYMMETRY.md`:
+  the source's surface potential is carried from rim to rim by linear interpolation, not by a projection; and
+  the constant that it leaves free is found by walking the surface with the ties' signs.
+- **Not built:** a period along the axis is not tied (iron that spans a period ends at the period's planes, as
+  before); a volume conductor with rotated images; sheets or contacts across the cut; helical symmetry.
+- **Seen while timing, older than this version and not changed:** the iron's linear solve (GMRES on the surface
+  unknowns, preconditioned by the LU of the surface block) is asked for 1e-11 and sometimes does not get there
+  in its 600 iterations; it then forms the Schur complement densely, which costs as much as several solves (on a
+  brick of 23 040 tetrahedra a solve of 7 Newton iterations takes 0.93 s without and 1.3 s with two such
+  fallbacks; on a ring of 82 944, 4 fallbacks in 11 iterations and 91 s). Which solves fall back changes with
+  rounding (0.55.3 and 0.56.0 take them at different fields, equally often: 6 and 5 times in 14 solves).
+  `fe.stats["gmres_fallbacks"]` counts them. The tolerance is far tighter than the Newton iteration's 1e-9 needs.
+
 ## 0.55.3 (the Newton iteration where Kc falls under the state, and on very small elements)
 
 Reported by the cable project (roadmap N9): its T² cable stopped in step 6 of a loop that sets Kc once per step,
