@@ -240,6 +240,9 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       * to use it: the owner asks STEAM for the parameter files and a licence statement; the toolkit then needs an
         adapter of about a hundred lines (`KcFromFit` takes any fit object). The closed-form law with its 88 numbers
         is on their slide 17 and could be ported from the publication under D6.
+      * 2026-11-28, later: self field quantified and the correction proposed (`KC_SELF_FIELD.md`); the whole chain from
+        reel data to the magnet, and a statistics toolkit `rebco_ai.conductor` (TapeStar and supplier readers, lift
+        factors, ensembles), planned in `IC_CHAIN.md`. Branch `kc-fitting`.
 - [x] N9. (0.55.3. Reproduced: step 6 fails in 0.55.2 as reported. The reading given below was half of it. The causes:
       (1) Kc falls under the state, so that a hundred triangles START the step at up to 27 Kc: the primal iteration needs
       n ln(K / Kc) iterations from there, and no shorter step changes the start; (2) the notch walls' triangles are too
