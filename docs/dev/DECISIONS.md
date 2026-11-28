@@ -273,3 +273,23 @@ DTM, and what the research project holds). It uses this package at a named versi
 here (D22 put the T² generator here); a cable's dimensions, conductor data, studies and homogenised models are
 there; what the cable work finds missing or wrong in the tool is changed here, with a test.
 
+## D25. The 3D iron in a sector: scope and master face agreed; magnet yokes stay in their projects (2026-11-28)
+
+The owner, on the proposal in `SECTOR_SYMMETRY.md`: "agreed with 3d iron sector scope and master proposal", and
+"the ROCCO and RS2 yokes do not belong in the rebco_ai gitlab. they are project files. unless you want to use
+them for a unit test."
+- Scope: rotation about z, combined with mirrors (`combine_images`). No helical or screw symmetry.
+- The master of the two cut faces is the one with the coarser trace.
+- Acceptance on generic bodies (a ring of iron in an n-pole field, a sector against the whole; a sector of
+  sheets with its iron against the whole). No magnet's yoke is added as a reference case (D7 stands).
+
+## D26. Critical-current fits: the self-field correction is the user's explicit choice; the Pracht law is offered (2026-11-28)
+
+The owner: "We should probably ask the user of the fitting tools whether they want the self-field correction or
+not. and we might correct our existing fits", and "shall we provide the Pracht fit as another option next to
+Senatore and Fleiter?" Agreed with the solver session: no silent default, the fit file records its kind, the
+corrected fits ship beside the raw ones (which do not change), the correction is made with our own 2D solver,
+and the closed-form law of D. Pracht et al. (ASC 2026) is re-implemented from its publication as a fit family
+(D6: nothing is copied from the STEAM libraries; the network's weights are not published). The work is a
+session of its own on the branch `kc-fitting`, which proposes the method before it fits anything.
+
