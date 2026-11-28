@@ -91,6 +91,40 @@ def test_batched_product_is_the_compiled_one(name):
     assert len(calls) >= len(bt["low"]) + len(bt["dense"])
 
 
+def test_product_on_a_device():
+    """``to_device``: where ``apply`` runs. "batched" is the GPU's product with numpy in cupy's place, and is the
+    compiled product to rounding; "gpu" on a machine without cupy or without a device is an error that says so,
+    not a quiet run on the CPU (on one that has both, it is the compiled product too: run on an H100 through the
+    job box, 1.8e-15, ``docs/dev/PERFORMANCE.md``)."""
+    H = PointHMatrix(X, SETS["mirror odd even"], tol=1e-7)
+    ref = H.apply(Q)
+    assert H.device is None and "device" not in H.info()
+    assert H.to_device("batched") is H and H.info()["device"] == "batched"
+    for q in (Q, Q[:, 0], np.asfortranarray(Q)):
+        want = ref if q.ndim == 2 else ref[:, 0]
+        got = H.apply(q)
+        assert isinstance(got, np.ndarray) and got.shape == want.shape
+        np.testing.assert_allclose(got, want, rtol=0, atol=1e-12 * np.abs(ref).max())
+    H.to_device(None)
+    assert H.device is None and np.array_equal(H.apply(Q), ref)
+    with pytest.raises(ValueError, match="device is None"):
+        H.to_device("cuda")
+    try:
+        import cupy
+
+        cupy.cuda.Device().use()
+        have = True
+    except Exception:  # noqa: BLE001  (no cupy, no driver, no device)
+        have = False
+    if have:
+        np.testing.assert_allclose(H.to_device("gpu").apply(Q), ref, rtol=0, atol=1e-12 * np.abs(ref).max())
+        assert H.info()["device"].startswith("gpu: ")
+    else:
+        with pytest.raises(RuntimeError, match="no GPU can be used here"):
+            H.to_device("gpu")
+        assert H.device is None
+
+
 def test_points_with_sub_points():
     """``PointHMatrix(sub=...)``: a point may stand for an element with extent, as a few weighted sub-points; the
     kernel is the sum over them, and the clusters' boxes are those of the sub-points. Against the kernel summed

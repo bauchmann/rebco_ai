@@ -32,7 +32,7 @@ else:
     keep = lambda c: ~((c[:, 0] > hx[0]) & (c[:, 0] < hx[1]) & (c[:, 1] > hy[0]) & (c[:, 1] < hy[1]))
     p, t = box_tets(xe, xe, np.linspace(0.0, 0.019, nz + 1), keep=keep)
 mesh = TetMesh(p, t, 1.0 / team7.SIGMA, holes=[((0.072, 0.072, 0.0), (0.0, 0.0, 1.0))], verbose=True)
-model = VolumeModel(mesh, sources=[team7.coil()], compress=dict(tol=float(opt.get("tol", 1e-6))))
+model = VolumeModel(mesh, sources=[team7.coil()], compress=dict(tol=float(opt.get("tol", 1e-6)), **({"device": opt["device"]} if "device" in opt else {})))
 t1 = time.perf_counter()
 print(f"{mesh.Nt} tetrahedra, {mesh.ndof} unknowns, set-up {t1 - t0:.1f} s, {model.op.megabytes():.0f} MB", flush=True)
 rms = lambda sim, meas: float(np.sqrt(np.mean((sim - meas) ** 2)) / np.abs(meas).max())

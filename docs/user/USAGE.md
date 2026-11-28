@@ -39,7 +39,9 @@ python -m rebco_ai.cluster status --box ~/rebcoai/rebco_ai_jobs
   with pinned numpy, scipy and numba. Call `python`, never a console script. Files named with `--file` are in the
   job's working directory; what the job writes into the directory `$REBCO_OUT`, and its output, come back to
   `<box>/results/<job>/` every five minutes while it runs, and `EXIT` (the exit code) at the end.
-- `--gpus 1` asks for a GPU and an environment with cupy.
+- `--gpus 1` asks for a GPU and an environment with cupy. The model then needs `compress=dict(device="gpu")` to use
+  it (3D sheets and volumes: the far-field products, 28 to 68 % of a run; `KNOWN_ISSUES.md`, 0.55.0). Without a
+  GPU that option is an error, not a slow run. The queue for a GPU machine was four hours on the first day.
 - Thread counts are set to `--cpus`. **A batch core is about 3.4 times slower than a core of the laptop** for this
   code (`docs/dev/PERFORMANCE.md`): size `--hours` accordingly.
 - From Python: `rebco_ai.cluster.submit(box, ["python", "run.py"], name=..., cpus=..., files=[...])`.

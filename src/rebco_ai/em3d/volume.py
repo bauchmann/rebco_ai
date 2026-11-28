@@ -404,9 +404,10 @@ class VolumeInductance:
     2e-5, 4e-4; 1e-6, the default before: 1e-7, 1e-7, 2e-6), for 15 % less memory and time per product than 1e-6.
     pc_factor = 0.25 (0.5 before): a third of the preconditioner's entries for the same GMRES counts (25 and 44
     at 50 and 200 Hz against 25 and 43; on a ball in a field ramp 1494 against 1539). Below about 0.2 the shifted
-    near field is no longer positive definite."""
+    near field is no longer positive definite.
+    device: "gpu" for the H-matrix product on a GPU (``PointHMatrix.to_device``)."""
 
-    def __init__(self, mesh, near_factor=1.5, nq=3, tol=1e-5, shift=True, pc_factor=0.25, threads=None, leaf=64, eta=1.5):
+    def __init__(self, mesh, near_factor=1.5, nq=3, tol=1e-5, shift=True, pc_factor=0.25, threads=None, leaf=64, eta=1.5, device=None):
         from ..linalg.hmat_point import PointHMatrix
 
         self.mesh, Nt = mesh, mesh.Nt
@@ -420,7 +421,7 @@ class VolumeInductance:
         rc = max(pc_factor, 1e-30) * mesh.diam.max() * 1.0001
         pn = ex - (mesh.vol[II] * mesh.vol[JJ] / rc if (shift and pc_factor > 0) else 0.0)
         Pn = sp.csr_matrix((pn[keep], (II[keep], JJ[keep])), shape=(Nt, Nt))
-        self.H = PointHMatrix(mesh.cent, None, leaf=leaf, eta=eta, tol=tol, threads=threads)
+        self.H = PointHMatrix(mesh.cent, None, leaf=leaf, eta=eta, tol=tol, threads=threads).to_device(device)
         self.W, self.WT = mesh.W, [W.T.tocsr() for W in mesh.W]
         self.Lnear = (MU0 / (4.0 * np.pi) * sum(WT @ Pn @ W for W, WT in zip(self.W, self.WT, strict=True))).tocsr()
         self.n_matvec, self.n_near = 0, len(II)

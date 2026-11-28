@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.55.0 (the far field on a GPU)
+
+- **`Model3D(mesh, law, compress=dict(device="gpu"))` and `VolumeModel(mesh, compress=dict(device="gpu"))` run
+  the far-field products on a GPU** (cupy; `PointHMatrix.to_device`). The blocks of the H-matrices are copied to
+  the device once, grouped by shape; every product sends its vectors there and back.
+- **What is measured: the product alone.** 80 000 points on a wound strip, 3 GB of blocks, on an lxplus GPU node
+  (H100 NVL, through the job box): 33.0 ms against 583.4 ms for the compiled product on the node's 4 cores, a
+  factor 17.7, equal to 1.8e-15. **No whole run on a GPU has been measured yet** (jobs submitted 2026-11-28:
+  the sphere and TEAM 7 of the RAT-EC comparison, the SCSC cable). What the far field is of a run, and so the most
+  a GPU can give: 28 to 32 % on a wound coil (factor 1.4), 53 to 68 % on TEAM 7, the sphere and the cable
+  (2.1 to 2.7) (`docs/dev/PERFORMANCE.md`). The near field, the preconditioner's solves and the field for Kc(B)
+  stay on the CPU.
+- **Without cupy or without a device the option is an error** ("no GPU can be used here"), so that a job asked
+  for on a GPU does not run for hours on a CPU unnoticed. `device="batched"` is the same product with numpy on the
+  CPU: 3 to 4 times slower than the default, there for the tests (the GPU path differs from it by the array
+  library only).
+- **Memory on the device**: the blocks of a group are padded to the group's largest rank, so the device holds
+  somewhat more than `megabytes` of the operator's report. Not measured per case yet.
+- **Not on the GPU:** the 2D operators (`KernelHMatrix`), the iron, the needle rule's near field.
+- `cupy-cuda12x` is pinned to 14.2.0 for cluster jobs (`cluster/requirements-gpu.txt`). The box's copy changes
+  with the next submission from this version; the runner then builds the GPU environment once more (and removes
+  the old archive).
+
 ## 0.54.4 (Kc(B) inside the Newton iteration at long steps)
 
 - **A step on which the Newton iteration with Kc inside does not converge cost up to 780 field evaluations before

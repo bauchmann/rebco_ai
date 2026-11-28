@@ -212,8 +212,8 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       stack at aspect 6; on needles far more): sub-points along a needle as in the inductance's far field;
       (b) dKc/dx in the 3D Jacobian, matrix-free (one field evaluation per Krylov iteration), so that long steps
       converge with Kc inside instead of falling back (2D has the term).
-- [ ] N5. Cluster results as they arrive: the Pancake3D defect case at 60 x 8, the GPU far-field test (then pin
-      cupy 14.2.0 in `requirements-gpu.txt`).
+- [~] N5. Cluster results as they arrive: the Pancake3D defect case at 60 x 8 (at t = 61 of 100 s after 13 117 s at 19:10), the GPU far-field test (DONE 19:17: 17.7 times the node's 4 cores on an H100; cupy 14.2.0 pinned; 0.55.0 puts the
+      product into the solvers, `compress=dict(device="gpu")`; whole runs submitted: sphere, TEAM 7, SCSC, each with a CPU twin of the same code).
 - [~] N6. (its first list, `rebco_cable/docs/TOOLKIT_REQUESTS.md`, is worked off in 0.54.2 except the slow stack of 13 824 triangles, which belongs to N4.) Whatever the cable session reports as missing, slow or wrong in the toolkit.
 - [ ] N7. If the night is long enough: the sector symmetry of the 3D iron (the tie of two cut SURFACES).
 

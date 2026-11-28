@@ -71,6 +71,14 @@ def test_field_ramp_matches_the_dense_path(scheme):
     # costs a few Newton iterations (142 against 136) and saves half of the GMRES iterations
     assert st["gmres_failures"] == 0 and st["newton"] <= 1.15 * md.stats["newton"]
     assert st["gmres"] < 12 * st["newton"] and st["factorisations"] < 0.2 * st["newton"]  # measured: 6 to 8 iterations per system
+    if scheme == "euler":
+        # the far field through the batched product (a GPU's, with numpy in cupy's place): the same run
+        mb = Model3D(rect_mesh(xe, np.linspace(-4.0, 4.0, 33)), LAW, compress=dict(tol=1e-8, device="batched"))
+        ob = mb.run(B, 0.4, breakpoints=[0.3], record=[0.3, 0.4], dt_max=0.02, scheme=scheme)
+        assert mb.cop.info()["kernels"][0]["device"] == "batched" and mb.nsteps == mc.nsteps
+        assert ob[-1]["Qtr"] == pytest.approx(comp[-1]["Qtr"], rel=1e-9) and mb.stats["gmres"] == st["gmres"]
+        with pytest.raises(ValueError, match="device is None"):
+            Model3D(rect_mesh(xe, np.linspace(-4.0, 4.0, 9)), LAW, compress=dict(device="cuda"))
 
 
 def test_transport_current_holes_and_regions_on_the_compressed_path(tmp_path):

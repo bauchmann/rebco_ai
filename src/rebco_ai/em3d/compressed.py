@@ -47,11 +47,13 @@ class CompressedInductance:
     """mesh, images (``operators.Images``), and the settings of ``operators.near_field``. tol: ACA tolerance.
     pc_store: pairs up to this many sizes are kept for ``near_matrix``. threads: for the H-matrices.
     chunk: the most triangles whose near pairs are found and integrated at a time (fewer where a triangle has
-    many: about 300 000 pairs at a time)."""
+    many: about 300 000 pairs at a time). device: "gpu" for the H-matrix products on a GPU
+    (``PointHMatrix.to_device``)."""
 
     def __init__(self, mesh, images, near_factor=4.0, self_term="exact", sub_factor=0.5, tol=1e-7, pc_store=2.0, threads=None, leaf=64, eta=1.5,
-                 verbose=False, chunk=4000, extruded=False, needle_far=0):  # fmt: skip
+                 verbose=False, chunk=4000, extruded=False, needle_far=0, device=None):  # fmt: skip
         t0 = time.time()
+        self.device = device
         self.mesh, self.images = mesh, images
         Ne, diam = mesh.Ne, mesh.diam
         # The preconditioner's pattern: a pair is in it if the centroids are closer than pc_factor x the larger of the two
@@ -121,7 +123,7 @@ class CompressedInductance:
             if any(sg < 0 for _, _, sg in pairs):  # used for (d, c) too, as minus itself: make it exactly antisymmetric
                 C = (0.5 * (C - C.T)).tocsr()
             C.sort_indices()
-            H = PointHMatrix(mesh.cent, [(images.R[m], images.t[m], key[m]) for m in range(images.n)], leaf=leaf, eta=eta, tol=tol, threads=threads, sub=nfr.sub)
+            H = PointHMatrix(mesh.cent, [(images.R[m], images.t[m], key[m]) for m in range(images.n)], leaf=leaf, eta=eta, tol=tol, threads=threads, sub=nfr.sub).to_device(device)
             self.cross.append((C, H, pairs, np.array(key)))
         for key, cs in keys.items():
             counts, idx, dat = (np.concatenate(v) for v in parts[key])
@@ -137,7 +139,7 @@ class CompressedInductance:
             else:
                 C = (0.5 * (C + C.T)).tocsr()
             del ri, perm
-            H = PointHMatrix(mesh.cent, images.weighted(cs[0]), leaf=leaf, eta=eta, tol=tol, threads=threads, sub=nfr.sub)
+            H = PointHMatrix(mesh.cent, images.weighted(cs[0]), leaf=leaf, eta=eta, tol=tol, threads=threads, sub=nfr.sub).to_device(device)
             self.group[key] = C, H, list(cs)
             for c in cs:
                 self.C[c], self.H[c] = C, H

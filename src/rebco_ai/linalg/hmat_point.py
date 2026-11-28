@@ -200,6 +200,7 @@ class PointHMatrix:
 
     def __init__(self, X, images=None, leaf=64, eta=1.5, tol=1e-7, kmax=128, sym=None, threads=None, verbose=False, sub=None):
         t0 = time.time()
+        self._dev = self.device = self.device_name = None  # see ``to_device``
         X = np.ascontiguousarray(X, float)
         N = len(X)
         images = [(np.eye(3), np.zeros(3), 1.0)] if images is None else images
@@ -328,6 +329,9 @@ class PointHMatrix:
 
     def apply(self, Q):
         """K Q for Q (N,) or (N, nd), in the original order of the points."""
+        if self._dev is not None:
+            xp, bt, add, host = self._dev
+            return host(self.apply_batched(xp.asarray(np.ascontiguousarray(Q, dtype=np.float64)), bt, xp=xp, scatter_add=add))
         one = Q.ndim == 1
         Qp = np.ascontiguousarray((Q[:, None] if one else Q)[self.perm], dtype=np.float64)
         args = (self.N, Qp, Qp.shape[1], *self.lr, self.lr_tr, self.Uf, self.Vf, self.kmax, *self.dn, self.dn_tr, self.Df)
@@ -337,6 +341,40 @@ class PointHMatrix:
         return Y[:, 0] if one else Y
 
     # ------------------------------------------------------------------ a product for an array library (GPU)
+    def to_device(self, device):
+        """Where ``apply`` runs from now on. Returns self.
+
+        "gpu"      the batched product with cupy on the GPU. The blocks are copied there once (``megabytes`` of
+                   them, padded to the largest rank of each group of equal blocks); a vector travels there and
+                   back at every product. Needs cupy and a device (a cluster job: ``submit(gpus=1)``); raises
+                   RuntimeError where there is none, so that a run asked for on a GPU does not quietly take hours
+                   on a CPU.
+        "batched"  the same product with numpy on the CPU. Slower than the compiled product: it exists so that
+                   the GPU path, which a machine without a GPU cannot test, differs from a tested one by the
+                   array library only.
+        None       the compiled product on the CPU (the default).
+        """
+        if device is None:
+            self._dev = None
+        elif device == "batched":
+            self._dev = (np, self.batches(np), None, np.asarray)
+        elif device == "gpu":
+            try:
+                import cupy
+                import cupyx
+
+                dev = cupy.cuda.Device()
+                name = cupy.cuda.runtime.getDeviceProperties(dev.id)["name"].decode()
+            except Exception as e:  # no cupy, no driver, no device: all end here, with the reason
+                raise RuntimeError(f"device=\"gpu\": no GPU can be used here ({type(e).__name__}: {e}). It needs cupy (cupy-cuda12x) and a CUDA device; "
+                                   "a cluster job gets both with submit(gpus=1).") from e  # fmt: skip
+            self._dev = (cupy, self.batches(cupy), cupyx.scatter_add, cupy.asnumpy)
+            self.device_name = f"{name} (cupy {cupy.__version__})"
+        else:
+            raise ValueError(f"device is None, \"gpu\" or \"batched\", not {device!r}")
+        self.device = device
+        return self
+
     def batches(self, xp=np):
         """The blocks grouped by shape, for a product made of batched matrix products: per group of low-rank
         blocks of m x n points (rs, cs (nb,), U (nb, m, k), V (nb, n, k), transposed too (nb,)), the ranks
@@ -393,6 +431,9 @@ class PointHMatrix:
         return Y[:, 0] if one else Y
 
     def info(self):
-        return dict(points=self.N, images=len(self.w), low_rank_blocks=self.nlr, stored_blocks=self.ndn, mean_rank=float(self.ranks.mean()) if self.nlr else 0.0,
-                    max_rank=self.kmax, megabytes=(self.storage + self.dense_entries) * 8 / 1e6, symmetric_storage=self.sym,
-                    far_blocks_stored_exactly=self.n_exact_far, setup_s=round(self.t_setup, 3))  # fmt: skip
+        out = dict(points=self.N, images=len(self.w), low_rank_blocks=self.nlr, stored_blocks=self.ndn, mean_rank=float(self.ranks.mean()) if self.nlr else 0.0,
+                   max_rank=self.kmax, megabytes=(self.storage + self.dense_entries) * 8 / 1e6, symmetric_storage=self.sym,
+                   far_blocks_stored_exactly=self.n_exact_far, setup_s=round(self.t_setup, 3))  # fmt: skip
+        if self.device is not None:
+            out["device"] = self.device if self.device_name is None else f"{self.device}: {self.device_name}"
+        return out

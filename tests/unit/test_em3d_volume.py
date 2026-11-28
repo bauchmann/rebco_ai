@@ -110,6 +110,8 @@ def test_compressed_operator_and_a_distant_coil():
     x = np.random.default_rng(0).normal(size=m.ndof)
     assert rel(comp.Lv(x), dense.Lv(x)) < 1e-7
     assert np.linalg.eigvalsh(comp.op.Lnear.toarray()).min() > 0.0  # the shifted near field: positive definite
+    batched = VolumeModel(m, sources=pair, compress=dict(tol=1e-8, near_factor=2.0, device="batched"))  # a GPU's product, with numpy
+    assert rel(batched.Lv(x), comp.Lv(x)) < 1e-12 and batched.op.H.info()["device"] == "batched"
     for f in (50.0, 200.0):
         xd = dense.frequency(f, B=[0.0, 0.0, 1e-3])
         xc = comp.frequency(f, B=[0.0, 0.0, 1e-3], tol=1e-10)

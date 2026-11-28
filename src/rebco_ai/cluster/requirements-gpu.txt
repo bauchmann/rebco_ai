@@ -1,5 +1,6 @@
 # The environment of jobs that ask for a GPU (submit(gpus=1)): the pinned versions of every job, and cupy with the
 # CUDA 12 components from PyPI (the worker needs the driver only, no toolkit). Built by the runner the first time a
-# job asks for a GPU. NOT PINNED YET: no machine of the tests can install it; pin the version the first build reports.
+# job asks for a GPU. Pinned to what the first build on lxplus installed (2026-11-28) and the first GPU job ran with
+# (H100 NVL: the batched far-field product equal to the compiled one to 1.8e-15).
 -r requirements.txt
-cupy-cuda12x[ctk]
+cupy-cuda12x[ctk]==14.2.0

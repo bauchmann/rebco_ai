@@ -163,8 +163,9 @@ class MixedCompressed:
     centroids and a sparse near correction (exact - point). Interface of ``CompressedInductance``."""
 
     def __init__(self, sheet, vol, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, nf_tet=1.5, nf_mix=2.0, nq_tet=3,
-                 tol=1e-7, pc_store=2.0, threads=None, leaf=64, eta=1.5, verbose=False):  # fmt: skip
+                 tol=1e-7, pc_store=2.0, threads=None, leaf=64, eta=1.5, verbose=False, device=None):  # fmt: skip
         t0 = time.time()
+        self.device = device
         img = images if isinstance(images, operators.Images) else operators.Images(images)
         ns, nv, cent, meas, diam = _elements(sheet, vol)
         Ne = ns + nv
@@ -189,7 +190,7 @@ class MixedCompressed:
                 with np.errstate(divide="ignore"):
                     vals = np.concatenate([img.W[c, m] * (x[2] - meas[x[0]] * meas[x[1]] / x[3]) for m, x in enumerate(near)])
                 C = (sp.coo_matrix((vals, (rows, cols)), shape=(Ne, Ne)).tocsr() + sp.diags(img.W[c, img.idm] * selfv)).tocsr()
-                self.group[key] = (0.5 * (C + C.T)).tocsr(), PointHMatrix(cent, img.weighted(c), leaf=leaf, eta=eta, tol=tol, threads=threads), [c]
+                self.group[key] = (0.5 * (C + C.T)).tocsr(), PointHMatrix(cent, img.weighted(c), leaf=leaf, eta=eta, tol=tol, threads=threads).to_device(device), [c]
             else:
                 self.group[key][2].append(c)
         keep = [x[3] < pc_store * np.maximum(diam[x[0]], diam[x[1]]) for x in near]

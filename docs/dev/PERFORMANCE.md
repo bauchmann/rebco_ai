@@ -102,8 +102,11 @@ What it says:
   (`PointHMatrix.apply_batched`; the 2D `KernelHMatrix` is not yet). At ten times its present speed the run
   (without the set-up) would be 1.4 to 1.5 times faster on the wound coil, 2.1 on TEAM 7, 2.7 on the cable and on
   the sphere, 3.5 on the 2D coil. With the near-field product on the GPU as well (a sparse product: also easy) the
-  ceiling is 4 to 7 on the cable and the volume cases. No GPU number of our own exists yet: the test job has been
-  waiting for a GPU machine in the batch queue since 15:30.
+  ceiling is 4 to 7 on the cable and the volume cases. **The first GPU number of our own (19:17, after 3 h 56 min
+  in the queue): the far-field product at 80 000 points (3 GB of blocks, `gpu_farfield.py n=80000`) takes 33.0 ms
+  on an H100 NVL against 583.4 ms compiled on the same node's 4 cores, a factor 17.7, equal to 1.8e-15.** The
+  factor of ten assumed above is met by the product; whole runs with `compress=dict(device="gpu")` (0.55.0) are
+  submitted.
 - **On the wound coil a GPU far field alone buys little.** There the preconditioner (triangular solves 19 to 28 %,
   factorisation 7 to 15 %, growing with the mesh) and the field of the currents for Kc(B) (14 to 18 %) weigh as
   much as the far field together. Sparse triangular solves do not move well to a GPU; the field evaluation would
