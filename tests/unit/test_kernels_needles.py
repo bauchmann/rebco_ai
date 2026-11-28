@@ -215,3 +215,43 @@ def test_far_field_that_knows_the_needle():
     re, rn = (m.run(field, 1.0, dt_max=0.1, record=[1.0])[-1] for m in (exact, needle))
     assert rn["Qtr"] == pytest.approx(re["Qtr"], rel=5e-6) and needle.stats["gmres_failures"] == 0  # measured 1.2e-6
     assert np.abs(needle.Mn - needle.Mn.T).max() < 1e-12 * np.abs(needle.Mn).max()
+
+
+def test_preconditioner_pairs_beyond_the_needle_near_field():
+    """With the needle far field a pair is near by the needles' WIDTH, and the preconditioner, which held the near
+    pairs only, lost the needles of the other tapes of the same row: metres long, a millimetre apart, and what a
+    row's current distribution is decided by. ``NearField.beyond`` gives it the pairs within its reach (pc_store
+    lengths) that are not near, with the far field's value. Here: the two sets together are exactly the pairs
+    within the reach, once each; a far value is the exact integral to 2e-3 at worst (it is what the operator holds
+    for the pair); and the preconditioner has the pattern of the point far field's, with which GMRES takes as many
+    iterations (358 against 366 on six tapes of 3 m; on 24 tapes of 14 m: see docs/dev/PERFORMANCE.md)."""
+    from rebco_ai.em3d.mesh import join_meshes
+
+    w = 4e-3
+    ye = graded_nodes(1.0, w / 4, 1.6)
+    mesh = join_meshes([rect_mesh(np.linspace(-w / 2, w / 2, 5), ye, transform=lambda p, k=k: p + np.array([0.0, 0.0, 0.3e-3 * k])) for k in range(3)])
+    nf = operators.NearField(mesh, None, extruded=True, needle_far=8)
+    Ne, c, diam = mesh.Ne, mesh.cent, mesh.diam
+    reach = 2.0
+    (I, J, ex, _pt, d), (Ib, Jb, vb, db) = nf.rows(0, Ne)[0], nf.beyond(0, Ne, reach)[0]
+    k = d < reach * np.maximum(diam[I], diam[J])
+    got = np.concatenate([I[k] * Ne + J[k], Ib * Ne + Jb])
+    D = np.linalg.norm(c[:, None, :] - c[None, :, :], axis=2)
+    want = np.nonzero((D < reach * np.maximum(diam[:, None], diam[None, :])) & ~np.eye(Ne, dtype=bool))
+    assert len(Ib) > 0.3 * len(got) and len(np.unique(got)) == len(got)  # measured: half of them are beyond the near field
+    assert np.array_equal(np.sort(got), np.sort(want[0] * Ne + want[1]))
+    np.testing.assert_allclose(db, D[Ib, Jb], rtol=1e-12)
+    P = operators.laplace_dense(mesh, operators.Images(None), near_factor=1e4, extruded=True)  # every pair by the exact rule
+    Pc = P[next(iter(P))] if isinstance(P, dict) else P
+    dev = np.abs(vb / Pc[Ib, Jb] - 1.0)
+    assert dev.max() < 5e-3 and np.median(dev) < 1e-4  # measured 1.8e-3 at worst, 2e-5 in the median
+    law = PowerLaw(KcConst(2e4), n=25.0)
+    point = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-8))
+    needle = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-8, needle_far=8))
+    assert needle.cop.n_near < 0.5 * point.cop.n_near
+    assert sum(len(p[0]) for p in needle.cop.pairs) == sum(len(p[0]) for p in point.cop.pairs) == len(got)
+    assert (needle.Mn != 0).nnz == (point.Mn != 0).nnz
+    field = lambda t: np.array([0.0, 0.0, 0.05 * min(t, 1.0)])
+    rp, rn = (m.run(field, 1.0, dt_max=0.1, record=[1.0])[-1] for m in (point, needle))
+    assert rn["Qtr"] == pytest.approx(rp["Qtr"], rel=5e-6) and needle.stats["gmres_failures"] == 0
+    assert needle.stats["gmres"] < 1.15 * point.stats["gmres"]

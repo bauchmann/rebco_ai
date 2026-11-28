@@ -113,6 +113,12 @@ class CompressedInductance:
                 k = x[4] < pc_store * np.maximum(pcl[x[0]], pcl[x[1]])
                 for lst, v in zip(pc[m], (x[0][k].astype(np.int32), x[1][k].astype(np.int32), x[2][k], x[4][k]), strict=True):
                     lst.append(v)
+            if nfr.needle_far:
+                # near by width, the pairs within pc_store lengths are not all near: the preconditioner takes the
+                # others with the far field's value (``NearField.beyond``)
+                for m, (I, J, val, d) in enumerate(nfr.beyond(a, b, pc_store)):
+                    for lst, v in zip(pc[m], (I.astype(np.int32), J.astype(np.int32), val, d), strict=True):
+                        lst.append(v)
             del nf, rows, cols
             a, rows_now = b, rows_next
         for key, pairs in xkeys.items():

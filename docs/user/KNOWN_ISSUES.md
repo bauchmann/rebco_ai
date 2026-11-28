@@ -9,13 +9,16 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **`Model3D(mesh, law, compress=dict(device="gpu"))` and `VolumeModel(mesh, compress=dict(device="gpu"))` run
   the far-field products on a GPU** (cupy; `PointHMatrix.to_device`). The blocks of the H-matrices are copied to
   the device once, grouped by shape; every product sends its vectors there and back.
-- **What is measured: the product alone.** 80 000 points on a wound strip, 3 GB of blocks, on an lxplus GPU node
+- **Measured, the product alone:** 80 000 points on a wound strip, 3 GB of blocks, on an lxplus GPU node
   (H100 NVL, through the job box): 33.0 ms against 583.4 ms for the compiled product on the node's 4 cores, a
-  factor 17.7, equal to 1.8e-15. **No whole run on a GPU has been measured yet** (jobs submitted 2026-11-28:
-  the sphere and TEAM 7 of the RAT-EC comparison, the SCSC cable). What the far field is of a run, and so the most
-  a GPU can give: 28 to 32 % on a wound coil (factor 1.4), 53 to 68 % on TEAM 7, the sphere and the cable
-  (2.1 to 2.7) (`docs/dev/PERFORMANCE.md`). The near field, the preconditioner's solves and the field for Kc(B)
-  stay on the CPU.
+  factor 17.7, equal to 1.8e-15.
+- **Measured, whole runs** (cluster, each beside a CPU twin of the same code; the same steps and iterations in
+  both): the sphere of the RAT-EC comparison at 73 877 unknowns **606 s against 1320 s (2.18)**, the SCSC cable's
+  loss at 50 mT on 14 112 triangles **426 s against 617 s (1.45)**. With that the sphere takes 120 + 606 s on 8
+  cores and a GPU where RAT-EC publishes 264 + 582 s at 79 361 unknowns on 64 cores and a GPU. **A small operator
+  gains little**: the cable's is 280 MB, its blocks are small and many, and every product carries a transfer.
+  Expect the gain where the operator is gigabytes. On a wound coil the far field is 28 to 32 % of a run (a factor
+  1.4 at most; not run). The near field, the preconditioner's solves and the field for Kc(B) stay on the CPU.
 - **Without cupy or without a device the option is an error** ("no GPU can be used here"), so that a job asked
   for on a GPU does not run for hours on a CPU unnoticed. `device="batched"` is the same product with numpy on the
   CPU: 3 to 4 times slower than the default, there for the tests (the GPU path differs from it by the array
