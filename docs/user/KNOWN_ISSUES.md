@@ -19,6 +19,11 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   general one; at 0.1 it was singular).
 - Together with the symmetric factorisation of 0.50.1: the sphere case at 16 664 unknowns in a third of the time
   (`docs/dev/PERFORMANCE.md`). The frequency domain gains the leaner preconditioner only.
+- **Against RAT-EC's published cases** (`docs/dev/PERFORMANCE.md`; theirs on 64 cores and a GPU, these on 4 laptop
+  threads): the sphere in a field ramp at 74 000 unknowns in the same solve time and a quarter of the assembly.
+  **TEAM 7 in the time domain is 5.7 times slower than theirs** at 50 000 unknowns: twice the steps (a second-order
+  scheme held to rtol 1e-4 takes 307 steps per period) and 3.9 times per step. For a sinusoidal excitation use
+  `frequency`: the same periodic state in 6 s instead of 49 minutes.
 - **`Model3D` with a volume conductor is not touched by this** (its operator is `MixedCompressed`, its solver
   the sheet model's).
 
@@ -50,9 +55,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **`compress=dict(pc_size="width")` is gone** (it existed in 0.50.0 only): measured on stacks of needle tapes it
   needs 4 to 60 times the iterations of the pattern by edge, with GMRES failures (`docs/dev/PERFORMANCE.md`). For
   a lean preconditioner on needles use `compress=dict(pc_factor=0.5)`.
-- **The volume solver against RAT-EC's sphere case** (`docs/dev/PERFORMANCE.md`): per step and unknown it is
-  slower than RAT-EC's published times, on 4 laptop threads against 64 cores and a GPU; the levers are listed
-  there. Its preconditioner is factorised as a symmetric matrix since 0.50.1 (2.6 times faster).
+- **The volume solver against RAT-EC's published times** (`docs/dev/PERFORMANCE.md`): as measured in this
+  version it was slower per step; the settings that caused most of it are changed in 0.51.1 above.
 
 ## 0.50.1 (a wrong inductance with the extruded rule on stacked needle tapes: fixed)
 
