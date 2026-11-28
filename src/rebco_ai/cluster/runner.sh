@@ -33,6 +33,10 @@ KEEP_DAYS=30                                          # finished jobs lose their
 # ("cannot create directory '/eos/user/r/rebcoai': Permission denied", the second run on lxplus). This one walks up
 # from the path and stops at the first directory that exists.
 mkdirs() { [ -d "$1" ] || { mkdirs "$(dirname "$1")" && mkdir "$1"; }; }
+# Started by hand (on a terminal) a pass is never silent: it says what it saw, also when there was nothing to do.
+# These lines go to the terminal only, not into the logs (a scheduled pass every five minutes would fill them).
+TTY=0; [ -t 2 ] && TTY=1
+note() { [ "$TTY" = 1 ] && echo "[runner] $*" >&3; return 0; }
 pass() {
     mkdir -p "$WORK" || { echo "[runner] cannot create $WORK"; exit 1; }
 
@@ -42,6 +46,7 @@ pass() {
         if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +90 2>/dev/null)" ]; then
             echo "[runner] $(date) removing a lock older than 90 minutes"; rmdir "$LOCK" 2>/dev/null; mkdir "$LOCK" 2>/dev/null || exit 0
         else
+            note "another pass holds the lock ($(ls -ld "$LOCK" 2>&1)): nothing done. If no pass is running, remove it: rmdir $LOCK"
             exit 0
         fi
     fi
@@ -136,9 +141,14 @@ export NUMBA_CACHE_DIR=\${_CONDOR_SCRATCH_DIR:-\${TMPDIR:-/tmp}}/numba_cache"
         for c in $(pythons); do at_least "$c" 3.11 && { RUNPY=$c; break; }; done
         [ -n "$RUNPY" ] || { echo "[runner] $(date) no Python 3.11 or later found for the pass: set PYTHON in $SETUP/config.sh"; exit 1; }
     fi
+    note "before the pass: $(ls -d "$BOX"/queue/*/ 2>/dev/null | wc -l | tr -d ' ') job directories in queue/, $(ls "$BOX"/queue/*/READY 2>/dev/null | wc -l | tr -d ' ') of them marked READY; $(ls "$BOX/claimed" 2>/dev/null | wc -l | tr -d ' ') in claimed/"
     PYTHONPATH="$SETUP/code" "$RUNPY" -m rebco_ai.cluster run --box "$BOX" --work "$WORK" --executor "$EXECUTOR" --keep-days "$KEEP_DAYS"
+    local rc=$?
+    note "pass done with $RUNPY (exit $rc); the jobs now:"
+    [ "$TTY" = 1 ] && PYTHONPATH="$SETUP/code" "$RUNPY" -m rebco_ai.cluster status --box "$BOX" >&3 2>&1
+    return $rc
 }
-out=$(pass 2>&1)
+out=$(pass 3>&2 2>&1)
 rc=$?
 if [ -n "$out" ]; then
     printf '%s\n' "$out"
