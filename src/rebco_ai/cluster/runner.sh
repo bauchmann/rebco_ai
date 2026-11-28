@@ -11,7 +11,7 @@
 #      jobs that are running keep theirs.
 #   2. `python -m rebco_ai.cluster run` with the code in setup/code: claims the jobs that are READY, submits
 #      them, closes those that have ended.
-# Settings: setup/config.sh (ENV_ROOT, WORK, PYTHON, EXECUTOR, ENV_ACTIVATE), written once with its defaults
+# Settings: setup/config.sh (ENV_ROOT, WORK, PYTHON, EXECUTOR, ENV_ACTIVATE, KEEP_DAYS), written once with its defaults
 # explained and never overwritten.
 set -u
 SETUP=$(cd "$(dirname "$0")" && pwd)
@@ -21,6 +21,7 @@ WORK="$HOME/rebco_ai_jobs_work"                       # submit files and the bat
 PYTHON=""                                             # the interpreter the venv is made from; empty: the first found below
 EXECUTOR=condor
 ENV_ACTIVATE=""                                       # an existing environment's activate script: nothing is built then
+KEEP_DAYS=30                                          # finished jobs lose their directory in claimed/ after this many days (0: never); results stay
 [ -f "$SETUP/config.sh" ] && source "$SETUP/config.sh"
 mkdir -p "$WORK" || { echo "[runner] cannot create $WORK"; exit 1; }
 
@@ -65,4 +66,4 @@ if [ "$(cat "$BOX/env.sh" 2>/dev/null)" != "$new" ]; then
     echo "[runner] $(date) jobs now use $ENV_ACTIVATE"
 fi
 source "$ENV_ACTIVATE"
-PYTHONPATH="$SETUP/code" python -m rebco_ai.cluster run --box "$BOX" --work "$WORK" --executor "$EXECUTOR"
+PYTHONPATH="$SETUP/code" python -m rebco_ai.cluster run --box "$BOX" --work "$WORK" --executor "$EXECUTOR" --keep-days "$KEEP_DAYS"

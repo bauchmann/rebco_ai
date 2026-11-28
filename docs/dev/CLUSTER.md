@@ -93,8 +93,11 @@ directions; quotas.
    `submit` repeats when the submitting checkout has other versions), so nothing is installed on lxplus. The
    acrontab is the personal account's (see 1). One
    pass at a time: a lock directory in the work directory, removed after 90 minutes if a pass died.
-4. **Cleaning up.** Nothing deletes or archives `claimed/` and `results/`; the AFS work directory collects one
-   submit file and three logs per job. The old bridge had to archive batches when the AFS home filled.
+4. **Cleaning up.** DECIDED 2026-11-28 (B. Auchmann: "let's delete, maybe after 30 days"): 30 days after a job
+   has ended the runner removes its directory in `claimed/` (the code tarball and the payload, about 3 MB) and
+   its submit file and logs in the work directory. A line in `<box>/history.csv` remains. **Results are never
+   deleted**: they are the owner's to keep or remove. `KEEP_DAYS` in `setup/config.sh` (0: never). After that
+   `status` no longer lists the job.
 5. **Reference data and the nightly tier** are a different channel (the CI's account, D4) and stay so.
 
 ## What needs the owner's login

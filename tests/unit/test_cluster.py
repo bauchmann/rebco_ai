@@ -150,3 +150,28 @@ def test_runner_script_runs_a_pass(tmp_path, job_files):
     out = call()
     assert f"{jid}: done" in out.stdout and cluster.status(box)[0]["state"] == "done"
     assert not (tmp_path / "work" / "runner.lock.d").exists()  # the lock is released
+
+
+def test_finished_jobs_are_cleared_after_their_time(tmp_path, job_files):
+    """30 days after a job has ended (decided 2026-11-28) the runner removes its directory in ``claimed`` and its
+    files in the work directory. A line in ``history.csv`` remains and the results are not touched; a job that
+    ended yesterday, and with keep_days = 0 any job, stays."""
+    import time
+
+    box, work = tmp_path / "box", tmp_path / "work"
+    old = cluster.submit(box, [sys.executable, "run.py", "0"], name="old", files=job_files)
+    new = cluster.submit(box, [sys.executable, "run.py", "7"], name="new", files=job_files)
+    cluster.run(box, work, cluster.Local(wait=True), log=lambda s: None)
+    for jid, days in ((old, 31.0), (new, 1.0)):
+        f = box / "claimed" / jid / "status.json"
+        st = json.loads(f.read_text())
+        st["ended"] = time.time() - days * 86400.0
+        f.write_text(json.dumps(st))
+    assert cluster.run(box, work, cluster.Local(wait=True), log=lambda s: None, keep_days=0) == {}
+    assert (work / f"{old}.out").exists()
+    assert cluster.run(box, work, cluster.Local(wait=True), log=lambda s: None) == {old: "removed"}
+    assert not (box / "claimed" / old).exists() and (box / "claimed" / new).exists() and not list(work.glob(f"{old}.*"))
+    assert (box / "results" / old / "EXIT").read_text().strip() == "0" and (box / "results" / old / "sub" / "result.txt").exists()
+    lines = (box / "history.csv").read_text().splitlines()
+    assert lines[0].startswith("id,state,exit") and len(lines) == 2 and lines[1].startswith(f"{old},done,0,")
+    assert [j["id"] for j in cluster.status(box)] == [new]

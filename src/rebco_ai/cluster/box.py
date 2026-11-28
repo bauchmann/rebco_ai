@@ -39,6 +39,7 @@ CONFIG = """# Settings of the runner (setup/runner.sh). Written once; edit it, i
 # PYTHON=/cvmfs/.../bin/python3                    # the interpreter the venv is made from (3.11 or later, the same path on every worker)
 # EXECUTOR=condor                                  # or local: jobs run as processes on the machine that runs the runner
 # ENV_ACTIVATE=/path/to/venv/bin/activate          # use this environment and build none
+# KEEP_DAYS=30                                    # finished jobs lose their directory in claimed/ after this many days (0: never); results stay
 """
 
 README = """# rebco_ai job box
@@ -49,6 +50,7 @@ Jobs for HTCondor go through this folder (rebco_ai, docs/dev/CLUSTER.md). It is 
     claimed/   jobs the runner has taken, with their state
     results/   per job: log.txt, its outputs, EXIT (the exit code) when it has ended
     setup/     the runner, the pinned versions of the environment, the runner's own code; refreshed by every submit
+    history.csv  one line per job whose directory in claimed/ was removed (30 days after it ended); results stay
     env.sh     what every job sources: written by the runner
 
 On lxplus, as an account that can write here and submit to HTCondor, once:   bash <this folder>/setup/runner.sh
@@ -206,11 +208,14 @@ def _status_of(d):
     return json.loads(f.read_text()) if f.exists() else {}
 
 
-def run(box, work, executor=None, grace=1800.0, log=print):
+def run(box, work, executor=None, grace=1800.0, log=print, keep_days=30.0):
     """One pass of the runner: claim the jobs that are READY and start them; close the claimed ones whose EXIT
     has appeared in their results; mark as lost those that the executor no longer knows and that have written
     no EXIT ``grace`` seconds after they were last seen. Returns {id: state} for what it touched.
-    Safe to call from several places at once: a job is claimed by renaming its directory, which one caller wins."""
+    Safe to call from several places at once: a job is claimed by renaming its directory, which one caller wins.
+    keep_days: a job that ended longer ago loses its directory in ``claimed`` (the code tarball, the payload) and
+    its files in ``work``; a line in ``<box>/history.csv`` remains, and its results are never touched. None or 0:
+    nothing is deleted."""
     box, work = Path(box), Path(work)
     executor = Local() if executor is None else executor
     for sub in ("queue", "claimed", "results"):
@@ -255,6 +260,23 @@ def run(box, work, executor=None, grace=1800.0, log=print):
         if st["state"] != "submitted":
             touched[d.name] = st["state"]
             log(f"{d.name}: {st['state']}" + (f" (exit {st.get('exit')})" if "exit" in st else ""))
+    if keep_days:
+        hist = box / "history.csv"
+        for d in sorted((box / "claimed").iterdir()):
+            st = _status_of(d)
+            if st.get("state") not in ("done", "failed", "lost") or time.time() - float(st.get("ended", st.get("claimed", time.time()))) < keep_days * 86400.0:
+                continue
+            job = json.loads((d / "job.json").read_text())
+            if not hist.exists():
+                hist.write_text("id,state,exit,submitted,ended,code,cpus,hours\n")
+            with open(hist, "a") as fh:  # what is left of the job outside its results
+                ended = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(float(st.get("ended", st.get("claimed", 0.0)))))
+                fh.write(f"{d.name},{st['state']},{st.get('exit', '')},{job.get('submitted', '')},{ended},{job.get('code', '')},{job.get('cpus', '')},{job.get('hours', '')}\n")
+            shutil.rmtree(d, ignore_errors=True)
+            for f in work.glob(f"{d.name}.*"):
+                f.unlink(missing_ok=True)
+            touched[d.name] = "removed"
+            log(f"{d.name}: its job directory removed after {keep_days:g} days (results kept)")
     return touched
 
 

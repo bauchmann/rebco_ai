@@ -21,6 +21,7 @@ def main(argv=None):
     r.add_argument("--box", required=True)
     r.add_argument("--work", required=True, help="a directory for submit files and the batch system's logs (on AFS at CERN)")
     r.add_argument("--executor", choices=("condor", "local"), default="condor")
+    r.add_argument("--keep-days", type=float, default=30.0, help="finished jobs lose their directory in claimed/ after this many days (0: never); results are kept")
     t = sub.add_parser("status", help="list the jobs of the box")
     t.add_argument("--box", required=True)
     i = sub.add_parser("install", help="put the runner, the pinned versions and the runner's code into the box's setup folder")
@@ -32,7 +33,7 @@ def main(argv=None):
     elif a.what == "install":
         print("written" if install(a.box, force=True) else "nothing to do")
     elif a.what == "run":
-        run(a.box, a.work, Condor() if a.executor == "condor" else Local(wait=False))
+        run(a.box, a.work, Condor() if a.executor == "condor" else Local(wait=False), keep_days=a.keep_days)
     else:
         for j in status(a.box):
             print(f"{j['id']:48s} {j['state']:10s} {j.get('exit') or '':>4} {j['code']:16s} " + (j.get("log_tail") or [""])[-1][:80])
