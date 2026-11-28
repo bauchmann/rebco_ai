@@ -51,7 +51,7 @@ Jobs for HTCondor go through this folder (rebco_ai, docs/dev/CLUSTER.md). It is 
     setup/     the runner, the pinned versions of the environment, the runner's own code; refreshed by every submit
     env.sh     what every job sources: written by the runner
 
-On lxplus, as the account that owns the folder, once:   bash <this folder>/setup/runner.sh
+On lxplus, as an account that can write here and submit to HTCondor, once:   bash <this folder>/setup/runner.sh
 (the first pass builds the Python environment beside the folder: some minutes), then in `acrontab -e`:
 
     */5 * * * * lxplus.cern.ch bash <this folder>/setup/runner.sh >> $HOME/rebco_ai_jobs.log 2>&1
