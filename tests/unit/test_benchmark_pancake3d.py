@@ -43,6 +43,16 @@ def test_geometry_against_uniform_currents():
     R = 2 * rc / m.electrodes[0]["area"] + 2 * rc / inner
     assert o["V"] == pytest.approx(130.0 * R, rel=0.03)  # +2.4 %: the current is not uniform over a terminal turn
     assert r["electrode_potential"]["mid"] == pytest.approx(0.5 * o["V"], rel=1e-3)
+    # FiQuS's transition notch (one sixtieth of each terminal's turn at ten times the resistivity) and the terminal
+    # tubes' own copper: the terminals' layers 1.52 % more resistive, and 0.136 micro-ohm in series
+    mn, _ = P3.build(n_az=24, n_z=4, turns=turns, ohmic=1e-8, notch=P3.NOTCH_TURNS)
+    assert mn.electrodes[0]["rho"] / m.electrodes[0]["rho"] == pytest.approx(1.0 / (1.0 - 0.9 / 60.0), rel=1e-12)
+    rn = mn.run(None, 40.0, dt_max=2.0, record=[40.0], breakpoints=[0.5], electrode_currents=lambda t: np.array([130.0 * min(t / 0.5, 1.0), 0.0]), scheme="euler")[-1]
+    on = P3.observables(mn, info, rn)
+    assert on["V"] / o["V"] == pytest.approx(1.0152, abs=5e-4)  # 1.01487: the sheets' own share of the voltage does not grow
+    tb = P3.tube_resistance(turns=40)
+    assert tb["total"] == pytest.approx(2 * tb["outer"] + tb["inner"]) and tb["total"] == pytest.approx(0.136e-6, rel=0.02)
+    assert P3.tube_resistance(B=0.7)["total"] > tb["total"]  # copper's magnetoresistance
 
 
 def test_six_turn_coil_with_heat():

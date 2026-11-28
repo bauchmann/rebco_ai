@@ -147,8 +147,8 @@ loss runs and the cable cases G1 to G7.
 - [ ] 1. GPU jobs in the flow (`gpus=`, an environment with cupy), the first CPU job through the box, a GPU test
       of `PointHMatrix.apply_batched`
 - [ ] 2. Pancake3D: the defect case on FiQuS's 60 x 8 mesh, as a cluster job
-- [ ] 3. Pancake3D: the terminal tubes' resistance and the transition notch in the benchmark (the notch's
-      definition from FiQuS's public source), to turn the voltage estimate into a result
+- [x] 3. (run on 30 x 4: the voltage is -0.6 to -0.8 % of FiQuS's with both, where it was -2.6 %; the notch's resistivity from
+      FiQuS's input on disk, its length from the mesh count.) Pancake3D: the terminal tubes' resistance and the transition notch in the benchmark
 - [ ] 4. 2D speed at 45 600 unknowns: deflation, i.e. reusing the slow modes between Newton systems
 - [ ] 5. Sector symmetry (periodic / antiperiodic under a rotation by 2 pi / n) for the sheets, 2D and 3D
 - [ ] 6. Sector symmetry for the iron: a written proposal only (a formulation step, to be agreed)

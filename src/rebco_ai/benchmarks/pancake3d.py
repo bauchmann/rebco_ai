@@ -21,8 +21,9 @@ sheet with itself; the terminals as electrodes that touch a whole turn through t
 outer turn of the first pancake, 'mid' floating on both inner turns, 'out' grounded on the outer turn of the
 second); the normal layers homogenised as FiQuS does and in parallel with the superconductor; heat conduction
 on the sheets, 10 um of steel between the wraps, and the three terminals as copper tubes that only conduct heat.
-Not modelled: FiQuS's transition notch (one azimuthal element at each end of a spiral at ten times the
-resistivity), the eddy currents in the terminals.
+Not modelled by default: FiQuS's transition notch (one azimuthal element at each end of a spiral at ten times
+the resistivity: ``build(notch=NOTCH_TURNS)``), the terminal tubes' own resistance (``observables(tubes=True)``,
+lumped), the eddy currents in the terminals.
 
 **The SuperPower critical-current fit** (``SUPERPOWER``, ``jc_superpower``) is the one FiQuS uses for this case
 (its material 'HTSSuperPower'): the function CFUN_HTS_JcFit_SUPERPOWER_v1 of the STEAM material library. It is
@@ -57,6 +58,8 @@ SOURCE = ("S. Atalay et al., Supercond. Sci. Technol. 37 (2024) 065005, doi:10.1
 GEOMETRY = dict(r_in=5.0e-3, t_tape=120e-6, t_contact=10e-6, height=4.042e-3, turns=40, pancakes=2, gap=0.5e-3,
                 t_terminal=1.0e-3, axial_margin=22e-3)  # fmt: skip
 RHO_CONTACT = 1.12e-4  # ohm m, of the layer between the wraps and under the terminals
+RHO_NOTCH = 1.12e-3  # ohm m: FiQuS's 'transitionNotch', the stretch of a terminal's contact where the spiral leaves the tube
+NOTCH_TURNS = 1.0 / 60.0  # its length in turns: one azimuthal element of FiQuS's mesh of 60 per turn (read from its geometry, not from its input)
 FRACTIONS = dict(Cu=0.35, Hastelloy=0.625, Ag=0.0125, HTS=0.0125)
 SHUNT_RELATIVE_HEIGHT = 0.0104
 RHO_HASTELLOY = 1.25e-6  # ohm m, as the research code took it
@@ -160,11 +163,15 @@ def supply(t):
 
 
 # ---------------------------------------------------------------------------------------- the models
-def build(n_az=30, n_z=4, turns=40, defect=0.0, defect_turn=None, ohmic=None, **kw):
+def build(n_az=30, n_z=4, turns=40, defect=0.0, defect_turn=None, ohmic=None, notch=0.0, **kw):
     """The current model. n_az elements per turn, n_z across the tape (FiQuS: 60 and 8). defect: length in turns
     of the stretch without critical current, from ``defect_turn`` of the first pancake (turn 10, or the middle
     turn of a shorter coil; 0: none); it acts from
     the start (``info["tape"].kc_model.mask`` is the per-triangle factor, to switch it during a run).
+    notch: the length in turns of FiQuS's transition notch at each terminal (``NOTCH_TURNS``; 0: none, the
+    default and what the published comparisons used). Over that stretch the terminal's contact layer has
+    ``RHO_NOTCH`` instead of ``RHO_CONTACT``; here the layer of each terminal is one resistance (the tube is an
+    equipotential), so the notch enters as that resistance raised by 1 / (1 - notch (1 - RHO_CONTACT / RHO_NOTCH)).
     ohmic: a sheet resistance (ohm) for all triangles instead of the tape's law: the check of the geometry
     against uniform currents. Further arguments go to ``Model3D`` (``compress={}`` beyond a few thousand
     triangles).
@@ -195,12 +202,13 @@ def build(n_az=30, n_z=4, turns=40, defect=0.0, defect_turn=None, ohmic=None, **
 
         laws = {k: Ohmic(float(ohmic)) for k in range(G["pancakes"])}
     rc = RHO_CONTACT * G["t_contact"]
+    rt = rc / (1.0 - float(notch) * (1.0 - RHO_CONTACT / RHO_NOTCH))  # under the terminals, with the notch
     outer, inner = s_tri > turns - 1, s_tri < 1
     model = Model3D(mesh, laws,
                     contacts=[dict(regions=(k, k), rho=rc, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True) for k in range(G["pancakes"])],
-                    electrodes=[dict(name="in", sheet_triangles=np.nonzero((pancake == 0) & outer)[0], rho=rc),
-                                dict(name="mid", sheet_triangles=np.nonzero(inner)[0], rho=rc),
-                                dict(name="out", sheet_triangles=np.nonzero((pancake == G["pancakes"] - 1) & outer)[0], rho=rc, ground=True)],
+                    electrodes=[dict(name="in", sheet_triangles=np.nonzero((pancake == 0) & outer)[0], rho=rt),
+                                dict(name="mid", sheet_triangles=np.nonzero(inner)[0], rho=rt),
+                                dict(name="out", sheet_triangles=np.nonzero((pancake == G["pancakes"] - 1) & outer)[0], rho=rt, ground=True)],
                     **kw)  # fmt: skip
     z_mid = 0.5 * (G["pancakes"] * G["height"] + (G["pancakes"] - 1) * G["gap"])
     probe = np.nonzero((pancake == 0) & (np.abs(s_tri - (defect_turn + 0.2)) < 0.5 / n_az + 1e-9))[0]
@@ -270,10 +278,30 @@ def heat(model, info, n_ext=8, T_terminal=T_START, **kw):
     return th_
 
 
-def observables(model, info, r):
+def tube_resistance(T=T_START, B=0.0, turns=None):
+    """The series resistance (ohm) of the three terminal tubes' own copper, which the model leaves out (its
+    terminals are bodies at one potential): the two outer tubes carry the current along their axis over the
+    axial margin and half the pancake's height, the inner one from the middle of one pancake to the middle of
+    the other. Copper of RRR 100 at temperature T and field B. A lumped estimate: 0.14 micro-ohm at 4 K without
+    field, against 26 of the terminals' contact layers."""
+    G = GEOMETRY
+    turns = G["turns"] if turns is None else turns
+    rho = float(HM.Copper(RRR).rho(T, B))
+    r_out = G["r_in"] + turns * (G["t_tape"] + G["t_contact"]) + G["t_contact"] + 0.5 * G["t_terminal"]
+    r_inn = G["r_in"] - G["t_contact"] - 0.5 * G["t_terminal"]
+    outer = rho * (G["axial_margin"] + 0.5 * G["height"]) / (2 * np.pi * r_out * G["t_terminal"])
+    inner = rho * (G["height"] + G["gap"]) / (2 * np.pi * r_inn * G["t_terminal"])
+    return dict(outer=outer, inner=inner, total=2 * outer + inner)
+
+
+def observables(model, info, r, tubes=False):
     """What FiQuS reports, from a record of ``Model3D.run``: B_z at the centre (T), the terminal voltage (V),
-    the magnetic energy (J), and with heat the temperature at turn 10.2 of the first pancake and the highest."""
+    the magnetic energy (J), and with heat the temperature at turn 10.2 of the first pancake and the highest.
+    tubes=True adds the supply current times ``tube_resistance()`` to the voltage (the tubes' own copper, at
+    4 K and without field: a lower bound)."""
     out = dict(t=r["t"], Bz0=float(model.field_at(r["x"], info["centre"])[0, 2]), V=r["electrode_potential"]["in"], W=r["W"])
+    if tubes:
+        out["V"] += supply(r["t"]) * tube_resistance(turns=info["turns"])["total"]
     if "temperature" in r:
         out.update(T_probe=float(r["temperature"][info["probe"]].mean()), Tmax=float(r["temperature"].max()))
     return out

@@ -49,7 +49,16 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   **Refining to FiQuS's mesh does not close the differences**: field +0.8 to +1.2 % (30 x 4: +0.7 %), energy
   -0.7 to -1.4 % (-1.6 %), voltage -2.7 % (-2.6 %), temperatures 0.03 to 0.06 K lower. They are differences
   between the two models, not errors of discretisation.
-- **The voltage, -2.7 % on every mesh: an estimate, not a result.** At the flat top the terminal voltage is the
+- **The voltage, now run (0.49.0): the notch and the terminal tubes account for 2 of the 2.6 %.** With FiQuS's
+  transition notch (`build(notch=NOTCH_TURNS)`: one sixtieth of each terminal's turn at ten times the contact's
+  resistivity, from FiQuS's input `transitionNotch.resistivity = 1.12e-3 ohm m`) and the tubes' own copper
+  (`observables(tubes=True)`: 0.136 micro-ohm lumped in series, at 4 K without field), on 30 x 4 elements per
+  turn the voltage is -0.8 / -0.7 / -0.7 / -0.6 % of FiQuS's at 10 / 25 / 50 / 60 s, where it was -2.6 %. The
+  temperatures move closer too (4.803 / 5.084 K against 4.819 / 5.116; before 4.792 / 5.070). What is left is
+  within what the lumping leaves open: the copper's magnetoresistance in the coil's field (+0.02 micro-ohm at
+  0.7 T), and the notch's true extent and thickness, which are read from FiQuS's mesh count, not from its
+  geometry code. Both options are off by default, so that the numbers published since 0.40.0 stand.
+- **The voltage, -2.7 % on every mesh: the estimate that preceded the run above.** At the flat top the terminal voltage is the
   current times the resistance of the terminals' contact layers and nothing else (here 0.4369 W / 130 A =
   3.36 mV, 25.9 micro-ohm; FiQuS 26.6). FiQuS therefore has 0.74 micro-ohm more in series. Two things it
   models and this benchmark does not would add resistance there: the copper of the terminal tubes themselves
