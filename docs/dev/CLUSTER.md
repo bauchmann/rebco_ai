@@ -60,11 +60,20 @@ directions; quotas.
 
 ## Open design questions for the owner
 
-1. **Where the box is.** A folder under `/eos/user/a/auchmann/` synced by CERNbox (as `~/Documents/surfT` is
-   now), or the project space of the reference data? The code tarball is 2.8 MB per job (the benchmarks' meshes are in the package).
-2. **The Python environment on the workers.** The old flow activates a venv on EOS (`venv_ph4`). The box's
-   `env.sh` does the same; which venv, and who rebuilds it when the dependencies move, is to be decided. The
-   package itself needs no build: it is on `PYTHONPATH` from the tarball.
+1. **Where the box is.** DECIDED 2026-11-28 (B. Auchmann): a folder `rebco_ai_jobs` on the service account
+   `rebcoai`, shared read/write with the owner's personal account and synced to the laptop from there (in the
+   CERNBox client: Add Folder Sync Connection, and the folder's EOS path typed in, not browsed to). The
+   reference data stays where it is, on the personal account and read-only for `rebcoai`: the account that
+   writes the authoritative content owns it. To be confirmed on the first run: that `rebcoai` can submit to
+   HTCondor and hold an acrontab, and that the laptop's client syncs the shared folder.
+2. **The Python environment on the workers.** DECIDED 2026-11-28 (B. Auchmann, on the question "isn't tight
+   control better?"): a venv owned by `rebcoai` in the box, built by `ci/build_cluster_env.sh` from the pinned
+   versions in `ci/cluster-requirements.txt`, which are those the unit suite passes with. NOT an LCG view: the
+   view the old flow used (LCG_107) has numpy 1.26, and this package already needs numpy 2 (`np.trapezoid`);
+   the lower bound in `pyproject.toml` said 1.26 and was never tested, corrected to 2.0. The first proposal
+   here recommended the view from its version list without checking the package against it. Unverified until
+   the first run: the base interpreter's path on CVMFS (the script's default is a guess at the release's
+   directory name) and that it is there on every worker.
 3. **The scheduler.** `acrontab -e` on lxplus with a line such as
    `*/5 * * * * lxplus.cern.ch /eos/.../venv/bin/python -m rebco_ai.cluster run --box /eos/.../box --work /afs/cern.ch/work/a/auchmann/rebco_jobs >> /afs/.../runner.log 2>&1`
    (the runner needs a `rebco_ai` to import: a checkout or the venv). acron jobs get their own Kerberos and

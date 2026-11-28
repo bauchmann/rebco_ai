@@ -14,7 +14,7 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "Bernhard Auchmann" }]
 dependencies = [
-    "numpy>=1.26",
+    "numpy>=2.0",
     "scipy>=1.11",
     "numba>=0.58",
     "plotly>=5.20",
