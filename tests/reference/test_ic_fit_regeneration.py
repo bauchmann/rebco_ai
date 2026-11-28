@@ -22,7 +22,7 @@ pytestmark = pytest.mark.reference
 def test_fit_regenerates(dataset, fit_file, tmp_path):
     ref_path = DATA_DIR / "fits" / fit_file
     ref = json.loads(ref_path.read_text())
-    fit = fitting.fit_ic(rri.load(dataset), dataset=dataset)
+    fit = fitting.fit_ic(rri.load(dataset), dataset=dataset, self_field="raw")
     assert fit["T"] == ref["T"]
     np.testing.assert_allclose(fit["rms"], ref["rms"], rtol=1e-2)
     new_path = tmp_path / "fit.json"

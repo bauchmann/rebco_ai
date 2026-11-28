@@ -1,8 +1,8 @@
 # Self-field-corrected critical-current fits, and the Pracht law as a fit family
 
 DECISIONS D26 and ROADMAP N8. Step 1 of the work on branch `kc-fitting`: the double counting quantified, and the
-method proposed. **No code in the package has changed. This proposal is waiting for the owner's agreement**, as the
-house rule asks before a formulation step.
+method proposed. Step 1 (sections a-c) was agreed by the owner on 2026-11-28 (DECISIONS D27) and step 2 is built; its results
+are the last section.
 
 ## (a) How large the double counting is
 
@@ -350,6 +350,60 @@ network.
 5. **The 88 slide numbers:** not shipped until STEAM provides the kernel and map definitions; `PrachtFit` uses
    our stated choices. Ask STEAM?
 6. **The bounded correction:** not proposed now.
+
+## Results of step 2 (built 2026-11-28)
+
+**Method as built.** It is the method of (b), with two changes found on the way:
+- *The stopping rule is on the bridge Ic, the observable, not on the factors.* The factors keep drifting slowly in
+  the two directions the data do not fix: Kc at zero local field, and the sharpness of the ab peak.
+- *It uses the 99.5th percentile of rows at T <= 70 K.* Single rows near the irreversibility line jump between
+  iterations.
+
+Neither dataset reached 3e-4 within 30 iterations (6e-4 and 1.9e-3 at the cap); the files say so. Each correction
+took 10-17 min on one core.
+
+**The talk's measures**: median and 95th percentile of |model/data - 1| per dataset. "Round trip" is the law in the
+measured bridge against the MEASURED Ic. For a corrected Senatore fit it equals "against its data" by construction,
+at convergence.
+
+| FFJ 23536374 | 20-85 K | 20-80 K (the talk's range) | round trip, 20-80 K |
+|---|---|---|---|
+| Senatore raw, against measured | 1.33 % / 10.4 % | 1.28 % / 9.7 % | – |
+| Senatore corrected, against corrected | 0.55 % / 9.8 % | 0.50 % / 9.4 % | 0.49 % / 9.4 % |
+| Pracht (ours) raw | 2.59 % / 7.4 % | 2.51 % / 6.8 % | – |
+| Pracht (ours) corrected | 2.55 % / 8.0 % | 2.48 % / 7.2 % | 2.12 % / 6.2 % |
+| *talk: analytic law, against corrected* | | *1.43 % / 4.9 %* | |
+| *talk: with network* | | *0.34 % / 0.6 %* | |
+
+| SuperOx 13708690 | 15-85 K | 20-80 K | round trip, 20-80 K |
+|---|---|---|---|
+| Senatore raw | 1.50 % / 9.0 % | 1.52 % / 8.6 % | – |
+| Senatore corrected | 1.01 % / 9.1 % | 1.06 % / 8.8 % | 1.10 % / 8.8 % |
+| Pracht (ours) raw | 2.34 % / 8.8 % | 2.25 % / 8.1 % | – |
+| Pracht (ours) corrected | 1.82 % / 8.6 % | 1.77 % / 7.8 % | 1.55 % / 6.0 % |
+
+- **The correction improves the Senatore median by a factor 1.5-2.6.** The raw fits had to absorb the self field
+  through their `Bsf` term and could not.
+- **Our Pracht form has a better tail than Senatore** (7-8 % against 9-10 %) **and a worse median** (1.8-2.6 %
+  against 0.5-1.1 %). The talk's analytic law (1.43 % / 4.9 %) is better than our version of the same form in both
+  measures. The difference must lie in the unpublished kernels and map, or in their fit. Our fits stop at a local
+  minimum: restarts from the solution and from the slide's numbers end at the same place.
+- In the corrected Pracht fits the c-axis kernel width (FFJ) and one temperature coefficient are at their bounds,
+  as in the talk (w_c at its bound).
+
+**Correction factors**, per row (Ic_local / Ic_measured):
+- *Zero field:* 1.12-1.20 (FFJ) and 1.32-1.44 (SuperOx).
+- *Above 1 T in field normal component, off the peak:* 1.000; 98 % of points within ±0.6 %.
+- *In the ab peak above 1 T:* the 99th percentile is 1.12-1.24.
+- *n ratio, bridge over local:* median 1.2-1.3 at zero field, extremes 0.8-2.2.
+
+**Loss**, corrected over raw, second cycle at 50 Hz (`examples/self_field_fit_loss_report.py`, run reports in
+`runs/`):
+
+| case | raw | corrected | ratio |
+|---|---|---|---|
+| 4 mm strip, 77.5 K, 100 A transport | 0.1736 mJ/m | 0.1645 mJ/m | 0.947 |
+| 10 insulated 4 mm tapes, 0.2 mm apart, 20 K, 0.2 T perpendicular | 24.84 mJ/m | 23.83 mJ/m | 0.959 |
 
 ## How the numbers were made
 

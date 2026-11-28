@@ -4,6 +4,44 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## Next version (branch kc-fitting): raw and self-field-corrected critical-current fits
+
+- **Until this version every shipped critical-current fit counted the self field twice in our solvers.** The fits
+  are of the measured Ic against the APPLIED field, and `Model2D` (and `Model3D` with `self_field`) add the sheet
+  currents' own field before they evaluate Kc. In the measured bridges this puts Ic 5-8 % low at zero field, and
+  3-12 % low in the ab peak up to 8 T at 20-40 K (`docs/dev/KC_SELF_FIELD.md`). The raw fits are unchanged and
+  stay the default of `senatore.superox/ffj`. The corrected ones are `self_field="corrected"`. **Ask the user**
+  which they want. Effect on loss, measured: a 4 mm strip at 77.5 K with 100 A at 50 Hz loses 5.3 % less with the
+  corrected fit; a stack of ten tapes at 20 K in 0.2 T at 50 Hz, 4.1 % less (`examples/self_field_fit_loss_report.py`).
+- **"High field" is the applied NORMAL component, not |B|.** The correction vanishes where B |sin(angle from the
+  tape plane)| is well above the bridge's edge self field: 0.7 T (SuperOx) and 1.1 T (FFJ) at 20 K, a few tens of
+  mT at 77 K. At 20 K and 1 T applied 15 deg from the plane, the SuperOx correction is +15 %, in the data as in the
+  law.
+- **In the ab peak the correction stays at high field.** The self field tilts the local field out of a peak 2-3 deg
+  wide, so the corrected peak is sharper and up to 24 % higher (99th percentile of the factors, >= 1 T, <= 70 K).
+  It is also where every fit is weakest: 5-6 % rms within 4 deg of the peak at >= 2 T, worst points 16-20 %, raw
+  or corrected.
+- **Kc at zero LOCAL field is the law's form, not the data's.** No bridge has a region at zero field big enough to
+  measure it. The corrected Senatore law lifts Kc at B -> 0 by 1.12-1.20 (FFJ) and 1.32-1.44 (SuperOx); a Kim
+  form fitted the same way gives 1.35 at 20 K, as does Pracht's FE (x1.34). Anything that depends on Kc below
+  about 0.3 T in a model inherits this.
+- **The bridge n is not the local n.** The bridge's n is up to 30 % higher at low field: n ratio median 1.2-1.3 at
+  zero field, extremes 0.8-2.2 at a few low-field points. The corrected n fits use the local n (rms 12.5 % in
+  ln n, raw 14 %).
+- **The correction iteration does not reach its tolerance** (3e-4 relative in the bridge Ic). After 30 iterations
+  the bridge Ic still moves by 6e-4 (FFJ) and 1.9e-3 (SuperOx) per iteration at the 99.5th percentile, in the two
+  directions above that the data do not fix. The files record `converged: false` and the history.
+- **The correction assumes** a thin sheet (the field is the mean of the two faces, as in the solvers), uniform
+  across the width, long, at the set temperature and set angle. It is the sheet law of OUR solvers, not the film's
+  local Jc.
+- **The mismatch warning is not yet raised by the solvers.** `sheet.self_field_check(law, self_field_on)` and
+  `sheet.warn_self_field` exist; `Model2D`/`Model3D` do not call them yet (left to the solver work).
+- **No corrected EXTENDED fit** (4.2 K, 19 T). `extended=True` with `self_field="corrected"` raises.
+- **The Pracht family is ours.** Its kernels, skew and range map are our choices; the talk's 88 numbers do not
+  reproduce the data with them and are not shipped. The form is closed in T and has no n. Against the data:
+  median 1.8-2.6 %, 95th percentile 7-9 %. That is a worse median than the Senatore fits (0.5-1.5 %) and a better
+  tail (Senatore 9-10 %).
+
 ## 0.56.2 (the T² cable's stations by the slope of the notch edge)
 
 Asked for by the cable project (its request 9, the owner's wish): `t2_paths` put a row 2 um long across every wall

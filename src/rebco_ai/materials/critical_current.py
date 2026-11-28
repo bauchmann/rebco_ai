@@ -121,7 +121,10 @@ class KcFleiter(Documented):
     field_dependent = True
 
     def __init__(self, T=20.0, delta=1.9e-6, Beps=0.6, layers=1.0, p=None, cap=True, origin=None, B_min=0.5,
-                 source=None, T_fit=None):  # fmt: skip
+                 source=None, T_fit=None, kind="raw"):  # fmt: skip
+        # "raw": fitted to measured Ic against the applied field (every preset set is); "self_field_corrected":
+        # fitted to self-field-corrected data (DECISIONS D26)
+        self.kind = kind
         if p is None:
             p, origin, T_fit = FLEITER_HTS14_20K, "hts14_20K", (20.0, 20.0)
         self.T, self.delta, self.Beps, self.layers, self.p, self.cap = float(T), delta, Beps, layers, dict(p), cap
@@ -168,11 +171,11 @@ class KcFleiter(Documented):
         )
         return cls(T, fit["delta"], fit["Beps"] if Beps is None else Beps, layers, fit["p"],
                    fit["cap"] if cap is None else cap, origin="user", B_min=fit["B_range"][0], source=src,
-                   T_fit=tuple(fit["T_range"]))  # fmt: skip
+                   T_fit=tuple(fit["T_range"]), kind=fit.get("kind", "raw"))  # fmt: skip
 
     def params(self):
         return dict(T=self.T, delta=self.delta, Beps=self.Beps, layers=self.layers, cap=self.cap, origin=self.origin,
-                    **{f"p_{k}": v for k, v in self.p.items()})  # fmt: skip
+                    kind=self.kind, **{f"p_{k}": v for k, v in self.p.items()})  # fmt: skip
 
     def jc(self, Bm, th_c):
         """Jc in A/m^2 at |B|_eff = Bm (T) and angle th_c (rad) between B and the c-axis."""

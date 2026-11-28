@@ -293,3 +293,22 @@ and the closed-form law of D. Pracht et al. (ASC 2026) is re-implemented from it
 (D6: nothing is copied from the STEAM libraries; the network's weights are not published). The work is a
 session of its own on the branch `kc-fitting`, which proposes the method before it fits anything.
 
+
+## D27. Self-field correction: the method agreed; the user is asked in every session (2026-11-28)
+
+On the proposal of `KC_SELF_FIELD.md`, the owner: "ok, but it should be noted in the .md files that are loaded into
+every session that the user shall be asked whether they want to use raw or self-field corrected", and then "now
+please execute Step 2". Agreed with that:
+- The correction uses the mean of the two faces, as both solvers do. The corrected law is the sheet law of OUR
+  solvers, not the film's local Jc.
+- Correction factors on the data, iterated with the Senatore law and shared by every fit family
+  (`fitting.correct_self_field`, `SelfFieldCorrection`).
+- "Corrected = raw above 1 T" is tested only outside the ab peak; in the peak the round trip in the bridge decides.
+- `senatore.superox`/`ffj` keep raw as their default and gain `self_field="raw" | "corrected"`. The fitters have
+  NO default: they refuse to run without `self_field=`.
+- The 88 numbers of Pracht's slide 17 are not shipped: the kernels, the skew and the range map are unpublished.
+  The form is fitted by us with stated choices (`materials.pracht`).
+- No network correction.
+The rule to ask is in `CLAUDE.md` (house rules) and at the head of the materials section of `docs/user/USAGE.md`.
+The owner's synthesis of the wider question (reel data, lift factors, the variation along a reel, and a statistics
+toolkit `rebco_ai.conductor`) is the plan in `docs/dev/IC_CHAIN.md`. It is not built.

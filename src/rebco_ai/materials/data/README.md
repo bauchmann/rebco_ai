@@ -112,3 +112,23 @@ a reading. The model parameters are what the paper itself offers as its result.
 **Caution, measured here:** this model (microbridge, normalised with 171 A) lies above the same paper's
 full-width data by 11-30 % at 90 degrees and 14-43 % at 80 degrees (mostly 33-43 %) at 20 and 40 K, and scatters
 between -27 % and +42 % at 0 degrees. Use `fitting.mem_table_sst_yp506()` and `fitting.mem_curve()`.
+
+## `fits/*_sf_*.json`, `fits/rri_*_self_field.json` — self-field-corrected fits (DECISIONS D26, D27)
+
+Derived from the two RRI datasets above (CC BY 4.0, attribution as above) by `rebco_ai.materials.fitting.correct_self_field`
+on 2026-11-28 (`docs/dev/KC_SELF_FIELD.md`). Each measured bridge (SOX021 1 mm, FDY003 0.5 mm) is modelled as a thin
+sheet in `em2d` with its own field. Each row's Ic is multiplied by law(applied field) / Ic of the same law in the
+bridge, and the Senatore-type law is refitted, 30 times. The raw fits above are unchanged.
+
+| File | Content |
+|---|---|
+| `rri_<dataset>_self_field.json` | per row of `rri.load(dataset)`: the factor on Ic/w and the bridge's n over the local n, plus the correction's record (`info`). `fitting.load_self_field_correction` |
+| `superox_13708690_sf_ic.json`, `ffj_23536374_sf_ic.json` | corrected Senatore-type fits, `"kind": "self_field_corrected"`; `senatore.superox/ffj(T, self_field="corrected")` |
+| `superox_13708690_sf_n.json`, `ffj_23536374_sf_n.json` | n fits to the corrected n-values against the corrected Ic |
+| `*_pracht.json`, `*_pracht_sf.json` | the closed form of D. Pracht et al. (ASC 2026, 2MOr2B-07, slide 17), re-implemented with our own kernels and fitted by `fitting.fit_pracht` to the raw and the corrected data; `pracht.superox/ffj(T, self_field=...)` |
+
+Round trip of the corrected Senatore fits in their bridge, against the MEASURED Ic (all fitted temperatures):
+median 1.05 % and 95th percentile 9.1 % (SuperOx), 0.54 % and 9.8 % (FFJ). The raw fits at the applied field give
+1.53 % / 10.6 % and 1.35 % / 11.6 %. The iteration stopped at its cap: the bridge Ic still changed by 6e-4 (FFJ)
+and 1.9e-3 (SuperOx) per iteration at the 99.5th percentile. Those are changes in directions the data do not fix
+(Kc at zero local field, the sharpness of the ab peak).

@@ -218,7 +218,7 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
 - [~] N5. Cluster results as they arrive: the Pancake3D defect case at 60 x 8 (at t = 61 of 100 s after 13 117 s at 19:10), the GPU far-field test (DONE 19:17: 17.7 times the node's 4 cores on an H100; cupy 14.2.0 pinned; 0.55.0 puts the
       product into the solvers, `compress=dict(device="gpu")`; whole runs submitted: sphere, TEAM 7, SCSC, each with a CPU twin of the same code).
 - [~] N6. (its first list, `rebco_cable/docs/TOOLKIT_REQUESTS.md`, is worked off in 0.54.2; the slow stack and the T² Newton counts in 0.54.4, told to the cable session at 19:36, which recorded it: none of its baselines move.) Whatever the cable session reports as missing, slow or wrong in the toolkit.
-- [ ] N8. (asked by the owner at 19:40: "the STEAM team at CERN says that this physics-informed ML method works well and
+- [x] N8. (asked by the owner at 19:40: "the STEAM team at CERN says that this physics-informed ML method works well and
       is fast to evaluate for Kc(B). please check it out. might be an alternative to Gaussian Lorentzian") D. Pracht et
       al., ASC 2026, 2MOr2B-07: a closed-form two-component pinning law in (B, T, theta) with an irreversibility
       roll-off (88 parameters), times exp(r) with r a small network (13-64-64-1, |r| <= 0.25), fitted to RRI data
@@ -243,6 +243,9 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       * 2026-11-28, later: self field quantified and the correction proposed (`KC_SELF_FIELD.md`); the whole chain from
         reel data to the magnet, and a statistics toolkit `rebco_ai.conductor` (TapeStar and supplier readers, lift
         factors, ensembles), planned in `IC_CHAIN.md`. Branch `kc-fitting`.
+      * BUILT (step 2, branch `kc-fitting`, not merged): the corrected fits, the Pracht family, the explicit choice in
+        every fitter, the tests. Numbers in `KC_SELF_FIELD.md` (Results). Open: the solvers' mismatch warning, the
+        statistics toolkit of `IC_CHAIN.md`.
 - [x] N9. (0.55.3. Reproduced: step 6 fails in 0.55.2 as reported. The reading given below was half of it. The causes:
       (1) Kc falls under the state, so that a hundred triangles START the step at up to 27 Kc: the primal iteration needs
       n ln(K / Kc) iterations from there, and no shorter step changes the start; (2) the notch walls' triangles are too

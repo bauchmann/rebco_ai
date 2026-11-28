@@ -38,6 +38,17 @@ _KN = ["lA", "lB0", "alpha", "lBirr", "s0", "s1"]
 NAMES = _TN + [f"{n}{k}" for k in (1, 2, 3) for n in _KN]
 
 
+def self_field_summary(kind, correction):
+    """What a fit says about the self field, for ``info()`` and the run report."""
+    if kind == "raw":
+        return dict(kind="raw", meaning="fit of the measured Ic against the APPLIED field. A model with the self "
+                    "field on counts it twice at low field (DECISIONS D26, docs/dev/KC_SELF_FIELD.md)")  # fmt: skip
+    c = correction or {}
+    return dict(kind=kind, meaning="local sheet law: the measured bridge, modelled with the self field on, "
+                "reproduces the measured Ic. For models WITH the self field", bridge=c.get("bridge"),
+                factor_range=c.get("factor_range"), round_trip=c.get("round_trip"))  # fmt: skip
+
+
 def lorentzian(x, I0, G):
     return I0 / (np.pi * G) / (np.cos(x) ** 2 + np.sin(x) ** 2 / G**2)
 
@@ -116,8 +127,14 @@ class SenatoreFit(Documented):
 
     def __init__(self, T=77.5, s_T=1.0, n_layers=1, f2f=False, fit_file=None, n_file=None, t_extrap="rate",
                  t_high="tc", Tc=None, p_tc=1.64, Bmax=None, source=SUPEROX_13708690, extrapolate=False):  # fmt: skip
-        d = json.loads(Path(fit_file or DATA_DIR / "fits" / "pert2_fit.json").read_text())
-        dn = json.loads(Path(n_file or DATA_DIR / "fits" / "n_fit.json").read_text())
+        d = fit_file if isinstance(fit_file, dict) else json.loads(Path(fit_file or DATA_DIR / "fits" / "pert2_fit.json").read_text())
+        dn = n_file if isinstance(n_file, dict) else json.loads(Path(n_file or DATA_DIR / "fits" / "n_fit.json").read_text())
+        # what the fit is of: the measured Ic against the APPLIED field ("raw"; every file written before the
+        # self-field correction existed is raw and says nothing), or the local sheet law ("self_field_corrected")
+        self.kind = d.get("kind", "raw")
+        self.correction = d.get("correction")
+        if dn.get("kind", "raw") != self.kind:
+            raise ValueError(f"the Ic fit is {self.kind!r} and the n fit {dn.get('kind', 'raw')!r}: use a matching pair")
         self._GR = [tuple(g) for g in d["GR"]]
         self.c_kind = d.get("c_kind", "L")
         self._Tg = np.array(d["T"])
@@ -163,7 +180,12 @@ class SenatoreFit(Documented):
                     borrowed_below_K=self.T_data_min if self.constraint else None,
                     borrowed_above_T=float(self.constraint["B_ref"]) if self.constraint else None,
                     t_high=self.t_high, Tc=self.Tc, p_tc=self.p_tc, Bmax=self.Bmax, c_kind=self.c_kind,
-                    T_fit_range=f"{self._Tg[0]:g}-{self._Tg[-1]:g} K")  # fmt: skip
+                    T_fit_range=f"{self._Tg[0]:g}-{self._Tg[-1]:g} K", kind=self.kind)  # fmt: skip
+
+    def info(self):
+        d = super().info()
+        d["self_field"] = self_field_summary(self.kind, self.correction)
+        return d
 
     def _lnic(self, B, th):
         f = lambda P: np.log(sum(components(P, B, th, self._GR, self.c_kind)))
@@ -274,30 +296,64 @@ def _extended(src):
     return Source(src.citation + "." + _BORROWED, src.validity + _BORROWED_VALIDITY, url=src.url, notes=src.notes + _BORROWED_NOTES)
 
 
-def superox(T, extended=False, **kw):
+_SF_NOTE = (
+    " SELF-FIELD CORRECTED (DECISIONS D26): refitted so that the measured bridge, modelled with its self field "
+    "(rebco_ai.materials.bridge, em2d thin sheet), reproduces the measured Ic. A local sheet law for models with "
+    "the self field ON. Below about 0.5 T it rests on the law's form: the data do not fix Kc at zero LOCAL field."
+)
+
+
+def _corrected(src):
+    return Source(src.citation + ". Self-field corrected by rebco_ai (docs/dev/KC_SELF_FIELD.md)", src.validity,
+                  url=src.url, notes=src.notes + _SF_NOTE)  # fmt: skip
+
+
+def _choose(name, self_field, extended):
+    if self_field not in ("raw", "corrected"):
+        raise ValueError(f"{name}: self_field must be 'raw' (Ic against the applied field: for models without the "
+                         f"self field) or 'corrected' (local law: for models with it), not {self_field!r}")  # fmt: skip
+    if self_field == "corrected" and extended:
+        raise ValueError(f"{name}: no self-field-corrected EXTENDED fit is shipped. The extension is borrowed above "
+                         "2 T, where the correction is small outside the ab peak; use extended=True with 'raw', or "
+                         "build one with fitting.constrain_with_ratios on the corrected fit")  # fmt: skip
+
+
+def superox(T, extended=False, self_field="raw", **kw):
     """SenatoreFit of RRI dataset 13708690 (SuperOx YBCO 2G): the general-purpose fit of the research code.
 
-    extended=True: the same fit extended to 4.2 K and, up to 40 K, to 19 T with ratios borrowed from another
+    self_field  "raw" (the default, unchanged since the research code): Ic/w against the APPLIED field.
+                "corrected": the local sheet law of the same data, for models with the self field on (DECISIONS
+                D26). ASK the user which one; ``info()`` says which it is.
+    extended=True: the raw fit extended to 4.2 K and, up to 40 K, to 19 T with ratios borrowed from another
     tape (``fitting.constrain_with_ratios``, DECISIONS D12). Read its ``info()`` before quoting a number.
     """
+    _choose("superox", self_field, extended)
+    if self_field == "corrected":
+        kw.setdefault("fit_file", DATA_DIR / "fits" / "superox_13708690_sf_ic.json")
+        kw.setdefault("n_file", DATA_DIR / "fits" / "superox_13708690_sf_n.json")
+        kw.setdefault("source", _corrected(SUPEROX_13708690))
     if extended:
         kw.setdefault("fit_file", DATA_DIR / "fits" / "superox_13708690_extended_ic.json")
         kw.setdefault("source", _extended(SUPEROX_13708690))
     return SenatoreFit(T=T, **kw)
 
 
-def ffj(T, extended=False, **kw):
+def ffj(T, extended=False, self_field="raw", **kw):
     """SenatoreFit of RRI dataset 23536374 (Faraday Factory Japan YBCO 2G).
 
+    self_field: as for ``superox``.
     Approach to Tc: self-field Ic/w is 118.6 A/cm at 85 K, 5.7 at 87.5 K and 0.1 at 90 K. With Tc = 88.2 K
     (not determined independently: two points fix one of Tc and the exponent) the exponent is 2.0.
     extended=True: as for ``superox``. The tape the ratios come from is much further from this one in level
     and anisotropy (0.32-0.67 of its lift factor) than from the SuperOx tape.
     """
-    kw.setdefault("fit_file", DATA_DIR / "fits" / ("ffj_23536374_extended_ic.json" if extended else "ffj_23536374_ic.json"))
-    kw.setdefault("n_file", DATA_DIR / "fits" / "ffj_23536374_n.json")
+    _choose("ffj", self_field, extended)
+    sf = self_field == "corrected"
+    name = "ffj_23536374_extended_ic.json" if extended else ("ffj_23536374_sf_ic.json" if sf else "ffj_23536374_ic.json")
+    kw.setdefault("fit_file", DATA_DIR / "fits" / name)
+    kw.setdefault("n_file", DATA_DIR / "fits" / ("ffj_23536374_sf_n.json" if sf else "ffj_23536374_n.json"))
     kw.setdefault("p_tc", 2.0)
-    kw.setdefault("source", _extended(FFJ_23536374) if extended else FFJ_23536374)
+    kw.setdefault("source", _extended(FFJ_23536374) if extended else (_corrected(FFJ_23536374) if sf else FFJ_23536374))
     return SenatoreFit(T=T, **kw)
 
 
