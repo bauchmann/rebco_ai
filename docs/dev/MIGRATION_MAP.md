@@ -93,7 +93,8 @@ not public.
 | `striation/cable_mesh.py` | 113 | helical CORC / SCSC / oblong (stadium) tapes, filaments | ported 0.29.0 (`em3d/cables.py`), same nodes and triangles | `tests/unit/test_em3d_cables.py` (research solver to 7e-10) |
 | `striation/corcN.py` (mesh part), `cable_layers.py` | 398 + 68 | N-layer CORC/SCSC cells | **ported 0.45.0** (`em3d.cables.helical_layers`, `helical_tapes(helicity=)`: same nodes and triangles), without the cable's own dimensions (D7). NOT ported: `corcN.CorcShellN`, the shell-coupled approximation of the layers' interaction (the full coupling in one cell replaces it) | `tests/unit/test_em3d_strands.py` (research solver to 7e-10); G6, G7 open |
 | `striation/roebel_mesh.py` | 247 | stack and Roebel cables, ribbon strands | **ported 0.47.0** (`em3d.cables`: `stack_cable`, `roebel_paths`, `roebel_cable`, `ribbon_strands` with the strands' own direction; same nodes and triangles) | `tests/unit/test_em3d_ribbons.py`; G2 open |
-| `striation/t2_mesh.py` | 119 | T² transposed-tape cable | **not ported** (one cable concept: D7); `ribbon_strands(XL=, XR=)` takes its edges | G5 belongs to that project |
+| `striation/t2_mesh.py` | 119 | T² transposed-tape cable | **ported 0.49.0** by the owner's decision D22 (`em3d.cables.t2_paths`, `t2_cable`, schemes "step" and "jump") | G5 is the cable project's (D24) |
+| `striation/meander_mesh.py` | 70 | meander-striated (DTM) tapes | **ported 0.54.1** (`em3d.cables.meander_tape`, `meander_pair`: same nodes and triangles), without the three cases' dimensions (`dtm_pair`) | the DTM study is the cable project's (D24) |
 | `striation/meander_mesh.py` | 70 | meander-striated tapes (DTM) | port | |
 | `striation/notch_mesh.py` | 72 | one tape with one notch (T² toy) | case | |
 | `striation/meshes.py` | 28 | small mesh builders for validation | merge into tests | |

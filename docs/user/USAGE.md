@@ -469,6 +469,8 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `combine_images(sector_images(4), mirror_images("z", signs=[-1.0]))`. Drive it by `sources=` that have the
   symmetry as a whole (all the coils, with their signs): a uniform field has it only along the axis of a periodic
   sector or across the axis of a dipole, and `run` refuses any other.
+- Meander-striated tapes (DTM): `em3d.cables.meander_tape(width, length, centres, wf, amp, pitch, periodic=True)` and
+  `meander_pair(..., gap=, parallel="all")` for two tapes face to face (`KNOWN_ISSUES.md`, 0.54.1).
 - Cables: `em3d.cables.helical_tapes` (one layer) and `helical_layers(R, pitch, [3, 3, 4], nfil, wf, wg,
   dr=1e-4, parallel="all")` (several layers in one periodic cell, alternating helicity). Every tape is a strand
   with its own current: `currents=lambda t: np.array([...])`, one per strand. `parallel="all"` (or groups of

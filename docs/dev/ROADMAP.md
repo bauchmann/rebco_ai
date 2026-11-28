@@ -200,7 +200,7 @@ No list was given for the night; this one is the toolkit session's own, in the o
 the day left open. The cable project has its own session (`rebco_cable`, D24), started at 17:20.
 
 - [ ] N1. Tag `v0.54.0` once the pipeline of the last push is green (the cable project pins it).
-- [ ] N2. A mesh generator for meander-striated (DTM) tapes in `em3d.cables`: port of `striation/meander_mesh.py`, with
+- [x] N2. (0.54.1: `meander_tape`, `meander_pair`; the research code's nodes and triangles to rounding; an endless pair with a contact runs.) A mesh generator for meander-striated (DTM) tapes in `em3d.cables`: port of `striation/meander_mesh.py`, with
       the research code's mesh as reference. The cable project needs it and must not write it itself.
 - [ ] N3. The preconditioner for long needles with the needle far field (24 tapes of 14 m: 9656 GMRES iterations
       against 682 with the point far field).

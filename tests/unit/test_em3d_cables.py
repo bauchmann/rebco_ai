@@ -83,3 +83,66 @@ def test_endless_cable_in_a_transverse_field_matches_the_research_code(name, pat
     assert r["Qtr"] / MU0 == pytest.approx(rec[-1, 1], rel=1e-7)  # the research code books the trapezoid
     assert m.moment_periodic(r["x"], axis=2)[0] == pytest.approx(rec[-1, 2], rel=1e-7)
     assert np.all(r["I"] == 0.0) and m.nrej == 0 and m.stats["gmres_failures"] == 0
+
+
+def test_meander_tapes_against_the_research_code():
+    """``cables.meander_tape``: a tape whose filaments meander (the DTM striation), the mesh conforming to the
+    filaments' edges. Nodes and triangles are the research code's (``data/make_em3d_meander_reference.py``) to
+    rounding, and the filaments are its superconducting triangles. Then what the research code did not have: the
+    regions told apart (filament, groove, edge strip), the direction along the meander, and one period of an
+    endless tape with its seam."""
+    from rebco_ai.em3d.cables import meander_pair, meander_tape
+
+    ref = json.loads((Path(__file__).parent / "data" / "em3d_meander_reference.json").read_text())
+    for name, r in ref.items():
+        kw = r["kw"]
+        mesh, info = meander_tape(2.0, 2 * kw["B"], kw["centres"], kw["wf"], kw["amp"], kw["pitch"], phase=kw["phase"], cf=kw["cells_fil"], cg=kw["cells_gr"],
+                                  cs=kw["cells_side"], ns=kw["ny_per_pitch"], z=kw.get("z", 0.0))  # fmt: skip
+        assert np.abs(mesh.p - np.array(r["p"])).max() < 1e-14, name
+        assert np.array_equal(mesh.t, np.array(r["t"])), name
+        assert np.array_equal(mesh.region == 0, np.array(r["sc"])), name
+        assert set(np.unique(mesh.region)) == ({0, 1, 2} if len(kw["centres"]) > 1 else {0, 2})
+        assert set(np.unique(info["filament_of_tri"])) == {-1, *range(len(kw["centres"]))} and np.all((info["filament_of_tri"] >= 0) == (mesh.region == 0))
+        assert np.allclose(np.linalg.norm(info["direction"], axis=1), 1.0) and np.all(info["direction"][:, 1] > 0.0) and info["period"] is None
+        # the filaments' area: wf per filament along the whole tape, whatever the meander does
+        assert mesh.area[mesh.region == 0].sum() == pytest.approx(len(kw["centres"]) * kw["wf"] * 2 * kw["B"], rel=1e-12)
+    # the direction follows the centre line: where the meander is steepest it is tilted by atan(amp 2 pi / pitch)
+    mesh, info = meander_tape(2.0, 8.0, [0.0], 0.5, 0.3, 4.0, ns=64)
+    assert np.abs(info["direction"][:, 0]).max() == pytest.approx(np.sin(np.arctan(0.3 * 2 * np.pi / 4.0)), rel=2e-3)
+    # one period of an endless tape: the last row is the first (a seam), and the mesh has a period along y
+    mesh, info = meander_tape(4e-3, 16e-3, [-0.6e-3, 0.6e-3], 0.8e-3, 0.4e-3, 8e-3, cf=3, cg=1, cs=1, ns=8, periodic=True)
+    assert info["period"] == pytest.approx(16e-3) and len(mesh.merge) == info["rows"] and np.allclose(mesh.period, [0.0, 16e-3, 0.0])
+    with pytest.raises(ValueError, match="whole number of pitches"):
+        meander_tape(4e-3, 12e-3, [0.0], 0.8e-3, 0.4e-3, 8e-3, ns=8, periodic=True)
+    with pytest.raises(ValueError, match="leave the tape"):
+        meander_tape(4e-3, 16e-3, [0.0], 0.8e-3, 1.8e-3, 8e-3)
+    # a pair face to face, the second shifted by half a pitch: one mesh, the tapes' regions apart
+    pair, pinfo = meander_pair(4e-3, 16e-3, [-0.6e-3, 0.6e-3], 0.8e-3, 0.4e-3, 8e-3, gap=20e-6, cf=3, cg=1, cs=1, ns=8, periodic=True)
+    assert pair.Ne == 2 * mesh.Ne and set(np.unique(pair.region)) == {0, 1, 2, 3, 4, 5} and np.array_equal(np.unique(pinfo["tape_of_tri"]), [0, 1])
+    top = pinfo["tape_of_tri"] == 1
+    assert np.allclose(pair.cent[top, 2], 20e-6) and np.allclose(pinfo["direction"][top, 0], -pinfo["direction"][~top, 0])  # half a pitch apart: mirrored meanders
+
+
+def test_endless_meander_pair_with_a_contact():
+    """One pitch of an endless pair of meander tapes (the DTM arrangement), the tapes joined at the cable's ends and
+    in contact face to face, a field ramp parallel to the faces with a shared transport current: the model builds
+    and runs with periodic images; the two strand currents add up to the transport current and differ by the
+    current that the parallel field drives round the loop of the two tapes; the contact changes the loss."""
+    from rebco_ai.em3d.cables import meander_pair
+
+    w, pitch = 4e-3, 8e-3
+    laws = {r: (PowerLaw(KcConst(2e4), n=25.0) if r % 3 == 0 else Ohmic(2e-3)) for r in range(6)}
+    loss = {}
+    for rho in (None, 1e-12):
+        pair, info = meander_pair(w, pitch, [-0.625e-3, 0.0, 0.625e-3], 0.5e-3, 1.0e-3, pitch, gap=200e-6, cf=3, cg=1, cs=1, ns=8, periodic=True, parallel="all")
+        contacts = None if rho is None else [dict(regions=(k, 3 + l), rho=rho, gap=300e-6) for k in range(3) for l in range(3)]
+        m = Model3D(pair, laws, images=periodic_images(info["period"], 2, axis=1), contacts=contacts)
+        r = m.run(lambda t: np.array([0.5 * min(t, 1.0), 0.0, 0.0]), 1.0, dt_max=0.25, record=[1.0], currents=lambda t: np.array([20.0 * min(t, 1.0)]))[-1]
+        Is = m.strand_currents(r["x"])
+        assert m.nt == 1 and Is.sum() == pytest.approx(20.0, rel=1e-9) and abs(Is[0] - Is[1]) > 5.0
+        loss[rho] = r["Qtr"]
+    assert loss[None] > 0.0 and abs(loss[1e-12] / loss[None] - 1.0) > 1e-6
+    # without the joint a contact between two endless tapes is refused (their voltages per period would differ)
+    pair, info = meander_pair(w, pitch, [0.0], 1.0e-3, 0.5e-3, pitch, gap=200e-6, cf=3, cs=1, ns=8, periodic=True)
+    with pytest.raises(ValueError, match="not joined"):
+        Model3D(pair, {0: laws[0], 2: laws[2], 3: laws[0], 5: laws[2]}, images=periodic_images(info["period"], 2, axis=1), contacts=[dict(regions=(0, 3), rho=1e-10, gap=300e-6)])

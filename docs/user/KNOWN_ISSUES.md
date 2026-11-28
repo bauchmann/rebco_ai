@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.54.1 (meander-striated tapes; held cluster jobs)
+
+- **`em3d.cables.meander_tape` and `meander_pair`**: tapes whose filaments meander (the DTM striation), the mesh
+  conforming to the filaments' edges; one tape, or two face to face with the meanders half a pitch apart; one
+  pitch of an endless tape or pair (`periodic=True`), the pair joined at the cable's ends (`parallel="all"`) and
+  with a contact between the tapes. Nodes and triangles are the research code's (`striation/meander_mesh.py`) to
+  rounding. Regions: 0 filaments, 1 grooves, 2 edge strips (+3 for the second tape); the grooves and edge strips
+  are conducting sheet like any other region: give them their own law.
+- **A contact between the two tapes is nine entries** (`contacts=[dict(regions=(k, 3 + l), ...) for k in range(3)
+  for l in range(3)]`): a contact is between two regions, and a tape has three.
+- **Only the generator is ported, with a smoke test.** The research code's DTM study (the three cases of its 2D
+  study, the decomposition of the coupling currents into loops) is the cable project's (`rebco_cable`, D24), and
+  no number of it has been reproduced here.
+- **The job box: a job that HTCondor holds** (too much memory, a file it could not reach) is now failed with the
+  batch system's reason instead of looking "submitted" for ever, and `status` says whether a submitted job is
+  waiting for a machine (`idle`) or running. A job that HTCondor REMOVES for memory still ends as `lost` with no
+  reason: ask for the memory the job needs.
+
 ## 0.54.0 (long tapes on needle elements: a far field that knows the needle)
 
 - **`Model3D(..., pair_rule="extruded", compress=dict(needle_far=10))`**: the far field takes a needle (a triangle

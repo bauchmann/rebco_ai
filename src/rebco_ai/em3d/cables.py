@@ -28,7 +28,8 @@ import numpy as np
 
 from .mesh import SurfaceMesh, join_meshes
 
-__all__ = ["crossover_length", "helical_layers", "helical_tapes", "ribbon_strands", "roebel_cable", "roebel_paths", "stack_cable", "stadium", "t2_cable", "t2_paths"]
+__all__ = ["crossover_length", "helical_layers", "helical_tapes", "meander_pair", "meander_tape", "ribbon_strands", "roebel_cable", "roebel_paths", "stack_cable", "stadium",
+           "t2_cable", "t2_paths"]  # fmt: skip
 
 
 def stadium(xi, R, flat):
@@ -432,3 +433,82 @@ def t2_cable(N=3, w=4e-3, d=1e-4, L=45.8e-3, nu=12, parallel=None, **kw):
     mesh, info = ribbon_strands(z, None, Y, w, nu, XL=XL, XR=XR, parallel=parallel)
     info.update(z=z, XL=XL, XR=XR, Y=Y, **{k: v for k, v in t2.items() if k != "period"})
     return mesh, info
+
+
+# ------------------------------------------------------------------------------------------- meander striation
+def meander_tape(width, length, centres, wf, amp, pitch, phase=0.0, cf=8, cg=2, cs=4, ns=32, z=0.0, ye=None, periodic=False):
+    """A flat tape whose filaments meander: centre lines x = c_m + amp sin(2 pi y / pitch + phase), each filament wf
+    wide (measured along x), the tape from x = -width / 2 to width / 2 and y = -length / 2 to length / 2 in the
+    plane z. Lengths in metres (or any one unit). The mesh conforms to the striation: every row of nodes is cut
+    into [edge strip][filament][groove][filament]...[edge strip] with cs, cf and cg cells, so that the edges of
+    filaments and grooves are node lines (no staircases) and every triangle is one material.
+    ns: rows of cells per pitch (or give the row coordinates ``ye``). periodic=True: one period of an endless tape
+    (``length`` a whole number of pitches, an even number of rows): the last row of nodes is the first, a seam.
+    Returns the mesh (regions 0: filaments, 1: grooves, 2: the two edge strips) and info: period (if periodic),
+    filament_of_tri (-1 off the filaments), direction (unit vector along the meander per triangle, for signed
+    field angles), rows (nodes per row), ye.
+    Ported from ``striation/meander_mesh.py`` (``meander_tape``: the same nodes and triangles for width = 2)."""
+    centres = np.sort(np.asarray(centres, float))
+    if ye is None:
+        ye = np.linspace(-0.5 * length, 0.5 * length, round(length / pitch * ns) + 1)
+    ye = np.asarray(ye, float)
+    half = 0.5 * width
+    rows, mats, fil = [], None, None
+    for y in ye:
+        off = amp * np.sin(2 * np.pi * y / pitch + phase)
+        left, right = centres[0] - wf / 2 + off, centres[-1] + wf / 2 + off
+        if left <= -half * (1 - 1e-9) or right >= half * (1 - 1e-9):
+            raise ValueError("meander_tape: the filaments leave the tape (centres, wf and amp against the width)")
+        edges = [(-half, left, cs, 2, -1)]
+        for m, c in enumerate(centres):
+            a, b = c - wf / 2 + off, c + wf / 2 + off
+            edges.append((a, b, cf, 0, m))
+            if m < len(centres) - 1:
+                edges.append((b, centres[m + 1] - wf / 2 + off, cg, 1, -1))
+        edges.append((right, half, cs, 2, -1))
+        rows.append(np.concatenate([np.linspace(a, b, k + 1)[:-1] for a, b, k, _, _ in edges] + [np.array([half])]))
+        if mats is None:
+            mats = np.concatenate([[mt] * k for _, _, k, mt, _ in edges])
+            fil = np.concatenate([[f] * k for _, _, k, _, f in edges])
+    X = np.array(rows)
+    Ny, Nxn = X.shape
+    nodes = np.column_stack([X.ravel(), np.repeat(ye, Nxn), np.full(X.size, float(z))])
+    idx = lambda i, j: j * Nxn + i
+    tris, reg, fot = [], [], []
+    for j in range(Ny - 1):
+        for i in range(Nxn - 1):
+            a, b, c, d = idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)
+            tris += [(a, b, c), (a, c, d)] if (i + j) % 2 == 0 else [(a, b, d), (b, c, d)]
+            reg += [mats[i]] * 2
+            fot += [fil[i]] * 2
+    merge = None
+    if periodic:
+        if (Ny - 1) % 2 or abs(length / pitch - round(length / pitch)) > 1e-9 or np.abs(X[-1] - X[0]).max() > 1e-9 * width:
+            raise ValueError("a periodic meander tape needs a whole number of pitches and an even number of rows of cells")
+        merge = np.array([[idx(i, Ny - 1), idx(i, 0)] for i in range(Nxn)])
+    mesh = SurfaceMesh(nodes, np.array(tris), np.array(reg), merge=merge)
+    slope = amp * 2 * np.pi / pitch * np.cos(2 * np.pi * mesh.cent[:, 1] / pitch + phase)  # dx / dy of the centre lines
+    direction = np.column_stack([slope, np.ones(mesh.Ne), np.zeros(mesh.Ne)]) / np.sqrt(1.0 + slope**2)[:, None]
+    return mesh, dict(period=float(ye[-1] - ye[0]) if periodic else None, filament_of_tri=np.array(fot), direction=direction, rows=Nxn, ye=ye)
+
+
+def meander_pair(width, length, centres, wf, amp, pitch, gap, phase=(0.0, np.pi), parallel=None, **kw):
+    """Two meander tapes face to face, ``gap`` apart, the second one's meander shifted (by default half a pitch: a
+    filament of one tape crosses the filaments of the other, which is what transposes the pair). One mesh; the
+    regions of tape k are 3 k + (0: filaments, 1: grooves, 2: edge strips), so that a contact between the tapes
+    is ``contacts=[dict(regions=(k, 3 + l), rho=..., gap=...) for k in range(3) for l in range(3)]`` (every region of
+    one tape against every region of the other) and each tape's materials are given by region. parallel (with
+    periodic=True): "all" joins the two endless tapes at the cable's ends, which a contact between them needs
+    (``SurfaceMesh.joined``). kw as ``meander_tape``.
+    Returns the mesh and info: tape_of_tri, filament_of_tri, direction, period, rows, ye.
+    The research code's ``meander_mesh.dtm_pair`` without its three cases' dimensions."""
+    parts = [meander_tape(width, length, centres, wf, amp, pitch, phase=ph, z=k * gap, **kw) for k, ph in enumerate(phase)]
+    for k, (m, _) in enumerate(parts):
+        m.region = m.region + 3 * k
+    mesh = join_meshes([m for m, _ in parts])
+    if parallel is not None:
+        mesh = mesh.joined(parallel)
+    info = dict(tape_of_tri=np.concatenate([np.full(m.Ne, k) for k, (m, _) in enumerate(parts)]), filament_of_tri=np.concatenate([i["filament_of_tri"] for _, i in parts]),
+                direction=np.vstack([i["direction"] for _, i in parts]), period=parts[0][1]["period"], rows=parts[0][1]["rows"], ye=parts[0][1]["ye"])  # fmt: skip
+    return mesh, info
+
