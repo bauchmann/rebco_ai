@@ -203,7 +203,10 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
 - [x] N2. (0.54.1: `meander_tape`, `meander_pair`; the research code's nodes and triangles to rounding; an endless pair with a contact runs.) A mesh generator for meander-striated (DTM) tapes in `em3d.cables`: port of `striation/meander_mesh.py`, with
       the research code's mesh as reference. The cable project needs it and must not write it itself.
 - [x] N2b. (asked by the owner at 18:00: "you are now profiling the code to find out what could still be accelerated, e.g. by moving to gpu?") The profile of six benchmark cases, `profile_3d/where.py`, the table in PERFORMANCE: the far field is 28 to 73 % of a run; a GPU for it buys 1.4 (wound coil) to 3.5 (2D); on the wound coil the field evaluation and the preconditioner come first.
-- [ ] N3. The preconditioner for long needles with the needle far field (24 tapes of 14 m: 9656 GMRES iterations
+- [~] N3. (IN WORK at 19:45, not committed: `NearField.beyond` gives the preconditioner the pairs within pc_store
+      lengths that are not near by width, with the far field's value. 12 tapes of 1.5 m: unchanged, 797 GMRES against
+      753 with the point far field. The 14 m case was started in the background when the owner's question on the
+      STEAM model came in: read its result before anything else, then test, record, commit.) The preconditioner for long needles with the needle far field (24 tapes of 14 m: 9656 GMRES iterations
       against 682 with the point far field).
 - [~] N4. The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
       Done in 0.54.4: the cable project's slow stack was not the field evaluation's cost per call (47 ms at 13 824
@@ -214,7 +217,29 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       converge with Kc inside instead of falling back (2D has the term).
 - [~] N5. Cluster results as they arrive: the Pancake3D defect case at 60 x 8 (at t = 61 of 100 s after 13 117 s at 19:10), the GPU far-field test (DONE 19:17: 17.7 times the node's 4 cores on an H100; cupy 14.2.0 pinned; 0.55.0 puts the
       product into the solvers, `compress=dict(device="gpu")`; whole runs submitted: sphere, TEAM 7, SCSC, each with a CPU twin of the same code).
-- [~] N6. (its first list, `rebco_cable/docs/TOOLKIT_REQUESTS.md`, is worked off in 0.54.2 except the slow stack of 13 824 triangles, which belongs to N4.) Whatever the cable session reports as missing, slow or wrong in the toolkit.
+- [~] N6. (its first list, `rebco_cable/docs/TOOLKIT_REQUESTS.md`, is worked off in 0.54.2; the slow stack and the T² Newton counts in 0.54.4, told to the cable session at 19:36, which recorded it: none of its baselines move.) Whatever the cable session reports as missing, slow or wrong in the toolkit.
+- [ ] N8. (asked by the owner at 19:40: "the STEAM team at CERN says that this physics-informed ML method works well and
+      is fast to evaluate for Kc(B). please check it out. might be an alternative to Gaussian Lorentzian") D. Pracht et
+      al., ASC 2026, 2MOr2B-07: a closed-form two-component pinning law in (B, T, theta) with an irreversibility
+      roll-off (88 parameters), times exp(r) with r a small network (13-64-64-1, |r| <= 0.25), fitted to RRI data
+      after a self-field correction of the measured Ic by FE. Read and compared 2026-11-28; the answer given:
+      * accuracy on the FFJ tape (theirs, 20-80 K, 0-8 T, against corrected data): median 0.34 %, 95 % of points
+        within 0.6 %; their analytic law alone 1.43 % and 4.9 %. OURS on the same database tape (`senatore.ffj`,
+        against the raw data it was fitted to, 17 495 points): median 1.28 %, 95 % within 9.7 % (20-50 K: median
+        0.9-1.0 %, 95 % within 2.3-5.9 %; the tail is 65-80 K). Ours is at the level of their analytic law.
+      * speed is no argument for us: ours takes 115-143 ns per point (numpy, one laptop core); theirs 616 ns as a
+        function, 80 ns as a table; and the law is 1 to 4 % of our runs.
+      * what it has and we have not: one closed form in T (we interpolate fits per temperature), and the
+        SELF-FIELD CORRECTION OF THE DATA (their slide 19: up to x 1.34 at B -> 0 and 20 K, gone above 0.5-1 T).
+        Our fits are of the raw Ic(applied field), and our solvers add the sheet currents' field to the applied
+        one: at low applied field the self field is in the answer twice. Not quantified for our fits. TO DO
+        whatever is decided about the network: correct the RRI points with our own 2D solver and refit.
+      * what it has not: an n-value (their next step), data below 20 K or above 8 T (their irreversibility field at
+        20 K is 82 T with the network and 65 T without: the data do not fix it), a licence (their next step: "all
+        fits open-sourced"; the STEAM material library has none today, DECISIONS D6).
+      * to use it: the owner asks STEAM for the parameter files and a licence statement; the toolkit then needs an
+        adapter of about a hundred lines (`KcFromFit` takes any fit object). The closed-form law with its 88 numbers
+        is on their slide 17 and could be ported from the publication under D6.
 - [ ] N7. If the night is long enough: the sector symmetry of the 3D iron (the tie of two cut SURFACES).
 
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
