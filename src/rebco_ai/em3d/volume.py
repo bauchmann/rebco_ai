@@ -601,8 +601,9 @@ class VolumeModel:
 
         B: t -> uniform field (3,) in tesla; source_currents: t -> the currents of the sources (A). Only their
         values are needed, not their rates: the linked flux Phi(t) is differenced by the scheme itself.
-        scheme: "bdf2" (variable-step BDF2; a first-order step at the start and after every breakpoint) or
-        "euler". Step control on the local error of the state, estimated from the difference between the
+        scheme: "bdf2" (variable-step BDF2; a first-order step at the start and after every breakpoint), "bdf3"
+        (third order from the third step on: fewer steps than "bdf2" on a smooth excitation at the same error; not
+        A-stable, which diffusion does not ask for) or "euler". Step control on the local error of the state, estimated from the difference between the
         solution and its linear extrapolation: rtol relative to the largest unknown, plus atol. dt0: the first
         step and the one after a breakpoint (default: 1e-3 of the interval to the next breakpoint).
         With ``compress=`` every step is a GMRES solve to ``self.time_tol`` relative to its right-hand side
@@ -611,8 +612,8 @@ class VolumeModel:
         breakpoints: corners of the excitation. record: times at which a record is made (steps land on them);
         record_all: every step. Records: t, x, P (ohmic power, W), W (magnetic energy of the eddy currents, J),
         Q (dissipated energy since t_start, trapezoid book, J). Returns the list of records."""
-        if scheme not in ("bdf2", "euler"):
-            raise ValueError("scheme must be 'bdf2' or 'euler'")
+        if scheme not in ("bdf2", "bdf3", "euler"):
+            raise ValueError("scheme must be 'bdf2', 'bdf3' or 'euler'")
         import time as _time
 
         tw = _time.time()
@@ -638,6 +639,8 @@ class VolumeModel:
         if record is None or record_all or round(t, 12) in rec_set:
             out.append(mk())
         xm = psim = dtm = None
+        xmm = psimm = dtmm = None  # one step further back, for the third-order scheme
+        xscale = float(np.abs(x).max())
         first_dt = lambda t_next: dt0 if dt0 is not None else 1e-3 * (t_next - t)
         dt = first_dt(stops[0])
         i_stop = 0
@@ -650,9 +653,22 @@ class VolumeModel:
             h = ts - t if land else dt
             tn = ts if land else t + h
             ph = phi(tn)
+            third = scheme == "bdf3" and xmm is not None
             if xm is None or scheme == "euler":
                 c, hist = 1.0 / h, -psi / h
                 xp = x if xm is None else x + (h / dtm) * (x - xm)
+            elif third:
+                # BDF3 on the steps as they are: the derivative at the new time of the cubic through the new value
+                # and the last three, and as predictor the quadratic through the last three
+                tau = np.array([h, 0.0, -dtm, -dtm - dtmm])
+                al = np.empty(4)
+                al[0] = np.sum(1.0 / (tau[0] - tau[1:]))
+                for j in (1, 2, 3):
+                    others = [m_ for m_ in (1, 2, 3) if m_ != j]
+                    al[j] = np.prod(tau[0] - tau[others]) / np.prod(tau[j] - tau[[m_ for m_ in range(4) if m_ != j]])
+                c, hist = al[0], al[1] * psi + al[2] * psim + al[3] * psimm
+                lag = [np.prod([(h - tau[m_]) / (tau[j] - tau[m_]) for m_ in (1, 2, 3) if m_ != j]) for j in (1, 2, 3)]
+                xp = lag[0] * x + lag[1] * xm + lag[2] * xmm
             else:
                 w = h / dtm
                 a0, a1, a2 = (1 + 2 * w) / (1 + w), -(1 + w), w * w / (1 + w)
@@ -662,9 +678,15 @@ class VolumeModel:
             xn = self._solve_real(c, rhs, xp)
             if xm is not None:
                 w = h / dtm
-                order = 3.0 if scheme == "bdf2" else 2.0
-                est = np.abs(xn - xp).max() * (w / (1 + w) / 3.0 if scheme == "bdf2" else 0.5)
-                err = est / (atol + rtol * max(np.abs(xn).max(), 1e-300))
+                if third:  # the distance to the quadratic predictor is h^3 times the third derivative; a quarter of it is the size of BDF3's error on a forced oscillation
+                    order, est = 4.0, 0.25 * np.abs(xn - xp).max()
+                else:
+                    order = 3.0 if scheme != "euler" else 2.0
+                    est = np.abs(xn - xp).max() * (w / (1 + w) / 3.0 if scheme != "euler" else 0.5)
+                # relative to the largest state of the run so far, not of this instant: an oscillating state passes
+                # through zero, and a tolerance relative to it there rejected a quarter of the steps
+                xscale = max(xscale, float(np.abs(xn).max()))
+                err = est / (atol + rtol * max(xscale, 1e-300))
                 if err > 1.0 and h > 1e-9 * (t_end - t_start):
                     self.stats["rejected"] += 1
                     dt = h * max(0.2, 0.9 / err ** (1.0 / order))
@@ -674,6 +696,7 @@ class VolumeModel:
             Lxn = (rhs - self.R @ xn) / c  # (c L + R) x = rhs: L x from the step's own equation, no further product with L
             Pn = self.power(xn)
             Q += 0.5 * h * (P + Pn)
+            xmm, psimm, dtmm = xm, psim, dtm
             xm, psim, dtm = x, psi, h
             x, psi, Lx, P, t = xn, Lxn + ph, Lxn, Pn, tn
             self.stats["steps"] += 1
@@ -681,13 +704,15 @@ class VolumeModel:
                 trace[k].append(v)
             if record_all or round(t, 12) in rec_set:
                 out.append(mk())
-            dt = h if err is None else h * min(2.0, max(0.5, 0.9 / max(err, 1e-10) ** (1.0 / order)))
+            grow = 1.5 if scheme == "bdf3" else 2.0  # the third-order formula is stable on steps that grow by less than about 1.5
+            dt = h if err is None else h * min(grow, max(0.5, 0.9 / max(err, 1e-10) ** (1.0 / order)))
             if err is None and not land:
                 dt = 2.0 * h  # the first step has no error estimate: grow, the next one is checked
             if land:
                 i_stop += 1
                 if round(t, 12) in corners and i_stop < len(stops):
                     xm = psim = dtm = None  # the excitation has a corner here: start again at first order
+                    xmm = psimm = dtmm = None
                     dt = first_dt(stops[i_stop])
         if report is not None:
             if not getattr(report, "_volume_setup", False):

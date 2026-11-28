@@ -60,7 +60,7 @@ if "transient" in opt:
     T = 1.0 / f
     model.stats["gmres"] = 0
     t4 = time.perf_counter()
-    rec = model.run(n * T, source_currents=lambda t: [np.sin(2 * np.pi * f * t)], dt_max=T / 100, rtol=float(opt.get("rtol", 1e-4)), record_all=True)
+    rec = model.run(n * T, source_currents=lambda t: [np.sin(2 * np.pi * f * t)], dt_max=T / 100, rtol=float(opt.get("rtol", 1e-4)), scheme=opt.get("scheme", "bdf2"), record_all=True)
     t5, its = time.perf_counter(), model.stats["gmres"]
     tt, PP = np.array([r["t"] for r in rec]), np.array([r["P"] for r in rec])
     last = tt >= (n - 1) * T - 1e-12

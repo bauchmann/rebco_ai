@@ -174,7 +174,7 @@ def test_time_stepping_against_the_exact_modal_solution(path, tmp_path):
     B = lambda t: np.array([2.0 * t, 0.0, 0.0])
     kw = {} if path == "dense" else dict(compress=dict(tol=1e-8, near_factor=2.0))
     steps = {}
-    for scheme, rtol, bound in (("bdf2", 1e-3, 2e-3), ("bdf2", 1e-4, 2e-4), ("euler", 1e-4, 5e-3)):
+    for scheme, rtol, bound in (("bdf2", 1e-3, 2e-3), ("bdf2", 1e-4, 2e-4), ("euler", 1e-4, 5e-3), ("bdf3", 1e-4, 1e-4)):
         m = ball_model(**kw)
         with RunReport("ball", purpose="unit test", path=tmp_path / f"{scheme}{rtol}.html") as rep:
             out = m.run(20e-3, B=B, record=[1e-3, 5e-3, 20e-3], rtol=rtol, scheme=scheme, report=rep)
@@ -189,7 +189,32 @@ def test_time_stepping_against_the_exact_modal_solution(path, tmp_path):
         Pex = np.array([ref.power(exact(q)) for q in tt])
         assert out[-1]["Q"] == pytest.approx(np.trapezoid(Pex, tt), rel=5 * bound)
     assert steps[("bdf2", 1e-4)] < steps[("euler", 1e-4)] and steps[("bdf2", 1e-3)] < steps[("bdf2", 1e-4)]
+    assert steps[("bdf3", 1e-4)] < 0.6 * steps[("bdf2", 1e-4)]  # third order: 101 steps against 207, and half the error
     assert "Ohmic power in the conductor" in (tmp_path / "bdf20.0001.html").read_text()
+
+
+def test_third_order_scheme_on_a_forced_oscillation():
+    """A sinusoidal field from rest, six periods, against the frequency domain's periodic state: with rtol 1e-4 the
+    third-order scheme takes about 90 steps per period where BDF2 takes about 240, and is closer (3e-5 against
+    1.4e-4 of the amplitude). The tolerance is relative to the largest state of the run: relative to the state of
+    the instant it rejected a quarter of the steps where the oscillation passes through zero."""
+    ref = ball_model()
+    f, n = 50.0, 6
+    w = 2 * np.pi * f
+    B = lambda t: np.array([0.0, 0.0, 1e-3 * np.sin(w * t)])
+    xf = ref.frequency(f, B=[0.0, 0.0, 1e-3])
+    t1 = (n + 0.25) / f
+    exact = np.imag(xf * np.exp(1j * w * t1))
+    got = {}
+    for scheme in ("bdf2", "bdf3"):
+        m = ball_model()
+        out = m.run(t1, B=B, rtol=1e-4, scheme=scheme, record=[t1], dt_max=1 / (20 * f))
+        got[scheme] = (m.stats["steps"] / (n + 0.25), np.abs(out[-1]["x"] - exact).max() / np.abs(xf).max(), m.stats["rejected"])
+    assert got["bdf3"][0] < 0.45 * got["bdf2"][0] and got["bdf3"][0] < 110
+    assert got["bdf3"][1] < 1e-4 and got["bdf2"][1] < 3e-4
+    assert got["bdf3"][2] < 0.15 * got["bdf3"][0] * (n + 0.25)
+    with pytest.raises(ValueError, match="bdf3"):
+        ball_model().run(1e-3, B=B, scheme="rk4")
 
 
 def test_settings_of_the_compressed_time_integration():
