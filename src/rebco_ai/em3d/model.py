@@ -78,11 +78,17 @@ class Model3D:
     the field in the tape's plane, the part along the tape included (the angle is that between B and the
     normal); "transverse": the angle is that of the components across the tape and along the normal only,
     with the whole |B| (the research code's ``sigma_c_signed``: a field along the tape then counts as if it
-    stood where the rest of the field stands)."""
+    stood where the rest of the field stands).
+    pair_rule: how the near field integrates a pair of triangles. "classic" (default): the outer 7-point rule, or
+    the outer triangle cut 4 x 4, of the exact inner potential. "extruded": pairs that share a vertex and pairs
+    with a needle (aspect above 10) by the extruded rule of ``kernels.needles`` where they have parallel edges
+    (structured meshes of straight or wound tapes do): accurate to 1e-10 at any aspect ratio, where the classic
+    rule is 1 % off for a common short edge at aspect 3 and 6 % at 100; it costs 0.2 to 3 ms per such pair
+    at set-up. Not with a volume conductor yet."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
                  self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None, lumped_inductance=None, iron=None,
-                 tape_direction=None, angle_plane="tangent"):  # fmt: skip
+                 tape_direction=None, angle_plane="tangent", pair_rule="classic"):  # fmt: skip
         tw = time.time()
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
@@ -107,7 +113,10 @@ class Model3D:
             if np.any(nw < 1e-6 * np.linalg.norm(np.broadcast_to(d, mesh.n.shape), axis=1)) or not np.all(np.isfinite(w)):
                 raise ValueError("tape_direction: a direction along the normal of its triangle (or zero) gives no width direction")
             self.wdir = w / nw[:, None]
-        self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor)
+        if pair_rule not in ("classic", "extruded"):
+            raise ValueError("pair_rule is \"classic\" or \"extruded\"")
+        extruded = pair_rule == "extruded"
+        self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor, pair_rule=pair_rule)
         self.images = operators.Images(images)
         # The state x: [T at the unknown nodes and holes (nT) | psi (npsi) | V (nV) | volume (nvol) | terminal
         # currents (nt)]. psi and V exist on the nodes of every conductor with a contact or an electrode
@@ -192,14 +201,14 @@ class Model3D:
             if volume is None:
                 # the pairs kept for the preconditioner are those it uses, no more (in a wound stack the pairs within
                 # 2 sizes are all of the near field: 24 bytes each for a preconditioner of half a size)
-                self.cop = CompressedInductance(mesh, self.images, near_factor, self_term, sub_factor, pc_store=self.pc_factor, verbose=verbose, **opt)
+                self.cop = CompressedInductance(mesh, self.images, near_factor, self_term, sub_factor, pc_store=self.pc_factor, verbose=verbose, extruded=extruded, **opt)
             else:
                 self.cop = MixedCompressed(mesh, volume, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)
             Mn = self.cop.near_matrix(self.pc_factor, self.pc_shift, S={c: self.Dx[c] for c in self.cop.comps})
             self.Mn = Mn[: self.N][:, : self.N].tocsc()
             self.Mall = self.M = self.P = None
         elif volume is None:
-            self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor)
+            self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor, extruded=extruded)
             Mall = operators.inductance_dense(mesh, self.P, S=self.Sx)  # on unknowns and terminals, symmetric
             self.Mall = 0.5 * (Mall + Mall.T)
             self.M = self.Mall[: self.N, : self.N]

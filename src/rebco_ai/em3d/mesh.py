@@ -33,7 +33,7 @@ value each are new (the research code listed fixed nodes by hand).
 import numpy as np
 import scipy.sparse as sp
 
-__all__ = ["SurfaceMesh", "annulus_mesh", "rect_mesh"]
+__all__ = ["SurfaceMesh", "annulus_mesh", "graded_nodes", "rect_mesh"]
 
 
 class SurfaceMesh:
@@ -280,6 +280,27 @@ def rect_mesh(xe, ye, transform=None, region=None, periodic=False, open_ends=Fal
         ends = np.zeros(len(nodes), bool)
         ends[[idx(i, j) for j in (0, Ny) for i in range(Nx + 1)]] = True
     return SurfaceMesh(nodes, np.array(tris), None if reg is None else np.array(mat), merge=merge, open_ends=ends)
+
+
+def graded_nodes(length, h_end, ratio=1.6, h_max=None):
+    """Node positions from 0 to ``length`` for a tape meshed with long elements: cells of h_end at both ends (where
+    the current turns round: a tape's width over 16, say), growing by ``ratio`` per cell towards the middle up to
+    h_max (default: no limit), the middle filled with equal cells no longer than the largest graded one allows.
+    An even number of cells. The elements in the middle may be hundreds of times longer than wide: give the model
+    ``pair_rule="extruded"`` then."""
+    steps, h, used = [], float(h_end), 0.0
+    cap = float("inf") if h_max is None else float(h_max)
+    while used + h < 0.5 * length and h <= cap * (1 + 1e-12):
+        steps.append(h)
+        used += h
+        h *= ratio
+    rest = length - 2.0 * used
+    top = min(cap, steps[-1] * ratio if steps else rest)
+    n_mid = max(2, int(np.ceil(rest / top - 1e-9)))
+    n_mid += n_mid % 2
+    left = np.concatenate([[0.0], np.cumsum(steps)])
+    mid = left[-1] + rest * np.arange(1, n_mid) / n_mid
+    return np.concatenate([left, mid, (length - left)[::-1]])
 
 
 def join_meshes(parts, regions=None):

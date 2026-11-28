@@ -54,6 +54,7 @@ pass() {
             fi
             [ -n "$PYTHON" ] || { echo "[runner] $(date) no Python 3.11 or later found: set PYTHON in $SETUP/config.sh" >&2; return 1; }
             echo "[runner] $(date) building the $name environment $ENV from $PYTHON" >&2
+            echo "[runner] $(date) $(hostname): building the $name environment (some minutes) ..." >> "$BOX/runner.log"   # at once: the pass's own messages come at its end
             rm -rf "$ENV" && mkdir -p "$ENV_ROOT" && "$PYTHON" -m venv "$ENV" \
                 && "$ENV/bin/python" -m pip install --quiet --upgrade pip >&2 \
                 && "$ENV/bin/python" -m pip install --quiet -r "${@: -1}" >&2 \

@@ -19,7 +19,7 @@ Ported from ``striation/surfT.py`` (``laplace_P``, ``build``) and the near-field
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..kernels import tri3d
+from ..kernels import needles, tri3d
 
 MU0 = 4e-7 * np.pi
 IDENTITY = [(np.eye(3), np.zeros(3), 1.0)]
@@ -62,8 +62,15 @@ class NearField:
     stack that is hundreds to thousands of pairs per triangle; found and integrated for all triangles at once
     they took 250 bytes each (7 GB at 19 200 triangles), row range by row range they take what the caller keeps."""
 
-    def __init__(self, mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4):
+    def __init__(self, mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4, extruded=False):
         self.mesh = mesh
+        # extruded=True: pairs that share a vertex, and pairs with a needle (aspect above ``needles.NEEDLE_ASPECT``),
+        # are integrated by the extruded rule of ``kernels.needles`` where the two triangles have parallel edges:
+        # exact along the common direction, graded Gauss across. The general rules (the outer 7-point rule, or the
+        # outer triangle cut 4 x 4) are 1 % off for a common short edge at aspect 3 and 6 % at 100.
+        self.extruded = bool(extruded)
+        self.aspect = needles.aspect(mesh.p, mesh.t) if self.extruded else None
+        self.n_extruded = 0
         self.img = img = images if isinstance(images, Images) else Images(images)
         self.sub_factor, self.sub_ns = sub_factor, sub_ns
         self.rad = near_factor * mesh.diam
@@ -97,18 +104,31 @@ class NearField:
                 close = d < self.sub_factor * np.minimum(diam[I], diam[J])
                 if np.any(close):
                     ex[close] = tri3d.pair_integrals_subdivided(self.P_aug, self.T_aug, I[close], J[close] + (m + 1) * Ne, self.sub_ns, self.A_aug)
+            if self.extruded and len(I):
+                # The extruded rule for the pairs that share a vertex and for those with a needle; it returns nan
+                # where the two triangles have no parallel edges, and those keep the general rule's value.
+                Jg = J + (m + 1) * Ne
+                need = (self.aspect[I] > needles.NEEDLE_ASPECT) | (self.aspect[J] > needles.NEEDLE_ASPECT)
+                cand = np.nonzero(d < 0.7 * (diam[I] + diam[J]))[0]  # centroids of touching triangles are closer than 2/3 of the two sizes
+                touch = np.zeros(len(I), bool)
+                touch[cand] = needles.touching_pairs(self.P_aug, self.T_aug, I[cand], Jg[cand])
+                sel = np.nonzero(need | touch)[0]
+                val = needles.needle_pairs(self.P_aug, self.T_aug, I[sel], Jg[sel])
+                ok = np.isfinite(val)
+                ex[sel[ok]] = val[ok]
+                self.n_extruded += int(ok.sum())
             with np.errstate(divide="ignore"):
                 pt = A[I] * A[J] / d
             out.append((I, J, ex, pt, d))
         return out
 
 
-def near_field(mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4, chunk=4000):
+def near_field(mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4, chunk=4000, extruded=False):
     """The pairs of a triangle i and the image m of a triangle j that are closer than near_factor x the larger
     of their sizes (centroid distance), with their exact integral and their point value. Returns per image m:
     (I, J, exact, point, distance); the identity image without i = j. All triangles at once (``NearField.rows``
     for a range of them)."""
-    nf = NearField(mesh, images, near_factor, sub_factor, sub_ns)
+    nf = NearField(mesh, images, near_factor, sub_factor, sub_ns, extruded=extruded)
     parts = [nf.rows(a, min(mesh.Ne, a + chunk)) for a in range(0, mesh.Ne, chunk)]
     return [tuple(np.concatenate([p[m][k] for p in parts]) for k in range(5)) for m in range(nf.img.n)]
 
@@ -119,11 +139,11 @@ def self_terms(mesh, self_term="exact"):
     return tri3d.self_integral_exact(mesh.p, mesh.t) if self_term == "exact" else tri3d.self_integrals(mesh.p, mesh.t, int(self_term), mesh.area)
 
 
-def laplace_dense(mesh, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, sub_ns=4, chunk=2000):
+def laplace_dense(mesh, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, sub_ns=4, chunk=2000, extruded=False):
     """{c: P^c (Ne, Ne)} for the active components, symmetrised; components with equal weights share one array."""
     img = images if isinstance(images, Images) else Images(images)
     Ne, c, A = mesh.Ne, mesh.cent, mesh.area
-    nf = near_field(mesh, img, near_factor, sub_factor, sub_ns)
+    nf = near_field(mesh, img, near_factor, sub_factor, sub_ns, extruded=extruded)
     sv = self_terms(mesh, self_term)
     out, cache = {}, {}
     for comp in active_components(mesh):

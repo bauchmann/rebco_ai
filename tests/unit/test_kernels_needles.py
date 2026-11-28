@@ -1,0 +1,121 @@
+"""The extruded rule for pairs of long, thin triangles (``kernels.needles``), re-implemented from the description of
+the htsbem code's needle elements, against that description's reference values and verification protocol:
+
+  * six categories of pairs on a structured strip (a common long edge, a common short edge, a common vertex, side
+    by side, stacked at half a width, end to end) at aspect ratios 10, 100, 1000: an independent adaptive
+    quadrature of the exact inner potential (tolerance 1e-13), to 1e-10; at 10 000 the rule's own values;
+  * the value does not depend on the order of the vertices or of the pair;
+  * and what the general rules of ``tri3d`` make of the same pairs, which is why the rule is needed.
+"""
+
+import itertools
+
+import numpy as np
+import pytest
+
+from rebco_ai.em3d import Model3D, operators, rect_mesh
+from rebco_ai.em3d.mesh import graded_nodes
+from rebco_ai.kernels import needles, tri3d
+from rebco_ai.materials.critical_current import KcConst
+from rebco_ai.materials.sheet import PowerLaw
+
+# aspect: {category: value}; lengths in metres, L = 1 (the note's section 9; at 10 000 its rule's values)
+REFERENCE = {
+    10: dict(A=1.168900581272144e-02, B=5.619807852016073e-03, C=2.917865444768222e-03, D=8.357164293757428e-03, E=1.535437231826249e-02, F=1.287424003404019e-03),
+    100: dict(A=1.932845699422212e-04, B=5.876107747439936e-05, C=2.953746942715595e-05, D=2.209643585964075e-04, E=3.018194281168086e-04, F=1.287645629621583e-05),
+    1000: dict(A=2.700301934108098e-06, B=5.905307679091143e-07, C=2.954306932029067e-07, D=3.726932416487202e-06, E=4.547656324944058e-06, F=1.287647847991740e-07),
+    10000: dict(A=3.467829199156990e-08, B=5.908295898538923e-09, C=2.954314441817522e-09, D=5.260191849901528e-08, E=6.082146713663933e-08, F=1.287647870175519e-09),
+}  # fmt: skip
+
+
+def cases(ar, L=1.0):
+    """The six pair categories of a structured strip of elements L x L / ar."""
+    h = L / ar
+    v0, v1, v2, v3 = np.array([0.0, 0, 0]), np.array([L, 0, 0]), np.array([L, h, 0]), np.array([0.0, h, 0])
+    ex, ey, ez = np.array([L, 0, 0]), np.array([0, h, 0]), np.array([0, 0, 0.5 * h])
+    quad = lambda *v: np.array(v)
+    return {"A": (quad(v0, v1, v2), quad(v0, v2, v3)), "B": (quad(v0, v1, v2), quad(v1, v1 + ex, v2)), "C": (quad(v0, v1, v2), quad(v2, v2 + ex, v2 + ex + ey)),
+            "D": (quad(v0, v1, v2), quad(v3 + ey, v2 + ey, v2 + 2 * ey)), "E": (quad(v0, v1, v2), quad(v0 + ez, v1 + ez, v2 + ez)),
+            "F": (quad(v0, v1, v2), quad(v0 + 2 * ex, v1 + 2 * ex, v2 + 2 * ex))}  # fmt: skip
+
+
+@pytest.mark.parametrize("ar", list(REFERENCE))
+def test_six_categories_against_the_reference_values(ar):
+    """Measured: 5.2e-12 at most (side by side at aspect 1000: the separated rule aims at 1e-12 per panel); the rule's
+    own published values to 1e-15."""
+    for cat, (t1, t2) in cases(ar).items():
+        assert needles.needle_pair(t1, t2) == pytest.approx(REFERENCE[ar][cat], rel=1e-10), cat
+
+
+def test_value_does_not_depend_on_the_order():
+    """All vertex orders of both triangles and both orders of the pair, at aspect 100: 2.8e-12 measured (the choice
+    of the parallel edges carries a margin on every comparison, so that it follows the geometry, not the storage)."""
+    for cat, (t1, t2) in cases(100).items():
+        vals = [needles.needle_pair(a[list(p)], b[list(q)]) for a, b in ((t1, t2), (t2, t1)) for p in itertools.permutations(range(3)) for q in itertools.permutations(range(3))]
+        assert (max(vals) - min(vals)) / abs(vals[0]) < 1e-10, cat
+    skew = np.array([[0.0, 0, 0], [1.0, 0, 0], [0.3, 0.7, 0]]), np.array([[2.0, 0.1, 0.3], [2.5, 1.0, 0.1], [3.0, 0.2, 1.0]])
+    assert np.isnan(needles.needle_pair(*skew))  # no parallel edges: not this rule's pair
+
+
+def test_what_the_general_rules_make_of_the_same_pairs():
+    """Why the rule is needed, and not for needles only. The general rules as the near field routes them (the outer
+    triangle cut 4 x 4 if the centroids are closer than half a size, else the 7-point rule), against the reference:
+    a common short edge -2.7 % at aspect 10 and -5.6 % at 100; side by side +0.2 % at 1000. And at aspect 3, with the
+    extruded rule as the reference (the outer triangle cut 64 x 64 converges to it: 3e-6), still -0.9 %."""
+    def routed(t1, t2):
+        P, T, I, J = np.vstack([t1, t2]), np.array([[0, 1, 2], [3, 4, 5]]), np.array([0]), np.array([1])
+        d = np.linalg.norm(t1.mean(axis=0) - t2.mean(axis=0))
+        diam = min(max(np.linalg.norm(t[(k + 1) % 3] - t[k]) for k in range(3)) for t in (t1, t2))
+        return (tri3d.pair_integrals_subdivided(P, T, I, J, 4) if d < 0.5 * diam else tri3d.pair_integrals(P, T, I, J))[0]
+
+    err = {(ar, cat): routed(*cases(ar)[cat]) / REFERENCE[ar][cat] - 1.0 for ar in (10, 100, 1000) for cat in "ABCDEF"}
+    assert err[10, "B"] == pytest.approx(-0.027, abs=0.002) and err[100, "B"] == pytest.approx(-0.056, abs=0.003)
+    assert err[1000, "D"] == pytest.approx(2.1e-3, abs=3e-4) and err[1000, "E"] == pytest.approx(2.0e-3, abs=3e-4)
+    assert abs(err[1000, "F"]) < 1e-5  # end to end, one element apart: smooth, the 7-point rule is enough
+    t1, t2 = cases(3)["B"]
+    rule = needles.needle_pair(t1, t2)
+    assert routed(t1, t2) / rule - 1.0 == pytest.approx(-0.0092, abs=0.001)
+    P, T = np.vstack([t1, t2]), np.array([[0, 1, 2], [3, 4, 5]])
+    assert tri3d.pair_integrals_subdivided(P, T, np.array([0]), np.array([1]), 64)[0] == pytest.approx(rule, rel=1e-5)
+    assert np.allclose(needles.aspect(P, T), 3.0 * (1.0 + 1.0 / 9.0))  # l_max^2 / (2 A): the hypotenuse is the longest edge
+
+
+def test_near_field_with_the_extruded_rule():
+    """``NearField(extruded=True)`` (``Model3D(pair_rule="extruded")``): on a mesh of elements 1 x 20 mm every near
+    pair has a needle and parallel edges, and is the rule's value; the matrix stays symmetric (to 1e-11, the order
+    independence) and differs from the classic one where that is wrong. On an ordinary mesh only the pairs that
+    share a vertex are replaced."""
+    mesh = rect_mesh(np.linspace(-2e-3, 2e-3, 5), np.linspace(0.0, 0.2, 11))
+    assert needles.aspect(mesh.p, mesh.t).min() > 19.0
+    cl = operators.NearField(mesh).rows(0, mesh.Ne)[0]
+    nf = operators.NearField(mesh, extruded=True)
+    I, J, ex, _, _ = nf.rows(0, mesh.Ne)[0]
+    assert nf.n_extruded == len(I) and np.array_equal(I, cl[0])
+    k = np.arange(0, len(I), 97)
+    np.testing.assert_allclose(ex[k], [needles.needle_pair(mesh.p[mesh.t[i]], mesh.p[mesh.t[j]]) for i, j in zip(I[k], J[k], strict=True)], rtol=1e-12)
+    P = np.zeros((mesh.Ne, mesh.Ne))
+    P[I, J] = ex
+    assert np.abs(P - P.T).max() < 1e-10 * np.abs(P).max()
+    assert 1e-3 < np.abs(ex / cl[2] - 1.0).max() < 0.1
+    iso = rect_mesh(np.linspace(0.0, 4e-3, 5), np.linspace(0.0, 6e-3, 7))
+    nfi = operators.NearField(iso, extruded=True)
+    Ii, Ji, _, _, _ = nfi.rows(0, iso.Ne)[0]
+    touch = needles.touching_pairs(iso.p, iso.t, Ii, Ji)
+    assert nfi.n_extruded == int(touch.sum()) and 0 < touch.sum() < len(Ii)
+    with pytest.raises(ValueError, match="pair_rule"):
+        Model3D(iso, PowerLaw(KcConst(1e4), n=25.0), pair_rule="other")
+
+
+def test_long_tape_on_needles_against_the_isotropic_mesh():
+    """A tape of 4 x 48 mm in a field ramp: rows of 0.5 mm at the ends growing by 1.6 to elements of aspect 17 in the
+    middle (256 triangles) against 0.5 mm everywhere (1536). The loss on the needles is 0.26 % off with the classic
+    pair rule and 0.04 % with the extruded one."""
+    xe = np.linspace(-2e-3, 2e-3, 9)
+    law = lambda: PowerLaw(KcConst(2e4), n=25.0)
+    field = lambda t: np.array([0.0, 0.0, 0.03 * min(t, 1.0)])
+    run = lambda ye, rule: Model3D(rect_mesh(xe, ye), law(), pair_rule=rule).run(field, 1.0, dt_max=0.05, record=[1.0])[-1]["Qtr"]
+    ye = graded_nodes(0.048, 0.5e-3, 1.6)
+    assert (len(ye) - 1) % 2 == 0 and np.allclose(ye, 0.048 - ye[::-1]) and np.diff(ye).min() == pytest.approx(0.5e-3)
+    ref = run(np.linspace(0.0, 0.048, 97), "extruded")
+    assert run(ye, "extruded") == pytest.approx(ref, rel=1.5e-3)
+    assert abs(run(ye, "classic") / ref - 1.0) > 1.5e-3

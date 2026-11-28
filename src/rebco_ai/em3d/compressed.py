@@ -50,7 +50,7 @@ class CompressedInductance:
     many: about 300 000 pairs at a time)."""
 
     def __init__(self, mesh, images, near_factor=4.0, self_term="exact", sub_factor=0.5, tol=1e-7, pc_store=2.0, threads=None, leaf=64, eta=1.5,
-                 verbose=False, chunk=4000):  # fmt: skip
+                 verbose=False, chunk=4000, extruded=False):  # fmt: skip
         t0 = time.time()
         self.mesh, self.images = mesh, images
         Ne, diam = mesh.Ne, mesh.diam
@@ -62,7 +62,7 @@ class CompressedInductance:
             keys.setdefault(tuple(np.round(images.W[c], 12)), []).append(c)
         # The near part, a range of rows at a time, straight into compressed rows (12 bytes per pair and kernel).
         # All at once it took 250 bytes per pair: the whole of the memory of a wound stack.
-        nfr = operators.NearField(mesh, images, near_factor, sub_factor)
+        nfr = operators.NearField(mesh, images, near_factor, sub_factor, extruded=extruded)
         parts = {key: ([], [], []) for key in keys}  # per kernel: row counts, column indices, values
         pc = [([], [], [], []) for _ in range(images.n)]  # what the preconditioner needs: the pairs within pc_store sizes
         self.pc_store = pc_store
@@ -109,6 +109,7 @@ class CompressedInductance:
             self.group[key] = C, H, list(cs)
             for c in cs:
                 self.C[c], self.H[c] = C, H
+        self.n_extruded = nfr.n_extruded
         self.pairs = [tuple(np.concatenate(v) if v else np.zeros(0, t_) for v, t_ in zip(pm, (np.int32, np.int32, float, float), strict=True)) for pm in pc]
         self.selfv = sv
         self.Wc = {c: mesh.Wc[c] for c in self.comps}
