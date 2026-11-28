@@ -94,7 +94,9 @@ class CompressedInductance:
             got = int(sum(len(x[0]) for x in nf))
             self.n_near += got
             # the next range: about 300 000 pairs (60 MB while they are integrated), at most ``chunk`` triangles
-            rows_next = int(np.clip(300_000 * (b - a) / max(got, 1), 32, chunk))
+            # (With the extruded rule the ranges are larger, 2 million pairs: translated pairs are computed once per
+            # range, and on a stack of long tapes a range of 300 000 pairs holds few of a pair's translates.)
+            rows_next = int(np.clip((2_000_000 if extruded else 300_000) * (b - a) / max(got, 1), 32, chunk))
             rows = np.concatenate([x[0] - a for x in nf] + [np.arange(b - a)])
             cols = np.concatenate([x[1] for x in nf] + [np.arange(a, b)])
             for key, wk in weights.items():

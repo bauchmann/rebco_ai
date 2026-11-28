@@ -130,15 +130,14 @@ class NearField:
             order = np.argsort(I * Ne + J, kind="stable")
             I, J = I[order], J[order]
             d = np.linalg.norm(c[I] - self.Y[m][J], axis=1)
-            ex = tri3d.pair_integrals(self.P_aug, self.T_aug, I, J + (m + 1) * Ne, self.A_aug)
-            if self.sub_factor > 0.0:
-                close = d < self.sub_factor * np.minimum(diam[I], diam[J])
-                if np.any(close):
-                    ex[close] = tri3d.pair_integrals_subdivided(self.P_aug, self.T_aug, I[close], J[close] + (m + 1) * Ne, self.sub_ns, self.A_aug)
+            Jg = J + (m + 1) * Ne
+            ex = np.empty(len(I))
+            todo = np.ones(len(I), bool)  # the pairs that take the general rule
             if self.extruded and len(I):
                 # The extruded rule for the pairs that share a vertex and for those with a needle; it returns nan
-                # where the two triangles have no parallel edges, and those keep the general rule's value.
-                Jg = J + (m + 1) * Ne
+                # where the two triangles have no parallel edges, and those take the general rule. (The general
+                # rule used to be evaluated for every pair first and overwritten: on a stack of long tapes, where
+                # nine pairs in ten take the extruded rule, that was a sixth of the set-up.)
                 need = (self.aspect[I] > needles.NEEDLE_ASPECT) | (self.aspect[J] > needles.NEEDLE_ASPECT)
                 cand = np.nonzero(d < 0.7 * (diam[I] + diam[J]))[0]  # centroids of touching triangles are closer than 2/3 of the two sizes
                 touch = np.zeros(len(I), bool)
@@ -147,7 +146,15 @@ class NearField:
                 val = needles.needle_pairs(self.P_aug, self.T_aug, I[sel], Jg[sel])
                 ok = np.isfinite(val)
                 ex[sel[ok]] = val[ok]
+                todo[sel[ok]] = False
                 self.n_extruded += int(ok.sum())
+            g = np.nonzero(todo)[0]
+            if len(g):
+                ex[g] = tri3d.pair_integrals(self.P_aug, self.T_aug, I[g], Jg[g], self.A_aug)
+                if self.sub_factor > 0.0:
+                    close = g[d[g] < self.sub_factor * np.minimum(diam[I[g]], diam[J[g]])]
+                    if len(close):
+                        ex[close] = tri3d.pair_integrals_subdivided(self.P_aug, self.T_aug, I[close], Jg[close], self.sub_ns, self.A_aug)
             with np.errstate(divide="ignore"):
                 pt = A[I] * A[J] / d
             out.append((I, J, ex, pt, d))

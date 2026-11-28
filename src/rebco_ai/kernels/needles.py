@@ -546,6 +546,9 @@ def needle_pair(t1, t2):
     return float(_needle_pair(np.ascontiguousarray(t1, float), np.ascontiguousarray(t2, float)))
 
 
+_HASH = np.random.default_rng(20261128).integers(1, 2**62, size=15, dtype=np.uint64) * np.uint64(2) + np.uint64(1)  # odd multipliers
+
+
 def needle_pairs(P, T, I, J, dedup=True):
     """The same for the pairs (I[k], J[k]) of the mesh P (N, 3), T (M, 3), in parallel.
     dedup: pairs that are translates of each other are computed once. On a structured straight every row of
@@ -563,7 +566,11 @@ def needle_pairs(P, T, I, J, dedup=True):
     e = np.stack([V1[:, 1] - V1[:, 0], V1[:, 2] - V1[:, 1], V1[:, 0] - V1[:, 2]], axis=1)
     width = float(np.median(np.sqrt(np.min(np.sum(e * e, axis=2), axis=1))))
     key = np.round(rel / (2.0**-30 * width)).astype(np.int64)
-    _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    # One number per pair from its 15 rounded coordinates (a multiplicative hash, wrapping), and the distinct
+    # numbers: sorting the 15-column rows themselves took 27 s of a 42 s set-up on 15 million pairs. Two different
+    # pairs with the same number are told apart below, where every copy is compared with what it copies.
+    h = (key.view(np.uint64) * _HASH).sum(axis=1, dtype=np.uint64)
+    _, first, inv = np.unique(h, return_index=True, return_inverse=True)
     inv = np.asarray(inv).ravel()
     if len(first) > 0.8 * n:  # nothing repeats (a curved mesh): no point in the detour
         return _needle_pairs_coords(V1, V2)
