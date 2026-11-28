@@ -22,7 +22,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **Against RAT-EC's published cases** (`docs/dev/PERFORMANCE.md`; theirs on 64 cores and a GPU, these on 4 laptop
   threads): the sphere in a field ramp at 74 000 unknowns in the same solve time and a quarter of the assembly.
   **TEAM 7 in the time domain is 5.7 times slower than theirs** at 50 000 unknowns: twice the steps (a second-order
-  scheme held to rtol 1e-4 takes 307 steps per period) and 3.9 times per step. For a sinusoidal excitation use
+  scheme held to rtol 1e-4 takes 307 steps per period) and 2.9 times per step. For a sinusoidal excitation use
   `frequency`: the same periodic state in 6 s instead of 49 minutes.
 - **`Model3D` with a volume conductor is not touched by this** (its operator is `MixedCompressed`, its solver
   the sheet model's).
