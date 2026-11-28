@@ -66,6 +66,11 @@ directions; quotas.
    reference data stays where it is, on the personal account and read-only for `rebcoai`: the account that
    writes the authoritative content owns it. To be confirmed on the first run: that `rebcoai` can submit to
    HTCondor and hold an acrontab, and that the laptop's client syncs the shared folder.
+   **Outcome, the same day:** the laptop syncs the shared folder. `rebcoai` cannot log in to lxplus and a service
+   account cannot be given AFS, so **the runner runs under the owner's personal account**: its acrontab, its
+   HTCondor quota, its AFS for the work directory. The box stays on `rebcoai`. The environments are built
+   where the personal account can write (`ENV_ROOT` in the box's `setup/config.sh`: its AFS work area if it
+   has one, else its EOS home, where the folder must be unselected in the CERNBox client or it syncs down).
 2. **The Python environment on the workers.** DECIDED 2026-11-28 (B. Auchmann, on the question "isn't tight
    control better?"): a venv with pinned versions, those the unit suite passes with
    (`src/rebco_ai/cluster/requirements.txt`, copied into the box as `setup/requirements.txt`). The runner
@@ -82,7 +87,8 @@ directions; quotas.
    owns the box:
    `*/5 * * * * lxplus.cern.ch bash /eos/user/r/rebcoai/rebco_ai_jobs/setup/runner.sh >> $HOME/rebco_ai_jobs.log 2>&1`
    The runner, its settings and its code are in the box (`python -m rebco_ai.cluster install`, which every
-   `submit` repeats when the submitting checkout has other versions), so nothing is installed on lxplus. One
+   `submit` repeats when the submitting checkout has other versions), so nothing is installed on lxplus. The
+   acrontab is the personal account's (see 1). One
    pass at a time: a lock directory in the work directory, removed after 90 minutes if a pass died.
 4. **Cleaning up.** Nothing deletes or archives `claimed/` and `results/`; the AFS work directory collects one
    submit file and three logs per job. The old bridge had to archive batches when the AFS home filled.
@@ -91,7 +97,7 @@ directions; quotas.
 ## What needs the owner's login
 
 The box exists (`/eos/user/r/rebcoai/rebco_ai_jobs`, synced to the laptop) and holds its `setup/` since
-2026-11-28. Left to do on lxplus, as `rebcoai`:
+2026-11-28. Left to do on lxplus, as the owner (not as `rebcoai`, which cannot log in there):
 
 1. `bash /eos/user/r/rebcoai/rebco_ai_jobs/setup/runner.sh` once by hand. The first pass builds the environment
    (minutes) and says which Python it took; it fails loudly if it finds none or cannot install.
