@@ -14,6 +14,7 @@ from pathlib import Path
 WORKER = Path(__file__).with_name("worker.sh")
 RUNNER = Path(__file__).with_name("runner.sh")
 REQUIREMENTS = Path(__file__).with_name("requirements.txt")
+REQUIREMENTS_GPU = Path(__file__).with_name("requirements-gpu.txt")
 PACKAGE = Path(__file__).resolve().parents[1]  # .../src/rebco_ai
 
 
@@ -67,7 +68,7 @@ def _stamp():
     import hashlib
 
     h = hashlib.sha256()
-    for f in [RUNNER, REQUIREMENTS, WORKER, *sorted(Path(__file__).parent.glob("*.py")), PACKAGE / "__init__.py"]:
+    for f in [RUNNER, REQUIREMENTS, REQUIREMENTS_GPU, WORKER, *sorted(Path(__file__).parent.glob("*.py")), PACKAGE / "__init__.py"]:
         h.update(f.read_bytes())
     return h.hexdigest()[:16]
 
@@ -85,7 +86,7 @@ def install(box, force=False):
         return False
     code = setup / "code" / "rebco_ai" / "cluster"
     code.mkdir(parents=True, exist_ok=True)
-    for src, dst in [(RUNNER, setup / "runner.sh"), (REQUIREMENTS, setup / "requirements.txt"), (PACKAGE / "__init__.py", code.parent / "__init__.py"),
+    for src, dst in [(RUNNER, setup / "runner.sh"), (REQUIREMENTS, setup / "requirements.txt"), (REQUIREMENTS_GPU, setup / "requirements-gpu.txt"), (REQUIREMENTS_GPU, code / "requirements-gpu.txt"), (PACKAGE / "__init__.py", code.parent / "__init__.py"),
                      *[(f, code / f.name) for f in sorted(Path(__file__).parent.glob("*.py"))], (WORKER, code / "worker.sh"), (RUNNER, code / "runner.sh"),
                      (REQUIREMENTS, code / "requirements.txt")]:  # fmt: skip
         tmp = dst.with_name(dst.name + ".inflight")
@@ -99,11 +100,12 @@ def install(box, force=False):
     return True
 
 
-def submit(box, command, name="job", cpus=8, memory_gb=16.0, hours=8.0, files=(), env=None):
+def submit(box, command, name="job", cpus=8, memory_gb=16.0, hours=8.0, files=(), env=None, gpus=0):
     """Put a job into the box. command: a list (or a string, split as a shell would): what the worker runs in the
     payload directory, e.g. ["python", "run.py", "h=5"]. files: paths copied into the payload directory (the
     script, meshes, data; a directory is copied whole). env: {name: value} for the job.
     cpus, memory_gb, hours: what the job asks the batch system for; the thread counts follow cpus.
+    gpus: GPUs asked for; such a job runs in the environment that has cupy as well (``requirements-gpu.txt``).
     Returns the job's id. The directory appears in the queue complete or not at all (READY is written last)."""
     box = Path(box)
     command = shlex.split(command) if isinstance(command, str) else [str(c) for c in command]
@@ -124,7 +126,7 @@ def submit(box, command, name="job", cpus=8, memory_gb=16.0, hours=8.0, files=()
     with tarfile.open(d / "code.tgz", "w:gz") as tar:  # the package as it is here
         tar.add(PACKAGE, arcname="rebco_ai", filter=lambda ti: None if "__pycache__" in ti.name or ti.name.endswith(".pyc") else ti)
     shutil.copy2(WORKER, d / "worker.sh")
-    job = dict(id=jid, name=name, command=command, cpus=int(cpus), memory_gb=float(memory_gb), hours=float(hours), env=dict(env or {}),
+    job = dict(id=jid, name=name, command=command, cpus=int(cpus), memory_gb=float(memory_gb), hours=float(hours), gpus=int(gpus), env=dict(env or {}),
                code=_code_version(), submitted=time.strftime("%Y-%m-%dT%H:%M:%S"), host=os.uname().nodename)  # fmt: skip
     _write_atomic(d / "job.json", json.dumps(job, indent=1))
     _write_atomic(d / "READY", jid + "\n")
@@ -175,6 +177,7 @@ class Condor:
             f"log = {work / (job['id'] + '.log')}",
             f"request_cpus = {job['cpus']}",
             f"request_memory = {int(job['memory_gb'] * 1024)}",
+            *([f"request_gpus = {int(job['gpus'])}"] if job.get("gpus") else []),
             f'+JobFlavour = "{flavour}"',
             f"+MaxRuntime = {int(job['hours'] * 3600)}",
             f"batch_name = {job['name']}",

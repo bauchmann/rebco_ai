@@ -178,3 +178,24 @@ def test_finished_jobs_are_cleared_after_their_time(tmp_path, job_files):
     lines = (box / "history.csv").read_text().splitlines()
     assert lines[0].startswith("id,state,exit") and len(lines) == 2 and lines[1].startswith(f"{old},done,0,")
     assert [j["id"] for j in cluster.status(box)] == [new]
+
+
+def test_jobs_that_ask_for_a_gpu(tmp_path, job_files):
+    """``submit(gpus=1)``: HTCondor is asked for the GPU, and the job runs in the box's GPU environment
+    (``env-gpu.sh``, the one with cupy) when the runner has made it, in the ordinary one otherwise."""
+    box, work = tmp_path / "box", tmp_path / "work"
+    for sub in ("queue",):
+        (box / sub).mkdir(parents=True)
+    (box / "env.sh").write_text("export MY_SETTING=plain\n")
+    (box / "env-gpu.sh").write_text("export MY_SETTING=with_cupy\n")
+    gpu = cluster.submit(box, [sys.executable, "run.py", "0"], name="gpu", cpus=1, gpus=1, files=job_files)
+    cpu = cluster.submit(box, [sys.executable, "run.py", "0"], name="cpu", cpus=1, files=job_files)
+    assert json.loads((box / "queue" / gpu / "job.json").read_text())["gpus"] == 1 and (box / "setup" / "requirements-gpu.txt").exists()
+    job = json.loads((box / "queue" / gpu / "job.json").read_text())
+    sub = cluster.Condor().submit_file(job, box / "claimed" / gpu, box / "results" / gpu, work)
+    assert "request_gpus = 1" in sub
+    assert "request_gpus" not in cluster.Condor().submit_file(json.loads((box / "queue" / cpu / "job.json").read_text()), box, box, work)
+    cluster.run(box, work, cluster.Local(wait=True), log=lambda s: None)
+    assert (box / "results" / gpu / "sub" / "result.txt").read_text().split()[2] == "with_cupy"
+    assert (box / "results" / cpu / "sub" / "result.txt").read_text().split()[2] == "plain"
+    assert "environment=env-gpu.sh" in (box / "results" / gpu / "log.txt").read_text()

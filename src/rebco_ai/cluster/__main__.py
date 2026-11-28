@@ -15,6 +15,7 @@ def main(argv=None):
     s.add_argument("--cpus", type=int, default=8)
     s.add_argument("--memory", type=float, default=16.0, help="GB")
     s.add_argument("--hours", type=float, default=8.0)
+    s.add_argument("--gpus", type=int, default=0)
     s.add_argument("--file", action="append", default=[], help="a file or directory for the payload (repeatable)")
     s.add_argument("command", nargs=argparse.REMAINDER, help="-- the command, run in the payload directory")
     r = sub.add_parser("run", help="one pass of the runner (call it from a scheduled job)")
@@ -29,7 +30,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.what == "submit":
         cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
-        print(submit(a.box, cmd, name=a.name, cpus=a.cpus, memory_gb=a.memory, hours=a.hours, files=a.file))
+        print(submit(a.box, cmd, name=a.name, cpus=a.cpus, memory_gb=a.memory, hours=a.hours, files=a.file, gpus=a.gpus))
     elif a.what == "install":
         print("written" if install(a.box, force=True) else "nothing to do")
     elif a.what == "run":

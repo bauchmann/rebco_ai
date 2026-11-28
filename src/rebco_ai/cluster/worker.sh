@@ -12,7 +12,10 @@ cp -R "$JOBDIR/payload" "$SCRATCH/payload"
 mkdir -p "$SCRATCH/code" "$SCRATCH/out" && tar xzf "$JOBDIR/code.tgz" -C "$SCRATCH/code"
 for v in OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS VECLIB_MAXIMUM_THREADS NUMBA_NUM_THREADS; do export $v="$CPUS"; done
 export PYTHONPATH="$SCRATCH/code${PYTHONPATH:+:$PYTHONPATH}" REBCO_OUT="$SCRATCH/out" PYTHONUNBUFFERED=1
-[ -f "$JOBDIR/../../env.sh" ] && source "$JOBDIR/../../env.sh"      # the box's own environment (a venv, modules)
+# the box's environment: the one with cupy for a job that asked for a GPU, if the runner has built it
+ENVSH="$JOBDIR/../../env.sh"
+grep -qs '"gpus": [1-9]' "$JOBDIR/job.json" && [ -f "$JOBDIR/../../env-gpu.sh" ] && ENVSH="$JOBDIR/../../env-gpu.sh"
+[ -f "$ENVSH" ] && source "$ENVSH"
 
 put() {  # put FILE RELATIVE_NAME
     local dst="$RESULTS/$2"
@@ -35,7 +38,7 @@ push() {  # everything in out/ that has changed since it was last sent, and the 
 
 cd "$SCRATCH/payload"
 CMD=$(python3 -c 'import json, shlex, sys; j = json.load(open(sys.argv[1])); print(" ".join("export %s=%s;" % (k, shlex.quote(str(v))) for k, v in j["env"].items()), " ".join(shlex.quote(c) for c in j["command"]))' "$JOBDIR/job.json")
-echo "[worker] $(date) host=$(hostname) cpus=$CPUS job=$(basename "$JOBDIR")" > "$SCRATCH/log.txt"
+echo "[worker] $(date) host=$(hostname) cpus=$CPUS job=$(basename "$JOBDIR") environment=$(basename "$ENVSH") gpu=${CUDA_VISIBLE_DEVICES:-none}" > "$SCRATCH/log.txt"
 echo "[worker] $CMD" >> "$SCRATCH/log.txt"
 ( while true; do sleep "${PUSH_S:-300}"; push; done ) &
 PUSHER=$!

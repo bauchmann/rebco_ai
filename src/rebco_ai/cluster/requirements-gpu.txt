@@ -1,0 +1,5 @@
+# The environment of jobs that ask for a GPU (submit(gpus=1)): the pinned versions of every job, and cupy with the
+# CUDA 12 components from PyPI (the worker needs the driver only, no toolkit). Built by the runner the first time a
+# job asks for a GPU. NOT PINNED YET: no machine of the tests can install it; pin the version the first build reports.
+-r requirements.txt
+cupy-cuda12x[ctk]

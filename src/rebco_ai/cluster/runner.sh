@@ -40,8 +40,11 @@ pass() {
     fi
     trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 
-    if [ -z "$ENV_ACTIVATE" ]; then
-        want=$( (command -v sha256sum >/dev/null && sha256sum "$SETUP/requirements.txt" || shasum -a 256 "$SETUP/requirements.txt") | cut -c1-16)
+    ensure_env() {   # ensure_env NAME REQUIREMENTS...: prints the activate script of the environment built from them
+        local name=$1; shift
+        if [ -n "$ENV_ACTIVATE" ]; then echo "$ENV_ACTIVATE"; return 0; fi
+        local want ENV
+        want=$(cat "$@" | (command -v sha256sum >/dev/null && sha256sum || shasum -a 256) | cut -c1-16)
         ENV="$ENV_ROOT/$want"
         if [ ! -f "$ENV/OK" ]; then
             if [ -z "$PYTHON" ]; then   # 3.11 or later, under a path that every worker node has: CVMFS first
@@ -49,26 +52,39 @@ pass() {
                     [ -x "$c" ] && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && { PYTHON=$c; break; }
                 done
             fi
-            [ -n "$PYTHON" ] || { echo "[runner] $(date) no Python 3.11 or later found: set PYTHON in $SETUP/config.sh"; exit 1; }
-            echo "[runner] $(date) building the environment $ENV from $PYTHON"
+            [ -n "$PYTHON" ] || { echo "[runner] $(date) no Python 3.11 or later found: set PYTHON in $SETUP/config.sh" >&2; return 1; }
+            echo "[runner] $(date) building the $name environment $ENV from $PYTHON" >&2
             rm -rf "$ENV" && mkdir -p "$ENV_ROOT" && "$PYTHON" -m venv "$ENV" \
-                && "$ENV/bin/python" -m pip install --quiet --upgrade pip \
-                && "$ENV/bin/python" -m pip install --quiet -r "$SETUP/requirements.txt" \
-                && "$ENV/bin/python" -c 'import numba, numpy, scipy, sys; print("[runner] python", sys.version.split()[0], "numpy", numpy.__version__, "scipy", scipy.__version__, "numba", numba.__version__)' \
-                && cp "$SETUP/requirements.txt" "$ENV/requirements.txt" && touch "$ENV/OK" \
-                || { echo "[runner] $(date) the environment could not be built; jobs stay in the queue"; exit 1; }
+                && "$ENV/bin/python" -m pip install --quiet --upgrade pip >&2 \
+                && "$ENV/bin/python" -m pip install --quiet -r "${@: -1}" >&2 \
+                && "$ENV/bin/python" -c 'import numba, numpy, scipy, sys; print("[runner] python", sys.version.split()[0], "numpy", numpy.__version__, "scipy", scipy.__version__, "numba", numba.__version__)' >&2 \
+                && { "$ENV/bin/python" -m pip list 2>/dev/null | grep -i "^cupy" | sed 's/^/[runner] /' >&2; cat "$@" > "$ENV/requirements.txt"; touch "$ENV/OK"; } \
+                || { echo "[runner] $(date) the $name environment could not be built" >&2; return 1; }
         fi
-        ENV_ACTIVATE="$ENV/bin/activate"
+        echo "$ENV/bin/activate"
+    }
+    point() {   # point FILE ACTIVATE: what a job sources (cluster/worker.sh); rewritten only when it changes
+        local new="# written by setup/runner.sh; sourced by the jobs
+unset PYTHONHOME
+source \"$2\"
+export NUMBA_CACHE_DIR=\${_CONDOR_SCRATCH_DIR:-\${TMPDIR:-/tmp}}/numba_cache"
+        if [ "$(cat "$1" 2>/dev/null)" != "$new" ]; then
+            printf '%s\n' "$new" > "$1.inflight" && mv -f "$1.inflight" "$1"
+            echo "[runner] $(date) $(basename "$1") now points at $2"
+        fi
+    }
+    ACT=$(ensure_env "jobs'" "$SETUP/requirements.txt") || { echo "[runner] jobs stay in the queue"; exit 1; }
+    point "$BOX/env.sh" "$ACT"
+    # jobs that ask for a GPU get an environment with cupy as well, built when the first of them is waiting
+    if grep -lqs '"gpus": [1-9]' "$BOX"/queue/*/job.json; then
+        if GACT=$(ensure_env "GPU jobs'" "$SETUP/requirements.txt" "$SETUP/requirements-gpu.txt"); then
+            point "$BOX/env-gpu.sh" "$GACT"
+        else
+            echo "[runner] jobs that ask for a GPU would run without cupy: they stay in the queue until this is repaired"
+            mkdir -p "$BOX/held" && for j in $(grep -ls '"gpus": [1-9]' "$BOX"/queue/*/job.json); do mv "$(dirname "$j")" "$BOX/held/" 2>/dev/null; done
+        fi
     fi
-    # what every job sources (cluster/worker.sh): rewritten only when it changes, through a temporary name
-    new="# written by setup/runner.sh; sourced by every job
-    unset PYTHONHOME
-    source \"$ENV_ACTIVATE\"
-    export NUMBA_CACHE_DIR=\${_CONDOR_SCRATCH_DIR:-\${TMPDIR:-/tmp}}/numba_cache"
-    if [ "$(cat "$BOX/env.sh" 2>/dev/null)" != "$new" ]; then
-        printf '%s\n' "$new" > "$BOX/env.sh.inflight" && mv -f "$BOX/env.sh.inflight" "$BOX/env.sh"
-        echo "[runner] $(date) jobs now use $ENV_ACTIVATE"
-    fi
+    ENV_ACTIVATE=$ACT
     source "$ENV_ACTIVATE"
     PYTHONPATH="$SETUP/code" python -m rebco_ai.cluster run --box "$BOX" --work "$WORK" --executor "$EXECUTOR" --keep-days "$KEEP_DAYS"
 }
