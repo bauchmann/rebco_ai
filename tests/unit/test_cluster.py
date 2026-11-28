@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +20,11 @@ import rebco_ai
 out = pathlib.Path(os.environ["REBCO_OUT"])
 (out / "sub").mkdir()
 (out / "sub" / "result.txt").write_text(f"{os.environ['NUMBA_NUM_THREADS']} {os.environ['OMP_NUM_THREADS']} {os.environ.get('MY_SETTING')} {pathlib.Path(rebco_ai.__file__).parent.parent.name}")
+from rebco_ai.report import RunReport
+with RunReport("in_a_job", purpose="what a job's report says of the code", path=out / "report.html") as rep:
+    pass
+code = rep.rec["code"]
+(out / "code.txt").write_text(f"{rebco_ai.__version__}|{code['versions']['rebco_ai']}|{(code['rebco_ai_git'] or {}).get('commit')}")
 print("data says", pathlib.Path("data.txt").read_text().strip(), "argument", sys.argv[1])
 sys.exit(int(sys.argv[1]))
 """
@@ -51,6 +57,16 @@ def test_a_job_goes_through_the_box(tmp_path, job_files):
     assert (res / "sub" / "result.txt").read_text() == "3 3 x y code"
     log = (res / "log.txt").read_text()
     assert "data says forty-two argument 0" in log and "exit code 0" in log and "cpus=3" in log
+    # ... and the job knows which code it is: the packed copy has no installed metadata and no git, so the version
+    # and the commit of the submitting checkout travel with it, and the job's run report names both (until 0.54.1 a
+    # report made on the cluster said 'rebco_ai: "not installed"' and no commit: the cable project's finding)
+    import rebco_ai
+    from rebco_ai.report import git_state
+
+    ver, shown, commit = (res / "code.txt").read_text().split("|")
+    here = git_state(Path(rebco_ai.__file__).parent)
+    assert ver == rebco_ai.__version__ != "0+unknown" and shown.startswith(ver) and "packed for a cluster job" in shown
+    assert commit == (here["commit"] if here else "None")
     assert (box / "results" / bad / "EXIT").read_text().strip() == "7" and "exit code 7" in (box / "results" / bad / "log.txt").read_text()
     st = {j["id"]: j for j in cluster.status(box)}
     assert (st[jid]["state"], st[jid]["exit"], st[bad]["state"], st[bad]["exit"]) == ("done", "0", "failed", "7") and "exit code 0" in st[jid]["log_tail"][-1]

@@ -207,7 +207,7 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
 - [ ] N4. The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
 - [ ] N5. Cluster results as they arrive: the Pancake3D defect case at 60 x 8, the GPU far-field test (then pin
       cupy 14.2.0 in `requirements-gpu.txt`).
-- [ ] N6. Whatever the cable session reports as missing, slow or wrong in the toolkit.
+- [~] N6. (its first list, `rebco_cable/docs/TOOLKIT_REQUESTS.md`, is worked off in 0.54.2 except the slow stack of 13 824 triangles, which belongs to N4.) Whatever the cable session reports as missing, slow or wrong in the toolkit.
 - [ ] N7. If the night is long enough: the sector symmetry of the 3D iron (the tie of two cut SURFACES).
 
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry

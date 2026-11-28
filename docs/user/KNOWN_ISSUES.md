@@ -4,6 +4,45 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.54.2 (what the cable project found: reports of cluster jobs, regions for contacts, the meander's directions)
+
+Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`, 2026-11-28) and changed here.
+
+- **A run report made on the cluster did not name the code**: `rebco_ai: "not installed"`, no commit, and
+  `rebco_ai.__version__` was "0+unknown" in a job (the packed copy has no installed metadata and no git), against
+  the documentation standard. Now `cluster.submit` packs the version and the git state of the submitting checkout
+  with the code, and the package and its reports read them: the report of a job names the version and the
+  commit (and shows the diff if the checkout had uncommitted changes). **Reports of jobs submitted before 0.54.2
+  do not carry them; the commit is in the job's `job.json` (`code`).**
+- **`rebco_ai.__version__` of an editable install** was the version of the day it was installed. It is now read
+  from the checkout's own `pyproject.toml`.
+- **Helical cables: no contact between two tapes or two layers could be named**, because a contact is between two
+  mesh regions and every tape had the same two. `helical_tapes(regions="tape")` and
+  `helical_layers(regions="layer" or "tape")` number the regions per tape or layer (2 k: filaments, 2 k + 1:
+  grooves). The default is unchanged.
+- **`meander_tape`: `info["direction"]` was the direction along the meander, offered "for signed field angles".
+  That was wrong**: a signed field angle refers to the tape's crystal axes, which a laser cut does not turn.
+  `direction` is now the tape's axis; the direction along the filament is `filament_direction`. (0.54.1 was out
+  for an hour; the cable project's DTM cases have a field-independent Kc and are not affected.) New in `info`:
+  `filament_edges` (the node columns of each filament's two edges) and `offset` (the meander's displacement per
+  row).
+- **A meander filament is `wf` wide ACROSS THE TAPE.** At right angles to itself it is wf cos(angle): 0.79 wf at an
+  inclination of 38 degrees. A critical current per filament taken from wf alone is 21 % too high there.
+- **`KcFromFit(fit, signed=True)` at exactly zero field** evaluates the angle atan2(0, 0) = 0, the field in the
+  tape's plane; a fit whose self-field term keeps an angular shape then gives a value that depends on that
+  choice (the SuperOx fit at 77.5 K: 0.33 % below its value for a field along the normal). The research code did
+  the same. "Kc at zero field" of such a fit is not one number.
+- **The research cable study's regression values (its baselines G1 to G7) are not targets for this code beyond
+  what the cable project records per case**: that study took the self field for Kc(B) from point sources
+  (`TreeBS`, the trap the research notes describe), on tapes 0.1 mm apart. With this code's field the loss of a
+  flat-cable case differs by -8.6 % to +5.0 % from the research value; with a point-source field put in its place
+  by 0.01 to 0.71 %. With a constant Kc the research code is reproduced to 0.04 % (`rebco_cable/docs/BASELINES.md`).
+- **The interface for stepping a model yourself is now stated** (`USAGE.md`, the 3D section): `Model3D.step`,
+  `update_kc`, `report_setup`, `N`, `nt`, `stats` and some others are kept stable.
+- **Not looked into yet:** a stack of three tapes at 13 824 triangles (compressed, Kc(B) inside Newton) took 447 s
+  where 3456 triangles (dense) took 36 s. The field evaluation for Kc(B) is the suspect; on the wound-coil
+  benchmark it is 14 to 18 % of the run (`docs/dev/PERFORMANCE.md`).
+
 ## 0.54.1 (meander-striated tapes; held cluster jobs)
 
 - **`em3d.cables.meander_tape` and `meander_pair`**: tapes whose filaments meander (the DTM striation), the mesh

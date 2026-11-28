@@ -103,12 +103,18 @@ def test_meander_tapes_against_the_research_code():
         assert np.array_equal(mesh.region == 0, np.array(r["sc"])), name
         assert set(np.unique(mesh.region)) == ({0, 1, 2} if len(kw["centres"]) > 1 else {0, 2})
         assert set(np.unique(info["filament_of_tri"])) == {-1, *range(len(kw["centres"]))} and np.all((info["filament_of_tri"] >= 0) == (mesh.region == 0))
-        assert np.allclose(np.linalg.norm(info["direction"], axis=1), 1.0) and np.all(info["direction"][:, 1] > 0.0) and info["period"] is None
+        assert np.allclose(np.linalg.norm(info["filament_direction"], axis=1), 1.0) and np.all(info["filament_direction"][:, 1] > 0.0) and info["period"] is None
+        assert np.array_equal(info["direction"], np.tile([0.0, 1.0, 0.0], (mesh.Ne, 1)))  # the tape's axis: what a signed field angle refers to
+        # the node columns of every filament's edges: on any row they are at centre -+ wf / 2 + the meander's offset
+        for f, (a, b) in enumerate(info["filament_edges"]):
+            for j in (0, 3, len(info["ye"]) - 1):
+                x = mesh.p[j * info["rows"] + np.array([a, b]), 0] - info["offset"][j]
+                assert x == pytest.approx(np.sort(kw["centres"])[f] + np.array([-0.5, 0.5]) * kw["wf"], abs=1e-13)
         # the filaments' area: wf per filament along the whole tape, whatever the meander does
         assert mesh.area[mesh.region == 0].sum() == pytest.approx(len(kw["centres"]) * kw["wf"] * 2 * kw["B"], rel=1e-12)
     # the direction follows the centre line: where the meander is steepest it is tilted by atan(amp 2 pi / pitch)
     mesh, info = meander_tape(2.0, 8.0, [0.0], 0.5, 0.3, 4.0, ns=64)
-    assert np.abs(info["direction"][:, 0]).max() == pytest.approx(np.sin(np.arctan(0.3 * 2 * np.pi / 4.0)), rel=2e-3)
+    assert np.abs(info["filament_direction"][:, 0]).max() == pytest.approx(np.sin(np.arctan(0.3 * 2 * np.pi / 4.0)), rel=2e-3)
     # one period of an endless tape: the last row is the first (a seam), and the mesh has a period along y
     mesh, info = meander_tape(4e-3, 16e-3, [-0.6e-3, 0.6e-3], 0.8e-3, 0.4e-3, 8e-3, cf=3, cg=1, cs=1, ns=8, periodic=True)
     assert info["period"] == pytest.approx(16e-3) and len(mesh.merge) == info["rows"] and np.allclose(mesh.period, [0.0, 16e-3, 0.0])
@@ -120,7 +126,8 @@ def test_meander_tapes_against_the_research_code():
     pair, pinfo = meander_pair(4e-3, 16e-3, [-0.6e-3, 0.6e-3], 0.8e-3, 0.4e-3, 8e-3, gap=20e-6, cf=3, cg=1, cs=1, ns=8, periodic=True)
     assert pair.Ne == 2 * mesh.Ne and set(np.unique(pair.region)) == {0, 1, 2, 3, 4, 5} and np.array_equal(np.unique(pinfo["tape_of_tri"]), [0, 1])
     top = pinfo["tape_of_tri"] == 1
-    assert np.allclose(pair.cent[top, 2], 20e-6) and np.allclose(pinfo["direction"][top, 0], -pinfo["direction"][~top, 0])  # half a pitch apart: mirrored meanders
+    assert np.allclose(pair.cent[top, 2], 20e-6) and np.allclose(pinfo["filament_direction"][top, 0], -pinfo["filament_direction"][~top, 0])  # half a pitch apart: mirrored meanders
+    assert pinfo["nodes_per_tape"] * 2 == pair.N and np.allclose(pinfo["offset"][1], -pinfo["offset"][0])
 
 
 def test_endless_meander_pair_with_a_contact():
@@ -146,3 +153,27 @@ def test_endless_meander_pair_with_a_contact():
     pair, info = meander_pair(w, pitch, [0.0], 1.0e-3, 0.5e-3, pitch, gap=200e-6, cf=3, cs=1, ns=8, periodic=True)
     with pytest.raises(ValueError, match="not joined"):
         Model3D(pair, {0: laws[0], 2: laws[2], 3: laws[0], 5: laws[2]}, images=periodic_images(info["period"], 2, axis=1), contacts=[dict(regions=(0, 3), rho=1e-10, gap=300e-6)])
+
+
+def test_regions_per_tape_and_per_layer_of_helical_cables():
+    """A contact is between two mesh REGIONS, and the helical generators gave every tape the same two (filaments,
+    grooves), so that no contact between two tapes or two layers of a striated cable could be named (the cable
+    project's finding, 2026-11-28). ``regions="tape"`` / ``"layer"`` number them per tape or per layer; a contact
+    between the two layers of a small cable then builds and runs."""
+    from rebco_ai.em3d.cables import helical_layers
+
+    mesh, info = helical_tapes(2e-3, 10e-3, 3, 2, 0.8e-3, 0.1e-3, cf=2, cg=1, ns=8, regions="tape")
+    assert np.array_equal(np.unique(mesh.region), np.arange(6)) and np.array_equal(mesh.region // 2, info["tape_of_tri"])
+    plain, _ = helical_tapes(2e-3, 10e-3, 3, 2, 0.8e-3, 0.1e-3, cf=2, cg=1, ns=8)
+    assert np.array_equal(mesh.region % 2, plain.region) and np.array_equal(mesh.t, plain.t)
+    layers, linfo = helical_layers(2e-3, 10e-3, [2, 2], 2, 0.8e-3, 0.1e-3, dr=0.1e-3, cf=2, cg=1, ns=8, regions="layer", parallel="all")
+    assert np.array_equal(layers.region // 2, linfo["layer_of_tri"])
+    tapes, tinfo = helical_layers(2e-3, 10e-3, [2, 2], 2, 0.8e-3, 0.1e-3, dr=0.1e-3, cf=2, cg=1, ns=8, regions="tape")
+    assert np.array_equal(tapes.region // 2, tinfo["tape_of_tri"]) and tapes.region.max() == 7
+    with pytest.raises(ValueError, match="regions is"):
+        helical_tapes(2e-3, 10e-3, 3, 2, 0.8e-3, 0.1e-3, regions="strand")
+    laws = {r: (PowerLaw(KcConst(2e4), n=25.0) if r % 2 == 0 else Ohmic(2e-3)) for r in range(4)}
+    contacts = [dict(regions=(a, 2 + b), rho=1e-10, gap=0.15e-3) for a in (0, 1) for b in (0, 1)]
+    m = Model3D(layers, laws, images=periodic_images(linfo["period"], 2, axis=2), contacts=contacts)
+    r = m.run(lambda t: np.array([0.02 * min(t, 1.0), 0.0, 0.0]), 1.0, dt_max=0.5, record=[1.0], currents=lambda t: np.zeros(m.nt))[-1]
+    assert r["Qtr"] > 0.0 and np.all(np.isfinite(r["x"])) and len(m.contacts) == 4

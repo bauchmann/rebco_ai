@@ -72,11 +72,14 @@ def _sgrid(S, ns, extra=(), snap=0.3):
     return np.array(keep)
 
 
-def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, bridges=None, phase0=0.0, flat=0.0, helicity=1):
+def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, bridges=None, phase0=0.0, flat=0.0, helicity=1, regions="material"):
     """ntape tapes on a core of radius R (lengths in metres), one turn per ``pitch`` along z. Each tape: nfil
     filaments of width wf separated by grooves of width wg, cf and cg elements across each; ns elements along
     the tape per pitch. bridges: None, or per tape a list of (s_start, length) along the tape. helicity -1:
     the mirror image (y -> -y) with the triangles turned over, so that the normals still point outwards.
+    regions: "material" (0: filaments and bridges, 1: grooves, the same for every tape) or "tape" (tape k has the
+    regions 2 k and 2 k + 1): a contact is between two REGIONS, so a contact between two tapes needs the second
+    (``contacts=[dict(regions=(2 * i + a, 2 * j + b), ...) for a in (0, 1) for b in (0, 1)]``), and every region its law.
     Returns the mesh (regions 0: filaments and bridges, 1: grooves) and info: period (along z), tape_of_tri,
     direction (unit vector along the tape per triangle), alpha_deg, tape_width, strand_length (per pitch)."""
     Pm = 2 * np.pi * R + 2 * flat
@@ -131,13 +134,16 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
         nodes[:, 1] *= -1.0
         tris = tris[:, [0, 2, 1]]
         direction[:, 1] *= -1.0
-    mesh = SurfaceMesh(nodes, tris, np.array(region), merge=np.array(merge))
+    if regions not in ("material", "tape"):
+        raise ValueError("helical_tapes: regions is \"material\" or \"tape\"")
+    region = np.array(region) + (2 * np.array(tape_of_tri) if regions == "tape" else 0)
+    mesh = SurfaceMesh(nodes, tris, region, merge=np.array(merge))
     info = dict(period=npitch * pitch, tape_of_tri=np.array(tape_of_tri), direction=direction, helicity=1 if helicity >= 0 else -1,
                 alpha_deg=float(np.degrees(np.arctan2(sa, ca))), tape_width=W, strand_length=Sp, perimeter=Pm, nodes_across=Nu)  # fmt: skip
     return mesh, info
 
 
-def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternate=True, parallel=None, **kw):
+def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternate=True, parallel=None, regions="material", **kw):
     """Several layers of helical tapes in ONE periodic cell: layer i has counts[i] tapes on the radius
     R + i dr (an oblong core's half circles grow, its flats keep their length), wound with the first layer's
     pitch, so that all share the period and the image set; the lay angle steepens outwards. alternate: the
@@ -145,14 +151,20 @@ def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternat
     the one below. The layers interact through the full inductance of the model (no shell approximation).
     parallel: as ``SurfaceMesh`` ("all": every tape joined to every other at the cable's ends; or groups of
     tape numbers). kw: cf, cg, ns, npitch, flat as ``helical_tapes``.
+    regions: "material" (0 filaments, 1 grooves everywhere), "layer" (layer i: 2 i and 2 i + 1) or "tape" (tape k,
+    numbered through the layers: 2 k and 2 k + 1), for contacts between layers or between tapes.
     Returns the mesh and info: period, tape_of_tri (tapes numbered layer by layer, inside out), layer_of_tri,
     direction, layers (per layer its radius, tapes, helicity, alpha_deg, triangles).
     The research code's ``cable_layers.build_layers`` without its cable's dimensions."""
+    if regions not in ("material", "layer", "tape"):
+        raise ValueError("helical_layers: regions is \"material\", \"layer\" or \"tape\"")
     parts, tape, layer, direction, layers = [], [], [], [], []
     ntape = 0
     for i, n in enumerate(counts):
         h = -1 if alternate and i % 2 else 1
         m, inf = helical_tapes(R + i * dr, pitch, int(n), nfil, wf, wg, phase0=phase * i, helicity=h, **kw)
+        if regions != "material":
+            m.region = m.region + 2 * (i if regions == "layer" else inf["tape_of_tri"] + ntape)
         parts.append(m)
         tape.append(inf["tape_of_tri"] + ntape)
         layer.append(np.full(m.Ne, i))
@@ -445,8 +457,13 @@ def meander_tape(width, length, centres, wf, amp, pitch, phase=0.0, cf=8, cg=2, 
     ns: rows of cells per pitch (or give the row coordinates ``ye``). periodic=True: one period of an endless tape
     (``length`` a whole number of pitches, an even number of rows): the last row of nodes is the first, a seam.
     Returns the mesh (regions 0: filaments, 1: grooves, 2: the two edge strips) and info: period (if periodic),
-    filament_of_tri (-1 off the filaments), direction (unit vector along the meander per triangle, for signed
-    field angles), rows (nodes per row), ye.
+    filament_of_tri (-1 off the filaments); direction: the TAPE's axis per triangle (y), which is what a signed
+    field angle refers to (``Model3D(tape_direction=)``: the crystal axes do not turn with a laser cut);
+    filament_direction: the unit vector along the meander per triangle (for a filament's own critical current:
+    its width at right angles to itself is wf cos(angle), not wf); filament_edges (n, 2): the node columns of each
+    filament's two edges (node j * rows + column on row j: the difference of the stream function between the two
+    is the filament's net current at that station); offset: the meander's displacement per row; rows (nodes per
+    row), ye.
     Ported from ``striation/meander_mesh.py`` (``meander_tape``: the same nodes and triangles for width = 2)."""
     centres = np.sort(np.asarray(centres, float))
     if ye is None:
@@ -488,8 +505,12 @@ def meander_tape(width, length, centres, wf, amp, pitch, phase=0.0, cf=8, cg=2, 
         merge = np.array([[idx(i, Ny - 1), idx(i, 0)] for i in range(Nxn)])
     mesh = SurfaceMesh(nodes, np.array(tris), np.array(reg), merge=merge)
     slope = amp * 2 * np.pi / pitch * np.cos(2 * np.pi * mesh.cent[:, 1] / pitch + phase)  # dx / dy of the centre lines
-    direction = np.column_stack([slope, np.ones(mesh.Ne), np.zeros(mesh.Ne)]) / np.sqrt(1.0 + slope**2)[:, None]
-    return mesh, dict(period=float(ye[-1] - ye[0]) if periodic else None, filament_of_tri=np.array(fot), direction=direction, rows=Nxn, ye=ye)
+    along = np.column_stack([slope, np.ones(mesh.Ne), np.zeros(mesh.Ne)]) / np.sqrt(1.0 + slope**2)[:, None]
+    # per filament the node columns of its two edges (node j * rows + column is on row j), and the meander's offset per row
+    col0 = np.concatenate([[0], np.cumsum([cs] + [v for _ in centres for v in (cf, cg)])])[1::2][: len(centres)]
+    edges = np.column_stack([col0, col0 + cf])
+    return mesh, dict(period=float(ye[-1] - ye[0]) if periodic else None, filament_of_tri=np.array(fot), direction=np.tile([0.0, 1.0, 0.0], (mesh.Ne, 1)),
+                      filament_direction=along, filament_edges=edges, offset=amp * np.sin(2 * np.pi * ye / pitch + phase), rows=Nxn, ye=ye)  # fmt: skip
 
 
 def meander_pair(width, length, centres, wf, amp, pitch, gap, phase=(0.0, np.pi), parallel=None, **kw):
@@ -500,7 +521,8 @@ def meander_pair(width, length, centres, wf, amp, pitch, gap, phase=(0.0, np.pi)
     one tape against every region of the other) and each tape's materials are given by region. parallel (with
     periodic=True): "all" joins the two endless tapes at the cable's ends, which a contact between them needs
     (``SurfaceMesh.joined``). kw as ``meander_tape``.
-    Returns the mesh and info: tape_of_tri, filament_of_tri, direction, period, rows, ye.
+    Returns the mesh and info: tape_of_tri, filament_of_tri, direction (the tapes' axis), filament_direction,
+    filament_edges (node columns, per tape add k nodes_per_tape), offset (per tape and row), period, rows, ye.
     The research code's ``meander_mesh.dtm_pair`` without its three cases' dimensions."""
     parts = [meander_tape(width, length, centres, wf, amp, pitch, phase=ph, z=k * gap, **kw) for k, ph in enumerate(phase)]
     for k, (m, _) in enumerate(parts):
@@ -509,6 +531,8 @@ def meander_pair(width, length, centres, wf, amp, pitch, gap, phase=(0.0, np.pi)
     if parallel is not None:
         mesh = mesh.joined(parallel)
     info = dict(tape_of_tri=np.concatenate([np.full(m.Ne, k) for k, (m, _) in enumerate(parts)]), filament_of_tri=np.concatenate([i["filament_of_tri"] for _, i in parts]),
-                direction=np.vstack([i["direction"] for _, i in parts]), period=parts[0][1]["period"], rows=parts[0][1]["rows"], ye=parts[0][1]["ye"])  # fmt: skip
+                direction=np.vstack([i["direction"] for _, i in parts]), filament_direction=np.vstack([i["filament_direction"] for _, i in parts]),
+                filament_edges=parts[0][1]["filament_edges"], offset=np.array([i["offset"] for _, i in parts]), nodes_per_tape=parts[0][0].N,
+                period=parts[0][1]["period"], rows=parts[0][1]["rows"], ye=parts[0][1]["ye"])  # fmt: skip
     return mesh, info
 

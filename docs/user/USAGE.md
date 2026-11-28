@@ -516,8 +516,16 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   per block, `dt_restart`), as in 2D. Worth it where the time scales change during the run, not on a ramp at
   constant rate (`KNOWN_ISSUES.md`, 0.43.0).
 - Heat and quench in 3D: the section on quench below.
-- What is missing is listed in `KNOWN_ISSUES.md` (0.21.0 to 0.37.0): iron, laws with a signed field angle,
-  circuits.
+- Iron, laws with a signed field angle and circuits are there (the sections below and `KNOWN_ISSUES.md`); what is
+  missing is listed per version in `KNOWN_ISSUES.md`.
+- **Stepping the model yourself.** `run` is the usual way, but a study may need its own loop (another order of
+  the updates, a comparison with another code's scheme). These are part of the interface and are kept stable:
+  `model.N` (unknowns), `model.nt` (terminals), `model.stats` (counters), `model.update_kc(B, T=None, x=None,
+  source_currents=None)` (the critical current in a given field and state), `model.step(x_old, B_old, B_new, dt,
+  I_new=None, ...)` (one implicit step: returns the new state and an info with `newton`, `ok`, `s`, `E`),
+  `model.K(x)`, `model.energy(x)`, `model.strand_currents(x)`, `model.field_at(...)`,
+  `model.self_field_at_centroids(x)`, `model.report_setup(report)`. Names that begin with an underscore are not.
+  A change to any of the listed ones is announced in `KNOWN_ISSUES.md` under the version that makes it.
 
 ## Coupling time constants: the small-signal frequency response
 

@@ -24,6 +24,15 @@ def _write_atomic(path, text):
     os.replace(tmp, path)
 
 
+def _packed_state():
+    """The version and the git state of this checkout, for the copy that a job runs."""
+    from .. import __version__
+    from ..report import git_state
+
+    g = git_state(PACKAGE, diff_limit=100_000) or {}
+    return dict(version=__version__, packed=time.strftime("%Y-%m-%dT%H:%M:%S"), **{k: g.get(k) for k in ("root", "commit", "branch", "remote", "commit_date", "dirty", "status", "diff") if k in g})
+
+
 def _code_version():
     try:
         out = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=PACKAGE, capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL, check=False)
@@ -138,7 +147,15 @@ def submit(box, command, name="job", cpus=8, memory_gb=16.0, hours=8.0, files=()
         else:
             shutil.copy2(f, d / "payload" / f.name)
     with tarfile.open(d / "code.tgz", "w:gz") as tar:  # the package as it is here
-        tar.add(PACKAGE, arcname="rebco_ai", filter=lambda ti: None if "__pycache__" in ti.name or ti.name.endswith(".pyc") else ti)
+        tar.add(PACKAGE, arcname="rebco_ai", filter=lambda ti: None if "__pycache__" in ti.name or ti.name.endswith(".pyc") or ti.name.endswith("_packed.json") else ti)
+        # ... and what it is: the packed copy has neither installed metadata nor git, and a run report must name
+        # the version and the commit (the documentation standard). The package and its reports read this file.
+        import io
+
+        blob = json.dumps(_packed_state(), indent=1).encode()
+        ti = tarfile.TarInfo("rebco_ai/_packed.json")
+        ti.size, ti.mtime = len(blob), int(time.time())
+        tar.addfile(ti, io.BytesIO(blob))
     shutil.copy2(WORKER, d / "worker.sh")
     job = dict(id=jid, name=name, command=command, cpus=int(cpus), memory_gb=float(memory_gb), hours=float(hours), gpus=int(gpus), env=dict(env or {}),
                code=_code_version(), submitted=time.strftime("%Y-%m-%dT%H:%M:%S"), host=os.uname().nodename)  # fmt: skip

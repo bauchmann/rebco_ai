@@ -127,6 +127,18 @@ def git_state(folder, diff_limit=300_000):
     return d
 
 
+def packed_state():
+    """What ``cluster.submit`` wrote beside the package it packed for a job (``_packed.json``): the version and the
+    git state of the submitting checkout. None for an ordinary install or checkout."""
+    f = Path(__file__).resolve().with_name("_packed.json")
+    if not f.is_file():
+        return None
+    try:
+        return json.loads(f.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def versions(extra=()):
     from importlib.metadata import PackageNotFoundError, version
 
@@ -136,6 +148,11 @@ def versions(extra=()):
             out[pkg] = version(pkg)
         except PackageNotFoundError:
             out[pkg] = "not installed"
+    # A copy packed for a cluster job has no installed metadata and no git: what was packed says what runs.
+    packed = packed_state()
+    if packed is not None:
+        out["rebco_ai"] = f"{packed.get('version', 'unknown')} (packed for a cluster job from commit {str(packed.get('commit', ''))[:12] or 'unknown'}{', with uncommitted changes' if packed.get('dirty') else ''})"
+        return out
     # An editable install keeps the version it had when it was installed. The source tree says what actually ran.
     pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
     if pyproject.is_file():
@@ -193,7 +210,12 @@ class RunReport:
                                     command=sys.argv, cwd=os.getcwd())  # fmt: skip
         pkg = Path(__file__).resolve().parent
         script = Path(script) if script else (Path(sys.argv[0]).resolve() if sys.argv and sys.argv[0] and Path(sys.argv[0]).is_file() else None)
-        self.rec["code"] = dict(versions=versions(), external=dict(external_versions or {}), rebco_ai_git=git_state(pkg),
+        git = git_state(pkg)
+        if git is None and packed_state() is not None:  # a cluster job's packed copy: the submitting checkout's state
+            ps = packed_state()
+            git = {k: ps.get(k) for k in ("root", "commit", "branch", "remote", "commit_date")} | dict(dirty=bool(ps.get("dirty")), status=ps.get("status", []), diff=ps.get("diff", ""))
+            git["root"] = f"{git['root']} (packed for a cluster job at {ps.get('packed', '?')}; this is the submitting checkout)"
+        self.rec["code"] = dict(versions=versions(), external=dict(external_versions or {}), rebco_ai_git=git,
                                 script=str(script) if script else None,
                                 script_git=git_state(script.parent) if script else None)  # fmt: skip
         if self.rec["code"]["script_git"] and self.rec["code"]["rebco_ai_git"] and self.rec["code"]["script_git"]["root"] == self.rec["code"]["rebco_ai_git"]["root"]:

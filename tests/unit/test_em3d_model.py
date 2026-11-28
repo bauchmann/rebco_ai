@@ -303,3 +303,25 @@ def test_striated_tape_against_the_2d_solver():
     o3 = m3.run(lambda t: np.array([0.0, 0.0, Bf(t)]), 1.25, record=[1.25], dt_max=0.01, scheme="euler")[-1]
     assert o3["Q"] / L == pytest.approx(o2["Q"], rel=0.01)
     assert np.all(o3["I"] == 0.0) and ou["Q"] > 3.5 * o2["Q"]
+
+
+def test_interface_for_stepping_a_model_yourself():
+    """What ``USAGE.md`` promises to keep stable for a study that runs its own time loop (the cable project's
+    like-for-like comparison with the research code does): the names exist with these arguments, and a loop of
+    ``step`` is ``run`` with implicit Euler on the same steps."""
+    import inspect
+
+    law = PowerLaw(KcConst(2e4), n=25.0)
+    mesh = lambda: rect_mesh(np.linspace(-2e-3, 2e-3, 7), np.linspace(-6e-3, 6e-3, 13))
+    m = Model3D(mesh(), law)
+    for name in ("N", "nt", "stats", "step", "update_kc", "report_setup", "K", "energy", "strand_currents", "field_at", "self_field_at_centroids"):
+        assert hasattr(m, name), name
+    assert list(inspect.signature(m.step).parameters)[:5] == ["x_old", "B_old", "B_new", "dt", "I_new"]
+    assert list(inspect.signature(m.update_kc).parameters) == ["B", "T", "x", "source_currents"]
+    B = lambda t: np.array([0.0, 0.0, 0.02 * t])
+    x, dt = np.zeros(m.N + m.nt), 0.05
+    for k in range(4):
+        x, info = m.step(x, B(k * dt), B((k + 1) * dt), dt)
+        assert info["ok"] and info["newton"] >= 1 and info["s"].shape == (m.mesh.Ne,) and info["E"].shape == (m.mesh.Ne,)
+    ref = Model3D(mesh(), law).run(B, 4 * dt, dt_max=dt, dt_corner=False, scheme="euler", record=[4 * dt])[-1]
+    assert np.abs(x - ref["x"]).max() < 1e-6 * np.abs(ref["x"]).max()
