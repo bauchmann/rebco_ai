@@ -63,10 +63,12 @@ class _ScaledLU:
 class Model3D:
     """mesh: ``SurfaceMesh``. law: a sheet law (``materials.sheet``), or {region: law}.
     images: [(R, t, s)] with T(R x + t) = s T(x), from ``linalg.hmat_point.periodic_images`` / ``mirror_images``
-    (default: none). The mesh is then the fundamental domain; energies, losses and moments are of that domain.
+    / ``sector_images`` (rotations about an axis: one sector of a multipole; sheets only), joined by
+    ``combine_images`` (default: none). The mesh is then the fundamental domain; energies, losses and moments
+    are of that domain. A uniform applied field must have the symmetry of rotated images (``run`` checks it).
     near_factor, self_term, sub_factor: see ``operators.laplace_dense``.
     compress: None (dense matrices: a few thousand triangles) or a dict of options for the compressed operator
-    (``compressed.CompressedInductance``: tol, pc_factor, shift, threads, leaf, eta, pc_size; {} for the defaults). The
+    (``compressed.CompressedInductance``: tol, pc_factor, shift, threads, leaf, eta; {} for the defaults). The
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field.
     tape_direction: (Ne, 3) or (3,) or a function of the centroids: the direction ALONG the tape at every
     triangle, for laws that are not mirror symmetric in the field angle (a measured fit with a tilted ab peak,
@@ -196,7 +198,7 @@ class Model3D:
         self.compressed = compress is not None
         if self.compressed:
             opt = dict(compress)
-            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "pc_size"}
+            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta"}
             if bad:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
             self.pc_factor, self.pc_shift = float(opt.pop("pc_factor", 2.0)), bool(opt.pop("shift", True))
@@ -1409,13 +1411,22 @@ class Model3D:
         bps = sorted({t_start, t_end, *[b for b in breakpoints if t_start < b < t_end], *([r for r in record if t_start < r < t_end] if record is not None else [])})
         rec_set = set(np.round(record, 9)) if record is not None else set()
         Bf = (lambda t_: np.zeros(3)) if B is None else (lambda t_: np.asarray(B(t_), float))
-        if B is not None and not self.images.diagonal:
-            # a sector: the image m sees the field s R^T B, so a uniform field must satisfy s R B = B for every image
+        if B is not None and self.images.n > 1:
+            # The image m sees the field s R^T B, so a uniform field must satisfy s R B = B for every image, or the
+            # model is that of another problem. Refused for rotated images (a sector); a warning for mirrors, where
+            # the check came later (0.51.0) than the feature.
             for t_ in sorted({t_start, t_end, 0.5 * (t_start + t_end), *[b for b in breakpoints if t_start < b < t_end]}):
                 if self.images.field_mismatch(Bf(t_)) > 1e-9:
-                    raise ValueError(f"Model3D.run: the uniform field {Bf(t_).tolist()} T at t = {t_:g} s does not have the symmetry of the rotated images "
-                                     "(s R B = B for every image: along the axis of a periodic sector, across the axis of a dipole's antiperiodic "
-                                     "one, none for a quadrupole). Drive a sector model by sources that have the symmetry.")  # fmt: skip
+                    msg = (f"Model3D.run: the uniform field {Bf(t_).tolist()} T at t = {t_:g} s does not have the symmetry of the images "
+                           "(s R B = B for every image: along the axis of a periodic sector, across the axis of a dipole's antiperiodic one, "
+                           "none for a quadrupole; for a mirror plane with s = +1 only the components in the plane, with s = -1 only the "
+                           "one along its normal).")  # fmt: skip
+                    if not self.images.diagonal:
+                        raise ValueError(msg + " Drive a sector model by sources that have the symmetry.")
+                    import warnings
+
+                    warnings.warn(msg + " The result is not that of this uniform field.", stacklevel=2)
+                    break
         If = (lambda t_: np.zeros(self.nt)) if currents is None else (lambda t_: np.asarray(currents(t_), float).reshape(self.nt))
         ns = len(self.sources)
         Sf = (lambda t_: np.zeros(ns)) if source_currents is None else (lambda t_: np.asarray(source_currents(t_), float).reshape(ns))

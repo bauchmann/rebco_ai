@@ -483,6 +483,7 @@ class VolumeModel:
         self.stats = dict(gmres=0, solves=0)
         self._lu = None
         self.time_tol = 1e-8  # of the linear solves in ``run``, relative to the right-hand side
+        self.refactor = 1.5  # the preconditioner is factorised again when c = (a0 / dt) has moved by this factor
 
     def Lv(self, v):
         return self.op.apply(v) if self.compressed else self.L @ v
@@ -564,7 +565,7 @@ class VolumeModel:
             return sl.lu_solve(self._lu[1], rhs, check_finite=False)
         from ..linalg.gmres import fgmres
 
-        if self._lu is None or max(c / self._lu[0], self._lu[0] / c) > 1.5:
+        if self._lu is None or max(c / self._lu[0], self._lu[0] / c) > self.refactor:
             self._lu = (c, _spd_factor(self.R + c * self.op.Lnear))
             self.stats["factorisations"] += 1
         A = lambda v: c * self.op.apply(v) + self.R @ v

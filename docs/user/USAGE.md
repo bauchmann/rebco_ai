@@ -413,6 +413,13 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - `images=periodic_images(period, K, axis=1)` or `mirror_images("x", signs=[1.0])` (from
   `rebco_ai.linalg.hmat_point`); `rect_mesh(..., periodic=True)` is one period of an endless strip, whose
   second edge is a terminal: `model.run(None, t_end, currents=lambda t: np.array([I(t)]))`.
+- A sector of a magnet: `images=sector_images(4)` (a quadrupole: four sectors, the current changing sign from one
+  to the next; `sector_images(6)` a sextupole, `sector_images(2)` a dipole, `sector_images(3, antiperiodic=False)`
+  three alike), about the z axis through the origin. The mesh is ONE sector; losses, energies and moments are
+  that sector's. With a mirror plane inside the sector or a period along the axis:
+  `combine_images(sector_images(4), mirror_images("z", signs=[-1.0]))`. Drive it by `sources=` that have the
+  symmetry as a whole (all the coils, with their signs): a uniform field has it only along the axis of a periodic
+  sector or across the axis of a dipole, and `run` refuses any other.
 - Cables: `em3d.cables.helical_tapes` (one layer) and `helical_layers(R, pitch, [3, 3, 4], nfil, wf, wg,
   dr=1e-4, parallel="all")` (several layers in one periodic cell, alternating helicity). Every tape is a strand
   with its own current: `currents=lambda t: np.array([...])`, one per strand. `parallel="all"` (or groups of

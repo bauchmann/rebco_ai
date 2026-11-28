@@ -157,7 +157,7 @@ loss runs and the cable cases G1 to G7.
       FiQuS's input on disk, its length from the mesh count.) Pancake3D: the terminal tubes' resistance and the transition notch in the benchmark
 - [x] 4. (measured, not built: the preconditioned inductance has N / 45 outlying eigenvalues, 89 at 4560 unknowns and 219 at
       9120, so about a thousand at 45 600: a few dozen recycled vectors cannot do it. KNOWN_ISSUES 0.50.0.) 2D speed at 45 600 unknowns: deflation
-- [~] 5. (2D done, 0.50.0: `Images.sector`. 3D: planned in `SECTOR_SYMMETRY.md`, not built.) Sector symmetry for the sheets, 2D and 3D
+- [x] 5. (2D: 0.50.0, `Images.sector`. 3D: 0.51.0, `sector_images`; `SECTOR_SYMMETRY.md` says what is not built: sheets across the cut.) Sector symmetry for the sheets, 2D and 3D
 - [x] 6. (`docs/dev/SECTOR_SYMMETRY.md`, with two questions for the owner.) Sector symmetry for the iron: a written proposal only
 - [x] 7. (0.49.0) The T² cable generator into `em3d.cables`
 - [x] 8. (asked while away: "needle elements", a colleague's note.) `kernels.needles`, `Model3D(pair_rule="extruded")`: 0.49.0.
@@ -165,9 +165,14 @@ loss runs and the cable cases G1 to G7.
       loop; KNOWN_ISSUES 0.50.1), found by the preconditioner comparison below.
       Open from the note: a needle-aware far field, block-Toeplitz straights. The preconditioner pattern by width
       is measured (see PERFORMANCE): it loses to the pattern by edge on a stack.
-- [ ] 9. (asked while away) Speed benchmarks against FiQuS, RAT and RAT-EC, 3D first: FiQuS's times are on disk (ramp 5332 s,
-      defect 3.1 h, 4 cores on lxplus); ours on the same batch system waits for 1. RAT-EC: its validation cases run in a
-      Docker image on HTCondor (GPU); not started, needs the owner's go-ahead to run that image
+- [~] 9. (asked while away; the owner, later the same day: "feel free to run any benchmark cases you would like; you can also
+      download from the rat and fiqus gitlab whatever suits you") Speed benchmarks against FiQuS, RAT and RAT-EC, 3D first.
+      FiQuS: its times are on disk (ramp 5332 s, defect 3.1 h, 4 cores on lxplus); ours on 4 threads of the Mac are in
+      PERFORMANCE (300 s at 30 x 4, 1077 s at 30 x 8); the equal-mesh, equal-machine run waits for 1.
+      RAT-EC: its paper (arXiv 2610.21315) has the times of its sphere, ring and TEAM 7 cases on a 64-core node with a GPU.
+      The sphere case is run here on the same definition (`profile_3d/sphere.py`): per step this code is slower
+      (PERFORMANCE). Open: the levers found there (linear tolerance, H-matrix tolerance, refactorisations), TEAM 7 in the
+      time domain (`profile_3d/team7.py transient=5`), the ring, and the same on a batch node.
 
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
 

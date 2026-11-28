@@ -14,7 +14,7 @@ quadrupole 4, sextupole 6. Only one sector is then modelled. A mirror plane insi
 | 2D sheets, Cartesian, dense and compressed | **done, 0.50.0**: `kernels.log2d.Images.sector(n, antiperiodic=True, mirror=None)`; a quadrupole and a sextupole on one sector against the full cross-section written out, loss, energy and harmonics to 1e-7 (`tests/unit/test_em2d_sector.py`) |
 | 2D iron | **refused with a message. Proposal below, to be agreed** |
 | 2D axisymmetric | not applicable: the rotation about the machine axis is the metric itself |
-| 3D sheets | **not built. Plan below; no formulation question** |
+| 3D sheets | **done, 0.51.0**: `linalg.hmat_point.sector_images(n, antiperiodic)`, `combine_images` with a mirror or a period; dense and compressed, the field of the image currents; one sector against all sectors, 1e-10 dense and 1e-7 compressed (`tests/unit/test_em3d_sector.py`). Not: sheets that cross the cut, contacts across it, a volume conductor |
 | 3D iron | not built: it has no images of any kind yet (mirrors come first) |
 | 3D longitudinal period | exists since 0.22.0 (`periodic_images`), with strands joined across it since 0.45.0 |
 
@@ -26,30 +26,30 @@ Galerkin matrix is the sum over the images of the kernel between an element and 
 In 2D the current is a scalar (along z), so a rotated image is a turned segment with a sign: nothing else changes,
 and the test is the full cross-section written out.
 
-## 3D sheets: the plan
+## 3D sheets: as built (0.51.0)
 
-In 3D the current is a vector in the surface, and a rotation turns its components. For a rotation by phi_m about
-z with sign s_m, the energy of the image pair is
+In 3D the current is a vector in the surface, and a rotation turns its components. The image m of a current K is
+T_m K with T_m = s_m det(R_m) R_m (for mirrors and translations T is diagonal: the weights per component that were
+there before). The energy of an image pair is K . (T_m K') G_m, G_m = 1 / |x - R_m x' - t_m|, so the pair of
+components (c, d) has its own scalar kernel with the weights T_m[c, d]:
 
-    s_m [ cos(phi_m) (Kx Kx' + Ky Ky') + sin(phi_m) (Ky Kx' - Kx Ky') + Kz Kz' ] G_m,      G_m = 1 / |x - R_m x'|.
+    M = mu0 / (4 pi) sum_cd Wc^T P^cd Wd,      P^dc = (P^cd)^T      (the images are a group).
 
-So where the code has one scalar operator per Cartesian component (the images weighted by the diagonal of their
-map, `operators.Images.W`), a sector needs three scalar operators, with the image weights s cos(phi), s sin(phi)
-and s, and the product
-
-    M = Wx^T Pc Wx + Wy^T Pc Wy + Wy^T Ps Wx - Wx^T Ps Wy + Wz^T Pz Wz.
-
-What has to change, all of it mechanical:
-- `operators.Images`: accept maps that are a rotation about one axis (now: diagonal maps only);
-- `linalg.hmat_point`: bounding boxes of turned clusters (the admissibility test), the symmetric storage's check
-  that the image set holds every inverse (it does: the rotations form a group);
-- `operators.inductance_dense`, `CompressedInductance.apply_currents` and `near_matrix`, `MixedDense` /
-  `MixedCompressed`: the cross terms between x and y;
-- `field.SheetField`: the field of the image currents is the turned field;
-- the model: a uniform applied field is not symmetric under the rotation unless it is along the axis, so with a
-  sector the excitation must be coils that have the symmetry themselves (or the axial field); moments likewise.
-Test as in 2D: one sector with images against the n sectors written out, a quadrupole coil end.
-Estimated at a day's work with its tests. Not started.
+For a rotation about z: P^xx = P^yy with s cos(phi), P^zz with s, and P^xy = -P^yx with -s sin(phi), an
+antisymmetric matrix. What was changed:
+- `operators.Images`: any orthogonal map; `T`, `cross` (the coupled pairs), the check that every map's inverse is
+  there with the same sign (the symmetry of M rests on it), `field_mismatch(B)`;
+- `operators.laplace_dense` / `inductance_dense`: the kernels of the pairs;
+- `CompressedInductance`: a kernel per distinct set of weights of a pair, one H-matrix (not symmetric) serving
+  (c, d) and, where the weights are opposite, (d, c) with a sign; its sparse near part made exactly antisymmetric;
+  the preconditioner's near matrix with the same terms, symmetrised;
+- `field.SheetField`: the image currents are T_m K (they were weighted per component);
+- `linalg.hmat_point` needed nothing: its kernels, cluster boxes and the test for symmetric storage were written
+  for general maps already;
+- the model: a uniform applied field is refused unless s R B = B for every image; iron and a volume conductor are
+  refused.
+Not built: a sheet that crosses the cut between two sectors (its stream function would have to be tied across,
+as a periodic seam is along a period), contacts across the cut, a volume conductor with rotated images.
 
 ## 2D iron: proposal (a formulation step: nothing is built until it is agreed)
 

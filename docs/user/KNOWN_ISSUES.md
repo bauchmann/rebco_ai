@@ -4,6 +4,38 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.51.0 (sector symmetry for the 3D sheets)
+
+- **`linalg.hmat_point.sector_images(n, antiperiodic=True, axis=2)`** with `Model3D(images=...)`: one sector of
+  2 pi / n of an arrangement that maps onto itself under the rotation, the current changing sign from sector to
+  sector or keeping it. A rotation turns the components of the image current, so besides the kernels per component
+  the inductance has one for the pair (x, y), with the weights -s sin(k 2 pi / n); in the compressed operator it
+  is a third H-matrix, not symmetric, that serves (y, x) with the other sign. One sector against all sectors
+  written out as one mesh: the dense operator to 1e-12 (quadrupole, sextupole, three periodic, with a mirror in z,
+  along a period); a quadrupole sector driven by four loops and three periodic patches in an axial field ramp:
+  loss, state and field to 1e-10 dense and 1e-7 compressed (H-matrix tolerance 1e-9). The neighbours are worth 8
+  to 16 % of the loss in those cases, and the coupling of x and y 0.03 to 1 % of the product.
+- **A uniform applied field must have the symmetry itself** (s R B = B for every image): along the axis of a
+  periodic sector, across the axis of the antiperiodic sector of a dipole (n = 2), and none for a quadrupole or
+  higher. `run` raises otherwise. **With mirrors the same condition holds and was never checked; since 0.51.0
+  `run` warns**: a mirror plane with s = +1 (the stream function even) admits the field components in the plane,
+  one with s = -1 the component along its normal. A field without the symmetry gives the answer of another
+  problem. (A warning, not an error, because the check is newer than the feature; the existing tests satisfy it.)
+- **Sources are not imaged**: give `sources=` the whole arrangement of coils with their signs. A source that
+  lacks the symmetry gives the answer of a different problem without a word.
+- **Not with iron, not with a volume conductor** (both refused with a message), and contacts between sheets are
+  found inside the sector only: a contact across the cut between two sectors does not exist for the model. A
+  sheet that crosses the cut (a coil around the axis) is not supported: the stream function is not tied across.
+- **A triangle whose centroid lies on the axis** is its own image at zero distance: do not mesh across the axis.
+- **On a flat sheet the coupling of x and y is identically zero** (the kernel is antisymmetric and the two
+  components are proportional), so a test on flat tapes does not test it; the tests use a curved patch.
+- **`compress=dict(pc_size="width")` is gone** (it existed in 0.50.0 only): measured on stacks of needle tapes it
+  needs 4 to 60 times the iterations of the pattern by edge, with GMRES failures (`docs/dev/PERFORMANCE.md`). For
+  a lean preconditioner on needles use `compress=dict(pc_factor=0.5)`.
+- **The volume solver against RAT-EC's sphere case** (`docs/dev/PERFORMANCE.md`): per step and unknown it is
+  slower than RAT-EC's published times, on 4 laptop threads against 64 cores and a GPU; the levers are listed
+  there. Its preconditioner is factorised as a symmetric matrix since 0.50.1 (2.6 times faster).
+
 ## 0.50.1 (a wrong inductance with the extruded rule on stacked needle tapes: fixed)
 
 - **`pair_rule="extruded"` (0.49.0, 0.50.0) on tapes that lie on top of each other with the same mesh gave wrong
