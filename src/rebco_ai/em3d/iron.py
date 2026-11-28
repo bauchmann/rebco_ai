@@ -441,6 +441,9 @@ class Iron3D:
             while stack and consistent:
                 i = stack.pop()
                 for j, sg in zip(adj.indices[adj.indptr[i] : adj.indptr[i + 1]], np.sign(adj.data[adj.indptr[i] : adj.indptr[i + 1]]), strict=True):
+                    if sg == 0.0:  # an edge of the mesh and a tie of the other sign between the same two nodes
+                        consistent = False
+                        break
                     if sign[j] == 0.0:
                         sign[j] = sign[i] * sg
                         stack.append(j)
