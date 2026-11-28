@@ -4,6 +4,47 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.46.0 (Kc(B) inside the 3D Newton iteration; heat across a periodic seam; a resolved layer in 3D)
+
+- **Kc is now inside the Newton iteration in 3D (`model.kc_in_newton = True`, the default).** Every residual
+  is taken with Kc in the field of its own state, so a converged step has Kc at the new state, not at an
+  extrapolated one. **This changes every 3D result with a field-dependent law, towards the converged
+  answer.** Measured against Kc converged to 1e-7, loss of a field ramp and hold in 48 steps:
+
+  | scheme | strip, 4608 triangles | stack of 8 tapes, 3200 triangles |
+  |---|---|---|
+  | until now: one solve, Kc extrapolated | -6.5e-4, 276 Newton, 10.3 s | -6.3e-5, 294 Newton, 12.6 s |
+  | `kappa_iters = 2` | -4.1e-5, 427 Newton, 15.1 s | -9.4e-5, 383 Newton, 14.6 s |
+  | inside Newton, `kc_newton_tol` 1e-4 (default) | +1.3e-6, 271 Newton, 10.3 s | -5.9e-7, 269 Newton, 13.7 s |
+  | inside Newton, 1e-5 | -8e-8, 314 Newton, 11.7 s | +2.2e-7, 302 Newton, 15.2 s |
+
+  So the default costs what the old one did and is some hundred times closer. What it adds is one evaluation
+  of the sheets' field per residual (per Newton iteration and per line-search trial).
+- **The Jacobian leaves dKc/dx out** (2D has it). The last iterations therefore converge linearly, at the
+  rate of the self field's hold on Kc, and the iteration stops at max |dK| / Kc < `kc_newton_tol` (1e-4)
+  instead of 1e-8. **The energy identity of a step then closes to about 1e-6, not to rounding**: set
+  `model.kc_newton_tol = 1e-9` where a balance is the check (a third more Newton iterations).
+- **Where it does not apply:** with a network (`run(network=)`) and with the primal-dual Newton
+  (`model.newton = "pd"`) the old scheme runs (Kc at the extrapolated state, `kappa_iters` passes). If the
+  iteration with Kc inside fails, the step is redone the old way (`model.stats["kc_fallbacks"]`; none seen
+  so far). `model.kc_in_newton = False` gives the old scheme everywhere, e.g. to reproduce the research
+  code, which lags Kc.
+- **Not measured:** a wound stack near its critical current (the Pancake3D ramp stays far below it; there
+  the two schemes give the same numbers).
+- **Heat across a periodic seam.** `Conduction.on_model` on an endless mesh was refused until now (its
+  elements across the seam did not lie on their triangles: the heat node of a seam stands for its image a
+  period away). `thermal.Block(coords=)` gives such elements their own corners. A temperature wave along an
+  endless strip decays at the endless strip's rate (-1.0 % on 16 cells), and an endless ohmic strip under
+  transport current warms uniformly, the heat model storing the loss to 1e-9. Heat needs no images:
+  conduction is local.
+- **A resolved layer between two surfaces, in 3D** (`Interface(face_face(...), layer=, n_layer=)`): tested now
+  as in 2D, two copper shells across 150 um of Kapton, one pulsed: 1.69 / 0.24 / 0.065 K off the line
+  reference with 1 / 4 / 8 sub-layers. **Still so:** the Joule heat of an electric contact goes half to each
+  face, not into the interior of a resolved layer.
+- **Corrected from 0.45.0:** `helical_tapes` refused bridges that leave an odd number of cells along a tape
+  (the 31 mm sample of the SCSC benchmark). Such a mesh is valid (two rows of cells with the same diagonals
+  at the seam) and is the research code's; it is accepted now.
+
 ## 0.45.0 (cables: tapes joined at the ends, several layers, the SCSC samples with bridges)
 
 - **`SurfaceMesh(parallel=)`, `mesh.joined("all" | [[0, 1, 2], ...])`, `helical_layers(..., parallel=)`**: the
@@ -50,8 +91,21 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   normal); `angle_plane="transverse"` is the research code's convention (the angle of the components
   across the tape and along the normal, with all of |B|), which treats a field along the tape as if it
   stood where the rest stands. They differ on helical cables; neither is measured here.
+- **The bridged samples' time constants** (sweep at 0.15 mT, Debye fit, 2 elements per filament, the grooves'
+  resistance as calibrated on the sample without bridges; `docs/dev/profile_3d/scsc.py tau cf=2 bridges=...`):
+
+  | bridges every | triangles | tau here | measured | research code | geometry factor here / measured | points off one Debye curve by up to |
+  |---|---|---|---|---|---|---|
+  | 31 mm (31.2) | 58 638 | 17.5 us | 19 us | 17.0 us | 3.76e-5 / 3.5e-5 m^2 | 19 % |
+  | 21 mm (20.1) | 25 404 | 15.6 us | 19 us | 14.7 us | 3.56e-5 / 3.5e-5 | 7 % |
+  | 11 mm (11.1) | 42 456 | 20.4 us | 19 us | 18.2 us | 3.70e-5 / 3.5e-5 | 28 % |
+
+  Within 8 to 18 % of the measured value, and not monotonic in the interval, as in the research code's runs
+  (which differ from these by the calibration of the grooves and the radius). **With bridges the response
+  is not one Debye curve**: the bridges close loops over several filaments with their own, longer time
+  constants, and a single fitted tau depends on the frequencies swept. Sweeps: 144, 180 and 618 s.
 - **Not done:** the measured losses of the bridged samples (the plot of slide 22 has not been read for
-  them); the cable study's regression cases G1 to G7, which need the stack and Roebel generators and the
+  them), and no loss run of a bridged sample here; the cable study's regression cases G1 to G7, which need the stack and Roebel generators and the
   field-angle fit (later items of the list).
 
 ## 0.44.0 (3D iron and permanent magnets)
@@ -420,9 +474,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **The fixed point is accepted as it stands after `couple_it` passes** (4), as in 2D. Near a runaway it may
   not have converged to `couple_tol`: `model.stats["thermal_unconverged"]` counts those steps (3 of 69 on the
   quench above). `dT_max` is the only step control from the thermal side.
-- **Not tested:** the thermal coupling with periodic images or with a seam in the mesh (the heat model is of
-  the fundamental domain, its two ends not joined; `on_model` gives the slave nodes of a seam their master's
-  temperature, untested), with Kc(B) in the self field, with coils as sources, with holes.
+- (Seams: done in 0.46.0.) **Not tested:** the thermal coupling with Kc(B) in the self field, with coils as sources, with holes.
 - **Not ported:** the research code's magnet drivers (`esc3d_heat`, `pancake3d_heat`: applications, D7). The
   FiQuS Pancake3D benchmark needs, besides what is here, the spiral winding mesh (`pancake3d_geom`), the
   SuperPower fit (to be published with that benchmark only) and a supply circuit or terminals for 130 A.
@@ -708,7 +760,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   its Kc(B) had. Options through `Model3D(field=dict(near_factor=, theta=))`.
 - **Cost:** 18 bytes per near pair (48 MB at 12 288 triangles, 256 MB at 57 600), set-up 1.1 s and 6 s, one
   evaluation 7 ms and 41 ms (research code: 123 ms and 656 ms at its looser opening).
-- **Kc is not inside the Newton iteration in 3D** (it is in 2D). It is evaluated at the state extrapolated to
+- (Since 0.46.0 it is, by default, without the Jacobian's term.) **Kc is not inside the Newton iteration in 3D** (it is in 2D). It is evaluated at the state extrapolated to
   the end of the step, and where there is no extrapolation (first step, after a breakpoint) the step is solved
   up to 3 times with Kc updated in between (`kappa_iters_corner`). The error against a Kc converged in every
   step is second order in the step: AC transport current at 0.7 Ic with 62 / 125 / 250 steps per period

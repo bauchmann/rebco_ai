@@ -298,6 +298,12 @@ class Model3D:
         # than kappa_tol. One solve where there is an extrapolation; kappa_iters_corner where there is none (the
         # first step and the one after every breakpoint, where Kc would lag by a whole step).
         self.kappa_iters, self.kappa_iters_corner, self.kappa_tol = 1, 3, 1e-3
+        # Kc inside the Newton iteration (``kc_in_newton = True``; primal Newton without a network): every residual is
+        # taken with Kc in the field of ITS state, so the converged step has Kc at the new state exactly. The
+        # Jacobian leaves dKc/dx out, so the last iterations converge linearly, at the rate of the self field's
+        # hold on Kc; the iteration stops at max |dK| / Kc < kc_newton_tol.
+        self.kc_in_newton, self.kc_newton_tol = True, 1e-4
+        self._kc_live = None
         self.kc_extrapolate = True
         self.T_elem = None
         self.predictor_fractions = (1.0, 0.5, 0.25, 0.0)  # of the extrapolation, tried at the start of a step; () = all of it
@@ -917,7 +923,14 @@ class Model3D:
         x = self._start(x_old, x_last, x_guess, rhs0, dt, I_new)
         n0 = float(np.linalg.norm(rhs0[:N]))
 
+        live = self._kc_live
+        if live is not None:
+            tol = max(tol, self.kc_newton_tol)
+
         def res(xx, Mx):
+            if live is not None:
+                self.update_kc(live[0], x=xx, source_currents=live[1])
+                self.stats["kc_evaluations"] = self.stats.get("kc_evaluations", 0) + 1
             F, J, s, E = self.resistive(xx)
             lin = self._lin(xx)
             # the linear part is a sum of terms that cancel (rho J against grad V): its size is that of its parts
@@ -925,6 +938,9 @@ class Model3D:
             return Mx + F + rhs0 + lin, J, s, E, float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + n0)
 
         def fnorm(xx, Mx):  # the norm of the residual alone: no Jacobian, no product with M
+            if live is not None:
+                self.update_kc(live[0], x=xx, source_currents=live[1])
+                self.stats["kc_evaluations"] = self.stats.get("kc_evaluations", 0) + 1
             return float(np.linalg.norm((Mx + self._F(self.law(self.g(xx))[0]) + rhs0 + self._lin(xx))[:N]))
 
         Mx = self.Mv(x - x_old) / dt
@@ -1528,8 +1544,19 @@ class Model3D:
                     fr = flux_rate + fi
                     for kit in range(n_pass):
                         if net is None:
-                            xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=fr)
+                            inside = self.kc_in_newton and self.self_field and self.newton != "pd"
+                            self._kc_live = (B1, S1) if inside else None
+                            try:
+                                xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=fr)
+                            finally:
+                                self._kc_live = None
                             S_now = S1
+                            if inside and info["ok"]:
+                                break  # Kc is that of xn already
+                            if inside:  # the iteration with Kc inside did not converge: the passes, from the extrapolated Kc
+                                self.stats["kc_fallbacks"] = self.stats.get("kc_fallbacks", 0) + 1
+                                self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
+                                xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=fr)
                         else:
                             xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zc, x_guess=xg, x_last=x, I_guess=Ig, flux_rate=fi,
                                                                        source_flux_rate=None if fe is None or not ns else (bi_new - bio)[nd_:] / he)  # the sources' and electrodes' own flux is the network step's

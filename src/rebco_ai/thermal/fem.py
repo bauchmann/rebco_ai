@@ -88,10 +88,16 @@ def simplex_geometry(p, el):
 class Block:
     """el (ne, d+1): node indices into the model's node array; law: a thermal law; weight: scalar or (ne,)
     (see the module text); axis: None or (ne, 3) unit vectors (``law.k_perp`` along the axis, ``law.k`` across
-    it); axisym: revolve about the machine axis, coordinates (z, r)."""
+    it); axisym: revolve about the machine axis, coordinates (z, r).
+    coords: (ne, d+1, 2 or 3), the elements' own corner coordinates where they are not those of their nodes: an
+    element across a periodic seam has a node that stands for its image one period away (the node's
+    temperature is shared, the element is where it is). Default: the nodes' coordinates."""
 
-    def __init__(self, el, law, weight=1.0, axis=None, name="", axisym=False):
+    def __init__(self, el, law, weight=1.0, axis=None, name="", axisym=False, coords=None):
         self.el = np.asarray(el, np.int64)
+        self.coords = None if coords is None else np.asarray(coords, float)
+        if self.coords is not None and self.coords.shape[:2] != self.el.shape:
+            raise ValueError("coords: one point per element corner, (ne, d + 1, 2 or 3)")
         self.ne, self.m = self.el.shape
         self.d = self.m - 1
         self.law, self.name = law, name or getattr(law, "name", "block")
@@ -113,19 +119,27 @@ class Block:
         17 % for an element as wide as its radius. The shares stay positive, so the maximum principle holds."""
         if not self.axisym:
             return np.full((self.ne, self.m), 1.0 / self.m)
-        r = np.asarray(p, float)[self.el, 1]
+        r = self.corners(p)[:, :, 1]
         rbar = r.mean(axis=1)
         if np.any(r < 0.0) or np.any(rbar <= 0.0):
             raise ValueError("axisymmetric elements must lie at r >= 0 with a positive mean radius (column 1 is r)")
         return (r + self.m * rbar[:, None]) / (self.m * (self.m + 1) * rbar[:, None])
 
+    def corners(self, p):
+        """(ne, d+1, 3): the elements' corner coordinates (their own if given, else their nodes')."""
+        c = np.asarray(p, float)[self.el] if self.coords is None else self.coords
+        return c if c.shape[2] == 3 else np.concatenate([c, np.zeros(c.shape[:2] + (1,))], axis=2)
+
     def _setup(self, p):
-        G, meas = simplex_geometry(p, self.el)
+        if self.coords is None:
+            G, meas = simplex_geometry(p, self.el)
+        else:
+            G, meas = simplex_geometry(self.corners(p).reshape(-1, 3), np.arange(self.el.size).reshape(self.el.shape))
         self.meas = meas
         self.vol = meas * self.weight
         if self.axisym:
             # 2 pi rbar is exact for the stiffness: P1 gradients are constant and int 2 pi r = 2 pi rbar meas
-            self.vol = self.vol * (2.0 * np.pi * np.asarray(p, float)[self.el, 1].mean(axis=1))
+            self.vol = self.vol * (2.0 * np.pi * self.corners(p)[:, :, 1].mean(axis=1))
         self.S = self.vol[:, None, None] * np.einsum("eac,ebc->eab", G, G)
         if self.axis is not None:
             Ga = np.einsum("eac,ec->ea", G, self.axis)
@@ -541,9 +555,9 @@ class HeatModel:
             sheets, polys = {}, {}
             for b in self.blocks:
                 if b.d == 1:
-                    sheets[b.name] = self.p[b.el][:, :, :2]
+                    sheets[b.name] = b.corners(self.p)[:, :, :2]
                 elif b.d == 2:
-                    polys[b.name] = list(self.p[b.el][:, :, :2])
+                    polys[b.name] = list(b.corners(self.p)[:, :, :2])
             for f in self.ifaces:
                 seg = np.stack([self.p[f.na].mean(axis=1)[:, :2], self.p[f.nb].mean(axis=1)[:, :2]], axis=1)
                 sheets[f"{f.name} (pairs, centre to centre)"] = seg

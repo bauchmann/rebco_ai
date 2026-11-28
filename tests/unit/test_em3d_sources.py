@@ -61,8 +61,11 @@ def test_helmholtz_pair_is_a_uniform_field_for_a_small_strip():
     kw = dict(record=[0.25, 0.75], dt_max=0.025)
     a = Model3D(mesh(), law, sources=helmholtz(R))
     assert np.allclose(a.src_B.sum(axis=0), [0.0, 0.0, Bc], rtol=0, atol=1e-5 * Bc)
+    a.kc_newton_tol = 1e-9  # the default 1e-4 (Kc inside the Newton iteration) closes the energy identity below to 1e-6 only
     ra = a.run(None, 0.75, source_currents=I, **kw, scheme="euler")
-    rb = Model3D(mesh(), law).run(lambda t: np.array([0.0, 0.0, Bc * I(t)[0]]), 0.75, **kw, scheme="euler")
+    b = Model3D(mesh(), law)
+    b.kc_newton_tol = 1e-9
+    rb = b.run(lambda t: np.array([0.0, 0.0, Bc * I(t)[0]]), 0.75, **kw, scheme="euler")
     for u, v in zip(ra, rb, strict=True):
         assert np.max(np.abs(u["T"] - v["T"])) < 1e-5 * np.abs(v["T"]).max()
         assert u["Q"] == pytest.approx(v["Q"], rel=1e-5) and u["Wext"] == pytest.approx(v["Wext"], rel=1e-5)

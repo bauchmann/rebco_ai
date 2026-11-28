@@ -99,7 +99,9 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
         br = [] if bridges is None else bridges[k]
         se = _sgrid(S, ns * npitch, [e for s0, ln in br for e in (s0, s0 + ln)])
         Ns = len(se) - 1
-        if Ns % 2:
+        if Ns % 2 and not br:
+            # (with bridges the count is what their ends make it; an odd one leaves two rows of cells with the same
+            # diagonals at the seam, which is a valid mesh: the research code's, and 0.45.0 refused it)
             raise ValueError("an odd number of cells along a tape: the alternating diagonals do not close at the seam")
         Sg, Ug = np.meshgrid(se, un, indexing="ij")
         xi = phase0 * R + Pm * k / ntape + Sg * sa + Ug * ca

@@ -110,7 +110,8 @@ def test_endless_strip_with_a_uniform_current():
 
 def test_strip_with_a_kim_law_in_its_own_field_against_the_2d_solver():
     """A 4 mm tape whose self field at Ic (mu0 Kc / 2 = 12 mT) is comparable with the law's B0 = 20 mT:
-    transport current ramped to 0.6 Ic0 and held. The 2D solver has Kc(B(K)) inside its Newton iteration; the
+    transport current ramped to 0.6 Ic0 and held. The 2D solver has Kc(B(K)) inside its Newton iteration; so has
+    the 3D model since 0.46.0 (the end of this test). Before, and still with ``kc_in_newton = False``, the
     3D model evaluates Kc at the extrapolated state (and solves a step up to three times, Kc updated in between,
     where it has no extrapolation: the first step and the one after the corner).
     Loss per length: measured -0.1 % and -0.2 % (end of ramp, end of hold) with a chain of 70 mm. Without the
@@ -129,7 +130,8 @@ def test_strip_with_a_kim_law_in_its_own_field_against_the_2d_solver():
     o2 = Model2D([mk()], [dict(circuit=0, weight=1.0)]).run(cur, 1.5, dt_plateau=(0.02, 1.0), **kw, scheme="euler")
     mesh = lambda: rect_mesh(xe, np.linspace(0.0, L, 5), periodic=True)
     m3 = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1))
-    assert m3.self_field and (m3.kappa_iters, m3.kappa_iters_corner, m3.kappa_tol) == (1, 3, 1e-3)
+    assert m3.self_field and (m3.kappa_iters, m3.kappa_iters_corner, m3.kappa_tol) == (1, 3, 1e-3) and m3.kc_in_newton
+    m3.kc_in_newton = False  # first the scheme of passes (the default until 0.46.0)
     o3 = m3.run(None, 1.5, currents=cur, **kw, scheme="euler")
     for r3, r2 in zip(o3, o2, strict=True):
         assert r3["Q"] / L == pytest.approx(r2["Q"], rel=0.01)
@@ -145,14 +147,25 @@ def test_strip_with_a_kim_law_in_its_own_field_against_the_2d_solver():
     assert o_off[-1]["Q"] < 0.8 * o3[-1]["Q"] and "Bself" not in o_off[-1]
     # the compressed path has the same loop and the same field evaluation
     comp = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1), compress=dict(tol=1e-8))
+    comp.kc_in_newton = False
     o_comp = comp.run(None, 1.5, currents=cur, **kw, scheme="euler")
     assert o_comp[-1]["Q"] == pytest.approx(o3[-1]["Q"], rel=1e-5) and comp.stats["gmres_failures"] == 0
     # Kc converged in every step: the same loss within 0.1 % (measured 0.03 %), for 1.5 times the Newton iterations
     conv = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1))
-    conv.kappa_iters, conv.kappa_tol = 6, 1e-5
+    conv.kappa_iters, conv.kappa_tol, conv.kc_in_newton = 6, 1e-5, False
     o_conv = conv.run(None, 1.5, currents=cur, **kw, scheme="euler")
     assert o_conv[-1]["Q"] == pytest.approx(o3[-1]["Q"], rel=1e-3) and conv.stats["kc_passes"] > 75
     assert conv.stats["newton"] > 1.3 * m3.stats["newton"]
+    # the default since 0.46.0: Kc inside the Newton iteration. The loss of the converged passes to 1e-4 (measured
+    # 2e-6) for fewer Newton iterations than they take, and Kc IS the law at the field of the recorded state
+    for kw3 in ({}, dict(compress=dict(tol=1e-8))):
+        new = Model3D(mesh(), law, images=periodic_images(L, 17, axis=1), **kw3)
+        o_new = new.run(None, 1.5, currents=cur, **kw, scheme="euler")
+        assert o_new[-1]["Q"] == pytest.approx(o_conv[-1]["Q"], rel=1e-4)
+        assert new.stats["kc_passes"] == 0 and new.stats["kc_evaluations"] > new.stats["newton"] and new.stats.get("kc_fallbacks", 0) == 0
+        assert new.stats["newton"] < 0.85 * conv.stats["newton"]
+        rn = o_new[-1]
+        np.testing.assert_allclose(rn["kc"], kim(np.linalg.norm(rn["Bself"][:, :2], axis=1), rn["Bself"] @ np.array([0.0, 0.0, 1.0])), rtol=1e-4)
 
 
 def test_field_at_points_of_a_model():

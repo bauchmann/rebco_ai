@@ -423,7 +423,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - `model.newton = "pd"` before a run: the hybrid primal-dual Newton, for heavy steps (elements far above Kc)
   and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).
 - A law whose Kc depends on B sees the applied field plus the field of the sheet currents (`self_field`, on
-  by default for such laws). `model.field_at(x, X)` is the sheet currents' field at points off the sheets;
+  by default for such laws), at the new state of every step (`model.kc_in_newton`, `model.kc_newton_tol = 1e-4`;
+  tighten the tolerance where an energy balance is the check). For a fit with a tilted ab peak
+  (`KcFromFit(fit, signed=True)`) give `Model3D(tape_direction=info["direction"])`. `model.field_at(x, X)` is the sheet currents' field at points off the sheets;
   records carry `Bself` at the triangles. Accuracy and cost: `KNOWN_ISSUES.md`, 0.26.0.
 - A source field that is not uniform: `Model3D(mesh, law, sources=[circular_loop(0.1, center=(0, 0, 0.05))])`
   (from `rebco_ai.kernels.segments`; also `racetrack_rect`, or `Coil(S0, S1, I)` from your own segments) and

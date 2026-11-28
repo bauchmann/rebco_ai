@@ -2,7 +2,7 @@
 with heat, against FiQuS's own results.
 
     python pancake3d.py [n_az=30] [n_z=4] [turns=40] [defect=0] [t_end=60] [dt=0.5] [nf=2] [pcf=0.5]
-                        [out=pancake3d.csv] [report=pancake3d.html]
+                        [out=pancake3d.csv] [report=pancake3d.html] [kcn=0|1] [kctol=1e-5]
 
 n_az, n_z: elements per turn and across the tape (FiQuS: 60 and 8). defect: length in turns of the stretch
 without critical current from turn 10 of the first pancake, acting from the start as in FiQuS's run (0: the
@@ -25,6 +25,9 @@ t_end, dt, nf, pcf = float(opt.get("t_end", 60.0)), float(opt.get("dt", 0.5)), f
 t0 = time.perf_counter()
 model, info = P3.build(n_az=n_az, n_z=n_z, turns=turns, defect=defect, compress=dict(pc_factor=pcf), near_factor=nf, field=dict(near_factor=nf))
 model.krylov_compressed["ordering"] = "symmetric"
+if "kcn" in opt:  # Kc inside the Newton iteration (1) or by passes (0); default: the model's
+    model.kc_in_newton = bool(int(opt["kcn"]))
+    model.kc_newton_tol = float(opt.get("kctol", model.kc_newton_tol))
 th = P3.heat(model, info, dT_max=1.0)
 print(f"{model.mesh.Ne} triangles, {model.N} unknowns ({model.nT} T, {model.npsi} psi, {model.nV} V), {th.heat.N} heat nodes; operator "
       f"{model.cop.megabytes():.0f} MB; set-up {time.perf_counter() - t0:.1f} s, peak memory {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9:.1f} GB", flush=True)  # fmt: skip

@@ -15,6 +15,7 @@ import scipy.sparse.linalg as spla
 from rebco_ai.em3d import Model3D, rect_mesh
 from rebco_ai.em3d.quench import Conduction
 from rebco_ai.em3d.volume import TetMesh, box_tets
+from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials import thermal as HM
 from rebco_ai.materials.critical_current import KcConst, KcLinearT
 from rebco_ai.materials.sheet import Ohmic, Stabilised
@@ -194,3 +195,56 @@ def test_run_ends_at_the_hot_spot_limit_and_a_big_jump_is_redone():
     assert m.stopped is not None and "T_stop" in m.stopped["reason"] and m.nrej >= 1
     assert 14.0 <= out[-1]["temperature_volume"].max() < 15.0 and out[-1]["t"] < 0.05
     assert np.max(np.diff(m.trace["Tmax"])) <= 1.0 + 1e-9
+
+
+# ------------------------------------------------------------------------------------------- endless strips
+def endless(ny=16, law=None):
+    Lp = 8e-3
+    mesh = rect_mesh(np.linspace(-1e-3, 1e-3, 5), np.linspace(0.0, Lp, ny + 1), periodic=True)
+    return Model3D(mesh, law or Ohmic(1e-4), images=periodic_images(Lp, 4, axis=1)), Lp
+
+
+def test_heat_crosses_a_periodic_seam():
+    """The heat model of an endless strip: the nodes at the end of the period ARE those at its start, and the
+    elements across the seam keep their own geometry (``Block(coords=)``). A temperature wave along the strip
+    decays at the rate of the endless strip, k (2 pi / L)^2 / cv (-1.0 % on 16 cells: second order); and
+    moving the wave by half a period moves the answer with it to rounding, which an open or a misplaced seam
+    would not do. Until 0.46.0 ``on_model`` refused a mesh with a seam (its elements there did not lie on the
+    triangles)."""
+    m, Lp = endless()
+    k, cv = 400.0, 2e4
+    th = Conduction.on_model(m, shells={0: (HM.Const(k=k, cv=cv), 50e-6)}, T0=20.0)
+    heat = th.heat
+    assert heat.N == 5 * 16 and heat.blocks[0].vol.sum() == pytest.approx(2e-3 * Lp * 50e-6, rel=1e-12)
+    y = heat.p[:, 1]
+    dt, n = 2e-6, 20
+    out = []
+    for shift in (0.0, 0.5 * Lp):
+        T = 20.0 + np.cos(2 * np.pi * (y - shift) / Lp + 0.7)
+        for _ in range(n):
+            T, info = heat.step(T, dt)
+            assert info["ok"]
+        out.append(T)
+    amp = 2.0 * np.mean((out[0] - 20.0) * np.cos(2 * np.pi * y / Lp + 0.7))
+    rate = (amp ** (-1.0 / n) - 1.0) / dt
+    assert rate == pytest.approx(k / cv * (2 * np.pi / Lp) ** 2, rel=0.02)
+    assert np.mean(out[0]) == pytest.approx(20.0, abs=1e-12)  # nothing leaves through the seam
+    # the same wave half a period further: the same answer half a period further (the mesh repeats every two cells)
+    order = np.lexsort((heat.p[:, 0], np.round(np.mod(y + 0.5 * Lp, Lp) / Lp * 16)))
+    np.testing.assert_allclose(out[1][order], out[0][np.lexsort((heat.p[:, 0], np.round(y / Lp * 16)))], rtol=0, atol=1e-11)
+
+
+def test_endless_strip_heated_by_its_transport_current():
+    """Currents and heat coupled on a periodic cell: an ohmic strip carrying a steady current warms uniformly
+    at I^2 R per period over its heat capacity, the heat model stores exactly the loss, and the strip stays
+    isothermal along and across the seam."""
+    Rs, w, t_cu, cv, I = 1e-4, 2e-3, 50e-6, 2e4, 20.0
+    m, Lp = endless(law=Ohmic(Rs))
+    th = Conduction.on_model(m, shells={0: (HM.Const(k=400.0, cv=cv), t_cu)}, T0=20.0, dT_max=5.0)
+    tau = 4e-7 * np.pi * w / Rs
+    r = m.run(None, 400 * tau, currents=lambda t: np.array([I * min(t / (5 * tau), 1.0)]), breakpoints=[5 * tau], dt_max=20 * tau, thermal=th, record=[400 * tau])[-1]
+    P = I**2 * Rs * Lp / w  # W per period, the current uniform across the strip
+    assert th.energy["source"] == pytest.approx(r["Qtr"], rel=1e-9) and th.energy["stored"] == pytest.approx(th.energy["source"], rel=1e-9)
+    assert r["Qtr"] == pytest.approx(P * (400 - 2.5) * tau, rel=0.01)
+    dT = r["Qtr"] / (cv * w * Lp * t_cu)
+    assert np.ptp(th.Tn) < 1e-6 * dT and th.Tn.mean() == pytest.approx(20.0 + dT, rel=1e-9)

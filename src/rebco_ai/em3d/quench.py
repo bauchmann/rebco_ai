@@ -66,7 +66,7 @@ class Conduction(_Thermal):
             el = np.nonzero(m.region == r)[0]
             if b.ne != len(el) or b.m != 3:
                 raise ValueError(f"region {r} has {len(el)} triangles, its heat block {b.ne} elements of {b.m} nodes")
-            if np.max(np.abs(m.cent[el] - heat.p[b.el].mean(axis=1))) > 1e-6 * scale:
+            if np.max(np.abs(m.cent[el] - b.corners(heat.p).mean(axis=1))) > 1e-6 * scale:
                 raise ValueError(f"the heat block of region {r} does not lie on its triangles, element for element")
             self.elems[r] = el
             self.node_of[m.rep[m.t[el]].ravel()] = b.el.ravel()
@@ -118,7 +118,8 @@ class Conduction(_Thermal):
             parts, n0 = [m.p], Nn
         blocks, sh = [], {}
         for r, (law, thickness) in shells.items():
-            sh[r] = Block(node_of[m.t[m.region == r]], law, weight=thickness, name=f"region {r}")
+            # across a periodic seam an element has a node that stands for its image: the element keeps its own corners
+            sh[r] = Block(node_of[m.t[m.region == r]], law, weight=thickness, name=f"region {r}", coords=m.p[m.t[m.region == r]] if seam else None)
             blocks.append(sh[r])
         vb = None
         if volume is not None:

@@ -210,3 +210,52 @@ def test_heated_shell_on_a_block_of_tetrahedra():
         T, _ = m.step(T, 1e4, F=F, fixed=fixed, T_fixed=T0)
     np.testing.assert_allclose(T[len(pv) :], T0 + q * (1 / h + H / k), rtol=1e-6)
     np.testing.assert_allclose(T[np.abs(p[:, 2]) < 1e-12], T0 + q * H / k, rtol=1e-6)
+
+
+def test_resolved_layer_between_two_shells_converges_to_a_line_reference():
+    """The layer between two surfaces resolved through its thickness (``Interface(n_layer=)``) in 3D, as the 2D
+    test of the same name: two 100 um copper shells on non-matching triangulations across 150 um of Kapton at
+    4.2 K, one of them pulsed for 2 ms. Reference: the stack as line elements ACROSS the layer, the Kapton
+    resolved by 200. The interface law (one sub-layer) is more than 1 K off on the heated side; resolved, the
+    error falls at second order in the sub-layers (1.69, 0.24, 0.065 K with 1, 4, 8: the 2D numbers), and what
+    is put in is what is stored. The internal
+    temperatures hang on the nodes of the first surface: (n - 1) per node."""
+    t_lay, t_cu, q, t_pulse, t_end, dt = 150e-6, 100e-6, 1e8, 2e-3, 5e-3, 5e-5
+    times = (1e-3, 2e-3, 5e-3)
+    cu, kap = HM.Copper(100.0), HM.Kapton()
+
+    def march(m, F, nA, nB):
+        T = np.full(m.N, 4.2)
+        out, t, ti = [], 0.0, list(times)
+        while t < t_end - 1e-15:
+            T, info = m.step(T, dt, F=F if t < t_pulse - 1e-15 else None)
+            assert info["ok"]
+            t += dt
+            if ti and t >= ti[0] - 1e-12:
+                out.append((T[nA].mean(), T[nB].mean()))
+                ti.pop(0)
+        return np.array(out)
+
+    nc, nref = 4, 200
+    x = np.concatenate([np.linspace(-t_cu, 0, nc + 1)[:-1], np.linspace(0, t_lay, nref + 1), np.linspace(t_lay, t_lay + t_cu, nc + 1)[1:]])
+    e = np.column_stack([np.arange(len(x) - 1), np.arange(1, len(x))])
+    ref = HeatModel(np.column_stack([x, np.zeros_like(x)]), [Block(e[:nc], cu), Block(e[nc : nc + nref], kap), Block(e[nc + nref :], cu)])
+    R = march(ref, ref.blocks[0].load(np.full(nc, q * t_cu / nc), ref.N), np.arange(nc + 1), np.arange(len(x) - nc - 1, len(x)))
+
+    side = 10e-3
+    pa, ta = square(4, side, side)
+    pb, tb = square(5, side, side, jitter=0.3, seed=1, z=t_lay)
+    p, tb = np.vstack([pa, pb]), tb + len(pa)
+    pr = face_face(p, ta, tb, gap=2 * t_lay)
+    assert pr["measure"] == pytest.approx(side**2, rel=1e-12)
+    err = {}
+    for n in (1, 4, 8):
+        m = HeatModel(p, [Block(ta, cu, weight=t_cu), Block(tb, cu, weight=t_cu)], interfaces=[Interface(pr, layer=(t_lay, kap), n_layer=n)])
+        bA = m.blocks[0]
+        Rn = march(m, bA.load(q * bA.vol, m.N), np.arange(len(pa)), np.arange(len(pa), len(p)))
+        err[n] = np.abs(Rn - R).max()
+        assert m.N == len(p) + (n - 1) * len(pa)
+        assert m.energy["stored"] == pytest.approx(m.energy["source"], rel=1e-9)
+        assert m.energy["source"] == pytest.approx(q * t_cu * side**2 * t_pulse, rel=1e-9)
+    assert err[1] > 1.0
+    assert err[4] < 0.3 and err[8] < 0.35 * err[4]
