@@ -66,7 +66,7 @@ class Model3D:
     (default: none). The mesh is then the fundamental domain; energies, losses and moments are of that domain.
     near_factor, self_term, sub_factor: see ``operators.laplace_dense``.
     compress: None (dense matrices: a few thousand triangles) or a dict of options for the compressed operator
-    (``compressed.CompressedInductance``: tol, pc_factor, shift, threads, leaf, eta; {} for the defaults). The
+    (``compressed.CompressedInductance``: tol, pc_factor, shift, threads, leaf, eta, pc_size; {} for the defaults). The
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field.
     tape_direction: (Ne, 3) or (3,) or a function of the centroids: the direction ALONG the tape at every
     triangle, for laws that are not mirror symmetric in the field angle (a measured fit with a tilted ab peak,
@@ -194,7 +194,7 @@ class Model3D:
         self.compressed = compress is not None
         if self.compressed:
             opt = dict(compress)
-            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta"}
+            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "pc_size"}
             if bad:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
             self.pc_factor, self.pc_shift = float(opt.pop("pc_factor", 2.0)), bool(opt.pop("shift", True))

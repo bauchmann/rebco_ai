@@ -50,10 +50,20 @@ class CompressedInductance:
     many: about 300 000 pairs at a time)."""
 
     def __init__(self, mesh, images, near_factor=4.0, self_term="exact", sub_factor=0.5, tol=1e-7, pc_store=2.0, threads=None, leaf=64, eta=1.5,
-                 verbose=False, chunk=4000, extruded=False):  # fmt: skip
+                 verbose=False, chunk=4000, extruded=False, pc_size="edge"):  # fmt: skip
         t0 = time.time()
         self.mesh, self.images = mesh, images
         Ne, diam = mesh.Ne, mesh.diam
+        # The yardstick of the preconditioner's pattern: a pair is in it if the centroids are closer than pc_factor x the
+        # larger of the two triangles' sizes. "edge": the longest edge (as the near field itself). "width": the height
+        # over the longest edge, 2 A / l_max. For needles the longest edge makes every turn within some element
+        # lengths part of the pattern (the htsbem notes: more than 64 GB on a 14 m coil, against 24 pairs per row by
+        # the width); for triangles of ordinary shape the two differ by a factor of about 2.
+        if pc_size not in ("edge", "width"):
+            raise ValueError("pc_size is \"edge\" or \"width\"")
+        self.pc_size = pc_size
+        self.pc_len = diam if pc_size == "edge" else 2.0 * mesh.area / diam
+        pcl = self.pc_len
         sv = operators.self_terms(mesh, self_term)
         self.comps = operators.active_components(mesh)
         self.C, self.H, self.group = {}, {}, {}
@@ -86,7 +96,7 @@ class CompressedInductance:
                 parts[key][1].append(Cc.indices.astype(np.int32))
                 parts[key][2].append(Cc.data)
             for m, x in enumerate(nf):
-                k = x[4] < pc_store * np.maximum(diam[x[0]], diam[x[1]])
+                k = x[4] < pc_store * np.maximum(pcl[x[0]], pcl[x[1]])
                 for lst, v in zip(pc[m], (x[0][k].astype(np.int32), x[1][k].astype(np.int32), x[2][k], x[4][k]), strict=True):
                     lst.append(v)
             del nf, rows, cols
@@ -148,7 +158,7 @@ class CompressedInductance:
         if pc_factor > self.pc_store + 1e-12:
             raise ValueError(f"near_matrix({pc_factor}): pairs were kept up to pc_store = {self.pc_store} only")
         mesh, img = self.mesh, self.images
-        Ne, A, diam = mesh.Ne, mesh.area, mesh.diam
+        Ne, A, diam = mesh.Ne, mesh.area, self.pc_len
         Wc = self.Wc if S is None else S
         WcT = self.WcT if S is None else {c: S[c].T.tocsr() for c in self.comps}
         n = mesh.N if S is None else S[self.comps[0]].shape[1]
