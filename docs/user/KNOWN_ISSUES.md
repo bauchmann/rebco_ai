@@ -18,7 +18,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   period instead of 311 at rtol 1e-4, the error against the exact state unchanged at 1.4e-4); a monotonic ramp
   changes by a few steps.
 - **`rtol` is close to a bound on the error of the state, not a local tolerance** as a variable-order integrator
-  uses it (measured: the state's error is 0.3 to 1 times rtol). An rtol of 1e-3 here and of 1e-5 there are not
+  uses it (measured on a ramp and on a forced oscillation: the state's error is 0.6 to 1.4 times rtol with "bdf2", 0.2 to 0.5 times with "bdf3"). An rtol of 1e-3 here and of 1e-5 there are not
   the same request.
 - **Timings on lxplus batch nodes are 3.4 times those on the development laptop**, core for core
   (`docs/dev/PERFORMANCE.md`): the figures of this file and that one are the laptop's unless they say otherwise.
