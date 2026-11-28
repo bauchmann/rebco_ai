@@ -240,6 +240,16 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       * to use it: the owner asks STEAM for the parameter files and a licence statement; the toolkit then needs an
         adapter of about a hundred lines (`KcFromFit` takes any fit object). The closed-form law with its 88 numbers
         is on their slide 17 and could be ported from the publication under D6.
+- [ ] N9. (reported by the cable session at 21:25, with the owner's agreement that it belongs here; NOT looked into.) The Newton
+      iteration stalls when a few elements have a Kc far below the rest. Case: `rebco_cable` `t2_ladder`, res 0.5 (6912
+      triangles), 20 mT, 150 steps, implicit Euler through `Model3D.step`, Kc held per step from an emulated point-source
+      self field, which reaches 3.2 T on notch-wall triangles of 1.4e-10 m^2 (Kc 1.4 kA/m against 50 kA/m elsewhere). In
+      step 6 the primal Newton, `newton="pd"` and 12 halvings all fail; the research code's primal-dual Newton got
+      through the same field. Its probe script was in that session's scratchpad (`probe_t2.py`: may be gone; ask it).
+      Its reading, not verified: `_update_size` caps every update at 2 Kc of EACH element and tests convergence
+      relative to each element's Kc, so one element at 3 % of the others' Kc holds the whole update. The field is
+      wrong physics, but a defect, a quench or a Kc near its floor makes such elements in a real model. Related: T²
+      takes 18 Newton iterations per step in the toolkit's scheme (stacks 4 to 8).
 - [~] N7. (PROPOSAL written 21:15, `SECTOR_SYMMETRY.md`, last section: the condition, what is new (the product of two meshes of one face), three choices for the owner. No code: the house rule halts here.) If the night is long enough: the sector symmetry of the 3D iron (the tie of two cut SURFACES).
 
 ## Noted by the owner, 2026-11-28: periodic and antiperiodic symmetry
