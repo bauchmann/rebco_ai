@@ -150,6 +150,9 @@ def test_runner_script_runs_a_pass(tmp_path, job_files):
     out = call()
     assert f"{jid}: done" in out.stdout and cluster.status(box)[0]["state"] == "done"
     assert not (tmp_path / "work" / "runner.lock.d").exists()  # the lock is released
+    # what the passes said is in the box too, for whoever has no login where the runner runs, with a sign of life
+    assert f"{jid}: submitted" in (box / "runner.log").read_text() and f"{jid}: done" in (box / "runner.log").read_text()
+    assert "exit 0" in (box / "setup" / "LAST_PASS").read_text()
 
 
 def test_finished_jobs_are_cleared_after_their_time(tmp_path, job_files):

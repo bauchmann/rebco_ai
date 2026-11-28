@@ -51,6 +51,7 @@ Jobs for HTCondor go through this folder (rebco_ai, docs/dev/CLUSTER.md). It is 
     results/   per job: log.txt, its outputs, EXIT (the exit code) when it has ended
     setup/     the runner, the pinned versions of the environment, the runner's own code; refreshed by every submit
     history.csv  one line per job whose directory in claimed/ was removed (30 days after it ended); results stay
+    runner.log   what the runner's passes said (a pass with nothing to do says nothing); setup/LAST_PASS: its last sign of life
     env.sh     what every job sources: written by the runner
 
 On lxplus, as an account that can write here and submit to HTCondor, once:   bash <this folder>/setup/runner.sh
