@@ -1,8 +1,7 @@
 # Cluster jobs through a drop box (DECISIONS D8)
 
-**State, 2026-11-28: a proposal with a working implementation, tested on one machine. Not deployed.** D8 says
-the design is to be agreed; nothing here has touched lxplus, HTCondor or EOS. What needs the owner's login is
-listed at the end.
+**State, 2026-11-28, evening: deployed; the first job has gone through** (section "What needs the owner's login":
+the day's runs and what each found). The scheduled pass and GPU jobs are still to be seen working.
 
 ## What it replaces
 
@@ -134,8 +133,24 @@ The box exists (`/eos/user/r/rebcoai/rebco_ai_jobs`, synced to the laptop) and h
      credentials within the timeout period", which the research code's notes know as transient. The box made it
      a failed job at once; now a failed submission goes back to the queue and is tried by the next passes, twelve
      times before the job fails.
-   **Verified on lxplus so far:** the Python on CVMFS, the build, the archive in the shared folder, the claim.
-   **Not yet:** an accepted submission, the worker on a node (the archive's Python there, `xrdcp` back).
+   - ~14:55 and ~15:01: two passes that printed nothing. The second test job was not on EOS: the laptop's sync
+     client had skipped three of its files while they were written and came back to them only when they were
+     touched, 13 minutes later, and then uploaded READY before the code. Even after the upload lxplus did not
+     see READY for some minutes. Since then a job is built beside the box and moved in whole, READY lists its
+     files with their sizes, the runner finds jobs by listing their directory and takes only complete ones, and
+     a pass started on a terminal says what it saw.
+   - 15:10, after a fresh `kinit`: `condor_submit` accepted (cluster 17109201). **The job ran on a batch node at
+     15:19 and its results were in the box, and on the laptop, a minute later**: Python 3.13.11 from the archive,
+     the pinned numpy, scipy and numba, 2 threads as asked, the packed code, exit 0; the loss of its test problem
+     equal to the Mac's in all seven printed digits (x86_64 against ARM).
+   **Verified on lxplus, 2026-11-28:** the Python on CVMFS, the build in local scratch, the archive in the shared
+   folder, the claim by renaming on EOS, HTCondor's acceptance of the submit file (`should_transfer_files = NO`,
+   `executable = /bin/bash` with the script on EOS), the archive's Python on a worker node, the worker's copies
+   back. **Not yet:** the scheduled pass (the acrontab entry), a GPU job and its environment, a job that runs
+   for hours (the pushes every five minutes), the closing of a job by a later pass.
+   **What cost the day:** nothing in the design; five things in its contact with the real system, none of which
+   a test on one machine could show (which Python is first on CVMFS; a synced home; a shared folder whose parent
+   cannot be listed; a sync client's order and delays; the credential monitor, which wanted a fresh `kinit`).
 2. Submit a two-minute job from the laptop, wait for the sync, run the runner again: this is the test of what is
    listed under "not tested" (HTCondor's answer to the submit file, the claim by renaming on EOS, the worker's
    copies back).

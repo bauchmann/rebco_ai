@@ -42,7 +42,9 @@ push() {  # everything in out/ that has changed since it was last sent, and the 
 
 cd "$SCRATCH/payload"
 CMD=$(python3 -c 'import json, shlex, sys; j = json.load(open(sys.argv[1])); print(" ".join("export %s=%s;" % (k, shlex.quote(str(v))) for k, v in j["env"].items()), " ".join(shlex.quote(c) for c in j["command"]))' "$JOBDIR/job.json")
-echo "[worker] $(date) host=$(hostname) cpus=$CPUS job=$(basename "$JOBDIR") environment=$(basename "$ENVSH") gpu=${CUDA_VISIBLE_DEVICES:-none}" > "$SCRATCH/log.txt"
+# HTCondor hides the GPUs from a job that asked for none by pointing CUDA_VISIBLE_DEVICES at a device that is not there (10000)
+GPU=${CUDA_VISIBLE_DEVICES:-none}; [ "$GPU" = 10000 ] && GPU=none
+echo "[worker] $(date) host=$(hostname) cpus=$CPUS job=$(basename "$JOBDIR") environment=$(basename "$ENVSH") gpu=$GPU" > "$SCRATCH/log.txt"
 echo "[worker] $CMD" >> "$SCRATCH/log.txt"
 ( while true; do sleep "${PUSH_S:-300}"; push; done ) &
 PUSHER=$!
