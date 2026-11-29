@@ -322,7 +322,7 @@ master with a merge commit and was released as 0.57.0, together with the warning
 
 The owner, through the coordinating session: "one could prescribe an external field. So we're gonna need that
 rather often, so why not?", with "I'm going to trust your recommendations" for the night. The choices, taken by
-the solver session as recommended and open to being overruled:
+the solver session as recommended, and accepted by the owner on 2026-11-29 (D30):
 - **The table may hold B, A or both, on a regular grid.** The equations need A (they are d/dt of a flux); what
   people have is B. From B alone, A is integrated in the Poincare gauge about a stated origin, at the nodes,
   and interpolated. The gradient that B does not fix is named in the documentation as what it is: it matters
@@ -401,3 +401,17 @@ cross-section in 2D, a winding or a cable in 3D): a cut across them meets few un
 **Not done:** volume conductors (`Model3D(volume=)` refuses `pc="hlu"`; `VolumeModel` has no option); single
 precision for the factors (half the memory); threads in the compression. The numbers: `PERFORMANCE.md`,
 "The hierarchical factorisation"; limits: KNOWN_ISSUES.
+
+## D30. The choices taken overnight as recommended are accepted (2026-11-29)
+
+The owner, in the solver session on the morning of 2026-11-29: "decided in the parent session to follow your
+recommendations". Recorded as accepting what that session had built as its own recommendation and had listed as
+open to being overruled:
+- **The 3D iron in a sector (D25, `SECTOR_SYMMETRY.md`, "as built"):** the source's surface potential is carried
+  from rim to rim by linear interpolation; the free constant is found by walking the surface with the ties' signs.
+- **A source field from a table (D28):** all six choices as listed there.
+
+**Not covered by this entry, because no recommendation of the solver session had been written down for them:**
+Hastelloy's thermal conductivity above 200 K (KNOWN_ISSUES 0.57.0, choices a to c); `pc="hlu"` as the 2D default
+of `compress=` (proposed by the H-matrix session, D29); a GPU far field by linking Project-Rat (recommended by the
+benchmark session, `PERFORMANCE.md`). Each stays as it is until the owner says which way.

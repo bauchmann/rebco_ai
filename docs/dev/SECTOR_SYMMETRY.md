@@ -213,7 +213,7 @@ unknowns that are solved densely: the free nodes of Gamma and, since a slave nod
 Gamma too, the master face's nodes (P is a full matrix: every slave node depends on all of them). Without images
 T is the identity and the solve is the one of 0.53.0, operation for operation.
 
-**Two things the proposal did not spell out. Both were decided here, and are the owner's to overrule:**
+**Two things the proposal did not spell out. Both were decided here, and accepted by the owner on 2026-11-29 (D30):**
 1. *The source's surface potential u on the rim.* The proposal says u has the parity of psi and stops there. u
    lives on Gamma only, so on the slave face it is known on the rim, a closed line, and cannot be projected with
    P (which needs the master's values inside the face). It is carried over by LINEAR INTERPOLATION along the
