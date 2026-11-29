@@ -239,3 +239,24 @@ def test_subpoints_against_hmat(kind):
         assert emax(op.apply(Q), ref) < 1e-4
     finally:
         op.close()
+
+
+def test_sheet_operator_with_far_points_through_the_direct_sum(fake_rat):
+    """CompressedInductance(far_points=6, far="mlfmm") against far="hmat": the sub-points of 0.73.0 through F3, on a
+    periodic stack, with the stand-in for RAT. Same near correction, so the same M v to the compression's level."""
+    from rebco_ai.em3d.cables import stack_cable
+    from rebco_ai.em3d.compressed import CompressedInductance
+    from rebco_ai.em3d.operators import Images
+
+    mesh, info = stack_cable(4, 4e-3, 3e-4, 20e-3, nz=10, nu=4)
+    img = Images(periodic_images(info["period"], 1, axis=2) if "period" in info else None)
+    v = np.random.default_rng(11).standard_normal(mesh.N)
+    opts = dict(far_points=6, near_factor=2.0)
+    a = CompressedInductance(mesh, img, tol=1e-12, **opts).apply(v)
+    cop = CompressedInductance(mesh, img, far="mlfmm", far_options=dict(rat=fake_rat, device="cpu"), **opts)
+    try:
+        b = cop.apply(v)
+    finally:
+        for _C, H, *_ in [*cop.group.values(), *cop.cross]:
+            H.close()
+    assert np.linalg.norm(b - a) / np.linalg.norm(a) < 1e-8

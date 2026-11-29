@@ -16,6 +16,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **The contract now has a test that runs without RAT**: `tests/unit/fake_rat.py` speaks RAT's protocol with the
   direct sum, so images, scaling, channels and sub-points are checked on every push (to 1e-9). RAT's own accuracy
   still needs a RAT build (the tests marked `needs_rat`, lxplus only).
+- `compress=dict(far_points=6, far="mlfmm")` gives the same product as `far="hmat"` to 1e-8 on a periodic stack with the
+  stand-in (`test_sheet_operator_with_far_points_through_the_direct_sum`); not yet run with RAT itself on a whole model.
 ## 0.76.0 (EXPERIMENTAL `em3d.striated`: BDF2)
 
 - `StriatedSheet(scheme="bdf2")`: second order at a fixed step; at 100 steps per cycle 1e-5 in loss and 4e-4 in
@@ -74,7 +76,7 @@ memory of building it, is what a run does not fit in (cable project, request 11d
   2694, 308 MB; `far_points=6, needle_far=10` at near_factor 1: **5.3e-5, 573, 120 MB**. Products take the same 5 ms.
 - **Not checked:** a cable run with the option (the cable project will); the preconditioner's iteration count with
   it beyond the strip of the test (there: the same Newton and GMRES counts as the default); `far="mlfmm"`, which
-  refuses sub-points; the set-up's PEAK memory, which on the cable project's runs is 3.5 times the stored
+  refused sub-points (it takes them since 0.77.0); the set-up's PEAK memory, which on the cable project's runs is 3.5 times the stored
   operator and is not addressed by this.
 - Not with `volume=` (raises).
 
