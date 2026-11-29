@@ -549,3 +549,44 @@ The owner: "yes to all six points in section 7". Agreed, as written there:
    the same switch (section 6a); field derivatives are another session's work (D33).
 
 The prototype on `claude/mlfmm-nearfield-draft` may be merged as an option; it is not the default.
+
+## D35. The field's derivatives in 2D: closed forms in the Cartesian metric, bands as sources in space in the axisymmetric one (2026-11-29)
+
+The owner, after D33: "let's do the derivatives in 2D first, both, axi-symmetric and cartesian symmetry please",
+for a first application, a field map with derivatives of the detector solenoid and the screening solenoid of the
+FCC-ee MDI. The choices, taken as recommended, with what was rejected. Code: `em2d.derivatives`,
+`em3d.derivatives.Sources.add_bands`, `kernels.local3d._band`.
+
+1. **Cartesian: no quadrature at all.** B_y + i B_x is an analytic function of z = x + i y, and that of a
+   straight segment with a constant density is (c / 2 pi tau) ln((z - a) / (z - b)). Its Taylor coefficients about
+   a point are every derivative of the field there (d/dy = i d/dz) and the multipoles about that point, two
+   numbers per order, in closed form at any distance: no tolerance, round-off only. The iron's reaction is the
+   same form: an edge of its boundary is a segment with the complex density q + i sigma A' and two point terms at
+   its ends. The result is its own small class (`FieldDerivatives2D`), not the 3D one: a 2D field has no use for
+   solid harmonics. *Rejected:* the 3D machinery on an extruded cross-section (an endless prism is not a
+   source of the 3D evaluation, and the closed form is exact and a thousand times cheaper).
+2. **Axisymmetric: a conical band about ANY axis in space is an element of the 3D sources**, and the result is
+   the 3D one. A solenoid can then be tilted, off-centre, and summed with 3D sheets, coils and iron in one call,
+   which is what the application needs (solenoids at an angle to the beam); `Model2D.field_derivatives` at (z, r)
+   is that result at (r, 0, z). *Rejected:* derivatives in (z, r) of the ring kernels (elliptic integrals,
+   differentiated by recurrences or on power series): the coordinates are singular on the axis, where the
+   application's points are; the result would be a third form; and it could not be turned or summed.
+3. **How a band is integrated.** Along its generator, a straight segment for every azimuth, by the segment
+   rule of D33 with a linear weight. Round the axis by the trapezoid rule, which converges like exp(-M beta) in
+   the strip of analyticity, cosh beta = 1 + d^2 / (2 r rho); the number of points follows the tolerance AND the
+   degree, because the kernel of degree P has a singularity of order P + 1/2 on the strip's edge (measured: at
+   M beta = 33 degree 0 is at round-off and degree 9 at 4e-3). Above 160 points, Gauss panels halved towards the
+   point. The iron's double layer is, edge by edge, a charge on the band and on the circles through its ends
+   (found by fitting against the iron's own kernel: the coefficients are +-1 exactly).
+4. **Just above a band the high orders cannot be had, and the evaluation says so.** The terms of degree j of a
+   surface integral are of the size d^-j there and their sum of the size L^-j (it comes from the rims), so they
+   cancel by (L / d)^j: 4e13 at 0.02 band lengths for degree 9. No surface quadrature in double precision gives
+   that. The flat triangle escapes by its edges (D33 item 3); a cone has no such reduction (a cylinder has: to
+   its two end circles; not built). From one band length away every order is reached; inside the default guard
+   (order k from k lengths) nothing is affected; with the guard off, such orders are counted as not reached,
+   with a bound. The field itself is exact at any distance. *First built without this:* the cancellation was
+   taken from the sum, which had already cancelled, and wrong high orders came back as "reached".
+5. **The refusal is the same rule, on better grounds here.** On a uniform mesh the mesh's artefact falls off
+   exponentially with the distance in element lengths (a lattice of line sources): order k at k lengths is within
+   3e-3 in the Cartesian metric and 2e-4 in the axisymmetric one, order 8 at 8 lengths at 5e-9 to 2e-6; at 2
+   lengths order 8 is wrong by factors of 330 to 2e10. Default as in 3D: order k from k element lengths.

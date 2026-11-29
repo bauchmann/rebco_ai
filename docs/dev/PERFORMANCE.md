@@ -662,6 +662,35 @@ One pass, `tol` relative to the sum of the contributions (`relative_to="sum"`):
 - **Where the time of order 8 goes:** the multipole-to-point sums, (degree + 1)^2 terms per order and cell. A
   rotation of the multipoles onto the line to the point would take them from p^2 P^2 to p^3; not built.
 
+## The field's derivatives in 2D (2026-11-29, D35)
+
+`docs/dev/profile_3d/field_derivatives_time2d.py`, 6 numba threads, Mac (ARM), compilation not timed.
+
+Cartesian (closed forms; nothing to tune): 20 000 segments, 10 000 points.
+
+| order | time | per pair |
+|---|---|---|
+| 0 | 0.79 s | 24 core-ns |
+| 4 | 1.67 s | 50 core-ns |
+| 8 | 2.74 s | 82 core-ns |
+
+Axisymmetric: two solenoids of 1000 bands each (radius 0.15 m and 1 m long; radius 2 m and 4 m long), 1000 points
+within 3 cm of the axis, `tol = 1e-8`.
+
+| order | `relative_to="value"` (two evaluations) | `relative_to="sum"` (one) | per band and point evaluation | kernel evaluations per pair |
+|---|---|---|---|---|
+| 0 | 2.2 s | 1.3 s | 3.3 to 3.8 core-us | 19 to 26 |
+| 4 | 8.4 s | 4.3 s | 13 core-us | 45 to 48 |
+| 8 | 32.7 s | 13.2 s | 40 to 43 core-us | 70 to 83 |
+
+- **A band costs 500 times a Cartesian segment** at order 8: the azimuthal quadrature (the trapezoid rule's points
+  times the generator's). It is linear in bands times points; there is no tree for bands.
+- At order 8, 78 points in order 7 and 250 in order 8 are reported as not reached at 1e-8: near the axis of a long
+  solenoid the high orders are small against one band's contribution, and the bound is on the safe side
+  (KNOWN_ISSUES 0.64.0). The measured errors against closed forms on the axis are 4e-13.
+- For points near the axis the whole sum could be replaced by the expansion about the axis point (ROADMAP): not
+  built.
+
 ## The 3D iron compressed (`Iron3D(bem="hmat")`, 2026-11-29, D32)
 
 The yoke of `profile_3d/time_iron.py` (300 x 230 x 240 mm, a through hole of 96 x 170 mm, a loop of 3e5 ampere-

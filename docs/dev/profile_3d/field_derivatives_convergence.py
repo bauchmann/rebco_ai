@@ -4,6 +4,7 @@ DECISIONS D33, KNOWN_ISSUES and PERFORMANCE.
     python field_derivatives_convergence.py rules     the error constants of the point rules (C_TRI7, C_TET27, C_TET64)
     python field_derivatives_convergence.py edges     the edge integrals against their tolerance, near and far
     python field_derivatives_convergence.py sphere    the discretisation: orders 0 to 8 near a triangulated sphere
+    python field_derivatives_convergence.py mesh2d    the same in 2D: a shell of segments, a sphere of bands
 
 One thread is enough; nothing here takes more than a minute.
 """
@@ -112,5 +113,43 @@ def sphere(order=8):
             print(f"  d/h {ratio:5.1f}", np.array(err), f"{el:.2f} s, {r.info['kernel_evaluations'] / len(f) / 40:.0f} kernel evaluations per pair")
 
 
+def mesh2d(order=8):
+    """The discretisation in 2D: a cos(theta) shell of N equal segments against the dipole a^2 / z^2 of the
+    polygon's area (Cartesian), and a sphere of N bands with K = sin(theta) against the dipole of its moment
+    (axisymmetric): the median error of each order at d element lengths from the surface."""
+    from rebco_ai.em2d import derivatives as d2
+
+    rng = np.random.default_rng(2)
+    print("Cartesian")
+    for N in (60, 240, 960):
+        th = 2 * np.pi * np.arange(N + 1) / N
+        zn = np.exp(1j * th)
+        A, B, K = zn[:-1], zn[1:], np.cos(0.5 * (th[:-1] + th[1:]))
+        h = abs(B[0] - A[0])
+        area = 0.5 * np.sum(A.real * B.imag - B.real * A.imag)
+        for ratio in (0.5, 1, 2, 4, 8, 16):
+            Z = (1 + ratio * h) * np.exp(1j * rng.uniform(0, 2 * np.pi, 40))
+            coef = d2.segments_field(Z, A, B, dv.MU0 * K, order)[0]
+            ex = np.stack([dv.MU0 * area / (2 * np.pi) * (-1) ** n * (n + 1) / Z ** (n + 2) for n in range(order + 1)], axis=1)
+            print(f"  N {N:4d} d/h {ratio:4.1f}", np.median(np.abs(coef - ex) / np.abs(ex), axis=0))
+    print("axisymmetric")
+    for N in (30, 120):
+        th = np.pi * np.arange(N + 1) / N
+        z, r = np.cos(th), np.sin(th)
+        r[0] = r[-1] = 0.0
+        h = np.hypot(z[1] - z[0], r[1] - r[0])
+        K = -np.sin(0.5 * (th[:-1] + th[1:]))
+        src = dv.Sources().add_bands(np.column_stack([z[:-1], r[:-1]]), np.column_stack([z[1:], r[1:]]), K=K)
+        mom = np.sum(K * np.pi * (r[:-1] ** 2 + r[:-1] * r[1:] + r[1:] ** 2) / 3 * h)
+        for ratio in (1, 2, 4, 8):
+            d = rng.normal(size=(12, 3))
+            X = d / np.linalg.norm(d, axis=1)[:, None] * (1 + ratio * h)
+            res = dv.field_derivatives(src, X, order=order, tol=1e-9, guard=0.0)
+            L = solid.irregular(-X, order + 2)
+            ex = dv.MU0 * mom / (4 * np.pi) * np.moveaxis(solid.to_real(solid.grad(solid.dz(L))), 0, 1)
+            err = [np.median(np.abs(res.coef[:, :, k * k : (k + 1) ** 2] - ex[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) / np.abs(ex[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2))) for k in range(order + 1)]
+            print(f"  N {N:4d} d/h {ratio:4.1f}", np.array(err))
+
+
 if __name__ == "__main__":
-    dict(rules=rules, edges=edges, sphere=sphere)[sys.argv[1] if len(sys.argv) > 1 else "sphere"]()
+    dict(rules=rules, edges=edges, sphere=sphere, mesh2d=mesh2d)[sys.argv[1] if len(sys.argv) > 1 else "sphere"]()
