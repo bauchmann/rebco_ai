@@ -4,6 +4,56 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.61.0 (the field and its derivatives to order 8 at points: `field_derivatives`; D33)
+
+`Model3D.field_derivatives`, `VolumeModel.field_derivatives` and `em3d.derivatives` give B and all its spatial
+derivatives to a chosen order at arbitrary points. What to know before using the numbers:
+
+- **A high derivative near a meshed conductor is a property of the mesh, not of the magnet.** The sources are
+  constant per element, so the current jumps at every mesh edge, and the n-th derivative of the field near an edge
+  grows like (jump) (n - 1)! / d^n. The evaluation is exact for that discrete source at any distance; whether it is
+  the smooth source's derivative is another matter. Measured on a sphere carrying the current of a uniform
+  magnetisation, against the dipole (median error over 40 points, relative to the largest derivative of the order;
+  `docs/dev/profile_3d/field_derivatives_convergence.py sphere`):
+
+  | distance in element sizes | mesh (triangles) | order 0 | 1 | 2 | 4 | 6 | 8 |
+  |---|---|---|---|---|---|---|---|
+  | 1 | 720 / 2880 / 11 520 | 2e-3 / 9e-4 / 3e-4 | 5e-3 / 3e-3 / 1e-3 | 2e-2 / 2e-2 / 2e-2 | 0.5 / 2.7 / 17 | 19 / 390 / 8300 | 550 / 3e4 / 2e6 |
+  | 2 | | 6e-4 / 4e-4 / 2e-4 | 2e-3 / 1e-3 / 6e-4 | 5e-3 / 4e-3 / 2e-3 | 3e-2 / 2e-2 / 4e-2 | 0.16 / 1.0 / 11 | 2.5 / 66 / 3300 |
+  | 4 | | 1e-4 / 2e-4 / 1e-4 | 4e-4 / 6e-4 / 4e-4 | 1e-3 / 1e-3 / 1e-3 | 6e-3 / 7e-3 / 6e-3 | 2e-2 / 3e-2 / 4e-2 | 6e-2 / 0.12 / 0.43 |
+  | 8 | | 1e-5 / 3e-5 / 4e-5 | 4e-5 / 1e-4 / 1e-4 | 1e-4 / 3e-4 / 3e-4 | 7e-4 / 2e-3 / 2e-3 | 2e-3 / 6e-3 / 8e-3 | 6e-3 / 2e-2 / 4e-2 |
+  | 12 | | 3e-6 / 1e-5 / 2e-5 | 1e-5 / 4e-5 / 7e-5 | 3e-5 / 1e-4 / 2e-4 | 1e-4 / 5e-4 / 8e-4 | 5e-4 / 2e-3 / 3e-3 | 1e-3 / 5e-3 / 9e-3 |
+
+  Read it two ways. Along a row: each order costs about a factor of 3 in accuracy. Down a column at high order:
+  **at a fixed number of element sizes the error GROWS as the mesh is refined**, because the smooth field's
+  derivative stays the same while the artefact of an edge at distance d grows like 1 / d^n. What helps is distance
+  in units of the conductor's own size, not of the element's: at 12 sizes of the coarsest mesh (2.5 radii away)
+  order 8 is good to 1e-3.
+- **The default refusal: order k from k element sizes** (longest edge) from every triangle and tetrahedron; closer,
+  that order and the higher ones are NaN, with `valid`, `dmin`, `near` in the result and a warning. On the diagonal
+  of the table (order k at k sizes) the error is 0.1 to 0.5 % for k = 1 and 0.6 to 3.5 % for k = 8. It is a guard
+  against nonsense, not a guarantee: for a derivative you rely on, repeat on a finer mesh. `guard=0` switches it
+  off.
+- **Segments (coils) have no such guard.** A filament is taken as it is; next to a winding modelled by filaments
+  the derivatives are those of the filaments.
+- **Inside a conductor or the iron there is nothing to return.** A point inside a tetrahedron of the volume
+  conductor is refused. A point inside the IRON is not detected (only its boundary is known to the evaluation) and
+  gets numbers that mean nothing: keep the points in the air.
+- **The tolerance is relative to the sum of the elements' contributions in absolute value**, not to the
+  derivative itself: where a derivative cancels (a multipole the design suppresses) its relative error is larger by
+  that ratio. Floor about 1e-11; a triangle further than 1e4 of its size, a tetrahedron further than 1e3, are
+  taken by a point rule there and lose nothing.
+- **Direct summation only** (every point against every element): 1e4 points against 1e5 triangles at order 8 is
+  about an hour of one core. The multipole tree is the next step (ROADMAP).
+- **Images of the volume conductor's currents are not implemented** (as in `field_at`): an error with images.
+- **Found on the way: `Iron3D.field_at` is inaccurate close to the iron.** It integrates the double layer with a
+  7-point rule at any distance: 0.35 element sizes from the surface of a sphere it was 2.8 and 7.3 % off, where a
+  brute-force sum over 144, 576 and 2304 pieces per triangle converges to the new evaluation at second order
+  (9.6e-4, 2.4e-4, 6.1e-5). From some 4 sizes away the two agree to 1e-7 or better.
+  `iron_field_derivatives(iron, state, X, order=0).B` is the accurate value near the surface. The coupling of the
+  iron to the sheets (`field_operator`) uses the same rule: sheets closer to the iron than its elements are large
+  see that error. Not changed here (the iron's module is being reworked in another branch).
+
 ## 0.60.0 (the 3D iron's boundary elements compressed and its solve iterative: `Iron3D(bem="hmat")`; D32)
 
 `Iron3D(..., bem="hmat")` holds the single and double layer on the iron's surface as H-matrices (mirror and sector

@@ -39,6 +39,7 @@ order. Where the true derivative is much smaller than that scale (it cancels by 
 is larger by that ratio, as for any sum.
 """
 
+import time
 import warnings
 from math import comb
 
@@ -46,20 +47,29 @@ import numba as nb
 import numpy as np
 
 from ..kernels import local3d, solid
-from ..kernels.local3d import _FACES, _seg_dist2, _segment, _tet, _triangle
+from ..kernels.local3d import (
+    ON_SOURCE,
+    _add_abs,
+    _element_segment,
+    _element_tet,
+    _element_triangle,
+    _seg_dist2,
+    _tet_dist2,
+    _tri_dist2,
+)
 from ..kernels.solid import _irregular
 from ..kernels.tet3d import tet_rule
 from ..kernels.tri3d import DUNAVANT7
 
 MU0 = 4e-7 * np.pi
 __all__ = ["FieldDerivatives", "Sources", "coil_sources", "default_guard", "field_derivatives", "iron_field_derivatives", "iron_sources", "model_sources",
-           "sheet_sources", "volume_sources"]  # fmt: skip
+           "point_sources", "point_sum", "sheet_sources", "volume_sources"]  # fmt: skip
 
 # Measured error constants of the point rules, relative, for degree n of the expansion at eta longest edges from
 # the centroid: err = C_RULE C(n + m + 1, m + 1) eta^-(m+1) (docs/dev/profile_3d/field_derivatives_convergence.py;
 # worst of random elements and directions, times 2.5).
 C_TRI7, C_TET27, C_TET64 = 1.0e-3, 1.5e-4, 1.0e-4
-ON_SOURCE = 1e-9  # a point closer to an element than this fraction of its size is on it
+SEG_RULE = 3  # the rule of ``local3d.GAUSS_POINTS`` (4 points) that stands for a segment as point sources
 
 
 def default_guard(order):
@@ -161,83 +171,24 @@ def iron_sources(iron, state):
     return out
 
 
-# ------------------------------------------------------------------------------------------------ distances
-@nb.njit(cache=True)
-def _tri_dist2(px, py, pz, v):
-    """Squared distance of a point from a triangle v (3, 3) (C. Ericson, Real-Time Collision Detection, 5.1.5)."""
-    abx, aby, abz = v[1, 0] - v[0, 0], v[1, 1] - v[0, 1], v[1, 2] - v[0, 2]
-    acx, acy, acz = v[2, 0] - v[0, 0], v[2, 1] - v[0, 1], v[2, 2] - v[0, 2]
-    apx, apy, apz = px - v[0, 0], py - v[0, 1], pz - v[0, 2]
-    d1 = abx * apx + aby * apy + abz * apz
-    d2 = acx * apx + acy * apy + acz * apz
-    if d1 <= 0.0 and d2 <= 0.0:
-        return apx * apx + apy * apy + apz * apz
-    bpx, bpy, bpz = px - v[1, 0], py - v[1, 1], pz - v[1, 2]
-    d3 = abx * bpx + aby * bpy + abz * bpz
-    d4 = acx * bpx + acy * bpy + acz * bpz
-    if d3 >= 0.0 and d4 <= d3:
-        return bpx * bpx + bpy * bpy + bpz * bpz
-    vc = d1 * d4 - d3 * d2
-    if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
-        w = d1 / (d1 - d3)
-        qx, qy, qz = apx - w * abx, apy - w * aby, apz - w * abz
-        return qx * qx + qy * qy + qz * qz
-    cpx, cpy, cpz = px - v[2, 0], py - v[2, 1], pz - v[2, 2]
-    d5 = abx * cpx + aby * cpy + abz * cpz
-    d6 = acx * cpx + acy * cpy + acz * cpz
-    if d6 >= 0.0 and d5 <= d6:
-        return cpx * cpx + cpy * cpy + cpz * cpz
-    vb = d5 * d2 - d1 * d6
-    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
-        w = d2 / (d2 - d6)
-        qx, qy, qz = apx - w * acx, apy - w * acy, apz - w * acz
-        return qx * qx + qy * qy + qz * qz
-    va = d3 * d6 - d5 * d4
-    if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
-        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
-        qx, qy, qz = bpx - w * (v[2, 0] - v[1, 0]), bpy - w * (v[2, 1] - v[1, 1]), bpz - w * (v[2, 2] - v[1, 2])
-        return qx * qx + qy * qy + qz * qz
-    nx, ny, nz = aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx
-    h = apx * nx + apy * ny + apz * nz
-    return h * h / (nx * nx + ny * ny + nz * nz)
-
-
-@nb.njit(cache=True)
-def _tet_dist2(px, py, pz, v):
-    """Squared distance of a point from a positively oriented tetrahedron v (4, 3); 0 inside."""
-    f = np.empty((3, 3))
-    inside = True
-    best = np.inf
-    for k in range(4):
-        for a in range(3):
-            for c in range(3):
-                f[a, c] = v[_FACES[k, a], c]
-        nx = (f[1, 1] - f[0, 1]) * (f[2, 2] - f[0, 2]) - (f[1, 2] - f[0, 2]) * (f[2, 1] - f[0, 1])
-        ny = (f[1, 2] - f[0, 2]) * (f[2, 0] - f[0, 0]) - (f[1, 0] - f[0, 0]) * (f[2, 2] - f[0, 2])
-        nz = (f[1, 0] - f[0, 0]) * (f[2, 1] - f[0, 1]) - (f[1, 1] - f[0, 1]) * (f[2, 0] - f[0, 0])
-        if (px - f[0, 0]) * nx + (py - f[0, 1]) * ny + (pz - f[0, 2]) * nz > 0.0:
-            inside = False
-        best = min(best, _tri_dist2(px, py, pz, f))
-    return 0.0 if inside else best
-
-
 # -------------------------------------------------------------------------------------------- the direct sum
 @nb.njit(parallel=True, cache=True)
-def _direct(X, P, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, tet_h, tet_w, eta64, eta27, B64, W64, B27, W27, seg_v, seg_i,
-            gx3, gw3, go3, rho3, gx4, gw4, go4, rho4, gx1, gw1, go1, rho1, L, dmin, ratio, nev):  # fmt: skip
-    """L[i, c, :] = the local expansion (to degree P) about X[i] of channel c: a_x, a_y, a_z, s. dmin: distance
+def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, tet_h, tet_w, eta64, eta27, B64, W64, B27, W27, seg_v, seg_i,
+            gx3, gw3, go3, rho3, gx4, gw4, go4, rho4, gx1, gw1, go1, rho1, L, sabs, dmin, ratio, nev):  # fmt: skip
+    """L[i, c, :] = the local expansion (to degree P) about X[i] of channel c: a_x, a_y, a_z, s. sabs[i, j]: the
+    sum over the elements of |density| times the size of their degree-j coefficients. dmin: distance
     to the nearest element; ratio: the least distance in sizes of the element (0: on an element, which is then
-    left out); nev: kernel evaluations."""
+    left out); nev: kernel evaluations. mode 0: every element. mode 1: only the correction of the elements near
+    the point, exact minus the point rule of ``point_sources`` (for a far field of point sources, ``far=``)."""
     nc = (P + 1) * (P + 2) // 2
-    nt = len(X)
-    Q7 = DUNAVANT7
-    for i in nb.prange(nt):
+    for i in nb.prange(len(X)):
         x0 = X[i]
         acc = np.zeros((4, nc), np.complex128)
         tmp = np.empty(nc, np.complex128)
         U = np.empty(nc, np.complex128)
+        U2 = np.empty(nc, np.complex128)
         wk = np.empty((22, nc), np.complex128)
-        y = np.empty(3)
+        sa = np.zeros(P + 1)
         dm = np.inf
         rt = np.inf
         count = 0
@@ -246,74 +197,55 @@ def _direct(X, P, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, tet_h, 
             h = tri_h[j]
             dc = np.sqrt((x0[0] - tri_cen[j, 0]) ** 2 + (x0[1] - tri_cen[j, 1]) ** 2 + (x0[2] - tri_cen[j, 2]) ** 2)
             far = dc >= eta_tri * h
-            if (not far) or dc - h < dm:
+            if dc - h < dm or dc - h < rt * h:  # it can be the nearest, in metres or in its own sizes
                 d = np.sqrt(_tri_dist2(x0[0], x0[1], x0[2], v))
                 dm = min(dm, d)
-                rt = min(rt, d / h)
-                if d <= ON_SOURCE * h:
-                    rt = 0.0
-                    continue
-            else:
-                rt = min(rt, dc / h - 1.0)
-            if far:
-                area = 0.5 * np.sqrt(
-                    ((v[1, 1] - v[0, 1]) * (v[2, 2] - v[0, 2]) - (v[1, 2] - v[0, 2]) * (v[2, 1] - v[0, 1])) ** 2
-                    + ((v[1, 2] - v[0, 2]) * (v[2, 0] - v[0, 0]) - (v[1, 0] - v[0, 0]) * (v[2, 2] - v[0, 2])) ** 2
-                    + ((v[1, 0] - v[0, 0]) * (v[2, 1] - v[0, 1]) - (v[1, 1] - v[0, 1]) * (v[2, 0] - v[0, 0])) ** 2
-                )
-                U[:] = 0.0
-                for q in range(7):
-                    for c in range(3):
-                        y[c] = Q7[q, 0] * v[0, c] + Q7[q, 1] * v[1, c] + Q7[q, 2] * v[2, c] - x0[c]
-                    _irregular(y[0], y[1], y[2], P, tmp)
-                    wq = Q7[q, 3] * area
-                    for k in range(nc):
-                        U[k] += wq * tmp[k]
-                count += 7
-            else:
-                count += _triangle(x0, v, P, gx3, gw3, go3, rho3, U, wk)
+                rt = min(rt, d / h) if d > ON_SOURCE * h else 0.0
+            if mode == 1 and far:
+                continue
+            cnt = _element_triangle(x0, v, tri_cen[j], h, P, eta_tri, gx3, gw3, go3, rho3, U, wk, tmp)
+            if cnt < 0:
+                continue
+            if mode == 1:
+                cnt += _element_triangle(x0, v, tri_cen[j], h, P, 0.0, gx3, gw3, go3, rho3, U2, wk, tmp)
+                for k in range(nc):
+                    U[k] -= U2[k]
+            count += cnt
+            wa = 0.0
             for c in range(4):
                 w = tri_w[j, c]
+                wa += abs(w)
                 if w != 0.0:
                     for k in range(nc):
                         acc[c, k] += w * U[k]
+            _add_abs(U, P, wa, sa)
         for j in range(len(tet_v)):
             v = tet_v[j]
             h = tet_h[j]
             dc = np.sqrt((x0[0] - tet_cen[j, 0]) ** 2 + (x0[1] - tet_cen[j, 1]) ** 2 + (x0[2] - tet_cen[j, 2]) ** 2)
-            far = dc >= eta64 * h
-            if (not far) or dc - h < dm:
+            far = dc >= (eta27 if mode == 1 else eta64) * h
+            if dc - h < dm or dc - h < rt * h:
                 d = np.sqrt(_tet_dist2(x0[0], x0[1], x0[2], v))
                 dm = min(dm, d)
-                rt = min(rt, d / h)
-                if d <= ON_SOURCE * h:
-                    rt = 0.0
-                    continue
-            else:
-                rt = min(rt, dc / h - 1.0)
-            if far:
-                vol = (
-                    (v[1, 0] - v[0, 0]) * ((v[2, 1] - v[0, 1]) * (v[3, 2] - v[0, 2]) - (v[2, 2] - v[0, 2]) * (v[3, 1] - v[0, 1]))
-                    + (v[1, 1] - v[0, 1]) * ((v[2, 2] - v[0, 2]) * (v[3, 0] - v[0, 0]) - (v[2, 0] - v[0, 0]) * (v[3, 2] - v[0, 2]))
-                    + (v[1, 2] - v[0, 2]) * ((v[2, 0] - v[0, 0]) * (v[3, 1] - v[0, 1]) - (v[2, 1] - v[0, 1]) * (v[3, 0] - v[0, 0]))
-                ) / 6.0
-                Bq, Wq = (B27, W27) if dc >= eta27 * h else (B64, W64)
-                U[:] = 0.0
-                for q in range(len(Wq)):
-                    for c in range(3):
-                        y[c] = Bq[q, 0] * v[0, c] + Bq[q, 1] * v[1, c] + Bq[q, 2] * v[2, c] + Bq[q, 3] * v[3, c] - x0[c]
-                    _irregular(y[0], y[1], y[2], P, tmp)
-                    wq = Wq[q] * vol
-                    for k in range(nc):
-                        U[k] += wq * tmp[k]
-                count += len(Wq)
-            else:
-                count += _tet(x0, v, P, gx4, gw4, go4, rho4, U, wk)
+                rt = min(rt, d / h) if d > ON_SOURCE * h else 0.0
+            if mode == 1 and far:
+                continue
+            cnt = _element_tet(x0, v, tet_cen[j], h, P, eta64, eta27, B64, W64, B27, W27, gx4, gw4, go4, rho4, U, wk, tmp)
+            if cnt < 0:
+                continue
+            if mode == 1:
+                cnt += _element_tet(x0, v, tet_cen[j], h, P, 0.0, 0.0, B64, W64, B27, W27, gx4, gw4, go4, rho4, U2, wk, tmp)
+                for k in range(nc):
+                    U[k] -= U2[k]
+            count += cnt
+            wa = 0.0
             for c in range(3):
                 w = tet_w[j, c]
+                wa += abs(w)
                 if w != 0.0:
                     for k in range(nc):
                         acc[c, k] += w * U[k]
+            _add_abs(U, P, wa, sa)
         for j in range(len(seg_v)):
             a, b = seg_v[j, 0], seg_v[j, 1]
             ex, ey, ez = b[0] - a[0], b[1] - a[1], b[2] - a[2]
@@ -323,14 +255,29 @@ def _direct(X, P, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, tet_h, 
             if d <= ON_SOURCE * Ls:
                 rt = 0.0
                 continue
-            U[:] = 0.0
-            count += _segment(x0, a, b, P, gx1, gw1, go1, rho1, U, tmp)
+            if mode == 1:
+                if d / (0.5 * Ls) + np.sqrt((d / (0.5 * Ls)) ** 2 + 1.0) >= rho1[SEG_RULE]:
+                    continue
+                cnt = _element_segment(x0, a, b, P, gx1, gw1, go1, rho1, U, tmp)
+                U2[:] = 0.0
+                for g in range(go1[SEG_RULE], go1[SEG_RULE + 1]):
+                    u = 0.5 * (gx1[g] + 1.0)
+                    _irregular(a[0] + u * ex - x0[0], a[1] + u * ey - x0[1], a[2] + u * ez - x0[2], P, tmp)
+                    for k in range(nc):
+                        U2[k] += 0.5 * gw1[g] * Ls * tmp[k]
+                for k in range(nc):
+                    U[k] -= U2[k]
+            else:
+                cnt = _element_segment(x0, a, b, P, gx1, gw1, go1, rho1, U, tmp)
+            count += cnt
             w0, w1, w2 = seg_i[j] * ex / Ls, seg_i[j] * ey / Ls, seg_i[j] * ez / Ls
             for k in range(nc):
                 acc[0, k] += w0 * U[k]
                 acc[1, k] += w1 * U[k]
                 acc[2, k] += w2 * U[k]
+            _add_abs(U, P, abs(seg_i[j]), sa)
         L[i] = acc
+        sabs[i] = sa
         dmin[i] = dm
         ratio[i] = rt
         nev[i] = count
@@ -342,44 +289,131 @@ def _eta(c_rule, m, P, tol):
     return (c_rule * comb(P + m + 1, m + 1) / tol) ** (1.0 / (m + 1))
 
 
-def _channels(src, X, P, tol):
-    """The local expansions (n, 4, ncx(P)) of a_x, a_y, a_z, s for real densities, and the distances."""
-    X = np.ascontiguousarray(X, float)
-    tri_v = np.ascontiguousarray(src.tri_v)
-    tri_h = np.max(np.linalg.norm(tri_v - np.roll(tri_v, 1, axis=1), axis=2), axis=1) if len(tri_v) else np.zeros(0)
-    tet_v = np.ascontiguousarray(src.tet_v)
-    tet_h = np.max([np.linalg.norm(tet_v[:, a] - tet_v[:, b], axis=1) for a in range(4) for b in range(a)], axis=0) if len(tet_v) else np.zeros(0)
+def _arrays(src, imag=False):
+    """The element arrays of a ``Sources`` as the compiled loops take them (real or imaginary part of the densities)."""
+    part = np.imag if imag else np.real
+    tri_v, tet_v = np.ascontiguousarray(src.tri_v), np.ascontiguousarray(src.tet_v)
     B64, W64 = tet_rule(4)
     B27, W27 = tet_rule(3)
+    return dict(
+        tri_v=tri_v, tri_cen=np.ascontiguousarray(tri_v.mean(axis=1)),
+        tri_h=np.max(np.linalg.norm(tri_v - np.roll(tri_v, 1, axis=1), axis=2), axis=1) if len(tri_v) else np.zeros(0),
+        tri_w=np.ascontiguousarray(np.column_stack([part(src.tri_c), part(src.tri_q)]).astype(float)),
+        tet_v=tet_v, tet_cen=np.ascontiguousarray(tet_v.mean(axis=1)),
+        tet_h=np.max([np.linalg.norm(tet_v[:, a] - tet_v[:, b], axis=1) for a in range(4) for b in range(a)], axis=0) if len(tet_v) else np.zeros(0),
+        tet_w=np.ascontiguousarray(part(src.tet_c).astype(float)), seg_v=np.ascontiguousarray(src.seg_v), seg_i=np.ascontiguousarray(part(src.seg_i).astype(float)),
+        B64=np.ascontiguousarray(B64), W64=W64, B27=np.ascontiguousarray(B27), W27=W27)  # fmt: skip
+
+
+def point_sources(src, imag=False):
+    """The sources as POINT sources, for a far field that knows only those (``far=``): positions Y (m, 3) and
+    weights W (m, 4) of the four potentials a_x, a_y, a_z, s, so that potential_c(x) = sum_k W[k, c] / |x - Y[k]|.
+    Triangles by the 7-point rule, tetrahedra by the 27-point rule, segments by 4 Gauss points: the rules the
+    near correction of ``field_derivatives(far=...)`` is made against, term by term."""
+    a = _arrays(src, imag)
+    Y, W = [], []
+    v = a["tri_v"]
+    if len(v):
+        area = 0.5 * np.linalg.norm(np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]), axis=1)
+        for q in DUNAVANT7:
+            Y.append(np.einsum("k,tkc->tc", q[:3], v))
+            W.append(q[3] * area[:, None] * a["tri_w"])
+    v = a["tet_v"]
+    if len(v):
+        vol = np.abs(np.linalg.det(v[:, 1:] - v[:, :1])) / 6.0
+        for bq, wq in zip(a["B27"], a["W27"], strict=True):
+            Y.append(np.einsum("k,tkc->tc", bq, v))
+            W.append(np.column_stack([wq * vol[:, None] * a["tet_w"], np.zeros(len(v))]))
+    v = a["seg_v"]
+    if len(v):
+        gx, gw = np.polynomial.legendre.leggauss(local3d.GAUSS_POINTS[SEG_RULE])
+        for x, w in zip(gx, gw, strict=True):
+            Y.append(v[:, 0] + 0.5 * (x + 1.0) * (v[:, 1] - v[:, 0]))
+            W.append(np.column_stack([0.5 * w * a["seg_i"][:, None] * (v[:, 1] - v[:, 0]), np.zeros(len(v))]))
+    if not Y:
+        return np.zeros((0, 3)), np.zeros((0, 4))
+    return np.ascontiguousarray(np.vstack(Y)), np.ascontiguousarray(np.vstack(W))
+
+
+@nb.njit(parallel=True, cache=True)
+def _point_sum(Y, W, X, P, L):
+    nc = (P + 1) * (P + 2) // 2
+    for i in nb.prange(len(X)):
+        tmp = np.empty(nc, np.complex128)
+        acc = np.zeros((4, nc), np.complex128)
+        for k in range(len(Y)):
+            _irregular(Y[k, 0] - X[i, 0], Y[k, 1] - X[i, 1], Y[k, 2] - X[i, 2], P, tmp)
+            for c in range(4):
+                w = W[k, c]
+                if w != 0.0:
+                    for s in range(nc):
+                        acc[c, s] += w * tmp[s]
+        L[i] = acc
+
+
+def point_sum(Y, W, X, P):
+    """The local expansions (n, 4, ncx(P)) at the points X of point sources at Y (m, 3) with the weights W (m, 4),
+    by direct summation: what a far field passed as ``far=`` has to return (complex, m >= 0, ``kernels.solid``)."""
+    L = np.zeros((len(X), 4, solid.ncx(P)), np.complex128)
+    _point_sum(np.ascontiguousarray(Y, float), np.ascontiguousarray(W, float), np.ascontiguousarray(X, float), P, L)
+    return L
+
+
+def _channels(src, X, P, tol, method, far, tree, imag=False):
+    """The local expansions (n, 4, ncx(P)) of a_x, a_y, a_z, s for the real (or imaginary) densities, the
+    distances, and what was done."""
+    a = _arrays(src, imag)
     eta_tri = _eta(C_TRI7, 5, P, tol)
     eta27 = _eta(C_TET27, 5, P, tol)
     eta64 = min(_eta(C_TET64, 7, P, tol), eta27)
+    plans = (local3d.gauss_plan(P - 1, tol, 1), local3d.gauss_plan(max(P - 2, 0), tol, 2), local3d.gauss_plan(P, tol, 0))
     n = len(X)
-    L = np.zeros((n, 4, solid.ncx(P)), np.complex128)
+    info = dict(eta_triangle=float(eta_tri), eta_tet=[float(eta64), float(eta27)])
     dmin, ratio, nev = np.full(n, np.inf), np.full(n, np.inf), np.zeros(n, np.int64)
-    _direct(X, P, tri_v, np.ascontiguousarray(tri_v.mean(axis=1)), tri_h, np.ascontiguousarray(np.column_stack([src.tri_c.real, src.tri_q.real]).astype(float)),
-            eta_tri, tet_v, np.ascontiguousarray(tet_v.mean(axis=1)), tet_h, np.ascontiguousarray(src.tet_c.real.astype(float)), eta64, eta27,
-            np.ascontiguousarray(B64), W64, np.ascontiguousarray(B27), W27, np.ascontiguousarray(src.seg_v), np.ascontiguousarray(src.seg_i.real.astype(float)),
-            *local3d.gauss_plan(P - 1, tol, 1), *local3d.gauss_plan(max(P - 2, 0), tol, 2), *local3d.gauss_plan(P, tol, 0), L, dmin, ratio, nev)  # fmt: skip
-    return L, dmin, ratio, dict(eta_triangle=float(eta_tri), eta_tet=[float(eta64), float(eta27)], kernel_evaluations=int(nev.sum()))
+    if method == "tree":
+        from .fieldtree import FieldTree
+
+        t0 = time.time()
+        ft = FieldTree(a, **tree)
+        t1 = time.time()
+        dmin, ratio = ft.nearest(X)
+        L, sabs, st = ft.expansions(X, P, tol, (eta_tri, eta64, eta27), plans)
+        info.update(st, tree=dict(p=ft.p, cells=ft.n_cells, leaves=ft.n_leaves, megabytes=round(ft.megabytes(), 1), setup_s=round(t1 - t0, 3), evaluation_s=round(time.time() - t1, 3)))
+        return L, sabs, dmin, ratio, info
+    L = np.zeros((n, 4, solid.ncx(P)), np.complex128)
+    sabs = np.zeros((n, P + 1))
+    _direct(X, P, 0 if far is None else 1, a["tri_v"], a["tri_cen"], a["tri_h"], a["tri_w"], eta_tri, a["tet_v"], a["tet_cen"], a["tet_h"], a["tet_w"], eta64, eta27,
+            a["B64"], a["W64"], a["B27"], a["W27"], a["seg_v"], a["seg_i"], *plans[0], *plans[1], *plans[2], L, sabs, dmin, ratio, nev)  # fmt: skip
+    info["kernel_evaluations"] = int(nev.sum())
+    if far is not None:
+        Y, W = point_sources(src, imag)
+        Lf = np.asarray(far(Y, W, X, P))
+        if Lf.shape != L.shape:
+            raise ValueError(f"far= returned the shape {Lf.shape}, not {L.shape}: local expansions (points, 4, ncx(P)) are expected")
+        L += Lf
+        info["far_point_sources"] = len(Y)
+    return L, sabs, dmin, ratio, info
 
 
-def _imag(src):
-    out = Sources()
-    out.tri_v, out.tri_c, out.tri_q = src.tri_v, np.imag(src.tri_c), np.imag(src.tri_q)
-    out.tet_v, out.tet_c, out.seg_v, out.seg_i = src.tet_v, np.imag(src.tet_c), src.seg_v, np.imag(src.seg_i)
-    return out
-
-
-def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"):
+def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct", far=None, tree=None):
     """B and its derivatives to ``order`` at the points X (n, 3) for a ``Sources``: a ``FieldDerivatives``.
 
     tol: relative to each element's own contribution to each order (module text); 1e-11 is the floor of the
     closed forms. guard: the least distance, in element sizes, for each order 0 ... order (default
     ``default_guard``: k), or one number g for g k; an order closer than that is NaN, and so are the higher
-    ones. A point on an element is NaN in every order."""
-    if method != "direct":
-        raise ValueError(f"method must be 'direct', not {method!r}")
+    ones. A point on an element is NaN in every order.
+    method: "direct" (every element at every point) or "tree" (``em3d.fieldtree``: multipoles of the cells of a
+    tree for what is far, the same exact element expansions for what is near; tree=dict(p=, leaf=) are its
+    settings).
+    far: a far field of your own in place of the direct sum over what is far. A callable (Y, W, X, P) that
+    returns the local expansions (n, 4, ncx(P)) at X of ALL the point sources Y (m, 3) with weights W (m, 4)
+    (``point_sources``; ``point_sum`` is the reference implementation). The elements near each point are then
+    corrected here by exact minus their point rule, so that the sum is the same as method="direct" to the
+    tolerance, whatever computes the point sums (the seam for an MLFMM: docs/dev/MLFMM_FARFIELD.md)."""
+    if method not in ("direct", "tree"):
+        raise ValueError(f"method must be 'direct' or 'tree', not {method!r}")
+    if far is not None and method != "direct":
+        raise ValueError("far= replaces the far part of method='direct'; it cannot be combined with the tree")
     if order < 0:
         raise ValueError("order must be 0 or more")
     X = np.ascontiguousarray(np.asarray(X, float).reshape(-1, 3))
@@ -388,20 +422,21 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
         raise ValueError(f"guard needs {order + 1} values, one per order")
     g = np.maximum.accumulate(g)
     P = order + 1
-    L, dmin, ratio, info = _channels(sources, X, P, tol)
-    if sources.is_complex:
-        Li, _, _, info_i = _channels(_imag(sources), X, P, tol)
-        info["kernel_evaluations"] += info_i["kernel_evaluations"]
+    t0 = time.time()
+    L, sabs, dmin, ratio, info = _channels(sources, X, P, tol, method, far, dict(tree or {}))
     coef = _field_coefficients(L)
     if sources.is_complex:
+        Li, sabs_i, _, _, info_i = _channels(sources, X, P, tol, method, far, dict(tree or {}), imag=True)
+        sabs = sabs + sabs_i
+        info["kernel_evaluations"] += info_i["kernel_evaluations"]
         coef = coef + 1j * _field_coefficients(Li)
     coef[:, :, 0] += np.asarray(sources.uniform)[None, :]
     valid = (ratio[:, None] >= g[None, :]) & (ratio[:, None] > 0.0)
     for k in range(order + 1):
         coef[~valid[:, k], :, k * k : (k + 1) ** 2] = np.nan
-    info.update(sources.info(), order=order, tol=tol, method=method, guard=g.tolist(), points=len(X), refused=[int((~valid[:, k]).sum()) for k in range(order + 1)],
-                on_a_source=int((ratio <= 0.0).sum()))  # fmt: skip
-    res = FieldDerivatives(X, order, coef, valid, dmin, ratio, info)
+    info.update(sources.info(), order=order, tol=tol, method=method if far is None else "far= with the near correction", guard=g.tolist(), points=len(X),
+                refused=[int((~valid[:, k]).sum()) for k in range(order + 1)], on_a_source=int((ratio <= 0.0).sum()), seconds=round(time.time() - t0, 3))  # fmt: skip
+    res = FieldDerivatives(X, order, coef, valid, dmin, ratio, info, MU0 / (4.0 * np.pi) * sabs[:, 1:] if far is None else None)
     if info["refused"][-1]:
         warnings.warn(res.refusal_text(), stacklevel=2)
     return res
@@ -423,11 +458,14 @@ class FieldDerivatives:
     valid (n, order + 1) False where an order is refused (NaN): too near an element, or on one
     dmin (n,)            distance to the nearest element (m)
     near (n,)            the least distance to an element in units of that element's longest edge
+    sum_abs (n, order + 1)   per order the sum of the elements' contributions in absolute value, in the units of
+                         ``coef``: the error of an order is below about tol times this, so tol sum_abs / |coef|
+                         bounds its relative error (``cancellation()``); None with far=
     info                 what was computed, with the numbers of refused points per order
     """
 
-    def __init__(self, x, order, coef, valid, dmin, near, info):
-        self.x, self.order, self.coef, self.valid, self.dmin, self.near, self.info = x, order, coef, valid, dmin, near, info
+    def __init__(self, x, order, coef, valid, dmin, near, info, sum_abs=None):
+        self.x, self.order, self.coef, self.valid, self.dmin, self.near, self.info, self.sum_abs = x, order, coef, valid, dmin, near, info, sum_abs
 
     @property
     def B(self):
@@ -498,10 +536,13 @@ class FieldDerivatives:
                 out["laplace"][k - 2] = np.abs(lp / sc[:, None]).max()
         return out
 
-    def scale(self, k):
-        """n! style size of order k for judging a tolerance: the largest |derivative| of that order, (n,)."""
-        D, al = self.cartesian(), self.indices
-        return np.abs(D[:, :, al.sum(axis=1) == k]).max(axis=(1, 2))
+    def cancellation(self):
+        """(n, order + 1): the sum of the elements' contributions in absolute value over the largest coefficient
+        of the order. tol times this bounds the relative error of the order's derivatives; where it is 1e4 the
+        derivative is what is left of contributions 1e4 times larger, and a tolerance of 1e-8 gives it to 1e-4."""
+        big = np.stack([np.abs(self.coef[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) for k in range(self.order + 1)], axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return self.sum_abs / big
 
     def refusal_text(self):
         r, n = self.info["refused"], len(self.x)

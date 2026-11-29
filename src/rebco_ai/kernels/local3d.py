@@ -39,12 +39,13 @@ import numpy as np
 
 from .solid import _grad1, _irregular, _primitive1
 from .tet3d import tet_potential_gradient
-from .tri3d import _tri_pot
+from .tri3d import DUNAVANT7, _tri_pot
 
 __all__ = ["gauss_plan", "segment_local", "tet_local", "triangle_local"]
 
 GAUSS_POINTS = (1, 2, 3, 4, 6, 8, 12, 16)
 MAX_DEPTH = 48
+ON_SOURCE = 1e-9  # a point closer to an element than this fraction of its size is on it
 
 
 def gauss_plan(P, tol, cancel=0):
@@ -229,6 +230,140 @@ def _tet(x0, v, P, gx, gw, goff, rho, U, wk):
             G[2, i] -= nz / nn * uf[i]
     _primitive1(G[0], G[1], G[2], Q, U)
     return count
+
+
+@nb.njit(cache=True)
+def _tri_dist2(px, py, pz, v):
+    """Squared distance of a point from a triangle v (3, 3) (C. Ericson, Real-Time Collision Detection, 5.1.5)."""
+    abx, aby, abz = v[1, 0] - v[0, 0], v[1, 1] - v[0, 1], v[1, 2] - v[0, 2]
+    acx, acy, acz = v[2, 0] - v[0, 0], v[2, 1] - v[0, 1], v[2, 2] - v[0, 2]
+    apx, apy, apz = px - v[0, 0], py - v[0, 1], pz - v[0, 2]
+    d1 = abx * apx + aby * apy + abz * apz
+    d2 = acx * apx + acy * apy + acz * apz
+    if d1 <= 0.0 and d2 <= 0.0:
+        return apx * apx + apy * apy + apz * apz
+    bpx, bpy, bpz = px - v[1, 0], py - v[1, 1], pz - v[1, 2]
+    d3 = abx * bpx + aby * bpy + abz * bpz
+    d4 = acx * bpx + acy * bpy + acz * bpz
+    if d3 >= 0.0 and d4 <= d3:
+        return bpx * bpx + bpy * bpy + bpz * bpz
+    vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+        w = d1 / (d1 - d3)
+        qx, qy, qz = apx - w * abx, apy - w * aby, apz - w * abz
+        return qx * qx + qy * qy + qz * qz
+    cpx, cpy, cpz = px - v[2, 0], py - v[2, 1], pz - v[2, 2]
+    d5 = abx * cpx + aby * cpy + abz * cpz
+    d6 = acx * cpx + acy * cpy + acz * cpz
+    if d6 >= 0.0 and d5 <= d6:
+        return cpx * cpx + cpy * cpy + cpz * cpz
+    vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+        w = d2 / (d2 - d6)
+        qx, qy, qz = apx - w * acx, apy - w * acy, apz - w * acz
+        return qx * qx + qy * qy + qz * qz
+    va = d3 * d6 - d5 * d4
+    if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        qx, qy, qz = bpx - w * (v[2, 0] - v[1, 0]), bpy - w * (v[2, 1] - v[1, 1]), bpz - w * (v[2, 2] - v[1, 2])
+        return qx * qx + qy * qy + qz * qz
+    nx, ny, nz = aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx
+    h = apx * nx + apy * ny + apz * nz
+    return h * h / (nx * nx + ny * ny + nz * nz)
+
+
+@nb.njit(cache=True)
+def _tet_dist2(px, py, pz, v):
+    """Squared distance of a point from a positively oriented tetrahedron v (4, 3); 0 inside."""
+    f = np.empty((3, 3))
+    inside = True
+    best = np.inf
+    for k in range(4):
+        for a in range(3):
+            for c in range(3):
+                f[a, c] = v[_FACES[k, a], c]
+        nx = (f[1, 1] - f[0, 1]) * (f[2, 2] - f[0, 2]) - (f[1, 2] - f[0, 2]) * (f[2, 1] - f[0, 1])
+        ny = (f[1, 2] - f[0, 2]) * (f[2, 0] - f[0, 0]) - (f[1, 0] - f[0, 0]) * (f[2, 2] - f[0, 2])
+        nz = (f[1, 0] - f[0, 0]) * (f[2, 1] - f[0, 1]) - (f[1, 1] - f[0, 1]) * (f[2, 0] - f[0, 0])
+        if (px - f[0, 0]) * nx + (py - f[0, 1]) * ny + (pz - f[0, 2]) * nz > 0.0:
+            inside = False
+        best = min(best, _tri_dist2(px, py, pz, f))
+    return 0.0 if inside else best
+
+
+# ------------------------------------------------- one element at one point: the exact expansion, or a point rule
+@nb.njit(cache=True)
+def _element_triangle(x0, v, cen, h, P, eta, gx, gw, goff, rho, U, wk, tmp):
+    """U = the expansion of the triangle about x0: by the 7-point rule from eta sizes (h) of its centroid, by its
+    edges nearer. Returns the kernel evaluations, or -1 for a point on the triangle (U is then not set)."""
+    nc = (P + 1) * (P + 2) // 2
+    dc = np.sqrt((x0[0] - cen[0]) ** 2 + (x0[1] - cen[1]) ** 2 + (x0[2] - cen[2]) ** 2)
+    if dc >= eta * h:
+        ax, ay, az = v[1, 0] - v[0, 0], v[1, 1] - v[0, 1], v[1, 2] - v[0, 2]
+        bx, by, bz = v[2, 0] - v[0, 0], v[2, 1] - v[0, 1], v[2, 2] - v[0, 2]
+        area = 0.5 * np.sqrt((ay * bz - az * by) ** 2 + (az * bx - ax * bz) ** 2 + (ax * by - ay * bx) ** 2)
+        U[:nc] = 0.0
+        for q in range(7):
+            _irregular(DUNAVANT7[q, 0] * v[0, 0] + DUNAVANT7[q, 1] * v[1, 0] + DUNAVANT7[q, 2] * v[2, 0] - x0[0],
+                       DUNAVANT7[q, 0] * v[0, 1] + DUNAVANT7[q, 1] * v[1, 1] + DUNAVANT7[q, 2] * v[2, 1] - x0[1],
+                       DUNAVANT7[q, 0] * v[0, 2] + DUNAVANT7[q, 1] * v[1, 2] + DUNAVANT7[q, 2] * v[2, 2] - x0[2], P, tmp)  # fmt: skip
+            wq = DUNAVANT7[q, 3] * area
+            for k in range(nc):
+                U[k] += wq * tmp[k]
+        return 7
+    if dc < 1.5 * h and _tri_dist2(x0[0], x0[1], x0[2], v) <= (ON_SOURCE * h) ** 2:
+        return -1
+    return _triangle(x0, v, P, gx, gw, goff, rho, U, wk)
+
+
+@nb.njit(cache=True)
+def _element_tet(x0, v, cen, h, P, eta64, eta27, B64, W64, B27, W27, gx, gw, goff, rho, U, wk, tmp):
+    """U = the expansion of the tetrahedron about x0: by the 27-point rule from eta27 sizes, the 64-point rule
+    from eta64, by its edges nearer. -1 for a point in or on it."""
+    nc = (P + 1) * (P + 2) // 2
+    dc = np.sqrt((x0[0] - cen[0]) ** 2 + (x0[1] - cen[1]) ** 2 + (x0[2] - cen[2]) ** 2)
+    if dc >= eta64 * h:
+        vol = (
+            (v[1, 0] - v[0, 0]) * ((v[2, 1] - v[0, 1]) * (v[3, 2] - v[0, 2]) - (v[2, 2] - v[0, 2]) * (v[3, 1] - v[0, 1]))
+            + (v[1, 1] - v[0, 1]) * ((v[2, 2] - v[0, 2]) * (v[3, 0] - v[0, 0]) - (v[2, 0] - v[0, 0]) * (v[3, 2] - v[0, 2]))
+            + (v[1, 2] - v[0, 2]) * ((v[2, 0] - v[0, 0]) * (v[3, 1] - v[0, 1]) - (v[2, 1] - v[0, 1]) * (v[3, 0] - v[0, 0]))
+        ) / 6.0
+        Bq, Wq = (B27, W27) if dc >= eta27 * h else (B64, W64)
+        U[:nc] = 0.0
+        for q in range(len(Wq)):
+            _irregular(Bq[q, 0] * v[0, 0] + Bq[q, 1] * v[1, 0] + Bq[q, 2] * v[2, 0] + Bq[q, 3] * v[3, 0] - x0[0],
+                       Bq[q, 0] * v[0, 1] + Bq[q, 1] * v[1, 1] + Bq[q, 2] * v[2, 1] + Bq[q, 3] * v[3, 1] - x0[1],
+                       Bq[q, 0] * v[0, 2] + Bq[q, 1] * v[1, 2] + Bq[q, 2] * v[2, 2] + Bq[q, 3] * v[3, 2] - x0[2], P, tmp)  # fmt: skip
+            wq = Wq[q] * vol
+            for k in range(nc):
+                U[k] += wq * tmp[k]
+        return len(Wq)
+    if dc < 1.5 * h and _tet_dist2(x0[0], x0[1], x0[2], v) <= (ON_SOURCE * h) ** 2:
+        return -1
+    return _tet(x0, v, P, gx, gw, goff, rho, U, wk)
+
+
+@nb.njit(cache=True)
+def _element_segment(x0, a, b, P, gx, gw, goff, rho, U, tmp):
+    """U = the expansion of the segment about x0. -1 for a point on it."""
+    nc = (P + 1) * (P + 2) // 2
+    L2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2
+    if _seg_dist2(x0[0], x0[1], x0[2], a[0], a[1], a[2], b[0], b[1], b[2]) <= ON_SOURCE**2 * L2:
+        return -1
+    U[:nc] = 0.0
+    return _segment(x0, a, b, P, gx, gw, goff, rho, U, tmp)
+
+
+@nb.njit(cache=True, inline="always")
+def _add_abs(U, P, w, sabs):
+    """sabs[j] += w times the largest coefficient of degree j of U (as |re| + |im|): the size of an element's
+    contribution to each degree, for the sum in absolute value that a tolerance is relative to."""
+    for j in range(P + 1):
+        b = j * (j + 1) // 2
+        mx = 0.0
+        for m in range(j + 1):
+            mx = max(mx, abs(U[b + m].real) + abs(U[b + m].imag))
+        sabs[j] += w * mx
 
 
 def _plan(P, tol, cancel):

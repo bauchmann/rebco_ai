@@ -423,3 +423,115 @@ def test_points_on_and_near_the_sources_are_refused():
         dv.field_derivatives(src, X, order=4, guard=[0.0, 1.0])
     with pytest.raises(ValueError, match="method"):
         dv.field_derivatives(src, X, order=4, method="fft")
+
+
+# ------------------------------------------------------------------------------- the tree, and the far-field seam
+def mixed_sources():
+    """720 triangles of a sphere with a smooth solenoidal current and a charge, 384 tetrahedra of a block with a
+    current, a loop of 60 segments: every kind of element, 1164 of them."""
+    p, f = icosphere(6)
+    v = 0.05 * p[f]
+    n = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    cen = v.mean(axis=1)
+    src = dv.Sources().add_triangles(v, np.cross([0.3, 0.0, 1.0], n) * (1.0 + 4.0 * cen[:, :1]) * 1e4, 2e3 * cen[:, 2] / 0.05)
+    pt, tt = box_tets(np.linspace(0.08, 0.12, 5), np.linspace(-0.02, 0.02, 5), np.linspace(-0.01, 0.03, 5))
+    ct = pt[tt].mean(axis=1)
+    src = src + dv.Sources().add_tets(pt[tt], np.column_stack([-(ct[:, 1]), ct[:, 0] - 0.1, 0.0 * ct[:, 0]]) * 1e8)
+    return src + dv.coil_sources(circular_loop(0.09, center=(0.0, 0.0, -0.08), n=60), 800.0)
+
+
+def order_errors(r, ref):
+    """Per order the largest error of the coefficients over the points, relative to the largest coefficient of
+    that order at the point; and the same divided by the point's cancellation."""
+    e = np.stack([np.abs(r.coef[:, :, k * k : (k + 1) ** 2] - ref.coef[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) / np.abs(ref.coef[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2))
+                  for k in range(r.order + 1)], axis=1)  # fmt: skip
+    return e.max(axis=0), (e / ref.cancellation()).max(axis=0)
+
+
+def test_tree_against_direct_per_order_and_tolerance():
+    """The multipole tree against the direct sum (at 1e-11) on every kind of element, at
+    80 points from 0.1 to 6 radii away, orders 0 to 8.
+    * The statement of the tolerance: the error of an order is below 2 tol x (sum of the contributions in absolute
+      value), i.e. relative to the order's largest coefficient below 2 tol x ``cancellation()``. Asserted with
+      that factor 2 at tol = 1e-4, 1e-6, 1e-8 (measured 0.19 tol at worst: the bound is not sharp).
+    * Plainly relative, it is within 30 tol in every order here (the cancellation is 2 to 2100 at these points,
+      median 13; measured 18 tol at worst, order 8, and 0.06 tol for the field), and it falls with the tolerance: convergence against the order of the
+      multipoles, which the tolerance sets.
+    * The distances and the refusal of points are those of the direct sum, to round-off."""
+    src = mixed_sources()
+    rng = np.random.default_rng(5)
+    d = rng.normal(size=(80, 3))
+    X = d / np.linalg.norm(d, axis=1)[:, None] * rng.uniform(0.055, 0.3, size=80)[:, None]
+    X = X[(np.abs(X - np.array([0.1, 0.0, 0.01])).max(axis=1) > 0.022)]  # not inside the block
+    worst = {}
+    ref = dv.field_derivatives(src, X, order=ORDER, tol=1e-11, guard=0.0)
+    for tol in (1e-4, 1e-6, 1e-8):
+        r = dv.field_derivatives(src, X, order=ORDER, tol=tol, guard=0.0, method="tree")
+        plain, scaled = order_errors(r, ref)
+        assert scaled.max() < 2.0 * tol, f"tol {tol}: {scaled / tol}"
+        assert plain.max() < 30.0 * tol, f"tol {tol}: {plain / tol}"
+        worst[tol] = plain.max()
+        np.testing.assert_allclose(r.dmin, ref.dmin, rtol=1e-12)
+        np.testing.assert_allclose(r.near, ref.near, rtol=1e-12)
+        assert np.all(r.sum_abs >= 0.999 * ref.sum_abs)  # the tree's is an upper estimate of the direct sum's
+    assert worst[1e-8] < 0.03 * worst[1e-6] < 0.03**2 * worst[1e-4]
+    with pytest.warns(UserWarning, match="refused"):
+        rg, dg = dv.field_derivatives(src, X, order=4, tol=1e-6, method="tree"), dv.field_derivatives(src, X, order=4, tol=1e-6)
+    np.testing.assert_array_equal(rg.valid, dg.valid)
+    assert rg.info["tree"]["p"] == 16 and rg.info["cells_per_point"] > 5 and rg.info["method"] == "tree"
+
+
+@pytest.mark.parametrize("opt", [dict(p=8, leaf=4), dict(p=20, leaf=64), dict(p=12, leaf=1)])
+def test_tree_settings_change_the_cost_not_the_result(opt):
+    """Low multipole degree with small leaves, high degree with large ones, one element per leaf: the same result
+    within the tolerance statement (2 tol x cancellation), because a cell that cannot meet it at its degree is
+    opened, down to the elements themselves. Order 0 as well, where only the field is asked."""
+    src = mixed_sources()
+    X = np.array([[0.0, 0.0, 0.07], [0.15, 0.05, 0.02], [-0.3, 0.2, 0.1], [0.06, 0.0, -0.075], [0.0, 0.0, 0.0]])
+    for order in (0, ORDER):
+        ref = dv.field_derivatives(src, X, order=order, tol=1e-10, guard=0.0)
+        r = dv.field_derivatives(src, X, order=order, tol=1e-7, guard=0.0, method="tree", tree=opt)
+        assert order_errors(r, ref)[1].max() < 2e-7
+    assert r.info["tree"]["p"] == opt["p"]
+
+
+def test_far_field_of_point_sources_with_the_near_correction():
+    """The seam for an outside far field: ``far=`` gets every element as point sources (7 per triangle, 27 per
+    tetrahedron, 4 per segment) and returns their local expansions; the elements near each point are corrected by
+    exact minus the same rule. With the reference ``point_sum`` in that place the result is the direct sum's to the
+    tolerance statement (measured 0.04 tol), from 0.11 to 25 element sizes away; a far field that returns the wrong shape is an error."""
+    src = mixed_sources()
+    X = np.array([[0.0, 0.0, 0.0512], [0.15, 0.05, 0.02], [-0.3, 0.2, 0.1], [0.06, 0.0, -0.075], [0.125, 0.0, 0.01]])
+    ref = dv.field_derivatives(src, X, order=ORDER, tol=1e-10, guard=0.0)
+    seen = {}
+
+    def far(Y, W, Xp, P):
+        seen.update(points=len(Y), P=P)
+        return dv.point_sum(Y, W, Xp, P)
+
+    r = dv.field_derivatives(src, X, order=ORDER, tol=1e-8, guard=0.0, far=far)
+    assert seen == dict(points=7 * 720 + 27 * 384 + 4 * 60, P=ORDER + 1) and r.info["far_point_sources"] == seen["points"]
+    assert order_errors(r, ref)[1].max() < 2e-8 and r.sum_abs is None
+    np.testing.assert_allclose(r.dmin, ref.dmin, rtol=1e-12)
+    # without the correction the point sources alone are wrong near the elements: that is what the correction is for
+    raw = dv._field_coefficients(dv.point_sum(*dv.point_sources(src), X, ORDER + 1))
+    assert np.abs(raw[0, :, 0] - ref.coef[0, :, 0]).max() > 1e-3 * np.abs(ref.coef[0, :, 0]).max()
+    with pytest.raises(ValueError, match="far= returned the shape"):
+        dv.field_derivatives(src, X, order=2, far=lambda Y, W, Xp, P: np.zeros((len(Xp), 4, 3)))
+    with pytest.raises(ValueError, match="cannot be combined"):
+        dv.field_derivatives(src, X, order=2, far=far, method="tree")
+
+
+def test_models_pass_the_method_through():
+    """``VolumeModel.field_derivatives(method="tree")``, complex amplitudes included, against the direct sum."""
+    p, t = delaunay_ball(0.02, 3)
+    model = VolumeModel(TetMesh(p, t, 1.0 / 5.65e7))
+    xc = model.frequency(50.0, B=[0.0, 0.0, 1e-3])
+    X = np.array([[0.03, 0.02, 0.015], [0.05, -0.02, 0.1], [0.0, 0.0, 0.3]])
+    a, b = model.field_derivatives(xc, X, order=5, tol=1e-9, guard=0.0), model.field_derivatives(xc, X, order=5, tol=1e-7, guard=0.0, method="tree")
+    for part in (np.real, np.imag):
+        assert np.abs(part(b.coef) - part(a.coef)).max() < 1e-6 * np.abs(part(a.coef)).max()
+        for k in range(6):
+            blk = slice(k * k, (k + 1) ** 2)
+            assert np.abs(part(b.coef[:, :, blk]) - part(a.coef[:, :, blk])).max() < 1e-5 * np.abs(part(a.coef[:, :, blk])).max()

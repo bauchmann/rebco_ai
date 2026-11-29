@@ -641,6 +641,56 @@ r = records[-1]      # r["electrode_potential"]["lead"], r["contact_net_current"
 ```
 Electrodes are ideal (one potential) and current-driven; what is not there yet: `KNOWN_ISSUES.md`, 0.34.0.
 
+## The field and its derivatives to order 8 at points
+
+For field maps, harmonics, tracking codes: B and every spatial derivative of B up to a chosen order at any points,
+from everything `field_at` sums (sheet currents with the model's images, a volume conductor, the iron's reaction,
+coils, a uniform field). The derivatives are exact ones of the kernels, not differences
+(`em3d.derivatives`; DECISIONS D33).
+
+```python
+r = model.field_derivatives(x, X, order=8, tol=1e-8, B=B0, source_currents=[I], iron_state=rec["iron"])
+r.B                      # (n, 3) tesla
+r.derivative(2, 0, 1)    # d^3 B / dx^2 dz, (n, 3), T / m^3
+r.gradient()             # (n, 3, 3): [p, a, j] = dB_a / dx_j
+r.tensor(4)              # (n, 3, 3, 3, 3, 3): the full 4th-derivative tensor (symmetric in the last four)
+r.cartesian(), r.indices # every derivative, (n, 3, 165), and the exponents (i, j, k) of each column
+r.coef                   # (n, 3, 81): per component the coefficients of the expansion about the point
+r.taylor(h)              # the expansion evaluated at x + h
+r.valid, r.dmin, r.near  # which orders were given per point; distance to the nearest element (m, and in its sizes)
+r.residuals()            # div B, curl B and the Laplacian of the returned tensors, per order: round-off
+r.report(rep)            # into a run report, with the warning if points were refused
+```
+`VolumeModel.field_derivatives(x, X, ...)` is the same for a volume conductor alone (complex x gives complex
+results); `em3d.derivatives.iron_field_derivatives(iron, state, X, ...)` for the iron's reaction alone; for any
+other combination build a `Sources` (`sheet_sources`, `volume_sources`, `iron_sources`, `coil_sources`, `+`) and
+call `em3d.derivatives.field_derivatives`.
+
+- **`coef`** holds, per degree n, the 2 n + 1 independent numbers of the n-th derivative tensor (Laplace's equation
+  ties the (n + 1)(n + 2) / 2 Cartesian ones together): entries n^2 to (n + 1)^2 - 1, basis `kernels.solid.real_basis`.
+  `kernels.solid.cartesian` and `from_cartesian` convert either way.
+- **`tol`** is relative to each element's own contribution to each order. The error of order k is below
+  tol x sum |density| k! / d^(k+1) over the elements. If the derivative you look at is much smaller than that sum
+  (a multipole the magnet was designed to cancel), its own relative error is larger by the ratio. The floor is
+  about 1e-11.
+- **Too near a source: refused, per order.** A point on a sheet, on a segment or inside the conductor has no
+  derivatives and is NaN in every order. A point near an element has the derivatives of the DISCRETE current, which
+  is constant per triangle and jumps at every mesh edge; the smooth current it stands for has no such jumps. So by
+  default **order k is given only from k element sizes** (the longest edge) away from every triangle and
+  tetrahedron, and NaN closer, with all higher orders. At that distance order k is within about 1 % of the smooth
+  source's on a test sphere; the table is in `KNOWN_ISSUES.md`. `r.valid[:, k]` is the mask, `r.near` the distance
+  in element sizes, and a warning (also in the run report) counts the refused points.
+  `guard=0` returns the discrete source's own derivatives everywhere off the elements; `guard=g` asks for g k sizes;
+  `guard=[...]` gives a distance per order. B itself (order 0) is given at any distance, and is exact there: closer
+  to the iron than its elements are large it is more accurate than `Iron3D.field_at`.
+- **To trust an 8th derivative near a coil, refine the mesh and compare.** The distance in element sizes is not
+  the whole story: at a fixed number of sizes the error grows as the mesh is refined (KNOWN_ISSUES).
+- Coils of segments are taken as they are, at any distance. A source that is a table (`FieldTable3D`) has no
+  derivatives: an error unless its current is zero. Points inside the iron are not detected (only its surface is
+  known here): do not ask for them.
+- Cost: every point against every element (`method="direct"`): about 4 microseconds per pair on one core at order
+  8, 1 at order 0 (PERFORMANCE.md). Threads: numba's (`NUMBA_NUM_THREADS`).
+
 ## Large models: compressed operators
 
 ```python
