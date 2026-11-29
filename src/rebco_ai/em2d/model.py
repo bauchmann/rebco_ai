@@ -46,6 +46,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from ..kernels import log2d, ring
+from ..linalg import hodlr as _hodlr
 from ..linalg.gmres import fgmres
 from ..linalg.stepctl import LTEController
 from ..materials import sheet as _sheet
@@ -344,7 +345,16 @@ class Model2D:
         # compressed path: Krylov basis by a memory budget (bytes), LU retired past ``refresh`` iterations or 1.6 x
         # those of a fresh one, absolute floor of the residual relative to the largest right-hand side of the run
         self.krylov_compressed = dict(basis_bytes=4e8, m_min=60, m_max=400, refresh=40, drift=1.6, dt_change=0.3, atol=1e-12,
-                                      sheet_modes="auto", sheet_bytes=1.5e9)
+                                      sheet_modes="auto", sheet_bytes=1.5e9, always=False)  # always: a new preconditioner for every system
+        # the preconditioner of the compressed path: None (the sparse LU of the near field, with the sheet currents'
+        # far field where it fits) or "hlu" (a hierarchical factorisation of the whole of M, ``_hlu_preconditioner``)
+        self.pc = None if compress is None else compress.get("pc")
+        if self.pc not in (None, "near", "hlu"):
+            raise ValueError(f"compress['pc'] is 'near' (default) or 'hlu', not {self.pc!r}")
+        self.pc = None if self.pc == "near" else self.pc
+        self.pc_options = {} if compress is None else dict(tol=float(compress.get("pc_tol", 1e-3)), leaf=int(compress.get("pc_leaf", 128)))
+        self._hodlr = self._Dxlu = None
+        self._hlu_eager = False  # set by a run in which a kept factorisation has cost more than a new one
         self._Tsheet = None
         self._heat_prev = self._heat_last = None
         self._lusp, self._lu_tired, self._lu_base, self._rhs_scale = None, False, None, 0.0
@@ -366,7 +376,7 @@ class Model2D:
         self.T = None  # optional temperature per element
         self.stats = dict(newton=0, linear_solves=0, gmres=0, factorisations=0, preconditioners=0, direct_solves=0,
                           poor_preconditioners=0, ill_conditioned=0, kc_jacobians=0, thermal_iterations=0, sparse_factorisations=0,
-                          gmres_failures=0)  # fmt: skip
+                          gmres_failures=0, hlu_factor_s=0.0)  # fmt: skip
         self._Cd = None if self.compressed else self.C.toarray()
         self._Dx2T = self.Dx.multiply(self.Dx).T.tocsr()  # (Dx^T diag(hd) Dx)_ii = (Dx2T hd)_i
         self._Mdiag = self.M.near.diagonal() if self.compressed else np.diag(self.M).copy()  # the diagonal is always "near"
@@ -1016,6 +1026,8 @@ class Model2D:
           * the LU is kept while dt stays within 30 % and it has not drifted: its iteration count when new is
             the baseline, and it is retired, lazily, once a solve needs more than ``drift`` (1.6) times that
             and more than ``refresh`` (40). The resistive term (hd) does NOT make it stale by itself.
+            (``pc="hlu"``: the baseline is the same, and it is retired once the iterations beyond it have cost
+            as much as a new factorisation, which is about one iteration's worth; see there.)
           * an absolute floor under the residual, relative to the largest right-hand side of the run: on a
             plateau the Newton residual collapses and a purely relative target falls below rounding.
           * a solve that does not converge with a LU that HAS converged before (so it has gone stale) gets a
@@ -1030,17 +1042,20 @@ class Model2D:
         m = min(m, n)
         lu = self._lusp
         fresh = False
-        if lu is None or lu["n"] != n or abs(dt / lu["dt"] - 1.0) > kc["dt_change"] or self._lu_tired:
+        if lu is None or lu["n"] != n or abs(dt / lu["dt"] - 1.0) > kc["dt_change"] or self._lu_tired or kc["always"] or self._hlu_eager:
             lu = None
         y = its = None
         for _attempt in range(2):
             if lu is None:
                 dr, dc = self._scaling(dt, hd, ext)
                 try:
-                    solve = self._sheet_preconditioner(dt, hd, ext, dr, dc) if self._sheet_modes() else self._near_preconditioner(dt, hd, ext, dr, dc)
+                    if self.pc == "hlu":
+                        solve = self._hlu_preconditioner(dt, hd, ext, dr, dc)
+                    else:
+                        solve = self._sheet_preconditioner(dt, hd, ext, dr, dc) if self._sheet_modes() else self._near_preconditioner(dt, hd, ext, dr, dc)
                 except (RuntimeError, sla.LinAlgError, ValueError):  # exactly singular: the step is rejected upstream
                     return np.full(n, np.nan)
-                lu = self._lusp = dict(solve=solve, dr=dr, dc=dc, n=n, dt=dt, good=0)
+                lu = self._lusp = dict(solve=solve, dr=dr, dc=dc, n=n, dt=dt, good=0, waste=0.0)
                 self._lu_tired, self._lu_base, fresh = False, None, True
                 st["sparse_factorisations"] += 1
             dr, dc = lu["dr"], lu["dc"]
@@ -1051,7 +1066,17 @@ class Model2D:
             if ok:
                 lu["good"] += 1
                 if self._lu_base is None:
-                    self._lu_base = max(its, 3)
+                    self._lu_base = max(its, 1 if self.pc == "hlu" else 3)
+                elif self.pc == "hlu":
+                    # a hierarchical factorisation costs about as much as an iteration: it is retired once the
+                    # iterations it has needed beyond its count when new have cost as much as a new one (counted
+                    # work, not time). And if a single system with a kept one has cost that much, keeping does not
+                    # pay in this run at all: from then on every system gets a new one (measured at 15 200 unknowns:
+                    # 349 iterations and 20 s against 528 and 27 s with the lazy rule alone).
+                    extra = max(its - self._lu_base, 0) * self._hlu_cost[1]
+                    lu["waste"] += extra
+                    self._lu_tired = lu["waste"] >= self._hlu_cost[0]
+                    self._hlu_eager = self._hlu_eager or extra >= self._hlu_cost[0]
                 elif its > max(kc["refresh"], kc["drift"] * self._lu_base):
                     self._lu_tired = True  # retired lazily: this solve has converged
                 return dc * y
@@ -1075,6 +1100,66 @@ class Model2D:
             blocks.append([sp.csr_matrix((nq, N)), sp.csr_matrix(np.asarray(ext[1])), sp.csr_matrix(np.asarray(ext[2]))])
         A = (sp.diags(dr) @ sp.bmat(blocks, format="csr") @ sp.diags(dc)).tocsc()
         return spla.splu(A).solve
+
+    def _hlu_preconditioner(self, dt, hd, ext, dr, dc):
+        """inv of dr [[M/dt + Dx^T diag(hd) Dx, C^T, 0], [C, 0, A0], [0, B1, D]] dc with ALL of M, by a hierarchical
+        factorisation (``linalg.hodlr``, ``compress=dict(pc="hlu")``).
+
+        J = M/dt + Dx^T diag(hd) Dx = Dx^T G Dx with G = mu0 P / dt + diag(hd) on the elements (Dx is square and
+        invertible: ``em2d.compressed.build_hodlr``). P is compressed once per model, to ``pc_tol``; G is
+        factorised here, for this dt and hd. The group rows and the circuit border are eliminated by a dense Schur
+        complement: one solve with J per group, when the factorisation is made.
+        Left out, as in the other preconditioners: the Kc(B) term and the iron's low-rank term."""
+        N, ng = self.N, self.ng
+        nq = 0 if ext is None else ext[0].shape[1]
+        if self._hodlr is None:
+            if self.Dx.shape[0] != self.Dx.shape[1]:
+                raise ValueError("pc='hlu' needs as many elements as unknowns (Dx square)")
+            from . import compressed as _cmp
+
+            self._hodlr = _cmp.build_hodlr(self, **self.pc_options)
+            self._Dxlu = spla.splu(self.Dx.tocsc())
+        Dxlu = self._Dxlu
+        Ginv = self._hodlr.factor(MU0 / dt, hd)
+        self.stats["hlu_factor_s"] += Ginv.t_factor
+        # (a new factorisation, an iteration with it), in multiply-adds: the Schur complement's solves belong to the first
+        # (all groups at once: dense products, like the factorisation); an iteration is a product with M, with the field
+        # operators if Kc depends on the field, and a solve
+        ops = self.M.storage + (self.Bxo.storage + self.Byo.storage if self.jc_field_dep and self.jc_newton else 0)
+        self._hlu_cost = (Ginv.factor_cost + ng * Ginv.solve_work / _hodlr.BLAS3, 2.0 * ops + Ginv.solve_work)
+
+        def Jinv(v):  # inv(Dx) inv(G) inv(Dx^T)
+            return Dxlu.solve(Ginv.solve(Dxlu.solve(v, trans="T")))
+
+        nb = ng + nq
+        W = Jinv(self.C.T.toarray()) if ng else np.zeros((N, 0))  # inv(J) C^T
+        S = np.zeros((nb, nb))
+        S[:ng, :ng] = -(self.C @ W)
+        if nq:
+            S[:ng, ng:], S[ng:, :ng], S[ng:, ng:] = ext[0], ext[1], ext[2]
+        r2, c2 = np.ones(nb), np.ones(nb)
+        for _ in range(4):  # equilibrate the border: volts, amperes and whatever the network has
+            r2 /= np.sqrt(np.max(np.abs(r2[:, None] * S * c2[None, :]), axis=1, initial=0.0).clip(1e-300))
+            c2 /= np.sqrt(np.max(np.abs(r2[:, None] * S * c2[None, :]), axis=0, initial=0.0).clip(1e-300))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", sla.LinAlgWarning)
+            luS = sla.lu_factor(r2[:, None] * S * c2[None, :], check_finite=False) if nb else None
+        C = self.C
+
+        def solve(v):
+            r = v / dr
+            y = Jinv(r[:N])
+            out = np.empty_like(r)
+            if nb:
+                b2 = r[N:].copy()
+                b2[:ng] -= C @ y
+                yb = c2 * sla.lu_solve(luS, r2 * b2, check_finite=False)
+                y -= W @ yb[:ng]
+                out[N:] = yb
+            out[:N] = y
+            return out / dc
+
+        return solve
 
     def _sheet_modes(self):
         """Whether the preconditioner carries the sheet currents' far field: ``krylov_compressed["sheet_modes"]``
@@ -1898,10 +1983,13 @@ class Model2D:
             compression=None if not self.compressed else dict(
                 operators="M and the self-field operators as H-matrices (adaptive cross approximation, near field stored), one per image term",
                 M=self.M.info(), field=None if not hasattr(self.Bxo, "info") else dict(Bxo=self.Bxo.info(), Byo=self.Byo.info()),
-                linear_solver="flexible GMRES on the exact Jacobian (H-matrix products), preconditioned by the system with M replaced by "
-                + ("its near field plus the far field of the uniform sheet currents (sparse LU of the internal unknowns, dense Schur "
-                   "complement of the sheet currents)" if self._sheet_modes() else "its near field (sparse LU)"),
-                sheet_modes_in_preconditioner=self._sheet_modes(), settings=dict(self.krylov_compressed)),
+                linear_solver="flexible GMRES on the exact Jacobian (H-matrix products), preconditioned by "
+                + (f"a hierarchical factorisation of the system with all of M (linalg.hodlr: recursive bisection, low-rank blocks between "
+                   f"the halves to {self.pc_options['tol']:g}, Woodbury recursion; group and circuit rows by a dense Schur complement)" if self.pc == "hlu"
+                   else "the system with M replaced by its near field plus the far field of the uniform sheet currents (sparse LU of the internal "
+                   "unknowns, dense Schur complement of the sheet currents)" if self._sheet_modes() else "the system with M replaced by its near field (sparse LU)"),
+                preconditioner="hlu" if self.pc == "hlu" else "near", hierarchical_factorisation=None if self._hodlr is None else self._hodlr.info(),
+                sheet_modes_in_preconditioner=self.pc != "hlu" and self._sheet_modes(), settings=dict(self.krylov_compressed)),
             iron=None if self.iron is None else dict(
                 formulation="P1 finite elements in the iron (total potential, nu(|B|^2)) coupled to collocation boundary elements on the "
                 "iron-air interface; solved to convergence at every residual evaluation of the sheet solver; its linearization is a "

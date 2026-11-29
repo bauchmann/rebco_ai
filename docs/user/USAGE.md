@@ -667,6 +667,21 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
 - **What to watch:** `stats["gmres"] / stats["linear_solves"]` (iterations per Newton system: 14 on the block
   coil at 4560 unknowns, 39 at 15 200, 91 at 45 600) and `stats["gmres_failures"]`, which must be zero; a failure also
   warns. The run report records all of it.
+- **A preconditioner that holds the whole of M: `compress=dict(tol=1e-7, pc="hlu")`.** By default the Newton
+  systems are preconditioned with the near field of M, and the iterations per system grow with the mesh (the
+  numbers above). With `pc="hlu"` the whole operator is factorised hierarchically (`linalg.hodlr`, DECISIONS
+  D29) and they do not: 3 to 8 per system on the same three meshes, the run 4 times faster at 15 200 unknowns
+  and 19 times at 45 600, in less memory (`PERFORMANCE.md`, "The hierarchical factorisation"). The result
+  is the same: it is a preconditioner, and GMRES still stops on the true residual. **Recommended in 2D from
+  about 10 000 unknowns, which is where `compress=` itself begins to pay**; it is not the default yet.
+  `pc_tol` (1e-3) is its one accuracy knob: tighter means fewer iterations and a larger factorisation (1e-4
+  at 45 600 unknowns: 100 iterations for 179, 151 MB for 91 MB, the same run time);
+  `pc_leaf` (128) is the size of the dense blocks at the bottom. `model._hodlr.info()` gives ranks, memory and
+  set-up time after the first step; `stats["hlu_factor_s"]` the time spent factorising. Works with both
+  metrics, images, circuits and iron. In 3D the option exists (`Model3D(compress=dict(pc="hlu"))`, sheets and
+  contacts, not with `volume=`) and lowers the iterations too, but it pays in time only where the sparse LU
+  of the near field is expensive (a stack of tapes that fills a volume: 1.5 times faster) and costs a factor
+  of two on a wound coil with contacts: read KNOWN_ISSUES before using it there.
 
 ## A source field from a table
 

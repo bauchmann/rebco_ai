@@ -23,7 +23,7 @@ import numba as nb
 import numpy as np
 import scipy.sparse as sp
 
-from ..linalg.hmat_point import PointHMatrix
+from ..linalg.hmat_point import PointHMatrix, _k
 from . import operators
 from .operators import MU0
 
@@ -41,6 +41,144 @@ def _csr_matmat(indptr, indices, data, X):
             for c in range(k):
                 Y[i, c] += a * X[j, c]
     return Y
+
+
+@nb.njit(cache=True, nogil=True)
+def _entries_part(out, c0, step, I, F, pos, uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale):
+    """The triangles F[c0::step] of the columns' side, added to ``out``: see ``_entries``."""
+    nk = wk.shape[0]
+    pq = np.empty(nk)
+    for a in range(len(I)):
+        i = I[a]
+        for pe in range(uptr[i], uptr[i + 1]):
+            e = utri[pe]
+            for fi in range(c0, len(F), step):
+                f = F[fi]
+                for q in range(nk):
+                    v = area[e] * area[f] * _k(Xs, sp_, e, f, R, t, wk[q], idm)
+                    lo, hi = Cptr[q, e], Cptr[q, e + 1]
+                    while lo < hi:  # the near correction, if this pair has one
+                        mid = (lo + hi) // 2
+                        if Cidx[mid] < f:
+                            lo = mid + 1
+                        else:
+                            hi = mid
+                    if lo < Cptr[q, e + 1] and Cidx[lo] == f:
+                        v += Cdat[lo]
+                    pq[q] = v
+                for pf in range(tptr[f], tptr[f + 1]):
+                    b = pos[tunk[pf]]
+                    if b < 0:
+                        continue
+                    s = 0.0
+                    for q in range(nk):
+                        for c in range(3):
+                            for d in range(3):
+                                if cc[q, c, d] != 0.0:
+                                    s += cc[q, c, d] * uw[pe, c] * tw[pf, d] * pq[q]
+                    out[a, b] += scale * s
+
+
+@nb.njit(cache=True)
+def _columns(J, N, uptr, utri, ne):
+    """Where each unknown of J sits in J (-1: not in it), and the triangles the unknowns of J have, sorted."""
+    pos = np.full(N, -1, np.int64)
+    seen = np.zeros(ne, np.bool_)
+    for b in range(len(J)):
+        pos[J[b]] = b
+        for p in range(uptr[J[b]], uptr[J[b] + 1]):
+            seen[utri[p]] = True
+    return pos, np.nonzero(seen)[0]
+
+
+@nb.njit(cache=True)
+def _entries_serial(I, J, N, uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale):
+    pos, F = _columns(J, N, uptr, utri, len(area))
+    out = np.zeros((len(I), len(J)))
+    _entries_part(out, 0, 1, I, F, pos, uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale)
+    return out
+
+
+@nb.njit(parallel=True, cache=True)
+def _entries(I, J, N, uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale, nchunk):
+    """M[I][:, J] for unknowns I, J: sum over the triangles e of i and f of j, and over the kernels q, of
+    (w(e, i)^T cc_q w(f, j)) (A_e A_f k_q(e, f) + C_q[e, f]). Every pair of triangles is evaluated once and handed
+    to the unknowns of f, so a ROW against many columns costs (triangles of the row's unknown) x (triangles of the
+    columns), not that per entry. The columns' triangles in ``nchunk`` parallel parts, each with its own result."""
+    pos, F = _columns(J, N, uptr, utri, len(area))
+    parts = np.zeros((nchunk, len(I), len(J)))
+    for c in nb.prange(nchunk):
+        _entries_part(parts[c], c, nchunk, I, F, pos, uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale)
+    out = np.zeros((len(I), len(J)))
+    for c in range(nchunk):
+        out += parts[c]
+    return out
+
+
+def entry_blocks(cop, Dx, N):
+    """(block, X): ``block(I, J)`` gives M[I][:, J] of the unknowns 0..N-1 as a dense array, with M the operator of
+    ``cop`` (a ``CompressedInductance``) between the unknowns, M = mu0 / (4 pi) sum_c Dx_c^T P^c Dx_c, entry by
+    entry: the point kernel the H-matrices hold plus the sparse near correction, so to the operator's own accuracy.
+    X (N, 3): where each unknown sits (the mean centroid of its triangles; NaN for an unknown without current).
+    For ``linalg.hodlr``: the factorisation asks for single rows, single columns and small diagonal blocks."""
+    mesh, img = cop.mesh, cop.images
+    Ne = mesh.Ne
+    D = [sp.csr_matrix(Dx[c])[:Ne][:, :N] for c in range(3)]
+    pat = sum(abs(Dc) for Dc in D).tocsr()
+    pat.sort_indices()
+    patc = pat.tocsc()
+    patc.sort_indices()
+
+    def weights(P):  # the three components' weights on the pattern P (CSR or CSC, same shape as D)
+        w = np.zeros((P.nnz, 3))
+        Pc = P.tocoo()
+        for c in range(3):
+            w[:, c] = np.asarray(D[c][Pc.row, Pc.col]).ravel()
+        return w
+
+    tw, uw = weights(pat), weights(patc)
+    kern = [*[(C, [(c, c, 1.0) for c in cs], np.array([wm for _, _, wm in img.weighted(cs[0])], float)) for C, _H, cs in cop.group.values()],
+            *[(C, pairs, np.asarray(key, float)) for C, _H, pairs, key in cop.cross]]  # fmt: skip
+    nk = len(kern)
+    wk = np.ascontiguousarray([k_[2] for k_ in kern])
+    cc = np.zeros((nk, 3, 3))
+    for q, (_C, pairs, _w) in enumerate(kern):
+        for c, d, sg in pairs:
+            cc[q, c, d] += sg
+    Cs = []
+    for C, _p, _w in kern:
+        C = C.tocsr()
+        if not C.has_sorted_indices:
+            C = C.sorted_indices()
+        Cs.append(C)
+    off = np.concatenate([[0], np.cumsum([C.nnz for C in Cs])])
+    Cptr = np.ascontiguousarray([C.indptr.astype(np.int64) + off[q] for q, C in enumerate(Cs)])
+    Cidx = np.concatenate([C.indices.astype(np.int64) for C in Cs])
+    Cdat = np.concatenate([C.data for C in Cs])
+    if cop.sub is None:
+        sp_, Xs = np.arange(Ne + 1, dtype=np.int64), np.ascontiguousarray(np.column_stack([mesh.cent, np.ones(Ne)]))
+    else:
+        sp_, Xs = np.asarray(cop.sub[0], np.int64), np.ascontiguousarray(np.column_stack([cop.sub[1], cop.sub[2]]))
+    args = (N, patc.indptr.astype(np.int64), patc.indices.astype(np.int64), uw, pat.indptr.astype(np.int64), pat.indices.astype(np.int64), tw, Xs, sp_,
+            np.ascontiguousarray(mesh.area, float), np.ascontiguousarray(img.R, float), np.ascontiguousarray(img.t, float), wk, int(img.idm), cc, Cptr, Cidx, Cdat,
+            MU0 / (4.0 * np.pi))  # fmt: skip
+
+    nchunk = max(1, min(8, nb.get_num_threads()))
+
+    def block(I, J):
+        I, J = np.ascontiguousarray(I, np.int64), np.ascontiguousarray(J, np.int64)
+        if len(I) > len(J):  # M is symmetric: the shorter side as the rows (see ``_entries``)
+            return block(J, I).T
+        if len(I) * len(J) < 20000:  # starting the threads costs more than this
+            return _entries_serial(I, J, *args)
+        return _entries(I, J, *args, nchunk)
+
+    cnt = np.asarray(patc.sum(axis=0)).ravel()  # sum of |weights|: only its being zero matters
+    nsup = np.diff(patc.indptr)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        X = (sp.csc_matrix((np.ones(patc.nnz), patc.indices, patc.indptr), shape=patc.shape).T @ mesh.cent) / nsup[:, None]
+    X[cnt == 0.0] = np.nan
+    return block, X
 
 
 class CompressedInductance:
@@ -86,6 +224,7 @@ class CompressedInductance:
         # All at once it took 250 bytes per pair: the whole of the memory of a wound stack.
         nfr = operators.NearField(mesh, images, near_factor, sub_factor, extruded=extruded, needle_far=needle_far)
         self.needle_far = nfr.needle_far
+        self.sub = nfr.sub  # the needles' sub-points (``entry_blocks`` evaluates the far kernel as the H-matrices do)
         parts = {key: ([], [], []) for key in weights}  # per kernel: row counts, column indices, values
         pc = [([], [], [], []) for _ in range(images.n)]  # what the preconditioner needs: the pairs within pc_store sizes
         self.pc_store = pc_store

@@ -341,6 +341,108 @@ iron's term in the Jacobian, from Kc(B) at 14 T, or from the 10 s steps. Candida
 ever matters: chord steps (keep the factorisation across its Newton iterations), eliminating the boundary
 unknowns once.
 
+## The hierarchical factorisation as preconditioner (`compress=dict(pc="hlu")`, 2026-11-29, D29)
+
+Asked by the owner: "H-matrix LU [...] we should just get it done so that it doesn't come up anymore." What was
+to be cured: with the near field alone as preconditioner the GMRES count of the compressed solvers grows like
+sqrt(N). MacBook Pro (M5 Pro, 18 cores, 24 GB), `NUMBA_NUM_THREADS=4` and `threads=4` for the 2D H-matrices,
+everywhere below. **The machine was shared all night** (two other sessions' runs, a test suite, load average 12
+to 25 at first): the "before" and "after" of a row were run within minutes of each other on the same code, and
+the rows marked (quiet) were repeated at the end with nothing else of this session running. Iteration counts do
+not depend on any of that; times to 20 % at best.
+
+**The baseline, and the measurement the design rests on.** The rank of the block between the two halves of a
+geometric bisection, of the inductance matrix scaled to a unit diagonal (dense models, singular values above
+the tolerance; the largest block of the first six levels):
+
+| matrix | unknowns | 1e-2 | 1e-3 | 1e-4 | 1e-6 |
+|---|---|---|---|---|---|
+| 14 T block coil (2D), stream-function unknowns | 4560 | 66 | 85 | 93 | 113 |
+| | 9120 | 100 | 137 | 142 | 161 |
+| the same on the elements (what is factorised) | 4560 | 46 | 60 | 69 | 96 |
+| | 9120 | 64 | 82 | 95 | 130 |
+| stack of 8 / 12 / 16 tapes, one period (3D), as thick as wide | 1415 | 179 | 254 | 475 | 625 |
+| | 4331 | 370 | 586 | 997 | 1371 |
+| | 8527 | 622 | 1034 | 1692 | 2312 |
+
+2D: sqrt(N), and small. The 3D stack is the worst case there is (it fills a volume, and with its period the
+first cut has two faces): N^0.7. The ranks the factorisation actually keeps are lower, because its tolerance is
+relative to each block: 40 at most at 45 600 unknowns in 2D at 1e-3.
+
+**2D: the 14 T block coil, nonlinear yoke, Kc(B) in the Jacobian** (`profile_2d/time_compress.py lines= ne= T=
+threads=4 [pc=hlu]`; the first 30 s of the ramp in 3 steps, or 100 s in 10). GMRES iterations of the run (per
+Newton system); run time without the model's set-up, WITH the one-off compression of P for `pc="hlu"`; peak
+memory of the process.
+
+| unknowns, steps | default (near field + sheet currents' far field) | near field alone | `pc="hlu"`, pc_tol 1e-3 | pc_tol 1e-4 | faster by |
+|---|---|---|---|---|---|
+| 4560, 3 (quiet) | 34 (6.8); 0.7 s; 0.75 GB | 188 (38); 1.9 s | 13 (2.6); 1.6 s of which 1.3 compression; 0.70 GB | | 0.4 |
+| 15 200, 3 (quiet) | 351 (29); 10.4 s; 2.5 GB | 1267 (106); 63.9 s | 47 (3.9); 5.9 s of which 3.8; 2.2 GB | | 1.8 |
+| 15 200, 10 (quiet) | 2895 (45); 76.5 s; 2.5 GB | | 349 (5.4); 19.0 s of which 3.8; 1.9 GB | | 4.0 |
+| 45 600, 3 (quiet) | 5281 (240); 570 s; 6.6 GB | not finished in 50 min | 179 (8.1); 29.9 s of which 13.8; 5.5 GB | 100 (4.5); 29.2 s of which 16.3; 6.1 GB | 19 |
+| 91 200, 3 (`lines=15 ne=80`) | not run | not run | 452 (12) for 37 systems; 108 s of which 30.3; 11.9 GB | | |
+
+- **The iterations per system no longer follow the mesh**: 2.6 / 3.9 to 5.4 / 8.1 (4.5 at 1e-4) / 12 where the
+  default has 6.8 / 29 to 45 / 240 and the near field alone 38 / 106 / more. (The mesh of 91 200 unknowns has twice
+  the elements across each tape and takes 37 Newton iterations where the others take 22: not the same systems.) What is left grows slowly and is
+  what the preconditioner leaves out (the Kc(B) term, the iron's term): with a constant Kc and no iron a new
+  factorisation needs 1.4 and 1.7 iterations at 120 and 960 unknowns, against 2.5 and 7.3 for the near field
+  (`tests/unit/test_hodlr.py`).
+- **The results are the same**: loss, B1 and b3 of the 45 600 run agree with the default path's to 1e-10, 1e-13
+  and 4e-12 relative (both stop on the same true residual).
+- **A factorisation costs about one iteration** (0.04 s at 15 200 unknowns, 0.11 s at 45 600; an iteration
+  0.04 and 0.08 s), and the compression it starts from is made once: 1.3 / 3.8 / 13.8 s. So the model
+  makes a new one for nearly every Newton system (64 for 65 systems): kept until the lazy rule retired it, the
+  10-step run needed 528 iterations and 26.6 s instead of 349 and 25.1 s (same load; 20.3 s with a new one
+  for every system from the start).
+- **Memory**: the compressed P is 30 MB at 15 200 and 91 MB at 45 600 (151 MB at 1e-4), beside 95 and 340 MB of
+  H-matrices; the default preconditioner's sparse LU and sheet-current arrays are larger, so the peak falls.
+- **Switch-over: about 10 000 unknowns**, which is where `compress=` begins to pay against dense at all. At
+  4560 it loses 0.9 s in a run of 0.7 s (the compression); at 15 200 it wins 1.8 over three steps and more over
+  ten. Proposed: `pc="hlu"` as the 2D default of `compress=`. Not changed here.
+
+**3D: where it helps and where it does not.** Three cases, GMRES of the run; run time (with the compression);
+peak memory. Default: sparse LU of the near field.
+
+| case | unknowns | default | `pc="hlu"`, 1e-3 | |
+|---|---|---|---|---|
+| Stack of 6 tapes, one period, AC field, constant Kc (`profile_3d/time_stack.py N=6 nu=16 nz=16 steps=20 compress=1 kc=const`) | 1445 | 933; 4.3 s; 0.8 GB | 536; 4.3 s; 0.8 GB | even |
+| the same, 12 tapes (`N=12 nu=24 nz=32`) | 8843 | 1627; 233 s; 6.3 GB | 1203; 159 s (39 compression, 41 in 19 factorisations); 4.8 GB | 1.5 faster |
+| the same, 24 tapes (`N=24 nu=32 nz=48`) | 35 664 | not finished in 61 min on the shared machine; stopped | not run | |
+| No-insulation double pancake, T-psi-V with contacts and heat, first 10 s (`profile_3d/pancake3d.py n_az=30 n_z=4 turns=10 t_end=10`) (quiet) | 7814 | 68; 4 s; 1.2 GB | 21; 6 s; 1.3 GB | 1.5 slower |
+| 20 turns (quiet) | 15 614 | 106; 13 s; 3.7 GB | 49; 23 s; 4.2 GB | 1.8 slower |
+| 40 turns (quiet) | 31 214 | 160; 48 s; 6.7 GB | 96; 102 s; 9.3 GB | 2.1 slower |
+| 12 tapes of 4 mm x 1.5 m on needle elements, field ramp in 10 steps (`profile_3d/needle_stack.py tapes=12 L=1.5`) | 4092 | 784; 6.8 s; 1.8 GB | 495; 14.1 s (6.2 compression, 2.8 in 22 factorisations); 1.7 GB | 2 slower |
+
+- **The iterations fall everywhere** (to 0.3 to 0.75 of the default's), and on the coil they grow more slowly
+  (4.9 / 7.1 / 10 per system by default, 1.6 / 3.5 / 5.6).
+- **But in 3D the iterations are not where the far field is.** With a new preconditioner for every Newton system
+  (`krylov_compressed["always"] = True`, stack of 6 tapes) the near-field LU needs 2.2 iterations per system
+  and the hierarchical one 1.2; kept as the rules keep them, 7.0 and 4.0. The count is the resistive Jacobian
+  moving under a kept factorisation, and Eisenstat-Walker's loose tolerances; the far field is one iteration.
+- **And a factorisation is not cheap there.** Ranks of the compressed operator at the first cuts: stack of 12
+  tapes 1302, 657, 658 (the volume-filling case of the table above); coil of 10 turns 388, 199 (a plane through
+  a coil cuts every turn twice); needle tapes 132 at every level, whatever the length (the case the format
+  suits). To these the sparse part adds what it has across a cut, exactly, one column per unknown there: on the
+  coil 665 more at the first cut (T, psi and V of every node on it), so 1053. At 31 214 unknowns: compression
+  80 s and one factorisation 47 s, measured on the loaded machine.
+- **Where it wins is where the sparse LU is worse**: the stack of 12 tapes, whose near field holds hundreds of
+  pairs per triangle in all directions (the sparse LU's fill is what the 6.3 GB are).
+- **Proposed for 3D: no change of default.** Worth trying on a stack that fills a volume; not on wound coils
+  with contacts as it stands. What would change that: cuts that follow the conductor (between turns, where a
+  cut meets one turn's unknowns instead of all turns'), single precision, and for compact volumes the
+  strongly admissible format (D29).
+- **Not reached: 5e4 unknowns in 3D.** The stack's baseline at 35 664 did not finish in an hour beside the other
+  sessions' runs and was stopped; the coil at 60 x 8 was not tried with a preconditioner that already took
+  9.3 GB at half its size.
+
+**Things that cost time to find** (all in D29 and the module's text): a tolerance relative to a block resolves
+only the largest KIND of unknown in it unless the matrix has a unit diagonal; with psi and V the recursion kept
+1e-2 of 1e-9 until the unknowns of a node were kept in one cluster; the entries of M between unknowns cost
+(triangles of the row) x (triangles of the columns) per ROW if every pair of triangles is evaluated once, and
+nine times that if each entry is summed on its own (compression of the 10-turn coil: 17 s, then 4.7 s);
+compressing the blocks in threads was slower with numpy kernels (5.4 s on one thread, 10.4 s on four).
+
 ## Compressed operators (0.14.0)
 
 Where dense and compressed cross, on the 14 T block coil with its yoke and Kc(B) in the Newton Jacobian:
