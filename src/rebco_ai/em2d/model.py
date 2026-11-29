@@ -200,7 +200,9 @@ class Model2D:
         ``linear = "direct"`` and ``shielded_state`` are not available then.
         aperture: dict(x0, y0, R_ref, npts) for field harmonics (Cartesian only).
         field_ops: False builds no self-field operators (Kc is then evaluated without the self field).
-        aext: optional callable (t, xc, yc) -> applied potential at the element centres (A_z, or A_theta in the
+        aext: a ``kernels.tables.FieldTable2D`` (a source field from a table: its potential in the equations, its
+        flux density in Kc(B)), or a
+        callable (t, xc, yc) -> applied potential at the element centres (A_z, or A_theta in the
         axisymmetric metric, where the arguments read (t, z, r)), added to the uniform ``self.Bext``
         contribution. This is how an external coil set enters.
         metric: "cart" (per unit length, current along z), "axi" (revolved about x = z, with y = r), or an
@@ -418,8 +420,10 @@ class Model2D:
     def fields(self, x, t, iron_state=None):
         """(Bx, By) at the element centres, (Bz, Br) in the axisymmetric metric: self field (average of both
         sides of the sheet) + the iron's reaction field (at ``iron_state``, default the state of the last
-        accepted step) + uniform applied field. The field of ``aext`` is NOT included: a model driven
-        through ``aext`` with a field-dependent Kc sees only its self field in Kc (as in the research code)."""
+        accepted step) + uniform applied field + the field of ``aext`` where it has one (``aext.B(t, x, y)``:
+        a ``kernels.tables.FieldTable2D``, 0.57.0). The field of an ``aext`` given as a plain function is NOT
+        included: a model driven through it with a field-dependent Kc sees only its self field in Kc (as in the
+        research code)."""
         c = self._self_field
         if c is not None and np.array_equal(c[0], x):  # the residual and the Kc Jacobian ask at the same x
             bx, by = c[1], c[2]
@@ -437,6 +441,10 @@ class Model2D:
                 by += byi
         if self.Bext is not None:
             Bx, By = self.Bext(t)
+            bx += Bx
+            by += By
+        if self.aext is not None and hasattr(self.aext, "B"):
+            Bx, By = self.aext.B(t, self.xc, self.yc)
             bx += Bx
             by += By
         return bx, by
@@ -2071,7 +2079,10 @@ class Model2D:
         if t is not None:
             if self.Bext is not None:
                 Bz = Bz + self.Bext(t)[0]
-            if self.aext is not None:  # B_z = (1/r) dpsi/dr, B_r = -(1/r) dpsi/dz by central differences
+            if self.aext is not None and hasattr(self.aext, "B"):  # a table: its own flux density
+                bz_, br_ = self.aext.B(t, pz, pr)
+                Bz, Br = Bz + bz_, Br + br_
+            elif self.aext is not None:  # B_z = (1/r) dpsi/dr, B_r = -(1/r) dpsi/dz by central differences
                 d = 1e-6 * max(1.0, float(np.max(pr)))
                 psi = lambda z, r: r * np.asarray(self.aext(t, z, r), float)
                 rr = np.where(pr > 0.0, pr, 1.0)

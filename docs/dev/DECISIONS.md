@@ -293,3 +293,20 @@ and the closed-form law of D. Pracht et al. (ASC 2026) is re-implemented from it
 (D6: nothing is copied from the STEAM libraries; the network's weights are not published). The work is a
 session of its own on the branch `kc-fitting`, which proposes the method before it fits anything.
 
+
+## D28. A source field from a table: what is asked of the table, and what is done outside it (2026-11-29)
+
+The owner, through the coordinating session: "one could prescribe an external field. So we're gonna need that
+rather often, so why not?", with "I'm going to trust your recommendations" for the night. The choices, taken by
+the solver session as recommended and open to being overruled:
+- **The table may hold B, A or both, on a regular grid.** The equations need A (they are d/dt of a flux); what
+  people have is B. From B alone, A is integrated in the Poincare gauge about a stated origin, at the nodes,
+  and interpolated. The gradient that B does not fix is named in the documentation as what it is: it matters
+  for open conductors and for a 2D conductor whose return is outside the model, and nowhere else.
+- **Linear interpolation, no smoothing.** A table is taken as the data it is.
+- **No extrapolation and no clamp at the edge:** a point outside the grid is an error that names the bounds
+  (D11's rule for material data, applied to fields).
+- **Time is a scale per table** (3D: the model's source currents; 2D: the table's own function): a field whose
+  shape changes in time is a sum of tables. No 4D tables.
+- **A table that fails a divergence check is refused** when A must be integrated from it.
+- **In 2D the table's flux density enters Kc(B)**; the field of a plain `aext` function still does not (unchanged).

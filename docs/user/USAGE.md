@@ -631,6 +631,31 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   coil at 4560 unknowns, 39 at 15 200, 91 at 45 600) and `stats["gmres_failures"]`, which must be zero; a failure also
   warns. The run report records all of it.
 
+## A source field from a table
+
+The field of a magnet computed or measured elsewhere, on a regular grid, as the source of a model
+(`KNOWN_ISSUES.md`, 0.57.0, says what a table can and cannot hold; DECISIONS D28).
+
+```python
+from rebco_ai.kernels.tables import FieldTable2D, FieldTable3D
+
+# 3D: x, y, z the grid's axes (m); B (nx, ny, nz, 3) in tesla per unit of the scale
+table = FieldTable3D(x, y, z, B=B)                         # or A=..., or both; origin=(...) for the gauge
+model = Model3D(mesh, law, sources=[table])
+out = model.run(None, t_end, dt_max=..., source_currents=lambda t: np.array([ramp(t)]))   # the scale against time
+
+# 2D: u, v = x, y (Cartesian) or z, r (metric="axi"); B (nu, nv, 2) = (Bx, By) or (Bz, Br)
+table = FieldTable2D(u, v, B=B, scale=ramp)                # scale: a function of t
+model = Model2D(sheets, groups, aext=table)
+```
+
+- The grid must cover everything that asks for the field: every sheet, and the iron's surface if there is iron.
+  A point outside is an error, not an extrapolation.
+- The table's flux density is part of the field in Kc(B), with the sheets' own.
+- Several fields with different time courses: several tables (3D: several sources, one scale each).
+- From B alone the vector potential is fixed up to a gradient. For a tape between terminals whose circuit does
+  not close in the model, or a 2D conductor with its return elsewhere, give `A` as well.
+
 ## Iron and permanent magnets in 3D
 
 ```python

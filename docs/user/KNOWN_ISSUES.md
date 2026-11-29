@@ -25,6 +25,24 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   Accuracy against the exact field of every pair (768 needles of aspect 100): 4.6e-5 of the largest field, the
   one-point evaluation 2.7e-5; the loss of a ramp with a Kim law on the 12 tapes the same to 3e-8. One
   evaluation takes 8 ms at 5760 triangles (10 ms before) and 43 ms at 24 192.
+- **A source field from a table** (`kernels.tables.FieldTable3D`, `FieldTable2D`; asked for by the owner, decided
+  as D28): the field of a magnet computed or measured elsewhere, on a regular grid, in place of coils or of a
+  uniform field. 3D: `Model3D(sources=[FieldTable3D(x, y, z, B=...)])` with `run(source_currents=)` as its
+  scale against time. 2D: `Model2D(aext=FieldTable2D(u, v, B=..., scale=f))`, Cartesian and axisymmetric.
+  - **Give B, A or both.** The equations need the vector potential; from B alone it is integrated in the
+    Poincare gauge about `origin`. A uniform field as a table is then the model's own uniform field (runs equal
+    to 1e-7); a loop's field tabulated on 1 mm gives the loop's loss to 2e-4.
+  - **A table's flux density is in Kc(B)**, in 2D too. The field of an `aext` given as a plain FUNCTION still is
+    not (as before, and as in the research code): prefer a table, or give the function a method `B(t, x, y)`.
+  - **Outside the grid a table raises** ("outside the table", with its bounds): nothing is extrapolated and
+    nothing is held at its edge value. Make the table larger than the model (with iron: than the iron).
+  - **A table that is not a magnetic field is refused** when A has to be integrated from it: max |div B| h /
+    max |B| above 0.05 (swapped axes or components do that). `check=False` takes it anyway.
+  - **What B alone cannot give:** the gradient part of A. It does not matter for currents that close inside the
+    model. It does for the voltage along an open conductor and, in 2D, for a conductor whose return is not in
+    the model: A = 0 at `origin` then says where the return is. Give A where that matters.
+  - Not built: tables that change SHAPE in time other than as a sum of tables with their own scales; grids
+    that are not rectangular; a table as the source of a volume conductor in 2D (there is none).
 - **Still so:** the whole run on 24 tapes of 14 m with a Kim law takes 231 s to set up the operator and 288 s for
   a ramp of 10 steps (65 Newton iterations), against 54 s for the ramp with a constant Kc: with Kc(B) the
   Newton iteration takes more linear solves, the field evaluation itself is 75 calls of 43 ms. dKc/dx in the
