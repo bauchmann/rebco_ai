@@ -298,3 +298,14 @@ def test_transport_current_runs_and_how_far_it_is_off():
     assert Im.sum() == pytest.approx(cur(1.0)[0], rel=1e-9) and Ir.sum() == pytest.approx(cur(1.0)[0], rel=1e-9)
     assert np.abs(Im - Ir).max() < 0.06 * Ir.max()
     assert 1.0 < ss.Q / ref["Q"] < 1.3
+
+
+def test_a_model_with_sources_is_refused():
+    """The sheet's flux term and its Kc take the uniform B(t) of ``run`` and nothing else: a model with coils as
+    ``sources=`` would run with no applied field, silently. Refused (0.79.0)."""
+    from rebco_ai.kernels.segments import circular_loop
+
+    macro = rect_mesh(np.linspace(-1e-3, 1e-3, 5), np.linspace(0.0, 4e-3, 9))
+    coil = circular_loop(0.02, center=(0.0, 0.0, 3e-3), n=24, name="primary")
+    with pytest.raises(NotImplementedError, match="sources"):
+        StriatedSheet(Model3D(macro, LAW, sources=[coil]), FilamentCell(0.3e-3, 0.02e-3), (0.0, 1.0, 0.0), KC)

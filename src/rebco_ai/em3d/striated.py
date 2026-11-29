@@ -318,6 +318,9 @@ class StriatedSheet:
 
         if model.npsi or model.nvol:
             raise NotImplementedError("StriatedSheet: a Model3D of sheets without contacts or volume (first build)")
+        if len(getattr(model, "sources", ())) or getattr(model, "iron", None) is not None:
+            # their flux and their field would be left out without a word: the sheet's flux term is that of the uniform B
+            raise NotImplementedError("StriatedSheet: a Model3D without sources= and without iron=; the applied field is the uniform B(t) of run()")
         # dense: the model has its inductance as a matrix, and the Newton systems are factorised. Otherwise
         # (``compress=``) everything is a product: the inductance, the field at the centroids, the cells' moments on
         # the nodes; the Newton systems go to flexible GMRES, preconditioned by a sparse LU of the near inductance
