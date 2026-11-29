@@ -349,6 +349,33 @@ def _notch_depth(s, D, rf):
     return out
 
 
+def _notch_rows(a, D, rf, step, dz_min, dz_max):
+    """The rows of half a notch for ``t2_paths(stations="slope")``: distances s from the edge of the mouth, from 0
+    to the notch's centre a, so spaced that the tape's edge (``_notch_depth``) moves sideways by at most ``step``
+    from one row to the next, no closer than dz_min and no further apart than dz_max. Where the notch has a wall
+    with a height (D > 2 rf) the depth jumps at s = rf, and one row of length dz_min takes the jump: its two
+    stations are dz_min / 2 either side of the wall. Without a wall there is no such pair; the edge is vertical
+    at one point only, which the rows of length dz_min next to it resolve as far as they can."""
+    fine = np.linspace(0.0, a, int(np.ceil(a / (0.02 * dz_min))) + 1)
+    dep = _notch_depth(fine, D, rf)
+
+    def march(s0, s1):  # stations after s0 up to and including s1
+        out, cur = [], s0
+        while s1 - cur > 1.5 * dz_min:
+            i = int(np.searchsorted(fine, cur, side="right")) - 1
+            j = min(int(np.searchsorted(dep, dep[i] + step, side="right")) - 1, int(np.searchsorted(fine, cur + dz_max + 1e-12, side="right")) - 1)
+            nxt = max(float(fine[max(j, i)]), cur + dz_min)
+            if s1 - nxt < 0.5 * dz_min:
+                break
+            out.append(nxt)
+            cur = nxt
+        return [*out, s1]
+
+    if D - 2.0 * rf > 1e-9 and rf - 0.5 * dz_min > 0.0:
+        return np.array([0.0, *march(0.0, rf - 0.5 * dz_min), rf + 0.5 * dz_min, *march(rf + 0.5 * dz_min, a)])
+    return np.array([0.0, *march(0.0, a)])
+
+
 def _t2_schedule(N, scheme):
     """The stacking order (bottom to top) in every segment between two crossings, and the swaps."""
     order, orders, swaps = list(range(N)), [list(range(N))], []
@@ -374,7 +401,8 @@ def _t2_schedule(N, scheme):
             return swaps, orders[:-1]
 
 
-def t2_paths(N=3, w=4e-3, d=1e-4, L=45.8e-3, lm=1e-3, rf=0.2e-3, dz_fine=0.05e-3, dz_coarse=0.6e-3, scheme="step", zcut=None):
+def t2_paths(N=3, w=4e-3, d=1e-4, L=45.8e-3, lm=1e-3, rf=0.2e-3, dz_fine=0.05e-3, dz_coarse=0.6e-3, scheme="step", zcut=None, stations="walls",
+             edge_step=None, dz_min=None):  # fmt: skip
     """The T^2 (transposed-tape) cable: N full-width tapes stacked face to face (levels d apart) and transposed by
     changing levels through interlocking notches. Lengths in metres.
     scheme "step": at each crossing neighbouring pairs of tapes swap levels, so every tape moves one level at a
@@ -384,6 +412,16 @@ def t2_paths(N=3, w=4e-3, d=1e-4, L=45.8e-3, lm=1e-3, rf=0.2e-3, dz_fine=0.05e-3
     down the other; the side alternates from crossing to crossing): depth w / 2, mouth lm along z, vertical walls
     with fillets rf at the mouth and at the bottom (lm >= 4 rf). The level change happens over the flat bottom and
     the bottom fillets. z stations: dz_fine in the notches, dz_coarse between them. zcut: only z in [0, zcut].
+    stations: where the rows of the mesh are put in a notch.
+    "walls" (default: the research code's, and what its reference results were made on): every dz_fine over the
+    whole mouth, and a row 2 um long across every wall position, whether the notch has a wall there or not. Those
+    rows are triangles 2 um long beside triangles of a quarter millimetre: they have no inductance to speak of,
+    and the Newton iteration pays for them (KNOWN_ISSUES 0.55.3, 0.56.2).
+    "slope": by the edge's own slope. From row to row the tape's edge moves sideways by at most ``edge_step``
+    (default w / 32; ``t2_cable`` gives half an element's width), with rows no shorter than ``dz_min`` (default
+    dz_fine / 5) and no longer than a twelfth of the level change (at least dz_fine, at most dz_coarse). A wall
+    with a height (depth > 2 rf) is one row of length dz_min; a notch that is rounded all the way (rf = depth / 2,
+    lm >= 4 rf) has no such row at all.
     Returns z (stations), XL, XR (N, nz + 1: each tape's two edges), Y (levels), info: for ``ribbon_strands``.
     The concept is that of the "T^2 cable" slides (assembled by T. Kramer); ported from ``striation/t2_mesh.py``
     by the owner's decision (DECISIONS D22)."""
@@ -399,8 +437,17 @@ def t2_paths(N=3, w=4e-3, d=1e-4, L=45.8e-3, lm=1e-3, rf=0.2e-3, dz_fine=0.05e-3
     Ls = L / nc
     zc = (np.arange(nc) + 0.5) * Ls
     zend = L if zcut is None else 1e3 * float(zcut)
+    if stations not in ("walls", "slope"):
+        raise ValueError("stations is \"walls\" or \"slope\"")
     pts = [0.0, zend]
+    if stations == "slope":
+        gmin = 0.2 * dz_fine if dz_min is None else 1e3 * float(dz_min)
+        rows = _notch_rows(a, D, rf, w / 32.0 if edge_step is None else 1e3 * float(edge_step), gmin, float(np.clip((a - rf) / 6.0, dz_fine, dz_coarse)))
     for c in zc[zc < zend]:
+        if stations == "slope":
+            lead = np.arange(a, a + 0.2 + 1e-9, dz_fine)  # the approach to the mouth, as before
+            pts += [*(c - lead), *(c + lead), *(c - a + rows), *(c + a - rows)]
+            continue
         pts += list(np.arange(c - a - 0.2, c + a + 0.2 + 1e-9, dz_fine))
         pts += [c - a + rf - 1e-3, c - a + rf + 1e-3, c + a - rf - 1e-3, c + a - rf + 1e-3]  # the walls
     pts = np.unique(np.round(np.array(pts), 9))
@@ -439,8 +486,11 @@ def t2_paths(N=3, w=4e-3, d=1e-4, L=45.8e-3, lm=1e-3, rf=0.2e-3, dz_fine=0.05e-3
 
 
 def t2_cable(N=3, w=4e-3, d=1e-4, L=45.8e-3, nu=12, parallel=None, **kw):
-    """One transposition length of a T^2 cable (``t2_paths``; kw: lm, rf, dz_fine, dz_coarse, scheme, zcut) as flat
+    """One transposition length of a T^2 cable (``t2_paths``; kw: lm, rf, dz_fine, dz_coarse, scheme, zcut, stations,
+    edge_step, dz_min; with stations="slope" the edge moves by half an element's width per row unless told) as flat
     ribbons whose width follows the notches. Returns the mesh and info as ``ribbon_strands``, with the paths."""
+    if kw.get("stations") == "slope":
+        kw.setdefault("edge_step", 0.5 * w / nu)
     z, XL, XR, Y, t2 = t2_paths(N, w, d, L, **kw)
     mesh, info = ribbon_strands(z, None, Y, w, nu, XL=XL, XR=XR, parallel=parallel)
     info.update(z=z, XL=XL, XR=XR, Y=Y, **{k: v for k, v in t2.items() if k != "period"})

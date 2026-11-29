@@ -106,3 +106,43 @@ def test_t2_cable_is_the_research_codes(scheme):
     assert steps == (1 if scheme == "step" else 2) and len(t2["stations"]) == (6 if scheme == "step" else 3)
     with pytest.raises(ValueError, match="at least 4 rf"):
         t2_paths(lm=0.5e-3, rf=0.2e-3)
+
+
+@pytest.mark.parametrize("notch", ["walls 1.6 mm high", "rounded all the way"])
+def test_t2_stations_by_the_slope_of_the_notch_edge(notch):
+    """``t2_paths(stations="slope")`` (asked for by the cable project, its request 9): the rows of a notch by how
+    far the tape's edge moves sideways from row to row, in place of a row 2 um long at every wall position.
+    - The same cable: the same crossings, levels, narrowest width; the tapes' area within 1 % (the notch is
+      sampled at other stations).
+    - Every row is at least half of dz_min long, and the edge moves by at most edge_step across it unless the row
+      is at the floor (at most 1.5 dz_min: a wall, or the point where a round notch's edge is vertical).
+    - A notch with a wall has exactly one row across each wall, of length dz_min; a notch that is rounded all the
+      way has no row across which the edge moves by more than the radius.
+    - The rows are the same either side of a crossing's centre, and the mouth's two edges are stations.
+    - What it is for: the smallest triangle is ten times that of the default rule, and the round notch
+      (four times the mouth) takes fewer rows than it took, not more."""
+    geo = dict(rf=0.2e-3, lm=1e-3) if "walls" in notch else dict(rf=1e-3, lm=4e-3)
+    step, gmin, nu = 0.125e-3, 10e-6, 16
+    old, io = t2_cable(N=3, nu=nu, **geo)
+    new, info = t2_cable(N=3, nu=nu, stations="slope", dz_min=gmin, **geo)
+    z, XL, XR = info["z"], info["XL"], info["XR"]
+    assert info["order"] == io["order"] and np.allclose(info["stations"], io["stations"])
+    assert (XR - XL).min() == pytest.approx(2e-3) and (XR - XL).sum(axis=0).min() == pytest.approx((io["XR"] - io["XL"]).sum(axis=0).min())
+    assert new.area.sum() == pytest.approx(old.area.sum(), rel=1e-2)
+    dz = np.diff(z)
+    move = np.maximum(np.abs(np.diff(XL, axis=1)).max(axis=0), np.abs(np.diff(XR, axis=1)).max(axis=0))
+    assert dz.min() > 0.5 * gmin * (1 - 1e-9)
+    assert np.all((move <= step * (1 + 1e-9)) | (dz <= 1.5 * gmin * (1 + 1e-9)))
+    across_wall = move > 1.2e-3  # the wall is 1.6 mm high where there is one
+    if "walls" in notch:
+        assert across_wall.sum() == 2 * len(info["stations"]) and np.allclose(dz[across_wall], gmin, rtol=1e-6)
+    else:
+        assert not across_wall.any() and move.max() < 1e-3
+    a = 0.5 * geo["lm"]
+    for c in info["stations"]:
+        near = z[np.abs(z - c) <= a + 1e-12] - c
+        assert np.allclose(np.sort(near), np.sort(-near), atol=1e-12) and np.isclose(np.abs(near).max(), a, atol=1e-12)
+    assert new.area.min() > 8.0 * old.area.min() and old.area.min() < 1e-10  # measured 9.9 times: 10 um against 1 um
+    assert new.Ne < old.Ne
+    with pytest.raises(ValueError, match="stations"):
+        t2_paths(stations="fine")

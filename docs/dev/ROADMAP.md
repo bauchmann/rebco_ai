@@ -261,6 +261,11 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       relative to each element's Kc, so one element at 3 % of the others' Kc holds the whole update. The field is
       wrong physics, but a defect, a quench or a Kc near its floor makes such elements in a real model. Related: T²
       takes 18 Newton iterations per step in the toolkit's scheme (stacks 4 to 8).
+- [x] N10. (asked by the cable project at 21:55 for the owner, its request 9; it reached this session at 01:10.) `t2_paths(stations="slope")`,
+      0.56.2: the rows of a notch by the edge's slope, a wall one row of `dz_min`, none on a rounded notch; the default stays
+      the research code's. Newton per step 14.7 -> 7.8 (default notch) and 12.8 -> 5.2 (rounded) at resolution 0.5; 29.8 ->
+      14.9 for the default notch at resolution 1, where the rounded one takes 4.8. The loss on the two meshes differs
+      (3.6 % at resolution 0.5, 1.1 % at 1) and is converged on neither at 20 mT: KNOWN_ISSUES 0.56.2.
 - [x] N7. (0.56.0, after the owner agreed scope and master rule in D25: `Iron3D(images=sector_images(...))`; the cut faces found
       and tied by the L2 projection on the product of the two meshes (`em3d.iron.cut_face_tie`), the coarser face the
       master; one sector of a ring and of a cylinder against the whole 1e-12, non-matching faces by a patch test and

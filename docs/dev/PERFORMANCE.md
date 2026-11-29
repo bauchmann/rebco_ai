@@ -232,6 +232,16 @@ during the call but before it loaded the machine visibly. Later the same afterno
 time by 4-6 (E1: 7.1 s instead of 1.19 s, code unchanged), which shows how much a busy machine can distort a
 BLAS-bound run. Treat "4.0" as "about 4"; re-measure both on a quiet machine before quoting it.
 
+## T² with its rows by the slope of the notch edge (0.56.2)
+
+`t2_cable(stations="slope")` against the default rows of the research code, on the cable project's `t2_ladder`
+(20 mT, 65.44 Hz, the first 40 of 150 steps, implicit Euler, Kc inside the Newton iteration, compressed, 4
+threads, laptop beside other jobs). The table is in `docs/user/KNOWN_ISSUES.md`, 0.56.2: Newton iterations per
+step 14.7 -> 7.8 and the run 55 s -> 22 s on the default notch at resolution 0.5; 12.8 -> 5.2 and 132 s -> 23 s
+on a notch rounded all the way. At resolution 1 (about 24 000 triangles) the default notch: 29.8 per step with
+11 rejected steps and 1035 s on the walls mesh, 14.9 and 365 s on the slope mesh; the rounded notch on the slope
+mesh (31 104 triangles) 4.8 per step and 95 s. Generating the mesh costs the same (milliseconds).
+
 ## The 3D iron as one sector (0.56.0)
 
 A ring of steel, 20 to 40 mm in radius and 20 mm high, in a quadrupole's source field (steel at 2 T), structured

@@ -4,6 +4,45 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.56.2 (the T² cable's stations by the slope of the notch edge)
+
+Asked for by the cable project (its request 9, the owner's wish): `t2_paths` put a row 2 um long across every wall
+position of every notch, and rows every `dz_fine` over the whole mouth.
+
+- **`t2_cable(..., stations="slope")` / `t2_paths(stations="slope")`**: the rows of a notch by how far the tape's
+  edge moves sideways from one row to the next: at most `edge_step` (`t2_cable`: half an element's width;
+  `t2_paths`: w / 32), rows no shorter than `dz_min` (default `dz_fine` / 5) and no longer than a twelfth of the
+  level change (at least `dz_fine`, at most `dz_coarse`). A wall with a height is ONE row of length `dz_min`; a
+  notch that is rounded all the way (`rf` = depth / 2, `lm` >= 4 `rf`) has no such row. The rows are the same
+  either side of a crossing; the mouth's edges are stations; crossings, levels and widths are unchanged.
+- **The default is still `stations="walls"`**, the research code's rows: its reference mesh is reproduced node for
+  node, and results made on it stay reproducible. A new study should say `stations="slope"`.
+- **What it buys** (the cable project's `t2_ladder`, 20 mT, the first 40 of 150 steps, toolkit scheme, laptop):
+
+  | notch | stations | triangles (res 0.5) | shortest row | smallest triangle | Newton per step | Kc fallbacks | run |
+  |---|---|---|---|---|---|---|---|
+  | fillets 0.2 mm, mouth 1 mm | walls | 6912 | 1 um | 1.4e-10 m^2 | 14.7 | 13 | 55 s |
+  | | slope | 6336 | 20 um | 2.7e-9 | 7.8 | 3 | 22 s |
+  | fillets 1 mm, mouth 4 mm (rounded) | walls | 14 736 | 1 um | 1.9e-10 | 12.8 | 18 | 132 s |
+  | | slope | 10 704 | 20 um | 3.6e-9 | 5.2 | 0 | 23 s |
+
+  With the primal-dual iteration: 8.8 -> 5.8 and 8.4 -> 4.2 per step. At resolution 1 the rounded notch has
+  31 104 triangles in place of 56 448 and takes 4.8 iterations per step.
+- **A notch with a wall stays harder than a round one.** The row across the wall is `dz_min` long whatever the
+  rule. At resolution 1 (10 um) the default notch takes 14.9 iterations per step with 12 fallbacks in 40 steps
+  on the slope mesh (365 s); on the walls mesh 29.8 per step, 23 fallbacks, 11 steps rejected and 1035 s. So the
+  rule halves the work there too, but a round notch at the same resolution takes 4.8 per step and no fallback.
+  Shorter rows cost again: `dz_min` = 5 um with half the edge step at resolution 0.5 gives 11.4 per step.
+  Whether the cable gets the round notch is the owner's design question, not the generator's.
+- **Do not read a loss off these runs.** The loss of those first 40 steps differs between the two station rules by
+  4 % (default notch) and 27 % (rounded) at resolution 0.5, and that number is not converged on either mesh: on
+  the slope mesh it is 6.24e-6 J at resolution 0.5, 6.33e-6 and 7.10e-6 with rows two and four times as fine, and
+  1.04e-5 at resolution 1 (16 elements across in place of 8, in a field far below full penetration). The two
+  rules do come together as the mesh is refined: on the default notch 3.6 % apart at resolution 0.5 and 1.1 % at
+  resolution 1 (1.0555e-5 and 1.0670e-5 J). Which is closer to the answer at a given resolution is NOT
+  established here; it needs a whole period on a mesh converged across the tape, which is the cable project's
+  kind of run. (The walls mesh of the rounded notch at resolution 1, 56 448 triangles, was not run.)
+
 ## 0.56.1 (the 3D iron's linear solve: a near miss is no longer redone densely)
 
 - **About a third of the iron's linear solves were thrown away and done again the expensive way.** The Newton
