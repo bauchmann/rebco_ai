@@ -586,7 +586,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `model.self_field_at_centroids(x)`, `model.report_setup(report)`. Names that begin with an underscore are not.
   **`step` does not repeat a step that failed: check `info["ok"]`.** `run` then halves the step (and, with Kc
   inside the Newton iteration, first redoes it with Kc held); a loop of your own has to do the like: a shorter
-  step, or the same step again with `model.newton = "pd"`. (A loop that sets `model.kc` itself between steps
+  step, or the same step again with `model.newton = "pd"`. **Neither is enough for the first step after a field
+  reversal at high field** (KNOWN_ISSUES, "`Model3D.step` over a field reversal"): take that interval with
+  `model.run(B, t1, t_start=t0, x0=x, scheme="euler", dt_max=t1 - t0, record=[t1])`. (A loop that sets `model.kc` itself between steps
   can leave elements far above their new Kc at the start of a step. No shorter step helps there; since 0.55.3
   `step` takes such a step with the primal-dual iteration by itself.) `update_kc(..., self_field=B)` (0.54.4) takes the
   sheet currents' field where you have it already.

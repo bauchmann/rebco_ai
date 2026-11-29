@@ -4,6 +4,34 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## Open (found 2026-11-29, in 0.60.0 and every version before): `Model3D.step` over a field reversal
+
+Reported by the cable project (its request 10 c) and reproduced: one helical tape with images, 3264 unknowns,
+ramped to 5 T at 10 mT/s in steps of 1 s, then reversed. **The first step after the reversal does not converge**
+(`info["ok"]` False after 60 iterations), with the primal iteration and with `model.newton = "pd"`, in 1, 4 or 16
+parts. The state it returns is wrong (40 % to 90 % of the moment of the converged step).
+
+- **Why.** Before the reversal every element carries 0.86 to 0.91 Kc one way; after it, nearly as much the other
+  way, since 10 mT is many times the field the tape can shield at 5 T (mu0 Kc is 0.4 to 6 mT there). On the way
+  every current passes through zero, where a power law has no resistance: the linearised system then rests on
+  the inductance alone and asks for updates of several hundred Kc. The primal iteration cuts them to 2 Kc
+  (1/250 of the update per iteration) and stands still; the primal-dual one takes them in full and wanders. A
+  shorter step does not remove the crossing, it only makes less of the tape cross at once.
+- **What `run` does** is no better in kind: it halves until the step converges (1/32 s here), then grows the
+  step again, because from the second step on it starts from an extrapolated state that is already on the way.
+  It took 892 Newton iterations for the first second after the reversal (12 steps, 5 rejected), and its result
+  is the right one (moment 9.93e-4 A m against 9.68e-4 for the single implicit step of 1 s where that was made
+  to converge: the difference is the time discretisation).
+- **Workaround in a loop of your own:** take the interval with `run`, not with `step`:
+  `model.run(B, t1, t_start=t0, x0=x, scheme="euler", dt_max=t1 - t0, record=[t1])[-1]["x"]`. It is the only route
+  that is known to get through.
+- **Tried and not shipped:** a resistance of the order Ec / Kc added to the matrix (not to the equations) when an
+  update is oversized. It gets the single step of 1 s through in 80 to 90 iterations, ten times cheaper than
+  `run`'s way, but only for one setting of the cap (1 Kc; with 2 or 4 it does not converge in 300 iterations),
+  and the residual norm is flat during the crossing, so that no line search on it can guide the iteration. Not
+  robust enough to be a default. What a fix needs is a starting state for the first step after a reversal (the
+  later steps show that a good start is all it takes), or a merit function other than the residual norm.
+
 ## 0.60.0 (the 3D iron's boundary elements compressed and its solve iterative: `Iron3D(bem="hmat")`; D32)
 
 `Iron3D(..., bem="hmat")` holds the single and double layer on the iron's surface as H-matrices (mirror and sector
