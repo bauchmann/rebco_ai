@@ -418,8 +418,13 @@ all three" the same morning:**
   it. The change is the fitting session's, which owns `materials/`.
 - **`pc="hlu"` as the 2D default of `compress=`:** yes, from about 10 000 unknowns, with the HTS14 reference
   tests passing. Done: D31.
-- **A GPU far field by linking Project-Rat:** nothing is built yet. The benchmark session first writes the
-  proposal for the near-field blocks the preconditioner needs, for the owner to agree.
+- **A GPU far field by linking Project-Rat:** nothing is built yet; first a written proposal for the owner to
+  agree. As the solver session worded it, the proposal was to be about "the near-field blocks the preconditioner
+  needs". **That premise was wrong** (taken over from the benchmark's 0.58.1 recommendation without reading the
+  operators): the near field and every preconditioner are built from the geometry and never read the H-matrix,
+  so the MLFMM replaces the far product alone. The proposal, `MLFMM_FARFIELD.md` (a draft; its section 1 is the
+  correction, its section 7 the five points that do need the owner's decision), is about the point-kernel
+  contract, the accuracy against RAT's single-precision floor, and the build.
 
 ## D31. `pc="hlu"` is the 2D default of `compress=` from 10 000 unknowns; 3D stays as it is (2026-11-29, B. Auchmann)
 

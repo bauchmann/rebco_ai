@@ -23,7 +23,8 @@ opt = dict(a.split("=", 1) for a in sys.argv[2:])
 cf, ns, rg = int(opt.get("cf", 4)), int(opt.get("ns", 48)), float(opt.get("rg", scsc.GROOVE_SHEET_RESISTANCE))
 t0 = time.perf_counter()
 sample = float(opt["bridges"]) * 1e-3 if "bridges" in opt else None  # bridges=31 | 21 | 11: the interval in mm
-compress = dict(tol=1e-7, device=opt["device"]) if "device" in opt else None  # device=gpu: the far field on a GPU
+# device=gpu: the far field on a GPU; tol=: the H-matrix tolerance (1e-7, the default; MLFMM_FARFIELD.md section 4)
+compress = dict(tol=float(opt.get("tol", 1e-7)), **({"device": opt["device"]} if "device" in opt else {})) if ("device" in opt or "tol" in opt) else None
 model, info = scsc.build(cf=cf, ns=ns, groove_resistance=rg, sample=sample, n=float(opt.get("n", scsc.N_VALUE)), compress=compress)
 L = info["period"]
 print(f"{model.mesh.Ne} triangles, {model.N} unknowns, set-up {time.perf_counter() - t0:.1f} s, {model.cop.megabytes():.0f} MB; "

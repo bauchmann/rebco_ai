@@ -334,11 +334,14 @@ keep the H-matrix for CPU runs.** Specifically:
 2. Below about 3e4, and on any CPU-only run with a fixed geometry, keep the H-matrix: its product is faster there.
 3. Above about 3e5, the MLFMM is the only one of the two that fits; that is the size at which 3D coils with
    Kc(B) are heading.
-4. What the MLFMM does not give: the near-field blocks, which the H-matrix also supplies to the preconditioner
-   (`M_near`). Those must be assembled separately as a sparse matrix (they are a small fraction of the operator;
-   the near field is already a separate sparse product in the volume solver since 0.54.3). **This is the formulation
-   step to agree before building.** Also unmeasured here: the sheet solver's own kernels (the triangle near
-   field, `bsnear`) are not point kernels, so only the far part moves to RAT.
+4. ~~What the MLFMM does not give: the near-field blocks, which the H-matrix also supplies to the preconditioner
+   (`M_near`).~~ **Corrected the same day: wrong.** Every far field in the package is already the point kernel over
+   all pairs plus a sparse exact-minus-point correction `C`, and none of the preconditioners reads the H-matrix
+   (`near_matrix` and `Lnear` come from the near pairs, `pc="hlu"` from `entry_blocks`). The MLFMM replaces
+   `H.apply` alone. What does need agreeing is that it reproduces exactly the point kernel `C` was made against
+   (images, needle sub-points, RAT's 1 um mask), and the accuracy: the solver's `eta_min = 1e-7` lies below RAT's
+   fp32 floor of 2 to 3e-6. Draft: `MLFMM_FARFIELD.md`. The field for Kc(B) (`SheetField`, a tree code with no
+   stored operator) is a different competitor and is to be measured separately, not given the 3e4 threshold.
 
 Caveats: RAT's timed products reuse the same currents (`set_currents` is called each time, so RAT recomputes); RAT's
 GPU memory on short runs is a polled lower bound or missing; the 1e6 rows ran on the H100 node type, not the A100.
