@@ -236,7 +236,7 @@ BLAS-bound run. Treat "4.0" as "about 4"; re-measure both on a quiet machine bef
 
 Open since `PROFILE_3D.md` section 7, which had RAT on a laptop CPU only, 6 to 10 times slower per product than
 the H-matrix at 2e4. **RAT's MLFMM on a GPU beats our H-matrix on a GPU at every size from 1e4 to 1e6, in both
-geometries, on product time (2 to 7 times), set-up (15 to 600 times) and GPU memory (1.5 to 30 times); at 1e6
+geometries, on product time (2 to 8 times), set-up (15 to 600 times) and GPU memory (1.5 to 30 times); at 1e6
 the H-matrix cannot reach 1e-3 at all inside 64 GB, and RAT does it in 33 to 41 ms with 0.7 to 1.9 GB. On a CPU
 the H-matrix's product is faster than RAT's, 2.4 to 16 times at 1e-5 but only 1.1 to 5 times at 1e-3, the gap
 closing with N; with its set-up counted it pays off after 21 products (sheets 1e5, 1e-5) to about 1700 (sheets
@@ -244,7 +244,8 @@ closing with N; with its set-up counted it pays off after 21 products (sheets 1e
 
 **What was measured.** The same kernel on both sides: sum over j != i of Q_j / |x_i - x_j| for N vector charges at
 the N source points. RAT's point-current elements (`CurrentSources`, van Lanen kernel off) compute exactly this
-times 1e-7: RAT's own direct sum agrees with ours to 1.1e-15 to 2.1e-15 (sheets 1e4 and 3.24e4, sphere 1e5).
+times 1e-7: RAT's own direct sum agrees with ours to 1.1e-15 to 2.1e-15 (sheets 1e4 and 3.24e4, sphere 1e4,
+3e4 and 1e5).
 Two geometries: points on a jittered lattice in a ball of radius 0.1 m, and the centroids of 20 stacked tapes
 4 mm wide, 0.3 mm apart (`stack_cable`), the thin-sheet case where RAT's interaction list matters. Accuracy is
 e_max = max_i |Y_i - R_i| / max_i |R_i| against a direct sum on 1000 sample targets. Each code was swept: the
@@ -272,10 +273,10 @@ e_max <= 1e-3:
 | sheets | 1.02e5 | 25.2 / 205 / 3.09 (3.2e-4, tol 1e-4) | 27.0 / 44 / 3.80 | 0.2 / 499 / 0.34 (8.7e-4, p=5) | 0.2 / 16 / 0.45 (8.7e-4, p=5) |
 | sheets | 2.92e5 | 114 / 830 / 13.2 (3.0e-4, tol 1e-4) | 121 / 147 / 13.8 | 0.3 / 896 / 0.44 (7.5e-4, p=5) | 0.2 / 20 / 0.52 (7.5e-4, p=5) |
 | sheets | 1e6 (H100) | not reached: tol 1e-2 gives 2.0e-2 with 20.8 GB of operator; tol 1e-3 (29 GB) refused | same; tol 1e-2 used 48 GB of the H100 | 0.6 / 1287 / 1.34 (7.0e-4, p=5) | 0.7 / 41 / 1.89 (7.0e-4, p=5) |
-| sphere | 1e4 | 3.0 / 20 / 0.40 (1.6e-4, tol 1e-4) | 3.5 / 43 / 0.81 | queued | queued |
-| sphere | 3e4 | 8.0 / 99 / 1.27 (2.6e-4, tol 1e-4) | 8.9 / 44 / 1.79 | queued | queued |
+| sphere | 1e4 | 3.0 / 20 / 0.40 (1.6e-4, tol 1e-4) | 3.5 / 43 / 0.81 | 0.1 / 34 / 0.19 (7.2e-4, p=5) | 0.1 / 9 / 0.42 (7.2e-4, p=5) |
+| sphere | 3e4 | 8.0 / 99 / 1.27 (2.6e-4, tol 1e-4) | 8.9 / 44 / 1.79 | 0.1 / 267 / 0.25 (9.4e-4, p=5) | 0.1 / 11 / 0.54 (9.4e-4, p=5) |
 | sphere | 1e5 | 40.2 / 356 / 5.71 (2.2e-4, tol 1e-4) | 43.6 / 83 / 7.04 | 0.2 / 418 / 0.29 (5.9e-4, p=5) | 0.2 / 14 / 0.44 (5.9e-4, p=5) |
-| sphere | 3e5 | 170 / 1310 / 22.7 (2.6e-4, tol 1e-4) | 180 / 221 / 24.2 | 0.3 / 2186 / 0.69 (6.5e-4, p=5) | running |
+| sphere | 3e5 | 170 / 1310 / 22.7 (2.6e-4, tol 1e-4) | 180 / 221 / 24.2 | 0.3 / 2186 / 0.69 (6.5e-4, p=5) | 0.3 / 27 / n/a (6.5e-4, p=5) |
 | sphere | 1e6 (H100) | not reached: tol 1e-2 gives 2.0e-2 with 30.3 GB; tol 1e-3 (42 GB) refused | same; tol 1e-2 used 71 GB of the H100 | 0.5 / 1361 / 1.01 (6.7e-4, p=5) | 0.5 / 33 / 0.66 (6.7e-4, p=5) |
 
 e_max <= 1e-5:
@@ -287,10 +288,10 @@ e_max <= 1e-5:
 | sheets | 1.02e5 | 25.2 / 334 / 5.08 (2.4e-6, tol 1e-6) | 28.2 / 49 / 6.07 | 0.3 / 1530 / 0.52 (9.9e-6, p=6 L) | 0.3 / 24 / 0.48 (9.9e-6, p=6 L) |
 | sheets | 2.92e5 | 124 / 1366 / 22.1 (3.1e-6, tol 1e-6) | 131 / 186 / 20.4 | 0.4 / 3227 / 0.75 (7.1e-6, p=10) | 0.4 / 33 / 0.42 (7.5e-6, p=10) |
 | sheets | 1e6 (H100) | not reached | not reached | 1.0 / 4546 / 2.40 (8.6e-6, p=6 L) | 1.0 / 99 / 2.42 (6.1e-6, p=12) |
-| sphere | 1e4 | 3.5 / 27 / 0.51 (1.5e-6, tol 1e-6) | 4.1 / 35 / 0.98 | queued | queued |
-| sphere | 3e4 | 8.0 / 125 / 1.92 (1.6e-6, tol 1e-6) | 9.1 / 46 / 2.45 | queued | queued |
+| sphere | 1e4 | 3.5 / 27 / 0.51 (1.5e-6, tol 1e-6) | 4.1 / 35 / 0.98 | 0.2 / 181 / 0.39 (3.5e-6, p=7 L) | 0.3 / 11 / 0.43 (2.1e-6, p=12) |
+| sphere | 3e4 | 8.0 / 125 / 1.92 (1.6e-6, tol 1e-6) | 9.1 / 46 / 2.45 | 0.3 / 1383 / 0.48 (3.1e-6, p=7 L) | 0.3 / 22 / 0.47 (3.4e-6, p=7 L) |
 | sphere | 1e5 | 43.0 / 570 / 9.59 (1.5e-6, tol 1e-6) | 47.0 / 103 / 9.97 | 0.3 / 1778 / 0.52 (4.6e-6, p=7 L) | 0.4 / 20 / n/a (2.9e-6, p=12) |
-| sphere | 3e5 | not reached: tol 1e-5 gives 1.8e-5 (16.8 GB of operator, 32 GB of the A100); tol 1e-6 refused | same | best so far 1.0e-5 (running) | running |
+| sphere | 3e5 | not reached: tol 1e-5 gives 1.8e-5 (16.8 GB of operator, 32 GB of the A100); tol 1e-6 refused | same | 0.6 / 14148 / 1.28 (3.8e-6, p=7 L) | 0.7 / 117 / 0.99 (3.6e-6, p=7 L) |
 | sphere | 1e6 (H100) | not reached | not reached | 0.7 / 5340 / 1.60 (6.3e-6, p=7 L) | 0.7 / 63 / 1.34 (3.4e-6, p=12) |
 
 The H-matrix GPU column reaches the same e_max as its CPU twin (the same operator, equal to 1e-15). "Refused"
@@ -312,7 +313,8 @@ What the numbers mean:
   the H-matrix is memory-bound and the MLFMM is not.**
 - **Product on a GPU.** RAT fp32 is 9 to 41 ms for 1e-3 from 1e4 to 1e6; our H-matrix 33 to 221 ms up to 3e5.
   At 1e4 the H-matrix GPU path is slower than its own CPU (33 against 12 ms: launch and transfer overhead), RAT's
-  is not. RAT's advantage is 2 to 6 times up to 1e5 and 5.6 to 7.3 times at 2.9e5 sheets.
+  is not. RAT's advantage is 2 to 6 times up to 1e5 and 5.6 to 8.2 times at 3e5. At 3e5 sphere points and 1e-5,
+  where the H-matrix stops at 1.8e-5, RAT's GPU takes 117 ms and its CPU 14 s per product.
 - **Product on a CPU.** Here the H-matrix is faster on the same 8 threads: 2.4 to 16 times at 1e-5, but at 1e-3
   only 5.3 times at 1e4 falling to 1.1 at 2.9e5 sheets and 1.7 at 3e5 sphere. Break-even counting the set-up:
   sheets at 1e5 and 1e-5, 25.2 s + 0.334 s per product against 0.3 s + 1.53 s, so 21 products; sheets at 2.9e5
@@ -339,8 +341,7 @@ keep the H-matrix for CPU runs.** Specifically:
    field, `bsnear`) are not point kernels, so only the far part moves to RAT.
 
 Caveats: RAT's timed products reuse the same currents (`set_currents` is called each time, so RAT recomputes); RAT's
-GPU memory on short runs is a polled lower bound or missing; the 1e6 rows ran on the H100 node type, not the A100;
-the sphere 1e4 and 3e4 RAT jobs and the GPU half of sphere 3e5 were still in the queue when this was written.
+GPU memory on short runs is a polled lower bound or missing; the 1e6 rows ran on the H100 node type, not the A100.
 Timings are single jobs, not repeats: the product time of the same H-matrix configuration varied by about 20 %
 between two jobs on the same node type (sphere 1e5, tol 1e-5: 482 and 570 ms).
 
