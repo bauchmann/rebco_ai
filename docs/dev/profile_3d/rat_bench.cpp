@@ -2,6 +2,12 @@
 //
 //   rat_bench IN OUT cpu|gpu NUM_EXP NUM_REFINE REPS [LARGE_ILIST -1|0|1] [VERBOSE 0|1] [FIELD A|B]
 //   rat_bench IN OUT direct 0 0 0 -1 0 [FIELD A|B]
+//   rat_bench - - serve-cpu|serve-gpu NUM_EXP NUM_REFINE 0 LARGE_ILIST 0 [FIELD A|B]
+//
+// serve-*: a persistent far-field operator for linalg.mlfmm (MLFMM_FARFIELD.md, a prototype). On stdin, binary:
+// int64 ns, int64 nt, Xs (ns x 3), Xt (nt x 3); the tree is set up once and an int64 0 is written to stdout. Then
+// per product: int64 1, Q (ns x 3) -> nt x 3 doubles on stdout, sum_j Q_j / |x_i - y_j| (pairs within RAT's 1 um
+// mask dropped); int64 0 ends it. Timings on stderr.
 //
 // IN: int64 n, then X (n x 3, C order, metres), then Q (n x 3, C order). OUT: the field, n x 3 doubles, as
 // sum_{j != i} Q_j / |x_i - x_j| (RAT's 'A' divided by mu0 / 4 pi, so that it is the H-matrix's product).
@@ -24,6 +30,7 @@
 #include <fstream>
 #include <string>
 #include <sys/resource.h>
+#include <unistd.h>
 #include <vector>
 
 #include "rat/common/log.hh"
@@ -42,6 +49,83 @@ static double peak_rss_mb() {
 	return ru.ru_maxrss / 1024.0;  // kB on Linux
 }
 
+static int serve(const bool gpu, const int num_exp, const double num_refine, const int large_ilist, const char field) {
+	// the protocol gets its own descriptor; anything RAT or CUDA prints to stdout goes to stderr instead
+	FILE *out = fdopen(dup(1), "wb");
+	dup2(2, 1);
+	long long hdr[2];
+	if (std::fread(hdr, 8, 2, stdin) != 2) return 2;
+	const long long ns = hdr[0], nt = hdr[1];
+	std::vector<double> Xs(3 * ns), Xt(3 * nt), Q(3 * ns), Y(3 * nt);
+	if (std::fread(Xs.data(), 8, 3 * ns, stdin) != (size_t)(3 * ns) || std::fread(Xt.data(), 8, 3 * nt, stdin) != (size_t)(3 * nt)) return 2;
+	const fltp ell = 1e-6;
+	arma::Mat<fltp> Rs(3, ns), dRs(3, ns), Rt(3, nt);
+	arma::Row<fltp> Is(ns), eps(ns);
+	for (long long j = 0; j < ns; j++) {
+		for (int k = 0; k < 3; k++) Rs(k, j) = Xs[3 * j + k];
+		dRs(0, j) = 0.0; dRs(1, j) = 0.0; dRs(2, j) = ell;
+		Is(j) = 1.0;
+		eps(j) = 1e-9;
+	}
+	for (long long i = 0; i < nt; i++)
+		for (int k = 0; k < 3; k++) Rt(k, i) = Xt[3 * i + k];
+	const double t0 = now();
+	auto src = rat::fmm::CurrentSources::create(Rs, dRs, Is, eps);
+	src->set_van_Lanen(false);
+	auto tar = rat::fmm::MgnTargets::create(Rt);
+	tar->set_field_request(field);
+	auto mlfmm = rat::fmm::Mlfmm::create(src, tar);
+	auto st = mlfmm->settings();
+	st->set_allow_subdivision(false);
+	st->set_fmm_enable_gpu(gpu);
+	st->set_so2ta_enable_gpu(gpu);
+	if (gpu) st->set_gpu_device(0);
+	st->set_num_exp(num_exp);
+	st->set_num_refine(num_refine);
+	if (large_ilist >= 0) st->set_large_ilist(large_ilist == 1);
+	rat::cmn::ShLogPr lg = rat::cmn::NullLog::create();
+	try {
+		mlfmm->setup(lg);
+	} catch (const std::exception &e) {
+		std::fprintf(stderr, "{\"error\": \"%s\"}\n", e.what());
+		return 1;
+	}
+	std::fprintf(stderr, "{\"serve_setup_s\": %.6f, \"ns\": %lld, \"nt\": %lld}\n", now() - t0, ns, nt);
+	long long ok = 0;
+	std::fwrite(&ok, 8, 1, out);
+	std::fflush(out);
+	long long cmd, nprod = 0;
+	double tsum = 0.0;
+	while (std::fread(&cmd, 8, 1, stdin) == 1 && cmd == 1) {
+		if (std::fread(Q.data(), 8, 3 * ns, stdin) != (size_t)(3 * ns)) return 2;
+		const double t1 = now();
+		for (long long j = 0; j < ns; j++) {
+			double q = 0.0;
+			for (int k = 0; k < 3; k++) q += Q[3 * j + k] * Q[3 * j + k];
+			q = std::sqrt(q);
+			for (int k = 0; k < 3; k++) dRs(k, j) = q > 0 ? ell * Q[3 * j + k] / q : (k == 2 ? ell : 0.0);
+			Is(j) = q / ell;
+		}
+		src->set_direction(dRs);
+		src->set_currents(Is);
+		try {
+			mlfmm->calculate(lg);
+		} catch (const std::exception &e) {
+			std::fprintf(stderr, "{\"error\": \"%s\"}\n", e.what());
+			return 1;
+		}
+		const arma::Mat<fltp> A = tar->get_field(field);
+		for (long long i = 0; i < nt; i++)
+			for (int k = 0; k < 3; k++) Y[3 * i + k] = A(k, i) / 1e-7;
+		tsum += now() - t1;
+		nprod++;
+		std::fwrite(Y.data(), 8, 3 * nt, out);
+		std::fflush(out);
+	}
+	std::fprintf(stderr, "{\"serve_products\": %lld, \"serve_product_s\": %.6f, \"peak_rss_mb\": %.1f}\n", nprod, nprod ? tsum / nprod : 0.0, peak_rss_mb());
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	if (argc < 4) {
 		std::fprintf(stderr, "usage: rat_bench IN OUT cpu|gpu|direct [NUM_EXP NUM_REFINE REPS LARGE_ILIST VERBOSE]\n");
@@ -54,6 +138,7 @@ int main(int argc, char **argv) {
 	const int large_ilist = argc > 7 ? std::atoi(argv[7]) : -1;
 	const int verbose = argc > 8 ? std::atoi(argv[8]) : 0;
 	const char field = argc > 9 ? argv[9][0] : 'A';
+	if (mode == "serve-cpu" || mode == "serve-gpu") return serve(mode == "serve-gpu", num_exp, num_refine, large_ilist, field);
 
 	std::ifstream f(in, std::ios::binary);
 	long long n = 0;
