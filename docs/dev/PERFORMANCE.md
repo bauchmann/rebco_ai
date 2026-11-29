@@ -512,7 +512,8 @@ memory of the process.
   H-matrices; the default preconditioner's sparse LU and sheet-current arrays are larger, so the peak falls.
 - **Switch-over: about 10 000 unknowns**, which is where `compress=` begins to pay against dense at all. At
   4560 it loses 0.9 s in a run of 0.7 s (the compression); at 15 200 it wins 1.8 over three steps and more over
-  ten. Proposed: `pc="hlu"` as the 2D default of `compress=`. Not changed here.
+  ten. Proposed: `pc="hlu"` as the 2D default of `compress=`. (Agreed by the owner the same day and made so
+  from 10 000 unknowns: D31. The "default" column of the table is `pc="near"`.)
 
 **3D: where it helps and where it does not.** Three cases, GMRES of the run; run time (with the compression);
 peak memory. Default: sparse LU of the near field.

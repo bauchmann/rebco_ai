@@ -411,7 +411,23 @@ open to being overruled:
   from rim to rim by linear interpolation; the free constant is found by walking the surface with the ties' signs.
 - **A source field from a table (D28):** all six choices as listed there.
 
-**Not covered by this entry, because no recommendation of the solver session had been written down for them:**
-Hastelloy's thermal conductivity above 200 K (KNOWN_ISSUES 0.57.0, choices a to c); `pc="hlu"` as the 2D default
-of `compress=` (proposed by the H-matrix session, D29); a GPU far field by linking Project-Rat (recommended by the
-benchmark session, `PERFORMANCE.md`). Each stays as it is until the owner says which way.
+**Three further points, on which the solver session then wrote its recommendation and the owner answered "yes to
+all three" the same morning:**
+- **Hastelloy's thermal conductivity above 200 K** (KNOWN_ISSUES 0.57.0): the value stays held at 200 K
+  (conservative for hot spots; no second source has been checked) and a warning is given when a run goes above
+  it. The change is the fitting session's, which owns `materials/`.
+- **`pc="hlu"` as the 2D default of `compress=`:** yes, from about 10 000 unknowns, with the HTS14 reference
+  tests passing. Done: D31.
+- **A GPU far field by linking Project-Rat:** nothing is built yet. The benchmark session first writes the
+  proposal for the near-field blocks the preconditioner needs, for the owner to agree.
+
+## D31. `pc="hlu"` is the 2D default of `compress=` from 10 000 unknowns; 3D stays as it is (2026-11-29, B. Auchmann)
+
+Asked after the measurements of D29: "Make pc="hlu" the 2D default of compress=?" The owner: "Yes, 2D default".
+- `Model2D(compress=...)` without `pc=` takes the hierarchical factorisation from `em2d.model.PC_HLU_FROM` =
+  10 000 unknowns and the near-field LU below. The threshold is where it was measured to win (slower at 4560:
+  the one-off compression; 1.8 times faster at 15 200 over three steps, 4 over ten; 19 at 45 600) and where
+  `compress=` itself begins to pay against dense. A `pc=` that is given is kept at any size.
+- One geometry stands behind it (the 14 T block coil). The results do not depend on the choice, only the cost.
+- `Model3D`: no default change. There it pays on a stack that fills a volume and costs a factor of two on a
+  wound coil with contacts (PERFORMANCE.md), and nothing in the model says which of the two a mesh is.
