@@ -2,7 +2,7 @@
 
 The obstacle to a RAT GPU benchmark until 2026-11-29 was the build (`../../../docs/PROFILE_3D.md` section 7:
 "RAT must be built on lxplus (CMake, Armadillo, CUDA)"; the October build was CPU-only, on a laptop, against
-Ubuntu's Armadillo). This is the recipe that worked, first time, on 2026-11-29: **7 minutes on an ordinary
+Ubuntu's Armadillo). This is the recipe that worked on 2026-11-29 (the build first time, the archive at the second attempt): **7 minutes on an ordinary
 8-core batch node, no GPU needed to build.** Script: `profile_3d/rat_build.sh`; its log is the record below.
 
 ## The idea
@@ -15,7 +15,8 @@ Ubuntu's Armadillo). This is the recipe that worked, first time, on 2026-11-29: 
   (Project-Rat master; both CMake projects say version 3.003.2), shipped in the job's payload. Only rat-common
   and rat-mlfmm are needed for the MLFMM: rat-mlfmm links `Rat::Common` and nothing else. rat-math is not needed.
 - The result is one archive, 16 MB, kept on EOS in the job's results:
-  `/eos/user/r/rebcoai/rebco_ai_jobs/results/20261129_025703_rat_build_5262fe/rat_build.tgz`.
+  `/eos/user/r/rebcoai/rebco_ai_jobs/results/20261129_054406_rat_build_5b65a9/rat_build.tgz`. **Not** the first
+  build's archive (`20261129_025703_rat_build_5262fe`), which does not run anywhere but its build node; see below.
   `rat_vs_hmat.py rat=auto` takes the newest such archive whose job ended with exit 0.
 
 ## The recipe as it ran
@@ -63,6 +64,15 @@ Steps (each one a line of `rat_build.sh`):
     RAT's own direct sum: 9.5e-5 in both builds (the host side is the same code in both).
 
 ## Known weak points
+
+- **The first archive worked only where it was built** (2026-11-29, `20261129_025703`). RAT installs its
+  libraries into `lib64/rat`; the wrappers put `lib/rat` on `LD_LIBRARY_PATH`. The build node's smoke test passed
+  regardless, because `rat_bench`, copied from its build tree, carried that tree's absolute RUNPATH
+  (`/pool/condor/.../prefix/fp32/lib64/rat`). Unpacked in a job, every RAT call exited 127 with
+  `libratmlfmm.so.3.003: cannot open shared object file`, and the first sixteen benchmark jobs have H-matrix
+  halves only. Fixed in the second build: the wrappers name `lib64/rat`, and `rat_bench` is linked with
+  `-DCMAKE_SKIP_BUILD_RPATH=ON`, so the smoke test goes through the same paths a job does. **A smoke test on the
+  build node proves nothing about the archive unless the binary has no absolute RUNPATH.**
 
 - **BLAS is the node's, not the view's.** CMake's FindBLAS found the system's FlexiBLAS and OpenBLAS in
   `/usr/lib64` before the view's OpenBLAS. It runs on the GPU nodes as long as they carry the same EL9 packages. To pin it, pass `-DBLA_VENDOR=OpenBLAS` and the view's path; the MLFMM
