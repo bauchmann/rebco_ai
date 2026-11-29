@@ -4,6 +4,15 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.76.0 (EXPERIMENTAL `em3d.striated`: BDF2)
+
+- `StriatedSheet(scheme="bdf2")`: second order at a fixed step; at 100 steps per cycle 1e-5 in loss and 4e-4 in
+  moment where implicit Euler has 5e-3 and 2e-2. The default stays `"euler"` so that the numbers of 0.70.0 to
+  0.75.0 do not move.
+- A step of another size than the last one is taken as an Euler step (no variable-step BDF2 yet). `run` takes
+  equal steps; a caller of `step` with changing dt gets first order without a word.
+- With BDF2 the loss is the trapezoid sum of the power; with Euler it is dt times the power at the end of the step.
+
 ## 0.75.0 (EXPERIMENTAL `em3d.striated`: on compressed models)
 
 - `StriatedSheet` takes a `Model3D(compress=...)`: nothing is a matrix, the Newton systems go to GMRES. The same

@@ -250,3 +250,27 @@ factorisation, no failure.
 region type inside it (no contacts, no volume, no pd Newton, no run report). Not measured on a mesh large enough
 for the compression to matter.
 
+## 13. Second order in time (0.76.0)
+
+`StriatedSheet(scheme="bdf2")`. A BDF2 step at a fixed step is an implicit Euler step of 2 dt / 3 from the state
+(4 old - older) / 3 of everything that is differentiated: the flux of the macro part and the cells' moments, the
+applied field, the cells' vector potential and their normal field. So the cell and the macro solve are the Euler
+ones, called with other history. The first step is Euler. The loss is booked by the trapezoid rule (Euler's own
+book, dt times the power at the end of the step, is first order whatever the scheme).
+
+The finite tape of six filaments with grooves of 1e-5 ohm to t = 0.75, against BDF2 at 400 steps per cycle:
+
+| Steps per cycle | Euler: loss, moment | BDF2: loss, moment |
+|---|---|---|
+| 50 | -8.5e-3, -6.1e-3 | +3.1e-3, -5.9e-2 |
+| 100 | -4.9e-3, +2.3e-2 | +1.2e-5, -4.0e-4 |
+| 200 | -2.5e-3, +1.1e-2 | -1.1e-4, -9.7e-5 |
+| 400 | -1.2e-3, +5.7e-3 | reference |
+
+BDF2 at 100 steps per cycle is closer than Euler at 400. At 50 it is not usable for the moment (6 % off: the
+penetration front crosses more than an element of the cell per step).
+
+**Not built:** a variable step (the history combination above is for equal steps; with another step the scheme
+falls back to Euler for that step), step control by an error estimate, and so everything `Model3D.run` does
+around its steps (breakpoints, records, a report).
+

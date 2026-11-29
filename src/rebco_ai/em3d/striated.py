@@ -2,7 +2,7 @@
 # Copyright (C) 2026 CERN
 """A striated tape as an anisotropic sheet with a filament cell (docs/dev/ANISOTROPIC_SHEET.md, DECISIONS D38).
 
-EXPERIMENTAL: a first build, implicit Euler at a fixed step; dense or on a compressed model (0.75.0). Kc a constant, or the model's Kc(B, angle) at
+EXPERIMENTAL: a first build, at a fixed step (implicit Euler or BDF2, 0.76.0); dense or on a compressed model. Kc a constant, or the model's Kc(B, angle) at
 every point of every filament (0.74.0).
 Its place is the verification of the formulation (cases A and B of that note), not a production run.
 
@@ -295,7 +295,7 @@ class StriatedSheet:
     ``step`` is implicit Euler. The state is x (the model's unknowns, then the terminal currents): the macro stream
     function Tm. The field sees x_eff = x + Pm Mc, with Mc the cells' moment densities put on the nodes."""
 
-    def __init__(self, model, cells, s_dir, Kc=None, n=25.0, Ec=1e-4, R_groove=1e-4, index=None, kc_passes=2, kc_tol=1e-3):
+    def __init__(self, model, cells, s_dir, Kc=None, n=25.0, Ec=1e-4, R_groove=1e-4, index=None, kc_passes=2, kc_tol=1e-3, scheme="euler"):
         import scipy.sparse as sp
 
         if model.npsi or model.nvol:
@@ -356,6 +356,13 @@ class StriatedSheet:
         self.Bn = np.zeros(m.Ne)
         self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0)
         self._kc_ready = False
+        # scheme: "euler" (implicit Euler; the loss booked as dt x the power at the end of the step) or "bdf2"
+        # (second order at a fixed step, the first step Euler; the loss by the trapezoid rule). A BDF2 step is an
+        # implicit Euler step of 2 dt / 3 from the state (4 old - older) / 3 of everything that is differentiated:
+        # the flux of x_eff, the applied field, the cells' vector potential and their normal field.
+        if scheme not in ("euler", "bdf2"):
+            raise ValueError(f"scheme is 'euler' or 'bdf2', not {scheme!r}")
+        self.scheme, self._hist, self._power = scheme, None, 0.0
 
     def _P(self, mc):
         """The cells' moment densities mc (Ne,) as a state of the model (Nd,): on the nodes, the rim at zero."""
@@ -409,6 +416,13 @@ class StriatedSheet:
         if self.kc_law and not self._kc_ready:
             self.Kc = self._kc_at(np.asarray(B_old, float), self.x_eff, self.cs.own_field())
             self._kc_ready = True
+        dt_full, B_old = dt, np.asarray(B_old, float)
+        now = (self.x_eff.copy(), self.Bn.copy(), self.cs.A.copy(), B_old.copy(), dt)
+        bdf2 = self.scheme == "bdf2" and self._hist is not None and abs(self._hist[4] / dt - 1.0) < 1e-9
+        if bdf2:  # Euler of 2 dt / 3 from (4 old - older) / 3
+            h = self._hist
+            self.x_eff, self.Bn, self.cs.A = (4.0 * now[0] - h[0]) / 3.0, (4.0 * now[1] - h[1]) / 3.0, (4.0 * now[2] - h[2]) / 3.0
+            B_old, dt = (4.0 * now[3] - h[3]) / 3.0, 2.0 * dt / 3.0
         Kc_new = None
         for p in range(self.kc_passes if self.kc_law else 1):
             x, Bn = self._solve(x_old, B_old, B_new, dt, I_new, tol, maxit)
@@ -431,11 +445,13 @@ class StriatedSheet:
         out, _ = self.cs.step(Km, Ky, Bn - self.Bn, dt, self.Kc, self.Ec, self.nexp, commit=True)
         self.stats["cell_fail"] += int(np.sum(out[:, 4] < 0))
         self.P_cell, self.Mc = out[:, 2], out[:, 1]
-        self.Q += dt * float(np.sum(m.area * (out[:, 2] + self.rho_groove * Ky * Ky)))
+        power = float(np.sum(m.area * (out[:, 2] + self.rho_groove * Ky * Ky)))
+        self.Q += dt_full * (0.5 * (power + self._power) if self.scheme == "bdf2" else power)
+        self._power, self._hist = power, now
         self.x_eff, self.Bn = x + self._P(out[:, 1]), Bn
         if self.kc_law:
             self.Kc = Kc_new
-        self.t += dt
+        self.t += dt_full
         self.stats["steps"] += 1
         return x
 

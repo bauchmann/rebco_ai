@@ -187,3 +187,26 @@ def test_compressed_model_gives_the_dense_result():
     assert np.abs(comp.x - dense.x).max() < 1e-6 * np.abs(dense.x).max()
     st = comp.stats
     assert st["gmres_failures"] == 0 and st["gmres"] <= 10 * st["newton"] and st["factorisations"] <= 2
+
+
+def test_bdf2_is_second_order_where_euler_is_first():
+    """``scheme="bdf2"`` (0.76.0): a BDF2 step is an implicit Euler step of 2 dt / 3 from (4 old - older) / 3, for
+    the macro flux, the applied field and the cells alike; the loss by the trapezoid rule. The finite tape with
+    grooves of 1e-5 ohm (a coupling time constant inside the cycle) to t = 0.75, against BDF2 at 400 steps per
+    cycle. Measured at 100 steps per cycle: BDF2 1e-5 in loss and 4e-4 in moment (asked 2e-3); Euler -4.9e-3 and
+    +2.3e-2 (asked: more than 3e-3 and 1e-2 off), halving with the step (Euler at 200 and 400: -2.5e-3, -1.2e-3)."""
+    nf, wf, g = 6, 0.3e-3, 0.02e-3
+    Bf = lambda t: np.array([0.0, 0.0, MU0 * KC * np.sin(2 * np.pi * t)])
+    macro, edge = _tape(nf, wf, g, np.linspace(-3e-3, 3e-3, 25), False, 1e-5)[2:]
+    mm = Model3D(macro, LAW)
+
+    def run(scheme, nt):
+        ss = StriatedSheet(mm, [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-5, index=edge, scheme=scheme)
+        ss.run(Bf, 0.75, 1.0 / nt)
+        return ss.Q, ss.moment()[2]
+
+    ref, b, e = run("bdf2", 400), run("bdf2", 100), run("euler", 100)
+    assert b[0] == pytest.approx(ref[0], rel=2e-3) and b[1] == pytest.approx(ref[1], rel=2e-3)
+    assert abs(e[0] / ref[0] - 1.0) > 3e-3 and abs(e[1] / ref[1] - 1.0) > 1e-2
+    with pytest.raises(ValueError, match="scheme"):
+        StriatedSheet(mm, FilamentCell(wf, g), (0.0, 1.0, 0.0), KC, scheme="rk4")
