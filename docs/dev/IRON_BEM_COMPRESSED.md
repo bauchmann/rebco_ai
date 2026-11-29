@@ -1,8 +1,10 @@
-# The 3D iron's boundary elements compressed, and its solve iterative: the formulation, for agreement (draft, 2026-11-29)
+# The 3D iron's boundary elements compressed, and its solve iterative (agreed 2026-11-29, D32; built as `Iron3D(bem="hmat")`)
 
 ROADMAP item 4b. Asked by the owner on 2026-11-29: "I am sure large BEMFEM cases need iterative solve. We should
-do that today." This file is the formulation, to be agreed BEFORE any code (house rule). Nothing here is built.
-Where it departs from the item's wording it says so and why (sections 3 and 8).
+do that today." Sections 1 to 8 are the formulation as written and agreed before any code; where it departs from
+the item's wording it says so and why (sections 3 and 8). **Section 10 is what was built, and the two places where
+the build had to differ from the formulation, both found by measurement.** Section 9 answers the owner's question
+about an MLFMM.
 
 ## 1. What is dense today, and what it costs
 
@@ -129,7 +131,7 @@ HODLR keeps the whole operator at low accuracy instead.
 
 The tangent stays exact (the dmu term in K, as now); only the linear solve becomes inexact.
 
-* **Scaling.** The GMRES runs on the rows scaled as Newton's own residual is: the FEM rows by 1 / nrmF, the BEM
+* **Scaling** (as written; **wrong, see section 10**). The GMRES runs on the rows scaled as Newton's own residual is: the FEM rows by 1 / nrmF, the BEM
   rows by 1 / nrmB (`solve`'s `resid`). Its 2-norm is then Newton's norm (up to the max in `resid`), and a
   tolerance means the same thing in both. This is also the trap of `CLAUDE.md` ("pass a nonzero atol, scaled to
   the problem"): rhs is in different units in the two blocks, and a bare constant would not travel.
@@ -232,3 +234,40 @@ sizes is the preconditioner, which an MLFMM does not replace.
 
 So: H-matrix products now, an MLFMM product as a later switch where the H-matrix's memory or the GPU's speed asks
 for it, the HODLR preconditioner in either case, and its own growth measured as the real limit.
+
+## 10. As built (2026-11-29), and what had to change
+
+`Iron3D(..., bem="hmat", bem_tol=1e-6, bem_leaf=64, pc_tol=1e-3, gmres_bytes=2e8)`; `em3d/iron_bem.py` holds the
+compressed operators (`BEMHMatrix`). The dense path is the default and is unchanged (its code moved into
+`_dense_bem`; its 44 tests pass as before). Tests: `tests/unit/test_em3d_iron_hmat.py`.
+
+**1. The ACA needed a guard against unvisited rows.** On a yoke (flat faces) the compressed double layer was wrong
+by 8e-3 at h = 10 mm and 1.7e-3 at h = 15 mm, the same at tolerances 1e-4, 1e-6 and 1e-8, while every test on a
+sphere and on small bricks agreed to a third of the tolerance. The double layer vanishes between coplanar
+triangles, on whole sub-blocks, and ACA with partial pivoting met its stopping test with rows it had never visited
+still unresolved. The symptom in a solve was a field in the bore 1e-3 off the dense path's, independent of the
+tolerance, which is how it was found. Fixed as `linalg.hodlr` guards its own cross approximation: before a block
+is accepted, 16 unused rows spread over it are evaluated in full, and one whose residual exceeds four times its
+share of the tolerance becomes the next pivot. After: 1.0e-7 on the 15 mm yoke, 2.2e-7 on the 10 mm one. The
+regression test is that yoke (`test_the_double_layer_of_a_body_with_flat_faces`). **`linalg.hmat.aca` and
+`hmat_point._aca` have the same stopping test without the guard**; their kernels (1/r, field components) have no
+coplanar zeros, which is presumably why nothing has shown, but it is not proven: a follow-up.
+
+**2. GMRES cannot run in Newton's scaling.** Section 4 had GMRES on rows scaled as Newton's residual is. Where the
+source field vanishes (a magnet alone: the Halbach cylinder) Newton's scale for the BEM rows is its floor, 1e-30,
+at the zero start, and that row scaling is a similarity transform of the preconditioned operator with a condition
+of 1e30: GMRES made no progress in 600 iterations. The dense path never noticed, because it solves directly. Now
+GMRES runs on rows balanced by the operator itself (the FEM rows over nF, the BEM rows times kappa / nF with
+kappa = |C 1| / |S 1|, geometry only), and its answer is JUDGED in Newton's norm, the BEM scale taken at the
+candidate state as `solve`'s residual takes it, against max(eta_k res_k, 0.1 tol); a miss continues from the
+iterate with a tighter tolerance, three times at most, and only then counts as a miss (warned; taken if it halves
+Newton's residual, an error otherwise).
+
+**What held as formulated.** The block-triangular preconditioner: 4 GMRES iterations per linear solve on the
+sphere at mu_r 1.05, 10 and 1000, the same at 992 and 2236 triangles; on the yoke 2 to 3 per solve. The Robin
+calibration: 0.999 of the sphere's 1 / a on the sphere, 0.856 of the equal-area sphere's on the yoke. The
+inexact Newton: the same Newton count as dense on the nonlinear cases (within two), one or two more on a linear
+case (the forcing term asks for 0.1 at the first iteration, where the dense path solves exactly). The far-field
+gate of the single layer.
+
+Measured cost against the dense path: `PERFORMANCE.md`, "The 3D iron compressed".

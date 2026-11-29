@@ -58,6 +58,7 @@ so that a 2D and a 3D model of one magnet share it.
 """
 
 import time
+import warnings
 
 import numba as nb
 import numpy as np
@@ -68,6 +69,8 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
+from ..linalg.hodlr import Hodlr
+from .iron_bem import DOUBLE, SINGLE, BEMHMatrix
 from .mortar import _pairs_kernel, planar_chart
 
 MU0 = 4e-7 * np.pi
@@ -268,8 +271,12 @@ class Iron3D:
     the nodes of the master and of the slave face and the numbers of nodes and triangles of each.
     """
 
-    def __init__(self, p, tet, bh, Br=None, mu_r_magnet=1.05, verbose=False, images=None):
+    def __init__(self, p, tet, bh, Br=None, mu_r_magnet=1.05, verbose=False, images=None, bem="dense", bem_tol=1e-6, bem_leaf=64, pc_tol=1e-3,
+                 gmres_bytes=2e8):  # fmt: skip
         t0 = time.time()
+        if bem not in ("dense", "hmat"):
+            raise ValueError(f"bem must be 'dense' or 'hmat', not {bem!r}")
+        self.bem, self.bem_tol, self.bem_leaf, self.pc_tol, self.gmres_bytes = bem, float(bem_tol), int(bem_leaf), float(pc_tol), float(gmres_bytes)
         self.p, self.bh = np.ascontiguousarray(p, float), bh
         imgs = [(np.eye(3), np.zeros(3), 1.0)] if images is None else [(np.asarray(R, float), np.asarray(t, float), float(sg)) for R, t, sg in images]
         ident = [k for k, (R, t, _) in enumerate(imgs) if np.allclose(R, np.eye(3)) and np.allclose(t, 0.0)]
@@ -356,37 +363,18 @@ class Iron3D:
                 dense[tie["master"]] = True
         self._D = np.nonzero(dense & free)[0]
         self.inner = np.nonzero(free & ~dense)[0]  # the unknowns that are eliminated sparsely
-        self._Tb = self._T[self.bnodes][:, self._D].toarray()  # psi on Gamma from the dense unknowns
+        self._free = np.nonzero(free)[0]
+        if bem == "dense":
+            self._Tb = self._T[self.bnodes][:, self._D].toarray()  # psi on Gamma from the dense unknowns
         self.Br = None if Br is None else np.asarray(Br, float).reshape(len(tet), 3)
         self.pm = None if self.Br is None else np.linalg.norm(self.Br, axis=1) > 0
         self.mu_pm = MU0 * float(mu_r_magnet)
         # boundary elements, collocated at the centroids
-        self.S = _single(self.cen, self.V)
-        Dn = _double(self.cen, self.V, self.n, self.area, self.tnode, self.nb, DUNAVANT7)
-        closed = Dn.sum(axis=1)
-        for R, t_, sg in self.images[1:]:  # the images of Gamma, each with the image of its normal and its sign
-            Vm, nm = np.ascontiguousarray(self.V @ R.T + t_), np.ascontiguousarray(self.n @ R.T)
-            Dm = _double(self.cen, Vm, nm, self.area, self.tnode, self.nb, DUNAVANT7)
-            self.S += sg * _single(self.cen, Vm)
-            Dn += sg * Dm
-            closed += Dm.sum(axis=1)
-        c_e = 1.0 + closed  # 1 - c_i, c_i = -(row sum over the CLOSED surface, the images without their signs): the interior free term
-        P = np.zeros((self.nt, self.nb))
-        for j in range(3):
-            P[np.arange(self.nt), self.tnode[:, j]] += 1.0 / 3.0
-        self.Bpsi = c_e[:, None] * P - Dn
-        self.Mb = np.zeros((self.nb, self.nt))  # int_Gamma N_i against the triangles' constants
-        for j in range(3):
-            self.Mb[self.tnode[:, j], np.arange(self.nt)] += self.area / 3.0
-        # the BEM block is geometry only: factorised once, q eliminated from every Newton system
-        self._Slu = sla.lu_factor(self.S)
-        self._SiB = sla.lu_solve(self._Slu, self.Bpsi)
-        # the boundary load on the dense unknowns, and their part in q (without held or slave nodes Tb is the identity)
-        self._MbT = self.Mb if self._plain else self._Tb.T @ self.Mb
-        self._SiBT = self._SiB if self._plain else self._SiB @ self._Tb
-        self._W = MU0 * (self._MbT @ self._SiBT)
+        if bem == "dense":
+            self._dense_bem()
         # the surface potential u of the source: a constant per closed surface is free
         ei = np.concatenate([self.tnode[:, i] for i in (0, 1, 2)])
+        a, b, c = (self.p[tri[:, k]] for k in range(3))
         ej = np.concatenate([self.tnode[:, j] for j in (1, 2, 0)])
         G = np.zeros((self.nt, 3, 3))  # surface gradients of the three linear functions on each triangle
         for j, (pk, pl) in enumerate(((b, c), (c, a), (a, b))):
@@ -462,10 +450,105 @@ class Iron3D:
             Tu = Tu.tocsr() @ sp.diags(ub)  # a master that is pinned gives nothing
         self._Tu = Tu.tocsr()
         self._Lu = spla.splu((self._Tu.T @ L @ self._Tu + sp.diags(1.0 - ub)).tocsc())
-        self.setup_s = time.time() - t0
         self.stats = dict(solves=0, newton=0)
+        if bem == "hmat":
+            self._hmat_bem(lab, verbose)
+        self.setup_s = time.time() - t0
         if verbose:
             print(f"Iron3D: {len(tet)} tetrahedra, {self.nv} nodes, {self.nt} boundary triangles, {self.nb} boundary nodes, {ncomp} bodies, set up in {self.setup_s:.1f} s", flush=True)
+
+    # ------------------------------------------------------------------------------------------- the BEM block
+    def _dense_bem(self):
+        """The single and double layer as dense matrices; S factorised, q eliminated (``bem="dense"``)."""
+        self.S = _single(self.cen, self.V)
+        Dn = _double(self.cen, self.V, self.n, self.area, self.tnode, self.nb, DUNAVANT7)
+        closed = Dn.sum(axis=1)
+        for R, t_, sg in self.images[1:]:  # the images of Gamma, each with the image of its normal and its sign
+            Vm, nm = np.ascontiguousarray(self.V @ R.T + t_), np.ascontiguousarray(self.n @ R.T)
+            Dm = _double(self.cen, Vm, nm, self.area, self.tnode, self.nb, DUNAVANT7)
+            self.S += sg * _single(self.cen, Vm)
+            Dn += sg * Dm
+            closed += Dm.sum(axis=1)
+        c_e = 1.0 + closed  # 1 - c_i, c_i = -(row sum over the CLOSED surface, the images without their signs): the interior free term
+        P = np.zeros((self.nt, self.nb))
+        for j in range(3):
+            P[np.arange(self.nt), self.tnode[:, j]] += 1.0 / 3.0
+        self.Bpsi = c_e[:, None] * P - Dn
+        self.Mb = np.zeros((self.nb, self.nt))  # int_Gamma N_i against the triangles' constants
+        for j in range(3):
+            self.Mb[self.tnode[:, j], np.arange(self.nt)] += self.area / 3.0
+        # the BEM block is geometry only: factorised once, q eliminated from every Newton system
+        self._Slu = sla.lu_factor(self.S)
+        self._SiB = sla.lu_solve(self._Slu, self.Bpsi)
+        # the boundary load on the dense unknowns, and their part in q (without held or slave nodes Tb is the identity)
+        self._MbT = self.Mb if self._plain else self._Tb.T @ self.Mb
+        self._SiBT = self._SiB if self._plain else self._SiB @ self._Tb
+        self._W = MU0 * (self._MbT @ self._SiBT)
+
+    def _hmat_bem(self, lab, verbose):
+        """The compressed path (``bem="hmat"``, ``docs/dev/IRON_BEM_COMPRESSED.md``): the single and double layer
+        as H-matrices, the free term from the unsigned double layer's row sum, a HODLR of the single layer and the
+        Robin term of the preconditioner, calibrated on each body's constant. Everything here is geometry only."""
+        geo = dict(cen=self.cen, V=self.V, nrm=self.n, area=self.area, tnode=self.tnode, nb=self.nb)
+        kw = dict(tol=self.bem_tol, leaf=self.bem_leaf)
+        self._SH = BEMHMatrix(SINGLE, geo, self.images, verbose=verbose, **kw)
+        self._DH = BEMHMatrix(DOUBLE, geo, self.images, verbose=verbose, **kw)
+        if all(sg > 0 for _, _, sg in self.images):
+            closed = self._DH.apply(np.ones(self.nb))
+        else:
+            closed = BEMHMatrix(DOUBLE, geo, self.images, unsigned=True, rowsum=True, **kw).rowsum
+        self._ce = 1.0 + closed
+        r3 = np.repeat(np.arange(self.nt), 3)
+        self._P = sp.csr_matrix((np.full(3 * self.nt, 1.0 / 3.0), (r3, self.tnode.ravel())), shape=(self.nt, self.nb))
+        self.Mb = sp.csr_matrix((np.repeat(self.area / 3.0, 3), (self.tnode.ravel(), r3)), shape=(self.nb, self.nt))
+        F = self._free
+        Eb = sp.csr_matrix((np.ones(self.nb), (self.bnodes, np.arange(self.nb))), shape=(self.nv, self.nb))
+        self._TF = self._T[:, F].tocsr()
+        self._TbF = (Eb.T @ self._TF).tocsr()  # psi on Gamma from the unknowns
+        self._C = (MU0 * (self._TF.T @ (Eb @ self.Mb))).tocsr()
+        # the HODLR of the single layer, scaled by the areas (S_ij ~ G(c_i, c_j) A_j is symmetric in the far field)
+        A = self.area
+        self._Shod = Hodlr(self.cen, lambda I, J: self._SH.block(I, J) / A[np.asarray(J)][None, :], tol=self.pc_tol, verbose=verbose)
+        self._Sinv = self._Shod.factor()
+        # the Robin term: per body, gamma_b times the P1 mass matrix of its surface, exact on the body's constant
+        loc = (np.ones((3, 3)) + np.eye(3)) / 12.0
+        Mg = sp.coo_matrix(((A[:, None, None] * loc[None]).ravel(), (np.repeat(self.tnode, 3, axis=1).ravel(), np.tile(self.tnode, (1, 3)).ravel())),
+                           shape=(self.nb, self.nb)).tocsr()  # fmt: skip
+        free_b = np.ones(self.nb, bool)
+        free_b[self._bheld] = False
+        gam = np.zeros(self.nb)
+        self.robin = []
+        for k in range(int(lab.max()) + 1):
+            one = ((lab == k) & free_b).astype(float)
+            Ab = float(one @ Mg @ np.ones(self.nb))
+            if Ab <= 0.0:
+                continue
+            g = MU0 / np.sqrt(Ab / (4.0 * np.pi))  # the equal-area sphere: the guess, and the fallback
+            rhs = self._Bp(one)
+            qb, info = self._gmres_S(rhs, 1e-4)
+            num = MU0 * float(one @ (self.Mb @ qb))
+            gb = num / Ab if info == 0 and np.isfinite(num) and num > 0.0 else g
+            gam[lab == k] = gb
+            self.robin.append(dict(body=k, area=Ab, gamma=gb, sphere=g, calibrated=bool(gb != g)))
+        Rg = sp.diags(gam) @ Mg
+        self._RF = (self._TbF.T @ Rg @ self._TbF).tocsr()
+        ones = np.ones(self.nt)
+        self._kappa = float(np.linalg.norm(self._C @ ones) / np.linalg.norm(self._SH.apply(ones)))  # balances the BEM rows against the FEM rows
+
+    def _Bp(self, v):
+        """Bpsi v: (c_e P - Dn) v, for v on the boundary nodes."""
+        return self._ce * (self._P @ v) - self._DH.apply(v) if self.bem == "hmat" else self.Bpsi @ v
+
+    def _Sq(self, q):
+        return self._SH.apply(q) if self.bem == "hmat" else self.S @ q
+
+    def _gmres_S(self, b, rtol):
+        """S q = b by GMRES on the compressed S, right-preconditioned by the HODLR: (q, info)."""
+        n = self.nt
+        A = self.area
+        op = spla.LinearOperator((n, n), matvec=lambda y: self._SH.apply(self._Sinv.solve(y) / A))
+        y, info = spla.gmres(op, b, rtol=rtol, atol=0.0, restart=min(n, 100), maxiter=5)
+        return self._Sinv.solve(y) / A, info
 
     # ------------------------------------------------------------------------------------------- a sector's cut
     def _find_cut_faces(self, tri, scale):
@@ -597,7 +680,7 @@ class Iron3D:
         for tie in self.ties:
             psi[tie["slave"]] = tie["sP"] @ psi[tie["master"]]
         q = np.zeros(self.nt) if state is None else state.q.copy()
-        rhs_b = -self.Bpsi @ u
+        rhs_b = -self._Bp(u)
         fsrc = self.Mb @ (MU0 * Hsn)
         nrmF = max(np.linalg.norm(fsrc), np.linalg.norm(self.remanence_load()), 1e-30)
         nrmB0 = max(np.linalg.norm(rhs_b), 1e-30)
@@ -608,23 +691,27 @@ class Iron3D:
             r[bn] += fsrc - self.Mb @ (MU0 * q_)
             if not self._plain:  # the equations of the unknowns: T^T (...); none for held and slave nodes
                 r = self._T.T @ r
-            bp, sq = self.Bpsi @ psi_[bn], self.S @ q_
+            bp, sq = self._Bp(psi_[bn]), self._Sq(q_)
             rB = bp + sq - rhs_b
-            return K, r, rB, max(np.linalg.norm(r) / nrmF, np.linalg.norm(rB) / max(nrmB0, np.linalg.norm(bp), np.linalg.norm(sq)))
+            nB = max(nrmB0, np.linalg.norm(bp), np.linalg.norm(sq))
+            return K, r, rB, max(np.linalg.norm(r) / nrmF, np.linalg.norm(rB) / nB), nB
 
-        K, rF, rB, res = resid(psi, q)
+        K, rF, rB, res, nB = resid(psi, q)
         it = 0
         for it in range(maxit + 1):
             if res < tol or it == maxit:
                 break
-            dpsi, dq = self._linear_solve(K, rF, rB)
+            if self.bem == "hmat":  # inexact Newton: the forcing term min(0.1, res), a floor of a tenth of the target
+                dpsi, dq = self._linear_solve_hmat(K, rF, rB, nrmF, nB, res, min(0.1, res), 0.1 * tol)
+            else:
+                dpsi, dq = self._linear_solve(K, rF, rB)
             lam = 1.0  # mu(|H|) varies fastest at low field, where the full step overshoots
             for _ in range(12):
-                Kt, rFt, rBt, rest = resid(psi + lam * dpsi, q + lam * dq)
+                Kt, rFt, rBt, rest, nBt = resid(psi + lam * dpsi, q + lam * dq)
                 if rest < res or lam < 1e-3:
                     break
                 lam *= 0.5
-            psi, q, K, rF, rB, res = psi + lam * dpsi, q + lam * dq, Kt, rFt, rBt, rest
+            psi, q, K, rF, rB, res, nB = psi + lam * dpsi, q + lam * dq, Kt, rFt, rBt, rest, nBt
         self.stats["solves"] += 1
         self.stats["newton"] += it
         return IronState(psi, q, u, Hsn, it=it, res=float(res), converged=bool(res < tol))
@@ -669,6 +756,70 @@ class Iron3D:
                 a[D] = np.linalg.solve(Kdd - Kdi @ lu.solve(Kid.toarray()) + self._W, rhs)
             a[inn] = -yi - lu.solve(Kid @ a[D])
         return (a if self._plain else self._T @ a), -SirB - self._SiBT @ a[D]
+
+    def _linear_solve_hmat(self, K, rF, rB, nF, nB, res, eta, atol):
+        """The Newton system on the unknowns a (free nodes) and q together, by GMRES right-preconditioned with
+
+            P = [[K^ + R, -C], [0, S~]]:   dq = S~^-1 g,  da = (K^ + R)^-1 (f + C dq)
+
+        (``docs/dev/IRON_BEM_COMPRESSED.md`` section 3). GMRES runs on rows balanced by the operator itself (the FEM
+        rows over nF, the BEM rows times kappa / nF, kappa = |C 1| / |S 1|, geometry only), NOT on Newton's own
+        scaling: where the source vanishes, Newton's scale of the BEM rows is 1e-30 at the start, and that scaling
+        is a similarity transform with a condition of 1e30, under which GMRES does not move. The answer is then
+        judged in Newton's norm, the BEM scale taken at the candidate state as ``solve``'s residual takes it,
+        against max(eta res, atol); a miss continues from the iterate with a tighter tolerance, three times at
+        most. A final miss is counted and warned; it is taken if it still halves Newton's residual, and raises
+        otherwise. K and rF arrive unreduced and reduced, as for ``_linear_solve``."""
+        F, TF, C, Tb = self._free, self._TF, self._C, self._TbF
+        Kh = K.tocsr() if self._plain else (TF.T @ K @ TF).tocsr()
+        nf, nt = len(F), self.nt
+        lu = spla.splu((Kh + self._RF).tocsc())
+        A, sb = self.area, self._kappa / nF
+
+        def pinv(y):
+            dq = self._Sinv.solve(y[nf:] / sb) / A
+            return np.concatenate([lu.solve(y[:nf] * nF + C @ dq), dq])
+
+        def parts(x):
+            a, q = x[:nf], x[nf:]
+            bp, sq = self._Bp(Tb @ a), self._SH.apply(q)
+            return Kh @ a - C @ q, bp + sq, bp, sq
+
+        def amul(x):
+            f, g, _, _ = parts(x)
+            return np.concatenate([f / nF, g * sb])
+
+        bF, bB = -rF[F], -rB
+        b = np.concatenate([bF / nF, bB * sb])
+        n = nf + nt
+        restart = int(np.clip(self.gmres_bytes / (8.0 * n), 20, 300))
+        count = [0]
+
+        def cb(_):
+            count[0] += 1
+
+        op = spla.LinearOperator((n, n), matvec=lambda y: amul(pinv(y)))
+        target = max(eta * res, atol)
+        rtol, y, info = eta, None, 0
+        for _ in range(4):
+            y, info = spla.gmres(op, b, x0=y, rtol=rtol, atol=0.0, restart=min(restart, n), maxiter=max(1, 600 // restart), callback=cb, callback_type="pr_norm")
+            x = pinv(y)
+            f, g, bp, sq = parts(x)
+            nBx = max(nB, np.linalg.norm(bp), np.linalg.norm(sq))
+            rho = max(np.linalg.norm(bF - f) / nF, np.linalg.norm(bB - g) / nBx)  # the linear residual in Newton's norm
+            if rho <= target:
+                break
+            rtol *= max(0.5 * target / rho, 1e-3)
+        self.stats["gmres"] = self.stats.get("gmres", 0) + count[0]
+        self.stats["linear"] = self.stats.get("linear", 0) + 1
+        if rho > 1.5 * target:
+            self.stats["gmres_fail"] = self.stats.get("gmres_fail", 0) + 1
+            warnings.warn(f"Iron3D: GMRES missed its tolerance (info {info}, {count[0]} iterations): linear residual {rho:.3g} in Newton's norm, "
+                          f"target {target:.3g}, Newton's residual {res:.3g}", RuntimeWarning, stacklevel=3)  # fmt: skip
+            if rho > 0.5 * res:
+                raise RuntimeError(f"Iron3D: the iterative linear solve did not halve the residual ({rho:.3g} against Newton's {res:.3g} after "
+                                   f"{count[0]} GMRES iterations): the preconditioner does not fit this case")  # fmt: skip
+        return TF @ x[:nf], x[nf:]
 
     # ------------------------------------------------------------------------------------------- the field
     def field_operator(self, X, dtype=np.float32, max_bytes=8e9):
