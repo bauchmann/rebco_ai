@@ -81,7 +81,9 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
     regions 2 k and 2 k + 1): a contact is between two REGIONS, so a contact between two tapes needs the second
     (``contacts=[dict(regions=(2 * i + a, 2 * j + b), ...) for a in (0, 1) for b in (0, 1)]``), and every region its law.
     Returns the mesh (regions 0: filaments and bridges, 1: grooves) and info: period (along z), tape_of_tri,
-    direction (unit vector along the tape per triangle), alpha_deg, tape_width, strand_length (per pitch)."""
+    direction (unit vector along the tape per triangle), alpha_deg, tape_width, strand_length (per pitch), and per
+    triangle where it sits across its tape: across (the middle of its column, from -W / 2 to W / 2) and
+    across_width (the column's width)."""
     Pm = 2 * np.pi * R + 2 * flat
     Sp = float(np.hypot(pitch, Pm))
     sa, ca = Pm / Sp, pitch / Sp
@@ -98,6 +100,7 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
     un, colmat = np.concatenate([*us, [W / 2]]), np.array(mats)
     Nu, S = len(un), npitch * Sp
     nodes, tris, region, tape_of_tri, xis, merge = [], [], [], [], [], []
+    across, across_width = [], []
     ng = 0
     for k in range(ntape):
         br = [] if bridges is None else bridges[k]
@@ -126,6 +129,8 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
                 region += [0 if inbr[j] else int(colmat[i])] * 2
                 tape_of_tri += [k, k]
         merge += [[idx(i, Ns), idx(i, 0)] for i in range(Nu)]
+        across.append(np.tile(np.repeat(0.5 * (un[1:] + un[:-1]), 2), Ns))
+        across_width.append(np.tile(np.repeat(np.diff(un), 2), Ns))
         ng += (Ns + 1) * Nu
     nodes, tris = np.vstack(nodes), np.array(tris)
     _, tp = stadium(np.concatenate(xis)[tris].mean(axis=1), R, flat)
@@ -139,7 +144,8 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
     region = np.array(region) + (2 * np.array(tape_of_tri) if regions == "tape" else 0)
     mesh = SurfaceMesh(nodes, tris, region, merge=np.array(merge))
     info = dict(period=npitch * pitch, tape_of_tri=np.array(tape_of_tri), direction=direction, helicity=1 if helicity >= 0 else -1,
-                alpha_deg=float(np.degrees(np.arctan2(sa, ca))), tape_width=W, strand_length=Sp, perimeter=Pm, nodes_across=Nu)  # fmt: skip
+                alpha_deg=float(np.degrees(np.arctan2(sa, ca))), tape_width=W, strand_length=Sp, perimeter=Pm, nodes_across=Nu,
+                across=np.concatenate(across), across_width=np.concatenate(across_width))  # fmt: skip
     return mesh, info
 
 

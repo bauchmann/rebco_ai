@@ -4,6 +4,23 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.77.0 (EXPERIMENTAL `em3d.striated`: a coarse macro mesh, helical tapes, the SCSC cable within 3 %)
+
+- `striated.cells_across(across, width, tape_width, wf, g)` gives the cells of a macro mesh whose columns do
+  not follow the filaments; `helical_tapes(...)` returns `info["across"]` and `info["across_width"]` for it
+  (make the unstriated tape with `nfil=1, wf=tape_width, wg=0, cf=columns`).
+- **The SCSC benchmark cable with 1440 triangles instead of 14 112:** AC loss at 50 mT 1.3401e-3 J/m per cycle
+  against 1.3765e-3 resolved, -2.6 % (five columns across ten filaments, BDF2); -1.2 % with ten columns.
+  `tests/reference/test_striated_scsc.py`.
+- **How many columns across a tape:** where the filaments are decoupled, three are as good as ten. Where the
+  grooves conduct well (the coupling time constant near or above the cycle), the tape's own screening current
+  must be resolved: five columns are 4 % low, three 14 %.
+- **Not done:** the coupling time constant from the macro model (no frequency response); `helical_layers` does
+  not report `across` yet, so several layers need the caller's own bookkeeping; transport current has never
+  been run with a cell; no run report.
+- The dense path is slow beyond a thousand unknowns (227 s at 1296): use `Model3D(compress=...)`, not yet
+  timed at that size.
+
 ## 0.76.0 (EXPERIMENTAL `em3d.striated`: BDF2)
 
 - `StriatedSheet(scheme="bdf2")`: second order at a fixed step; at 100 steps per cycle 1e-5 in loss and 4e-4 in

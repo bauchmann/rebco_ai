@@ -274,3 +274,55 @@ penetration front crosses more than an element of the cell per step).
 falls back to Euler for that step), step control by an error estimate, and so everything `Model3D.run` does
 around its steps (breakpoints, records, a report).
 
+## 14. A macro mesh that does not follow the filaments, and case C (0.77.0)
+
+**The cells of a coarse mesh.** `striated.cells_across(across, width, tape_width, wf, g)`: a macro triangle's cell
+stands for the filaments its column covers. Columns of inner filaments get the periodic kernel; a column that
+reaches into the outermost period gets the blend 1 - share / 2 (an edge filament alone: 0.5).
+`helical_tapes` now returns where each triangle sits across its tape (`info["across"]`, `info["across_width"]`).
+
+Straight tape of ten filaments of 184 um with grooves of 17 um (the SCSC tape), loss macro / resolved:
+
+| Macro columns across | endless | 6 mm long, 1e-4 ohm: loss, moment | 6 mm long, 1e-6 ohm: loss, moment |
+|---|---|---|---|
+| 10 (one per filament) | 0.985 | 1.024, 1.036 | 0.995, 1.012 |
+| 8, graded | 0.982 | 1.022, 1.037 | 0.992, 1.015 |
+| 6, graded | 0.982 | 1.025, 1.036 | 0.974, 1.004 |
+| 5 | 0.994 | 1.022, 1.035 | 0.964, 0.949 |
+| 5, graded | 0.989 | 1.025, 1.036 | 0.958, 0.997 |
+| 4, graded | 0.980 | 1.025, 1.036 | 0.956, 0.981 |
+| 3 | 0.988 | 1.017, 1.035 | **0.861, 0.841** |
+
+Where the filaments are decoupled the macro mesh hardly matters: three columns for ten filaments are as good as
+ten. Where the grooves conduct well the tape screens as a whole and the macro mesh must resolve that current
+across the width, as the mesh of any tape must: five columns are 4 % low, three 14 %.
+
+**Case C, the SCSC cable** (one layer of three tapes of ten filaments on a 3 mm core, pitch 9.48 mm, grooves
+2.6e-3 ohm, 50 mT at 65.44 Hz, one period with three images each way): `docs/dev/profile_3d/striated_scsc.py`,
+and `tests/reference/test_striated_scsc.py`. The resolved benchmark: 14 112 triangles, 1.3765e-3 J/m per cycle,
+617 to 683 s on four cores of a batch node.
+
+| Macro mesh | Triangles, unknowns | Loss J/m per cycle | against resolved | Run (M3 Max, dense) |
+|---|---|---|---|---|
+| 5 columns, 48 along, Euler at 160 steps | 1440, 576 | 1.3341e-3 | -3.1 % | 36 s |
+| the same, BDF2 | | 1.3401e-3 | **-2.6 %** | 33 s |
+| BDF2, 320 steps per cycle | | 1.3394e-3 | -2.7 % | |
+| BDF2, 96 along | 2880, 1152 | 1.3415e-3 | -2.5 % | 192 s |
+| BDF2, 8 columns | 2304, 1008 | 1.3556e-3 | -1.5 % | 123 s |
+| BDF2, 10 columns | 2880, 1296 | 1.3596e-3 | -1.2 % | 227 s |
+
+Within the 3 % asked for with BDF2 at every mesh; Euler's own book of the loss is 3.1 % low at 160 steps (the
+resolved number is a trapezoid sum). The loss rises towards the resolved one with the columns across.
+**Not done of case C: the coupling time constant** (asked to 10 %). It needs the small-signal frequency response
+(`em3d.ac`), which the macro model does not have; a time-domain run at 0.15 mT over a sweep of frequencies would
+give it and has not been made.
+
+The dense macro model at 1296 unknowns takes 227 s: its Newton matrix on (unknowns + triangles) is factorised
+densely at every iteration. That, not the cells, is the cost; the compressed path of section 12 is the remedy
+and has not been timed on this case.
+
+**Case D is the cable project's** (three layers of its design S, the first ramp of an HTS14 turn, 13.408 J/m
+resolved; within 5 %). What it needs and does not have yet: `helical_layers` reporting `across` as
+`helical_tapes` does; Kc from a real tape's fit (the law must be one power law with a constant n); transport
+current, which has never been run with a cell.
+

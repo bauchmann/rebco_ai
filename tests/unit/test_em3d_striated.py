@@ -210,3 +210,48 @@ def test_bdf2_is_second_order_where_euler_is_first():
     assert abs(e[0] / ref[0] - 1.0) > 3e-3 and abs(e[1] / ref[1] - 1.0) > 1e-2
     with pytest.raises(ValueError, match="scheme"):
         StriatedSheet(mm, FilamentCell(wf, g), (0.0, 1.0, 0.0), KC, scheme="rk4")
+
+
+def test_macro_mesh_that_does_not_follow_the_filaments():
+    """Ten filaments of 184 um with grooves of 17 um (the SCSC cable's tape), endless, on a macro mesh of FIVE
+    uniform columns: a column holds two filaments, and ``cells_across`` gives the two edge columns a kernel
+    blended between the periodic and the edge one (mix 0.75: one of their two filaments is an edge filament).
+    Loss over 1.25 cycles against the resolved tape (712 triangles against 40): measured -0.7 % (asked 3 %);
+    with one column per filament -1.5 %, with 3 to 8 columns -2.0 to -0.7 %.
+    Where the grooves conduct well (1e-6 ohm, a finite tape) the columns must resolve the tape's own screening
+    current as on any tape: 3 columns are 14 % low there, 8 columns 0.8 % (ANISOTROPIC_SHEET.md section 14)."""
+    from rebco_ai.em3d.striated import cells_across
+
+    nf, wf, g, L = 10, 0.184e-3, 0.017e-3, 0.4e-3
+    w = nf * wf + (nf - 1) * g
+    ye, img = np.linspace(0.0, L, 5), periodic_images(L, 10, axis=1)
+    Bf = lambda t: np.array([0.0, 0.0, MU0 * KC * np.sin(2 * np.pi * t)])
+    mesh, laws = _tape(nf, wf, g, ye, True, 1e-4)[:2]
+    ref = Model3D(mesh, laws, images=img).run(Bf, 1.25, record=[1.25], dt_max=0.01, scheme="euler")[-1]["Q"]
+    xm = np.linspace(-w / 2, w / 2, 6)
+    macro = rect_mesh(xm, ye, periodic=True)
+    col = np.searchsorted(xm, macro.cent[:, 0]) - 1
+    cells, index = cells_across(0.5 * (xm[1:] + xm[:-1])[col], np.diff(xm)[col], w, wf, g)
+    assert [round(c.mix, 2) for c in cells] == [0.75, 1.0] and sorted(np.bincount(index)) == [16, 24]
+    ss = StriatedSheet(Model3D(macro, LAW, images=img), cells, (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=index)
+    ss.run(Bf, 1.25, 0.01)
+    assert ss.Q == pytest.approx(ref, rel=0.03)
+
+
+def test_helical_tapes_report_where_a_triangle_sits_across_its_tape():
+    """``helical_tapes`` gives per triangle the middle and the width of its column across the tape (0.77.0), which
+    ``cells_across`` needs. Checked against the geometry: the distance of the centroid from the tape's centre
+    line, measured along the surface across the tape, for a tape of one "filament" (an unstriated sheet)."""
+    from rebco_ai.em3d.cables import helical_tapes
+
+    R, pitch, W = 1.5e-3, 9.48e-3, 2e-3
+    mesh, info = helical_tapes(R=R, pitch=pitch, ntape=3, nfil=1, wf=W, wg=0.0, cf=5, ns=24)
+    assert info["across"].shape == (mesh.Ne,) and np.allclose(info["across_width"], W / 5)
+    assert sorted(np.unique(np.round(info["across"] / (W / 5), 6))) == [-2.0, -1.0, 0.0, 1.0, 2.0]
+    Pm = 2 * np.pi * R
+    sa, ca = Pm / np.hypot(pitch, Pm), pitch / np.hypot(pitch, Pm)
+    xi = R * np.arctan2(mesh.cent[:, 1], mesh.cent[:, 0]) - Pm * info["tape_of_tri"] / 3
+    u = np.array([[(xi + j * Pm) * ca - (mesh.cent[:, 2] + k * pitch) * sa for j in range(-3, 4)] for k in range(-2, 3)]).reshape(-1, mesh.Ne)
+    best = u[np.argmin(np.abs(u - info["across"][None, :]), axis=0), np.arange(mesh.Ne)]
+    # a triangle's centroid is a sixth of its column from the column's middle, towards its base
+    assert np.abs(best - info["across"]).max() < (W / 5) / 6 * 1.05

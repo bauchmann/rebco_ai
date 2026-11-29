@@ -10,6 +10,7 @@ Its place is the verification of the formulation (cases A and B of that note), n
     cell_step        one implicit step of every cell: the filament's current profile, driven by the macro
                      current along the filament, the current across it and the change of the macro normal field
     StriatedSheet    the macro problem on a ``Model3D``'s operators, with one cell per macro triangle
+    cells_across     the cells of a macro mesh whose columns do not follow the filaments
 
 Coordinates per macro triangle: s along the filaments, n the mesh normal, y = n x s across. The model writes the
 sheet current as K = g x n (``Model3D.g``), so K_s = g . y and K_y = -g . s, and a field E enters the weak form as
@@ -278,6 +279,20 @@ class CellStates:
         """y at the element midpoints and the current density along the filament of cell e."""
         c = self.c0
         return c.ym, np.diff(self.theta[e]) / c.h
+
+
+def cells_across(across, width, tape_width, wf, g, n=16):
+    """The cells of a macro mesh whose columns do not follow the filaments: per triangle the middle of its column
+    across the tape (``across``, from -tape_width / 2 to tape_width / 2) and the column's width. A column that
+    holds only inner filaments gets the periodic kernel; the two edge filaments have neighbours on one side, and a
+    column gets the blend ``mix = 1 - share / 2`` with ``share`` the part of its width inside the outermost period
+    on either side (an edge filament alone: 0.5). Returns (cells, index) for ``StriatedSheet``."""
+    across, width = np.asarray(across, float), np.broadcast_to(np.asarray(width, float), np.shape(across))
+    a, lo, hi = wf + g, across - 0.5 * width, across + 0.5 * width
+    share = (np.clip(-0.5 * tape_width + a - lo, 0.0, width) + np.clip(hi - (0.5 * tape_width - a), 0.0, width)) / width
+    mix = np.round(1.0 - 0.5 * share, 6)
+    mixes = np.unique(mix)
+    return [FilamentCell(wf, g, n=n, mix=float(v)) for v in mixes], np.searchsorted(mixes, mix)
 
 
 class StriatedSheet:
