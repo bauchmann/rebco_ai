@@ -648,6 +648,14 @@ class Model3D:
                 out = out + cur * src.B(X)
         return out if B is None else out + np.asarray(B, float)[None, :]
 
+    def field_derivatives(self, x, X, order=8, tol=1e-8, B=None, source_currents=None, iron_state=None, **kw):
+        """B and all its spatial derivatives to ``order`` at the points X, of everything ``field_at`` sums: an
+        ``em3d.derivatives.FieldDerivatives`` (values, derivative tensors, expansion coefficients, and the mask
+        of the points refused as too near a source for an order). ``kw``: guard, method."""
+        from .derivatives import field_derivatives, model_sources
+
+        return field_derivatives(model_sources(self, x, B, source_currents, iron_state), X, order=order, tol=tol, **kw)
+
     def iron_source(self, x, B=None, source_currents=None):
         """H_s (A/m) at the centroids of the iron's boundary triangles: the field of the sheet currents of the
         state x, of the sources at the given currents and the uniform applied field B."""

@@ -1,0 +1,425 @@
+"""The field and its derivatives to order 8 at points (``em3d.derivatives``), exact path.
+
+References, all independent of solid harmonics:
+* closed forms differentiated by truncated power-series arithmetic (``Jet``: the closed form is evaluated on
+  polynomials in the offset, so every mixed derivative to order 8 comes out exactly): a straight segment, a
+  polygonal loop, the dipole of a uniformly magnetised sphere, a flat sheet with a uniform current as a
+  quadrature of segments across its width;
+* the package's own field evaluations at order 0 (``SheetField.at_points``, ``tet3d.field``,
+  ``Iron3D.field_at``) and their central differences at order 1, as a sanity check only;
+* Maxwell's equations on the returned tensors.
+Tolerances are stated with the measured values.
+"""
+
+from functools import cache
+from math import factorial
+
+import numpy as np
+import pytest
+from scipy.spatial import ConvexHull
+
+from rebco_ai.em3d import MU0, Model3D, rect_mesh
+from rebco_ai.em3d import derivatives as dv
+from rebco_ai.em3d.field import SheetField
+from rebco_ai.em3d.iron import Iron3D
+from rebco_ai.em3d.volume import TetMesh, VolumeModel, box_tets, delaunay_ball
+from rebco_ai.kernels import solid
+from rebco_ai.kernels.segments import Coil, circular_loop
+from rebco_ai.linalg.hmat_point import mirror_images
+from rebco_ai.materials.bh import BHCurve
+from rebco_ai.materials.sheet import Ohmic
+from rebco_ai.report import RunReport
+
+ORDER = 8
+
+
+class Jet:
+    """f(x0 + h) as a polynomial in h = (hx, hy, hz) to total degree N: c[j] multiplies h^alpha_j, alpha in the
+    order of ``solid.multi_indices(N)``. Sums, products and real powers of such polynomials, truncated: a closed
+    form evaluated on them gives every derivative of it at x0, d^alpha f = alpha! c[alpha]. The product is the
+    plain sum over the pairs of exponents (not an FFT: its error would be relative to the largest coefficient, and
+    the coefficients of 1 / f span 20 decades)."""
+
+    def __init__(self, c, N):
+        self.c, self.N = c, N
+
+    @staticmethod
+    @cache
+    def table(N):
+        al = solid.multi_indices(N)
+        pos = {tuple(a): j for j, a in enumerate(al)}
+        deg = al.sum(axis=1)
+        ia, ib = np.nonzero(deg[:, None] + deg[None, :] <= N)
+        ic = np.array([pos[tuple(al[i] + al[j])] for i, j in zip(ia, ib, strict=True)])
+        fac = np.array([factorial(a) * factorial(b) * factorial(c) for a, b, c in al], float)
+        return ia, ib, ic, fac, len(al)
+
+    @classmethod
+    def variables(cls, x0, N):
+        out = []
+        for a in range(3):
+            c = np.zeros(cls.table(N)[4])
+            c[0], c[1 + a] = x0[a], 1.0
+            out.append(cls(c, N))
+        return out
+
+    def __add__(self, o):
+        if isinstance(o, Jet):
+            return Jet(self.c + o.c, self.N)
+        c = self.c.copy()
+        c[0] += o
+        return Jet(c, self.N)
+
+    __radd__ = __add__
+
+    def __neg__(self):
+        return Jet(-self.c, self.N)
+
+    def __sub__(self, o):
+        return self + (-o)
+
+    def __rsub__(self, o):
+        return (-self) + o
+
+    def __mul__(self, o):
+        if isinstance(o, Jet):
+            ia, ib, ic, _, n = self.table(self.N)
+            return Jet(np.bincount(ic, weights=self.c[ia] * o.c[ib], minlength=n), self.N)
+        return Jet(self.c * o, self.N)
+
+    __rmul__ = __mul__
+
+    def __pow__(self, p):
+        f0 = self.c[0]
+        g = self * (1.0 / f0) - 1.0
+        one = Jet(np.zeros_like(self.c), self.N) + 1.0
+        out, term, co = one, one, 1.0
+        for k in range(1, self.N + 1):
+            co *= (p - k + 1) / k
+            term = term * g
+            out = out + term * co
+        return out * f0**p
+
+    def __truediv__(self, o):
+        return self * (o**-1.0) if isinstance(o, Jet) else self * (1.0 / o)
+
+    def derivatives(self):
+        return self.table(self.N)[3] * self.c
+
+
+def segment_field_jets(x0, a, b, current, N=ORDER):
+    """B of a straight segment a -> b, the closed form of ``kernels.segments``, on jets about x0: 3 jets."""
+    X = Jet.variables(x0, N)
+    r1 = [X[c] - a[c] for c in range(3)]
+    r2 = [X[c] - b[c] for c in range(3)]
+    R1 = (r1[0] * r1[0] + r1[1] * r1[1] + r1[2] * r1[2]) ** 0.5
+    R2 = (r2[0] * r2[0] + r2[1] * r2[1] + r2[2] * r2[2]) ** 0.5
+    f = (R1 + R2) / (R1 * R2 * (R1 * R2 + r1[0] * r2[0] + r1[1] * r2[1] + r1[2] * r2[2])) * (1e-7 * current)
+    le = b - a
+    return [f * (r1[(c + 2) % 3] * le[(c + 1) % 3] - r1[(c + 1) % 3] * le[(c + 2) % 3]) for c in range(3)]
+
+
+def jets_to_array(jets, order=ORDER):
+    return np.array([j.derivatives() for j in jets])
+
+
+def assert_orders(D, ref, rtol, order=ORDER, start=0):
+    """Every derivative of each order within rtol[k] of the largest reference derivative of that order."""
+    al = solid.multi_indices(order).sum(axis=1)
+    rtol = np.broadcast_to(rtol, (order + 1,))
+    worst = []
+    for k in range(start, order + 1):
+        sc = np.abs(ref[..., al == k]).max()
+        worst.append(np.abs(D[..., al == k] - ref[..., al == k]).max() / sc)
+        assert worst[-1] < rtol[k], f"order {k}: {worst[-1]:.3g} (allowed {rtol[k]:.3g})"
+    return worst
+
+
+def icosphere(n):
+    """A sphere of radius 1 in 20 n^2 triangles with outward normals."""
+    t = (1 + 5**0.5) / 2
+    p = np.array([[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]], float)
+    pts = [(i * p[a] + j * p[b] + (n - i - j) * p[c]) / n for a, b, c in ConvexHull(p).simplices for i in range(n + 1) for j in range(n + 1 - i)]
+    pts = np.unique(np.round(np.array(pts), 9), axis=0)
+    pts /= np.linalg.norm(pts, axis=1)[:, None]
+    f = ConvexHull(pts).simplices
+    v = pts[f]
+    flip = np.einsum("ij,ij->i", np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]), v.mean(axis=1)) < 0
+    f[flip] = f[flip][:, ::-1]
+    return pts, f
+
+
+def dipole_derivatives(X, m, order=ORDER):
+    """B of a point dipole m at the origin and its derivatives at X, (n, 3, N), from the closed form on jets."""
+    out = []
+    for x0 in X:
+        x = Jet.variables(x0, order)
+        r2 = x[0] * x[0] + x[1] * x[1] + x[2] * x[2]
+        mr = x[0] * m[0] + x[1] * m[1] + x[2] * m[2]
+        out.append(jets_to_array([(x[c] * mr * 3.0 * r2**-2.5 - r2**-1.5 * m[c]) * 1e-7 for c in range(3)], order))
+    return np.array(out)
+
+
+# ------------------------------------------------------------------------------------------- closed forms
+def test_straight_segment_all_orders():
+    """One finite segment against its closed form on jets: B and all 165 derivatives per component to order 8,
+    at 0.05 to 20 lengths from it, beside it and beyond its end. 1e-10 of the largest of each order (measured
+    4e-12 at worst), with tol = 1e-12."""
+    a, b = np.array([0.1, -0.2, 0.05]), np.array([0.5, 0.1, 0.3])
+    L = np.linalg.norm(b - a)
+    X = np.array([0.5 * (a + b) + 0.05 * L * np.array([0.6, 0.0, -0.8]), a + 0.3 * (b - a) + L * np.array([0.0, 1.0, 0.2]), b + 0.4 * (b - a) + 0.1 * L * np.array([1.0, 0.0, 0.0]),
+                  a + 20.0 * L * np.array([0.3, -0.5, 0.8])])  # fmt: skip
+    r = dv.field_derivatives(dv.Sources().add_segments(a, b, 250.0), X, order=ORDER, tol=1e-12)
+    u = (b - a) / L
+    assert r.valid.all() and r.info["segments"] == 1
+    assert r.dmin[0] == pytest.approx(np.linalg.norm(np.cross(X[0] - a, u)), rel=1e-12) and r.dmin[2] == pytest.approx(np.linalg.norm(X[2] - b), rel=1e-12)
+    D = r.cartesian()
+    for i, x0 in enumerate(X):
+        assert_orders(D[i], jets_to_array(segment_field_jets(x0, a, b, 250.0)), 1e-10)
+    np.testing.assert_allclose(r.B, 250.0 * Coil(a[None], b[None], 1.0).B(X), rtol=1e-12, atol=1e-18)  # one component is zero by position
+    np.testing.assert_allclose(r.derivative(2, 1, 3), D[:, :, list(map(tuple, r.indices)).index((2, 1, 3))], rtol=0, atol=0)
+
+
+def test_polygonal_loop_on_its_axis_and_the_circle():
+    """A regular polygon of N sides on its axis: Bz = (mu0 I N / 2 pi) a s / ((a^2 + z^2) sqrt(a^2 + s^2 + z^2)),
+    a the apothem and s half a side, differentiated in z to order 8 on jets: 1e-10 (measured 1e-12). The other
+    components vanish with all their z derivatives. With 720 sides it is the circle's mu0 I R^2 / 2 (R^2 + z^2)^1.5
+    to the polygon's own 1e-5 (pi^2 / 3 N^2 = 6e-6 at order 0)."""
+    R, cur = 0.05, 100.0
+    X = np.array([[0.0, 0.0, 0.02], [0.0, 0.0, -0.11], [0.0, 0.0, 0.0]])
+    al = solid.multi_indices(ORDER)
+    zonly = np.nonzero((al[:, 0] == 0) & (al[:, 1] == 0))[0]
+    for N in (8, 720):
+        coil = circular_loop(R, n=N)
+        r = dv.field_derivatives(dv.coil_sources(coil, cur), X, order=ORDER, tol=1e-12)
+        D = r.cartesian()
+        rc = R * np.sqrt(2.0 * np.pi / (N * np.sin(2.0 * np.pi / N)))  # ``circular_loop`` keeps the circle's area
+        a, s = rc * np.cos(np.pi / N), rc * np.sin(np.pi / N)
+        for i, x0 in enumerate(X):
+            z = Jet.variables(x0, ORDER)[2]
+            ref = ((z * z + a * a) ** -1.0 * (z * z + (a * a + s * s)) ** -0.5 * (2e-7 * cur * N * a * s)).derivatives()[zonly]
+            circ = ((z * z + R * R) ** -1.5 * (2e-7 * np.pi * cur * R * R)).derivatives()[zonly]
+            for k in range(ORDER + 1):
+                sc = max(abs(ref[k]), abs(circ[k]), 1e-7 * cur / R * factorial(k) / R**k)
+                assert abs(D[i, 2, zonly[k]] - ref[k]) < 1e-10 * sc
+                assert abs(D[i, :2, zonly[k]]).max() < 1e-10 * sc
+                if N == 720:
+                    assert abs(D[i, 2, zonly[k]] - circ[k]) < 1e-5 * (k + 1) ** 2 * sc
+
+
+def test_flat_sheet_with_a_uniform_current():
+    """A rectangle 20 x 4 mm with K along x, in 64 triangles: the discrete source IS the sheet, so the result is
+    exact. Reference: the closed form of a segment on jets, integrated across the width by Gauss-Legendre in 8
+    panels of 20 points. Points 0.4 to 25 mm from the sheet, above it and off its edge: 1e-11 of the largest of
+    each order (measured 1e-12), except the point 0.5 mm above the middle of the sheet, where the REFERENCE loses
+    its digits (filaments whose high derivatives cancel: 6e-8 at order 8, and it moves with the number of
+    filaments; 1e-6 allowed). The result does not depend on the mesh, there too: 64 against 16 triangles, 1e-10
+    (measured 1e-11)."""
+    a, b, K0 = 0.02, 0.004, 3.0e4
+    X = np.array([[0.011, 0.0017, 0.0005], [0.004, 0.003, -0.002], [0.023, 0.0055, 0.0004], [0.03, -0.01, 0.025]])
+    res = []
+    for nx, ny in ((8, 4), (4, 2)):
+        m = rect_mesh(np.linspace(0, a, nx + 1), np.linspace(0, b, ny + 1))
+        res.append(dv.field_derivatives(dv.sheet_sources(m, np.tile([K0, 0.0, 0.0], (m.Ne, 1))), X, order=ORDER, tol=1e-12, guard=0.0).cartesian())
+    xg, wg = np.polynomial.legendre.leggauss(20)
+    for i, x0 in enumerate(X):
+        ref = np.zeros((3, len(solid.multi_indices(ORDER))))
+        for p in range(8):
+            for x, w in zip(xg, wg, strict=True):
+                y = (p + 0.5 * (x + 1.0)) * b / 8
+                ref += jets_to_array(segment_field_jets(x0, np.array([0.0, y, 0.0]), np.array([a, y, 0.0]), K0 * w * b / 16))
+        assert_orders(res[0][i], ref, 1e-6 if i == 0 else 1e-11)
+        assert_orders(res[1][i], res[0][i], 1e-10)
+
+
+def test_sphere_with_the_current_of_a_uniform_magnetisation():
+    """K = M z^ x n on a sphere is the dipole 4/3 pi R^3 M outside. On 1280 flat triangles (longest edge h = 0.155 R)
+    the source is a polyhedron: against the dipole of ITS volume, at 12 h from the surface, order 0 to 4e-5 and
+    order 8 to 1 % (measured 1e-5 and 3e-3: the discretisation, which the tolerance of the evaluation, 1e-9,
+    does not touch). At 4 h the orders up to 4 are within 2 % (measured 1.0 % at order 4) and order 8 is not
+    (16 %): the default guard gives order k from k sizes and refuses the orders above."""
+    p, f = icosphere(8)
+    v = p[f]
+    n = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    h = np.linalg.norm(v - np.roll(v, 1, axis=1), axis=2).max(axis=1)
+    vol = np.einsum("ij,ij->i", v[:, 0], np.cross(v[:, 1], v[:, 2])).sum() / 6
+    src = dv.Sources().add_triangles(v, np.cross([0.0, 0.0, 1.0], n))
+    d = np.random.default_rng(3).normal(size=(12, 3))
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    r = dv.field_derivatives(src, d * (1 + 12 * h.mean()), order=ORDER, tol=1e-9)
+    assert r.valid.all() and r.near.min() > 10.0
+    ref = dipole_derivatives(r.x, np.array([0.0, 0.0, vol]))
+    worst = np.max([assert_orders(r.cartesian()[i], ref[i], np.geomspace(4e-5, 1e-2, ORDER + 1)) for i in range(len(d))], axis=0)
+    assert worst[0] > 1e-6 and worst[8] > 1e-3  # it IS the discretisation: far above the tolerance of 1e-9
+    r4 = dv.field_derivatives(src, d * (1 + 4 * h.mean()), order=ORDER, tol=1e-9, guard=0.0)
+    ref4 = dipole_derivatives(r4.x, np.array([0.0, 0.0, vol]))
+    w4 = np.max([assert_orders(r4.cartesian()[i], ref4[i], [2e-2] * 5 + [1.0] * 4) for i in range(len(d))], axis=0)
+    assert w4[8] > 0.03
+    with pytest.warns(UserWarning, match="refused"):
+        rg = dv.field_derivatives(src, d * (1 + 4 * h.mean()), order=ORDER, tol=1e-9)
+    assert rg.valid[:, :4].all() and not rg.valid[:, 5:].any() and np.isfinite(rg.cartesian()[:, :, :20]).all() and np.isnan(rg.coef[:, :, 25:]).all()
+
+
+# ------------------------------------------------------------------------- the three models, and their sum
+def stream_function_current(mesh):
+    q = mesh.p - 0.5 * (mesh.p.min(axis=0) + mesh.p.max(axis=0))
+    T = np.cos(0.5 * np.pi * q[:, 0] / 0.01) * np.cos(0.5 * np.pi * q[:, 1] / 0.002) * (1.0 + 20.0 * q[:, 0]) * 1e3
+    return mesh.current_density(T)  # divergence-free, nothing leaves through the rim
+
+
+def test_sheets_with_images_against_the_field_evaluation_and_maxwell():
+    """A strip with a current from a stream function (zero on the rim) and two mirror planes. Order 0 against
+    ``SheetField.at_points`` (which integrates by a 7-point rule beyond 4 sizes: 1e-7; measured 7e-9; 1e-9 within
+    4 sizes, where both are exact); order 1 against its central difference (1e-5: the difference's own error); all
+    orders: div B, curl B and the Laplacian of every component vanish to 1e-9 of the largest derivative of the
+    order (measured 9e-12 for the curl, which is not zero term by term; div and Laplacian are round-off, 1e-15)."""
+    m = rect_mesh(np.linspace(-0.01, 0.01, 17), np.linspace(-0.002, 0.002, 5), transform=lambda p: p + np.array([0.015, 0.004, 0.003]))
+    K, img = stream_function_current(m), mirror_images("xz", signs=(-1.0, 1.0))
+    X = np.array([[0.015, 0.0045, 0.0034], [0.02, 0.01, 0.02], [0.3, 0.2, 0.5], [0.012, 0.0031, 0.00301], [0.001, 0.004, 0.001]])
+    r = dv.field_derivatives(dv.sheet_sources(m, K, img), X, order=ORDER, tol=1e-10, guard=0.0)
+    sf = SheetField(m, img)
+    B = sf.at_points(K, X)
+    assert np.all(np.abs(r.B - B) < 1e-7 * np.abs(B).max(axis=1)[:, None])
+    assert np.abs(r.B[3] - B[3]).max() < 1e-9 * np.abs(B[3]).max() and r.near[3] < 0.01 and r.dmin[3] == pytest.approx(1e-5, rel=1e-9)
+    G, e = r.gradient(), 2e-6
+    for c in range(3):
+        fd = (sf.at_points(K, X[:3] + e * np.eye(3)[c]) - sf.at_points(K, X[:3] - e * np.eye(3)[c])) / (2 * e)
+        assert np.all(np.abs(G[:3, :, c] - fd) < 1e-5 * np.abs(G[:3]).max(axis=(1, 2))[:, None])
+    res = r.residuals()
+    assert max(res["div"].max(), res["curl"].max(), res["laplace"].max()) < 1e-9
+    # the symmetry itself: on the plane z = 0 (s = +1: no flux crosses it) Bz vanishes; on x = 0 (s = -1) By and Bz
+    rs = dv.field_derivatives(dv.sheet_sources(m, K, img), np.array([[0.01, 0.003, 0.0], [0.0, 0.003, 0.002]]), order=2, tol=1e-10, guard=0.0)
+    assert abs(rs.B[0, 2]) < 1e-12 * np.abs(rs.B[0]).max() and np.abs(rs.B[1, 1:]).max() < 1e-12 * np.abs(rs.B[1]).max()
+    # the expansion evaluated at an offset of a tenth of the distance to the sheet is the field there (0.1^9 times a binomial)
+    h = 0.1 * r.dmin[:, None] * np.array([0.6, -0.48, 0.64])
+    assert np.all(np.abs(r.taylor(h) - sf.at_points(K, X + h))[:3] < 1e-6 * np.abs(B[:3]).max(axis=1)[:, None])  # at_points' rule again: 1e-7
+    assert r.tensor(3).shape == (5, 3, 3, 3, 3) and np.allclose(r.tensor(3), r.tensor(3).transpose(0, 1, 3, 2, 4), rtol=0, atol=0)
+
+
+def test_volume_conductor_real_and_complex():
+    """A copper ball in a field ramp and at 50 Hz. Order 0 against ``tet3d.field`` within 10 sizes, where it is
+    exact (1e-9; measured 6e-13); order 1 against its central difference; Maxwell on all orders outside the
+    conductor to 1e-8 (the currents are solenoidal and closed: curl B = 0; measured 3e-14). The complex amplitudes
+    give real and imaginary parts that are the two real evaluations."""
+    p, t = delaunay_ball(0.02, 3)
+    model = VolumeModel(TetMesh(p, t, 1.0 / 5.65e7))
+    x = model.steady_ramp(dBdt=[2.0, 0.0, 1.0])
+    X = np.array([[0.03, 0.02, 0.015], [0.0, 0.0, 0.0215], [0.05, -0.02, 0.1]])
+    r = model.field_derivatives(x, X, order=ORDER, tol=1e-10, guard=0.0)
+    B = model.field_at(x, X)
+    np.testing.assert_allclose(r.B, B, rtol=0, atol=1e-9 * np.abs(B).max())
+    G, e = r.gradient(), 1e-6
+    for c in range(3):
+        fd = (model.field_at(x, X + e * np.eye(3)[c]) - model.field_at(x, X - e * np.eye(3)[c])) / (2 * e)
+        assert np.all(np.abs(G[:, :, c] - fd) < 1e-5 * np.abs(G).max(axis=(1, 2))[:, None])
+    res = r.residuals()
+    assert max(res["div"].max(), res["curl"].max(), res["laplace"].max()) < 1e-8
+    xc = model.frequency(50.0, B=[0.0, 0.0, 1e-3])
+    rc = model.field_derivatives(xc, X, order=3, tol=1e-10, B=[0.0, 0.0, 1e-3], guard=0.0)
+    re, im = model.field_derivatives(xc.real, X, order=3, tol=1e-10, guard=0.0), model.field_derivatives(xc.imag, X, order=3, tol=1e-10, guard=0.0)
+    np.testing.assert_allclose(rc.coef[:, :, 1:], re.coef[:, :, 1:] + 1j * im.coef[:, :, 1:], rtol=1e-12, atol=0)
+    np.testing.assert_allclose(rc.B, model.field_at(xc, X, B=[0.0, 0.0, 1e-3]), rtol=0, atol=1e-9 * np.abs(rc.B).max())
+    assert np.iscomplexobj(rc.cartesian()) and rc.cartesian().shape == (3, 3, 20)
+
+
+def brute_iron_field(fe, st, X, sub=24):
+    """B of the iron's boundary data by brute force: every boundary triangle in sub^2 pieces, each a point dipole
+    phi n dS and a point charge q dS at its centroid. No reduction, no closed form."""
+    phi = (st.psi[fe.bnodes] + st.u)[fe.tnode]
+    lam = np.array([[(i + (1 + k) / 3) / sub, (j + (1 + k) / 3) / sub] for i in range(sub) for j in range(sub - i) for k in range(2 if j < sub - i - 1 else 1)])
+    lam = np.column_stack([1 - lam.sum(axis=1), lam])  # (sub^2, 3) barycentric centroids of the pieces
+    Y = np.einsum("sk,tkc->tsc", lam, fe.V).reshape(-1, 3)
+    w = np.repeat(fe.area / sub**2, len(lam))
+    mom = (np.einsum("sk,tk->ts", lam, phi)[:, :, None] * fe.n[:, None, :]).reshape(-1, 3) * w[:, None]
+    q = np.repeat(st.q, len(lam)) * w
+    out = np.zeros_like(X)
+    for i, x in enumerate(X):
+        r = x - Y
+        d = np.linalg.norm(r, axis=1)
+        # H = -grad [ (1 / 4 pi) sum mom . r / d^3 - (1 / 4 pi) sum q / d ]
+        out[i] = (np.sum(3 * r * np.einsum("ij,ij->i", mom, r)[:, None] / d[:, None] ** 5 - mom / d[:, None] ** 3, axis=0) - np.sum(q[:, None] * r / d[:, None] ** 3, axis=0)) / (4 * np.pi)
+    return MU0 * out
+
+
+def test_iron_reaction_as_sheet_currents_and_charges():
+    """The iron's field in the air, -grad (double layer of phi - single layer of q), computed as the field of the
+    sheet current grad phi x n and of the charges q. A permeable sphere in a uniform field:
+    * far (3 R, 4 R) it is ``Iron3D.field_at`` to 1e-7 (measured 2e-9: that one's 7-point rule);
+    * 0.35 of an element from the surface it is the brute-force sum over 576 pieces per triangle to 1e-3 (the
+      brute force's own error, which falls as the square of the pieces' size: 9.6e-4, 2.4e-4, 6.1e-5 with 144, 576
+      and 2304 pieces), where ``field_at`` is 2.8 and 7.3 % off (its 7-point rule for the double layer:
+      KNOWN_ISSUES);
+    * the dipole 4 pi R^3 (mu_r - 1) / (mu_r + 2) H0 and its derivatives to order 8 at 3 R: 2.0 to 2.1 % in every
+      order, the volume the inscribed polyhedron lacks (3 % allowed);
+    * Maxwell on all orders to 1e-9 (measured 7e-15: grad phi x n is solenoidal because phi is continuous)."""
+    R, mur, H0 = 0.05, 1000.0, 1e4
+    fe = Iron3D(*delaunay_ball(R, n_shells=5), BHCurve.linear(mur))
+    st = fe.solve(np.tile([0.0, 0.0, H0], (fe.nt, 1)))
+    X = np.array([[0.0, 0.0, 3 * R], [4 * R, 0.01, 0.0], [0.03, 0.03, 0.035], [0.0, 0.03, 0.045]])
+    r = dv.iron_field_derivatives(fe, st, X, order=ORDER, tol=1e-10, guard=0.0)
+    B = fe.field_at(st, X)
+    np.testing.assert_allclose(r.B[:2], B[:2], rtol=0, atol=1e-7 * np.abs(B[:2]).max())
+    assert 0.3 < r.near[2] < 0.45 and 0.3 < r.near[3] < 0.45
+    brute = brute_iron_field(fe, st, X[2:])
+    np.testing.assert_allclose(r.B[2:], brute, rtol=0, atol=1e-3 * np.abs(brute).max())
+    assert np.abs(B[2:] - brute).max() > 0.02 * np.abs(brute).max()
+    res = r.residuals()
+    assert max(res["div"].max(), res["curl"].max(), res["laplace"].max()) < 1e-9
+    mom = 4 * np.pi * R**3 * (mur - 1) / (mur + 2) * H0
+    assert_orders(r.cartesian()[0], dipole_derivatives(X[:1], np.array([0.0, 0.0, mom]))[0], 0.03)
+
+
+def test_model_with_sheets_coil_iron_and_uniform_field(tmp_path):
+    """``Model3D.field_derivatives`` is the sum ``field_at`` makes: sheets with a mirror, a coil, the iron's
+    reaction and a uniform field, at order 0 to 1e-7 of the field (``field_at``'s rules); and into a run report,
+    with the warning when points were refused."""
+    img = mirror_images("z", signs=[1.0])
+    m = rect_mesh(np.linspace(-0.01, 0.01, 9), np.linspace(-0.002, 0.002, 3), transform=lambda p: p + np.array([0.0, 0.0, 0.03]))
+    p, t = box_tets(np.linspace(-0.01, 0.01, 4), np.linspace(-0.006, 0.006, 3), np.linspace(0.0, 0.008, 3))
+    fe = Iron3D(p, t, BHCurve.linear(300.0), images=img)
+    coil = circular_loop(0.04, center=(0.0, 0.0, 0.0), n=90)
+    model = Model3D(m, Ohmic(1e-4), images=img, sources=[coil], iron=fe)
+    x = np.zeros(model.N)
+    x[: model.nT] = 50.0 * np.random.default_rng(1).normal(size=model.nT)
+    Bu, cur = np.array([0.0, 0.0, 0.2]), np.array([150.0])
+    st = fe.solve(model.iron_source(x, B=Bu, source_currents=cur))
+    X = np.array([[0.0, 0.0, 0.07], [0.02, 0.01, 0.05], [0.004, 0.001, 0.0299]])
+    r = model.field_derivatives(x, X, order=4, tol=1e-9, B=Bu, source_currents=cur, iron_state=st, guard=0.0)
+    B = model.field_at(x, X, B=Bu, source_currents=cur, iron_state=st)
+    np.testing.assert_allclose(r.B[:2], B[:2], rtol=0, atol=1e-7 * np.abs(B).max())
+    assert r.info["triangles"] == 2 * (m.Ne + fe.nt) and r.info["segments"] == 90
+    rep = RunReport("field_derivatives", "the field's derivatives at three points, one of them too near a sheet", path=tmp_path / "fd.html")
+    with pytest.warns(UserWarning, match="refused"):
+        rr = model.field_derivatives(x, X, order=4, tol=1e-9, B=Bu, source_currents=cur, iron_state=st)
+    rr.report(rep)
+    assert not rr.valid[2, 1:].any() and rr.valid[2, 0] and rr.valid[:2].all()
+
+
+# ----------------------------------------------------------------------------------------------- refusal
+def test_points_on_and_near_the_sources_are_refused():
+    """A point on a sheet, on a segment, inside a tetrahedron: NaN in every order, ``near`` = 0, counted. A point
+    1.5 sizes from a sheet: orders 0 and 1 given, 2 and above NaN with the default guard (order k from k sizes);
+    with guard=0 all given; with one number g, order k from g k sizes. The warning says how many and how near."""
+    m = rect_mesh(np.linspace(0, 0.02, 9), np.linspace(0, 0.005, 3))
+    h = m.diam.max()
+    src = dv.sheet_sources(m, np.tile([1e4, 0.0, 0.0], (m.Ne, 1))) + dv.Sources().add_segments([0.0, 0.0, 0.05], [0.0, 0.1, 0.05], 10.0)
+    p, t = box_tets(np.array([0.0, 0.01]), np.array([0.0, 0.01]), np.array([0.1, 0.11]))
+    src = src + dv.Sources().add_tets(p[t], np.tile([0.0, 0.0, 1e6], (len(t), 1)))
+    X = np.array([[0.0101, 0.0021, 0.0], [0.0, 0.03, 0.05], [0.0031, 0.0042, 0.1053], [0.01, 0.002, 1.5 * h], [0.01, 0.002, 0.03]])
+    with pytest.warns(UserWarning, match=r"3 on an element") as rec:
+        r = dv.field_derivatives(src, X, order=4, tol=1e-8)
+    assert "order 0: 3" in str(rec[0].message) and "order 2: 4" in str(rec[0].message)
+    assert not r.valid[:3].any() and np.isnan(r.coef[:3]).all() and np.all(r.near[:3] == 0.0) and np.all(r.dmin[:3] < 1e-12)
+    assert list(r.valid[3]) == [True, True, False, False, False] and r.near[3] == pytest.approx(1.5, rel=1e-9) and r.dmin[3] == pytest.approx(1.5 * h, rel=1e-9)
+    assert np.isfinite(r.coef[3, :, :4]).all() and np.isnan(r.coef[3, :, 4:]).all() and r.valid[4].all()
+    assert r.info["refused"] == [3, 3, 4, 4, 4] and r.info["on_a_source"] == 3
+    r0 = dv.field_derivatives(src, X[3:], order=4, tol=1e-8, guard=0.0)
+    assert r0.valid.all() and np.isfinite(r0.coef).all()
+    np.testing.assert_allclose(r0.coef[0, :, :4], r.coef[3, :, :4], rtol=1e-12, atol=0)
+    with pytest.warns(UserWarning):
+        assert list(dv.field_derivatives(src, X[3:4], order=4, tol=1e-8, guard=0.5).valid[0]) == [True, True, True, True, False]
+    with pytest.raises(ValueError, match="guard needs 5 values"):
+        dv.field_derivatives(src, X, order=4, guard=[0.0, 1.0])
+    with pytest.raises(ValueError, match="method"):
+        dv.field_derivatives(src, X, order=4, method="fft")

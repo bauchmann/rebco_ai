@@ -761,6 +761,18 @@ class VolumeModel:
                 out = out + cur * src.B(X)
         return out if B is None else out + np.asarray(B)[None, :]
 
+    def field_derivatives(self, x, X, order=8, tol=1e-8, B=None, source_currents=None, **kw):
+        """B and all its spatial derivatives to ``order`` at the points X OUTSIDE the conductor, of what
+        ``field_at`` sums: an ``em3d.derivatives.FieldDerivatives``. A point inside or too near the conductor
+        for an order is refused (NaN, with a mask); complex for complex x."""
+        from .derivatives import coil_sources, field_derivatives, volume_sources
+
+        src = volume_sources(self.mesh, self.current(x))
+        if source_currents is not None:
+            for s_, cur in zip(self.sources, np.asarray(source_currents), strict=True):
+                src = src + coil_sources(s_, cur)
+        return field_derivatives(src if B is None else src.add_uniform(B), X, order=order, tol=tol, **kw)
+
     def modes(self, k=None):
         """Decay times (s, longest first) and modes V (columns, V^T L V = 1) of the free system; dense only."""
         import scipy.linalg as sl
