@@ -11,6 +11,7 @@ Results: ../PERFORMANCE.md and ../../user/KNOWN_ISSUES.md.
     save=out.npz                                          power, largest |J| and Bz on the lines, for comparing runs
 """
 
+import os
 import sys
 import time
 
@@ -81,4 +82,4 @@ if "transient" in opt:
     print(f"transient, {n:g} periods of 50 Hz: {t5 - t4:.1f} s, {model.stats['steps']} steps ({model.stats['rejected']} rejected), {(t5 - t4) / model.stats['steps']:.3f} s per step, "
           f"{its / model.stats['steps']:.1f} GMRES per step, {model.stats['factorisations']} factorisations; mean power of the last period {mean / Pf - 1:+.3%} from the frequency domain's")
 if "save" in opt:
-    np.savez(opt["save"], **saved)
+    np.savez(os.path.join(os.environ.get("REBCO_OUT", "."), opt["save"]), **saved)  # REBCO_OUT: what a cluster job sends back
