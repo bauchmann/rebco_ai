@@ -421,6 +421,7 @@ class VolumeInductance:
         rc = max(pc_factor, 1e-30) * mesh.diam.max() * 1.0001
         pn = ex - (mesh.vol[II] * mesh.vol[JJ] / rc if (shift and pc_factor > 0) else 0.0)
         Pn = sp.csr_matrix((pn[keep], (II[keep], JJ[keep])), shape=(Nt, Nt))
+        self.far = far
         self.H = far_operator(far, mesh.cent, None, tol=tol, leaf=leaf, eta=eta, threads=threads, device=device, far_options=far_options)
         self.W, self.WT = mesh.W, [W.T.tocsr() for W in mesh.W]
         self.Lnear = (MU0 / (4.0 * np.pi) * sum(WT @ Pn @ W for W, WT in zip(self.W, self.WT, strict=True))).tocsr()
@@ -531,12 +532,17 @@ class VolumeModel:
             linear_solver="restarted GMRES on (R + i omega L), preconditioned by a sparse LU of R + omega L_near (near field with the shifted kernel); "
             "the true residual is checked and a failure warns" if self.compressed else "dense LU of R + i omega L"))  # fmt: skip
 
-    def frequency(self, f, B=None, source_currents=None, tol=1e-8, report=None):
+    def frequency(self, f, B=None, source_currents=None, tol=None, report=None):
         """Steady sinusoidal state at f (Hz): the complex amplitudes x with (R + i omega L) x = -i omega Phi, for
         the amplitudes B (3,) of a uniform field and/or source_currents. Time dependence e^{+i omega t}: a
         quantity is Re(X) at omega t = 0 (when the source is at its maximum) and -Im(X) a quarter period later.
         report: a ``RunReport``; set-up, excitation and the power go into it (call once per report for the
-        set-up: later calls add their scalars)."""
+        set-up: later calls add their scalars).
+        tol: GMRES's, relative to the right-hand side (compressed only). None: 1e-8, or 1e-6 with ``far="mlfmm"``,
+        with whose products GMRES does not go below a few 1e-7, fp32 or fp64, for a cause not yet found (TEAM 7 h4: it stalled at 3-5e-7 and ran
+        1500 iterations per frequency; at 1e-6 it took 30, and the solution is the same to 1e-7)."""
+        if tol is None:
+            tol = 1e-6 if getattr(self.op, "far", "hmat") == "mlfmm" else 1e-8
         x = self._frequency(f, B, source_currents, tol)
         if report is not None:
             if not getattr(report, "_volume_setup", False):

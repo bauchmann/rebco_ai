@@ -385,3 +385,18 @@ mask: the test with points 0.3 um apart gave e_max 1.09, every near pair dropped
 against `far="hmat"`, missed its 1e-5 by 25 % (1.25e-5). That is accuracy, not the contract: RAT's small
 interaction list stops at about 1e-5 at num_exp 8, so the test now asks for the large one. Rerun on GPU and CPU:
 jobs `mlfmm_tests_gpu` and `mlfmm_tests_cpu` (20261129_141153).
+
+**The volume and mixed operators with RAT as the far field (0.71.0, D34 point 3).** `compressed.far_operator` builds
+either far field, and `VolumeInductance` and `MixedCompressed` take `far=` and `far_options=` as
+`CompressedInductance` does. Tests: the volume operator (no images) and the mixed one (a strip above a volume, with
+periodic images) against `far="hmat"`, below 1e-5 with num_exp 8 and the large list; 10 of 10 on a GPU node (job
+`mlfmm_tests_vol_gpu`). On TEAM 7 h4 (89 886 unknowns) the solution agrees with the H-matrix at 1e-8 to 1e-7 in
+fp32 and fp64 alike, the time domain is 5 times faster on the same node, and the operator takes 284 MB against
+2139 MB (`PERFORMANCE.md`). **The frequency domain's GMRES stalled at 3-5e-7 when asked for 1e-8**, which an
+H-matrix at 1e-5 reaches without trouble. **Its cause is not established.** Truncation is a fixed linear change
+of the operator, and GMRES converges on any fixed linear operator, so this is not the truncation (section 4). Nor
+is it fp32 rounding: the fp64 build stalls at exactly the same iteration counts. What remains is a product that is
+not exactly the same linear map from call to call: non-deterministic summation order on the GPU, or a step in RAT
+that depends on the data (a threshold relative to the largest source, for example). To find out, apply the operator
+twice to the same vector and to a sum of two vectors on a GPU node. The default is meanwhile 1e-6 with RAT; there it
+takes 30 and 51 iterations and the solution is unchanged.

@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.71.0 (Project-Rat's MLFMM as the far field of the volume and mixed operators too; D34 point 3)
+
+- **`VolumeModel(compress=dict(far="mlfmm", far_options=...))` and `Model3D(volume=..., compress=dict(far="mlfmm"))`
+  now work**; 0.63.0 raised `NotImplementedError` for both. The bulk T-formulation has no images and no needles, so
+  the contract is the sheets' (`MLFMM_FARFIELD.md` section 3). The same prototype: it needs a RAT build, RAT runs as
+  a separate process, and the tests (`test_linalg_mlfmm.py`, now 10) are skipped without one. They passed 10 of 10 on
+  an lxplus GPU node (2026-11-29); nothing checks them on a push.
+- **`VolumeModel.frequency(tol=None)` is the default now: 1e-8 as before, but 1e-6 with `far="mlfmm"`.** With RAT's
+  products GMRES does not go below a few 1e-7, in fp32 and fp64 alike (the cause is open): on TEAM 7 (h4, 89 886 unknowns) GMRES at 1e-8
+  stalled at a relative residual of 3-5e-7 and ran 1519-1608 iterations per frequency with a "not converged"
+  warning, though the solution was already within 1e-7 of the H-matrix's. At 1e-6 it took 30 and 51, and the
+  solution is the same to 1e-7. **If you pass `tol` below 1e-6 with `far="mlfmm"` you will see that stall.** The
+  time domain is not affected (its linear tolerance is rtol / 100, at most 1e-6).
+- Measured on TEAM 7 h4, against the H-matrix at tol 1e-8 (`PERFORMANCE.md`, "RAT's MLFMM as the far field of whole
+  runs"): fp32 num_exp 8 with `large_ilist=1` gives power, Bz and the largest |J| to 1e-7; fp64 gives the same
+  digits. fp32 num_exp 6 (small list) gives 2e-5. Operator memory 284 MB against 2139 MB.
+- `tol`, `leaf` and `eta` are still ignored for the far field with `far="mlfmm"`; `VolumeInductance`'s docstring says so.
+
 ## 0.70.0 (EXPERIMENTAL: a striated tape as an anisotropic sheet with a filament cell, `em3d.striated`; D38)
 
 A first build for verifying the formulation (`docs/dev/ANISOTROPIC_SHEET.md`), not for production runs.
@@ -207,7 +225,7 @@ An option of `Model3D(compress=...)`, never the default (`far="hmat"`). Read bef
 - **Its tests do not run in the pipeline or on the Mac.** `tests/unit/test_linalg_mlfmm.py` is skipped without
   `REBCO_RAT`. It passed 8 of 8 on an lxplus GPU node and on a CPU node (2026-11-29, as reported by the session
   that wrote it); nothing checks it on a push.
-- **Sheets only.** `Model3D(volume=)` with `far="mlfmm"` raises `NotImplementedError`; so does `needle_far`
+- **Sheets only** (volume and mixed since 0.71.0). `Model3D(volume=)` with `far="mlfmm"` raises `NotImplementedError`; so does `needle_far`
   (needle sub-points). `tol`, `leaf` and `eta` are ignored for the far field: its accuracy is set by
   `far_options=dict(num_exp=..., prec=...)` (num_exp 6 in fp32 gives about 1e-4, which the sheet solver was
   measured to need no better than: `MLFMM_FARFIELD.md` section 4).

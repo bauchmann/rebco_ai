@@ -8,7 +8,7 @@ The npz meshes are the research code's (gmsh, ``sc2d/data/ec3d_team7_h*.npz`` in
 Results: ../PERFORMANCE.md and ../../user/KNOWN_ISSUES.md.
 
     far=mlfmm nexp=6 li=0|1 prec=fp32|fp64 device=gpu    the far field by Project-Rat's MLFMM (D34)
-    ftol=1e-6                                             GMRES tolerance of the frequency domain (default 1e-8)
+    ftol=1e-6                                             GMRES tolerance of the frequency domain (default: the model's, 1e-8 or 1e-6 with far=mlfmm)
     save=out.npz                                          power, largest |J| and Bz on the lines, for comparing runs
 """
 
@@ -48,7 +48,7 @@ print(f"{mesh.Nt} tetrahedra, {mesh.ndof} unknowns, set-up {t1 - t0:.1f} s, {mod
 rms = lambda sim, meas: float(np.sqrt(np.mean((sim - meas) ** 2)) / np.abs(meas).max())
 for f in team7.FREQUENCIES:
     t2 = time.perf_counter()
-    x = model.frequency(f, source_currents=[1.0], tol=float(opt.get("ftol", 1e-8)))
+    x = model.frequency(f, source_currents=[1.0], tol=float(opt["ftol"]) if "ftol" in opt else None)
     t3 = time.perf_counter()
     out, sim, meas = [], {}, {}
     for line in ("A1-B1", "A2-B2"):
@@ -79,7 +79,7 @@ if "transient" in opt:
     tt, PP = np.array([r["t"] for r in rec]), np.array([r["P"] for r in rec])
     last = tt >= (n - 1) * T * (1 - 1e-12)
     mean = np.trapezoid(PP[last], tt[last]) / (tt[last][-1] - tt[last][0])
-    Pf = model.power(model.frequency(f, source_currents=[1.0], tol=float(opt.get("ftol", 1e-8))))
+    Pf = model.power(model.frequency(f, source_currents=[1.0], tol=float(opt["ftol"]) if "ftol" in opt else None))
     print(f"transient, {n:g} periods of 50 Hz: {t5 - t4:.1f} s, {model.stats['steps']} steps ({model.stats['rejected']} rejected), {(t5 - t4) / model.stats['steps']:.3f} s per step, "
           f"{its / model.stats['steps']:.1f} GMRES per step, {model.stats['factorisations']} factorisations; mean power of the last period {mean / Pf - 1:+.3%} from the frequency domain's")
 if "save" in opt:
