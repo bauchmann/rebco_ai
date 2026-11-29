@@ -360,6 +360,9 @@ class Model2D:
         # only if some law depends on B, and only if the self-field operators exist: the Jacobian term
         # differentiates the self field only
         self.jc_field_dep = bool(field_ops) and any(_fd(self.law_of[k]) for k in self.law_elems)
+        for lw in self.law_of.values():
+            # a raw fit with the self field on counts it twice, a corrected fit without it misses it (D26)
+            _sheet.warn_self_field(lw, bool(field_ops))
         self.T = None  # optional temperature per element
         self.stats = dict(newton=0, linear_solves=0, gmres=0, factorisations=0, preconditioners=0, direct_solves=0,
                           poor_preconditioners=0, ill_conditioned=0, kc_jacobians=0, thermal_iterations=0, sparse_factorisations=0,

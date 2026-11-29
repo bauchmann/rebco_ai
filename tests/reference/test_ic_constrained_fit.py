@@ -38,7 +38,7 @@ def _stat(pred, y):
 def test_rebuilding_a_hidden_temperature(dataset):
     data = rri.load(dataset)
     R = fitting.RatioData.babouche_ffj3155()
-    base = fitting.fit_ic(data[data[:, 0] >= 40.0], dataset=dataset)
+    base = fitting.fit_ic(data[data[:, 0] >= 40.0], dataset=dataset, self_field="raw")
     con = fitting.constrain_with_ratios(base, R, B_high=[], T_new=20.0, T_anchor=40.0)
     assert con["T"][0] == 20.0 and con["T_data_min"] == 40.0 and "Bmax_by_T" not in con
     GR = [tuple(g) for g in base["GR"]]
@@ -63,7 +63,7 @@ def test_rebuilding_hidden_fields(dataset):
     data = rri.load(dataset)
     R = fitting.RatioData.babouche_ffj3155()
     low = data[data[:, 1] <= 4.0]
-    base = fitting.fit_ic(low, temps=[T for T in fitting.temperatures(data) if T <= 40.0], dataset=dataset)
+    base = fitting.fit_ic(low, temps=[T for T in fitting.temperatures(data) if T <= 40.0], dataset=dataset, self_field="raw")
     con = fitting.constrain_with_ratios(base, R, B_ref=4.0, B_high=[6.0, 7.0, 8.0], T_new=None, data=low)
     assert con["T"] == base["T"] and con["Bmax_by_T"] == [[40.0, 8.0], [1e9, 4.0]]
     GR = [tuple(g) for g in base["GR"]]

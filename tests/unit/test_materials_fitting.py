@@ -33,7 +33,7 @@ def test_loader_reproduces_the_research_codes_array(superox, ffj):
 
 def test_shipped_superox_fit_is_a_fixed_point_of_the_fitter(superox):
     ref = json.loads((DATA_DIR / "fits" / "pert2_fit.json").read_text())
-    fit = fitting.fit_ic(superox, temps=[15.0, 20.0], start=ref["p"][0])
+    fit = fitting.fit_ic(superox, temps=[15.0, 20.0], start=ref["p"][0], self_field="raw")
     # the optimiser stops at its own tolerance: coefficients agree to ~1e-3, the Ic they give far better
     np.testing.assert_allclose(fit["rms"], ref["rms"][:2], rtol=1e-3)
     B, th = (a.ravel() for a in np.meshgrid([0.0, 0.1, 1.0, 8.0], np.radians(np.linspace(-90, 90, 19))))
@@ -45,7 +45,7 @@ def test_shipped_superox_fit_is_a_fixed_point_of_the_fitter(superox):
 
 def test_n_fit_reproduces_the_shipped_coefficients(superox):
     ref = json.loads((DATA_DIR / "fits" / "n_fit.json").read_text())
-    nf = fitting.fit_n(superox, Tc=ref["Tc"])
+    nf = fitting.fit_n(superox, Tc=ref["Tc"], self_field="raw")
     np.testing.assert_allclose(nf["p"], ref["p"], rtol=1e-4)
     assert 0.10 < nf["rms"] < 0.20  # n scatters by ~15 % around a function of Ic alone
 
@@ -108,7 +108,7 @@ def test_fleiter_fit_recovers_a_known_parameter_set():
     ref = cc.FLEITER_FUJIKURA_2014
     data = _fleiter_grid([4.2, 20.0, 40.0, 65.0, 77.0], ref)
     start = {**ref, "ac": 1.4 * ref["ac"], "aab": 0.7 * ref["aab"], "qab": 4.0, "qc": 3.0, "g0": 0.05, "gc": 2.0, "n2": 4.0}
-    fit = fitting.fit_fleiter(data, p0=start, ic_min=0.0)
+    fit = fitting.fit_fleiter(data, p0=start, ic_min=0.0, self_field="raw")
     assert fit["rms"] < 2e-3 and fit["T_range"] == [4.2, 77.0] and fit["B_range"] == [0.5, 17.0]
     law = cc.KcFleiter.from_fit(fit, T=30.0)
     B = np.array([1.0, 6.0, 15.0])
@@ -124,9 +124,9 @@ def test_fleiter_fit_to_a_shipped_dataset(ffj, tmp_path):
     price of the law, and the user of a Fleiter-only code should know it."""
     from rebco_ai.materials import critical_current as cc
 
-    one = fitting.fit_fleiter(ffj, T_range=(20.0, 20.0), dataset="23536374")
+    one = fitting.fit_fleiter(ffj, T_range=(20.0, 20.0), dataset="23536374", self_field="raw")
     assert one["free"] == list(fitting.FLEITER_FREE_ONE_T) and 0.03 < one["rms"] < 0.06
-    every = fitting.fit_fleiter(ffj, T_range=(20.0, 77.5), dataset="23536374")
+    every = fitting.fit_fleiter(ffj, T_range=(20.0, 77.5), dataset="23536374", self_field="raw")
     assert every["free"] == list(fitting.FLEITER_FREE_ALL) and 0.12 < every["rms"] < 0.25
     assert every["rms_by_T"]["77.5"] > 2 * every["rms_by_T"]["40"]
     fitting.save(one, tmp_path / "fleiter.json")

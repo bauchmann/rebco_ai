@@ -32,6 +32,7 @@ import scipy.sparse.linalg as spla
 from ..kernels import tet3d, tri3d
 from ..linalg.gmres import fgmres
 from ..linalg.pdnewton import DualState
+from ..materials import sheet as _sheet
 from ..materials.sheet import PowerLaw
 from . import mortar, operators
 from .compressed import CompressedInductance
@@ -320,6 +321,9 @@ class Model3D:
         # Kc(B) with the field of the sheet currents themselves: on by default where a law depends on B
         fd = any(_field_dependent(lw) for lw in self.laws.values())
         self.self_field = fd if self_field is None else bool(self_field)
+        for lw in {id(lw_): lw_ for lw_ in self.laws.values()}.values():
+            # a raw fit with the self field on counts it twice, a corrected fit without it misses it (D26)
+            _sheet.warn_self_field(lw, self.self_field)
         self.field_options = dict(field or {})
         if extruded and compress is not None and compress.get("needle_far"):
             # the field for Kc(B) with the far field the operator has: a needle as points along its length, exact

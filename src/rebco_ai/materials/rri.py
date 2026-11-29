@@ -33,6 +33,16 @@ DATASETS = {
 }
 
 
+# The measured samples, from each dataset's Description.txt: the bridge the self-field correction models
+# (``materials.bridge.Bridge(width)``). Criterion 0.5 uV over 5 mm = 1e-4 V/m (``sheet.EC``). Thickness not given.
+BRIDGES = {
+    "13708690": dict(width=1e-3, length=5e-3, sample="SOX021, 4 mm tape laser-patterned to a 1 mm x 5 mm bridge",
+                     criterion_V_per_m=1e-4),
+    "23536374": dict(width=0.5e-3, length=5e-3, sample="FDY003, 4 mm tape laser-patterned to a 0.5 mm x 5 mm bridge",
+                     criterion_V_per_m=1e-4),
+}  # fmt: skip
+
+
 def load(dataset="13708690", path=None):
     """Rows of the dataset with a measured Ic, as an (N, 8) array in the order of ``COLUMNS``.
 

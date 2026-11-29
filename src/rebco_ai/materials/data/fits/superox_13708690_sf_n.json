@@ -1,0 +1,271 @@
+{
+ "names": [
+  "n0",
+  "n1",
+  "n2",
+  "beta0",
+  "beta1",
+  "beta2"
+ ],
+ "p": [
+  2.7699637527488052,
+  0.6648593707670655,
+  -1.6158140821862117,
+  0.5640261551775688,
+  -1.8304650928697386,
+  1.8354837135227302
+ ],
+ "Tc": 88.2,
+ "rms": 0.12497801890804697,
+ "npts": 17125,
+ "provenance": {
+  "dataset": "13708690",
+  "fitted": "2026-11-28",
+  "residual": "ln n"
+ },
+ "kind": "self_field_corrected",
+ "correction": {
+  "method": "factor iteration on the data (KC_SELF_FIELD.md)",
+  "bridge": {
+   "model": "rebco_ai.materials.bridge.Bridge: em2d thin sheet, self field = mean of the two faces, steady state at E = Ec (K = Kc everywhere)",
+   "width_m": 0.001,
+   "elements": 60,
+   "grade": 0.7,
+   "Ec_V_per_m": 0.0001
+  },
+  "dataset": "13708690",
+  "iterations": 30,
+  "converged": false,
+  "tol": 0.0003,
+  "history": [
+   {
+    "iteration": 1,
+    "change_bridge_Ic_p995": Infinity,
+    "change_bridge_Ic_max": Infinity,
+    "factor_min": 0.9900444334565731,
+    "factor_max": 1.1535223413251299
+   },
+   {
+    "iteration": 2,
+    "change_bridge_Ic_p995": 0.05673523261048233,
+    "change_bridge_Ic_max": 0.1306140059397449,
+    "factor_min": 0.9917447119595934,
+    "factor_max": 1.2177754031068528
+   },
+   {
+    "iteration": 3,
+    "change_bridge_Ic_p995": 0.014853060480389932,
+    "change_bridge_Ic_max": 0.02109182349426907,
+    "factor_min": 0.9911527989164177,
+    "factor_max": 1.2640099645018221
+   },
+   {
+    "iteration": 4,
+    "change_bridge_Ic_p995": 0.007366429820823067,
+    "change_bridge_Ic_max": 0.013019930866397718,
+    "factor_min": 0.9908330861465965,
+    "factor_max": 1.29981285222704
+   },
+   {
+    "iteration": 5,
+    "change_bridge_Ic_p995": 0.0045612772918737585,
+    "change_bridge_Ic_max": 0.009236395563458363,
+    "factor_min": 0.9905181655728436,
+    "factor_max": 1.3292660253709452
+   },
+   {
+    "iteration": 6,
+    "change_bridge_Ic_p995": 0.003202246723802075,
+    "change_bridge_Ic_max": 0.007728220056990612,
+    "factor_min": 0.9901825968923835,
+    "factor_max": 1.353713978716862
+   },
+   {
+    "iteration": 7,
+    "change_bridge_Ic_p995": 0.002631354964686314,
+    "change_bridge_Ic_max": 0.006539894679731043,
+    "factor_min": 0.9899189128821716,
+    "factor_max": 1.3706268772976846
+   },
+   {
+    "iteration": 8,
+    "change_bridge_Ic_p995": 0.0022204929342393574,
+    "change_bridge_Ic_max": 0.005719465891341534,
+    "factor_min": 0.9896909226617495,
+    "factor_max": 1.3834376785383675
+   },
+   {
+    "iteration": 9,
+    "change_bridge_Ic_p995": 0.0019189135622892813,
+    "change_bridge_Ic_max": 0.005092139341291483,
+    "factor_min": 0.9893727391841124,
+    "factor_max": 1.4088767254179668
+   },
+   {
+    "iteration": 10,
+    "change_bridge_Ic_p995": 0.0016344629934038296,
+    "change_bridge_Ic_max": 0.004503424382992178,
+    "factor_min": 0.9890958331446069,
+    "factor_max": 1.4351190826203466
+   },
+   {
+    "iteration": 11,
+    "change_bridge_Ic_p995": 0.0014931227870110435,
+    "change_bridge_Ic_max": 0.003948360904925548,
+    "factor_min": 0.9834330030860348,
+    "factor_max": 1.4594527797202708
+   },
+   {
+    "iteration": 12,
+    "change_bridge_Ic_p995": 0.001310503048568551,
+    "change_bridge_Ic_max": 0.003474731790632584,
+    "factor_min": 0.969106131857399,
+    "factor_max": 1.481958354435624
+   },
+   {
+    "iteration": 13,
+    "change_bridge_Ic_p995": 0.0011429209944003873,
+    "change_bridge_Ic_max": 0.002119220681512246,
+    "factor_min": 0.9596705479085623,
+    "factor_max": 1.4996995612855577
+   },
+   {
+    "iteration": 14,
+    "change_bridge_Ic_p995": 0.0010025574704368146,
+    "change_bridge_Ic_max": 0.0023279094378060067,
+    "factor_min": 0.954451586226533,
+    "factor_max": 1.511298410316061
+   },
+   {
+    "iteration": 15,
+    "change_bridge_Ic_p995": 0.0008144691970285838,
+    "change_bridge_Ic_max": 0.0016306235516699702,
+    "factor_min": 0.9522205136959213,
+    "factor_max": 1.5209632480071358
+   },
+   {
+    "iteration": 16,
+    "change_bridge_Ic_p995": 0.000710804441854992,
+    "change_bridge_Ic_max": 0.0014411722196932067,
+    "factor_min": 0.9519562873339845,
+    "factor_max": 1.5292810383800899
+   },
+   {
+    "iteration": 17,
+    "change_bridge_Ic_p995": 0.0006345402851284682,
+    "change_bridge_Ic_max": 0.001285089077815232,
+    "factor_min": 0.9530619203723464,
+    "factor_max": 1.5364784362864394
+   },
+   {
+    "iteration": 18,
+    "change_bridge_Ic_p995": 0.0005933887087451778,
+    "change_bridge_Ic_max": 0.001161386340690405,
+    "factor_min": 0.9549712339834822,
+    "factor_max": 1.5427272968669845
+   },
+   {
+    "iteration": 19,
+    "change_bridge_Ic_p995": 0.0014661709435373476,
+    "change_bridge_Ic_max": 0.003461611395185134,
+    "factor_min": 0.9573337316373558,
+    "factor_max": 1.5486894305644199
+   },
+   {
+    "iteration": 20,
+    "change_bridge_Ic_p995": 0.00261057454038956,
+    "change_bridge_Ic_max": 0.005871043518895865,
+    "factor_min": 0.9624243140648647,
+    "factor_max": 1.5689426099397468
+   },
+   {
+    "iteration": 21,
+    "change_bridge_Ic_p995": 0.003806620424292684,
+    "change_bridge_Ic_max": 0.0073089253030270505,
+    "factor_min": 0.9707292631525185,
+    "factor_max": 1.5897868625303917
+   },
+   {
+    "iteration": 22,
+    "change_bridge_Ic_p995": 0.00229680865854492,
+    "change_bridge_Ic_max": 0.006536095641707242,
+    "factor_min": 0.9779569120855942,
+    "factor_max": 1.6098972243125467
+   },
+   {
+    "iteration": 23,
+    "change_bridge_Ic_p995": 0.0023938625124832118,
+    "change_bridge_Ic_max": 0.006292233926699827,
+    "factor_min": 0.9828760946318842,
+    "factor_max": 1.6262042051284966
+   },
+   {
+    "iteration": 24,
+    "change_bridge_Ic_p995": 0.003234094267820724,
+    "change_bridge_Ic_max": 0.008175899038591205,
+    "factor_min": 0.9862029191445931,
+    "factor_max": 1.6410880571059132
+   },
+   {
+    "iteration": 25,
+    "change_bridge_Ic_p995": 0.012056120336297646,
+    "change_bridge_Ic_max": 0.019613297170565647,
+    "factor_min": 0.9870964613524659,
+    "factor_max": 1.6376902865733867
+   },
+   {
+    "iteration": 26,
+    "change_bridge_Ic_p995": 0.003653216597061082,
+    "change_bridge_Ic_max": 0.008551190931725395,
+    "factor_min": 0.9870966659250292,
+    "factor_max": 1.6395284907372731
+   },
+   {
+    "iteration": 27,
+    "change_bridge_Ic_p995": 0.002630491853927999,
+    "change_bridge_Ic_max": 0.006349870836834031,
+    "factor_min": 0.9871381114863389,
+    "factor_max": 1.6525122595152606
+   },
+   {
+    "iteration": 28,
+    "change_bridge_Ic_p995": 0.002671364809313226,
+    "change_bridge_Ic_max": 0.005455681895135675,
+    "factor_min": 0.987203780196343,
+    "factor_max": 1.6752372073356911
+   },
+   {
+    "iteration": 29,
+    "change_bridge_Ic_p995": 0.0020774096622039567,
+    "change_bridge_Ic_max": 0.004287278685126722,
+    "factor_min": 0.9872874506891992,
+    "factor_max": 1.6979395772863095
+   },
+   {
+    "iteration": 30,
+    "change_bridge_Ic_p995": 0.0018524826876758513,
+    "change_bridge_Ic_max": 0.0038776147301533516,
+    "factor_min": 0.9873852811786045,
+    "factor_max": 1.7206015500124066
+   }
+  ],
+  "factor_range": [
+   0.9873852811786045,
+   1.7206015500124066
+  ],
+  "clipped": 0,
+  "n_ratio_range": [
+   0.9032689847787532,
+   1.5529990886576963
+  ],
+  "round_trip": {
+   "median": 0.010530964283625766,
+   "p95": 0.09134278980271421,
+   "points": 17193
+  },
+  "angle": "set angle",
+  "temperature": "set temperature",
+  "wall_s": 581.2,
+  "fitted": "2026-11-28"
+ }
+}

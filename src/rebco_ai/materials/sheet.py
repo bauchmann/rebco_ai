@@ -236,3 +236,43 @@ class Stabilised(PowerLawCu):
 
         T = np.full(np.shape(Bt), self.T0) if T is None else T
         return self.t_cu / rho_cu(T, self.RRR, np.hypot(Bt, Bn))
+
+
+# ------------------------------------------------------------------------- the self field and a fit's kind (D26)
+def fit_kind(law):
+    """The kind of the critical-current fit behind a sheet law: "raw", "self_field_corrected", or None when the
+    law is not built on a measured fit (a Kim law, a table, a constant)."""
+    for obj in (law, getattr(law, "kc_model", None), getattr(law, "fit", None), getattr(getattr(law, "kc_model", None), "fit", None)):
+        k = getattr(obj, "kind", None)
+        if isinstance(k, str):
+            return k
+    return None
+
+
+def self_field_check(law, self_field_on):
+    """The mismatch message for a law in a model with (``self_field_on=True``) or without the self field, or None.
+
+    For the solvers: ``Model2D`` has the self field in Kc unless built with ``field_ops=False``; ``Model3D`` when
+    ``self.self_field``. A raw fit with the self field on counts it twice (5-8 % of Ic at zero field, 3-12 % in the
+    ab peak up to 8 T at 20-40 K on the RRI tapes); a corrected fit with it off misses it."""
+    k = fit_kind(law)
+    if k == "raw" and self_field_on:
+        return ("a RAW critical-current fit (Ic against the applied field) in a model with the self field ON: the self "
+                "field is counted twice at low field. Use the self-field-corrected fit (e.g. senatore.ffj(T, "
+                "self_field='corrected')) or confirm that raw is intended (DECISIONS D26)")  # fmt: skip
+    if k == "self_field_corrected" and not self_field_on:
+        return ("a SELF-FIELD-CORRECTED critical-current fit in a model with the self field OFF: the self field the "
+                "measurement contained is missing. Use the raw fit or switch the self field on (DECISIONS D26)")  # fmt: skip
+    return None
+
+
+def warn_self_field(law, self_field_on, stacklevel=3):
+    """``self_field_check`` as a warning (``materials.SelfFieldMismatchWarning``); returns the message or None."""
+    import warnings
+
+    from . import SelfFieldMismatchWarning
+
+    msg = self_field_check(law, self_field_on)
+    if msg is not None:
+        warnings.warn(msg, SelfFieldMismatchWarning, stacklevel=stacklevel)
+    return msg
