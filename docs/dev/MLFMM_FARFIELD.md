@@ -156,6 +156,25 @@ The far part of `SheetField.at_centroids` is a different competitor, so the 3e4 
 - It decides whether, and from which N, the field goes to RAT, separately on the GPU and on the CPU.
 - Cost: an hour of work and one batch of GPU jobs.
 
+## 6a. The iron's boundary elements: three operators, three different answers
+
+Yes, the iron needs the same kind of switch, but not one switch. The 3D iron (`em3d.iron.Iron3D`, FEM inside, BEM
+for the air) has three operators of the same kind, and each is in a different position:
+
+| operator | today | what an MLFMM changes | the switch |
+|---|---|---|---|
+| **the BEM block** (single and double layer on Gamma, `_single`, `_double`) | dense, LU-factorised once and eliminated; each Newton iteration on mu then solves a dense system on the boundary nodes | an FMM gives products, not a factorisation: the iron's solve would become iterative (GMRES on the boundary, a preconditioner to be found), which is a **formulation change**, not a switch | **not the MLFMM first**: the package's own H-matrix with the BEM kernels plus `linalg.hodlr` keeps a factorisation and removes the N^2 storage. MLFMM only if the boundary outgrows that |
+| **iron -> sheets** (`field_operator`: B at the sheets' centroids from psi, u, q on Gamma) | dense map, 3 n_sheets (nb + nt) entries in fp32, stored once; refused above `max_bytes` = 8 GB (the research code's `IRON_OP_BYTES` cliff, `CLAUDE.md`) | products only, fixed geometry, Kc(B)-type accuracy: exactly the MLFMM's case. RAT has surface charges and surface potentials (`mgnsurfacecharges`, `mgnsurfacepotentials`), i.e. single and double layers, so it computes this natively | yes: `far="dense" / "mlfmm"`. **The criterion is memory, not N**: at 1e5 sheet triangles and 2e4 boundary triangles the dense map is 24 GB and is refused today, whatever the speed |
+| **sheets -> iron** (`iron_source`: the sheets' field on Gamma, `SheetField.at_points`) | a DIRECT sum, 7 quadrature points of every triangle at every boundary point, plus the exact near part; per coupling pass | the same Biot-Savart sum as the Kc(B) field, with targets distinct from sources: what `field_vs_tree.py` measures | yes, with the same contract as section 6 (near part unchanged). At 1e5 triangles and 1e4 boundary points the direct sum is 7e9 pairs per pass: a tree or an MLFMM wins at any size worth discussing |
+
+The near parts stay as for the sheets: the exact (or high-order) integrals for the sheet points close to Gamma, the
+point/quadrature value subtracted. The double layer needs the same contract as F1 to F3 with dipole sources in
+place of charges, and its own test against `field_operator` on a small case.
+
+**2D does not get a switch.** RAT's MLFMM is three-dimensional; the 2D kernels (log, and the axisymmetric ring
+kernels of `kernels.ring`) have no counterpart there. The 2D H-matrix (`em2d.compressed`, `pc="hlu"`) stays the
+only compressed path, and nothing in this file applies to it.
+
 ## 7. To decide
 
 1. Agree the contract of section 3 (images as source copies, the scaled mask, the needle diagonal), and that the
@@ -166,3 +185,6 @@ The far part of `SheetField.at_centroids` is a different competitor, so the 3e4 
 3. The binding: a C++ extension linking RAT, optional, GPU environment only.
 4. The field for Kc(B): run the field-mode benchmark of section 6 before deciding. The 3e4 threshold is not assumed
    for it.
+5. The iron (section 6a): the BEM block by the package's own H-matrix and HODLR (keeps the direct solve), not by
+   the MLFMM; the two coupling evaluations (iron -> sheets, sheets -> iron) by a switch decided on memory and
+   per-pass time, after the field-mode benchmark has shown how RAT does on targets distinct from sources.
