@@ -415,7 +415,7 @@ open to being overruled:
 all three" the same morning:**
 - **Hastelloy's thermal conductivity above 200 K** (KNOWN_ISSUES 0.57.0): the value stays held at 200 K
   (conservative for hot spots; no second source has been checked) and a warning is given when a run goes above
-  it. The change is the fitting session's, which owns `materials/`.
+  it. Done in 0.59.1 by the fitting session (`materials.MaterialRangeWarning`).
 - **`pc="hlu"` as the 2D default of `compress=`:** yes, from about 10 000 unknowns, with the HTS14 reference
   tests passing. Done: D31.
 - **A GPU far field by linking Project-Rat:** nothing is built yet; first a written proposal for the owner to

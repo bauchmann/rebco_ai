@@ -2,12 +2,13 @@
 the tolerance), plus checks that do not depend on the old code."""
 
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from rebco_ai.materials import copper, thermal
+from rebco_ai.materials import MaterialRangeWarning, copper, thermal
 
 REF = json.loads((Path(__file__).parent / "data" / "materials_reference.json").read_text())
 T = np.array(REF["T"])
@@ -116,7 +117,8 @@ def test_hastelloy_k_is_the_measured_one():
     np.testing.assert_allclose(k(4.0 - 1e-9), k(4.0), rtol=1e-6)  # continuous into the T^1.2 law
     kg = lambda t: k(t) - 2.44e-8 * t / 1.228e-6
     assert 1.1 < np.log(kg(10.0) / kg(5.0)) / np.log(2.0) < 1.3  # the paper states T^1.2 below 10 K
-    assert k(300.0) == k(199.2) and thermal.Hastelloy.T_range == (4.0, 200.0)  # held above the data
+    with pytest.warns(MaterialRangeWarning):
+        assert k(300.0) == k(199.2) and thermal.Hastelloy.T_range == (4.0, 200.0)  # held above the data
     old = np.array(REF["thermal"]["Hastelloy"]["k0"])
     m = (T >= 20.0) & (T <= 200.0)
     ratio = old[m] / k(T[m])
@@ -150,3 +152,19 @@ def test_copper_magnetoresistance_goes_to_zero_with_the_field():
     lo, hi = copper.rho_cu(80.0, 50.0, Bm * (1 - 1e-6)), copper.rho_cu(80.0, 50.0, Bm * (1 + 1e-6))
     assert hi / lo - 1 < 1e-7  # continuous where the two forms meet
     assert copper.rho_cu(80.0, 50.0, 0.5 * Bm) / copper.rho_cu(80.0, 50.0, 0.0) - 1 == pytest.approx(0.25 * (copper.rho_cu(80.0, 50.0, Bm) / copper.rho_cu(80.0, 50.0, 0.0) - 1), rel=1e-6)
+
+
+def test_hastelloy_k_warns_above_200_K_and_holds_the_value():
+    """DECISIONS D30: k above 200 K stays at the last measured value, and saying so is a warning; at and below
+    200 K nothing is raised, and the warning does not change the value. Through a Layup it reaches the caller too."""
+    k = thermal.Hastelloy().k
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        k(np.array([4.0, 77.0, 199.2, 200.0]))
+    with pytest.warns(MaterialRangeWarning, match="above 200 K") as rec:
+        v = k(np.array([150.0, 250.0, 600.0]))
+    assert len(rec) == 1
+    np.testing.assert_allclose(v[1:], k(199.2), rtol=0)
+    lay = thermal.Layup([(40e-6, thermal.Copper(58.0)), (60e-6, thermal.Hastelloy())])
+    with pytest.warns(MaterialRangeWarning):
+        lay.k(np.array([300.0]))

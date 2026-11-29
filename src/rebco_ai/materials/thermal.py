@@ -190,9 +190,19 @@ def k_hastelloy(T):
     Below 4 K: the paper's own description, electronic part L0 T / rho plus a phonon part ~ T^1.2, matched to
     the table at 4 K (the table itself gives the exponent 1.16 between 5 and 10 K). Above 200 K there is no
     measurement (radiation losses in their setup): the 200 K value is HELD, which is low by an unknown amount,
-    since both the paper's electronic part and its total are still rising at 200 K.
+    since both the paper's electronic part and its total are still rising at 200 K. Held, not continued, by the
+    owner's decision (DECISIONS D30: conservative for a hot spot, as less heat is carried away), and evaluating it
+    above 200 K gives a ``MaterialRangeWarning``.
     """
     T = np.asarray(T, float)
+    if np.any(T > 200.0):
+        import warnings
+
+        from . import MaterialRangeWarning
+
+        warnings.warn(f"Hastelloy C-276 thermal conductivity evaluated above 200 K, where it has no data: the value "
+                      f"of the last measured point ({_K_LU[-1]:.3g} W/(m K) at {_T_K_LU[-1]:g} K) is held, low by an unknown amount "
+                      "(DECISIONS D30)", MaterialRangeWarning, stacklevel=2)  # fmt: skip
     ke = lambda t: _L0 * t / _RHO_HAST_LOW_T
     low = ke(T) + (_K_LU[0] - ke(_T_K_LU[0])) * (np.maximum(T, 1e-6) / _T_K_LU[0]) ** 1.2
     return np.where(T < _T_K_LU[0], low, np.interp(T, _T_K_LU, _K_LU))

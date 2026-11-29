@@ -350,9 +350,14 @@ class RunReport:
                         dict(type="scatter", mode="lines", x=Tg, y=np.where(ok, np.nan, y), name=f"{name}, outside the law's range (held or continued)",
                              line=dict(color=color, dash="dot"))]  # fmt: skip
 
+            from .materials import MaterialRangeWarning
+
             for qty, f, unit in (("thermal conductivity k", law.k, "W/(m K)"), ("volumetric heat capacity cv", law.cv, "J/(m³ K)")):
-                entry["figs"].append(self._fig(split(f(Tg), qty, COLORS[0]), dict(title=qty, xaxis=dict(title="T (K)", type="log"),
-                                                                                  yaxis=dict(title=unit, type="log"), height=380)))  # fmt: skip
+                with warnings.catch_warnings():  # plotting the law over T is not the run using it; the dotted part says so
+                    warnings.simplefilter("ignore", MaterialRangeWarning)
+                    y = f(Tg)
+                entry["figs"].append(self._fig(split(y, qty, COLORS[0]), dict(title=qty, xaxis=dict(title="T (K)", type="log"),
+                                                                              yaxis=dict(title=unit, type="log"), height=380)))  # fmt: skip
             if hasattr(law, "rho"):
                 entry["figs"].append(self._fig(split(law.rho(Tg), "electrical resistivity", COLORS[1]), dict(title="electrical resistivity", xaxis=dict(title="T (K)", type="log"),
                                                                                                            yaxis=dict(title="Ω m", type="log"), height=380)))  # fmt: skip
