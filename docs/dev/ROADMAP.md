@@ -324,10 +324,7 @@ Not on the list: homogenised models ("a project apart"; the user is thinking of 
 - [x] A seam for an outside far field of point sources (`far=`), with the reference `point_sum`.
 - [x] In 2D, both metrics (D35): Cartesian closed forms (`em2d.derivatives`); axisymmetric bands as sources in space
       (`Sources.add_bands`), with the iron.
-- [ ] Bands near the axis: an expansion about the axis point (the field of an axisymmetric source is given by
-      B_z on the axis and its z derivatives, a zonal local expansion, shifted exactly to the point). One sum per
-      point in place of one azimuthal quadrature per band and point: the field maps of the FCC-ee MDI are of this
-      kind (points within a few cm of the axis, windings at 0.15 and 2 m).
+- [x] Bands near the axis: one expansion about the axis point, shifted to the point (D39, `_bands_axis`).
 - [ ] Bands close to their surface: a cylinder reduces to its two end circles (d/dz of its potential is the
       difference of two rings); a cone needs another idea. Until then only the low orders there (D35 item 4).
 - [ ] `kernels.ring.seg_field_axi` close to a band: 1e-3 at 0.02 lengths (KNOWN_ISSUES 0.65.0).
