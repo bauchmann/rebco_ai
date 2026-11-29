@@ -267,23 +267,25 @@ point currents at the centroids, targets the sources themselves) by SheetField's
 | stacked tapes | 3.2e4 | Xeon 8468 + H100 | 155 / 61 / **5.3** | 287 / 73 / **8.6** |
 | stacked tapes | 1.0e5 | Xeon 4216 + T4 | 2016 / 582 / - | 4258 / 1112 / - |
 | stacked tapes | 2.9e5 | Xeon 8468 + H100 | 7039 / 534 / **9.1** | 16004 / 835 / **10.9** |
+| stacked tapes | 1.0e6 | Xeon 8468 + H100 | 43914 / 2196 / **40** | 127610 / 3827 / **54** |
 | pancake | 1.0e4 | Xeon 4216 + T4 | 27 / 20 / - | 63 / 32 / - |
 | pancake | 3.0e4 | Xeon 4216 + T4 | 403 / 157 / - | 841 / 218 / - |
 | pancake | 1.0e5 | Xeon 4216 + T4 | 2746 / 935 / - | 6762 / 1390 / - |
 | pancake | 3.0e5 | Xeon 8468 + H100 | 8788 / 662 / **12.0** | 22890 / 1061 / **15.1** |
+| pancake | 1.0e6 | Xeon 8468 + H100 | 7341 / 1415 / **34** | 46595 / 2327 / **43** |
 
 The T4 nodes' GPU columns are missing because that build had no code for compute capability 7.5 (`RAT_BUILD.md`;
 fixed since). The 1e4 stacked tapes were rerun on an H100 node instead (job `fvt_sheets_1e4_gpu`): there the GPU
 has a floor of about 5 ms per evaluation whatever num_exp, so at 1e4 it gains only a factor of 2 to 4 over the
-tree. The 1e6 jobs are still out.
+tree.
 
 What it says:
 - **This is a far bigger gain than for the inductance.** The tree is not a fast competitor at the accuracy Kc(B)
-  needs: at theta 0.1 (about 2e-4) its cost grows faster than N log N, from 40 ms at 1e4 to 7 to 9 s at 3e5.
-- **On the CPU alone, RAT is 2.5 to 19 times faster than the tree from about 3e4 points** (from 1e4 on the pancake),
+  needs: at theta 0.1 (about 2e-4) its cost grows faster than N log N, from 40 ms at 1e4 to 7 to 9 s at 3e5 and 44 to 47 s at 1e6.
+- **On the CPU alone, RAT is 2.5 to 33 times faster than the tree from about 3e4 points** (from 1e4 on the pancake),
   and equal or slower only at 1e4 on the stacked tapes.
-- **On a GPU, RAT is 30 to 1500 times faster than the tree from 3e4 points:** 5 to 15 ms from 3e4 to 3e5 points,
-  nearly flat in N; at 1e4 a factor of 2 to 4, against the GPU's floor of about 5 ms. The field evaluation was 14 to 18 % of a wound-coil run and 45 to 72 % of a stacked-tape run with Kc(B)
+- **On a GPU, RAT is 30 to 2400 times faster than the tree from 3e4 points:** 5 to 15 ms from 3e4 to 3e5 points
+  and 34 to 54 ms at 1e6, where the tree takes 7 to 128 s per evaluation; at 1e4 a factor of 2 to 4, against the GPU's floor of about 5 ms. The field evaluation was 14 to 18 % of a wound-coil run and 45 to 72 % of a stacked-tape run with Kc(B)
   (`PERFORMANCE.md`), so this is the single largest acceleration this study has found.
 - **So the field evaluation has its own threshold, and it is low:**
   - RAT on the CPU above about 3e4 points (1e4 on windings);
