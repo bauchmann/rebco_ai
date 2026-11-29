@@ -308,5 +308,19 @@ has to be built for it. What remains are the six points below; each is a yes / n
    - Field derivatives are a separate session's work.
 
 **Status of the prototype** (branch `claude/mlfmm-nearfield-draft`, `linalg.mlfmm`, an option only): tests in
-`tests/unit/test_linalg_mlfmm.py` (five image kinds, the mask, the sheet operator against `far="hmat"`); results
-from lxplus below when they are in.
+`tests/unit/test_linalg_mlfmm.py` (five image kinds, the mask, the sheet operator against `far="hmat"`).
+
+**First whole run with RAT as the far field (2026-11-29, job `mlfmm_scsc_gpu`, an H100 NVL node, 4 cores):** the
+SCSC cable's AC loss at 50 mT (`with_rat.py ... scsc.py ac B=0.05 far=mlfmm nexp=6 device=gpu`).
+
+| SCSC, 14 112 triangles, 3 periodic images | far field | set-up | run | Newton / GMRES (failed) | loss J/m per cycle |
+|---|---|---|---|---|---|
+| RAT MLFMM, fp32, num_exp 6, GPU | RAT, the tree once, a product over a pipe | 11.6 s (110 MB: the near part) | **217 s** | 654 / 4517 (0) | 1.3765e-3 |
+| H-matrix tol 1e-7 on a GPU (0.55.0, `PERFORMANCE.md`) | cupy | 23.0 s | 426 s | 654 / 4538 (0) | 1.3765e-3 |
+| H-matrix tol 1e-7, CPU | compiled | 19.9 s | 617 to 683 s | 654 / 4538 (0) | 1.3765e-3 |
+
+The same loss to every printed digit, the same Newton count, and no GMRES failure, with the prototype's first run.
+It ran on another node type than the H-matrix GPU run (an H100 NVL against an A100), so the factor of 2 is node
+and code together. Each image is a copy of the sources, so RAT sums 7 x 14 112 sources here. The product crosses a
+pipe in float64 twice. Neither cost has been taken out yet. Still out: the Pancake3D run (`mlfmm_pancake_gpu`) and
+the contract tests on the GPU (`mlfmm_tests_gpu`).
