@@ -91,7 +91,7 @@ class Model3D:
     rule is 1 % off for a common short edge at aspect 3 and 6 % at 100; it costs 0.2 to 3 ms per such pair
     at set-up. Not with a volume conductor yet.
     field: options of the field evaluation for Kc(B) (``field.SheetField``: near_factor, theta, leaf, needle_far,
-    needle_reach). With ``pair_rule="extruded"`` and ``compress=dict(needle_far=q)`` the field takes the same
+    needle_reach, far_points). With ``pair_rule="extruded"`` and ``compress=dict(needle_far=q)`` the field takes the same
     needle far field (0.57.0) unless ``field=dict(needle_far=0)`` says otherwise."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,

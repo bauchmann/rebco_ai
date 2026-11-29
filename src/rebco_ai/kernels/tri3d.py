@@ -33,6 +33,15 @@ DUNAVANT7 = np.array([[1 / 3, 1 / 3, 1 / 3, 9.0 / 40.0],
                       [_B1, _A1, _A1, _W1], [_A1, _B1, _A1, _W1], [_A1, _A1, _B1, _W1],
                       [_B2, _A2, _A2, _W2], [_A2, _B2, _A2, _W2], [_A2, _A2, _B2, _W2]])  # fmt: skip
 
+# Rules WITHOUT a point at the centroid (Dunavant's 3-point rule of degree 2 and 6-point rule of degree 4), for a far
+# field of point sources seen from the centroids: barycentric coordinates and weights.
+_A6, _W6a, _B6, _W6b = 0.445948490915965, 0.223381589678011, 0.091576213509771, 0.109951743655322
+FAR_RULES = {
+    3: np.array([[2 / 3, 1 / 6, 1 / 6, 1 / 3], [1 / 6, 2 / 3, 1 / 6, 1 / 3], [1 / 6, 1 / 6, 2 / 3, 1 / 3]]),
+    6: np.array([[1 - 2 * _A6, _A6, _A6, _W6a], [_A6, 1 - 2 * _A6, _A6, _W6a], [_A6, _A6, 1 - 2 * _A6, _W6a],
+                 [1 - 2 * _B6, _B6, _B6, _W6b], [_B6, 1 - 2 * _B6, _B6, _W6b], [_B6, _B6, 1 - 2 * _B6, _W6b]]),
+}  # fmt: skip
+
 
 @nb.njit(cache=True, fastmath=False)
 def _tri_pot(rx, ry, rz, v):

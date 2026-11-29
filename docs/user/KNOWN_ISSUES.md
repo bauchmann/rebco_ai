@@ -4,6 +4,37 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.66.0 (the sheet field for Kc(B) with several far points per triangle: `field=dict(far_points=6, near_factor=1.0)`)
+
+The near part of `em3d.field.SheetField` stores 20 bytes for every pair of triangles closer than `near_factor` = 4
+longest edges, because beyond that a triangle is ONE point in the far field. On a cable of striated tapes in 21
+layers that is 12 500 to 32 000 pairs per triangle and 27 to 34 GB (cable project, request 11c). The needle far
+field of 0.57.0 (`needle_far`) does not help there: it takes the groove triangles (aspect above 10), and the
+pairs are the filament triangles', aspect 2 to 5.
+
+- **New, an option:** `far_points=3` or `6` makes every ordinary triangle 3 or 6 quadrature points in the far
+  field (degree 2 and 4). The far field is then right much closer to a triangle and `near_factor` can go down:
+  `Model3D(..., field=dict(far_points=6, near_factor=1.0))`, with `needle_far=10` as well where there are needles.
+- **Measured against the exact field of every pair** (largest error over the largest field; pairs per triangle
+  in brackets), `tests/unit/test_em3d_field.py` and a mock of the striated stack (6 layers, 2160 triangles):
+
+  | far_points | near_factor 4 | 2 | 1.5 | 1 | 0.75 | 0.5 |
+  |---|---|---|---|---|---|---|
+  | 1 (default) | 2.0e-4 (141) | 1.3e-3 (45) | 2.8e-3 (26) | 8.0e-3 (13) | 1.9e-2 (7) | 4.8e-2 (3) |
+  | 3 | 1.7e-4 | 1.7e-4 | 1.8e-4 | 3.7e-4 | 1.1e-3 | 4.6e-3 |
+  | 6 | 2.1e-4 | 2.1e-4 | 2.1e-4 | 2.1e-4 | 2.6e-4 | 2.4e-3 |
+
+  (a flat sheet; bent, mirrored and periodic sheets are the same to a factor of 1.5). The floor of 2e-4 is the
+  tree's opening `theta` = 0.1, not the points. Striated mock: default 2.3e-4 with 868 pairs per triangle;
+  `far_points=6, near_factor=1.0, needle_far=10` 1.3e-4 with 115.
+- **Recommended:** 6 points with near_factor 1.0, or 3 points with 1.5. Not below: at 0.5 the error is 2e-3 with
+  any rule. **The default is unchanged** (one point, 4 edges), and so is every result without the option.
+- **The price:** the tree holds 3 or 6 times the sources. On the striated stack of 21 layers (12 474 triangles,
+  3 periodic images each way) an evaluation takes 59 ms against 27 ms, for 91 MB against 787 MB (PERFORMANCE.md).
+- **Not checked:** a full cable run with the option against one without. The numbers above are fields of a
+  smooth current on stacks of flat tapes; a helical cable has the same pairs but no test here.
+- `near_build="numpy"` (the old build, kept as a reference) refuses `far_points`.
+
 ## 0.65.0 (the field's derivatives in 2D, both metrics: `Model2D.field_derivatives`; bands as 3D sources; D35)
 
 - **Cartesian: exact, and the result is another class.** `FieldDerivatives2D` holds the Taylor coefficients of

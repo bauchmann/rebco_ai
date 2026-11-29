@@ -364,6 +364,24 @@ A factor of 100 on 18 threads and 11 on one. The cable project measured 6.4 us p
 full size (571 s for 89 M pairs), five times the rate here: there the temporaries of 2 GB each were the cost.
 `tri3d.potential_gradient` alone, 400 000 random pairs: 108 ms in numpy, 2.7 ms compiled.
 
+## Several far points per triangle in the sheet field (`far_points`, 0.66.0)
+
+A mock of the cable project's striated stack: 21 layers 50 um apart, each tape 5 filaments of 0.392 mm with 10 um
+grooves, elements 0.6 mm long, 12 474 triangles (5544 of them needles), 3 periodic images each way; M3 Max, 18
+threads. The difference is against the default evaluation, whose own error is about 2e-4.
+
+| Options of `SheetField` | Near pairs (per triangle) | Stored | Build | One evaluation | Difference to the default |
+|---|---|---|---|---|---|
+| default (one point, near_factor 4) | 39.1 M (3133) | 787 MB | 0.4 s | 27 ms | |
+| `needle_far=10` | 23.9 M (1917) | 509 MB | 0.7 s | 43 ms | 6.0e-4 |
+| `far_points=3, near_factor=1.5` | 8.8 M (704) | 193 MB | 0.3 s | 37 ms | 3.4e-4 |
+| `far_points=6, near_factor=1.0` | 3.4 M (272) | 103 MB | 0.6 s | 56 ms | 4.3e-4 |
+| `far_points=6, near_factor=1.0, needle_far=10` | 2.5 M (196) | 91 MB | 0.7 s | 59 ms | 3.7e-4 |
+| `far_points=6, near_factor=0.75, needle_far=10` | 1.2 M (93) | 65 MB | 0.7 s | 58 ms | 4.1e-4 |
+
+Sixteen times fewer pairs and a ninth of the memory for an evaluation twice as slow. Against all pairs exact (on 6
+layers, 2160 triangles, where that can be computed): 2.3e-4 for the default, 1.3e-4 for the fifth row.
+
 ## RAT's MLFMM as the far field of whole runs (`compress=dict(far="mlfmm")`, 0.63.0, D34)
 
 Measured on lxplus by the session that wrote the prototype (2026-11-29; `MLFMM_FARFIELD.md`, "Status of the

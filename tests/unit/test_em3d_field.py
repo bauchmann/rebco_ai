@@ -318,3 +318,54 @@ def test_compiled_near_build_is_the_numpy_one(name):
     assert np.abs(new.at_centroids(K) - old.at_centroids(K)).max() < 1e-6 * np.abs(old.at_centroids(K)).max()
     with pytest.raises(ValueError, match="near_build"):
         SheetField(mesh, images, near_build="fast")
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_far_points_reach_the_same_accuracy_with_a_tenth_of_the_near_pairs(name):
+    """``far_points``: an ordinary triangle as 3 or 6 quadrature points in the far field (0.66.0), so that the exact
+    part can end at 1.5 or 1 longest edges instead of 4. Against the exact field of every pair, over the largest
+    field: 6 points and near_factor 1 measured 1.8e-4 to 3.6e-4 on these cases, 3 points and 1.5 measured 1.0e-4
+    to 3.3e-4; the default (one point, 4 edges) 1.4e-4 to 3.3e-4. That is the tree's own error at an opening of
+    0.1 in all three, hence the same bound 1e-3 as for the default. ONE point at near_factor 1 is 8e-3 to 1.1e-2
+    (asserted above 4e-3: the points are what makes the short reach possible). Near pairs: 13 to 25 per triangle
+    against 141 to 282."""
+    make, images = CASES[name]
+    mesh = make()
+    K = smooth_current(mesh)
+    ref = exact_all_pairs(mesh, images, K)
+    scale = np.abs(ref).max()
+    default = SheetField(mesh, images)
+    six, three = SheetField(mesh, images, far_points=6, near_factor=1.0), SheetField(mesh, images, far_points=3, near_factor=1.5)
+    assert np.abs(six.at_centroids(K) - ref).max() < 1e-3 * scale
+    assert np.abs(three.at_centroids(K) - ref).max() < 1e-3 * scale
+    assert np.abs(SheetField(mesh, images, near_factor=1.0).at_centroids(K) - ref).max() > 4e-3 * scale
+    assert six.n_near < 0.12 * default.n_near and three.n_near < 0.25 * default.n_near
+    assert six.info()["far_points"] == 6 and default.info()["far_points"] == 1
+    with pytest.raises(ValueError, match="far_points"):
+        SheetField(mesh, images, far_points=7)
+    with pytest.raises(ValueError, match="far_points"):
+        SheetField(mesh, images, far_points=3, near_build="numpy")
+
+
+def test_far_points_with_needles_and_in_a_model():
+    """Needles keep their points along the median; the ordinary triangles beside them get the rule. On the stack of
+    needle tapes joined with an ordinary sheet: within 1e-3 of all pairs exact (measured 9e-5). And
+    ``Model3D(field=dict(far_points=6, near_factor=1.0))`` gives the loss of a field ramp with a Kim law to 1e-3 of
+    the default field evaluation's (measured 7e-6; without the self field the loss is 0.7 % off, so the comparison
+    sees it)."""
+    from rebco_ai.em3d.mesh import join_meshes
+
+    needle, w, _ = _needle_stack(tapes=3)
+    mesh = join_meshes([needle, rect_mesh(np.linspace(-w / 2, w / 2, 5), np.linspace(0.0, 8e-3, 9), transform=lambda p: p + np.array([0.0, 0.0, 1.2e-3]))])
+    K = mesh.current_density(np.cos(np.pi * mesh.p[:, 0] / w) * (1.0 + 200.0 * mesh.p[:, 2]))
+    ref = exact_all_pairs(mesh, None, K)
+    f = SheetField(mesh, None, needle_far=10, far_points=6, near_factor=1.0)
+    assert 0 < f.n_needles < mesh.Ne
+    assert np.abs(f.at_centroids(K) - ref).max() < 1e-3 * np.abs(ref).max()
+    strip = rect_mesh(np.sin(0.5 * np.pi * np.linspace(-1, 1, 9)) * 2e-3, np.linspace(0.0, 8e-3, 9))
+    out = []
+    for field in (None, dict(far_points=6, near_factor=1.0)):
+        m = Model3D(strip, PowerLaw(KcKim(Jc0=1e10, B0=20e-3, alpha=0.7, k=0.3, delta=2e-6), n=25.0), images=periodic_images(8e-3, 3, axis=1), field=field)
+        out.append(m.run(lambda t: np.array([0.0, 0.0, 0.03 * t]), 1.0, dt_max=0.1, record=[1.0])[-1]["Qtr"])
+        assert m.field.info()["far_points"] == (6 if field else 1)
+    assert out[1] == pytest.approx(out[0], rel=1e-3)

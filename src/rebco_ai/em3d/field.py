@@ -325,12 +325,17 @@ class SheetField:
     2 near_factor of its WIDTH of its axis, or closer to its axis than ``needle_reach`` of its length; with one
     point per needle everything within near_factor LENGTHS has to be exact, which on a stack of long tapes is
     half of all pairs. Ordinary triangles are treated as before, to the bit.
+    far_points = 3 or 6: an ordinary triangle is that many quadrature points in the far field (rules of degree 2
+    and 4 without a point at the centroid), not one at its centroid (0.66.0). The far field is then accurate much
+    closer to a triangle, so that ``near_factor`` can be lowered and with it the number of near pairs, which is
+    what the memory goes into (20 bytes each). Measured errors per rule and near_factor: KNOWN_ISSUES 0.66.0. The
+    tree holds that many times the sources: an evaluation costs more.
     near_build: "compiled" (two compiled passes, parallel over the targets; since 0.64.0) or "numpy" (as before,
     kept as the reference; chunk_pairs is its chunk size). The same pairs in the same order; values equal to the
     rounding of the float32 they are stored in. ``t_near``: seconds the near part took to build.
     """
 
-    def __init__(self, mesh, images=None, near_factor=4.0, leaf=24, theta=0.1, needle_far=0, needle_reach=0.375, chunk_pairs=2_000_000, near_build="compiled"):
+    def __init__(self, mesh, images=None, near_factor=4.0, leaf=24, theta=0.1, needle_far=0, needle_reach=0.375, chunk_pairs=2_000_000, near_build="compiled", far_points=1):
         img = images if isinstance(images, Images) else Images(images)
         self.mesh, self.img, self.near_factor, self.theta = mesh, img, float(near_factor), float(theta)
         Ne, cent, area = mesh.Ne, mesh.cent, mesh.area
@@ -348,6 +353,26 @@ class SheetField:
             sptr, Ys, Ws = np.arange(Ne + 1), cent, np.ones(Ne)
             reach = self.near_factor * mesh.diam
             self.n_needles = 0
+        self.far_points = int(far_points)
+        if self.far_points != 1:  # ordinary triangles as several quadrature points in the far field (needles keep theirs)
+            if self.far_points not in tri3d.FAR_RULES:
+                raise ValueError(f"far_points is 1 or one of {sorted(tri3d.FAR_RULES)}, not {far_points!r}")
+            if near_build != "compiled":
+                raise ValueError("far_points needs near_build='compiled'")
+            rule = tri3d.FAR_RULES[self.far_points]
+            old_cnt = np.diff(sptr)
+            plain = np.nonzero(old_cnt == 1)[0]
+            many = np.nonzero(old_cnt > 1)[0]
+            nptr = np.concatenate([[0], np.cumsum(np.where(old_cnt == 1, self.far_points, old_cnt))]).astype(np.int64)
+            Yn, Wn = np.empty((nptr[-1], 3)), np.empty(nptr[-1])
+            V = mesh.p[mesh.t[plain]]  # (k, 3 corners, 3)
+            idx = nptr[plain][:, None] + np.arange(self.far_points)[None, :]
+            Yn[idx] = np.einsum("qc,kcx->kqx", rule[:, :3], V)
+            Wn[idx] = rule[None, :, 3]
+            if len(many):
+                k = np.arange(self.needle_far)[None, :]
+                Yn[nptr[many][:, None] + k], Wn[nptr[many][:, None] + k] = Ys[sptr[many][:, None] + k], Ws[sptr[many][:, None] + k]
+            sptr, Ys, Ws = nptr, Yn, Wn
         self.sub_tri, self.sub_w = np.repeat(np.arange(Ne), np.diff(sptr)), Ws
         # ---- tree over the point sources of every image
         Y = np.vstack([Ys @ img.R[m].T + img.t[m] for m in range(img.n)])
@@ -508,5 +533,5 @@ class SheetField:
         return (self.g.nbytes + self.col.nbytes + self.pimg.nbytes + self.ptr.nbytes + self.Yp.nbytes * 2 + self.J1.nbytes * 2) / 1e6
 
     def info(self):
-        return dict(near_factor=self.near_factor, theta=self.theta, near_pairs=int(self.n_near), tree_nodes=len(self.st), needle_far=self.needle_far, needles=self.n_needles,
+        return dict(near_factor=self.near_factor, theta=self.theta, near_pairs=int(self.n_near), tree_nodes=len(self.st), far_points=self.far_points, needle_far=self.needle_far, needles=self.n_needles,
                     megabytes=round(self.megabytes(), 1))  # fmt: skip

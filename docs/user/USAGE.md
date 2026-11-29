@@ -530,6 +530,11 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   (`KNOWN_ISSUES.md`, 0.55.1 and 0.55.2; the set-up's memory peaks at 6 GB there). A field-dependent Kc on needles: the field
   evaluation takes the same needle far field (0.57.0; `field=dict(needle_far=0)` for the old one), 46 s and 0.6 GB more on
   that mesh, the ramp with a Kim law 288 s.
+- **Kc(B) on many close layers (a cable): `field=dict(far_points=6, near_factor=1.0)`** (0.66.0). The field
+  evaluation stores every pair of triangles closer than `near_factor` longest edges, 4 by default, which on tapes
+  50 um apart is thousands of pairs per triangle. With 6 far points per triangle the exact part can end at one
+  edge: a tenth of the pairs and of the memory at the same accuracy, an evaluation twice as slow. Add
+  `needle_far=10` where there are needle triangles (grooves). Measured errors and limits: KNOWN_ISSUES 0.66.0.
 - `model.newton = "pd"` before a run: the hybrid primal-dual Newton, for heavy steps (elements far above Kc)
   and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).
   Since 0.55.3 the primal iteration hands a step to it by itself where a bare power-law element starts the
