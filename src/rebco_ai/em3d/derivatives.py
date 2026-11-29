@@ -57,6 +57,7 @@ from ..kernels import local3d, solid
 from ..kernels.local3d import (
     ON_SOURCE,
     _add_abs,
+    _band,
     _element_segment,
     _element_tet,
     _element_triangle,
@@ -69,7 +70,7 @@ from ..kernels.tet3d import tet_rule
 from ..kernels.tri3d import DUNAVANT7
 
 MU0 = 4e-7 * np.pi
-__all__ = ["FieldDerivatives", "Sources", "coil_sources", "default_guard", "field_derivatives", "iron_field_derivatives", "iron_sources", "model_sources",
+__all__ = ["FieldDerivatives", "Sources", "axisymmetric_sources", "coil_sources", "default_guard", "field_derivatives", "iron_field_derivatives", "iron_sources", "model_sources",
            "point_sources", "point_sum", "sheet_sources", "volume_sources"]  # fmt: skip
 
 # Measured error constants of the point rules, relative, for degree n of the expansion at eta longest edges from
@@ -90,13 +91,15 @@ def default_guard(order):
 
 class Sources:
     """What makes the field: triangles with a vector density c (A/m) and a scalar density q (A/m), tetrahedra
-    with c (A/m^2), segments with a current (A), and a uniform field. ``+`` joins two sets. Densities may be
+    with c (A/m^2), segments with a current (A), bands about an axis with an azimuthal current (``add_bands``), and
+    a uniform field. ``+`` joins two sets. Densities may be
     complex (amplitudes of a steady sinusoidal state)."""
 
     def __init__(self):
         self.tri_v, self.tri_c, self.tri_q = np.zeros((0, 3, 3)), np.zeros((0, 3)), np.zeros(0)
         self.tet_v, self.tet_c = np.zeros((0, 4, 3)), np.zeros((0, 3))
         self.seg_v, self.seg_i = np.zeros((0, 2, 3)), np.zeros(0)
+        self.band_g, self.band_f, self.band_w = np.zeros((0, 4)), np.zeros((0, 12)), np.zeros((0, 4))
         self.uniform = np.zeros(3)
 
     def add_triangles(self, v, c=None, q=None):
@@ -120,6 +123,27 @@ class Sources:
         self.seg_v, self.seg_i = np.concatenate([self.seg_v, v[keep]]), np.concatenate([self.seg_i, cur[keep]])
         return self
 
+    def add_bands(self, zr1, zr2, K=None, charge=None, rings=None, origin=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0)):
+        """Bodies of revolution: the bands that the segments zr1 -> zr2 ((n, 2): z along the axis, r from it) of a
+        meridian plane sweep about ``axis`` through ``origin`` (any line in space: a solenoid that is tilted or
+        off-centre is the same source). K: an azimuthal sheet current density per band (A/m, positive round the
+        axis by the right hand), the conical band of an axisymmetric model. charge, rings: what the iron's boundary
+        data need (``axisymmetric_sources``): a charge per band that is uniform per unit of azimuth and of length
+        along the segment (A), and a charge per unit of azimuth on the circles through its two ends ((n, 2), A m)."""
+        z1, z2 = np.asarray(zr1, float).reshape(-1, 2), np.asarray(zr2, float).reshape(-1, 2)
+        n = len(z1)
+        if np.any(z1[:, 1] < 0.0) or np.any(z2[:, 1] < 0.0):
+            raise ValueError("bands: the radius (second column) must not be negative")
+        e1, e2, e3 = local3d.axis_frame(axis)
+        frame = np.tile(np.concatenate([np.asarray(origin, float), e1, e2, e3]), (n, 1))
+        zero = np.zeros(n)
+        rg = np.zeros((n, 2)) if rings is None else np.asarray(rings).reshape(n, 2)
+        w = np.column_stack([zero if K is None else np.broadcast_to(np.asarray(K), (n,)), zero if charge is None else np.broadcast_to(np.asarray(charge), (n,)), rg])
+        keep = np.linalg.norm(z2 - z1, axis=1) > 0.0
+        self.band_g = np.concatenate([self.band_g, np.column_stack([z1, z2])[keep]])
+        self.band_f, self.band_w = np.concatenate([self.band_f, frame[keep]]), np.concatenate([self.band_w, w[keep]])
+        return self
+
     def add_uniform(self, B):
         self.uniform = self.uniform + np.asarray(B)
         return self
@@ -129,14 +153,15 @@ class Sources:
         out.add_triangles(self.tri_v, self.tri_c, self.tri_q).add_triangles(o.tri_v, o.tri_c, o.tri_q)
         out.add_tets(self.tet_v, self.tet_c).add_tets(o.tet_v, o.tet_c)
         out.add_segments(self.seg_v[:, 0], self.seg_v[:, 1], self.seg_i).add_segments(o.seg_v[:, 0], o.seg_v[:, 1], o.seg_i)
+        out.band_g, out.band_f, out.band_w = np.concatenate([self.band_g, o.band_g]), np.concatenate([self.band_f, o.band_f]), np.concatenate([self.band_w, o.band_w])
         return out.add_uniform(self.uniform).add_uniform(o.uniform)
 
     @property
     def is_complex(self):
-        return any(np.iscomplexobj(a) for a in (self.tri_c, self.tri_q, self.tet_c, self.seg_i, self.uniform))
+        return any(np.iscomplexobj(a) for a in (self.tri_c, self.tri_q, self.tet_c, self.seg_i, self.band_w, self.uniform))
 
     def info(self):
-        return dict(triangles=len(self.tri_v), tetrahedra=len(self.tet_v), segments=len(self.seg_v), uniform_T=np.asarray(self.uniform).tolist())
+        return dict(triangles=len(self.tri_v), tetrahedra=len(self.tet_v), segments=len(self.seg_v), bands=len(self.band_g), uniform_T=np.asarray(self.uniform).tolist())
 
 
 def sheet_sources(mesh, K, images=None):
@@ -159,6 +184,40 @@ def volume_sources(mesh, J):
 def coil_sources(coil, current=1.0):
     """A ``kernels.segments.Coil`` at the given current."""
     return Sources().add_segments(coil.S0, coil.S1, coil.I * current)
+
+
+def axisymmetric_sources(model, x, iron_state=None, origin=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0)):
+    """An axisymmetric ``em2d.Model2D`` in the state x as sources in space: its sheets as bands about ``axis``
+    through ``origin`` (the model's first coordinate along the axis, the second the radius) with the sheet
+    current K = dg/ds, and its mirror images about z = 0. With ``iron_state`` also the iron's reaction: the
+    representation psi_r = sum_f [q_f S_f - sum_k psi_k D_fk] of ``em2d.iron`` is, edge by edge, the band with the
+    azimuthal current q_f / mu0 (the single layer has the sheets' own kernel) and, for the double layer of a psi
+    that is linear along the edge, a charge -sigma psi' / mu0 per unit of azimuth and length with -sigma psi_1 / mu0
+    and +sigma psi_2 / mu0 on the circles through its ends (sigma = +1 if the normal is the tangent turned by a
+    quarter towards (-t_r, t_z)); the end terms of neighbouring edges cancel where psi is continuous. Checked
+    edge by edge against the iron's own kernels (tests/unit/test_em2d_derivatives.py)."""
+    from ..kernels import ring
+
+    out = Sources()
+    K = model.Dx @ x
+    E = model.E
+    for sz, sg in ring.axi_terms(model.images):
+        out.add_bands(np.column_stack([sz * E[:, 0], E[:, 1]]), np.column_stack([sz * E[:, 2], E[:, 3]]), K=sg * K, origin=origin, axis=axis)
+    if iron_state is not None:
+        fe = model.iron
+        m = fe.mesh
+        e1, e2 = m.iface[:, 0], m.iface[:, 1]
+        psi = np.asarray(iron_state["A"])[fe.gnodes]
+        p1, p2, q = psi[fe.gidx[e1]], psi[fe.gidx[e2]], np.asarray(iron_state["q"])
+        for Mi, sg in fe._maps:
+            f1, f2, nn = m.p[e1] @ Mi.T, m.p[e2] @ Mi.T, m.n @ Mi.T
+            t = f2 - f1
+            Ln = np.linalg.norm(t, axis=1)
+            t = t / Ln[:, None]
+            sigma = np.sign(-nn[:, 0] * t[:, 1] + nn[:, 1] * t[:, 0])
+            out.add_bands(f1, f2, K=sg * q / MU0, charge=-sg * sigma * (p2 - p1) / Ln / MU0, rings=np.column_stack([-sg * sigma * p1, sg * sigma * p2]) / MU0,
+                          origin=origin, axis=axis)  # fmt: skip
+    return out
 
 
 def iron_sources(iron, state):
@@ -290,6 +349,62 @@ def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, t
         nev[i] = count
 
 
+@nb.njit(parallel=True, cache=True)
+def _bands(X, P, band_g, band_f, band_w, gx, gw, goff, rho, dmax, mt0, clog, L, sabs, dmin, ratio, nev):
+    """ADDS the bands' part to L and sabs, and takes their distances into dmin and ratio (the distance of a point
+    from a band is that from its segment in the meridian plane; its size is the segment's length)."""
+    nc = (P + 1) * (P + 2) // 2
+    for i in nb.prange(len(X)):
+        x0 = X[i]
+        acc = np.zeros((4, nc), np.complex128)
+        Wc = np.empty((3, nc), np.complex128)
+        Wq = np.empty(nc, np.complex128)
+        Wn = np.empty((2, nc), np.complex128)
+        wk = np.empty((4, nc), np.complex128)
+        sab = np.empty(P + 1)
+        sa = np.zeros(P + 1)
+        dm = dmin[i]
+        rt = ratio[i]
+        count = 0
+        for j in range(len(band_g)):
+            z1, r1, z2, r2 = band_g[j, 0], band_g[j, 1], band_g[j, 2], band_g[j, 3]
+            org, e1, e2, e3 = band_f[j, 0:3], band_f[j, 3:6], band_f[j, 6:9], band_f[j, 9:12]
+            vx, vy, vz = x0[0] - org[0], x0[1] - org[1], x0[2] - org[2]
+            zt = vx * e3[0] + vy * e3[1] + vz * e3[2]
+            xt = vx * e1[0] + vy * e1[1] + vz * e1[2]
+            yt = vx * e2[0] + vy * e2[1] + vz * e2[2]
+            d = np.sqrt(_seg_dist2(zt, np.sqrt(xt * xt + yt * yt), 0.0, z1, r1, 0.0, z2, r2, 0.0))
+            h = np.sqrt((z2 - z1) ** 2 + (r2 - r1) ** 2)
+            dm = min(dm, d)
+            if d <= ON_SOURCE * h:
+                rt = 0.0
+                continue
+            rt = min(rt, d / h)
+            K, q, g1, g2 = band_w[j, 0], band_w[j, 1], band_w[j, 2], band_w[j, 3]
+            count += _band(x0, org, e1, e2, e3, z1, r1, z2, r2, P, gx, gw, goff, rho, dmax, mt0, clog, g1 != 0.0 or g2 != 0.0, Wc, Wq, Wn, wk, sab)
+            for k in range(nc):
+                acc[0, k] += K * Wc[0, k]
+                acc[1, k] += K * Wc[1, k]
+                acc[2, k] += K * Wc[2, k]
+                acc[3, k] += q * Wq[k] + g1 * Wn[0, k] + g2 * Wn[1, k]
+            if sab[0] < 0.0:  # far enough for the trapezoid rule: the band's own contributions
+                for c in range(3):
+                    _add_abs(Wc[c], P, abs(K), sa)
+                _add_abs(Wq, P, abs(q), sa)
+            else:  # close: the terms round the axis in absolute value, not their sum (``_band``)
+                wa = abs(K) * max(r1, r2) + abs(q)
+                for k in range(P + 1):
+                    sa[k] += wa * sab[k]
+        for c in range(4):
+            for k in range(nc):
+                L[i, c, k] += acc[c, k]
+        for k in range(P + 1):
+            sabs[i, k] += sa[k]
+        dmin[i] = dm
+        ratio[i] = rt
+        nev[i] += count
+
+
 def _eta(c_rule, m, P, tol):
     """The distance, in sizes, from which a point rule of degree m with the error constant c_rule is good to
     tol for every degree of the expansion up to P."""
@@ -309,7 +424,8 @@ def _arrays(src, imag=False):
         tet_v=tet_v, tet_cen=np.ascontiguousarray(tet_v.mean(axis=1)),
         tet_h=np.max([np.linalg.norm(tet_v[:, a] - tet_v[:, b], axis=1) for a in range(4) for b in range(a)], axis=0) if len(tet_v) else np.zeros(0),
         tet_w=np.ascontiguousarray(part(src.tet_c).astype(float)), seg_v=np.ascontiguousarray(src.seg_v), seg_i=np.ascontiguousarray(part(src.seg_i).astype(float)),
-        B64=np.ascontiguousarray(B64), W64=W64, B27=np.ascontiguousarray(B27), W27=W27)  # fmt: skip
+        B64=np.ascontiguousarray(B64), W64=W64, B27=np.ascontiguousarray(B27), W27=W27,
+        band_g=np.ascontiguousarray(src.band_g), band_f=np.ascontiguousarray(src.band_f), band_w=np.ascontiguousarray(part(src.band_w).astype(float)))  # fmt: skip
 
 
 def point_sources(src, imag=False):
@@ -378,7 +494,7 @@ class _Evaluator:
         self.a = _arrays(src, imag)
         self.info = dict(kernel_evaluations=0, passes=0, point_evaluations=0)
         self.tree = None
-        if method == "tree":
+        if method == "tree" and len(self.a["tri_v"]) + len(self.a["tet_v"]) + len(self.a["seg_v"]):  # bands are taken one by one
             from .fieldtree import FieldTree
 
             t0 = time.time()
@@ -415,12 +531,14 @@ class _Evaluator:
                 ti["elements_per_point"] += st["elements_per_point"] * len(sel)
                 ti["multipole_terms"] += st["multipole_terms"]
                 self.info["kernel_evaluations"] += st["kernel_evaluations"]
-                L[sel], sabs[sel] = Lb, sb
-                continue
-            Lb, sb = np.zeros((len(sel), 4, solid.ncx(P)), np.complex128), np.zeros((len(sel), P + 1))
-            db, rb, nev = np.full(len(sel), np.inf), np.full(len(sel), np.inf), np.zeros(len(sel), np.int64)
-            _direct(Xb, P, 0 if self.far is None else 1, a["tri_v"], a["tri_cen"], a["tri_h"], a["tri_w"], eta_tri, a["tet_v"], a["tet_cen"], a["tet_h"], a["tet_w"], eta64, eta27,
-                    a["B64"], a["W64"], a["B27"], a["W27"], a["seg_v"], a["seg_i"], *plans[0], *plans[1], *plans[2], Lb, sb, db, rb, nev)  # fmt: skip
+                db, rb, nev = np.full(len(sel), np.inf), np.full(len(sel), np.inf), np.zeros(len(sel), np.int64)
+            else:
+                Lb, sb = np.zeros((len(sel), 4, solid.ncx(P)), np.complex128), np.zeros((len(sel), P + 1))
+                db, rb, nev = np.full(len(sel), np.inf), np.full(len(sel), np.inf), np.zeros(len(sel), np.int64)
+                _direct(Xb, P, 0 if self.far is None else 1, a["tri_v"], a["tri_cen"], a["tri_h"], a["tri_w"], eta_tri, a["tet_v"], a["tet_cen"], a["tet_h"], a["tet_w"], eta64, eta27,
+                        a["B64"], a["W64"], a["B27"], a["W27"], a["seg_v"], a["seg_i"], *plans[0], *plans[1], *plans[2], Lb, sb, db, rb, nev)  # fmt: skip
+            if len(a["band_g"]):
+                _bands(Xb, P, a["band_g"], a["band_f"], a["band_w"], *plans[2], *local3d.band_plan(P, tol), Lb, sb, db, rb, nev)
             self.info["kernel_evaluations"] += int(nev.sum())
             L[sel], sabs[sel], dmin[sel], ratio[sel] = Lb, sb, db, rb
         if self.far is not None:
@@ -457,6 +575,8 @@ def _one_part(src, X, order, tol, g, method, far, tree, relative, imag):
         L[todo], sabs[todo] = Lt, st
         if dmin is None:
             dmin, ratio = dt, rt
+        elif it == 0:  # the tree's own search knows nothing of the bands
+            dmin, ratio = np.minimum(dmin, dt), np.minimum(ratio, rt)
         if far is not None:
             break
         size = _order_size(_field_coefficients(Lt), order)
@@ -619,13 +739,16 @@ class FieldDerivatives:
         """How well the returned tensors obey Maxwell's equations in free space, per order: a dict of arrays
         (order,) with the largest |div|, |curl| and |Laplacian| over the valid points, each relative to the largest
         derivative of that order at the point. All three are round-off for a field computed here; ``laplace`` is
-        zero by construction of the coefficients, ``div`` and ``curl`` are not."""
+        zero by construction of the coefficients, ``div`` and ``curl`` are not. Points where an order vanishes (its
+        ``error_bound`` is not small) are left out of that order."""
         D, al = self.cartesian(), self.indices
         pos = {tuple(a): j for j, a in enumerate(al)}
         e = np.eye(3, dtype=int)
         out = dict(div=np.zeros(self.order), curl=np.zeros(self.order), laplace=np.zeros(max(self.order - 1, 0)))
         for k in range(1, self.order + 1):
             ok = self.valid[:, k]
+            if self.error_bound is not None:  # an order that vanishes at a point (by symmetry) has no relative size there
+                ok = ok & (self.error_bound[:, k] < 1e-3)
             if not ok.any():
                 continue
             sc = np.abs(D[ok][:, :, al.sum(axis=1) == k]).max(axis=(1, 2)) + 1e-300

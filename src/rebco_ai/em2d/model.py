@@ -2192,6 +2192,16 @@ class Model2D:
                 Br = Br - np.where(pr > 0.0, (psi(pz + d, rr) - psi(pz - d, rr)) / (2 * d) / rr, 0.0)
         return Bz.reshape(shape), Br.reshape(shape)
 
+    def field_derivatives(self, x, px, py, order=8, t=None, iron_state=None, **kw):
+        """B and all its spatial derivatives to ``order`` at the points (px, py) in the air, exact derivatives of
+        the kernels (``em2d.derivatives``). Cartesian: a ``FieldDerivatives2D`` (the Taylor coefficients of
+        B_y + i B_x about each point, closed forms, no tolerance). Axisymmetric: the points are (z, r) and the
+        result is the 3D ``em3d.derivatives.FieldDerivatives`` at (r, 0, z). Points too near a sheet or the iron
+        for an order are refused (NaN, mask, warning). ``kw``: guard; in axisymmetry also tol, relative_to."""
+        from .derivatives import field_derivatives
+
+        return field_derivatives(self, x, px, py, order=order, t=t, iron_state=iron_state, **kw)
+
     def bz_axis(self, x, z, t=None, iron_state=None):
         """B_z (T) on the axis: what a Hall probe in the bore of a solenoid reads."""
         z = np.atleast_1d(np.asarray(z, float))

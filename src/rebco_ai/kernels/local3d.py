@@ -41,7 +41,7 @@ from .solid import _grad1, _irregular, _primitive1
 from .tet3d import tet_potential_gradient
 from .tri3d import DUNAVANT7, _tri_pot
 
-__all__ = ["gauss_plan", "segment_local", "tet_local", "triangle_local"]
+__all__ = ["band_local", "band_plan", "gauss_plan", "segment_local", "tet_local", "triangle_local"]
 
 GAUSS_POINTS = (1, 2, 3, 4, 6, 8, 12, 16)
 MAX_DEPTH = 48
@@ -366,6 +366,198 @@ def _add_abs(U, P, w, sabs):
         sabs[j] += w * mx
 
 
+@nb.njit(cache=True)
+def _segment_lin(x0, a, b, P, gx, gw, goff, rho, W0, W1, tmp):
+    """W0 += int_a^b T(y - x0) dl and W1 += int_a^b u T(y - x0) dl, u from 0 at a to 1 at b: what a density that
+    is linear along the segment needs. As ``_segment``."""
+    nc = (P + 1) * (P + 2) // 2
+    ex, ey, ez = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    L = np.sqrt(ex * ex + ey * ey + ez * ez)
+    if L == 0.0:
+        return 0
+    nrule = len(rho)
+    s0 = np.empty(MAX_DEPTH + 2)
+    s1 = np.empty(MAX_DEPTH + 2)
+    dep = np.empty(MAX_DEPTH + 2, np.int64)
+    s0[0], s1[0], dep[0] = 0.0, 1.0, 0
+    sp = 1
+    count = 0
+    while sp > 0:
+        sp -= 1
+        u0, u1, d = s0[sp], s1[sp], dep[sp]
+        p0x, p0y, p0z = a[0] + u0 * ex, a[1] + u0 * ey, a[2] + u0 * ez
+        p1x, p1y, p1z = a[0] + u1 * ex, a[1] + u1 * ey, a[2] + u1 * ez
+        half = 0.5 * (u1 - u0) * L
+        r = np.sqrt(_seg_dist2(x0[0], x0[1], x0[2], p0x, p0y, p0z, p1x, p1y, p1z)) / half
+        rh = r + np.sqrt(r * r + 1.0)
+        k = -1
+        for q in range(nrule):
+            if rh >= rho[q]:
+                k = q
+                break
+        if k < 0:
+            if d < MAX_DEPTH:
+                um = 0.5 * (u0 + u1)
+                s0[sp], s1[sp], dep[sp] = u0, um, d + 1
+                s0[sp + 1], s1[sp + 1], dep[sp + 1] = um, u1, d + 1
+                sp += 2
+                continue
+            k = nrule - 1
+        uc, uh = 0.5 * (u0 + u1), 0.5 * (u1 - u0)
+        for g in range(goff[k], goff[k + 1]):
+            u = uc + gx[g] * uh
+            _irregular(a[0] + u * ex - x0[0], a[1] + u * ey - x0[1], a[2] + u * ez - x0[2], P, tmp)
+            wq = gw[g] * half
+            for i in range(nc):
+                W0[i] += wq * tmp[i]
+                W1[i] += wq * u * tmp[i]
+        count += goff[k + 1] - goff[k]
+    return count
+
+
+TRAPEZOID_MAX = 160  # more points than this round a band: Gauss panels refined towards the point instead
+
+
+@nb.njit(cache=True)
+def _band(x0, org, e1, e2, e3, z1, r1, z2, r2, P, gx, gw, goff, rho, dmax, mt0, clog, rings, Wc, Wq, Wn, wk, sab):
+    """The band that the segment (z1, r1) -> (z2, r2) of a meridian plane sweeps about the axis through ``org``
+    along e3 (e1, e2, e3 orthonormal), as a source of 1/r potentials about x0 (all set, not added):
+
+        Wc[c, :] = int int r phi^_c T(y - x0) dphi ds       an azimuthal sheet current K (A/m): a = K Wc
+        Wq[:]    = int int T(y - x0) dphi ds                a charge that is uniform per dphi ds
+        Wn[k, :] = int T(y_k(phi) - x0) dphi                the circle through end k (if ``rings``)
+
+    Along the generator (a straight segment for every phi) by ``_segment_lin``. Round the axis by the trapezoid
+rule, which converges like exp(-M beta) for an integrand that is analytic in the strip |Im phi| < beta, with
+    cosh(beta) = 1 + d^2 / (2 r rho) (d: distance of the point from the nearest circle of the band, r its radius,
+    rho the point's); M from the tolerance and the degree (measured: at M beta = 33 degree 0 is at round-off and
+    degree 9 at 4e-3, the factor in the code). Where that is more than TRAPEZOID_MAX (the point close to the
+    band) by Gauss panels halved towards the point's azimuth, a panel of half-width D taking the rule whose
+    Bernstein ellipse reaches sqrt(psi_c^2 + beta^2) / D and whose order follows the harmonics (D <= dmax).
+    wk: complex workspace (4, ncx(P)). Returns the kernel evaluations.
+
+    sab[j] (set): the size of the degree-j terms, per unit density. With the Gauss panels (the point close to the
+    band) it is the sum of their sizes over the azimuth and NOT the size of Wq: just above the band's surface the terms of a high degree are of the size d^-j and their sum of the
+    size L^-j (it comes from the band's rims: the potential of a smooth sheet is smooth above it), so they cancel
+    by (L / d)^j, 4e13 for degree 9 at 0.02 of the band's length, and no surface quadrature in double precision
+    gives that sum. The flat triangle escapes this by its edges (``_triangle``); a cone has no such reduction
+    here. What is asked of this function is good from about one band length away; closer, the caller sees the
+    cancellation in ``sab`` and reports the order as not reached."""
+    nc = (P + 1) * (P + 2) // 2
+    Wc[:, :nc] = 0.0
+    Wq[:nc] = 0.0
+    Wn[:, :nc] = 0.0
+    sab[: P + 1] = 0.0
+    vx, vy, vz = x0[0] - org[0], x0[1] - org[1], x0[2] - org[2]
+    zt = vx * e3[0] + vy * e3[1] + vz * e3[2]
+    xt = vx * e1[0] + vy * e1[1] + vz * e1[2]
+    yt = vx * e2[0] + vy * e2[1] + vz * e2[2]
+    rt = np.sqrt(xt * xt + yt * yt)
+    pt = np.arctan2(yt, xt) if rt > 0.0 else 0.0
+    # the point of the generator nearest to (zt, rt) in the meridian plane
+    dz, dr = z2 - z1, r2 - r1
+    L2 = dz * dz + dr * dr
+    u = ((zt - z1) * dz + (rt - r1) * dr) / L2 if L2 > 0.0 else 0.0
+    u = min(1.0, max(0.0, u))
+    zn, rn = z1 + u * dz, r1 + u * dr
+    d2 = (zt - zn) ** 2 + (rt - rn) ** 2
+    beta = np.arccosh(1.0 + d2 / (2.0 * rn * rt)) if rn * rt > 0.0 else 1e30
+    W0, W1, tmp, tm2 = wk[0], wk[1], wk[2], wk[3]
+    a = np.empty(3)
+    b = np.empty(3)
+    count = 0
+    # e^(-x) (e x / (P + 1/2))^(P + 1/2) e^(P beta) <= tol for x = M beta: the kernel of degree P has a singularity
+    # of order P + 1/2 on the edge of the strip and grows like e^(P |Im phi|) inside it
+    xb = clog + P * beta
+    for _ in range(4):
+        xb = clog + P * beta + (P + 0.5) * np.log(np.e * max(xb, P + 0.5) / (P + 0.5))
+    mt = mt0 + xb / beta
+    trap = mt <= TRAPEZOID_MAX
+    M = int(np.ceil(mt)) if trap else 0
+    nrule = len(rho)
+    # panels in psi = phi - pt over [-pi, pi]
+    q0 = np.empty(MAX_DEPTH + 6)
+    q1 = np.empty(MAX_DEPTH + 6)
+    dep = np.empty(MAX_DEPTH + 6, np.int64)
+    sp = 0
+    if not trap:
+        for k in range(4):
+            q0[sp], q1[sp], dep[sp] = -np.pi + 0.5 * np.pi * k, -np.pi + 0.5 * np.pi * (k + 1), 0
+            sp += 1
+    done = False
+    it = 0
+    while not done:
+        # the next set of angles and weights: all of the trapezoid rule at once, or one Gauss panel
+        if trap:
+            n_ang, k_rule, pc, ph = M, 0, 0.0, 0.0
+            done = True
+        else:
+            sp -= 1
+            p0, p1, d = q0[sp], q1[sp], dep[sp]
+            ph = 0.5 * (p1 - p0)
+            pc = 0.5 * (p0 + p1)
+            near = 0.0 if p0 <= 0.0 <= p1 else min(abs(p0), abs(p1))
+            rb = np.sqrt(near * near + beta * beta) / ph
+            rh = rb + np.sqrt(rb * rb + 1.0)
+            k_rule = -1
+            for q in range(nrule):
+                if rh >= rho[q] and ph <= dmax[q]:
+                    k_rule = q
+                    break
+            if k_rule < 0:
+                if d < MAX_DEPTH:
+                    q0[sp], q1[sp], dep[sp] = p0, pc, d + 1
+                    q0[sp + 1], q1[sp + 1], dep[sp + 1] = pc, p1, d + 1
+                    sp += 2
+                    continue
+                k_rule = nrule - 1
+            n_ang = goff[k_rule + 1] - goff[k_rule]
+            done = sp == 0
+        for g in range(n_ang):
+            if trap:
+                psi = 2.0 * np.pi * g / M
+                wq = 2.0 * np.pi / M
+            else:
+                psi = pc + gx[goff[k_rule] + g] * ph
+                wq = gw[goff[k_rule] + g] * ph
+            cp, sn = np.cos(pt + psi), np.sin(pt + psi)
+            for c in range(3):
+                er = cp * e1[c] + sn * e2[c]
+                a[c] = org[c] + z1 * e3[c] + r1 * er
+                b[c] = org[c] + z2 * e3[c] + r2 * er
+            W0[:nc] = 0.0
+            W1[:nc] = 0.0
+            count += _segment_lin(x0, a, b, P, gx, gw, goff, rho, W0, W1, tmp)
+            if not trap:
+                _add_abs(W0, P, wq, sab)
+            f0, f1, f2 = -sn * e1[0] + cp * e2[0], -sn * e1[1] + cp * e2[1], -sn * e1[2] + cp * e2[2]
+            for i in range(nc):
+                wr = wq * (r1 * W0[i] + (r2 - r1) * W1[i])
+                Wc[0, i] += f0 * wr
+                Wc[1, i] += f1 * wr
+                Wc[2, i] += f2 * wr
+                Wq[i] += wq * W0[i]
+            if rings:
+                _irregular(a[0] - x0[0], a[1] - x0[1], a[2] - x0[2], P, tmp)
+                _irregular(b[0] - x0[0], b[1] - x0[1], b[2] - x0[2], P, tm2)
+                for i in range(nc):
+                    Wn[0, i] += wq * tmp[i]
+                    Wn[1, i] += wq * tm2[i]
+                count += 2
+        it += 1
+    if trap:  # the trapezoid rule integrates the harmonics round the axis exactly: what cancels there is not at risk
+        sab[: P + 1] = -1.0  # the caller takes the sizes of Wc and Wq themselves
+    return count
+
+
+def band_plan(P, tol):
+    """What ``_band`` needs beyond the Gauss plan: per rule the largest half-width of a panel in the azimuth
+    for which it follows harmonics up to P + 2, ((P + 2) D e / (4 N))^(2 N) <= tol; the trapezoid rule's least
+    number of points, P + 4; and ln(1 / tol)."""
+    dmax = np.array([4.0 * N / ((P + 2) * np.e) * tol ** (1.0 / (2 * N)) for N in GAUSS_POINTS])
+    return dmax, float(P + 4), float(np.log(30.0 / tol))  # 30: measured 3 tol without it, at one band length
+
+
 def _plan(P, tol, cancel):
     return gauss_plan(max(P, 0), tol, cancel)
 
@@ -395,3 +587,24 @@ def tet_local(x0, v, P, tol=1e-12):
     U, wk = np.zeros(nc, np.complex128), np.zeros((22, nc), np.complex128)
     _tet(np.asarray(x0, float), v, P, *_plan(P - 2, tol, 2), U, wk)
     return U
+
+
+def band_local(x0, z1, r1, z2, r2, P, tol=1e-12, origin=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0)):
+    """The band swept by the segment (z1, r1) -> (z2, r2) about ``axis`` through ``origin``, about the point x0:
+    (Wc (3, ncx(P)), Wq (ncx(P),), Wn (2, ncx(P))) of ``_band``."""
+    e1, e2, e3 = axis_frame(axis)
+    nc = (P + 1) * (P + 2) // 2
+    Wc, Wq, Wn, wk = np.zeros((3, nc), np.complex128), np.zeros(nc, np.complex128), np.zeros((2, nc), np.complex128), np.zeros((4, nc), np.complex128)
+    gx, gw, goff, rho = gauss_plan(P, tol, 0)
+    _band(np.asarray(x0, float), np.asarray(origin, float), e1, e2, e3, float(z1), float(r1), float(z2), float(r2), P, gx, gw, goff, rho, *band_plan(P, tol), True, Wc, Wq, Wn, wk,
+          np.zeros(P + 1))  # fmt: skip
+    return Wc, Wq, Wn
+
+
+def axis_frame(axis):
+    """Orthonormal (e1, e2, e3) with e3 along ``axis``; for the z axis it is (x, y, z)."""
+    e3 = np.asarray(axis, float) / np.linalg.norm(axis)
+    seed = np.array([1.0, 0.0, 0.0]) if abs(e3[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    e1 = seed - (seed @ e3) * e3
+    e1 /= np.linalg.norm(e1)
+    return e1, np.cross(e3, e1), e3
