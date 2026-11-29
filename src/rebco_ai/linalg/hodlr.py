@@ -48,11 +48,15 @@ are still unresolved. Two guards: the test must hold for two crosses in a row, a
 whose residual is followed from the start, must confirm it; the worst of them is the next pivot if it does not.
 """
 
+import ctypes
 import time
+from concurrent.futures import ThreadPoolExecutor
 
+import numba as nb
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
+from numba.extending import get_cython_function_address
 
 __all__ = ["BLAS3", "Hodlr", "HodlrInverse", "cross_approximation"]
 
@@ -70,7 +74,8 @@ def cross_approximation(row, col, m, n, tol, seed=0, patience=2, nref=16):
     row(i) -> (n,) and col(j) -> (m,). Partial pivoting. ``nref`` rows chosen at random are followed as the
     approximation grows (their residual is kept up to date); it stops when the last ``patience`` crosses were
     below the tolerance AND those rows agree (see the module text), and a reference row that disagrees is the
-    next pivot. A block that vanishes returns k = 0. The rank is not limited: a block that is not of low rank
+    next pivot. It also stops when half as many crosses again have added nothing to the rank that a truncation
+    at ``tol / 0.3`` keeps (the caller compresses to that and asks for 0.3 of it here). A block that vanishes returns k = 0. The rank is not limited: a block that is not of low rank
     comes back in full."""
     kmax = min(m, n)
     cap = min(kmax, 32)
@@ -83,6 +88,7 @@ def cross_approximation(row, col, m, n, tol, seed=0, patience=2, nref=16):
     R = np.array([np.asarray(row(int(i)), float) for i in ref]).reshape(len(ref), n)  # their residuals
     k = calm = 0
     norm2 = 0.0
+    check, kept = 48, -1
     q = int(np.argmax(np.einsum("ij,ij->i", R, R)))  # start on the largest reference row
     i, from_ref = int(ref[q]), q
     while k < kmax:
@@ -102,6 +108,11 @@ def cross_approximation(row, col, m, n, tol, seed=0, patience=2, nref=16):
             norm2 += nu2 * nv2 + (2.0 * float((U[:, :k].T @ c) @ (V[:, :k].T @ v)) if k else 0.0)
             U[:, k], V[:, k] = c, v
             k += 1
+            if k == check:  # what the crosses are worth after truncation: stop when more of them add nothing to it
+                kt = _truncate(U[:, :k], V[:, :k], tol / 0.3)[0].shape[1]
+                if kept >= 0 and kt <= kept + max(2, kept // 32):
+                    break
+                kept, check = kt, max(k + 16, (3 * k) // 2)
             R -= np.outer(c[ref], v)
             calm = calm + 1 if np.sqrt(nu2 * nv2) <= tol * np.sqrt(abs(norm2)) else 0
         else:
@@ -150,14 +161,246 @@ def cross_approximation(row, col, m, n, tol, seed=0, patience=2, nref=16):
     return U[:, :k], V[:, :k]
 
 
+def _qr(A):
+    """Q with orthonormal columns and R with A = Q R, through the PIVOTED factorisation (LAPACK's dgeqp3), the
+    columns of R put back in A's order: R is square or wide, not triangular, which nothing here needs.
+
+    Not ``numpy.linalg.qr`` and not ``scipy.linalg.qr`` without pivoting, on purpose. Both call dgeqrf, and Apple's
+    Accelerate (macOS 26.5, M5: what numpy and scipy are built on there) writes outside its buffers in dgeqrf for
+    about one shape in four between 600 and 1500 rows (599 x 348 is one), whatever workspace it is given above
+    the unblocked minimum: measured in C with nothing but Accelerate, ``docs/user/KNOWN_ISSUES.md``. The process
+    then goes on with a damaged heap: a crash at the next collection, a hang at exit, or blocks of other ranks. dgeqp3
+    and dorgqr did not, on 104 shapes under the guarded allocator."""
+    Q, R, P = sla.qr(A, mode="economic", pivoting=True, check_finite=False)
+    Rp = np.empty_like(R)
+    Rp[:, P] = R
+    return Q, Rp
+
+
+_LAPACK = ctypes.CFUNCTYPE(None, *([ctypes.c_void_p] * 9))  # dgeqp3 and dorgqr both take nine pointers
+_geqp3 = _LAPACK(get_cython_function_address("scipy.linalg.cython_lapack", "dgeqp3"))
+_orgqr = _LAPACK(get_cython_function_address("scipy.linalg.cython_lapack", "dorgqr"))
+
+
+@nb.njit(nogil=True)
+def _qr_compiled(A):
+    """``_qr`` for compiled code: the same two LAPACK routines, called through scipy's pointers. (numba's own
+    ``numpy.linalg.qr`` is dgeqrf: see ``_qr``.) A (m, n) -> Q (m, r), R (r, n), r = min(m, n)."""
+    m, n = A.shape
+    r = min(m, n)
+    F = np.asfortranarray(A.copy())
+    jp, tau, wq = np.zeros(n, np.int32), np.empty(r), np.empty(1)
+    mm, nn, rr, lw, info = np.array([m], np.int32), np.array([n], np.int32), np.array([r], np.int32), np.array([-1], np.int32), np.zeros(1, np.int32)
+    _geqp3(mm.ctypes, nn.ctypes, F.ctypes, mm.ctypes, jp.ctypes, tau.ctypes, wq.ctypes, lw.ctypes, info.ctypes)
+    lw[0] = max(int(wq[0]), 3 * n + 1)
+    work = np.empty(lw[0])
+    _geqp3(mm.ctypes, nn.ctypes, F.ctypes, mm.ctypes, jp.ctypes, tau.ctypes, work.ctypes, lw.ctypes, info.ctypes)
+    R = np.zeros((r, n))
+    for j in range(n):
+        for i in range(min(j + 1, r)):
+            R[i, jp[j] - 1] = F[i, j]
+    lw[0] = -1
+    _orgqr(mm.ctypes, rr.ctypes, rr.ctypes, F.ctypes, mm.ctypes, tau.ctypes, wq.ctypes, lw.ctypes, info.ctypes)
+    lw[0] = max(int(wq[0]), r)
+    work = np.empty(lw[0])
+    _orgqr(mm.ctypes, rr.ctypes, rr.ctypes, F.ctypes, mm.ctypes, tau.ctypes, work.ctypes, lw.ctypes, info.ctypes)
+    return np.ascontiguousarray(F[:, :r]), R
+
+
+@nb.njit(nogil=True)
+def _recompress(Ut, Vt, k, tol_keep, tol_count):
+    """The crosses Ut[:k]^T Vt[:k] again in fewer rows, in place: the singular triplets above ``tol_keep``
+    (relative, Frobenius tail). Returns (the new k, how many of them are above ``tol_count``, the sum of the squared
+    singular values)."""
+    Qu, Ru = _qr_compiled(np.ascontiguousarray(Ut[:k].T))
+    Qv, Rv = _qr_compiled(np.ascontiguousarray(Vt[:k].T))
+    W, s, Zt = np.linalg.svd(Ru @ np.ascontiguousarray(Rv.T))
+    tot2 = np.sum(s * s)
+    keep = count = len(s)
+    tail = 0.0
+    for q in range(len(s) - 1, -1, -1):
+        tail += s[q] * s[q]
+        if tail <= tol_keep * tol_keep * tot2:
+            keep = q
+        if tail <= tol_count * tol_count * tot2:
+            count = q
+    Ut[:keep] = (Qu @ (W[:, :keep] * s[:keep])).T
+    Vt[:keep] = (Qv @ np.ascontiguousarray(Zt[:keep].T)).T
+    return keep, count, tot2
+
+
+_CROSS = {}
+
+
+def _cross_compiled(prep, rowf, colf):
+    """``cross_approximation`` compiled, for a block whose entries come from compiled functions:
+
+        ctx = prep(data, rows, cols)                      once per block (index maps, work arrays)
+        rowf(data, ctx, rows, cols, i, out)               out (n,) = K[rows[i], cols]
+        colf(data, ctx, rows, cols, j, out)               out (m,) = K[rows, cols[j]]
+
+    Returns the compiled function cross(data, rows, cols, wr, wc, tol, order, patience, nref) -> (U (m, k), V (n, k))
+    for these three, made once and kept. The entries are scaled by wr[i] wc[j]. The same algorithm as the Python one,
+    guards included; the crosses are held one per row of Ut and Vt so that every update runs along memory.
+    ``order``: a permutation of the rows, from which the reference rows are taken.
+
+    The three functions are compiled INTO it (they are constants of this closure). It releases the interpreter and
+    keeps no state between calls: the blocks of a tree are compressed side by side (``Hodlr(threads=)``)."""
+    key = (prep, rowf, colf)
+    if key in _CROSS:
+        return _CROSS[key]
+
+    @nb.njit(nogil=True)
+    def cross(data, rows, cols, wr, wc, tol, order, patience, nref):
+        m, n = len(rows), len(cols)
+        ctx = prep(data, rows, cols)
+        kmax = min(m, n)
+        cap = min(kmax, 32)
+        Ut, Vt = np.empty((cap, m)), np.empty((cap, n))
+        used_r, used_c = np.zeros(m, np.bool_), np.zeros(n, np.bool_)
+        nxt = min(m, nref)
+        nr = nxt
+        ref = np.empty(nr + 64, np.int64)
+        ref[:nr] = order[:nr]
+        R = np.empty((nr + 64, n))
+        lev = np.zeros(m)  # what the crosses so far put on each row: the rows that are audited before stopping
+        r, c, full = np.empty(n), np.empty(m), np.empty(n)
+        for q in range(nr):
+            rowf(data, ctx, rows, cols, ref[q], R[q])
+            R[q] *= wr[ref[q]] * wc
+        k = 0
+        calm = 0
+        norm2 = 0.0
+        check, kept = 48, -1
+        best = -1.0
+        from_ref = 0
+        for q in range(nr):
+            s = np.dot(R[q], R[q])
+            if s > best:
+                best, from_ref = s, q
+        i = ref[from_ref]
+        while k < kmax:
+            if from_ref >= 0:
+                r[:] = R[from_ref]
+            else:
+                rowf(data, ctx, rows, cols, i, r)
+                r *= wr[i] * wc
+                if k:
+                    r -= np.dot(np.ascontiguousarray(Ut[:k, i]), Vt[:k])
+            used_r[i] = True
+            j = -1
+            am = -1.0
+            for jj in range(n):
+                if not used_c[jj] and abs(r[jj]) > am:
+                    am, j = abs(r[jj]), jj
+            if j >= 0 and am > 1e-14 * np.sqrt(abs(norm2) / (m * n)) and am > 1e-300:
+                colf(data, ctx, rows, cols, j, c)
+                c *= wr * wc[j]
+                if k:
+                    c -= np.dot(np.ascontiguousarray(Vt[:k, j]), Ut[:k])
+                used_c[j] = True
+                if k == cap:
+                    cap = min(kmax, 2 * cap)
+                    Un, Vn = np.empty((cap, m)), np.empty((cap, n))
+                    Un[:k], Vn[:k] = Ut[:k], Vt[:k]
+                    Ut, Vt = Un, Vn
+                r /= r[j]
+                nu2, nv2 = np.dot(c, c), np.dot(r, r)
+                cr = np.dot(np.dot(Ut[:k], c), np.dot(Vt[:k], r)) if k else 0.0
+                norm2 += nu2 * nv2 + 2.0 * cr
+                Ut[k], Vt[k] = c, r
+                lev += c * c
+                k += 1
+                if k == check:
+                    # What are the crosses worth after truncation? If the last half as many again added (almost) nothing
+                    # to that, the tests below are being held up by rows that no longer matter: stop. (Without this the
+                    # 20-turn coil's first blocks took 1706 and 2301 crosses for 369 and 456 kept, at a cost that goes as k^2.)
+                    # They are also replaced by their own truncation, a tenth below what is asked for: partial pivoting
+                    # takes three crosses per column kept on a block that is not smooth, and every update costs k.
+                    k, kt, norm2 = _recompress(Ut, Vt, k, 0.1 * tol, tol / 0.3)
+                    lev[:] = 0.0
+                    for q in range(k):
+                        lev += Ut[q] * Ut[q]
+                    if kept >= 0 and kt <= kept + max(2, kept // 32):
+                        break
+                    kept, check = kt, k + max(32, k // 2)
+                for q in range(nr):
+                    R[q] -= c[ref[q]] * r
+                calm = calm + 1 if np.sqrt(nu2 * nv2) <= tol * np.sqrt(abs(norm2)) else 0
+            else:
+                calm = patience
+            rsum = 0.0
+            rmax = -1.0
+            qmax = 0
+            for q in range(nr):
+                while used_r[ref[q]] and nxt < m:
+                    cand = order[nxt]
+                    nxt += 1
+                    if not used_r[cand]:
+                        ref[q] = cand
+                        rowf(data, ctx, rows, cols, cand, R[q])
+                        R[q] *= wr[cand] * wc
+                        if k:
+                            R[q] -= np.dot(np.ascontiguousarray(Ut[:k, cand]), Vt[:k])
+                if used_r[ref[q]]:
+                    R[q] = 0.0
+                s = np.dot(R[q], R[q])
+                rsum += s
+                if s > rmax:
+                    rmax, qmax = s, q
+            if calm >= patience:
+                if np.sqrt(rsum * m / nr) <= tol * np.sqrt(abs(norm2)) or rmax == 0.0:
+                    bad = -1
+                    if k:
+                        cand_lev = np.where(used_r, -1.0, lev)
+                        for ii in np.argsort(cand_lev)[::-1][:nref]:
+                            if cand_lev[ii] < 0.0:
+                                break
+                            rowf(data, ctx, rows, cols, ii, full)
+                            full *= wr[ii] * wc
+                            f2 = np.dot(full, full)
+                            full -= np.dot(np.ascontiguousarray(Ut[:k, ii]), Vt[:k])
+                            r2 = np.dot(full, full)
+                            if r2 > tol * tol * f2 and r2 * m > tol * tol * abs(norm2):
+                                bad = ii
+                                break
+                    if bad < 0:
+                        break
+                    if nr == len(ref):
+                        refn, Rn = np.empty(2 * nr, np.int64), np.empty((2 * nr, n))
+                        refn[:nr], Rn[:nr] = ref, R
+                        ref, R = refn, Rn
+                    ref[nr], R[nr] = bad, full
+                    i, from_ref, calm = bad, nr, 0
+                    nr += 1
+                    continue
+                i, from_ref, calm = ref[qmax], qmax, 0
+                continue
+            i = -1
+            am = -1.0
+            for ii in range(m):
+                if not used_r[ii] and abs(Ut[k - 1, ii]) > am:
+                    am, i = abs(Ut[k - 1, ii]), ii
+            if i < 0:
+                break
+            from_ref = -1
+            for q in range(nr):
+                if ref[q] == i:
+                    from_ref = q
+        return np.ascontiguousarray(Ut[:k].T), np.ascontiguousarray(Vt[:k].T)
+
+    _CROSS[key] = cross
+    return cross
+
+
 def _truncate(U, V, tol):
     """U V^T again, with the fewest columns that keep it to ``tol`` (relative, Frobenius): QR of both, SVD of
     the small product. The singular values go to U."""
     k = U.shape[1]
     if k == 0:
         return U, V
-    Qu, Ru = np.linalg.qr(U)
-    Qv, Rv = np.linalg.qr(V)
+    Qu, Ru = _qr(U)
+    Qv, Rv = _qr(V)
     W, s, Zt = np.linalg.svd(Ru @ Rv.T)
     tail = np.sqrt(np.cumsum(s[::-1] ** 2))[::-1]  # tail[q] = |s[q:]|
     keep = int(np.count_nonzero(tail > tol * tail[0])) if tail[0] > 0.0 else 0
@@ -172,6 +415,11 @@ class Hodlr:
              It is asked for single rows, single columns and the leaves' diagonal blocks.
     leaf     largest leaf
     tol      relative tolerance of every off-diagonal block (Frobenius)
+    kernel   (prep, rowf, colf, data), optional: compiled functions for the rows and columns of a block, with the
+             signatures of ``_cross_compiled``. The off-diagonal blocks are then compressed by compiled code, in
+             ``threads`` threads (it releases the interpreter); ``block`` is still asked for the leaves' diagonal
+             blocks. This is where the set-up time is: one cross at a time through Python took 342 s on a coil
+             of 31 214 unknowns (``docs/dev/PERFORMANCE.md``).
     groups   (N,) integers, optional: unknowns with the same number are never separated by a cut (give them the
              same position). For unknowns of different kinds at one mesh node, where the matrix that will be
              factorised is a saddle point between them (a current potential and the voltage it works against):
@@ -179,7 +427,7 @@ class Hodlr:
              rest, and the Woodbury recursion then loses digits (measured: 1e-2 left of 1e-9, ``PERFORMANCE.md``).
     """
 
-    def __init__(self, X, block, leaf=128, tol=1e-3, verbose=False, groups=None):
+    def __init__(self, X, block, leaf=128, tol=1e-3, verbose=False, groups=None, kernel=None, threads=1):
         t0 = time.time()
         X = np.asarray(X, float)
         X = X[:, None] if X.ndim == 1 else X
@@ -227,14 +475,29 @@ class Hodlr:
         w[w == 1.0] = np.median(big) if len(big) else 1.0  # an unknown outside K: any scale will do, a typical one
         self.w = w  # in the bisection's order
         self.D = [w[a:b, None] * Dl * w[None, a:b] for (a, b), Dl in zip(leaves, Ds, strict=True)]
-        self.U, self.V = [], []
-        for q, (a, m, b, *_rest) in enumerate(nodes):
+
+        def compress(q):
+            a, m, b = nodes[q][:3]
             rows, cols, wr, wc = perm[m:b], perm[a:m], w[m:b], w[a:m]
-            U, V = cross_approximation(lambda i: np.asarray(block(rows[i : i + 1], cols), float).ravel() * (wr[i] * wc),  # noqa: B023
-                                       lambda j: np.asarray(block(rows, cols[j : j + 1]), float).ravel() * (wr * wc[j]), b - m, m - a, 0.3 * self.tol, seed=q)  # noqa: B023  # fmt: skip
-            U, V = _truncate(U, V, self.tol)
-            self.U.append(U)
-            self.V.append(V)
+            if kernel is None:
+                U, V = cross_approximation(lambda i: np.asarray(block(rows[i : i + 1], cols), float).ravel() * (wr[i] * wc),
+                                           lambda j: np.asarray(block(rows, cols[j : j + 1]), float).ravel() * (wr * wc[j]), b - m, m - a, 0.3 * self.tol, seed=q)  # fmt: skip
+            else:
+                U, V = _cross_compiled(kernel[0], kernel[1], kernel[2])(kernel[3], np.ascontiguousarray(rows, np.int64), np.ascontiguousarray(cols, np.int64),
+                                       np.ascontiguousarray(wr), np.ascontiguousarray(wc), 0.3 * self.tol, np.random.default_rng(q).permutation(b - m), 2, 16)  # fmt: skip
+            return _truncate(U, V, self.tol)
+
+        order = sorted(range(len(nodes)), key=lambda q: nodes[q][2] - nodes[q][0])  # smallest first: it compiles on that one
+        UV = [None] * len(nodes)
+        if kernel is not None and threads > 1 and len(nodes) > 1:
+            UV[order[0]] = compress(order[0])
+            with ThreadPoolExecutor(threads) as ex:
+                for q, r in zip(order[:0:-1], ex.map(compress, order[:0:-1]), strict=True):  # then the largest first
+                    UV[q] = r
+        else:
+            for q in order:
+                UV[q] = compress(q)
+        self.U, self.V = [u for u, _ in UV], [v for _, v in UV]
         self.ranks = np.array([U.shape[1] for U in self.U], np.int64)
         self.levels = np.array([nd[-1] for nd in nodes], np.int64)
         self.t_setup = time.time() - t0

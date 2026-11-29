@@ -810,7 +810,9 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   one-off compression costs more than it saves (1.6 s against 0.7 s at 4560), hence the threshold.
   `pc_tol` (1e-3) is its one accuracy knob: tighter means fewer iterations and a larger factorisation (1e-4
   at 45 600 unknowns: 100 iterations for 179, 151 MB for 91 MB, the same run time);
-  `pc_leaf` (128) is the size of the dense blocks at the bottom. `model._hodlr.info()` gives ranks, memory and
+  `pc_leaf` (128) is the size of the dense blocks at the bottom. Its one-off compression is compiled (Cartesian metric;
+  the axisymmetric one goes through Python) and runs in `threads` threads; the first model of a process pays
+  about 5 s of compilation. `model._hodlr.info()` gives ranks, memory and
   set-up time after the first step; `stats["hlu_factor_s"]` the time spent factorising. Works with both
   metrics, images, circuits and iron. In 3D the option exists (`Model3D(compress=dict(pc="hlu"))`, sheets and
   contacts, not with `volume=`) and lowers the iterations too, but it pays in time only where the sparse LU

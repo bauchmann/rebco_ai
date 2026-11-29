@@ -365,6 +365,7 @@ class Model2D:
         self.pc = None if self.pc == "near" else self.pc
         self.pc_options = {} if compress is None else dict(tol=float(compress.get("pc_tol", 1e-3)), leaf=int(compress.get("pc_leaf", 128)))
         self._hodlr = self._Dxlu = None
+        self._pc_threads = 1 if compress is None else int(compress.get("threads", 1))  # the compression of pc="hlu" follows the H-matrices' setting
         self._hlu_eager = False  # set by a run in which a kept factorisation has cost more than a new one
         self._Tsheet = None
         self._heat_prev = self._heat_last = None
@@ -1128,7 +1129,7 @@ class Model2D:
                 raise ValueError("pc='hlu' needs as many elements as unknowns (Dx square)")
             from . import compressed as _cmp
 
-            self._hodlr = _cmp.build_hodlr(self, **self.pc_options)
+            self._hodlr = _cmp.build_hodlr(self, threads=self._pc_threads, **self.pc_options)
             self._Dxlu = spla.splu(self.Dx.tocsc())
         Dxlu = self._Dxlu
         Ginv = self._hodlr.factor(MU0 / dt, hd)

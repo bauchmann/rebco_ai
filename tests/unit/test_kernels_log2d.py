@@ -132,3 +132,20 @@ def test_linear_single_layer_shares_sum_to_the_potential():
         L = np.hypot(x2 - x1, y2 - y1)
         assert abs(Q1 / ((g * (1 - s)).mean() * L) - 1) < 1e-9 and abs(Q2 / ((g * s).mean() * L) - 1) < 1e-9
         assert abs((Q1 + Q2) / k.seg_potential(px, py, x1, y1, x2, y2) - 1) < 1e-13
+
+
+def test_the_compiled_pair_integral_is_the_array_one():
+    """``seg_seg_pair`` (one pair, compiled, for loops that ask for entries one at a time) against ``seg_seg``: the
+    same closed forms term by term, so equal to rounding (measured: equal to the last bit on this machine; 1e-12
+    leaves room for another compiler's order of operations). Skew, parallel, touching and identical segments."""
+    r = np.random.default_rng(5)
+    for trial in range(400):
+        e, f = r.normal(size=4), r.normal(size=4)
+        if trial % 4 == 0:
+            f[2:] = f[:2] + (e[2:] - e[:2]) * r.normal()  # parallel
+        if trial % 8 == 0:
+            f[:2] = e[2:]  # touching
+        if trial % 16 == 0:
+            f = e.copy()  # the same segment
+        ref = float(k.seg_seg(*e, *f))
+        assert k.seg_seg_pair(*e, *f) == pytest.approx(ref, rel=1e-12, abs=1e-14)

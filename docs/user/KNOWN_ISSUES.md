@@ -4,6 +4,49 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## Not yet released: `pc="hlu"` could damage the process's memory on Apple Silicon (a defect of Apple's Accelerate); its compression is compiled
+
+- **Every version from 0.58.0 to 0.59.2, on a Mac whose numpy and scipy are built on Accelerate: a run with
+  `pc="hlu"` could crash, hang at exit, or go on with damaged memory.** That includes every `Model2D(compress=...)`
+  of 10 000 unknowns or more since 0.59.0, where it is the default. Not on Linux (CI, lxplus: OpenBLAS).
+  - *What was wrong.* The truncation of a compressed block used `numpy.linalg.qr`, which is LAPACK's `dgeqrf`. In
+    Apple's Accelerate (measured on macOS 26.5.2, M5 Pro) `dgeqrf` writes outside its buffers for about one shape
+    in four between 600 and 1500 rows: 599 x 348 is one, and a single `numpy.linalg.qr` of a random matrix of that
+    shape ends the interpreter. It does so on one thread or many, through the 32-bit and the 64-bit-integer
+    interface, and whatever workspace it is given above the unblocked minimum. Fifteen lines of C with nothing
+    but Accelerate show it: `docs/dev/accelerate_dgeqrf/dgeqrf_overrun.c`, with the numbers.
+  - *How to recognise it.* `Fatal Python error: Segmentation fault` (or `Bus error`) with `Garbage-collecting` in
+    the trace, or in an unrelated place (an import, a dictionary); a process that has finished its work and
+    spins at full load on exit; a `model._hodlr.info()["ranks_by_level"]` that differs between two identical runs.
+    The factors themselves usually came back right: the damage is to what lay behind the buffer. Rates measured
+    on 0.59.2: 4 crashes in 16 runs of the stack of 12 tapes (8843 unknowns), 2 in 60 of a stack of 6 (1445), 45 of
+    60 processes that built the 6-tape factorisation thirty times each.
+  - *Results.* GMRES stops on the true residual, so a preconditioner compressed with other ranks costs iterations
+    and not accuracy; but memory damaged at random can reach anything. **A run that ended normally and whose
+    numbers were compared with another path is as good as before; a single unchecked `pc="hlu"` run made on a Mac
+    with 0.58.0 to 0.59.2 deserves one repetition with this version or with `pc="near"`.**
+  - *The fix.* `linalg.hodlr` factorises with the pivoted routine instead (`dgeqp3`, then `dorgqr`): none of 104
+    shapes overran under the guarded allocator, and the reproducers that failed every time pass. Until you have
+    this version: `compress=dict(..., pc="near")`.
+  - *Not fixed, because it is not ours:* any other `numpy.linalg.qr`, `scipy.linalg.qr` (without `pivoting=True`)
+    or `numpy.linalg.qr` inside numba on such a machine, in your own scripts as well. The package has no other
+    call at these sizes (`em3d/volume.py` solves least-squares problems of a few unknowns). `dgesdd`, `dgetrf`,
+    `dgetri`, `dorgqr` and `dgemm` did not overrun on the same shapes; that is forty shapes each, not a proof.
+- **How this was found, since it cost a day and looked like something else.** The compiled compression (next
+  item) crashed five times in six when its blocks were compressed in threads, and not on one thread or on smaller
+  cases: so it was taken for a thread fault and a dozen things were excluded one by one (indices, the random
+  generator, BLAS threads, stack size, function pointers, the kernel functions). All of that was beside the
+  point. Two of the "clean" controls had been run too few times, and a bigger case simply makes more
+  factorisations of the fatal shapes. What settled it: the released version crashed too; the model build without
+  `pc="hlu"` never did (76 runs); the factorisation module on a saved matrix, with no compiled code in the
+  process, crashed 45 times in 60; its truncation alone on random matrices every time; then one call.
+  **A crash that comes and goes with size and load is not thereby a race: count the controls, and reduce the
+  case before reasoning about it.**
+- **The compression of `pc="hlu"` is compiled** where the entries are (`Model3D`; `Model2D` with the Cartesian
+  metric; the axisymmetric metric still goes through Python, one row at a time), and its blocks are compressed
+  in threads (`compress["threads"]`, as the H-matrices). The first model of a process pays about 3 s of
+  compilation. Numbers: `PERFORMANCE.md`, "The hierarchical factorisation". On a wound coil in 3D it still does
+  not pay against the default.
 ## 0.66.0 (the sheet field for Kc(B) with several far points per triangle: `field=dict(far_points=6, near_factor=1.0)`)
 
 The near part of `em3d.field.SheetField` stores 20 bytes for every pair of triangles closer than `near_factor` = 4
