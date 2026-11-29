@@ -87,7 +87,10 @@ Proposed order, each stage with its reference test and its runtime against the r
       only), several layers (contacts on curved faces: 0.36.0), the strand model, G1 to G7.) Periodic multi-strand cables (`surfT_pc`): G1 to G7
 - [x] 4. (0.44.0: sphere and Halbach cylinder against closed forms, coupled to sheets with the flux through holes.
       Open: the iron in the sheets' Jacobian, images, compression of the boundary operator, a cut.) 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
-- [ ] 4b. (Asked by the owner 2026-11-29: "I am sure large BEMFEM cases need iterative solve. We should do that
+- [~] 4b. (Built 2026-11-29, D32, `Iron3D(bem="hmat")`: the BEM block as H-matrices with images, GMRES with the
+      block-triangular HODLR + Robin preconditioner, inexact Newton; dense against compressed to 1e-7 on the yoke, the
+      5 mm yoke (38 608 boundary triangles) solved in 9 GB where dense needs about 55 (`PERFORMANCE.md`). Dense stays
+      the default. OPEN: the two coupling evaluations below, and the default switch. Asked by the owner 2026-11-29: "I am sure large BEMFEM cases need iterative solve. We should do that
       today.") **The 3D iron's boundary operator compressed, and its solve iterative.** Today the BEM block (single
       and double layer on Gamma) is dense, LU-factorised once and eliminated, and each Newton iteration on mu solves
       a dense system on the boundary nodes: N^2 storage and N^3 factorisation in the boundary size. To build: the two
