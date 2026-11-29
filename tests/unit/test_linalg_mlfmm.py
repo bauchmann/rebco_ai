@@ -103,3 +103,48 @@ def test_sheet_operator_with_mlfmm_far_field():
         for _C, H, *_ in [*cop.group.values(), *cop.cross]:
             H.close()
     assert np.linalg.norm(b - a) / np.linalg.norm(a) < 1e-5
+
+
+def _volume_mesh():
+    from rebco_ai.em3d.volume import TetMesh, box_tets
+
+    xe, ye = np.linspace(-6e-3, 6e-3, 9), np.linspace(-8e-3, 8e-3, 11)
+    return TetMesh(*box_tets(xe, ye, np.linspace(-1e-3, 0.0, 3)), 2e-9)
+
+
+@needs_rat
+def test_volume_operator_with_mlfmm_far_field():
+    """VolumeInductance(far="mlfmm") against far="hmat": the bulk T-formulation's L v (no images; D34 point 3)."""
+    from rebco_ai.em3d.volume import VolumeInductance
+
+    mesh = _volume_mesh()
+    X = np.random.default_rng(6).standard_normal((mesh.ndof, 2))
+    a = VolumeInductance(mesh, tol=1e-10).apply(X)
+    op = VolumeInductance(mesh, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, large_ilist=1, prec="fp64"))
+    try:
+        b = op.apply(X)
+        b0 = op.apply(X[:, 0])
+    finally:
+        op.H.close()
+    assert np.linalg.norm(b - a) / np.linalg.norm(a) < 1e-5
+    assert np.linalg.norm(b0 - a[:, 0]) / np.linalg.norm(a[:, 0]) < 1e-5
+
+
+@needs_rat
+def test_mixed_operator_with_mlfmm_far_field():
+    """MixedCompressed(far="mlfmm") against far="hmat": sheets above a volume conductor, with periodic images."""
+    from rebco_ai.em3d.mesh import rect_mesh
+    from rebco_ai.em3d.mixed import MixedCompressed
+
+    sheet = rect_mesh(np.linspace(-2e-3, 2e-3, 7), np.linspace(-6e-3, 6e-3, 13), transform=lambda p: p + np.array([0.0, 0.0, 1e-3]))
+    vol = _volume_mesh()
+    imgs = periodic_images(0.02, 1, axis=1)
+    K = np.random.default_rng(7).standard_normal((sheet.Ne + vol.Nt, 3))
+    a = MixedCompressed(sheet, vol, imgs, tol=1e-10).apply_currents(K)
+    mc = MixedCompressed(sheet, vol, imgs, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, large_ilist=1, prec="fp64"))
+    try:
+        b = mc.apply_currents(K)
+    finally:
+        for _C, H, _c in mc.group.values():
+            H.close()
+    assert np.linalg.norm(b - a) / np.linalg.norm(a) < 1e-5

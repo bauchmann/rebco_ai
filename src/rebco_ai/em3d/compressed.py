@@ -28,6 +28,20 @@ from . import operators
 from .operators import MU0
 
 
+def far_operator(far, X, images, sub=None, tol=1e-7, leaf=64, eta=1.5, threads=None, device=None, far_options=None):
+    """The far field of the point kernel on the points X with the images: ``PointHMatrix`` (far="hmat") or
+    Project-Rat's MLFMM (far="mlfmm", ``linalg.mlfmm``, an option, never the default: DECISIONS D34,
+    MLFMM_FARFIELD.md). The two have the same ``apply``, so the near correction made against the point kernel holds
+    with either. far_options: for the MLFMM (rat, num_exp, large_ilist, prec, device); device defaults to "gpu"."""
+    if far == "mlfmm":
+        from ..linalg.mlfmm import MlfmmPointOperator
+
+        return MlfmmPointOperator(X, images, sub=sub, threads=threads, **{"device": device or "gpu", **(far_options or {})})
+    if far != "hmat":
+        raise ValueError(f"far is 'hmat' or 'mlfmm', not {far!r}")
+    return PointHMatrix(X, images, leaf=leaf, eta=eta, tol=tol, threads=threads, sub=sub).to_device(device)
+
+
 @nb.njit(parallel=True, cache=True)
 def _csr_matmat(indptr, indices, data, X):
     """C X for a CSR matrix and a dense (n, k) array, rows in parallel (scipy's product is serial, and with 200
@@ -220,16 +234,10 @@ class CompressedInductance:
                  verbose=False, chunk=4000, extruded=False, needle_far=0, device=None, far="hmat", far_options=None):  # fmt: skip
         t0 = time.time()
         self.device = device
-        if far not in ("hmat", "mlfmm"):
-            raise ValueError(f"far is 'hmat' or 'mlfmm', not {far!r}")
         self.far = far
 
         def far_field(imgs, sub):
-            if far == "mlfmm":
-                from ..linalg.mlfmm import MlfmmPointOperator
-
-                return MlfmmPointOperator(mesh.cent, imgs, sub=sub, threads=threads, **{"device": device or "gpu", **(far_options or {})})
-            return PointHMatrix(mesh.cent, imgs, leaf=leaf, eta=eta, tol=tol, threads=threads, sub=sub).to_device(device)
+            return far_operator(far, mesh.cent, imgs, sub=sub, tol=tol, leaf=leaf, eta=eta, threads=threads, device=device, far_options=far_options)
 
         self.mesh, self.images = mesh, images
         Ne, diam = mesh.Ne, mesh.diam
