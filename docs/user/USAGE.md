@@ -669,6 +669,68 @@ r = records[-1]      # r["electrode_potential"]["lead"], r["contact_net_current"
 ```
 Electrodes are ideal (one potential) and current-driven; what is not there yet: `KNOWN_ISSUES.md`, 0.34.0.
 
+## The field and its derivatives to order 8 at points
+
+For field maps, harmonics, tracking codes: B and every spatial derivative of B up to a chosen order at any points,
+from everything `field_at` sums (sheet currents with the model's images, a volume conductor, the iron's reaction,
+coils, a uniform field). The derivatives are exact ones of the kernels, not differences
+(`em3d.derivatives`; DECISIONS D33).
+
+```python
+r = model.field_derivatives(x, X, order=8, tol=1e-8, B=B0, source_currents=[I], iron_state=rec["iron"], method="tree")
+r.B                      # (n, 3) tesla
+r.derivative(2, 0, 1)    # d^3 B / dx^2 dz, (n, 3), T / m^3
+r.gradient()             # (n, 3, 3): [p, a, j] = dB_a / dx_j
+r.tensor(4)              # (n, 3, 3, 3, 3, 3): the full 4th-derivative tensor (symmetric in the last four)
+r.cartesian(), r.indices # every derivative, (n, 3, 165), and the exponents (i, j, k) of each column
+r.coef                   # (n, 3, 81): per component the coefficients of the expansion about the point
+r.taylor(h)              # the expansion evaluated at x + h
+r.valid, r.dmin, r.near  # which orders were given per point; distance to the nearest element (m, and in its sizes)
+r.error_bound            # (n, order + 1): the bound of each order's relative error (at most tol where it was reached)
+r.cancellation()         # (n, order + 1): how much the elements' contributions cancel in each order
+r.residuals()            # div B, curl B and the Laplacian of the returned tensors, per order: round-off
+r.report(rep)            # into a run report, with the warning if points were refused
+```
+`VolumeModel.field_derivatives(x, X, ...)` is the same for a volume conductor alone (complex x gives complex
+results); `em3d.derivatives.iron_field_derivatives(iron, state, X, ...)` for the iron's reaction alone; for any
+other combination build a `Sources` (`sheet_sources`, `volume_sources`, `iron_sources`, `coil_sources`, `+`) and
+call `em3d.derivatives.field_derivatives`.
+
+- **`coef`** holds, per degree n, the 2 n + 1 independent numbers of the n-th derivative tensor (Laplace's equation
+  ties the (n + 1)(n + 2) / 2 Cartesian ones together): entries n^2 to (n + 1)^2 - 1, basis `kernels.solid.real_basis`.
+  `kernels.solid.cartesian` and `from_cartesian` convert either way.
+- **`tol`** is relative to the largest derivative of each order at each point (`relative_to="value"`, the
+  default): a first pass finds how much the elements' contributions cancel in every order, a second tightens the
+  work where needed. `r.error_bound` (n, order + 1) is the bound reached; `r.info["tolerance_not_reached"]` counts,
+  per order, the points where it is above `tol`: an order that vanishes there (odd orders at a centre of symmetry)
+  or cancels beyond 1e-13 / tol. `relative_to="sum"` is one pass with `tol` relative to the sum of the
+  contributions in absolute value: half the cost, and for a high order near a fine mesh a much weaker statement
+  (`r.cancellation()` says by how much, per point and order).
+- **Too near a source: refused, per order.** A point on a sheet, on a segment or inside the conductor has no
+  derivatives and is NaN in every order. A point near an element has the derivatives of the DISCRETE current, which
+  is constant per triangle and jumps at every mesh edge; the smooth current it stands for has no such jumps. So by
+  default **order k is given only from k element sizes** (the longest edge) away from every triangle and
+  tetrahedron, and NaN closer, with all higher orders. At that distance order k is within about 1 % of the smooth
+  source's on a test sphere; the table is in `KNOWN_ISSUES.md`. `r.valid[:, k]` is the mask, `r.near` the distance
+  in element sizes, and a warning (also in the run report) counts the refused points.
+  `guard=0` returns the discrete source's own derivatives everywhere off the elements; `guard=g` asks for g k sizes;
+  `guard=[...]` gives a distance per order. B itself (order 0) is given at any distance, and is exact there: closer
+  to the iron than its elements are large it is more accurate than `Iron3D.field_at`.
+- **To trust an 8th derivative near a coil, refine the mesh and compare.** The distance in element sizes is not
+  the whole story: at a fixed number of sizes the error grows as the mesh is refined (KNOWN_ISSUES).
+- Coils of segments are taken as they are, at any distance. A source that is a table (`FieldTable3D`) has no
+  derivatives: an error unless its current is zero. Points inside the iron are not detected (only its surface is
+  known here): do not ask for them.
+- **Many points, many elements: `method="tree"`.** The default, `method="direct"`, takes every element at every
+  point (about 4 microseconds per pair on one core at order 8). The tree takes far elements together as multipoles
+  of the cells of a tree, with the same exact treatment of the near ones and the same tolerance statement, and its
+  cost per point hardly grows with the number of elements: use it from a few thousand elements. Numbers in
+  `PERFORMANCE.md`. `tree=dict(p=16, leaf=16)` are its settings (degree of the multipoles, elements per leaf); they
+  change the cost, not the result. The tree is built at every call (it holds the densities): ask for all points of
+  a state in one call.
+- `far=` takes a far field of your own for point sources (an MLFMM); see the function's text and DECISIONS D33.
+- Threads: numba's (`NUMBA_NUM_THREADS`).
+
 ## Large models: compressed operators
 
 ```python

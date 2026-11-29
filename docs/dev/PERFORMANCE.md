@@ -598,6 +598,56 @@ only the largest KIND of unknown in it unless the matrix has a unit diagonal; wi
 nine times that if each entry is summed on its own (compression of the 10-turn coil: 17 s, then 4.7 s);
 compressing the blocks in threads was slower with numpy kernels (5.4 s on one thread, 10.4 s on four).
 
+## The field's derivatives at points: direct sum against the multipole tree (2026-11-29, D33)
+
+`docs/dev/profile_3d/field_derivatives_time.py`: a sphere of 100 820 flat triangles (longest edge 0.0174 R) with
+the surface current of a uniform magnetisation, points at random between 1.1 and 3 radii from the centre,
+`tol = 1e-6`, `guard=0`, 6 numba threads, Mac (ARM, 6 performance cores), the machine otherwise idle; compilation
+not timed. `method="tree"` with its defaults (p = 16, 16 elements per leaf): 171 MB, set-up 1.3 to 1.4 s at every
+call (it is in the totals).
+
+`tol` relative to each derivative (`relative_to="value"`, the default: two evaluations per point):
+
+| order | direct, 1000 points | tree, 1000 points | tree, 10 000 points | tree per point (evaluation) | direct / tree at 1000 | tree against direct |
+|---|---|---|---|---|---|---|
+| 0 | 7.4 s | 1.33 s | 1.70 s | 0.026 ms | 5.5 (290 without the set-up) | 5e-11 |
+| 4 | 32.5 s | 1.86 s | 6.44 s | 0.50 ms | 17 (65) | 1.4e-10 |
+| 8 | 78.6 s | 4.78 s | 33.9 s | 3.3 ms | 16 (24) | 1e-9 at the points the default guard gives, 6e-9 at all |
+
+Direct at 10 000 points was not run: it is linear in the points (74 s, 5.4 min and 13 min by the per-point cost).
+At order 8, 9 of 9000 point-orders are reported as not reached (`info["tolerance_not_reached"]`).
+
+The same sphere in 1 003 520 triangles (longest edge 0.0055 R), 10 000 points, tree only (the direct sum would be
+12 minutes, an hour and 2 hours by its cost per pair): set-up 14 to 16 s, 1.4 GB.
+
+| order | tree, 10 000 points | per point (evaluation) | cells / elements per point evaluation |
+|---|---|---|---|
+| 0 | 14.4 s | 0.025 ms | 35 / 0 |
+| 4 | 19.1 s | 0.45 ms | 96 / 0 |
+| 8 | 47.3 s | 3.1 ms | 244 / 62 |
+
+Ten times the elements: the same cost per point, ten times the set-up and the memory.
+
+One pass, `tol` relative to the sum of the contributions (`relative_to="sum"`):
+
+| order | direct, 1000 points | tree, 1000 points | tree, 10 000 points | tree per point | tree against direct |
+|---|---|---|---|---|---|
+| 0 | 3.5 s | 1.39 s | 1.55 s | 0.011 ms | 3e-9 |
+| 4 | 15.4 s | 1.51 s | 3.21 s | 0.17 ms | 1.8e-6 |
+| 8 | 31.1 s | 2.19 s | 8.64 s | 0.71 ms | **5.4e-4** |
+
+- **The one-pass numbers are why the default is the other one.** Both paths meet "tol times the sum in absolute
+  value" and are still 5e-4 apart in the 8th derivative, because that derivative is a 60th (median) to a 3e6th of
+  the sum on this mesh. The second pass costs 2 to 4 times and gives 1e-9.
+- **Per pair, the direct sum costs** 0.2 core-microseconds at order 0, 0.9 at order 4, 2 at order 8 (most triangles
+  are beyond the distance of the 7-point rule here; near ones cost 10 to 20 kernel evaluations each).
+- **The tree's cost per point hardly depends on the number of elements**, but does on the order: 37, 98 and 209
+  cells per point at orders 0, 4 and 8, and 0, 29 and 267 elements taken one by one (the tighter second pass opens
+  more leaves). Its set-up is what a small number of points pays: below a few hundred points on 1e5 elements, or
+  below a few thousand elements, the direct sum is as fast.
+- **Where the time of order 8 goes:** the multipole-to-point sums, (degree + 1)^2 terms per order and cell. A
+  rotation of the multipoles onto the line to the point would take them from p^2 P^2 to p^3; not built.
+
 ## The 3D iron compressed (`Iron3D(bem="hmat")`, 2026-11-29, D32)
 
 The yoke of `profile_3d/time_iron.py` (300 x 230 x 240 mm, a through hole of 96 x 170 mm, a loop of 3e5 ampere-
