@@ -49,6 +49,52 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   3D Jacobian (N4 b) is not built: on these stacks no step fell back, so nothing measured here says it pays.
   `SheetField.at_points` (fields off the sheets) is unchanged: a direct sum, exact within four lengths.
 
+### Where a material function returns the value at the edge of its range without saying so (a list; nothing changed)
+
+Asked for by the owner ("I don't know what a silent clamp is"). A *silent clamp* is this: a material law is a fit
+or a table that is valid between two limits (4 K and 300 K, say). Asked for a value outside, the function does
+not fail and does not warn: it quietly uses the nearest limit instead and returns the value THERE. A run that
+leaves the range then goes on with a property that is frozen, and nothing in the output says so. D11 asks that
+such places be known. They are, in `rebco_ai.materials` as of this version (no Ic fit function is touched by
+this list; `senatore`, `rri`, `pracht` and the fitters are the fitting session's and are not audited here):
+
+| function | valid | outside it | when it matters |
+|---|---|---|---|
+| `copper.cv_cu` (heat capacity of copper) | 4 to 300 K | the 4 K value below (the `Copper` law then scales it by T / 4, so it does go to zero), the 300 K value above | a quench that heats copper above 300 K: the heat capacity stops rising, the temperature is overestimated (conservative) |
+| `copper.k_cu_nist` (thermal conductivity of copper) | 4 to 300 K, RRR 50 to 500 | the edge value in T; a copper of RRR 30 gets the RRR 50 curve, one of RRR 1000 the RRR 500 curve | low-RRR stabiliser (conduction overestimated: optimistic); above 300 K |
+| `copper.rho_cu` (resistivity of copper) | 1 K upwards | below 1 K the 1 K value (harmless: it is flat there) | never in practice |
+| `copper.rho_cu`, magnetoresistance | field above about 0.03 rho / 1.55e-8 T | NOT a clamp: continued as B^2 towards zero field, said in the function's text | |
+| `thermal.NistPoly.k` (G10, Kapton, stainless steel, ... : NIST fits) | 4 to 300 K | the edge value | insulation above 300 K in a quench: conductivity frozen |
+| `thermal.NistPoly` heat capacity | 4 to 300 K | T^3 below 4 K (a continuation, not a clamp); the 300 K value above | above 300 K, as copper |
+| `thermal.Hastelloy.k` | measured 4 to 200 K | **above 200 K the 200 K value is held** (below 4 K the paper's own law) | see the open point below |
+| `thermal.Hastelloy` heat capacity | tabulated 1 to 400 K | the edge value (said in its text) | above 400 K |
+| `thermal.Law.h` (enthalpy, every material) | the table 1 to 1000 K | the edge value: above 1000 K no more enthalpy is stored | a run that reaches 1000 K has other problems |
+| `critical_current.KcTable` (Kc from a user's table) | the table's fields | the first and the last field's value are held; said in its text and its source line | a field above the table's last: Kc stops falling (optimistic) |
+| `critical_current.KcOfT` (Kc between models at several temperatures) | the lowest to the highest temperature given | the first model below, the last above; said in its text | above the highest temperature the conductor keeps the critical current it had there: put a model that is nearly zero at the top |
+| `critical_current.KcLinearT` (linear Ic(T) to Tc) | T0 to Tc | no more than the T0 value below T0; a floor of 1e-4 of it above Tc (so that the solver has no division by zero) | below T0 the gain in Ic on cooling is not counted (conservative) |
+| `critical_current.fleiter_jc` | below the irreversibility field | B / B_irr is held at 0.999999: Jc goes to (nearly) zero, which is the physics | |
+| `sheet.KcFromFit`, `Bfloor` | fields above `Bfloor` (default 1 mT) | below it the fit is evaluated AT `Bfloor`: measured fits rise steeply towards zero field | every run: the sheet's own low-field regions; it is a stated parameter, in the run report |
+| `sheet.PowerLawFitN`, n value | `nmin` to `nmax` (3 to 60) | n is held at the limit; `n_clipped` / `n_seen` count how often | where the count is large the creep rate is the limit's, not the data's |
+| `sheet.PowerLaw`, above `xmax` Kc (3 Kc) | | continued as a straight line (not a clamp; for Newton iterates only) | |
+| `bh.BHCurve` | the table's B | beyond the last point continued with the last segment's slope (not held) | deep saturation: check the last points of the curve |
+
+**The open point on Hastelloy's thermal conductivity.** The source (Lu, Choi and Zhou, J. Appl. Phys. 103, 064908,
+2008) measured it from 4 to 200 K, with +-20 % as the authors' own estimate, and could not measure above 200 K
+(radiation losses in their set-up). The code holds the 200 K value (10.6 W/(m K)) from there up. By the paper's
+own curves that is low by an unknown amount: the measured total and its electronic part are both still rising at
+200 K. How low is NOT known here: no second source was looked up for this list (the alloy maker's data sheet
+gives room-temperature and higher values, and whether they join the measured curve at 200 K has to be checked,
+not assumed). It matters for one kind of run: a quench or a normal zone in which the substrate goes above 200 K and conducts heat along the tape. The
+choices, for the owner: (a) leave it and keep it documented (conservative for hot spots: less heat is carried
+away); (b) continue it with a stated high-temperature source (the alloy maker's data sheet), marked as a second
+source; (c) raise an error or a warning above 200 K. Nothing is changed until that is decided.
+
+**What is not on this list because it already says so at run time:** nothing does. None of the functions above
+warns or counts when it is evaluated outside its range, except `PowerLawFitN` (its counters). A run report
+records each law's stated range (`T_range`, the source's validity line), not whether the run stayed inside it.
+Recording the temperature and field range a run actually visited, next to each law's stated range, would close
+that without touching any function; it is not built.
+
 ## 0.56.2 (the T² cable's stations by the slope of the notch edge)
 
 Asked for by the cable project (its request 9, the owner's wish): `t2_paths` put a row 2 um long across every wall
