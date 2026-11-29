@@ -635,7 +635,20 @@ thresholds, B deciding whether the work goes on.
   which has no energy (it is not symmetric), but the row's interaction counted on one side: half the periodic and
   half the isolated kernel. Measured, it is better than periodic cells everywhere (2.1 % against 4.8 % in loss on
   the decoupled finite tape).
-- The cell's own field in Kc is agreed and not built: the first build has a constant Kc.
+- The cell's own field in Kc is agreed and not built: the first build has a constant Kc. (Built in 0.74.0.)
+- **The same agreement reached the coordinating session ("agreed"), with one amendment of that session's, which
+  it reads as included:** design S has exactly five filaments per tape, the note's own lower limit for a
+  continuum across the tape. So by default the macro mesh lines sit on the groove centres, one row of elements
+  per filament: Tm at a groove node is then the groove's value and the filaments' net currents are the
+  differences of the unknowns. Coarsening across several filaments per element stays an option for tapes of many
+  filaments, and case B measures both.
+  - As built: the tests of case B have one column per filament, and `striated.cells_across` is the option
+    (0.77.0). Both measured (`ANISOTROPIC_SHEET.md` sections 10 and 14): on ten filaments, three to ten columns
+    give the same loss where the filaments are decoupled; where the grooves conduct well five columns are 4 %
+    low and three 14 %.
+  - Not built as a default: nothing in the tool makes the mesh. One column per filament is a choice of the
+    caller's mesh (`helical_tapes(nfil=1, wf=tape_width, cf=number_of_filaments)` puts the lines at equal
+    spacing, which is the groove centres to half a groove's width, 5 to 9 um).
 
 
 
