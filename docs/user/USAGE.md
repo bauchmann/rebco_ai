@@ -729,6 +729,44 @@ call `em3d.derivatives.field_derivatives`.
   change the cost, not the result. The tree is built at every call (it holds the densities): ask for all points of
   a state in one call.
 - `far=` takes a far field of your own for point sources (an MLFMM); see the function's text and DECISIONS D33.
+
+### In 2D
+
+```python
+r = model.field_derivatives(x, px, py, order=8)      # Model2D, either metric; guard=, t=, iron_state= as in 3D
+```
+**Cartesian:** exact closed forms, no tolerance (DECISIONS D35). The result is a `FieldDerivatives2D`:
+
+```python
+r.coef                   # (n, 9) complex: (B_y + i B_x)(z + dz) = sum_k coef[:, k] dz^k, z = x + i y
+r.B                      # (n, 2): Bx, By
+r.derivative(2, 1)       # d^3 (Bx, By) / dx^2 dy
+r.multipoles(R_ref)      # B_n + i A_n about each point at R_ref, n = 1 ... 9: the convention of model.harmonics
+r.taylor(dz), r.valid, r.dmin, r.near, r.cancellation(), r.error_bound
+```
+The Taylor coefficients ARE the multipoles about the point (about the aperture's centre they are
+`model.harmonics`), so a field map with derivatives is a map of local multipoles. Mirror and sector images and
+the iron's reaction are included; a uniform `Bext` enters order 0 when `t` is given; an applied potential `aext`
+has no derivatives here and is an error.
+
+**Axisymmetric:** the points are (z, r) and the result is the 3D `FieldDerivatives` at (r, 0, z): components 0 and
+2 are B_r and B_z, `r.derivative(i, 0, k)` is d^(i+k) / dr^i dz^k, and the y derivatives carry what the 1/r terms
+would. `tol`, `relative_to`, `guard` as in 3D. Points on the axis are ordinary points.
+
+A solenoid in space (tilted, off-centre, together with 3D sources): its sheets as bands about any axis,
+
+```python
+from rebco_ai.em3d.derivatives import axisymmetric_sources, field_derivatives
+src = axisymmetric_sources(model2d, x, iron_state=st, origin=(0, 0, 0.5), axis=(0.015, 0, 1))   # + other Sources
+r = field_derivatives(src, X, order=8, tol=1e-8)        # X (n, 3) anywhere in the air
+```
+or directly `Sources().add_bands(zr1, zr2, K=..., origin=, axis=)` for a winding given as segments (z, r) of the
+meridian plane with a sheet current density.
+
+- **Near a band's surface only the low orders can be had** (KNOWN_ISSUES): from one band length away every order
+  is reached; closer, with the guard off, the high orders are reported as not reached. B itself is exact at any
+  distance.
+- Bands are taken one by one (no tree for them): about 0.1 ms per band and point at order 8 on one core.
 - Threads: numba's (`NUMBA_NUM_THREADS`).
 
 ## Large models: compressed operators

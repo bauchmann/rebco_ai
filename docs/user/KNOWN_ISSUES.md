@@ -4,6 +4,47 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.65.0 (the field's derivatives in 2D, both metrics: `Model2D.field_derivatives`; bands as 3D sources; D35)
+
+- **Cartesian: exact, and the result is another class.** `FieldDerivatives2D` holds the Taylor coefficients of
+  B_y + i B_x about each point (closed forms; round-off only, times the cancellation). It has no `tol`.
+- **Axisymmetric: just above a band only the low orders can be had.** The high orders of a surface integral
+  cancel there by (band length / distance)^order, 4e13 at 0.02 lengths for degree 9, and double precision does not
+  hold that. From one band length away every order is reached to `tol`. Closer, with `guard=0`:
+  at 0.1 lengths and tol = 1e-9 orders 0 to 2 are reached and orders 4 to 8 are counted in
+  `info["tolerance_not_reached"]` with their bound in `error_bound` (measured error 300 tol at order 8). The
+  default guard (order k from k lengths) never gives such an order. B itself is exact at any distance. A flat
+  triangle of the 3D sources has no such limit (its orders come from its edges).
+- **The refusal rule in 2D rests on a uniform mesh.** The artefact of a density that is constant per element
+  falls off exponentially with the distance in element lengths when the elements are equal (measured on a
+  cos(theta) shell of 60 to 960 segments and on a sphere of 30 and 120 bands, against the dipole;
+  `docs/dev/profile_3d/field_derivatives_convergence.py mesh2d`):
+
+  | distance in element lengths | order 1 | 2 | 4 | 8 |
+  |---|---|---|---|---|
+  | 1 | 2e-3 | 5e-2 to 0.6 | 11 to 3e4 | 8e4 to 8e12 |
+  | 2 | 4e-6 to 1e-5 | 2e-4 to 1e-3 | 5e-2 to 56 | 330 to 2e10 |
+  | 4 | 2e-11 to 8e-10 | 3e-9 to 2e-8 | 3e-6 to 3e-4 | 2e-2 to 7e4 |
+  | 8 | round-off | round-off | 1e-14 to 5e-12 | 4e-9 to 2e-6 |
+
+  (Cartesian; the ranges are 60 to 960 segments: as in 3D, at a fixed number of lengths a finer mesh is WORSE at
+  high order.) On the diagonal, order k at k lengths, the error is 3e-3 or better; the axisymmetric sphere of 120
+  bands gives 2e-4, 2e-6 and 6e-9 at k = 2, 4, 8. A graded mesh has no such law: there the 3D table (about 1 %) is the guide.
+- **Bands are taken one by one**, also with `method="tree"` (the tree holds triangles, tetrahedra and segments):
+  about 0.1 ms per band and point at order 8 on a core. For points near the axis of a long winding an expansion
+  about the axis would be far cheaper; not built (ROADMAP).
+- **`error_bound` is on the safe side by orders of magnitude where the trapezoid rule applies** (the measured
+  errors are 1e-3 of it and less): an order reported as not reached at the centre of a solenoid, where the odd
+  orders vanish and the high even ones are small against a single band's, is usually good.
+- **Found on the way: `kernels.ring.seg_field_axi` loses accuracy close to a band.** Against the band element,
+  which does not move from tol = 1e-11 to 1e-13: 8e-10 at 0.3 band lengths with order 16 (7e-6 with order 8, the
+  order `field_matrix_axi` uses for near pairs), and 1e-3 at 0.02 lengths at order 16 (3e-5 at order 64). At 2
+  lengths it is at round-off. `field_at` and the field for Kc(B) at a neighbouring band's centroid (one length or
+  more) are not affected; a field map right next to a winding is. `model.field_derivatives(..., order=0)` is exact
+  there. Not changed here.
+- An applied potential (`aext`, a table) has no derivatives: an error if `t` is given. The axisymmetric iron's
+  double layer goes through its own quadrature in `field_at` (1e-7); here it is exact for the boundary data.
+
 ## 0.64.0 (the near part of the sheet field for Kc(B) is built by compiled, parallel passes)
 
 Until 0.63.0 `em3d.field.SheetField.__init__` (built at the first `update_kc` of a `Model3D` with the self field
