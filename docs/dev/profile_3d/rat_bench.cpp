@@ -1,10 +1,12 @@
 // Project-Rat's MLFMM on the same N point sources and targets as PointHMatrix: the benchmark's RAT side.
 //
-//   rat_bench IN OUT cpu|gpu NUM_EXP NUM_REFINE REPS [LARGE_ILIST -1|0|1] [VERBOSE 0|1]
-//   rat_bench IN OUT direct
+//   rat_bench IN OUT cpu|gpu NUM_EXP NUM_REFINE REPS [LARGE_ILIST -1|0|1] [VERBOSE 0|1] [FIELD A|B]
+//   rat_bench IN OUT direct 0 0 0 -1 0 [FIELD A|B]
 //
 // IN: int64 n, then X (n x 3, C order, metres), then Q (n x 3, C order). OUT: the field, n x 3 doubles, as
 // sum_{j != i} Q_j / |x_i - x_j| (RAT's 'A' divided by mu0 / 4 pi, so that it is the H-matrix's product).
+// FIELD B: the Biot-Savart field instead, sum_{j != i} Q_j x (x_i - x_j) / |x_i - x_j|^3 (RAT's 'B' divided by
+// mu0 / 4 pi): what em3d.field.SheetField's tree computes for Kc(B), sources and targets the same points.
 // Prints one line of JSON: set-up, first product, mean of REPS products after set_currents, peak RSS.
 //
 // The sources are RAT's point-current elements (CurrentSources with the van Lanen kernel off: A = 1e-7 I dR /
@@ -51,6 +53,7 @@ int main(int argc, char **argv) {
 	const int reps = argc > 6 ? std::atoi(argv[6]) : 5;
 	const int large_ilist = argc > 7 ? std::atoi(argv[7]) : -1;
 	const int verbose = argc > 8 ? std::atoi(argv[8]) : 0;
+	const char field = argc > 9 ? argv[9][0] : 'A';
 
 	std::ifstream f(in, std::ios::binary);
 	long long n = 0;
@@ -82,7 +85,7 @@ int main(int argc, char **argv) {
 	auto src = rat::fmm::CurrentSources::create(Rs, dRs, Is, eps);
 	src->set_van_Lanen(false);
 	auto tar = rat::fmm::MgnTargets::create(Rs);
-	tar->set_field_request('A');
+	tar->set_field_request(field);
 	auto mlfmm = rat::fmm::Mlfmm::create(src, tar);
 	auto st = mlfmm->settings();
 	const bool gpu = mode == "gpu";
@@ -122,15 +125,15 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 
-	const arma::Mat<fltp> A = tar->get_field('A');
+	const arma::Mat<fltp> A = tar->get_field(field);
 	std::vector<double> Y(3 * n);
 	for (long long i = 0; i < n; i++)
 		for (int k = 0; k < 3; k++) Y[3 * i + k] = A(k, i) / 1e-7;
 	std::ofstream g(out, std::ios::binary);
 	g.write(reinterpret_cast<const char *>(Y.data()), 8 * 3 * n);
 
-	std::printf("{\"mode\": \"%s\", \"n\": %lld, \"num_exp\": %d, \"num_refine\": %g, \"large_ilist\": %d, \"setup_s\": %.6f, "
+	std::printf("{\"mode\": \"%s\", \"field\": \"%c\", \"n\": %lld, \"num_exp\": %d, \"num_refine\": %g, \"large_ilist\": %d, \"setup_s\": %.6f, "
 	            "\"first_s\": %.6f, \"product_s\": %.6f, \"reps\": %d, \"peak_rss_mb\": %.1f, \"sizeof_fltp\": %d}\n",
-	            mode.c_str(), n, num_exp, num_refine, large_ilist, t_setup, t_first, t_rep, reps, peak_rss_mb(), (int)sizeof(fltp));
+	            mode.c_str(), field, n, num_exp, num_refine, large_ilist, t_setup, t_first, t_rep, reps, peak_rss_mb(), (int)sizeof(fltp));
 	return 0;
 }
