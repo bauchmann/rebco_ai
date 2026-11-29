@@ -108,8 +108,6 @@ def test_endless_tape_against_the_resolved_model():
     Tr = ref["T"][: 9 * nf]  # the first row of the resolved mesh: 8 elements and a groove per filament
     grooves = np.array([0.0] + [0.5 * (Tr[9 * k - 1] + Tr[9 * k]) for k in range(1, nf)] + [0.0])
     assert np.abs(Tm - grooves).max() < 0.05 * np.abs(grooves).max()
-    with pytest.raises(NotImplementedError):
-        StriatedSheet(Model3D(macro, LAW, images=img, compress={}), FilamentCell(wf, g), (0.0, 1.0, 0.0), KC)
 
 
 @pytest.mark.parametrize("Rg", [1e-6, 1e-4])
@@ -165,3 +163,27 @@ def test_kc_of_the_field_at_every_point_of_the_filaments(amp):
     const = StriatedSheet(Model3D(macro, law, images=img), cells, (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
     const.run(Bf, 1.25, 0.01)
     assert abs(const.Q / ref - 1.0) > 0.2
+
+
+def test_compressed_model_gives_the_dense_result():
+    """With ``Model3D(compress=...)`` nothing is a matrix: the inductance, the field at the centroids and the
+    cells' moments on the nodes are products, and the Newton systems go to flexible GMRES with a sparse LU of the
+    near inductance and the law's tangent as preconditioner (0.75.0). The finite tape of six filaments to
+    t = 0.5: loss, moment and state against the dense path, asked 1e-6 (measured 3e-9, 3e-11, 3e-11; the Newton
+    corrections are solved to 1e-7). No GMRES failure, at most 10 iterations per Newton system (measured 6.4),
+    one factorisation for the 50 steps."""
+    nf, wf, g = 6, 0.3e-3, 0.02e-3
+    ye = np.linspace(-3e-3, 3e-3, 25)
+    Bf = lambda t: np.array([0.0, 0.0, MU0 * KC * np.sin(2 * np.pi * t)])
+    macro, edge = _tape(nf, wf, g, ye, False, 1e-4)[2:]
+    out = []
+    for comp in (None, dict(tol=1e-8)):
+        ss = StriatedSheet(Model3D(macro, LAW, compress=comp), [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
+        ss.run(Bf, 0.5, 0.01)
+        out.append(ss)
+    dense, comp = out
+    assert not comp.dense and dense.dense
+    assert comp.Q == pytest.approx(dense.Q, rel=1e-6) and comp.moment()[2] == pytest.approx(dense.moment()[2], rel=1e-6)
+    assert np.abs(comp.x - dense.x).max() < 1e-6 * np.abs(dense.x).max()
+    st = comp.stats
+    assert st["gmres_failures"] == 0 and st["gmres"] <= 10 * st["newton"] and st["factorisations"] <= 2

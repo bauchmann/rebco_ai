@@ -4,6 +4,14 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.75.0 (EXPERIMENTAL `em3d.striated`: on compressed models)
+
+- `StriatedSheet` takes a `Model3D(compress=...)`: nothing is a matrix, the Newton systems go to GMRES. The same
+  results as the dense path to 3e-9 on the test tape. Until 0.74.0 a compressed model was refused.
+- Not measured at a size where it matters (the test has 115 unknowns). The preconditioner is the model's near
+  inductance; `pc="hlu"` is not used by it.
+- Still implicit Euler at a fixed step, straight tapes, no report.
+
 ## 0.74.0 (EXPERIMENTAL `em3d.striated`: Kc(B, angle) at every point of the filaments)
 
 - `StriatedSheet(model, cells, s_dir, R_groove=...)` without `Kc=` takes the model's law: Kc in the applied

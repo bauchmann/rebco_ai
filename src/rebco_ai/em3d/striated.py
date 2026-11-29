@@ -2,7 +2,7 @@
 # Copyright (C) 2026 CERN
 """A striated tape as an anisotropic sheet with a filament cell (docs/dev/ANISOTROPIC_SHEET.md, DECISIONS D38).
 
-EXPERIMENTAL: a first build, dense models only, implicit Euler. Kc a constant, or the model's Kc(B, angle) at
+EXPERIMENTAL: a first build, implicit Euler at a fixed step; dense or on a compressed model (0.75.0). Kc a constant, or the model's Kc(B, angle) at
 every point of every filament (0.74.0).
 Its place is the verification of the formulation (cases A and B of that note), not a production run.
 
@@ -281,8 +281,8 @@ class CellStates:
 
 
 class StriatedSheet:
-    """The macro problem of ANISOTROPIC_SHEET.md on the operators of a dense ``Model3D`` (its mesh is the tape
-    without grooves; its laws are not used). One cell per macro triangle.
+    """The macro problem of ANISOTROPIC_SHEET.md on the operators of a ``Model3D``, dense or compressed (its mesh
+    is the tape without grooves; its laws are used only with Kc=None). One cell per macro triangle.
 
     cells, index: as for ``CellStates``. s_dir (3,) or (Ne, 3): the filaments' direction. Kc (Ne,) or a number:
     the sheet critical current density of the filaments (A/m), with n and Ec of the power law; or Kc=None: the
@@ -298,8 +298,13 @@ class StriatedSheet:
     def __init__(self, model, cells, s_dir, Kc=None, n=25.0, Ec=1e-4, R_groove=1e-4, index=None, kc_passes=2, kc_tol=1e-3):
         import scipy.sparse as sp
 
-        if model.M is None or model.npsi or model.nvol:
-            raise NotImplementedError("StriatedSheet: a dense Model3D of sheets without contacts or volume (first build)")
+        if model.npsi or model.nvol:
+            raise NotImplementedError("StriatedSheet: a Model3D of sheets without contacts or volume (first build)")
+        # dense: the model has its inductance as a matrix, and the Newton systems are factorised. Otherwise
+        # (``compress=``) everything is a product: the inductance, the field at the centroids, the cells' moments on
+        # the nodes; the Newton systems go to flexible GMRES, preconditioned by a sparse LU of the near inductance
+        # with the law's tangent for the macro unknowns and by the identity for the cells' normal field.
+        self.dense = model.M is not None
         m = model.mesh
         self.model, self.Ne, self.N, self.Nd = model, m.Ne, model.N, model.N + model.nt
         self.cs = CellStates(cells, m.Ne, index)
@@ -328,21 +333,43 @@ class StriatedSheet:
         # the cells' moment densities on the nodes (area-weighted mean of the triangles around a node), then as
         # unknowns of the model: least squares against T = Q x, the rim staying at zero
         A3 = sp.csr_matrix((np.repeat(m.area / 3.0, 3), (m.t.ravel(), np.repeat(np.arange(m.Ne), 3))), shape=(m.N, m.Ne))
-        avg = sp.diags(1.0 / np.maximum(np.asarray(A3.sum(axis=1)).ravel(), 1e-300)) @ A3
-        Qf = model.Q[:, : model.nT].toarray()
-        self.Pm = np.zeros((self.Nd, m.Ne))
-        self.Pm[: model.nT] = np.linalg.pinv(Qf) @ avg.toarray()
-        # the normal flux density at the centroids per unit of the state
-        Sn = np.zeros((m.Ne, self.Nd))
-        for j in range(self.Nd):
-            e = np.zeros(self.Nd)
-            e[j] = 1.0
-            Sn[:, j] = np.sum(model.self_field_at_centroids(e) * m.n, axis=1)
-        self.Sn = Sn
+        avg = (sp.diags(1.0 / np.maximum(np.asarray(A3.sum(axis=1)).ravel(), 1e-300)) @ A3).tocsr()
+        Qf = model.Q[:, : model.nT].tocsc()
+        import scipy.sparse.linalg as spla
+
+        self._QtQ = spla.splu((Qf.T @ Qf + 1e-14 * sp.eye(model.nT)).tocsc())
+        self._QtA = (Qf.T @ avg).tocsr()
+        self._area = m.area
+        if self.dense:
+            self.Pm = np.zeros((self.Nd, m.Ne))
+            self.Pm[: model.nT] = self._QtQ.solve(self._QtA.toarray())
+            # the normal flux density at the centroids per unit of the state
+            Sn = np.zeros((m.Ne, self.Nd))
+            for j in range(self.Nd):
+                e = np.zeros(self.Nd)
+                e[j] = 1.0
+                Sn[:, j] = np.sum(model.self_field_at_centroids(e) * m.n, axis=1)
+            self.Sn = Sn
+        self.krylov = dict(eta=1e-7, m=200)
+        self._lu = None
         self.x_eff = np.zeros(self.Nd)
         self.Bn = np.zeros(m.Ne)
-        self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0)
+        self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0)
         self._kc_ready = False
+
+    def _P(self, mc):
+        """The cells' moment densities mc (Ne,) as a state of the model (Nd,): on the nodes, the rim at zero."""
+        if self.dense:
+            return self.Pm @ mc
+        out = np.zeros(self.Nd)
+        out[: self.model.nT] = self._QtQ.solve(self._QtA @ mc)
+        return out
+
+    def _field_n(self, v):
+        """The normal flux density at the centroids of the state v (Nd,)."""
+        if self.dense:
+            return self.Sn @ v
+        return np.sum(self.model.self_field_at_centroids(v) * self.model.mesh.n, axis=1)
 
     def _eval(self, x, dBn, dt):
         g = self.model.g(x)
@@ -357,10 +384,10 @@ class StriatedSheet:
         _, Ky, out, sens = self._eval(x, Bn - self.Bn, dt)
         rho_y = self.rho_groove + out[:, 3]
         Eg = out[:, 0][:, None] * self.y - (rho_y * Ky)[:, None] * self.s
-        xe = x + self.Pm @ out[:, 1]
+        xe = x + self._P(out[:, 1])
         Mx, F = model.Mv(xe - self.x_eff)[:N] / dt, model._F(Eg)[:N]
         r1 = Mx + F + rhs0[:N]
-        r2 = Bn - Bn_a - self.Sn @ xe
+        r2 = Bn - Bn_a - self._field_n(xe)
         s1 = np.linalg.norm(Mx) + np.linalg.norm(F) + np.linalg.norm(rhs0[:N]) + 1e-300
         s2 = np.linalg.norm(Bn - self.Bn) + 1e-9 * np.linalg.norm(Bn) + 1e-300
         return r1, r2, s1, s2, out, sens, rho_y, Ky
@@ -391,7 +418,7 @@ class StriatedSheet:
             Km, Ky = np.sum(g * self.y, axis=1), -np.sum(g * self.s, axis=1)
             keep = self.cs.theta, self.cs.A
             out, _ = self.cs.step(Km, Ky, Bn - self.Bn, dt, self.Kc, self.Ec, self.nexp, commit=True)
-            Kc_new = self._kc_at(np.asarray(B_new, float), x + self.Pm @ out[:, 1], self.cs.own_field())
+            Kc_new = self._kc_at(np.asarray(B_new, float), x + self._P(out[:, 1]), self.cs.own_field())
             self.cs.theta, self.cs.A = keep
             self.stats["kc_passes"] += 1
             # the last pass stands with the Kc it was solved with; so does one whose Kc hardly moves
@@ -405,7 +432,7 @@ class StriatedSheet:
         self.stats["cell_fail"] += int(np.sum(out[:, 4] < 0))
         self.P_cell, self.Mc = out[:, 2], out[:, 1]
         self.Q += dt * float(np.sum(m.area * (out[:, 2] + self.rho_groove * Ky * Ky)))
-        self.x_eff, self.Bn = x + self.Pm @ out[:, 1], Bn
+        self.x_eff, self.Bn = x + self._P(out[:, 1]), Bn
         if self.kc_law:
             self.Kc = Kc_new
         self.t += dt
@@ -420,22 +447,28 @@ class StriatedSheet:
             x[N:] = I_new
         rhs0 = model.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
         Bn_a = m.n @ np.asarray(B_new, float)
-        Bn = Bn_a + self.Sn @ (x + self.x_eff - np.asarray(x_old, float))
-        Gy, Gs, Sn, PmN = self.Gy[:, :N], self.Gs[:, :N], self.Sn[:, :N], self.Pm[:N]
+        Bn = Bn_a + self._field_n(x + self.x_eff - np.asarray(x_old, float))
+        Gy, Gs = self.Gy[:, :N], self.Gs[:, :N]
+        if self.dense:
+            Sn, PmN = self.Sn[:, :N], self.Pm[:N]
         r1, r2, s1, s2, _, sens, rho_y, _ = self._residual(x, Bn, dt, rhs0, Bn_a)
         merit = lambda a, b, sa, sb: math.hypot(np.linalg.norm(a) / sa, np.linalg.norm(b) / sb)
         f0, ok = merit(r1, r2, s1, s2), False
+        tol = tol if self.dense else max(tol, 30.0 * self.krylov["eta"])  # the inexact corrections' own floor
         for _ in range(maxit):
             if f0 < tol:
                 ok = True
                 break
-            dMc_x, dE0_x = Gy.multiply(sens[:, 1][:, None]).toarray(), Gy.multiply(sens[:, 0][:, None]).toarray()
-            J = np.zeros((N + Ne, N + Ne))
-            J[:N, :N] = model.M @ (np.eye(N) + PmN @ dMc_x) / dt + Gy.T @ (m.area[:, None] * dE0_x) + (Gs.T @ Gs.multiply((m.area * rho_y)[:, None])).toarray()
-            J[:N, N:] = model.M @ (PmN * sens[:, 3][None, :]) / dt + (Gy.T.multiply((m.area * sens[:, 2])[None, :])).toarray()
-            J[N:, :N] = -Sn - Sn @ PmN @ dMc_x
-            J[N:, N:] = np.eye(Ne) - (Sn @ PmN) * sens[:, 3][None, :]
-            d = np.linalg.solve(J, -np.concatenate([r1, r2]))
+            if self.dense:
+                dMc_x, dE0_x = Gy.multiply(sens[:, 1][:, None]).toarray(), Gy.multiply(sens[:, 0][:, None]).toarray()
+                J = np.zeros((N + Ne, N + Ne))
+                J[:N, :N] = model.M @ (np.eye(N) + PmN @ dMc_x) / dt + Gy.T @ (m.area[:, None] * dE0_x) + (Gs.T @ Gs.multiply((m.area * rho_y)[:, None])).toarray()
+                J[:N, N:] = model.M @ (PmN * sens[:, 3][None, :]) / dt + (Gy.T.multiply((m.area * sens[:, 2])[None, :])).toarray()
+                J[N:, :N] = -Sn - Sn @ PmN @ dMc_x
+                J[N:, N:] = np.eye(Ne) - (Sn @ PmN) * sens[:, 3][None, :]
+                d = np.linalg.solve(J, -np.concatenate([r1, r2]))
+            else:
+                d = self._krylov_step(dt, r1, r2, s1, s2, sens, rho_y, Gy, Gs)
             self.stats["newton"] += 1
             lam = 1.0
             while True:
@@ -450,6 +483,51 @@ class StriatedSheet:
         if not ok:
             raise RuntimeError(f"StriatedSheet.step: no convergence in {maxit} iterations at t = {self.t + dt:g} (residual {f0:.1e})")
         return x, Bn
+
+    def _krylov_step(self, dt, r1, r2, s1, s2, sens, rho_y, Gy, Gs):
+        """The Newton correction (dx, dBn) by flexible GMRES on the products: the rows scaled by the residuals'
+        own scales, preconditioned from the right by a sparse LU of M_near / dt + the law's tangent on the macro
+        unknowns and by the identity on the cells' field. The LU is kept while GMRES needs fewer than 60
+        iterations with it."""
+        import scipy.sparse as sp
+        import scipy.sparse.linalg as spla
+
+        from ..linalg.gmres import fgmres
+
+        model, N, A = self.model, self.N, self._area
+        pad = np.zeros(self.Nd)
+
+        def op(v):
+            dx, db = v[:N], v[N:]
+            gy = Gy @ dx
+            dMc, dE0 = sens[:, 1] * gy + sens[:, 3] * db, sens[:, 0] * gy + sens[:, 2] * db
+            pad[:N] = dx
+            dxe = pad + self._P(dMc)
+            top = model.Mv(dxe)[:N] / dt + Gy.T @ (A * dE0) + Gs.T @ (A * rho_y * (Gs @ dx))
+            return np.concatenate([top / s1, (db - self._field_n(dxe)) / s2])
+
+        def factor():
+            Jl = (Gy.T @ sp.diags(A * sens[:, 0]) @ Gy + Gs.T @ sp.diags(A * rho_y) @ Gs).tocsc()
+            self._lu = (spla.splu((model.Mn / dt + Jl).tocsc()), dt)
+            self.stats["factorisations"] += 1
+
+        if self._lu is None or abs(self._lu[1] / dt - 1.0) > 0.2:
+            factor()
+        rhs = -np.concatenate([r1 / s1, r2 / s2])
+        pre = lambda v: np.concatenate([self._lu[0].solve(s1 * v[:N]), s2 * v[N:]])
+        y, its, ok, _ = fgmres(op, pre, rhs, self.krylov["eta"], self.krylov["m"], atol=1e-13 * np.linalg.norm(rhs) + 1e-300)
+        self.stats["gmres"] += its
+        if not ok or its > 60:
+            factor()
+            if not ok:
+                y, its, ok, _ = fgmres(op, pre, rhs, self.krylov["eta"], self.krylov["m"], atol=1e-13 * np.linalg.norm(rhs) + 1e-300)
+                self.stats["gmres"] += its
+        if not ok:
+            self.stats["gmres_failures"] += 1
+            import warnings
+
+            warnings.warn(f"StriatedSheet: GMRES did not reach {self.krylov['eta']:g} in {self.krylov['m']} iterations; the Newton correction is inexact.", stacklevel=3)
+        return y
 
     def run(self, B, t_end, dt, currents=None):
         """Uniform steps of dt from the present state to t_end. B: t -> (3,). Returns the last x."""

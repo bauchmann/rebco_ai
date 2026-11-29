@@ -233,3 +233,20 @@ temperature; a critical-current fit of a real tape has not been run (the Kim law
 **Next:** the macro model inside `Model3D` (compressed operators, BDF2), then the element-to-cell assignment on
 a helical mesh and case C.
 
+## 12. On a compressed model (0.75.0)
+
+`StriatedSheet` on a `Model3D(compress=...)` holds no matrix: the inductance, the normal field at the centroids
+(the model's field evaluation) and the cells' moments on the nodes (a sparse solve) are products. The Newton
+system on the macro unknowns and the cells' field goes to flexible GMRES, its rows scaled by the residuals' own
+scales, preconditioned by the model's near inductance with the law's tangent (a sparse LU, kept across steps)
+and by the identity on the cells' field. One product costs one product with the inductance and one field
+evaluation.
+
+The finite tape of six filaments, 50 steps: the same loss, moment and state as the dense path to 3e-9, 3e-11
+and 3e-11 (with a Kim law 7e-9, 1e-8, 1e-6); 6.4 GMRES iterations per Newton system (6.0 with the Kim law), one
+factorisation, no failure.
+
+**Still the first build's:** implicit Euler at a fixed step; the macro model is a class beside `Model3D`, not a
+region type inside it (no contacts, no volume, no pd Newton, no run report). Not measured on a mesh large enough
+for the compression to matter.
+
