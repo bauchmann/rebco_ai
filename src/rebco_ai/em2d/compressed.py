@@ -32,10 +32,11 @@ Ported from ``sc2d/model.py`` of the research code (``CompressedM``, ``Compresse
 far-field row-sum lumping of the near part (``lump``), measured there as a loss of 2.5 times in iterations.
 """
 
+import numba as nb
 import numpy as np
 import scipy.sparse as sp
 
-from ..kernels import ring
+from ..kernels import log2d, ring
 from ..linalg.hmat import KernelHMatrix
 
 MU0 = 4e-7 * np.pi
@@ -183,9 +184,39 @@ def build_field(model, opt, verbose=False):
 
 
 
-def build_hodlr(model, tol=1e-3, leaf=128, verbose=False):
+@nb.njit(nogil=True, cache=True)
+def _hk_prep(data, rows, cols):
+    return 0
+
+
+@nb.njit(nogil=True, cache=True)
+def _hk_row(data, ctx, rows, cols, i, out):
+    """Row rows[i] of P between the elements, all image terms, on the columns ``cols`` (Cartesian metric)."""
+    E, Em, sg = data
+    e = E[rows[i]]
+    for jj in range(len(cols)):
+        s = 0.0
+        for t in range(len(sg)):
+            f = Em[t, cols[jj]]
+            s += sg[t] * log2d.seg_seg_pair(e[0], e[1], e[2], e[3], f[0], f[1], f[2], f[3])
+        out[jj] = s
+
+
+@nb.njit(nogil=True, cache=True)
+def _hk_col(data, ctx, rows, cols, j, out):
+    E, Em, sg = data
+    for ii in range(len(rows)):
+        e = E[rows[ii]]
+        s = 0.0
+        for t in range(len(sg)):
+            f = Em[t, cols[j]]
+            s += sg[t] * log2d.seg_seg_pair(e[0], e[1], e[2], e[3], f[0], f[1], f[2], f[3])
+        out[ii] = s
+
+
+def build_hodlr(model, tol=1e-3, leaf=128, verbose=False, threads=1):
     """P of the model, all image terms summed, in the hierarchical off-diagonal low-rank format
-    (``linalg.hodlr``), on the elements: what ``Model2D._hlu_preconditioner`` factorises.
+    (``linalg.hodlr``), on the elements: what ``Model2D._hlu_preconditioner`` factorises. threads: for the compression (Cartesian).
 
     On the elements and not on the unknowns, because there the Newton matrix is a kernel matrix plus a
     DIAGONAL: Dx is square and invertible (per sheet it is the difference of neighbouring stream-function
@@ -207,4 +238,15 @@ def build_hodlr(model, tol=1e-3, leaf=128, verbose=False):
             out = b if out is None else out + b
         return out
 
-    return Hodlr(_centres(E), block, leaf=leaf, tol=tol, verbose=verbose)
+    # Cartesian: the off-diagonal blocks through the compiled pair integral, in threads. (The axisymmetric kernel is
+    # a graded quadrature in numpy; its blocks go through ``block``, one row at a time.)
+    kernel = None
+    if not metric.axisym and type(metric).P_block is _cartesian_P_block():
+        kernel = (_hk_prep, _hk_row, _hk_col, (np.ascontiguousarray(E, float), np.ascontiguousarray([Em for Em, _ in terms], float), np.array([sg for _, sg in terms], float)))
+    return Hodlr(_centres(E), block, leaf=leaf, tol=tol, verbose=verbose, kernel=kernel, threads=threads)
+
+
+def _cartesian_P_block():
+    from .model import Cartesian
+
+    return Cartesian.P_block

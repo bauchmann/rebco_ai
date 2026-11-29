@@ -48,22 +48,26 @@ def _entries_part(out, c0, step, I, F, pos, uptr, utri, uw, tptr, tunk, tw, Xs, 
     """The triangles F[c0::step] of the columns' side, added to ``out``: see ``_entries``."""
     nk = wk.shape[0]
     pq = np.empty(nk)
+    aw = np.empty((nk, 3))
+    cp = np.empty(nk, np.int64)
     for a in range(len(I)):
         i = I[a]
         for pe in range(uptr[i], uptr[i + 1]):
             e = utri[pe]
+            for q in range(nk):  # the row's side of the weights, once per triangle of the row: sum_c cc[q, c, d] w(e, i)_c
+                for d in range(3):
+                    aw[q, d] = scale * (cc[q, 0, d] * uw[pe, 0] + cc[q, 1, d] * uw[pe, 1] + cc[q, 2, d] * uw[pe, 2])
+            for q in range(nk):
+                cp[q] = Cptr[q, e]
             for fi in range(c0, len(F), step):
                 f = F[fi]
                 for q in range(nk):
                     v = area[e] * area[f] * _k(Xs, sp_, e, f, R, t, wk[q], idm)
-                    lo, hi = Cptr[q, e], Cptr[q, e + 1]
-                    while lo < hi:  # the near correction, if this pair has one
-                        mid = (lo + hi) // 2
-                        if Cidx[mid] < f:
-                            lo = mid + 1
-                        else:
-                            hi = mid
-                    if lo < Cptr[q, e + 1] and Cidx[lo] == f:
+                    lo, hi = cp[q], Cptr[q, e + 1]
+                    while lo < hi and Cidx[lo] < f:  # the near correction, if this pair has one: F and the row are sorted
+                        lo += 1
+                    cp[q] = lo
+                    if lo < hi and Cidx[lo] == f:
                         v += Cdat[lo]
                     pq[q] = v
                 for pf in range(tptr[f], tptr[f + 1]):
@@ -72,14 +76,11 @@ def _entries_part(out, c0, step, I, F, pos, uptr, utri, uw, tptr, tunk, tw, Xs, 
                         continue
                     s = 0.0
                     for q in range(nk):
-                        for c in range(3):
-                            for d in range(3):
-                                if cc[q, c, d] != 0.0:
-                                    s += cc[q, c, d] * uw[pe, c] * tw[pf, d] * pq[q]
-                    out[a, b] += scale * s
+                        s += pq[q] * (aw[q, 0] * tw[pf, 0] + aw[q, 1] * tw[pf, 1] + aw[q, 2] * tw[pf, 2])
+                    out[a, b] += s
 
 
-@nb.njit(cache=True)
+@nb.njit(cache=True, nogil=True)
 def _columns(J, N, uptr, utri, ne):
     """Where each unknown of J sits in J (-1: not in it), and the triangles the unknowns of J have, sorted."""
     pos = np.full(N, -1, np.int64)
@@ -115,11 +116,35 @@ def _entries(I, J, N, uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, i
     return out
 
 
+@nb.njit(nogil=True, cache=True)
+def _hk_prep(data, rows, cols):
+    """Per block, for the compiled cross approximation (``linalg.hodlr``): where the columns' unknowns sit and
+    which triangles they have, and the same for the rows' (a column is evaluated as a row of the transpose)."""
+    pos_c, F_c = _columns(cols, data[0], data[1], data[2], len(data[9]))
+    pos_r, F_r = _columns(rows, data[0], data[1], data[2], len(data[9]))
+    return pos_c, F_c, pos_r, F_r
+
+
+@nb.njit(nogil=True, cache=True)
+def _hk_row(data, ctx, rows, cols, i, out):
+    _n, uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale = data
+    out[:] = 0.0
+    _entries_part(out.reshape(1, len(out)), 0, 1, rows[i : i + 1], ctx[1], ctx[0], uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale)
+
+
+@nb.njit(nogil=True, cache=True)
+def _hk_col(data, ctx, rows, cols, j, out):
+    _n, uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale = data
+    out[:] = 0.0
+    _entries_part(out.reshape(1, len(out)), 0, 1, cols[j : j + 1], ctx[3], ctx[2], uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale)
+
+
 def entry_blocks(cop, Dx, N):
-    """(block, X): ``block(I, J)`` gives M[I][:, J] of the unknowns 0..N-1 as a dense array, with M the operator of
+    """(block, X, kernel): ``block(I, J)`` gives M[I][:, J] of the unknowns 0..N-1 as a dense array, with M the operator of
     ``cop`` (a ``CompressedInductance``) between the unknowns, M = mu0 / (4 pi) sum_c Dx_c^T P^c Dx_c, entry by
     entry: the point kernel the H-matrices hold plus the sparse near correction, so to the operator's own accuracy.
     X (N, 3): where each unknown sits (the mean centroid of its triangles; NaN for an unknown without current).
+    kernel: the same entries as compiled row and column functions, ``Hodlr(kernel=)``.
     For ``linalg.hodlr``: the factorisation asks for single rows, single columns and small diagonal blocks."""
     mesh, img = cop.mesh, cop.images
     Ne = mesh.Ne
@@ -178,7 +203,7 @@ def entry_blocks(cop, Dx, N):
     with np.errstate(invalid="ignore", divide="ignore"):
         X = (sp.csc_matrix((np.ones(patc.nnz), patc.indices, patc.indptr), shape=patc.shape).T @ mesh.cent) / nsup[:, None]
     X[cnt == 0.0] = np.nan
-    return block, X
+    return block, X, (_hk_prep, _hk_row, _hk_col, args)
 
 
 class CompressedInductance:

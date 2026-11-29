@@ -11,6 +11,7 @@ closed form (point-segment, parallel and non-parallel segment pairs).
 Ported from ``sc2d/kernels.py`` of the research code; reproduces it to round-off and is checked independently
 against numerical quadrature (``tests/unit/test_kernels_log2d.py``).
 """
+import numba as nb
 import numpy as np
 
 TWO_PI = 2.0 * np.pi
@@ -344,3 +345,68 @@ def potential_points(px, py, F, images=None, chunk=2000000):
             A[i0:i0 + rows] += sg * seg_potential(px[i0:i0 + rows, None], py[i0:i0 + rows, None],
                                                   f1x[None], f1y[None], f2x[None], f2y[None])
     return A
+
+
+# ------------------------------------------------------------------------------------------------ compiled, one pair
+@nb.njit(cache=True, nogil=True)
+def _f2_scalar(u, d):
+    r2 = u * u + d * d
+    lg = np.log(r2) if r2 > 0.0 else 0.0
+    at = np.arctan(u / d) if d != 0.0 else 0.0
+    return 0.5 * (u * u - d * d) * lg - 1.5 * u * u + 2.0 * d * u * at
+
+
+@nb.njit(cache=True, nogil=True)
+def seg_seg_pair(ex1, ey1, ex2, ey2, fx1, fy1, fx2, fy2, par_tol=1e-10):
+    """``seg_seg`` for ONE pair of segments, compiled: the same closed forms, term by term (equal to rounding,
+    ``tests/unit/test_kernels_log2d.py``). For code that asks for entries one row at a time inside a compiled loop
+    (``linalg.hodlr``), where the array version's set-up per call is most of its cost."""
+    dx, dy = ex2 - ex1, ey2 - ey1
+    Le = np.hypot(dx, dy)
+    tex, tey = dx / Le, dy / Le
+    nex, ney = -tey, tex
+    dx, dy = fx2 - fx1, fy2 - fy1
+    Lf = np.hypot(dx, dy)
+    tfx, tfy = dx / Lf, dy / Lf
+    nfx, nfy = -tfy, tfx
+    if abs(tex * tfy - tey * tfx) < par_tol:
+        b1 = (fx1 - ex1) * tex + (fy1 - ey1) * tey
+        b2 = (fx2 - ex1) * tex + (fy2 - ey1) * tey
+        d = (fx1 - ex1) * nex + (fy1 - ey1) * ney
+        lo, hi = min(b1, b2), max(b1, b2)
+        return -(_f2_scalar(Le - lo, d) + _f2_scalar(-hi, d) - _f2_scalar(Le - hi, d) - _f2_scalar(-lo, d)) / (4.0 * np.pi)
+    c = tex * tfx + tey * tfy
+    sig = tex * nfx + tey * nfy
+    u0 = (ex1 - fx1) * tfx + (ey1 - fy1) * tfy
+    v0 = (ex1 - fx1) * nfx + (ey1 - fy1) * nfy
+    s_c = -v0 / sig
+    tot = 0.0
+    for k in range(2):
+        Fx, Fy, Lk = (fx1, fy1, 0.0) if k == 0 else (fx2, fy2, Lf)
+        a = u0 - Lk
+        dx, dy = ex1 - Fx, ey1 - Fy
+        sk = -(dx * tex + dy * tey)
+        hk = max(abs(dx * nex + dy * ney), 1e-14 * Le)
+        kap = c * v0 - sig * a
+        A0 = a + c * sk
+        delta = sk - s_c
+        tA = 0.0
+        C2 = 0.0
+        for end in range(2):
+            tau = (Le - sk) if end == 0 else -sk
+            sgn = 1.0 if end == 0 else -1.0
+            r2 = tau * tau + hk * hk
+            lg = np.log(r2)
+            at = np.arctan(tau / hk)
+            tA += sgn * (A0 * (tau * lg - 2.0 * tau + 2.0 * hk * at) + c * 0.5 * (r2 * lg - r2))
+            C2 += sgn * 0.5 * sig * (kap * tau + kap * delta * lg + (delta * delta - hk * hk) * (kap / hk) * at)
+        termB = -2.0 * (a * Le + 0.5 * c * Le * Le)
+        vphi = 0.0
+        for end in range(2):
+            s_ = Le if end == 0 else 0.0
+            v = v0 + sig * s_
+            w = a + c * s_
+            ph = np.arctan(w / v) if v != 0.0 else 0.0
+            vphi += (1.0 if end == 0 else -1.0) * 0.5 * sig * (s_ - s_c) ** 2 * ph
+        tot += (1.0 if k == 0 else -1.0) * (tA + termB + 2.0 * (vphi - C2))
+    return -tot / (4.0 * np.pi)

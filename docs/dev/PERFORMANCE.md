@@ -637,12 +637,67 @@ unknowns instead of every turn's. The coil's first 10 s again, GMRES; run (compr
 - **What would make it pay:** the compression compiled as a whole (the entries already are), which is where all
   of the time is. Not built.
 
+**The compression compiled (2026-11-29, asked by the owner: "runtime sensitive code should be compiled - maybe
+also for 2D?").** The cross approximation of a block as one compiled routine (`linalg.hodlr._cross_compiled`),
+with the rows and columns from compiled functions (`em3d.compressed._hk_*` on the point kernel and the near
+correction; `em2d.compressed._hk_*` on the closed-form pair integral, Cartesian metric only), the blocks in
+threads. In it: the crosses are replaced by their own truncation a tenth below the tolerance whenever they
+have grown by half (partial pivoting takes three crosses per column kept on a block that is not smooth, and
+every update costs the number of crosses), and it stops when half as many crosses again add nothing to the
+truncated rank (without that the 20-turn coil's first blocks took 1706 and 2301 crosses for 369 and 456 kept).
+
+2D, the compression alone, in one process, `NUMBA_NUM_THREADS=4`, load average about 3:
+
+| unknowns | through Python (as 0.59.2) | compiled, first call of a process | compiled, 4 threads | compiled, 1 thread |
+|---|---|---|---|---|
+| 15 200 | 4.7 s | 5.3 s | 0.72 s | 1.4 s |
+| 45 600 | 20.1 s | 6.9 s | 2.4 s | 5.5 s |
+| 91 200 | 44.8 s | 10.2 s | 5.5 s | 13.0 s |
+
+- **3.4 to 3.7 times faster on one thread, 6.5 to 8.5 on four; the same ranks to 1 in 2000.**
+- **The first model of a process pays 4.6 s of compilation**, so at 15 200 unknowns it gains nothing the first
+  time (5.3 s for 4.7 s) and everything after. It could not be kept on disk: the routine is a closure over the
+  entry functions and calls LAPACK through pointers, neither of which numba's cache takes. Not pursued.
+- The runs of the table at the head of this section were repeated: the same iterations or fewer (47 / 350 /
+  170 / 376 for 47 / 349 / 179 / 452; other crosses, the same ranks to a few). Their times were taken beside other sessions' jobs (load 9 to 12) and are
+  not quoted.
+
+3D, the runs of the tables above again (`NUMBA_NUM_THREADS=4`; GMRES; run; compression, one factorisation (the mean
+where a run made several); peak):
+
+| case | default | `pc="hlu"` through Python (0.59.2) | compiled |
+|---|---|---|---|
+| stack of 12 tapes, 8843 unknowns (load 9 to 12) | 1627; 233 s; 6.3 GB | 1203; 159 s (39, 2.2); 4.8 GB | 1155; 118 s (17.5, 2.0); 5.7 GB |
+| 12 needle tapes of 1.5 m, 4092 (load 9 to 12) | 784; 6.8 s; 1.8 GB | 495; 14.1 s (6.2, 0.13); 1.7 GB | 569; 16.0 s (7.9, 0.21); 1.8 GB |
+| coil of 40 turns, 31 214, plane cuts (load 4 to 5) | 160; 45 s; 7.0 GB | 81; 162 s (80, 42); 6.1 GB | 75; 111 s (55, 21); 11.2 GB |
+| the same, cuts by turns | | 71; 380 s (342, 4.8); 5.3 GB | 48; 151 s (115, 6.1); 10.3 GB |
+
+- **The compression is 2.2 times faster on the stack and 3.0 on the turn-ordered coil, 1.5 with plane cuts, and
+  not at all on the needle tapes** (132 columns per block: the 4.6 s of compilation are most of its 7.9 s).
+- **The coil still does not pay**: 111 and 151 s against the default's 45 s. With cuts by turns the factorisation
+  is cheap (6 s) and the iterations are the fewest (48 for 160); it is the 115 s of compression that a run of 20
+  steps cannot earn back. A run of a few hundred steps would.
+- **Memory rose on the coil, from 6.1 to 11.2 GB**: four blocks are compressed at once, each holding its crosses
+  before truncation. `compress=dict(threads=1)` gives the time back for the memory.
+- **The timings here are from a shared machine and are the weakest numbers of this section**: the stack's and the
+  needle tapes' were taken at load 9 to 12 and are upper bounds.
+
+**What nearly kept this out: a defect of Apple's Accelerate, not of the code** (`KNOWN_ISSUES`, the entry at the
+head; `accelerate_dgeqrf/dgeqrf_overrun.c`). The truncation used `numpy.linalg.qr`; Accelerate's `dgeqrf` writes
+outside its buffers for about one shape in four between 600 and 1500 rows on macOS 26.5.2, and the stack of 12
+tapes, compressed in threads, then crashed five times in six. It was taken for a thread fault for a day. The
+released 0.59.2 did the same, 4 times in 16. With the pivoted routine (`linalg.hodlr._qr`: dgeqp3, dorgqr) the
+stack ran 16 times in 16, four threads, two runs side by side. The pivoted factorisation of 4400 x 1300 takes
+0.7 s where the unpivoted one would take about 0.2 s; it is a small part of a compression.
+
 **Things that cost time to find** (all in D29 and the module's text): a tolerance relative to a block resolves
 only the largest KIND of unknown in it unless the matrix has a unit diagonal; with psi and V the recursion kept
 1e-2 of 1e-9 until the unknowns of a node were kept in one cluster; the entries of M between unknowns cost
 (triangles of the row) x (triangles of the columns) per ROW if every pair of triangles is evaluated once, and
 nine times that if each entry is summed on its own (compression of the 10-turn coil: 17 s, then 4.7 s);
-compressing the blocks in threads was slower with numpy kernels (5.4 s on one thread, 10.4 s on four).
+compressing the blocks in threads was slower with numpy kernels (5.4 s on one thread, 10.4 s on four);
+a crash that comes and goes with the size of the case and with what else the machine is doing is not thereby a race
+(the paragraph above): count the controls and reduce the case first.
 
 ## The field's derivatives at points: direct sum against the multipole tree (2026-11-29, D33)
 

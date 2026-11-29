@@ -8,6 +8,7 @@ used, with what was measured.
 
 import warnings
 
+import numba as nb
 import numpy as np
 import pytest
 import scipy.sparse as sp
@@ -127,6 +128,63 @@ def test_a_saddle_point_needs_its_pairs_kept_together():
         err[name] = np.linalg.norm(inv.solve(v) - xe) / np.linalg.norm(xe)
     assert err["together"] < 1e-9  # measured 4e-13
     assert err["apart"] > 1000.0 * err["together"]  # measured 2e-6: the reason the option exists
+
+
+@pytest.mark.parametrize("shape", [(599, 348), (348, 599), (1062, 769), (40, 40), (700, 1), (5, 9)])
+def test_the_factorisation_used_for_truncation(shape):
+    """``_qr`` and its compiled twin: A = Q R with orthonormal Q, on the shapes the truncation meets (tall, wide,
+    square, one column), graded over eight decades as the crosses of a block are. To 1e-12 (measured 5e-15: backward
+    stable Householder, so a few units of round-off times the size).
+
+    The first three shapes are ones on which the unpivoted routine (LAPACK's dgeqrf, what ``numpy.linalg.qr`` calls)
+    wrote outside its buffers in Apple's Accelerate on macOS 26.5: the reason these two exist. That cannot be seen
+    from a result (the factors came back right and the process failed later), so it is not what is asserted here."""
+    from rebco_ai.linalg.hodlr import _qr, _qr_compiled
+
+    m, n = shape
+    A = np.random.default_rng(0).standard_normal((m, n)) @ np.diag(np.logspace(0, -8, n))
+    for f in (_qr, _qr_compiled):
+        Q, R = f(A)
+        assert Q.shape == (m, min(m, n)) and R.shape == (min(m, n), n)
+        assert np.abs(Q @ R - A).max() < 1e-12
+        assert np.abs(Q.T @ Q - np.eye(min(m, n))).max() < 1e-12
+
+
+@nb.njit
+def _dense_prep(data, rows, cols):
+    return 0
+
+
+@nb.njit
+def _dense_row(data, ctx, rows, cols, i, out):
+    for j in range(len(cols)):
+        out[j] = data[0][rows[i], cols[j]]
+
+
+@nb.njit
+def _dense_col(data, ctx, rows, cols, j, out):
+    for i in range(len(rows)):
+        out[i] = data[0][rows[i], cols[j]]
+
+
+@pytest.mark.parametrize("tol", [1e-3, 1e-7])
+def test_the_compiled_compression_against_a_dense_solve(tol):
+    """The blocks compressed by the compiled cross approximation (``Hodlr(kernel=)``: what the models use, where
+    the set-up time was) instead of one cross at a time through Python: the same accuracy against LAPACK
+    (measured 0.9 times the tolerance for the product, 0.5 for the solve), and the same factors whether the blocks are
+    done one after the other or in threads."""
+    X, K, S = log_kernel()
+    block = lambda I, J: K[np.ix_(I, J)]
+    kernel = (_dense_prep, _dense_row, _dense_col, (K,))
+    h1 = Hodlr(X, block, leaf=32, tol=tol, kernel=kernel)
+    h2 = Hodlr(X, block, leaf=32, tol=tol, kernel=kernel, threads=3)
+    assert all(np.array_equal(a, b) for a, b in zip(h1.U, h2.U, strict=True))
+    v = np.random.default_rng(0).standard_normal((len(X), 2))
+    assert np.linalg.norm(h1.apply(v) - K @ v) < 3.0 * tol * np.linalg.norm(K @ v)
+    xe = np.linalg.solve(0.7 * K + S.toarray(), v)
+    assert np.linalg.norm(h2.factor(0.7, S).solve(v) - xe) < 5.0 * tol * np.linalg.norm(xe)
+    py = Hodlr(X, block, leaf=32, tol=tol)  # through Python: other crosses (another random sequence), the same ranks to a few
+    assert abs(int(h1.ranks.sum()) - int(py.ranks.sum())) <= 0.05 * py.ranks.sum()
 
 
 # ------------------------------------------------------------------------------------------ in the 2D model

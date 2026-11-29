@@ -24,6 +24,7 @@ compressed operators, Kc from the SELF field (the applied field is in Kc), conta
 
 import time
 
+import numba as nb
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
@@ -216,6 +217,7 @@ class Model3D:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
             # the preconditioner: None / "near" (a sparse LU of the near field) or "hlu" (a hierarchical factorisation
             # of the whole operator, ``linalg.hodlr``: ``_hlu_factor``)
+            self._pc_threads = opt.get("threads")  # the compression of pc="hlu" follows the H-matrices' setting
             self.pc, self.pc_options = opt.pop("pc", None), dict(tol=float(opt.pop("pc_tol", 1e-3)), leaf=int(opt.pop("pc_leaf", 128)))
             if self.pc not in (None, "near", "hlu"):
                 raise ValueError(f"compress['pc'] is 'near' (default) or 'hlu', not {self.pc!r}")
@@ -1435,7 +1437,7 @@ class Model3D:
 
         N = self.N
         if self._hodlr is None:
-            block, X = entry_blocks(self.cop, self.Dx, N)
+            block, X, kernel = entry_blocks(self.cop, self.Dx, N)
             # T, psi and V at one mesh node stay together (``Hodlr``'s groups): the node where each unknown is largest
             Nn, nT = self.mesh.N, self.nT
             maps = abs(sp.hstack([self.mesh.Q[:, :nT], sp.csr_matrix((Nn, N - nT))]) + self.Ppsi[:, :N] + self.PV[:, :N]).tocsc()
@@ -1464,7 +1466,8 @@ class Model3D:
                     X[got] = Xn[got] / w[got, None]
                     lost = lost & ~got
                 X[lost] = np.nanmean(X, axis=0)
-            self._hodlr = Hodlr(X, block, groups=groups, **self.pc_options)
+            threads = max(1, min(8, nb.get_num_threads())) if self._pc_threads is None else int(self._pc_threads)  # as ``PointHMatrix``
+            self._hodlr = Hodlr(X, block, groups=groups, kernel=kernel, threads=threads, **self.pc_options)
         inv = self._hodlr.factor(1.0 / dt, sp.csr_matrix(J))
         self._slu = [inv, dt, None]
         self._lu_cost, self._it_cost, self._lu_waste = inv.factor_cost, inv.solve_work + self._op_cost, 0.0
