@@ -377,6 +377,7 @@ class Model3D:
                                       always=False, ordering=None, patience=1.0)  # fmt: skip
         self._scale = 0.0  # size of the terms of the residual at the current iterate (set by the Newton loops)
         self._slu = self._hodlr = None
+        self.pc_coords = None  # (mesh.N, d), optional: what pc="hlu" bisects on instead of the nodes' positions (set before the first step)
         if self.compressed and self.pc == "hlu":
             # a hierarchical factorisation costs a few iterations: any drift counts, and it is replaced once the drift
             # has cost as much as a new one (``patience``)
@@ -1386,6 +1387,12 @@ class Model3D:
                 node[j] = maps.indices[seg][np.argmax(maps.data[seg])]
             has = node >= 0
             X[has] = self.mesh.p[node[has]]
+            if self.pc_coords is not None:
+                # the caller's coordinates for the bisection, per mesh node: cuts then follow them instead of planes in
+                # space (a winding's turn number: a cut between two turns meets one turn's unknowns, a plane all turns')
+                pcx = np.asarray(self.pc_coords, float).reshape(Nn, -1)
+                X = np.full((N, pcx.shape[1]), np.nan)
+                X[has] = pcx[node[has]]
             groups = np.where(has, node, Nn + np.arange(N))
             lost = np.isnan(X[:, 0])
             if lost.any():  # an unknown with neither a node nor a current: where the unknowns it is coupled to are

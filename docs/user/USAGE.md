@@ -682,7 +682,9 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   metrics, images, circuits and iron. In 3D the option exists (`Model3D(compress=dict(pc="hlu"))`, sheets and
   contacts, not with `volume=`) and lowers the iterations too, but it pays in time only where the sparse LU
   of the near field is expensive (a stack of tapes that fills a volume: 1.5 times faster) and costs a factor
-  of two on a wound coil with contacts: read KNOWN_ISSUES before using it there.
+  of two on a wound coil with contacts: read KNOWN_ISSUES before using it there. For a winding, `model.pc_coords = turn_coordinate_per_node`
+  (set before the first step) makes its cuts follow the tape: cheaper factors, a slower one-off compression;
+  measured, it pays only on long runs (KNOWN_ISSUES).
 
 ## A source field from a table
 

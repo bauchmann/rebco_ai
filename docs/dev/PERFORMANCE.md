@@ -553,6 +553,33 @@ peak memory. Default: sparse LU of the near field.
   sessions' runs and was stopped; the coil at 60 x 8 was not tried with a preconditioner that already took
   9.3 GB at half its size.
 
+**Cuts that follow the winding (asked by the owner the same day: "Yes, try it").** `model.pc_coords` (per mesh
+node) replaces the positions in the bisection; for the coil, pancake number and turn coordinate
+(`pancake3d.py ... pc=hlu cuts=turns`). A cut then separates a stretch of tape from the rest and meets one turn's
+unknowns instead of every turn's. The coil's first 10 s again, GMRES; run (compression, one factorisation); peak:
+
+| turns, unknowns | default | `pc="hlu"`, planes | `pc="hlu"`, by turns |
+|---|---|---|---|
+| 10, 7814 | 68; 4 s; 1.2 GB | 21; 6 s; 1.3 GB | 19; 9 s (5.0, 0.4); 1.3 GB |
+| 20, 15 614 | 106; 13 s; 3.7 GB | 49; 23 s; 4.2 GB | 27; 44 s (33.7, 1.1); 3.4 GB |
+| 40, 31 214 | 160; 49 s; 6.7 GB | 81; 162 s (80, 42); 6.1 GB | 71; 380 s (342, 4.8); 5.3 GB |
+
+- **What was expected of it holds:** the rank no longer grows with the coil (about 420 at every level between
+  turns, where planes have 1364 at the first cut of 40 turns), the largest block of the factorisation has 976
+  columns for 3812, the factors take 1.4 GB for 3.6 GB, and a factorisation 4.8 s for 42 s.
+- **It does not pay, because the compression does not.** 342 s at 40 turns, for a run of 49 s by default: in
+  Python, one cross at a time, and with this ordering it needs more of them at more levels. Without the
+  compression the 20 steps take 38 s against the default's 49 s, with less memory: a gain of 1.3 that a run of a
+  few hundred steps would see and this one does not.
+- **A defect found on the way, in the compression itself.** Bisected by turns, one row in a hundred of a block
+  touches the cut; the sixteen random rows that confirm the stopping test missed them, and the compressed
+  operator was 1.1 % off where 0.1 % was asked: 339 iterations and a preconditioner whose residual was of order
+  one. The rows that carry most of the block are now asked as well (`cross_approximation`): 0.3 %, residual 6
+  to 9 %, 71 iterations. Plane cuts gained too (96 iterations before, 81 now); the 2D case is unchanged (46
+  iterations at 15 200 unknowns for 47). The numbers of the 3D table above are from before this change.
+- **What would make it pay:** the compression compiled as a whole (the entries already are), which is where all
+  of the time is. Not built.
+
 **Things that cost time to find** (all in D29 and the module's text): a tolerance relative to a block resolves
 only the largest KIND of unknown in it unless the matrix has a unit diagonal; with psi and V the recursion kept
 1e-2 of 1e-9 until the unknowns of a node were kept in one cluster; the entries of M between unknowns cost
