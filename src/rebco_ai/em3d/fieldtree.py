@@ -270,11 +270,11 @@ def _scale(X, P, st, en, kids, perm, ccen, crad, cq, ecen, size, charge, sig):
 
 
 @nb.njit(parallel=True, cache=True)
-def _evaluate(X, P, p, tol, sig, qtot, binom, cmax, chan, st, en, kids, perm, kind, idx, ccen, crad, cq, M,
+def _evaluate(X, P, p, tolw, sig, qtot, binom, chan, st, en, kids, perm, kind, idx, ccen, crad, cq, M,
               tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, tet_h, tet_w, eta64, eta27, B64, W64, B27, W27, seg_v, seg_i,
               gx3, gw3, go3, rho3, gx4, gw4, go4, rho4, gx1, gw1, go1, rho1, L, sabs, stats):  # fmt: skip
     """L[i, c, :] = the local expansion to degree P about X[i] of the four potentials. sabs[i, j]: the sum of the
-    contributions to degree j in absolute value (a cell as its |density| cmax[j] / (d - a)^(j+1), from above). stats[i] = (cells used,
+    contributions to degree j in absolute value (a cell as its |density| at its centre, raised for its near side). stats[i] = (cells used,
     elements taken one by one, kernel evaluations of those, terms of the multipole sums)."""
     nc = (P + 1) * (P + 2) // 2
     for i in nb.prange(len(X)):
@@ -305,7 +305,7 @@ def _evaluate(X, P, p, tol, sig, qtot, binom, cmax, chan, st, en, kids, perm, ki
                 # tol max(1, (its share of S_j) / (its own)) = tol max(1, sig_j d^(j+1) / qtot)
                 dj = d
                 for j in range(P + 1):
-                    relax[j] = tol * max(1.0, sig[i, j] * dj / qtot)
+                    relax[j] = tolw[i, j] * max(1.0, sig[i, j] * dj / qtot)
                     dj *= d
                 for j in range(P + 1):
                     # the least pp with sum_(n > pp) C(n + j, j) th^n <= relax[j]; pp = -1: the cell owes order j nothing
@@ -325,13 +325,20 @@ def _evaluate(X, P, p, tol, sig, qtot, binom, cmax, chan, st, en, kids, perm, ki
                         pmax = max(pmax, pj[j] + j)
             if ok:
                 ncell += 1
-                t_ = cq[k] / (d - a)  # at its nearest, with the largest coefficient of the degree: an upper estimate
+                _irregular(dx_, dy_, dz_, max(pmax, P), T)
+                # the cell's part of the sum in absolute value: one charge at its centre, raised by
+                # (1 - (a / d)^2)^(-(j + 1) / 2) for the elements on its near side (an estimate, from above for a ball)
+                fac = 1.0 / np.sqrt(1.0 - th * th)
+                t_ = cq[k] * fac
                 for j in range(P + 1):
-                    sa[j] += cmax[j] * t_
-                    t_ /= d - a
+                    b = j * (j + 1) // 2
+                    mx = 0.0
+                    for m in range(j + 1):
+                        mx = max(mx, abs(T[b + m].real) + abs(T[b + m].imag))
+                    sa[j] += t_ * mx
+                    t_ *= fac
                 if pmax < 0:
                     continue
-                _irregular(dx_, dy_, dz_, pmax, T)
                 for j in range(P + 1):
                     pp = pj[j]
                     if pp < 0:
@@ -413,10 +420,12 @@ def _evaluate(X, P, p, tol, sig, qtot, binom, cmax, chan, st, en, kids, perm, ki
 
 class FieldTree:
     """The tree and the multipole moments of a ``derivatives.Sources`` with real densities (``arrays``: what
-    ``derivatives._arrays`` makes of it). p: the degree of the moments. leaf: elements per leaf."""
+    ``derivatives._arrays`` makes of it). p: the degree of the moments. leaf: elements per leaf. share=False:
+    every cell good to tol of its OWN contribution in every order, without the share of the sum (the plain
+    statement; for measuring what the share saves)."""
 
-    def __init__(self, arrays, p=16, leaf=16):
-        self.a, self.p = arrays, int(p)
+    def __init__(self, arrays, p=16, leaf=16, share=True):
+        self.a, self.p, self.share = arrays, int(p), bool(share)
         a = arrays
         nt, ne, ns = len(a["tri_v"]), len(a["tet_v"]), len(a["seg_v"])
         self.kind = np.concatenate([np.zeros(nt, np.int64), np.ones(ne, np.int64), np.full(ns, 2, np.int64)])
@@ -464,8 +473,10 @@ class FieldTree:
             _nearest(X, self.st, self.en, self.kids, self.perm, self.kind, self.idx, self.ccen, self.crad, self.chmax, self.size, a["tri_v"], a["tet_v"], a["seg_v"], dmin, ratio)
         return dmin, ratio
 
-    def expansions(self, X, P, tol, eta, plans):
-        """(n, 4, ncx(P)) local expansions at X, and the statistics of the traversal."""
+    def expansions(self, X, P, tolw, eta, plans):
+        """(n, 4, ncx(P)) local expansions at X, the sums of the contributions in absolute value (n, P + 1), and the
+        statistics of the traversal. tolw (n, P + 1): the tolerance per point and degree (the cells'; ``eta`` and
+        ``plans`` carry the elements')."""
         a = self.a
         n = len(X)
         L = np.zeros((n, 4, (P + 1) * (P + 2) // 2), np.complex128)
@@ -474,11 +485,10 @@ class FieldTree:
         if not len(self.kind) or self.qtot == 0.0:
             return L, sabs, dict(cells_per_point=0.0, elements_per_point=0.0, kernel_evaluations=0, multipole_terms=0)
         sig = np.zeros((n, P + 1))
-        _scale(X, P, self.st, self.en, self.kids, self.perm, self.ccen, self.crad, self.cq, self.ecen, self.size, self.charge, sig)
+        if self.share:
+            _scale(X, P, self.st, self.en, self.kids, self.perm, self.ccen, self.crad, self.cq, self.ecen, self.size, self.charge, sig)
         binom = np.array([[float(comb(i, j)) if j <= i else 0.0 for j in range(P + 1)] for i in range(self.p + P + 3)])
-        # the largest |re| + |im| of T_j^m d^(j+1) over m and the direction: sqrt(2) (2 j - 1)!!, at m = j
-        cmax = np.sqrt(2.0) * np.array([np.prod(np.arange(1.0, 2 * j, 2.0)) for j in range(P + 1)])
-        _evaluate(X, P, self.p, tol, sig, self.qtot, binom, cmax, self.chan, self.st, self.en, self.kids, self.perm, self.kind, self.idx, self.ccen, self.crad, self.cq, self.M,
+        _evaluate(X, P, self.p, np.ascontiguousarray(tolw), sig, self.qtot, binom, self.chan, self.st, self.en, self.kids, self.perm, self.kind, self.idx, self.ccen, self.crad, self.cq, self.M,
                   a["tri_v"], a["tri_cen"], a["tri_h"], a["tri_w"], eta[0], a["tet_v"], a["tet_cen"], a["tet_h"], a["tet_w"], eta[1], eta[2],
                   a["B64"], a["W64"], a["B27"], a["W27"], a["seg_v"], a["seg_i"], *plans[0], *plans[1], *plans[2], L, sabs, stats)  # fmt: skip
         return L, sabs, dict(cells_per_point=float(stats[:, 0].mean()), elements_per_point=float(stats[:, 1].mean()), kernel_evaluations=int(stats[:, 2].sum()),

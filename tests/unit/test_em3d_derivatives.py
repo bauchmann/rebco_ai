@@ -451,7 +451,7 @@ def order_errors(r, ref):
 
 def test_tree_against_direct_per_order_and_tolerance():
     """The multipole tree against the direct sum (at 1e-11) on every kind of element, at
-    80 points from 0.1 to 6 radii away, orders 0 to 8.
+    80 points from 0.1 to 6 radii away, orders 0 to 8, with the tolerance relative to the SUM (one pass).
     * The statement of the tolerance: the error of an order is below 2 tol x (sum of the contributions in absolute
       value), i.e. relative to the order's largest coefficient below 2 tol x ``cancellation()``. Asserted with
       that factor 2 at tol = 1e-4, 1e-6, 1e-8 (measured 0.19 tol at worst: the bound is not sharp).
@@ -467,19 +467,19 @@ def test_tree_against_direct_per_order_and_tolerance():
     worst = {}
     ref = dv.field_derivatives(src, X, order=ORDER, tol=1e-11, guard=0.0)
     for tol in (1e-4, 1e-6, 1e-8):
-        r = dv.field_derivatives(src, X, order=ORDER, tol=tol, guard=0.0, method="tree")
+        r = dv.field_derivatives(src, X, order=ORDER, tol=tol, guard=0.0, method="tree", relative_to="sum")
         plain, scaled = order_errors(r, ref)
         assert scaled.max() < 2.0 * tol, f"tol {tol}: {scaled / tol}"
         assert plain.max() < 30.0 * tol, f"tol {tol}: {plain / tol}"
         worst[tol] = plain.max()
         np.testing.assert_allclose(r.dmin, ref.dmin, rtol=1e-12)
         np.testing.assert_allclose(r.near, ref.near, rtol=1e-12)
-        assert np.all(r.sum_abs >= 0.999 * ref.sum_abs)  # the tree's is an upper estimate of the direct sum's
+        assert np.all(np.abs(np.log(r.sum_abs / ref.sum_abs)) < np.log(2.5))  # a far cell counts as one charge: measured 0.48 to 1.3
     assert worst[1e-8] < 0.03 * worst[1e-6] < 0.03**2 * worst[1e-4]
     with pytest.warns(UserWarning, match="refused"):
         rg, dg = dv.field_derivatives(src, X, order=4, tol=1e-6, method="tree"), dv.field_derivatives(src, X, order=4, tol=1e-6)
     np.testing.assert_array_equal(rg.valid, dg.valid)
-    assert rg.info["tree"]["p"] == 16 and rg.info["cells_per_point"] > 5 and rg.info["method"] == "tree"
+    assert rg.info["tree"]["p"] == 16 and rg.info["tree"]["cells_per_point"] > 5 and rg.info["method"] == "tree"
 
 
 @pytest.mark.parametrize("opt", [dict(p=8, leaf=4), dict(p=20, leaf=64), dict(p=12, leaf=1)])
@@ -491,7 +491,7 @@ def test_tree_settings_change_the_cost_not_the_result(opt):
     X = np.array([[0.0, 0.0, 0.07], [0.15, 0.05, 0.02], [-0.3, 0.2, 0.1], [0.06, 0.0, -0.075], [0.0, 0.0, 0.0]])
     for order in (0, ORDER):
         ref = dv.field_derivatives(src, X, order=order, tol=1e-10, guard=0.0)
-        r = dv.field_derivatives(src, X, order=order, tol=1e-7, guard=0.0, method="tree", tree=opt)
+        r = dv.field_derivatives(src, X, order=order, tol=1e-7, guard=0.0, method="tree", tree=opt, relative_to="sum")
         assert order_errors(r, ref)[1].max() < 2e-7
     assert r.info["tree"]["p"] == opt["p"]
 
@@ -535,3 +535,43 @@ def test_models_pass_the_method_through():
         for k in range(6):
             blk = slice(k * k, (k + 1) ** 2)
             assert np.abs(part(b.coef[:, :, blk]) - part(a.coef[:, :, blk])).max() < 1e-5 * np.abs(part(a.coef[:, :, blk])).max()
+
+
+def test_tolerance_relative_to_each_derivative():
+    """The default, relative_to="value": every order at every point within tol of ITS largest derivative, whatever
+    cancels. On the mixed sources, 80 points, against the direct sum at 1e-12 (relative to the sum): at tol = 1e-6
+    and 1e-8, direct and tree, the worst error of any order is below tol (measured 0.01 tol: the bound it works to
+    is on the safe side by that much), where the one-pass tolerance of the sum leaves 18 tol at order 8. ``error_bound`` is what was asked or better
+    wherever ``tolerance_not_reached`` counts nothing, and it bounds the measured error. The second pass is taken
+    by the points that need it only."""
+    src = mixed_sources()
+    rng = np.random.default_rng(5)
+    d = rng.normal(size=(80, 3))
+    X = d / np.linalg.norm(d, axis=1)[:, None] * rng.uniform(0.055, 0.3, size=80)[:, None]
+    X = X[(np.abs(X - np.array([0.1, 0.0, 0.01])).max(axis=1) > 0.022)]
+    ref = dv.field_derivatives(src, X, order=ORDER, tol=1e-12, guard=0.0, relative_to="sum")
+    size = dv._order_size(ref.coef, ORDER)
+    for tol in (1e-6, 1e-8):
+        for method in ("direct", "tree"):
+            r = dv.field_derivatives(src, X, order=ORDER, tol=tol, guard=0.0, method=method)
+            err = np.stack([np.abs(r.coef[:, :, k * k : (k + 1) ** 2] - ref.coef[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) for k in range(ORDER + 1)], axis=1) / size
+            assert err.max() < tol, f"{method} at {tol}: {err.max(axis=0) / tol}"
+            assert r.info["tolerance_not_reached"] == [0] * (ORDER + 1) and r.error_bound.max() <= tol and np.all(err <= r.error_bound + 1e-13)
+            assert r.info["relative_to"] == "value" and 2 <= r.info["passes"] <= 3 and len(X) < r.info["point_evaluations"] <= 2 * len(X)
+    one = dv.field_derivatives(src, X, order=ORDER, tol=1e-6, guard=0.0, method="tree", relative_to="sum")
+    assert one.info["passes"] == 1 and one.error_bound.max() > 1e-6  # and it says so
+    with pytest.raises(ValueError, match="relative_to"):
+        dv.field_derivatives(src, X, order=2, relative_to="each")
+
+
+def test_an_order_that_vanishes_has_no_relative_tolerance():
+    """At the centre of a loop every odd derivative of B vanishes: the bound of those orders is infinite and they
+    are counted as not reached, the even ones are within tol, and the values of the odd ones are zero to 1e-12 of
+    the scale mu0 I k! / R^(k+1) of their order."""
+    R, cur = 0.05, 100.0
+    r = dv.field_derivatives(dv.coil_sources(circular_loop(R, n=96), cur), np.zeros((1, 3)), order=6, tol=1e-9)
+    assert r.info["tolerance_not_reached"] == [0, 1, 0, 1, 0, 1, 0] and np.all(np.isinf(r.error_bound[0, 1::2])) and r.error_bound[0, ::2].max() <= 1e-9
+    D, al = r.cartesian()[0], r.indices.sum(axis=1)
+    for k in (1, 3, 5):
+        assert np.abs(D[:, al == k]).max() < 1e-12 * 4e-7 * np.pi * cur * factorial(k) / R ** (k + 1)
+    assert D[2, 0] == pytest.approx(4e-7 * np.pi * cur / (2 * R), rel=2e-4)  # the polygon of 96 sides with the circle's area

@@ -43,8 +43,22 @@ derivatives to a chosen order at arbitrary points. What to know before using the
   derivative itself: where a derivative cancels (a multipole the design suppresses) its relative error is larger by
   that ratio. Floor about 1e-11; a triangle further than 1e4 of its size, a tetrahedron further than 1e3, are
   taken by a point rule there and lose nothing.
-- **Direct summation only** (every point against every element): 1e4 points against 1e5 triangles at order 8 is
-  about an hour of one core. The multipole tree is the next step (ROADMAP).
+- **`method="direct"` is every point against every element**: 1e4 points against 1e5 triangles at order 8 is
+  about an hour of one core. `method="tree"` is the same result to the tolerance statement at a cost per point that
+  hardly depends on the number of elements (PERFORMANCE.md). It is not the default because below a few thousand
+  elements the direct sum is as fast, and because the tree is rebuilt at every call (its moments hold the
+  densities): ask for all points of a state at once.
+- **With the tree, an order's error is up to 2 tol times the sum of the contributions in absolute value** (twice
+  the direct sum's statement), and unlike the direct sum, whose rules are on the safe side by a factor of 100, it
+  uses its budget: on a sphere of 32 000 triangles at tol = 1e-6 the 8th derivatives were within 5e-6 of the direct
+  sum's, relative, at the points the default guard gives, and the field itself within 3e-9. Look at
+  `cancellation()` and lower `tol` for a derivative you rely on.
+- **`sum_abs` from the tree is an upper estimate** (a far cell is counted as if all of it were at its nearest
+  point, with the largest coefficient of the degree): `cancellation()` reads up to 10 times larger there than from
+  the direct sum.
+- **The tree's set-up** (moments of every element to degree 16, then the cells') is about a second per 3e4
+  triangles on 4 cores and 0.7 MB per 1000 triangles at 16 elements per leaf; tetrahedra cost more (729 points each
+  for the moments). Lower `p` for a low order or a loose tolerance.
 - **Images of the volume conductor's currents are not implemented** (as in `field_at`): an error with images.
 - **Found on the way: `Iron3D.field_at` is inaccurate close to the iron.** It integrates the double layer with a
   7-point rule at any distance: 0.35 element sizes from the surface of a sphere it was 2.8 and 7.3 % off, where a

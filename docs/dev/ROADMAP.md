@@ -316,6 +316,25 @@ step to be agreed before it was built.
 
 Not on the list: homogenised models ("a project apart"; the user is thinking of a vector Preisach model).
 
+## Field and derivatives at points (D33, 2026-11-29)
+
+- [x] B and all its spatial derivatives to order 8 at arbitrary points, exact, for sheets, volume, iron, coils
+      (`em3d.derivatives`), with refusal per order near the sources.
+- [x] Accelerated: a multipole tree with exact element moments and an error budget per order (`em3d.fieldtree`).
+- [x] A seam for an outside far field of point sources (`far=`), with the reference `point_sum`.
+- [ ] Bind Project-Rat's MLFMM to `far=` on a GPU. Needs from RAT what it does not expose today: the local
+      expansion's coefficients at the targets to degree order + 1 (it gives first derivatives only), for four
+      scalar channels. Its owner is the session of `MLFMM_FARFIELD.md`.
+- [ ] `tol` relative to the derivative itself: a second pass for the points whose `cancellation()` is large.
+- [ ] Keep the tree between calls for a fixed geometry (moments are linear in the densities: the geometric part
+      per element could be stored where memory allows), for field maps at every time step.
+- [ ] `Iron3D.field_at` and `field_operator` near the iron's surface: 3 to 7 % off within half an element size
+      (7-point rule for the double layer; KNOWN_ISSUES 0.61.0). The exact element expansion at order 0 is the fix;
+      for the iron's own session.
+- [ ] The Gauss plan of the element expansions is on the safe side by about 100 (tol = 1e-8 gives 1e-12):
+      calibrating it would save some 20 to 30 % of the direct sum.
+- [ ] Images of the volume conductor's currents (also missing in `field_at`).
+
 ## Phase 4 — Cables and homogenisation
 - [ ] Cable generator: stack, Roebel, T², DTM, SCSC, oblong SCSC
 - [ ] Homogenised models for screening-current loss and field-quality distortion, 2D and 3D,

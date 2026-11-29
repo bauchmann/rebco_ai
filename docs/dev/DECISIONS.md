@@ -495,6 +495,32 @@ without a check-in, with what was rejected. Code: `em3d.derivatives`, `kernels.s
    *Rejected:* refusing by numerical accuracy alone (it would return, silently, numbers that are right for the
    mesh and wrong for the magnet by orders of magnitude).
 5. **The tolerance is relative to each element's own contribution to each degree**: an order's error is below
-   tol times sum |density| k! / d^(k+1). Where the derivative itself is much smaller than that (it cancels), its
-   relative error is larger by the ratio, as for any sum; the result's `residuals()` (div, curl, Laplacian of the
-   tensors) show the level reached.
+   tol times the sum of the contributions in absolute value. Where the derivative itself is much smaller than that
+   (it cancels), its relative error is larger by the ratio, as for any sum. The result says what the ratio is, per
+   point and order (`sum_abs`, `cancellation()`), and `residuals()` (div, curl, Laplacian of the tensors) shows the
+   level reached. *Not done:* a second pass that tightens the tolerance by the measured cancellation, so that
+   `tol` is relative to the derivative itself (ROADMAP).
+6. **Acceleration: a multipole tree over the elements, one target at a time** (`em3d.fieldtree`,
+   `method="tree"`). Cells carry the EXACT moments of their elements to degree p (a rule of that degree on each
+   element, exact shifts upwards), so that using a cell has one error, the truncation, bounded per derivative
+   order j by C(n + j, j) (a / d)^n: the binomial is "each derivative order costs about one order of expansion".
+   The degree used is chosen per cell, point and order from that bound. A cell's allowed error is tol times the
+   larger of its own contribution and its share (by |density|) of the sum of all contributions in absolute value,
+   which a first pass down the tree bounds from below: the total stays below 2 tol times that sum, the statement of
+   item 5, and cells much further away than the nearest elements are not evaluated for the high orders at all
+   (their contribution falls like d^-(j+1)). A leaf too near for its degree hands its elements to the exact
+   expansions of item 3.
+   *Rejected:* (a) an H-matrix (one matrix per derivative component and per set of points; the owner's brief);
+   (b) moments from quadrature points of the elements: the cell is then only good from where the point rule is,
+   26 to 60 element sizes at order 8 (item 3), and everything nearer would be element by element;
+   (c) a tree of the targets with local expansions shifted to the points (an FMM): the points are few against the
+   sources and arbitrary, the translation costs p^4 at the degree the derivatives need, and a local expansion
+   shifted to a point loses the orders again; (d) one tolerance relative to each cell's own contribution: correct,
+   and three to ten times more work at order 8, all of it on cells that contribute nothing visible.
+7. **The seam for Project-Rat's MLFMM is `far=`**, not the tree: a callable that returns the local expansions at
+   the targets of POINT sources (7 per triangle, 27 per tetrahedron, 4 per segment: `point_sources`); the elements
+   near each point are then corrected by exact minus the same rule, as every other operator of the package is
+   built (`MLFMM_FARFIELD.md`, the contract "exactly the point kernel the correction was made against"). What RAT
+   has to deliver for it: the local expansion's coefficients at the targets to degree order + 1, of four scalar
+   channels (it exposes first derivatives only today, and no local expansions). `point_sum` is the reference
+   implementation and the test. RAT is not bound here.

@@ -649,7 +649,7 @@ coils, a uniform field). The derivatives are exact ones of the kernels, not diff
 (`em3d.derivatives`; DECISIONS D33).
 
 ```python
-r = model.field_derivatives(x, X, order=8, tol=1e-8, B=B0, source_currents=[I], iron_state=rec["iron"])
+r = model.field_derivatives(x, X, order=8, tol=1e-8, B=B0, source_currents=[I], iron_state=rec["iron"], method="tree")
 r.B                      # (n, 3) tesla
 r.derivative(2, 0, 1)    # d^3 B / dx^2 dz, (n, 3), T / m^3
 r.gradient()             # (n, 3, 3): [p, a, j] = dB_a / dx_j
@@ -658,6 +658,7 @@ r.cartesian(), r.indices # every derivative, (n, 3, 165), and the exponents (i, 
 r.coef                   # (n, 3, 81): per component the coefficients of the expansion about the point
 r.taylor(h)              # the expansion evaluated at x + h
 r.valid, r.dmin, r.near  # which orders were given per point; distance to the nearest element (m, and in its sizes)
+r.cancellation()         # (n, order + 1): how much the contributions cancel; tol times it bounds the relative error
 r.residuals()            # div B, curl B and the Laplacian of the returned tensors, per order: round-off
 r.report(rep)            # into a run report, with the warning if points were refused
 ```
@@ -688,8 +689,18 @@ call `em3d.derivatives.field_derivatives`.
 - Coils of segments are taken as they are, at any distance. A source that is a table (`FieldTable3D`) has no
   derivatives: an error unless its current is zero. Points inside the iron are not detected (only its surface is
   known here): do not ask for them.
-- Cost: every point against every element (`method="direct"`): about 4 microseconds per pair on one core at order
-  8, 1 at order 0 (PERFORMANCE.md). Threads: numba's (`NUMBA_NUM_THREADS`).
+- **Many points, many elements: `method="tree"`.** The default, `method="direct"`, takes every element at every
+  point (about 4 microseconds per pair on one core at order 8). The tree takes far elements together as multipoles
+  of the cells of a tree, with the same exact treatment of the near ones and the same tolerance statement, and its
+  cost per point hardly grows with the number of elements: use it from a few thousand elements. Numbers in
+  `PERFORMANCE.md`. `tree=dict(p=16, leaf=16)` are its settings (degree of the multipoles, elements per leaf); they
+  change the cost, not the result. The tree is built at every call (it holds the densities): ask for all points of
+  a state in one call.
+- **How far to trust a derivative that cancels:** `r.cancellation()` is, per point and order, the sum of the
+  elements' contributions in absolute value over the largest coefficient of that order; `tol` times it bounds the
+  relative error. At 1e3 a tolerance of 1e-8 still gives five digits; lower `tol` where it is large.
+- `far=` takes a far field of your own for point sources (an MLFMM); see the function's text and DECISIONS D33.
+- Threads: numba's (`NUMBA_NUM_THREADS`).
 
 ## Large models: compressed operators
 

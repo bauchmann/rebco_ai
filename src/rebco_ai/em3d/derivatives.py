@@ -359,49 +359,137 @@ def point_sum(Y, W, X, P):
     return L
 
 
-def _channels(src, X, P, tol, method, far, tree, imag=False):
-    """The local expansions (n, 4, ncx(P)) of a_x, a_y, a_z, s for the real (or imaginary) densities, the
-    distances, and what was done."""
-    a = _arrays(src, imag)
-    eta_tri = _eta(C_TRI7, 5, P, tol)
-    eta27 = _eta(C_TET27, 5, P, tol)
-    eta64 = min(_eta(C_TET64, 7, P, tol), eta27)
-    plans = (local3d.gauss_plan(P - 1, tol, 1), local3d.gauss_plan(max(P - 2, 0), tol, 2), local3d.gauss_plan(P, tol, 0))
-    n = len(X)
-    info = dict(eta_triangle=float(eta_tri), eta_tet=[float(eta64), float(eta27)])
-    dmin, ratio, nev = np.full(n, np.inf), np.full(n, np.inf), np.zeros(n, np.int64)
-    if method == "tree":
-        from .fieldtree import FieldTree
-
-        t0 = time.time()
-        ft = FieldTree(a, **tree)
-        t1 = time.time()
-        dmin, ratio = ft.nearest(X)
-        L, sabs, st = ft.expansions(X, P, tol, (eta_tri, eta64, eta27), plans)
-        info.update(st, tree=dict(p=ft.p, cells=ft.n_cells, leaves=ft.n_leaves, megabytes=round(ft.megabytes(), 1), setup_s=round(t1 - t0, 3), evaluation_s=round(time.time() - t1, 3)))
-        return L, sabs, dmin, ratio, info
-    L = np.zeros((n, 4, solid.ncx(P)), np.complex128)
-    sabs = np.zeros((n, P + 1))
-    _direct(X, P, 0 if far is None else 1, a["tri_v"], a["tri_cen"], a["tri_h"], a["tri_w"], eta_tri, a["tet_v"], a["tet_cen"], a["tet_h"], a["tet_w"], eta64, eta27,
-            a["B64"], a["W64"], a["B27"], a["W27"], a["seg_v"], a["seg_i"], *plans[0], *plans[1], *plans[2], L, sabs, dmin, ratio, nev)  # fmt: skip
-    info["kernel_evaluations"] = int(nev.sum())
-    if far is not None:
-        Y, W = point_sources(src, imag)
-        Lf = np.asarray(far(Y, W, X, P))
-        if Lf.shape != L.shape:
-            raise ValueError(f"far= returned the shape {Lf.shape}, not {L.shape}: local expansions (points, 4, ncx(P)) are expected")
-        L += Lf
-        info["far_point_sources"] = len(Y)
-    return L, sabs, dmin, ratio, info
+TOL_FLOOR = 1e-13  # no working tolerance below this: the closed forms' accuracy, and round-off in a sum that cancels
 
 
-def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct", far=None, tree=None):
+class _Evaluator:
+    """The local expansions of the four potentials of one real part of the sources, at working tolerances that
+    may differ from point to point: the direct sum, the tree, or a far field of point sources with the correction."""
+
+    def __init__(self, src, P, method, far, tree, imag):
+        self.src, self.P, self.method, self.far, self.imag = src, P, method, far, imag
+        self.a = _arrays(src, imag)
+        self.info = dict(kernel_evaluations=0, passes=0, point_evaluations=0)
+        self.tree = None
+        if method == "tree":
+            from .fieldtree import FieldTree
+
+            t0 = time.time()
+            self.tree = FieldTree(self.a, **tree)
+            self.info["tree"] = dict(p=self.tree.p, cells=self.tree.n_cells, leaves=self.tree.n_leaves, megabytes=round(self.tree.megabytes(), 1), setup_s=round(time.time() - t0, 3),
+                                     evaluation_s=0.0, cells_per_point=0.0, elements_per_point=0.0, multipole_terms=0)  # fmt: skip
+
+    def distances(self, X):
+        return self.tree.nearest(X)
+
+    def run(self, X, tolw):
+        """L (n, 4, ncx(P)), sabs (n, P + 1), dmin, ratio at the points X with the tolerances tolw (n, P + 1) per
+        point and degree. The elements' rules are set per decade of a point's tightest tolerance."""
+        P, a, n = self.P, self.a, len(X)
+        L, sabs = np.zeros((n, 4, solid.ncx(P)), np.complex128), np.zeros((n, P + 1))
+        dmin, ratio = np.full(n, np.inf), np.full(n, np.inf)
+        key = np.floor(np.log10(np.maximum(tolw[:, 1:].min(axis=1), TOL_FLOOR)) + 1e-9).astype(int)
+        self.info["passes"] += 1
+        self.info["point_evaluations"] += n
+        for kb in np.unique(key):
+            sel = np.nonzero(key == kb)[0]
+            tol = 10.0**kb
+            Xb = np.ascontiguousarray(X[sel])
+            eta_tri = _eta(C_TRI7, 5, P, tol)
+            eta27 = _eta(C_TET27, 5, P, tol)
+            eta64 = min(_eta(C_TET64, 7, P, tol), eta27)
+            plans = (local3d.gauss_plan(P - 1, tol, 1), local3d.gauss_plan(max(P - 2, 0), tol, 2), local3d.gauss_plan(P, tol, 0))
+            if self.tree is not None:
+                t0 = time.time()
+                Lb, sb, st = self.tree.expansions(Xb, P, tolw[sel], (eta_tri, eta64, eta27), plans)
+                ti = self.info["tree"]
+                ti["evaluation_s"] = round(ti["evaluation_s"] + time.time() - t0, 3)
+                ti["cells_per_point"] += st["cells_per_point"] * len(sel)
+                ti["elements_per_point"] += st["elements_per_point"] * len(sel)
+                ti["multipole_terms"] += st["multipole_terms"]
+                self.info["kernel_evaluations"] += st["kernel_evaluations"]
+                L[sel], sabs[sel] = Lb, sb
+                continue
+            Lb, sb = np.zeros((len(sel), 4, solid.ncx(P)), np.complex128), np.zeros((len(sel), P + 1))
+            db, rb, nev = np.full(len(sel), np.inf), np.full(len(sel), np.inf), np.zeros(len(sel), np.int64)
+            _direct(Xb, P, 0 if self.far is None else 1, a["tri_v"], a["tri_cen"], a["tri_h"], a["tri_w"], eta_tri, a["tet_v"], a["tet_cen"], a["tet_h"], a["tet_w"], eta64, eta27,
+                    a["B64"], a["W64"], a["B27"], a["W27"], a["seg_v"], a["seg_i"], *plans[0], *plans[1], *plans[2], Lb, sb, db, rb, nev)  # fmt: skip
+            self.info["kernel_evaluations"] += int(nev.sum())
+            L[sel], sabs[sel], dmin[sel], ratio[sel] = Lb, sb, db, rb
+        if self.far is not None:
+            Y, W = point_sources(self.src, self.imag)
+            Lf = np.asarray(self.far(Y, W, X, P))
+            if Lf.shape != L.shape:
+                raise ValueError(f"far= returned the shape {Lf.shape}, not {L.shape}: local expansions (points, 4, ncx(P)) are expected")
+            L += Lf
+            self.info["far_point_sources"] = len(Y)
+        return L, sabs, dmin, ratio
+
+
+def _order_size(c, order):
+    """(n, order + 1): the largest coefficient of each order of B (n, 3, (order + 1)^2)."""
+    return np.stack([np.abs(c[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) for k in range(order + 1)], axis=1)
+
+
+def _one_part(src, X, order, tol, g, method, far, tree, relative, imag):
+    """The coefficients of B for one real part of the densities, with the tolerance relative to each order's own
+    size if ``relative`` (module text): coef, sum_abs, error bound, dmin, ratio, info."""
+    P, n = order + 1, len(X)
+    ev = _Evaluator(src, P, method, far, tree, imag)
+    relative = relative and far is None
+    # degree 0 of the potentials is not in B: nothing is asked of it. The first pass of a relative tolerance only
+    # has to find the size of each order, so it need not be tighter than 1e-5.
+    tolw = np.full((n, P + 1), max(tol, 1e-5) if relative else tol)
+    tolw[:, 0] = 1e300
+    L, sabs = np.zeros((n, 4, solid.ncx(P)), np.complex128), np.zeros((n, P + 1))
+    dmin, ratio = ev.distances(X) if ev.tree is not None else (None, None)
+    todo = np.arange(n)
+    bound = np.full((n, order + 1), np.nan)
+    for it in range(4):
+        Lt, st, dt, rt = ev.run(np.ascontiguousarray(X[todo]), tolw[todo])
+        L[todo], sabs[todo] = Lt, st
+        if dmin is None:
+            dmin, ratio = dt, rt
+        if far is not None:
+            break
+        size = _order_size(_field_coefficients(Lt), order)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            canc = np.where(st[:, 1:] == 0.0, 0.0, np.where(size > 0.0, MU0 / (4.0 * np.pi) * st[:, 1:] / size, np.inf))
+            est = 2.0 * tolw[todo][:, 1:] * canc  # the error over the order's size, if the size is right
+            safe = est < 0.5
+            bound[todo] = np.where(safe, est / (1.0 - est), np.inf)
+        if not relative or it == 3:
+            break
+        asked = (ratio[todo, None] >= g[None, :]) & (ratio[todo, None] > 0.0)  # an order that is refused anyway asks nothing
+        short = asked & ~(bound[todo] <= tol)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            want = np.where(safe, tol / (4.0 * canc), 1e-3 * tolw[todo][:, 1:])  # size unknown: three decades down, and look again
+        new = np.where(short, np.maximum(np.minimum(want, tolw[todo][:, 1:]), TOL_FLOOR), tolw[todo][:, 1:])
+        again = np.any(new < 0.5 * tolw[todo][:, 1:], axis=1)
+        tolw[todo, 1:] = new
+        todo = todo[again]
+        if not len(todo):
+            break
+    info = ev.info
+    if ev.tree is not None:
+        info["tree"]["cells_per_point"] = round(info["tree"]["cells_per_point"] / max(info["point_evaluations"], 1), 1)
+        info["tree"]["elements_per_point"] = round(info["tree"]["elements_per_point"] / max(info["point_evaluations"], 1), 1)
+    return _field_coefficients(L), MU0 / (4.0 * np.pi) * sabs[:, 1:], bound, dmin, ratio, info
+
+
+def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct", far=None, tree=None, relative_to="value"):
     """B and its derivatives to ``order`` at the points X (n, 3) for a ``Sources``: a ``FieldDerivatives``.
 
-    tol: relative to each element's own contribution to each order (module text); 1e-11 is the floor of the
-    closed forms. guard: the least distance, in element sizes, for each order 0 ... order (default
-    ``default_guard``: k), or one number g for g k; an order closer than that is NaN, and so are the higher
-    ones. A point on an element is NaN in every order.
+    tol, relative_to: with "value" (default) the error of every order at every point is asked to be below tol
+    times the largest derivative of THAT order there. A first pass finds how much the elements' contributions
+    cancel in each order (``cancellation()``), and the points are evaluated again with the tolerance of the sum
+    tightened by that factor where needed (no further than 1e-13, where round-off takes over; ``error_bound`` says
+    what was reached, and where an order vanishes by symmetry it is infinite). With "sum" tol is relative to the
+    sum of the elements' contributions in absolute value, one pass: cheaper, and for a high order near a fine mesh
+    much weaker (module text).
+    guard: the least distance, in element sizes, for each order 0 ... order (default ``default_guard``: k), or one
+    number g for g k; an order closer than that is NaN, and so are the higher ones. A point on an element is NaN in
+    every order.
     method: "direct" (every element at every point) or "tree" (``em3d.fieldtree``: multipoles of the cells of a
     tree for what is far, the same exact element expansions for what is near; tree=dict(p=, leaf=) are its
     settings).
@@ -409,9 +497,12 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
     returns the local expansions (n, 4, ncx(P)) at X of ALL the point sources Y (m, 3) with weights W (m, 4)
     (``point_sources``; ``point_sum`` is the reference implementation). The elements near each point are then
     corrected here by exact minus their point rule, so that the sum is the same as method="direct" to the
-    tolerance, whatever computes the point sums (the seam for an MLFMM: docs/dev/MLFMM_FARFIELD.md)."""
+    tolerance, whatever computes the point sums (the seam for an MLFMM: docs/dev/MLFMM_FARFIELD.md). One pass, tol
+    relative to the sum."""
     if method not in ("direct", "tree"):
         raise ValueError(f"method must be 'direct' or 'tree', not {method!r}")
+    if relative_to not in ("value", "sum"):
+        raise ValueError(f"relative_to must be 'value' or 'sum', not {relative_to!r}")
     if far is not None and method != "direct":
         raise ValueError("far= replaces the far part of method='direct'; it cannot be combined with the tree")
     if order < 0:
@@ -421,22 +512,25 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
     if len(g) != order + 1:
         raise ValueError(f"guard needs {order + 1} values, one per order")
     g = np.maximum.accumulate(g)
-    P = order + 1
     t0 = time.time()
-    L, sabs, dmin, ratio, info = _channels(sources, X, P, tol, method, far, dict(tree or {}))
-    coef = _field_coefficients(L)
+    rel = relative_to == "value"
+    coef, sum_abs, bound, dmin, ratio, info = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, False)
     if sources.is_complex:
-        Li, sabs_i, _, _, info_i = _channels(sources, X, P, tol, method, far, dict(tree or {}), imag=True)
-        sabs = sabs + sabs_i
-        info["kernel_evaluations"] += info_i["kernel_evaluations"]
-        coef = coef + 1j * _field_coefficients(Li)
+        ci, si, bi, _, _, info_i = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, True)
+        coef, sum_abs, bound = coef + 1j * ci, sum_abs + si, np.fmax(bound, bi)
+        for k in ("kernel_evaluations", "passes", "point_evaluations"):
+            info[k] += info_i[k]
     coef[:, :, 0] += np.asarray(sources.uniform)[None, :]
     valid = (ratio[:, None] >= g[None, :]) & (ratio[:, None] > 0.0)
     for k in range(order + 1):
         coef[~valid[:, k], :, k * k : (k + 1) ** 2] = np.nan
-    info.update(sources.info(), order=order, tol=tol, method=method if far is None else "far= with the near correction", guard=g.tolist(), points=len(X),
-                refused=[int((~valid[:, k]).sum()) for k in range(order + 1)], on_a_source=int((ratio <= 0.0).sum()), seconds=round(time.time() - t0, 3))  # fmt: skip
-    res = FieldDerivatives(X, order, coef, valid, dmin, ratio, info, MU0 / (4.0 * np.pi) * sabs[:, 1:] if far is None else None)
+    bound = np.where(valid, bound, np.nan)
+    info.update(sources.info(), order=order, tol=tol, relative_to=relative_to if far is None else "sum",
+                method=method if far is None else "far= with the near correction", guard=g.tolist(), points=len(X),
+                refused=[int((~valid[:, k]).sum()) for k in range(order + 1)], on_a_source=int((ratio <= 0.0).sum()),
+                tolerance_not_reached=[int((valid[:, k] & ~(bound[:, k] <= tol)).sum()) for k in range(order + 1)] if rel and far is None else None,
+                seconds=round(time.time() - t0, 3))  # fmt: skip
+    res = FieldDerivatives(X, order, coef, valid, dmin, ratio, info, None if far is not None else sum_abs, None if far is not None else bound)
     if info["refused"][-1]:
         warnings.warn(res.refusal_text(), stacklevel=2)
     return res
@@ -458,14 +552,17 @@ class FieldDerivatives:
     valid (n, order + 1) False where an order is refused (NaN): too near an element, or on one
     dmin (n,)            distance to the nearest element (m)
     near (n,)            the least distance to an element in units of that element's longest edge
+    error_bound (n, order + 1)   the bound of each order's error relative to its largest derivative at the point:
+                         at most tol with relative_to="value" unless the cancellation was beyond reach (then it
+                         says what was reached; inf where an order vanishes); None with far=
     sum_abs (n, order + 1)   per order the sum of the elements' contributions in absolute value, in the units of
-                         ``coef``: the error of an order is below about tol times this, so tol sum_abs / |coef|
-                         bounds its relative error (``cancellation()``); None with far=
+                         ``coef`` (``cancellation()`` is its ratio to the largest coefficient); None with far=
     info                 what was computed, with the numbers of refused points per order
     """
 
-    def __init__(self, x, order, coef, valid, dmin, near, info, sum_abs=None):
-        self.x, self.order, self.coef, self.valid, self.dmin, self.near, self.info, self.sum_abs = x, order, coef, valid, dmin, near, info, sum_abs
+    def __init__(self, x, order, coef, valid, dmin, near, info, sum_abs=None, error_bound=None):
+        self.x, self.order, self.coef, self.valid, self.dmin, self.near, self.info = x, order, coef, valid, dmin, near, info
+        self.sum_abs, self.error_bound = sum_abs, error_bound
 
     @property
     def B(self):
