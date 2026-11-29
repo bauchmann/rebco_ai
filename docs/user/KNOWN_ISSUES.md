@@ -7,8 +7,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 ## 0.70.0 (bands near their axis as one expansion about the axis point; D38)
 
 - **Where it applies is decided per point and per axis**: where the shift from the axis point meets the working
-  tolerance within degree 64, which is up to about half the distance from the axis to the nearest ring of that
-  axis (less at a tight tolerance and a high order). `info["points_by_axis_expansion"]` counts the point-axis
+  tolerance within degree 64, which is up to about 0.35 to 0.4 of the distance from the axis to the nearest ring
+  of that axis at order 8 and 0.6 at order 0 (C(9 + j, 9) theta^j has to fall below the working tolerance by j = 55). `info["points_by_axis_expansion"]` counts the point-axis
   pairs it took; the others go band by band at 100 times the cost. A map that straddles that distance has both
   costs in it.
 - **"Not reached" near the middle of a long solenoid is expected at high order, and usually not an error.** There

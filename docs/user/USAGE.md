@@ -772,8 +772,8 @@ meridian plane with a sheet current density.
 - **Near a band's surface only the low orders can be had** (KNOWN_ISSUES): from one band length away every order
   is reached; closer, with the guard off, the high orders are reported as not reached. B itself is exact at any
   distance.
-- **Near the axis a map is cheap.** Up to about half the way from the axis to the nearest winding all bands of an
-  axis are taken at once (an expansion about the axis point, DECISIONS D38): 0.4 ms per point for 2000 bands at
+- **Near the axis a map is cheap.** Up to about 0.35 of the way from the axis to the nearest winding at order 8
+  (0.6 at order 0) all bands of an axis are taken at once (an expansion about the axis point, DECISIONS D38): 0.4 ms per point for 2000 bands at
   order 8. Further out every band is taken by itself, about 0.1 ms per band and point at order 8 on one core.
   The switch is automatic; `axis_expansion=False` forces the second everywhere (the reference).
 - Threads: numba's (`NUMBA_NUM_THREADS`).

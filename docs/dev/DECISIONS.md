@@ -635,8 +635,8 @@ core-microseconds at order 8), and the owner's first application is such a map. 
    anywhere), and shifted exactly from the axis point to the point. The currents need no vector potential here:
    everything is in the scalar channel.
 2. **Its error is the truncation of the shift, bounded as in the tree** (sum_(j > p) C(k + j, k) (rho / D)^j, D
-   the distance of the axis point from the nearest ring); it is used where the tolerance is met within degree 64,
-   at about half the way from the axis to the nearest winding and less; beyond, the bands of that axis are taken
+   the distance of the axis point from the nearest ring); it is used where the tolerance is met within degree 64:
+   to about 0.35 to 0.4 of the way from the axis to the nearest winding at order 8, 0.6 at order 0; beyond, the bands of that axis are taken
    one by one as before. Nothing is tuned by the user (`axis_expansion=False` is the reference).
 3. *Rejected:* tabulating the series along the axis and interpolating (an interpolation error to control, for a
    cost that is already 0.4 ms per point for 2000 bands); a multipole tree for bands (a band is as large as the
