@@ -157,7 +157,9 @@ class PrachtFit(Documented):
     fit_file   the fit (path or dict); n_file the n fit (path or dict) of the same kind
     s_T, n_layers, f2f   as for SenatoreFit
     extrapolate  False: |B| above the fitted range, or T outside it, raise. True: the form's own continuation,
-               which is NOT validated (see docs/dev/IC_CHAIN.md)
+               which is NOT validated (see docs/dev/IC_CHAIN.md). n is NOT continued: outside the fitted
+               temperatures the n fit is evaluated at the nearest end; ``params()["n_T_held"]`` is that
+               temperature, None inside
     """
 
     def __init__(self, T, fit_file, n_file, s_T=1.0, n_layers=1, f2f=False, extrapolate=False, source=None):
@@ -186,7 +188,8 @@ class PrachtFit(Documented):
 
     def params(self):
         return dict(T=self.T, s_T=self.s_T, n_layers=self.nl, f2f=self.f2f, extrapolate=self.extrapolate, kind=self.kind,
-                    T_fit_range=f"{self.T_range[0]:g}-{self.T_range[1]:g} K", Bmax=self.Bmax, Tc=float(self._P["Tc"]))  # fmt: skip
+                    T_fit_range=f"{self.T_range[0]:g}-{self.T_range[1]:g} K", Bmax=self.Bmax, Tc=float(self._P["Tc"]),
+                    n_T_held=self._Tn if self._Tn != self.T else None)  # fmt: skip
 
     def info(self):
         d = super().info()

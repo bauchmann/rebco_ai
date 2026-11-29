@@ -4,7 +4,7 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.59.0 (`pc="hlu"` is the 2D default of `compress=` from 10 000 unknowns; D31)
+## 0.59.0 (`pc="hlu"` is the 2D default of `compress=` from 10 000 unknowns, D31; the held n temperature of the Ic fits is recorded)
 
 - **A `Model2D(compress=...)` with 10 000 unknowns or more now takes the hierarchical factorisation as
   preconditioner** unless `pc=` says otherwise; below, the near-field LU as before (`em2d.model.PC_HLU_FROM`).
@@ -186,11 +186,11 @@ such places be known. They are, in `rebco_ai.materials` as of this version (`sen
 | `sheet.PowerLaw`, above `xmax` Kc (3 Kc) | | continued as a straight line (not a clamp; for Newton iterates only) | |
 | `bh.BHCurve` | the table's B | beyond the last point continued with the last segment's slope (not held) | deep saturation: check the last points of the curve |
 | `senatore.SenatoreFit`, Ic below the lowest fitted temperature (15 K SuperOx, 20 K FFJ; 4.2 K for the extended fits) | the fitted nodes | raises unless `extrapolate=True`; then continued with the log-rate of the two lowest nodes (not a clamp). `t_extrap="clamp"` holds the lowest node's Ic: opt-in, in `params` | a run below the data: see the measured extrapolation errors in the class text |
-| `senatore.SenatoreFit`, **n below the lowest temperature of the n data** | the n data | **the n model's temperature terms are held at that temperature** (n still follows Ic). Said in the source notes of the EXTENDED fits; **not said** for a plain fit used with `extrapolate=True` | a 4.2 K run on a plain fit: the creep rate uses the 15 K (SuperOx) or 20 K (FFJ) temperature dependence |
+| `senatore.SenatoreFit`, **n below the lowest temperature of the n data** | the n data | **the n model's temperature terms are held at that temperature** (n still follows Ic). Said in the source notes of the EXTENDED fits; for every fit since 0.59.0 also in `params()["n_T_held"]` (and so in `info()` and the run report), which was not recorded before | a 4.2 K run on a plain fit: the creep rate uses the 15 K (SuperOx) or 20 K (FFJ) temperature dependence |
 | `senatore.SenatoreFit`, above the highest fitted temperature (85 K) | up to 85 K | default `t_high="tc"`: Ic continued to zero at Tc = 88.2 K (not a clamp), n held at its 85 K value up to Tc and 1 above, said in its text. `t_high="hold"` holds Ic at its 85 K value and never reaches zero: opt-in | a quench past 85 K with `t_high="hold"`: the tape never goes normal |
 | `senatore.SenatoreFit`, above `Bmax` (8 T; up to 19 T on the extended fits) | 0 to `Bmax` | raises unless `extrapolate=True`; then a power law in B with a minimum slope (not a clamp) | |
 | `pracht.PrachtFit`, Ic outside the fitted T or B | the fit's `T_range`, 0 to `B_range` | raises unless `extrapolate=True`; then the closed form's own continuation (not a clamp) | |
-| `pracht.PrachtFit`, **n with `extrapolate=True` outside the fitted temperatures** | the fit's `T_range` | **the n fit is evaluated at the nearest end of the range**: at 4.2 K the FFJ fit gives the same n as at 20 K for the same Kc (17.0 at 300 kA/m, checked). Not said in its text, which says only "the form's own continuation" | as the `SenatoreFit` row above |
+| `pracht.PrachtFit`, **n with `extrapolate=True` outside the fitted temperatures** | the fit's `T_range` | **the n fit is evaluated at the nearest end of the range**: at 4.2 K the FFJ fit gives the same n as at 20 K for the same Kc (17.0 at 300 kA/m, checked). Said in its text and in `params()["n_T_held"]` since 0.59.0; before, the text said only "the form's own continuation" | as the `SenatoreFit` row above |
 | `senatore.components`, `pracht.ic_per_width`: (1 - B / B_irr) | below the irreversibility field | held at 0: Ic is zero above B_irr, which is the physics (as `fleiter_jc`) | |
 | `fitting.correct_self_field`, per-row factors | `clip` = (0.5, 2.5) | factors outside are set to the limit and COUNTED (`clipped` in the file: 0 in both shipped corrections). A row outside the fit's temperatures, or one where the law is zero, keeps factor 1: in the shipped files only the self-field points above 85 K (4 SuperOx, 2 FFJ). Factors are stored to 7 digits, so off the ab peak at high normal field many read exactly 1 | |
 | `rri.load`, `bridge.Bridge`, `fit_ic`, `fit_n`, `fit_fleiter`, `fit_pracht` | | no clamp: the fitters fit only the rows they are given; their parameter bounds are fit bounds (`fit_pracht` reports the coefficients `at_bound`) | |
@@ -209,7 +209,8 @@ source; (c) raise an error or a warning above 200 K. Nothing is changed until th
 **What is not on this list because it already says so at run time:** nothing does. None of the functions above
 warns or counts when it is evaluated outside its range, except `PowerLawFitN` (its counters). The Ic fits refuse
 instead: `SenatoreFit` and `PrachtFit` raise outside their data unless `extrapolate=True`, and record that flag
-in `params`. What that flag does NOT record is the held n temperature in the two rows marked above. A run report
+in `params`. The held n temperature of the two rows marked above is recorded as `n_T_held` since 0.59.0 (None when T is
+inside the n data). A run report
 records each law's stated range (`T_range`, the source's validity line), not whether the run stayed inside it.
 Recording the temperature and field range a run actually visited, next to each law's stated range, would close
 that without touching any function; it is not built.

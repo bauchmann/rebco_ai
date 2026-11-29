@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from rebco_ai.materials import fitting, pracht, rri, sheet
+from rebco_ai.materials import fitting, pracht, rri, senatore, sheet
 
 
 def _slide17_scalar(P, T, B, th):
@@ -101,3 +101,15 @@ def test_pracht_fit_works_through_the_sheet_adapter_and_guards_its_range():
     assert pracht.ffj(4.2, extrapolate=True).ic(np.array([12.0]), np.array([0.0]))[0] > 0
     with pytest.raises(ValueError, match="self_field"):
         pracht.ffj(20.0, self_field="yes")
+
+
+@pytest.mark.parametrize("make, T_low", [(senatore.ffj, 20.0), (senatore.superox, 15.0), (pracht.ffj, 20.0), (pracht.superox, 15.0)])
+def test_held_n_temperature_is_recorded(make, T_low):
+    """Below the data the n model's temperature terms are held at the lowest data temperature (KNOWN_ISSUES
+    0.57.0): the n there is the same as at that temperature for the same Kc, and params/info say so."""
+    cold, edge, inside = make(4.2, extrapolate=True), make(T_low), make(40.0)
+    kc = np.array([1e5, 3e5])
+    np.testing.assert_allclose(cold.n_from_sigma(kc), edge.n_from_sigma(kc), rtol=1e-12)
+    assert cold.params()["n_T_held"] == pytest.approx(T_low)
+    assert cold.info()["parameters"]["n_T_held"] == pytest.approx(T_low)
+    assert edge.params()["n_T_held"] is None and inside.params()["n_T_held"] is None

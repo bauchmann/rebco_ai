@@ -123,6 +123,9 @@ class SenatoreFit(Documented):
     Tc, p_tc   override the two numbers above (Tc defaults to the n fit's Tc)
     Bmax       upper end of the fitted field range (T); default 8 T, or what an extended fit file states for
                this temperature. Above it (with extrapolate=True) Ic = Ic(Bmax) (B/Bmax)^-m(theta)
+
+    n outside the temperatures of the n data is NOT continued: the n model's temperature terms are evaluated at
+    the nearest end (n still follows Ic). ``params()["n_T_held"]`` is that temperature, None when T is inside.
     """
 
     def __init__(self, T=77.5, s_T=1.0, n_layers=1, f2f=False, fit_file=None, n_file=None, t_extrap="rate",
@@ -180,7 +183,8 @@ class SenatoreFit(Documented):
                     borrowed_below_K=self.T_data_min if self.constraint else None,
                     borrowed_above_T=float(self.constraint["B_ref"]) if self.constraint else None,
                     t_high=self.t_high, Tc=self.Tc, p_tc=self.p_tc, Bmax=self.Bmax, c_kind=self.c_kind,
-                    T_fit_range=f"{self._Tg[0]:g}-{self._Tg[-1]:g} K", kind=self.kind)  # fmt: skip
+                    T_fit_range=f"{self._Tg[0]:g}-{self._Tg[-1]:g} K", kind=self.kind,
+                    n_T_held=self._Tn if self._Tn != self.T else None)  # fmt: skip
 
     def info(self):
         d = super().info()
