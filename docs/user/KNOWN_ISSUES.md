@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.70.0 (EXPERIMENTAL: a striated tape as an anisotropic sheet with a filament cell, `em3d.striated`; D38)
+
+A first build for verifying the formulation (`docs/dev/ANISOTROPIC_SHEET.md`), not for production runs.
+- **What it does:** `StriatedSheet(model, cells, s_dir, Kc, n=, R_groove=)` on a dense `Model3D` whose mesh is the
+  tape without its grooves. Each macro triangle carries a `FilamentCell`: the current profile across one filament.
+  `run(B, t_end, dt)`, `.Q` (loss, J), `.moment()`, `.x` (the macro stream function), `.Mc` (the filaments'
+  moment per area).
+- **How good:** against the resolved model of the same straight tape, loss within 3 % over a factor of 8 in field
+  amplitude, 3 to 10 filaments and groove resistances from 1e-6 to 1e-2 ohm; moment within 3 % where the
+  filaments are coupled and up to 3.8 % high where they are not. With a tenth of the unknowns.
+- **Limits of this build:** constant Kc (no Kc(B)); dense models only (`compress=` raises); implicit Euler at a
+  fixed step; no contacts, no volume; transport current not tested; no run report. The tests use a macro mesh
+  with one column of triangles per filament and the two edge columns marked by hand (`index=`).
+- **A decoupled tape of finite length is not converged along its length** (+4.0 % in loss with 16 elements along
+  6 mm, +2.1 % with 24); cause not established, the ends are the suspect.
+- **Take the moment from `StriatedSheet.moment()`,** not from `model.moment`: the latter misses the filaments'
+  magnetisation.
+- Not for: grooves that conduct so well that the tape acts as one (the ansatz does not contain that state as
+  the grooves' resistance goes to zero, although 1e-6 ohm here is still right); superconducting bridges; tapes of
+  fewer than about five filaments; anything that varies along a filament on the scale of its width.
+
 ## 0.69.0 (the 3D sheet solver's far field at a tolerance of 1e-5 by default; D37)
 
 - **`Model3D(compress={})` now compresses the far field to 1e-5, not 1e-7.** Results move by 2e-6 or less on the

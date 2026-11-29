@@ -623,3 +623,17 @@ sheets"): "go ahead", on condition that the reference tests pass.
   three measurements above, which are batch runs recorded in `PERFORMANCE.md`, not tests. A 3D reference case
   is what is missing (ROADMAP).
 
+## D38. A striated tape as an anisotropic sheet with a filament cell: the formulation agreed (2026-11-29, B. Auchmann)
+
+On the six points of `ANISOTROPIC_SHEET.md` section 9, the owner: "Yes, all six". Agreed: the split of the stream
+function into a macro part and a cell part, the macro field seeing the macro part plus the cells' mean moment;
+two kinds of cell (inner and edge); the crossing current inside the cell's law; the cell's own field in Kc; the
+limits of section 6 as the scope of a first version, bridges left out; the verification cases A to D with their
+thresholds, B deciding whether the work goes on.
+- B passed (0.70.0, section 10 of the note), so the work goes on.
+- **Departure from what was agreed, to be confirmed:** the edge cell is not the kernel of a half-infinite row,
+  which has no energy (it is not symmetric), but the row's interaction counted on one side: half the periodic and
+  half the isolated kernel. Measured, it is better than periodic cells everywhere (2.1 % against 4.8 % in loss on
+  the decoupled finite tape).
+- The cell's own field in Kc is agreed and not built: the first build has a constant Kc.
+

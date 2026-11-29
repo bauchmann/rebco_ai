@@ -1,0 +1,391 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 CERN
+"""A striated tape as an anisotropic sheet with a filament cell (docs/dev/ANISOTROPIC_SHEET.md, DECISIONS D38).
+
+EXPERIMENTAL: a first build, dense models only, implicit Euler, a constant critical current per macro triangle.
+Its place is the verification of the formulation (cases A and B of that note), not a production run.
+
+    FilamentCell     one filament of width wf in a row of period a = wf + g: geometry and the kernel of the row
+    cell_step        one implicit step of every cell: the filament's current profile, driven by the macro
+                     current along the filament, the current across it and the change of the macro normal field
+    StriatedSheet    the macro problem on a ``Model3D``'s operators, with one cell per macro triangle
+
+Coordinates per macro triangle: s along the filaments, n the mesh normal, y = n x s across. The model writes the
+sheet current as K = g x n (``Model3D.g``), so K_s = g . y and K_y = -g . s, and a field E enters the weak form as
+E_s y - E_y s. In the cell the stream function theta(y) has K = d theta / d y, and
+
+    E(y) + dA_cell/dt - y dBn/dt = E0        (uniform over the filament)
+
+with A_cell the vector potential of the row of the cell's fluctuation K - Km (zero net current, the groove
+included with -Km) and Bn the macro normal field, which enters as A = -Bn y.
+"""
+
+import math
+
+import numba as nb
+import numpy as np
+
+MU0 = 4e-7 * np.pi
+
+
+def _F(u):
+    """Second antiderivative of ln|u|."""
+    u = np.asarray(u, float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(u == 0.0, 0.0, 0.5 * u * u * np.log(np.abs(u)) - 0.75 * u * u)
+
+
+def _log_pairs(y0, y1, shift=0.0):
+    """int_e int_f ln|y - y' - shift| dy' dy for all pairs of the segments [y0, y1]."""
+    a1, a2 = y0[:, None], y1[:, None]
+    b1, b2 = y0[None, :] + shift, y1[None, :] + shift
+    return -(_F(a2 - b2) - _F(a2 - b1) - _F(a1 - b2) + _F(a1 - b1))
+
+
+class FilamentCell:
+    """wf, g: filament and groove width (m). n: elements across the filament, graded towards its edges.
+    kind: "periodic" (a row without end: the kernel -(mu0 / 2 pi) ln|2 sin(pi u / a)|, by its Fourier series) or
+    "isolated" (no neighbours: -(mu0 / 2 pi) ln|u|). ``mix`` between 0 and 1 blends the two (1: periodic), for an
+    edge filament, whose neighbours are on one side only: 0.5 is the row's interaction energy counted on one side.
+
+    y (n + 1,) nodes, h, ym (n,) element sizes and midpoints; Mff (n, n): the mean vector potential on filament
+    element e per unit current density on element f; c (n,): the same per unit macro current density Km (the
+    fluctuation carries -Km everywhere, the two half grooves included)."""
+
+    def __init__(self, wf, g, n=16, kind="periodic", mix=None, terms=4000):
+        self.wf, self.g, self.a, self.n = float(wf), float(g), float(wf + g), int(n)
+        self.y = 0.5 * self.wf * np.sin(0.5 * np.pi * np.linspace(-1.0, 1.0, self.n + 1))
+        self.h, self.ym = np.diff(self.y), 0.5 * (self.y[1:] + self.y[:-1])
+        mix = (1.0 if kind == "periodic" else 0.0) if mix is None else float(mix)
+        if kind not in ("periodic", "isolated") or not 0.0 <= mix <= 1.0:
+            raise ValueError("kind is 'periodic' or 'isolated', mix between 0 and 1")
+        self.kind, self.mix = kind, mix
+        # all elements of one period: the left half groove, the filament, the right half groove
+        y0 = np.concatenate([[-0.5 * self.a], self.y[:-1], [0.5 * self.wf]])
+        y1 = np.concatenate([[-0.5 * self.wf], self.y[1:], [0.5 * self.a]])
+        hh = y1 - y0
+        ok = hh > 0.0
+        iso = -(MU0 / (2.0 * np.pi)) * _log_pairs(y0, y1)
+        m = np.arange(1, terms + 1)[:, None]
+        q = 2.0 * np.pi * m / self.a
+        cm = (np.exp(1j * q * y1[None, :]) - np.exp(1j * q * y0[None, :])) / (1j * q)  # (terms, ne)
+        per = (MU0 / (2.0 * np.pi)) * np.einsum("me,mf->ef", cm / m, cm.conj()).real
+        # the series' tail, sum over m > terms of |c_e c_f| / m, is below 4 / (q_1^2 terms^2): 1e-8 of a^2 at 4000
+        Mk = (mix * per + (1.0 - mix) * iso) / np.where(ok, hh, 1.0)[:, None]
+        Mk[~ok] = 0.0
+        Mk[:, ~ok] = 0.0
+        self.Mff = np.ascontiguousarray(Mk[1:-1, 1:-1])
+        self.c = np.ascontiguousarray(-Mk[1:-1, :] @ np.ones(len(hh)))
+
+
+@nb.njit(cache=True)
+def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens):
+    """One cell, one implicit Euler step. th (n + 1,): theta, in and out (its ends are set here to -+ a Km / 2).
+    A_old (n,): the cell's vector potential at the start of the step, in and out. out: E0, Mc, the dissipation per
+    area, the filament's resistance to a crossing current (E_y,fil / Ky), Newton iterations (negative: not
+    converged). sens: dE0/dKm, dMc/dKm, dE0/dBn, dMc/dBn."""
+    n = len(h)
+    th0 = th.copy()
+    # start: the old profile plus the change of the linear part
+    lin_old = (th0[n] - th0[0]) / a
+    for i in range(n + 1):
+        th[i] = th0[i] + (Km - lin_old) * y[i] * a / (y[n] - y[0])
+    th[0], th[n] = -0.5 * a * Km, 0.5 * a * Km
+    k = np.empty(n)
+    q = np.empty(n)
+    dE = np.empty(n)
+    J = np.empty((n - 1, n - 1))
+    r = np.empty(n - 1)
+    Qt = np.empty((n, n + 1))
+    its, ok = 0, False
+    fprev = 1e300
+    step = np.zeros(n - 1)
+    lam = 1.0
+    scale = 0.0
+    for _ in range(200):
+        for e in range(n):
+            k[e] = (th[e + 1] - th[e]) / h[e]
+        for e in range(n):
+            s = math.sqrt(k[e] * k[e] + Ky * Ky)
+            A = cvec[e] * Km
+            for f in range(n):
+                A += Mff[e, f] * k[f]
+            if s > 0.0:
+                p = Ec / Kc * (s / Kc) ** (nexp - 1.0)
+                E = p * k[e]
+                dE[e] = p * (1.0 + (nexp - 1.0) * k[e] * k[e] / (s * s))
+            else:
+                E, dE[e] = 0.0, 0.0
+            q[e] = E + (A - A_old[e]) / dt - dBn / dt * ym[e]
+        f0, scale = 0.0, 0.0
+        for i in range(1, n):
+            r[i - 1] = q[i - 1] - q[i]
+            f0 += r[i - 1] * r[i - 1]
+            scale += q[i - 1] * q[i - 1] + q[i] * q[i]
+        f0 = math.sqrt(f0)
+        scale = math.sqrt(scale) + abs(dBn / dt) * a + Ec * 1e-12
+        if its > 0 and f0 > fprev and lam > 1e-4:  # the step made it worse: go back half of it
+            lam *= 0.5
+            for i in range(1, n):
+                th[i] -= lam * step[i - 1]
+            continue
+        if f0 < 1e-10 * scale:
+            ok = True
+            break
+        fprev = f0
+        for e in range(n):  # dq_e / d theta_j
+            for j in range(n + 1):
+                v = 0.0
+                if j >= 1:
+                    v += Mff[e, j - 1] / h[j - 1]
+                if j < n:
+                    v -= Mff[e, j] / h[j]
+                Qt[e, j] = v / dt
+            Qt[e, e + 1] += dE[e] / h[e]
+            Qt[e, e] -= dE[e] / h[e]
+        for i in range(1, n):
+            for j in range(1, n):
+                J[i - 1, j - 1] = Qt[i - 1, j] - Qt[i, j]
+        step = np.linalg.solve(J, -r)
+        lam = 1.0
+        # no element is taken further than 2 Kc past where it stands in one iteration (the power law's Newton)
+        for e in range(n):
+            lo = step[e - 1] if e >= 1 else 0.0
+            hi = step[e] if e < n - 1 else 0.0
+            dk = abs(hi - lo) / h[e]
+            if dk * lam > 2.0 * Kc:
+                lam = 2.0 * Kc / dk
+        for i in range(1, n):
+            th[i] += lam * step[i - 1]
+        its += 1
+    # outputs and sensitivities at the converged state
+    wsum, E0, Mc, P, Ry = 0.0, 0.0, 0.0, 0.0, 0.0
+    for e in range(n):
+        k[e] = (th[e + 1] - th[e]) / h[e]
+    for e in range(n):
+        s = math.sqrt(k[e] * k[e] + Ky * Ky)
+        A = cvec[e] * Km
+        for f in range(n):
+            A += Mff[e, f] * k[f]
+        p = Ec / Kc * (s / Kc) ** (nexp - 1.0) if s > 0.0 else 0.0
+        dE[e] = p * (1.0 + (nexp - 1.0) * k[e] * k[e] / (s * s)) if s > 0.0 else 0.0
+        q[e] = p * k[e] + (A - A_old[e]) / dt - dBn / dt * ym[e]
+        E0 += h[e] * q[e]
+        wsum += h[e]
+        Mc += h[e] * 0.5 * (th[e] + th[e + 1])
+        P += h[e] * p * (k[e] * k[e] + Ky * Ky)
+        Ry += h[e] * p
+        A_old[e] = A
+    out[0], out[1], out[2], out[3], out[4] = E0 / wsum, Mc / a, P / a, Ry / a, its if ok else -its
+    for e in range(n):
+        for j in range(n + 1):
+            v = 0.0
+            if j >= 1:
+                v += Mff[e, j - 1] / h[j - 1]
+            if j < n:
+                v -= Mff[e, j] / h[j]
+            Qt[e, j] = v / dt
+        Qt[e, e + 1] += dE[e] / h[e]
+        Qt[e, e] -= dE[e] / h[e]
+    for i in range(1, n):
+        for j in range(1, n):
+            J[i - 1, j - 1] = Qt[i - 1, j] - Qt[i, j]
+    Ji = np.linalg.inv(J)
+    for which in range(2):  # 0: Km, 1: Bn at the end of the step
+        dq = np.empty(n)
+        for e in range(n):
+            dq[e] = (0.5 * a * (Qt[e, n] - Qt[e, 0]) + cvec[e] / dt) if which == 0 else -ym[e] / dt
+        dth = np.zeros(n + 1)
+        if which == 0:
+            dth[0], dth[n] = -0.5 * a, 0.5 * a
+        for i in range(1, n):
+            v = 0.0
+            for j in range(1, n):
+                v -= Ji[i - 1, j - 1] * (dq[j - 1] - dq[j])
+            dth[i] = v
+        dE0, dMc = 0.0, 0.0
+        for e in range(n):
+            v = dq[e]
+            for j in range(1, n):
+                v += Qt[e, j] * dth[j]
+            dE0 += h[e] * v
+            dMc += h[e] * 0.5 * (dth[e] + dth[e + 1])
+        sens[2 * which], sens[2 * which + 1] = dE0 / wsum, dMc / a
+
+
+@nb.njit(parallel=True, cache=True)
+def _cells(y, h, ym, Mff, cvec, a, kindex, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens):
+    for e in nb.prange(len(Km)):
+        c = kindex[e]
+        _cell_one(y, h, ym, Mff[c], cvec[c], a, th[e], Km[e], Ky[e], dBn[e], dt, Kc[e], Ec, nexp, A_old[e], out[e], sens[e])
+
+
+class CellStates:
+    """The cells of ne macro triangles: their profiles theta (ne, n + 1) and vector potentials A (ne, n).
+    cells: a ``FilamentCell`` or several of the same geometry (other kernels); index (ne,): which one a triangle has."""
+
+    def __init__(self, cells, ne, index=None):
+        self.cells = [cells] if isinstance(cells, FilamentCell) else list(cells)
+        c0 = self.cells[0]
+        if any((c.n, c.wf, c.g) != (c0.n, c0.wf, c0.g) for c in self.cells):
+            raise ValueError("the cells of one tape have the same geometry")
+        self.c0, self.ne = c0, int(ne)
+        self.index = np.zeros(ne, np.int64) if index is None else np.ascontiguousarray(index, np.int64)
+        self.Mff = np.ascontiguousarray(np.stack([c.Mff for c in self.cells]))
+        self.cvec = np.ascontiguousarray(np.stack([c.c for c in self.cells]))
+        self.theta, self.A = np.zeros((ne, c0.n + 1)), np.zeros((ne, c0.n))
+
+    def step(self, Km, Ky, dBn, dt, Kc, Ec, nexp, commit=False):
+        """One implicit step of every cell from the stored state. Returns out (ne, 5): E0, Mc, dissipation per
+        area, the filament's resistance to a crossing current, iterations; sens (ne, 4): dE0/dKm, dMc/dKm,
+        dE0/dBn, dMc/dBn. commit=True stores the new state."""
+        c = self.c0
+        th, A = self.theta.copy(), self.A.copy()
+        out, sens = np.zeros((self.ne, 5)), np.zeros((self.ne, 4))
+        f = lambda v: np.ascontiguousarray(np.broadcast_to(np.asarray(v, float), (self.ne,)))
+        _cells(c.y, c.h, c.ym, self.Mff, self.cvec, c.a, self.index, th, f(Km), f(Ky), f(dBn), float(dt), f(Kc), float(Ec), float(nexp), A, out, sens)
+        if commit:
+            self.theta, self.A = th, A
+        return out, sens
+
+    def profile(self, e=0):
+        """y at the element midpoints and the current density along the filament of cell e."""
+        c = self.c0
+        return c.ym, np.diff(self.theta[e]) / c.h
+
+
+class StriatedSheet:
+    """The macro problem of ANISOTROPIC_SHEET.md on the operators of a dense ``Model3D`` (its mesh is the tape
+    without grooves; its laws are not used). One cell per macro triangle.
+
+    cells, index: as for ``CellStates``. s_dir (3,) or (Ne, 3): the filaments' direction. Kc (Ne,) or a number:
+    the sheet critical current density of the filaments (A/m), constant in this build. n, Ec: the power law.
+    R_groove: sheet resistance of the grooves (ohm): a current crossing from filament to filament sees
+    R_groove g / a, in series with the filament's own resistance from the cell.
+
+    ``step`` is implicit Euler. The state is x (the model's unknowns, then the terminal currents): the macro stream
+    function Tm. The field sees x_eff = x + Pm Mc, with Mc the cells' moment densities put on the nodes."""
+
+    def __init__(self, model, cells, s_dir, Kc, n=25.0, Ec=1e-4, R_groove=1e-4, index=None):
+        import scipy.sparse as sp
+
+        if model.M is None or model.npsi or model.nvol:
+            raise NotImplementedError("StriatedSheet: a dense Model3D of sheets without contacts or volume (first build)")
+        m = model.mesh
+        self.model, self.Ne, self.N, self.Nd = model, m.Ne, model.N, model.N + model.nt
+        self.cs = CellStates(cells, m.Ne, index)
+        c = self.cs.c0
+        s = np.broadcast_to(np.asarray(s_dir, float), (m.Ne, 3))
+        s = s - np.sum(s * m.n, axis=1)[:, None] * m.n
+        self.s = s / np.linalg.norm(s, axis=1)[:, None]
+        self.y = np.cross(m.n, self.s)
+        self.Gy = sum(sp.diags(self.y[:, k]) @ model.Gx[k] for k in range(3)).tocsr()
+        self.Gs = sum(sp.diags(self.s[:, k]) @ model.Gx[k] for k in range(3)).tocsr()
+        self.Kc = np.broadcast_to(np.asarray(Kc, float), (m.Ne,)).copy()
+        self.nexp, self.Ec, self.rho_groove = float(n), float(Ec), float(R_groove) * c.g / c.a
+        # the cells' moment densities on the nodes (area-weighted mean of the triangles around a node), then as
+        # unknowns of the model: least squares against T = Q x, the rim staying at zero
+        A3 = sp.csr_matrix((np.repeat(m.area / 3.0, 3), (m.t.ravel(), np.repeat(np.arange(m.Ne), 3))), shape=(m.N, m.Ne))
+        avg = sp.diags(1.0 / np.maximum(np.asarray(A3.sum(axis=1)).ravel(), 1e-300)) @ A3
+        Qf = model.Q[:, : model.nT].toarray()
+        self.Pm = np.zeros((self.Nd, m.Ne))
+        self.Pm[: model.nT] = np.linalg.pinv(Qf) @ avg.toarray()
+        # the normal flux density at the centroids per unit of the state
+        Sn = np.zeros((m.Ne, self.Nd))
+        for j in range(self.Nd):
+            e = np.zeros(self.Nd)
+            e[j] = 1.0
+            Sn[:, j] = np.sum(model.self_field_at_centroids(e) * m.n, axis=1)
+        self.Sn = Sn
+        self.x_eff = np.zeros(self.Nd)
+        self.Bn = np.zeros(m.Ne)
+        self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0)
+
+    def _eval(self, x, dBn, dt):
+        g = self.model.g(x)
+        Km, Ky = np.sum(g * self.y, axis=1), -np.sum(g * self.s, axis=1)
+        out, sens = self.cs.step(Km, Ky, dBn, dt, self.Kc, self.Ec, self.nexp)
+        return Km, Ky, out, sens
+
+    def _residual(self, x, Bn, dt, rhs0, Bn_a):
+        """The two residuals at (x, Bn): the macro equation on the unknowns, and Bn against the field of
+        x + Pm Mc. Also what the Jacobian needs."""
+        model, N = self.model, self.N
+        _, Ky, out, sens = self._eval(x, Bn - self.Bn, dt)
+        rho_y = self.rho_groove + out[:, 3]
+        Eg = out[:, 0][:, None] * self.y - (rho_y * Ky)[:, None] * self.s
+        xe = x + self.Pm @ out[:, 1]
+        Mx, F = model.Mv(xe - self.x_eff)[:N] / dt, model._F(Eg)[:N]
+        r1 = Mx + F + rhs0[:N]
+        r2 = Bn - Bn_a - self.Sn @ xe
+        s1 = np.linalg.norm(Mx) + np.linalg.norm(F) + np.linalg.norm(rhs0[:N]) + 1e-300
+        s2 = np.linalg.norm(Bn - self.Bn) + 1e-9 * np.linalg.norm(Bn) + 1e-300
+        return r1, r2, s1, s2, out, sens, rho_y, Ky
+
+    def step(self, x_old, B_old, B_new, dt, I_new=None, tol=1e-8, maxit=80):
+        """One step from the stored cell states. Returns the new x. The cells and the loss are advanced.
+        Newton on the macro unknowns and the normal flux density of the cells together (the cells' moments act
+        back on the field they are driven by), with a halving of the step while the residual does not fall."""
+        model, m, N, Ne = self.model, self.model.mesh, self.N, self.Ne
+        x = np.array(x_old, float)
+        if I_new is not None:
+            x[N:] = I_new
+        rhs0 = model.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
+        Bn_a = m.n @ np.asarray(B_new, float)
+        Bn = Bn_a + self.Sn @ (x + self.x_eff - np.asarray(x_old, float))
+        Gy, Gs, Sn, PmN = self.Gy[:, :N], self.Gs[:, :N], self.Sn[:, :N], self.Pm[:N]
+        r1, r2, s1, s2, out, sens, rho_y, Ky = self._residual(x, Bn, dt, rhs0, Bn_a)
+        merit = lambda a, b, sa, sb: math.hypot(np.linalg.norm(a) / sa, np.linalg.norm(b) / sb)
+        f0, ok = merit(r1, r2, s1, s2), False
+        for _ in range(maxit):
+            if f0 < tol:
+                ok = True
+                break
+            dMc_x, dE0_x = Gy.multiply(sens[:, 1][:, None]).toarray(), Gy.multiply(sens[:, 0][:, None]).toarray()
+            J = np.zeros((N + Ne, N + Ne))
+            J[:N, :N] = model.M @ (np.eye(N) + PmN @ dMc_x) / dt + Gy.T @ (m.area[:, None] * dE0_x) + (Gs.T @ Gs.multiply((m.area * rho_y)[:, None])).toarray()
+            J[:N, N:] = model.M @ (PmN * sens[:, 3][None, :]) / dt + (Gy.T.multiply((m.area * sens[:, 2])[None, :])).toarray()
+            J[N:, :N] = -Sn - Sn @ PmN @ dMc_x
+            J[N:, N:] = np.eye(Ne) - (Sn @ PmN) * sens[:, 3][None, :]
+            d = np.linalg.solve(J, -np.concatenate([r1, r2]))
+            self.stats["newton"] += 1
+            lam = 1.0
+            while True:
+                xt, Bt = x.copy(), Bn + lam * d[N:]
+                xt[:N] += lam * d[:N]
+                t1, t2, u1, u2, out_t, sens_t, rho_t, Ky_t = self._residual(xt, Bt, dt, rhs0, Bn_a)
+                ft = merit(t1, t2, u1, u2)
+                if (np.isfinite(ft) and ft < f0) or lam < 1e-4:
+                    break
+                lam *= 0.5
+            x, Bn, r1, r2, s1, s2, out, sens, rho_y, Ky, f0 = xt, Bt, t1, t2, u1, u2, out_t, sens_t, rho_t, Ky_t, ft
+        if not ok:
+            raise RuntimeError(f"StriatedSheet.step: no convergence in {maxit} iterations at t = {self.t + dt:g} (residual {f0:.1e})")
+        g = model.g(x)
+        Km, Ky = np.sum(g * self.y, axis=1), -np.sum(g * self.s, axis=1)
+        out, _ = self.cs.step(Km, Ky, Bn - self.Bn, dt, self.Kc, self.Ec, self.nexp, commit=True)
+        self.stats["cell_fail"] += int(np.sum(out[:, 4] < 0))
+        self.P_cell, self.Mc = out[:, 2], out[:, 1]
+        self.Q += dt * float(np.sum(m.area * (out[:, 2] + self.rho_groove * Ky * Ky)))
+        self.x_eff, self.Bn = x + self.Pm @ out[:, 1], Bn
+        self.t += dt
+        self.stats["steps"] += 1
+        return x
+
+    def run(self, B, t_end, dt, currents=None):
+        """Uniform steps of dt from the present state to t_end. B: t -> (3,). Returns the last x."""
+        x = getattr(self, "x", np.zeros(self.Nd))
+        nst = round((t_end - self.t) / dt)
+        for _ in range(nst):
+            t0 = self.t
+            x = self.step(x, B(t0), B(t0 + dt), dt, None if currents is None else currents(t0 + dt))
+        self.x = x
+        return x
+
+    def moment(self):
+        """The magnetic moment (A m^2): that of the macro currents, plus the filaments' magnetisation, which is the
+        cells' moment density times the area along the normal. (Not ``model.moment(x_eff)``: the nodal form of Mc
+        that the field uses goes to zero at the rim and loses the edge filaments' share, 17 % of the moment on a
+        tape of six filaments.)"""
+        m = self.model.mesh
+        return self.model.moment(self.x) + np.sum((m.area * self.Mc)[:, None] * m.n, axis=0)

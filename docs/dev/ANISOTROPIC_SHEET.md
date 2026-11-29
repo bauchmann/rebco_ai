@@ -1,8 +1,9 @@
 # A striated tape as an anisotropic sheet with a filament cell: the formulation, for agreement
 
-**Status: a proposal. Nothing is built.** The owner's go-ahead (2026-11-29, relayed by the coordinating session:
-"1 and 2 go ahead") was for "yes, with the formulation agreed first". This note is that formulation. Section 9
-lists what needs his word; implementation starts after it.
+**Status: agreed by the owner on 2026-11-29 ("Yes, all six", DECISIONS D38), and a first build exists**
+(`em3d.striated`, 0.70.0, experimental): cases A and B of section 7 are done and pass; section 10 says what was
+built, what was found and what is still missing. Sections 1 to 9 are the proposal as it was agreed, with two
+corrections marked where they apply.
 
 Background: section R2 of `homogenisation_corc_proposal_main.md` (shared notes of the coordinating session) and
 `rebco_cable/docs/HOMOGENISATION.md`. Cable definitions and cable studies stay in `rebco_cable` (D24); what is
@@ -61,7 +62,10 @@ One filament, -w_f/2 < y < w_f/2, in a periodic row of period a; the variation a
 cell (that is the scale ratio of section 1). Unknowns: the current density along the filament K(y) at N_c points
 (12 to 20) and the uniform E0.
 
-    E(y) = E0 - y dBm_n/dt - d/dt a_c[K - Km_s](y),        E(y) = rho(|K|, B, T) K(y),      int K dy = a Km_s
+    E(y) = E0 + y dBm_n/dt - d/dt a_c[K - Km_s](y),        E(y) = rho(|K|, B, T) K(y),      int K dy = a Km_s
+
+(Corrected at the build: the note first had -y dBm_n/dt. With y = n x s and the macro field entering as
+A_s = -Bm_n y, the sign is plus. The equations in the code's text are the ones that run.)
 
 - Bm_n: the macro normal field at the cell (applied plus all sheets' Tm + Mc), taken uniform over the cell.
 - a_c: the vector potential of the periodic row of the cell's fluctuation K - Km_s, kernel
@@ -137,3 +141,65 @@ cell of 16 unknowns solved locally. Not measured; the cell solves are the new co
 4. The cell's own field in Kc (choice 4).
 5. The limits of section 6 as the stated scope of a first version, bridges left out.
 6. The verification cases and thresholds of section 7, and that B decides whether the work goes on.
+
+## 10. The first build (0.70.0): what it is, what it found
+
+`em3d.striated`: `FilamentCell` (geometry and kernels), `CellStates` (one compiled implicit step of every cell,
+with the derivatives the macro Newton needs), `StriatedSheet` (the macro problem on a dense `Model3D`'s
+operators). Implicit Euler; the macro unknowns and the cells' normal field are solved together by Newton with a
+halving line search, the cells eliminated inside.
+
+**Built as agreed:** the split and Tm + Mc in the field (1); two kinds of cell (2); the crossing current in the
+cell's law and the filament's own resistance to it (3), without its cross terms in the Jacobian; nested solution
+(5); Mc on the nodes (6).
+
+**Corrections to the note, found while building:**
+- **The edge cell is not "the kernel of a half-infinite row".** That kernel is not symmetric (the edge filament
+  would see neighbours that are assumed to be in its own state, and they would not see it the same way), so the
+  cell would have no energy. Built instead: the row's interaction energy counted on one side, which is half the
+  periodic kernel plus half the isolated one (`FilamentCell(mix=0.5)`). It is what the measurements below prefer.
+- **Mc on the nodes goes to zero at the rim** (the rim is not an unknown of the model), so the edge filaments'
+  magnetisation is smeared over the edge element in the field. The moment must not be taken from that nodal form:
+  it loses the edge filaments' share (17 % of the moment on six filaments). `StriatedSheet.moment` adds the
+  cells' moments directly.
+
+**Case A, the cell alone (unit test).** Loss of a filament in a normal AC field of amplitude mu0 Kc against the
+2D solver: without neighbours 4e-5 apart; in an endless row 0.5 % from the 2D solver's rows of 11 and 21 strips
+extrapolated in 1 / N (that reference is itself good to about 0.5 %). Mawatari's closed form was NOT used: I
+could not check the formula against the paper, and the critical-state forms differ from a power law with n = 25
+by the creep anyway (Brandt's strip: 6 % at this amplitude).
+
+**Case B, a straight tape against the resolved model (unit tests).** Filaments of 0.3 mm, grooves of 20 um,
+Kc = 2e4 A/m, n = 25, normal AC field, loss over 1.25 cycles; the macro mesh has one column per filament.
+
+| Tape | macro / resolved triangles | Loss, macro / resolved | Other |
+|---|---|---|---|
+| endless, 6 filaments, amplitude mu0 Kc | 48 / 424 | 0.986 | groove values of T within 3 % |
+| the same at 0.3 mu0 Kc; at 2.5 mu0 Kc (that one run with periodic edge cells) | | 1.004; 0.981 | |
+| endless, 10 filaments; 3 filaments (that one run with periodic edge cells) | 80 / 712; 24 / 208 | 0.989; 0.997 | |
+| endless, 6 filaments, edge cells periodic like the rest | | 0.988 (1.022 at 0.3 mu0 Kc) | |
+| 6 mm long, 6 filaments, grooves 1e-6 ohm (coupled) | 288 / 2544 | 0.992 | moment 0.990 to 1.012 |
+| the same, 1e-5 ohm | | 1.014 | moment 1.019 to 1.037 |
+| the same, 1e-4 ohm (nearly decoupled) | | 1.021 | moment 1.036 |
+| the same, 1e-2 ohm | | 1.023 | moment 1.036 to 1.038 |
+| 1e-4 ohm, edge cells periodic like the rest | | 1.048 | |
+
+Within the 3 % asked for in loss everywhere with the two kinds of cell. The moment is within 3 % where the
+filaments are coupled and 3.6 to 3.8 % high where they are not.
+
+**What is not right yet, plainly:**
+- **The decoupled finite tape is not converged along its length:** 16 elements along give +4.0 % in loss and
+  +5.8 % in moment, 24 give +2.1 % and +3.6 %; the time step and the resolved reference's own mesh change nothing.
+  The suspect is the tape's ends, where a filament's magnetisation currents close and the cell knows no end. Not
+  established. A tape of four filaments, 4 mm long, has its moment 7.7 % off.
+- **Not built:** Kc(B, angle) (the critical current is a constant per triangle; choice 4, the cell's own field in
+  Kc, is therefore not there either); compression (`compress=`), BDF2, step control, contacts, a run report;
+  transport current has not been run; a macro mesh that does not follow the filaments (the tests have one column
+  of triangles per filament, which is not the 4 to 6 elements across a tape that section 8 hopes for).
+- **Not measured:** speed. On these meshes the dense macro solve and the cells take as long as the resolved
+  model (3 s against 20 s on the finite tape, 5 s against 2 s on the endless one); the gain is in the unknowns,
+  115 against 1196.
+
+**Next, in the note's order:** Kc(B) with the cell's own field, then the macro model inside `Model3D` (compressed,
+BDF2), then case C (the SCSC benchmark) as a reference test. Case C needs a helical mesh, where the macro mesh
+cannot have one column per filament for free: the general element-to-cell assignment comes first.

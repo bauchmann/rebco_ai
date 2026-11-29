@@ -364,6 +364,20 @@ A factor of 100 on 18 threads and 11 on one. The cable project measured 6.4 us p
 full size (571 s for 89 M pairs), five times the rate here: there the temporaries of 2 GB each were the cost.
 `tri3d.potential_gradient` alone, 400 000 random pairs: 108 ms in numpy, 2.7 ms compiled.
 
+## A striated tape as an anisotropic sheet with a filament cell (`em3d.striated`, 0.70.0, experimental)
+
+Accuracy against the resolved model: `ANISOTROPIC_SHEET.md` section 10 (the table). Times on the M3 Max, both
+models dense and implicit Euler at the same steps; the new code is a first build and nothing in it is optimised
+but the cells (compiled, parallel over the triangles).
+
+| Tape, 6 filaments | Resolved | Macro with cells |
+|---|---|---|
+| endless, 250 steps | 424 triangles, 208 unknowns, 2 s | 48 triangles, 20 unknowns, 5 s (760 Newton iterations) |
+| 6 mm long, 250 steps | 2544 triangles, 1196 unknowns, 20 s | 288 triangles, 115 unknowns, 3 s (533 Newton iterations) |
+| 6 mm long, resolved with 16 elements per filament | 4848 triangles, 2300 unknowns, 75 s | the same |
+
+No claim of speed is made from this: the meshes are too small for it, and the macro model has no compression yet.
+
 ## Several far points per triangle in the sheet field (`far_points`, 0.66.0)
 
 A mock of the cable project's striated stack: 21 layers 50 um apart, each tape 5 filaments of 0.392 mm with 10 um

@@ -1,0 +1,141 @@
+"""A striated tape as an anisotropic sheet with a filament cell (``em3d.striated``, EXPERIMENTAL; the formulation
+and its verification plan: docs/dev/ANISOTROPIC_SHEET.md, DECISIONS D38).
+
+Case A, the cell alone, against the 2D solver (another code: Galerkin log-kernel sheets), which has the same
+power law; a critical-state closed form would differ by the creep (Brandt's strip: +6 % at n = 25 here).
+Case B, the macro model with one cell per triangle against the resolved ``Model3D`` of the same tape, grooves
+meshed: endless (the filaments exchange current only through infinity) and of finite length (the currents
+cross the grooves near the ends). Tolerances are the note's (1 % for the cell, 3 % for the tape) unless a
+measured value is stated.
+"""
+
+import numpy as np
+import pytest
+
+from rebco_ai.em2d import Model2D, Sheet
+from rebco_ai.em3d import MU0, Model3D, rect_mesh
+from rebco_ai.em3d.striated import CellStates, FilamentCell, StriatedSheet
+from rebco_ai.linalg.hmat_point import periodic_images
+from rebco_ai.materials.critical_current import KcConst
+from rebco_ai.materials.sheet import Ohmic, PowerLaw
+
+KC, NEXP = 2e4, 25.0
+LAW = PowerLaw(KcConst(KC), n=NEXP)
+
+
+def _cell_loss(cell, B0, nt=200, cycles=1.25):
+    cs = CellStates(cell, 1)
+    Bf = lambda t: B0 * np.sin(2 * np.pi * t)
+    Q, dt = 0.0, 1.0 / nt
+    for i in range(round(cycles * nt)):
+        out, _ = cs.step(0.0, 0.0, Bf((i + 1) * dt) - Bf(i * dt), dt, KC, 1e-4, NEXP, commit=True)
+        assert out[0, 4] > 0  # the cell's Newton converged
+        Q += out[0, 2] * cell.a * dt
+    return Q
+
+
+def test_cell_alone_against_the_2d_solver():
+    """A filament of 0.94 mm, no net current, normal AC field of amplitude mu0 Kc, loss per length over 1.25
+    cycles. Without neighbours against one sheet of the 2D solver: measured 4e-5 apart (asked 1 %: the two share
+    nothing but the law). In an endless row with grooves of 80 um: the 2D solver has no periodic images, so the
+    reference is rows of 5, 11 and 21 strips per strip (3.7056e-4, 3.8068e-4, 3.8570e-4 J/m, run for this test on
+    2026-11-29 with 16 elements per strip and steps of 0.005) extrapolated linearly in 1 / N from the last two:
+    3.912e-4, itself uncertain by some 0.5 %; the cell gives 3.932e-4. And a row with grooves five filaments wide
+    is the single strip to 1 % (measured 0.3 %)."""
+    wf, g, B0 = 0.94e-3, 0.08e-3, MU0 * KC
+    m2 = Model2D([Sheet((-wf / 2, 0.0), (wf / 2, 0.0), LAW, group=0, ne=16, grade=0.6)], [dict(circuit=0, weight=1.0)])
+    m2.Bext = lambda t: (0.0, B0 * np.sin(2 * np.pi * t))
+    ref = m2.run(lambda t: np.zeros(1), 1.25, record=[1.25], dt_max=0.005, dt_plateau=(0.005, 1.0), scheme="euler")[-1]["Q"]
+    alone = _cell_loss(FilamentCell(wf, g, kind="isolated"), B0)
+    assert alone == pytest.approx(ref, rel=0.01)
+    assert _cell_loss(FilamentCell(wf, g), B0) == pytest.approx(3.912e-4, rel=0.01)
+    assert _cell_loss(FilamentCell(wf, 5 * wf), B0) == pytest.approx(alone, rel=0.01)
+    assert _cell_loss(FilamentCell(wf, g), B0) > 1.15 * alone  # the neighbours matter: +19 %
+
+
+def test_cell_sensitivities_are_the_derivatives():
+    """What the macro Newton takes from the cell: dE0 and dMc with respect to the macro current and to the normal
+    field at the end of the step, against central differences from the same starting state (asked 1e-6; measured
+    1e-8 to 1e-7). And the two cross terms are one number, as the energy wants: dE0/dBn dt = dMc/dKm."""
+    cell = FilamentCell(0.3e-3, 0.02e-3)
+    cs = CellStates(cell, 1)
+    cs.step(0.3 * KC, 0.0, 4e-3, 0.01, KC, 1e-4, NEXP, commit=True)
+    Km, dB, dt = 0.5 * KC, 2e-3, 0.01
+    sens = cs.step(Km, 0.0, dB, dt, KC, 1e-4, NEXP)[1]
+    for col, (dK, dBn) in enumerate([(1e-4 * KC, 0.0), (0.0, 1e-7)]):
+        up, dn = cs.step(Km + dK, 0.0, dB + dBn, dt, KC, 1e-4, NEXP)[0], cs.step(Km - dK, 0.0, dB - dBn, dt, KC, 1e-4, NEXP)[0]
+        fd = (up[0, :2] - dn[0, :2]) / (2 * (dK + dBn))
+        assert sens[0, 2 * col : 2 * col + 2] == pytest.approx(fd, rel=1e-6)
+    assert sens[0, 2] * dt == pytest.approx(sens[0, 1], rel=1e-9)  # reciprocity: dE0/dBn dt = dMc/dKm
+
+
+def _tape(nf, wf, g, ye, periodic, Rg, ne=8):
+    """The resolved mesh of a tape of nf filaments (ne graded elements across each, one across a groove) with its
+    laws, and the macro mesh with one column per filament and the edge columns marked."""
+    a, w = wf + g, nf * wf + (nf - 1) * g
+    sf = 0.5 * (1 + np.sin(0.5 * np.pi * np.linspace(-1, 1, ne + 1)))
+    xe, reg = [-w / 2], []
+    for k in range(nf):
+        xe += list(-w / 2 + k * a + wf * sf[1:])
+        reg += [1] * ne
+        if k < nf - 1:
+            xe.append(-w / 2 + (k + 1) * a)
+            reg.append(0)
+    xm = np.array([-w / 2] + [-w / 2 + k * a - g / 2 for k in range(1, nf)] + [w / 2])
+    macro = rect_mesh(xm, ye, periodic=periodic)
+    edge = ((macro.cent[:, 0] < xm[1]) | (macro.cent[:, 0] > xm[-2])).astype(int)
+    return rect_mesh(np.array(xe), ye, region=reg, periodic=periodic), {1: LAW, 0: Ohmic(Rg)}, macro, edge
+
+
+def test_endless_tape_against_the_resolved_model():
+    """Six filaments of 0.3 mm with grooves of 20 um, endless (periodic images), normal AC field of amplitude
+    mu0 Kc, 1.25 cycles in steps of 0.01. The filaments share current through infinity, so the tape screens as a
+    whole AND every filament is magnetised: both parts of the split carry weight. Macro 48 triangles against 424.
+    Loss: measured -1.3 % (asked 3 %). The stream function at the grooves, which is the filaments' net currents:
+    measured within 3 % of the largest (asked 5 %)."""
+    nf, wf, g, L = 6, 0.3e-3, 0.02e-3, 0.6e-3
+    ye, img = np.linspace(0.0, L, 5), periodic_images(L, 10, axis=1)
+    Bf = lambda t: np.array([0.0, 0.0, MU0 * KC * np.sin(2 * np.pi * t)])
+    mesh, laws, macro, edge = _tape(nf, wf, g, ye, True, 1e-4)
+    mr = Model3D(mesh, laws, images=img)
+    ref = mr.run(Bf, 1.25, record=[1.25], dt_max=0.01, scheme="euler")[-1]
+    mm = Model3D(macro, LAW, images=img)
+    ss = StriatedSheet(mm, [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
+    ss.run(Bf, 1.25, 0.01)
+    assert ss.stats["cell_fail"] == 0
+    assert ss.Q == pytest.approx(ref["Q"], rel=0.03)
+    Tm = (mm.Q @ ss.x)[: nf + 1]
+    Tr = ref["T"][: 9 * nf]  # the first row of the resolved mesh: 8 elements and a groove per filament
+    grooves = np.array([0.0] + [0.5 * (Tr[9 * k - 1] + Tr[9 * k]) for k in range(1, nf)] + [0.0])
+    assert np.abs(Tm - grooves).max() < 0.05 * np.abs(grooves).max()
+    with pytest.raises(NotImplementedError):
+        StriatedSheet(Model3D(macro, LAW, images=img, compress={}), FilamentCell(wf, g), (0.0, 1.0, 0.0), KC)
+
+
+@pytest.mark.parametrize("Rg", [1e-6, 1e-4])
+def test_finite_tape_with_coupling_currents_against_the_resolved_model(Rg):
+    """Six filaments, 6 mm long, 24 elements along, normal AC field of amplitude mu0 Kc to t = 0.75 in steps of
+    0.01: the currents cross the grooves near the ends. Groove sheet resistance 1e-6 ohm (the filaments coupled:
+    the moment at the peak is more than twice the other's) and 1e-4 ohm (nearly decoupled).
+    Loss, asked 3 %: measured -0.8 % (coupled) and +2.1 % (decoupled).
+    Moment, asked 5 %: measured +1.2 % and +3.6 %, the same at both times.
+    NOT converged along the tape in the decoupled case: with 16 elements along, +4.0 % in loss and +5.8 % in
+    moment; with 24, the numbers above; halving the time step changes nothing in the fourth digit, and a
+    resolved reference with 16 elements per filament instead of 8 gives the same. The suspect is the ends, where
+    a filament's magnetisation currents close and the cell knows no end; not established. A tape of FOUR filaments,
+    4 mm long: moment 7.7 % off. From 1e-6 to 1e-2 ohm over 1.25 cycles: loss -0.8 to +2.3 %, moment 0.7 to 3.7 %
+    (PERFORMANCE.md)."""
+    nf, wf, g = 6, 0.3e-3, 0.02e-3
+    ye = np.linspace(-3e-3, 3e-3, 25)
+    Bf = lambda t: np.array([0.0, 0.0, MU0 * KC * np.sin(2 * np.pi * t)])
+    mesh, laws, macro, edge = _tape(nf, wf, g, ye, False, Rg)
+    mr = Model3D(mesh, laws)
+    ref = mr.run(Bf, 0.75, record=[0.25, 0.75], dt_max=0.01, scheme="euler")
+    mm = Model3D(macro, LAW)
+    ss = StriatedSheet(mm, [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=Rg, index=edge)
+    ss.run(Bf, 0.25, 0.01)
+    m1 = ss.moment()[2]
+    ss.run(Bf, 0.75, 0.01)
+    assert m1 == pytest.approx(ref[0]["m"][2], rel=0.05)
+    assert ss.Q == pytest.approx(ref[1]["Q"], rel=0.03)
+    assert ss.moment()[2] == pytest.approx(ref[1]["m"][2], rel=0.05)
