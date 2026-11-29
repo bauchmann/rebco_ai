@@ -311,22 +311,23 @@ def main():
         else:
             emit(dict(kind="rat_direct_check", error=txt[-500:]))
 
-    for w in which if rat else []:
+    ilists = [int(v) for v in opt.get("ilist", "0,1").split(",")]  # RAT's small and large interaction list
+    for w, li in [(w, li) for w in (which if rat else []) for li in ilists]:
         if not w.startswith("rat"):
             continue
         dev, prec = ("cpu", "fp64") if w == "rat_cpu" else ("gpu", w.rsplit("_", 1)[1])
         hist = []
         for k in nexp:
             env = dict(os.environ, RAT_NUM_THREADS=str(CPUS))
-            txt, rc, wall, gmb = run([rat, prec, inp, f"{work}/r.bin", dev, str(k), "64", str(reps)], env=env, timeout=4 * budget)
+            txt, rc, wall, gmb = run([rat, prec, inp, f"{work}/r.bin", dev, str(k), "64", str(reps), str(li)], env=env, timeout=4 * budget)
             js = [ln for ln in txt.splitlines() if ln.startswith("{")]
             if rc != 0 or not js or "error" in js[-1]:
-                emit(dict(code="rat", device=dev, build=prec, num_exp=k, error=f"exit {rc}: {txt[-800:]}"))
+                emit(dict(code="rat", device=dev, build=prec, num_exp=k, large_ilist=li, error=f"exit {rc}: {txt[-800:]}"))
                 break
             r = json.loads(js[-1])
             e = errors(np.fromfile(f"{work}/r.bin").reshape(N, 3), ref, idx)
-            emit(dict(code="rat", device=dev, build=prec, num_exp=k, num_refine=64, setup_s=r["setup_s"], first_product_s=r["first_s"], product_s=r["product_s"],
-                      peak_rss_mb=r["peak_rss_mb"], gpu_used_mb=gmb if dev == "gpu" else None, err_max=e[0], err_rms=e[1]))  # fmt: skip
+            emit(dict(code="rat", device=dev, build=prec, num_exp=k, large_ilist=li, num_refine=64, setup_s=r["setup_s"], first_product_s=r["first_s"],
+                      product_s=r["product_s"], peak_rss_mb=r["peak_rss_mb"], gpu_used_mb=gmb if dev == "gpu" else None, err_max=e[0], err_rms=e[1]))  # fmt: skip
             hist.append(e[0])
             if e[0] < 3e-8 or r["setup_s"] + r["product_s"] > budget:
                 break
