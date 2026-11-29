@@ -252,6 +252,47 @@ The far part of `SheetField.at_centroids` is a different competitor, so the 3e4 
 - It decides whether, and from which N, the field goes to RAT, separately on the GPU and on the CPU.
 - Cost: an hour of work and one batch of GPU jobs.
 
+## 6b. The field for Kc(B), measured (2026-11-29)
+
+`profile_3d/field_vs_tree.py`, jobs `fvt_*`: the far part of `SheetField.at_centroids` (the Biot-Savart sum of the
+point currents at the centroids, targets the sources themselves) by SheetField's own tree (leaf 24, theta 0.4 /
+0.2 / 0.1 / 0.05) against RAT's MLFMM (field B, num_exp 2 to 8, both interaction lists). Both run on the same node,
+8 threads. RAT's direct sum agrees with ours to 5.4e-10 at every size; that is exactly RAT's measured mu0
+(CODATA) against our 4 pi 1e-7. The table gives ms per evaluation, the cheapest configuration reaching e_max:
+
+| geometry | N | node | <= 1e-3: tree / RAT CPU / RAT GPU | <= 2e-4: tree / RAT CPU / RAT GPU |
+|---|---|---|---|---|
+| stacked tapes | 1.0e4 | Xeon 4216 + T4 | 40 / 53 / (T4 not in the build) | 40 / 78 / - |
+| stacked tapes | 3.2e4 | Xeon 8468 + H100 | 155 / 61 / **5.3** | 287 / 73 / **8.6** |
+| stacked tapes | 1.0e5 | Xeon 4216 + T4 | 2016 / 582 / - | 4258 / 1112 / - |
+| stacked tapes | 2.9e5 | Xeon 8468 + H100 | 7039 / 534 / **9.1** | 16004 / 835 / **10.9** |
+| pancake | 1.0e4 | Xeon 4216 + T4 | 27 / 20 / - | 63 / 32 / - |
+| pancake | 3.0e4 | Xeon 4216 + T4 | 403 / 157 / - | 841 / 218 / - |
+| pancake | 1.0e5 | Xeon 4216 + T4 | 2746 / 935 / - | 6762 / 1390 / - |
+| pancake | 3.0e5 | Xeon 8468 + H100 | 8788 / 662 / **12.0** | 22890 / 1061 / **15.1** |
+
+The T4 nodes' GPU columns are missing because the build had no code for compute capability 7.5 (`RAT_BUILD.md`;
+fixed, rerun pending). The 1e6 jobs are still out.
+
+What it says:
+- **This is a far bigger gain than for the inductance.** The tree is not a fast competitor at the accuracy Kc(B)
+  needs: at theta 0.1 (about 2e-4) its cost grows faster than N log N, from 40 ms at 1e4 to 7 to 9 s at 3e5.
+- **On the CPU alone, RAT is 2.5 to 19 times faster than the tree from about 3e4 points** (from 1e4 on the pancake),
+  and equal or slower only at 1e4 on the stacked tapes.
+- **On a GPU, RAT is 30 to 1500 times faster than the tree:** 5 to 15 ms from 3e4 to 3e5 points, nearly flat
+  in N. The field evaluation was 14 to 18 % of a wound-coil run and 45 to 72 % of a stacked-tape run with Kc(B)
+  (`PERFORMANCE.md`), so this is the single largest acceleration this study has found.
+- **So the field evaluation has its own threshold, and it is low:**
+  - RAT on the CPU above about 3e4 points (1e4 on windings);
+  - RAT on the GPU wherever there is one;
+  - the tree below that.
+
+  The accuracy target is set by Kc(B), not by the solver. fp32 at num_exp 5 to 7 meets it, and the noise-floor
+  question of section 4 does not arise.
+- **The tree itself may have been the weak point**, not because trees are slow: SheetField's is a monopole plus
+  first-moment tree evaluated per target. A proper FMM on our side would close some of the gap. That is a
+  separate question; the measurement stands as it is for the code as it is.
+
 ## 6a. The iron's boundary elements: three operators, three different answers
 
 Yes, the iron needs the same kind of switch, but not one switch. The 3D iron (`em3d.iron.Iron3D`, FEM inside, BEM
