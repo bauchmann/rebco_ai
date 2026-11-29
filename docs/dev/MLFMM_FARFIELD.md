@@ -185,7 +185,7 @@ the `rebco_ai` wheel:
 
 **In CI.** The shared runners have no GPU, so CI tests the contract on the CPU:
 - **Image:** a CI job (`rat-ext`, on merge requests and nightly, like `reference`) builds rat-common and rat-mlfmm
-  with `RAT_MLFMM_CUDA=OFF`. That takes about 1 minute for rat-common and 2 to 3 minutes for rat-mlfmm without
+  with `RAT_MLFMM_CUDA=OFF`. Estimated from the lxplus build (rat-common 34 s, rat-mlfmm 165 s WITH CUDA): a few minutes without
   CUDA, plus Armadillo. The result is cached as an image or a job artifact, keyed on the RAT version.
 - **Tests:** the job builds the extension and runs the F5 tests, MLFMM against `PointHMatrix` with every image kind
   and with needles. The CPU path computes the same sum as the GPU path, so this tests the contract. It does not
