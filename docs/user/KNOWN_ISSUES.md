@@ -161,7 +161,7 @@ such places be known. They are, in `rebco_ai.materials` as of this version (`sen
 | `copper.rho_cu`, magnetoresistance | field above about 0.03 rho / 1.55e-8 T | NOT a clamp: continued as B^2 towards zero field, said in the function's text | |
 | `thermal.NistPoly.k` (G10, Kapton, stainless steel, ... : NIST fits) | 4 to 300 K | the edge value | insulation above 300 K in a quench: conductivity frozen |
 | `thermal.NistPoly` heat capacity | 4 to 300 K | T^3 below 4 K (a continuation, not a clamp); the 300 K value above | above 300 K, as copper |
-| `thermal.Hastelloy.k` | measured 4 to 200 K | **above 200 K the 200 K value is held** (below 4 K the paper's own law) | see the open point below |
+| `thermal.Hastelloy.k` | measured 4 to 200 K | **above 200 K the 200 K value is held** (below 4 K the paper's own law); a `MaterialRangeWarning` since 0.59.1 | decided in D30, see below |
 | `thermal.Hastelloy` heat capacity | tabulated 1 to 400 K | the edge value (said in its text) | above 400 K |
 | `thermal.Law.h` (enthalpy, every material) | the table 1 to 1000 K | the edge value: above 1000 K no more enthalpy is stored | a run that reaches 1000 K has other problems |
 | `critical_current.KcTable` (Kc from a user's table) | the table's fields | the first and the last field's value are held; said in its text and its source line | a field above the table's last: Kc stops falling (optimistic) |
@@ -182,7 +182,7 @@ such places be known. They are, in `rebco_ai.materials` as of this version (`sen
 | `fitting.correct_self_field`, per-row factors | `clip` = (0.5, 2.5) | factors outside are set to the limit and COUNTED (`clipped` in the file: 0 in both shipped corrections). A row outside the fit's temperatures, or one where the law is zero, keeps factor 1: in the shipped files only the self-field points above 85 K (4 SuperOx, 2 FFJ). Factors are stored to 7 digits, so off the ab peak at high normal field many read exactly 1 | |
 | `rri.load`, `bridge.Bridge`, `fit_ic`, `fit_n`, `fit_fleiter`, `fit_pracht` | | no clamp: the fitters fit only the rows they are given; their parameter bounds are fit bounds (`fit_pracht` reports the coefficients `at_bound`) | |
 
-**The open point on Hastelloy's thermal conductivity.** The source (Lu, Choi and Zhou, J. Appl. Phys. 103, 064908,
+**Hastelloy's thermal conductivity above 200 K: decided (DECISIONS D30).** The source (Lu, Choi and Zhou, J. Appl. Phys. 103, 064908,
 2008) measured it from 4 to 200 K, with +-20 % as the authors' own estimate, and could not measure above 200 K
 (radiation losses in their set-up). The code holds the 200 K value (10.6 W/(m K)) from there up. By the paper's
 own curves that is low by an unknown amount: the measured total and its electronic part are both still rising at
@@ -191,10 +191,10 @@ gives room-temperature and higher values, and whether they join the measured cur
 not assumed). It matters for one kind of run: a quench or a normal zone in which the substrate goes above 200 K and conducts heat along the tape. The
 choices, for the owner: (a) leave it and keep it documented (conservative for hot spots: less heat is carried
 away); (b) continue it with a stated high-temperature source (the alloy maker's data sheet), marked as a second
-source; (c) raise an error or a warning above 200 K. Nothing is changed until that is decided.
+source; (c) raise an error or a warning above 200 K. The owner chose (a) with a warning: the 200 K value stays held, no second source is used, and since 0.59.1 `k_hastelloy` (and so `thermal.Hastelloy.k` and every `Layup` with it) gives a `materials.MaterialRangeWarning` when evaluated above 200 K. Python shows it once per place that triggers it; the value is unchanged.
 
 **What is not on this list because it already says so at run time:** nothing does. None of the functions above
-warns or counts when it is evaluated outside its range, except `PowerLawFitN` (its counters). The Ic fits refuse
+warns or counts when it is evaluated outside its range, except `PowerLawFitN` (its counters) and, since 0.59.1, Hastelloy's k (a warning). The Ic fits refuse
 instead: `SenatoreFit` and `PrachtFit` raise outside their data unless `extrapolate=True`, and record that flag
 in `params`. What that flag does NOT record is the held n temperature in the two rows marked above. A run report
 records each law's stated range (`T_range`, the source's validity line), not whether the run stayed inside it.
