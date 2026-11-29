@@ -587,6 +587,38 @@ only the largest KIND of unknown in it unless the matrix has a unit diagonal; wi
 nine times that if each entry is summed on its own (compression of the 10-turn coil: 17 s, then 4.7 s);
 compressing the blocks in threads was slower with numpy kernels (5.4 s on one thread, 10.4 s on four).
 
+## The 3D iron compressed (`Iron3D(bem="hmat")`, 2026-11-29, D32)
+
+The yoke of `profile_3d/time_iron.py` (300 x 230 x 240 mm, a through hole of 96 x 170 mm, a loop of 3e5 ampere-
+turns through it), structured tetrahedra; `docs/dev/profile_3d/time_iron_bem.py h=... bem=dense|hmat`, one path per
+process (peak RSS is that path's own), 4 numba threads, Mac (ARM), the machine otherwise idle except where said.
+Set-up / a linear solve (mu_r 1000) / the nonlinear solve (the curve of `time_iron.py`, to 1e-9) / peak memory.
+
+| h | boundary triangles (nodes, all nodes) | dense | compressed (tol 1e-6) | dense / compressed | dense against compressed |
+|---|---|---|---|---|---|
+| 15 mm | 4264 (2132, 4862) | 1.7 / 0.94 / 2.2 s (8 Newton) / 1.07 GB | 2.3 / 0.22 / 0.68 s (8 Newton) / 0.57 GB | 0.7 / 4.3 / 3.2 / 1.9 | psi 3.4e-8, B in the bore 3.8e-8 |
+| 10 mm | 9760 (4880, 15 000) | 14.4 / 2.8 / 24.1 s (10) / 3.72 GB | 8.7 / 0.88 / 3.8 s (10) / 1.27 GB | 1.7 / 3.2 / 6.4 / 2.9 | 1.1e-7, 5.9e-8 |
+| 7.5 mm | 17 712 (8856, 35 640) | 63.2 / 12.2 / 104.0 s (9) / 11.6 GB | 14.2 / 4.5 / 21.2 s (10) / 2.80 GB | 4.5 / 2.7 / 4.9 / 4.1 | 8.2e-7, 5.0e-7 |
+| 5 mm | 38 608 (19 304, 109 074) | not run: about 55 GB by the N^2 of the rows above, on a 26 GB machine | 40.0 / 32.2 / 158 s (11) / 9.06 GB | — | — |
+
+**What it says.** The compressed path is faster from the smallest mesh on in the solves and from 1e4 triangles on in
+the set-up, and its memory grows like N log N where dense grows like N^2: 11.6 GB at 17 712 triangles, where it
+takes 2.8. The iron that a laptop could not hold at all (5 mm) solves in under four minutes. GMRES does 2 to 3
+iterations per Newton system at every size (26 in 13 systems at 5 mm, no miss); the Robin term calibrates to 0.856
+of the equal-area sphere's on the yoke at every size. The answers agree with the dense path to 1e-7 (5e-7 at 7.5 mm),
+the compression's accuracy.
+
+**Where the time goes now.** Not in the boundary elements: at 5 mm the operators are 2.2 GB (mean ranks 15 and 17),
+the HODLR 0.65 GB with ranks 293 at the root falling to 31 at the leaves (the sqrt(N) growth of section 9 of
+`IRON_BEM_COMPRESSED.md`: 118, 180, 209, 293 at the root for 4264 to 38 608 triangles), and a GMRES iteration is
+cheap. Presumably it is the sparse LU of the FEM tangent plus the Robin term over all 109 074 nodes, redone at
+every Newton iteration (NOT profiled: inferred from 2 GMRES per system and an operator of 2.2 GB in a 9 GB peak). The levers, not pulled: keep the LU across
+Newton iterations while the GMRES count stays low (the `surfT_fast` rule: retire it past 1.6 times its fresh count),
+or an iterative inner solve of the FEM block (AMG).
+
+**Before the ACA guard** (`IRON_BEM_COMPRESSED.md` section 10) the same runs agreed with dense only to 1e-3 in the
+bore field at 10 mm, at any tolerance: a wrong operator, not an inaccurate one. The table is after it.
+
 ## Compressed operators (0.14.0)
 
 Where dense and compressed cross, on the 14 T block coil with its yoke and Kc(B) in the Newton Jacobian:

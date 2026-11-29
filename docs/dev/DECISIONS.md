@@ -436,3 +436,15 @@ Asked after the measurements of D29: "Make pc="hlu" the 2D default of compress=?
 - One geometry stands behind it (the 14 T block coil). The results do not depend on the choice, only the cost.
 - `Model3D`: no default change. There it pays on a stack that fills a volume and costs a factor of two on a
   wound coil with contacts (PERFORMANCE.md), and nothing in the model says which of the two a mesh is.
+
+## D32. The 3D iron's boundary elements compressed, and its solve iterative: the formulation agreed (2026-11-29)
+
+The owner: "I am sure large BEMFEM cases need iterative solve. We should do that today", and on the formulation
+(`docs/dev/IRON_BEM_COMPRESSED.md`) "yes build it". Agreed: the single and double layer as H-matrices with the
+images in the kernel; GMRES on all psi unknowns and q together (q kept as an unknown, because a compressed S gives
+no exact S^-1), right-preconditioned block-triangularly by a HODLR of the single layer and the sparse LU of the
+FEM tangent plus a Robin term calibrated on each body's constant; forcing term min(0.1, res_k) in Newton's scaled
+norm, the true residual judged, a miss counted and never silent; `bem="dense"` stays the default until the
+reference tests agree. The owner asked whether an MLFMM will beat the H-matrix at some size: for the products
+yes (they go behind an interface for that), but the preconditioner it cannot replace is the real limit
+(section 9 of that file).

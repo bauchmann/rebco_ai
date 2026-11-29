@@ -4,6 +4,33 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.60.0 (the 3D iron's boundary elements compressed and its solve iterative: `Iron3D(bem="hmat")`; D32)
+
+`Iron3D(..., bem="hmat")` holds the single and double layer on the iron's surface as H-matrices (mirror and sector
+images in the kernel) and solves each Newton system by GMRES, preconditioned by a hierarchical factorisation of
+the single layer and a sparse LU of the finite-element part. `bem="dense"` stays the default and is unchanged.
+Formulation and what had to change: `docs/dev/IRON_BEM_COMPRESSED.md`; numbers: `PERFORMANCE.md`, "The 3D iron
+compressed".
+
+- **When to use it:** from about 10 000 boundary triangles, or when the dense path does not fit. On the test yoke
+  at 17 712 triangles the nonlinear solve takes 21 s and 2.8 GB against 104 s and 11.6 GB dense; 38 608 triangles
+  solve in 9 GB where dense would need about 55 GB. The two paths agree to 1e-7 (5e-7 at the finest mesh compared),
+  which is the compression's accuracy (`bem_tol`, 1e-6), not round-off: do not expect the dense path's digits.
+- **One geometry stands behind the numbers** (a yoke with a through hole); the closed forms (sphere, Halbach
+  cylinder) and six mirror and sector cases are unit tests of the compressed path.
+- **Not compressed yet:** the two coupling evaluations with the sheets, iron -> sheets (`field_operator`, a dense
+  map, refused above its memory cap) and sheets -> iron (a direct sum). They set the size of a coupled run now.
+- **Its memory grows faster than the operators':** the preconditioner's ranks grow like the square root of the
+  boundary size (118 to 293 at the root from 4264 to 38 608 triangles). At some size that, not the H-matrices,
+  is the limit; where is not measured beyond 38 608 triangles.
+- **A linear solve that misses its tolerance is counted and warned** (`stats["gmres_fail"]`), is taken only if
+  it still halves Newton's residual, and raises otherwise.
+- **Found on the way, and open elsewhere:** the cross approximation stopped early on the double layer of bodies
+  with flat faces (it vanishes between coplanar triangles): the compressed operator was wrong by 1.7e-3 to 8e-3
+  at any tolerance, and every test on a sphere passed. Guarded in the iron's operators. `linalg.hmat.aca` and
+  `hmat_point._aca`, which the sheet solvers use, have the same stopping test without the guard; it has not been
+  shown to bite there (their kernels do not vanish on whole sub-blocks), and has not been shown not to.
+
 ## 0.59.2 (the compression of `pc="hlu"` no longer stops early; `model.pc_coords`, experimental)
 
 - **`model.pc_coords`: the bisection of `pc="hlu"` on coordinates of your own in 3D** (an array per mesh node,

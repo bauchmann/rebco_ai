@@ -738,6 +738,10 @@ fe = Iron3D(p, tet, BHCurve.linear(1.0), Br=halbach_remanence(p[tet].mean(axis=1
 st = fe.solve(np.zeros((fe.nt, 3)))
 ```
 
+- **A large iron: `Iron3D(p, tet, bh, bem="hmat")`** (0.60.0) holds the boundary elements compressed and solves
+  iteratively; from about 10 000 boundary triangles it is faster and takes a fraction of the memory (a yoke of
+  17 712 triangles: 2.8 GB for 11.6). Options `bem_tol` (1e-6: the two paths agree to about 1e-7), `bem_leaf`,
+  `pc_tol`. With `images=` as below. The default, `bem="dense"`, is unchanged; limits in KNOWN_ISSUES 0.60.0.
 - **Symmetry: mesh the part of the iron in the model's fundamental domain** and give `Iron3D` the model's own
   images (`Model3D` insists that they are the same list):
   ```python
