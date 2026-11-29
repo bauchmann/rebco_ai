@@ -2,7 +2,8 @@
 # Copyright (C) 2026 CERN
 """A striated tape as an anisotropic sheet with a filament cell (docs/dev/ANISOTROPIC_SHEET.md, DECISIONS D38).
 
-EXPERIMENTAL: a first build, dense models only, implicit Euler, a constant critical current per macro triangle.
+EXPERIMENTAL: a first build, dense models only, implicit Euler. Kc a constant, or the model's Kc(B, angle) at
+every point of every filament (0.74.0).
 Its place is the verification of the formulation (cases A and B of that note), not a production run.
 
     FilamentCell     one filament of width wf in a row of period a = wf + g: geometry and the kernel of the row
@@ -50,7 +51,8 @@ class FilamentCell:
 
     y (n + 1,) nodes, h, ym (n,) element sizes and midpoints; Mff (n, n): the mean vector potential on filament
     element e per unit current density on element f; c (n,): the same per unit macro current density Km (the
-    fluctuation carries -Km everywhere, the two half grooves included)."""
+    fluctuation carries -Km everywhere, the two half grooves included). Bff (n, n), cB (n,): the same for the
+    cell's own normal flux density, which Kc(B) takes beside the macro field."""
 
     def __init__(self, wf, g, n=16, kind="periodic", mix=None, terms=4000):
         self.wf, self.g, self.a, self.n = float(wf), float(g), float(wf + g), int(n)
@@ -76,6 +78,16 @@ class FilamentCell:
         Mk[:, ~ok] = 0.0
         self.Mff = np.ascontiguousarray(Mk[1:-1, 1:-1])
         self.c = np.ascontiguousarray(-Mk[1:-1, :] @ np.ones(len(hh)))
+        # the cell's own normal flux density, mean over a filament element: Bn = -dA/dy, from A at the nodes
+        G = lambda u: np.where(u == 0.0, 0.0, u * np.log(np.abs(np.where(u == 0.0, 1.0, u))) - u)
+        yi = self.y[:, None]
+        An_iso = -(MU0 / (2.0 * np.pi)) * (G(yi - y0[None, :]) - G(yi - y1[None, :]))
+        An_per = (MU0 / (2.0 * np.pi)) * np.einsum("mi,mf->if", np.exp(1j * q * self.y[None, :]) / m, cm.conj()).real
+        An = mix * An_per + (1.0 - mix) * An_iso
+        An[:, ~ok] = 0.0
+        Bk = -(An[1:] - An[:-1]) / self.h[:, None]
+        self.Bff = np.ascontiguousarray(Bk[:, 1:-1])
+        self.cB = np.ascontiguousarray(-Bk @ np.ones(len(hh)))
 
 
 @nb.njit(cache=True)
@@ -83,8 +95,9 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
     """One cell, one implicit Euler step. th (n + 1,): theta, in and out (its ends are set here to -+ a Km / 2).
     A_old (n,): the cell's vector potential at the start of the step, in and out. out: E0, Mc, the dissipation per
     area, the filament's resistance to a crossing current (E_y,fil / Ky), Newton iterations (negative: not
-    converged). sens: dE0/dKm, dMc/dKm, dE0/dBn, dMc/dBn."""
+    converged). sens: dE0/dKm, dMc/dKm, dE0/dBn, dMc/dBn. Kc (n,): per element of the filament."""
     n = len(h)
+    Kcm = Kc.max()
     th0 = th.copy()
     # start: the old profile plus the change of the linear part
     lin_old = (th0[n] - th0[0]) / a
@@ -111,7 +124,7 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
             for f in range(n):
                 A += Mff[e, f] * k[f]
             if s > 0.0:
-                p = Ec / Kc * (s / Kc) ** (nexp - 1.0)
+                p = Ec / Kc[e] * (s / Kc[e]) ** (nexp - 1.0)
                 E = p * k[e]
                 dE[e] = p * (1.0 + (nexp - 1.0) * k[e] * k[e] / (s * s))
             else:
@@ -153,8 +166,8 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
             lo = step[e - 1] if e >= 1 else 0.0
             hi = step[e] if e < n - 1 else 0.0
             dk = abs(hi - lo) / h[e]
-            if dk * lam > 2.0 * Kc:
-                lam = 2.0 * Kc / dk
+            if dk * lam > 2.0 * Kcm:
+                lam = 2.0 * Kcm / dk
         for i in range(1, n):
             th[i] += lam * step[i - 1]
         its += 1
@@ -167,7 +180,7 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
         A = cvec[e] * Km
         for f in range(n):
             A += Mff[e, f] * k[f]
-        p = Ec / Kc * (s / Kc) ** (nexp - 1.0) if s > 0.0 else 0.0
+        p = Ec / Kc[e] * (s / Kc[e]) ** (nexp - 1.0) if s > 0.0 else 0.0
         dE[e] = p * (1.0 + (nexp - 1.0) * k[e] * k[e] / (s * s)) if s > 0.0 else 0.0
         q[e] = p * k[e] + (A - A_old[e]) / dt - dBn / dt * ym[e]
         E0 += h[e] * q[e]
@@ -232,21 +245,34 @@ class CellStates:
         self.c0, self.ne = c0, int(ne)
         self.index = np.zeros(ne, np.int64) if index is None else np.ascontiguousarray(index, np.int64)
         self.Mff = np.ascontiguousarray(np.stack([c.Mff for c in self.cells]))
+        self.Bff = np.stack([c.Bff for c in self.cells])
+        self.cB = np.stack([c.cB for c in self.cells])
         self.cvec = np.ascontiguousarray(np.stack([c.c for c in self.cells]))
         self.theta, self.A = np.zeros((ne, c0.n + 1)), np.zeros((ne, c0.n))
 
     def step(self, Km, Ky, dBn, dt, Kc, Ec, nexp, commit=False):
         """One implicit step of every cell from the stored state. Returns out (ne, 5): E0, Mc, dissipation per
         area, the filament's resistance to a crossing current, iterations; sens (ne, 4): dE0/dKm, dMc/dKm,
-        dE0/dBn, dMc/dBn. commit=True stores the new state."""
+        dE0/dBn, dMc/dBn. Kc: a number, (ne,) or (ne, n) per element of every filament. commit=True stores the new
+        state."""
         c = self.c0
         th, A = self.theta.copy(), self.A.copy()
         out, sens = np.zeros((self.ne, 5)), np.zeros((self.ne, 4))
         f = lambda v: np.ascontiguousarray(np.broadcast_to(np.asarray(v, float), (self.ne,)))
-        _cells(c.y, c.h, c.ym, self.Mff, self.cvec, c.a, self.index, th, f(Km), f(Ky), f(dBn), float(dt), f(Kc), float(Ec), float(nexp), A, out, sens)
+        Kc = np.asarray(Kc, float)
+        Kc2 = np.ascontiguousarray(np.broadcast_to(Kc if Kc.ndim == 2 else Kc.reshape(-1, 1), (self.ne, c.n)))
+        _cells(c.y, c.h, c.ym, self.Mff, self.cvec, c.a, self.index, th, f(Km), f(Ky), f(dBn), float(dt), Kc2, float(Ec), float(nexp), A, out, sens)
         if commit:
             self.theta, self.A = th, A
         return out, sens
+
+    def own_field(self):
+        """The cells' own normal flux density (ne, n) at their elements, from the stored profiles: what Kc(B) takes
+        beside the macro field (zero mean over a period of an endless row)."""
+        c = self.c0
+        k = np.diff(self.theta, axis=1) / c.h[None, :]
+        Km = (self.theta[:, -1] - self.theta[:, 0]) / c.a
+        return np.einsum("eif,ef->ei", self.Bff[self.index], k) + self.cB[self.index] * Km[:, None]
 
     def profile(self, e=0):
         """y at the element midpoints and the current density along the filament of cell e."""
@@ -259,14 +285,17 @@ class StriatedSheet:
     without grooves; its laws are not used). One cell per macro triangle.
 
     cells, index: as for ``CellStates``. s_dir (3,) or (Ne, 3): the filaments' direction. Kc (Ne,) or a number:
-    the sheet critical current density of the filaments (A/m), constant in this build. n, Ec: the power law.
+    the sheet critical current density of the filaments (A/m), with n and Ec of the power law; or Kc=None: the
+    model's own law (one power law with a constant n), Kc(B, angle) at every element of every filament in the
+    applied field, the field of all sheets and the cell's own normal field, held through a step and corrected
+    in ``kc_passes`` passes (2: measured the same as 4).
     R_groove: sheet resistance of the grooves (ohm): a current crossing from filament to filament sees
     R_groove g / a, in series with the filament's own resistance from the cell.
 
     ``step`` is implicit Euler. The state is x (the model's unknowns, then the terminal currents): the macro stream
     function Tm. The field sees x_eff = x + Pm Mc, with Mc the cells' moment densities put on the nodes."""
 
-    def __init__(self, model, cells, s_dir, Kc, n=25.0, Ec=1e-4, R_groove=1e-4, index=None):
+    def __init__(self, model, cells, s_dir, Kc=None, n=25.0, Ec=1e-4, R_groove=1e-4, index=None, kc_passes=2, kc_tol=1e-3):
         import scipy.sparse as sp
 
         if model.M is None or model.npsi or model.nvol:
@@ -281,7 +310,20 @@ class StriatedSheet:
         self.y = np.cross(m.n, self.s)
         self.Gy = sum(sp.diags(self.y[:, k]) @ model.Gx[k] for k in range(3)).tocsr()
         self.Gs = sum(sp.diags(self.s[:, k]) @ model.Gx[k] for k in range(3)).tocsr()
-        self.Kc = np.broadcast_to(np.asarray(Kc, float), (m.Ne,)).copy()
+        # Kc=None: the model's own law, Kc(B, angle) at every element of every filament, in the macro field (the
+        # applied one and that of x_eff) plus the cell's own normal field; n and Ec are then the law's. Kc is held
+        # during a step and the step repeated kc_passes times with Kc at its end state (or until it moves by
+        # less than kc_tol), which is the scheme of passes of Model3D before it had Kc inside Newton.
+        self.kc_law = Kc is None
+        if self.kc_law:
+            laws = list(model.laws.values())
+            if len(laws) != 1 or not hasattr(laws[0], "n") or hasattr(laws[0], "aux"):
+                raise NotImplementedError("StriatedSheet(Kc=None): one power law with a constant n for the whole mesh (first build)")
+            n, Ec = laws[0].n, laws[0].Ec
+            self.Kc = np.zeros((m.Ne, c.n))
+        else:
+            self.Kc = np.broadcast_to(np.asarray(Kc, float), (m.Ne,)).copy()
+        self.kc_passes, self.kc_tol = max(1, int(kc_passes)), float(kc_tol)
         self.nexp, self.Ec, self.rho_groove = float(n), float(Ec), float(R_groove) * c.g / c.a
         # the cells' moment densities on the nodes (area-weighted mean of the triangles around a node), then as
         # unknowns of the model: least squares against T = Q x, the rim staying at zero
@@ -299,7 +341,8 @@ class StriatedSheet:
         self.Sn = Sn
         self.x_eff = np.zeros(self.Nd)
         self.Bn = np.zeros(m.Ne)
-        self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0)
+        self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0)
+        self._kc_ready = False
 
     def _eval(self, x, dBn, dt):
         g = self.model.g(x)
@@ -322,10 +365,55 @@ class StriatedSheet:
         s2 = np.linalg.norm(Bn - self.Bn) + 1e-9 * np.linalg.norm(Bn) + 1e-300
         return r1, r2, s1, s2, out, sens, rho_y, Ky
 
+    def _kc_at(self, B, x_eff, own):
+        """Kc (Ne, n) from the model's law: the applied field B, the sheets' field of x_eff at the centroids and the
+        cells' own normal field ``own`` (Ne, n) along the normal."""
+        m, n = self.model.mesh, self.cs.c0.n
+        Bs = self.model.self_field_at_centroids(x_eff)
+        sf = np.repeat(Bs, n, axis=0) + own.reshape(-1)[:, None] * np.repeat(m.n, n, axis=0)
+        return self.model.kc_on(np.repeat(np.arange(m.Ne), n), B, self_field=sf).reshape(m.Ne, n)
+
     def step(self, x_old, B_old, B_new, dt, I_new=None, tol=1e-8, maxit=80):
         """One step from the stored cell states. Returns the new x. The cells and the loss are advanced.
         Newton on the macro unknowns and the normal flux density of the cells together (the cells' moments act
-        back on the field they are driven by), with a halving of the step while the residual does not fall."""
+        back on the field they are driven by), with a halving of the step while the residual does not fall.
+        With the model's law for Kc: Kc is held through the solve and the solve repeated with Kc at the state it
+        found (``kc_passes``)."""
+        if self.kc_law and not self._kc_ready:
+            self.Kc = self._kc_at(np.asarray(B_old, float), self.x_eff, self.cs.own_field())
+            self._kc_ready = True
+        Kc_new = None
+        for p in range(self.kc_passes if self.kc_law else 1):
+            x, Bn = self._solve(x_old, B_old, B_new, dt, I_new, tol, maxit)
+            if not self.kc_law:
+                break
+            g = self.model.g(x)
+            Km, Ky = np.sum(g * self.y, axis=1), -np.sum(g * self.s, axis=1)
+            keep = self.cs.theta, self.cs.A
+            out, _ = self.cs.step(Km, Ky, Bn - self.Bn, dt, self.Kc, self.Ec, self.nexp, commit=True)
+            Kc_new = self._kc_at(np.asarray(B_new, float), x + self.Pm @ out[:, 1], self.cs.own_field())
+            self.cs.theta, self.cs.A = keep
+            self.stats["kc_passes"] += 1
+            # the last pass stands with the Kc it was solved with; so does one whose Kc hardly moves
+            if p == self.kc_passes - 1 or float(np.max(np.abs(Kc_new - self.Kc) / self.Kc)) < self.kc_tol:
+                break
+            self.Kc = Kc_new
+        model, m = self.model, self.model.mesh
+        g = model.g(x)
+        Km, Ky = np.sum(g * self.y, axis=1), -np.sum(g * self.s, axis=1)
+        out, _ = self.cs.step(Km, Ky, Bn - self.Bn, dt, self.Kc, self.Ec, self.nexp, commit=True)
+        self.stats["cell_fail"] += int(np.sum(out[:, 4] < 0))
+        self.P_cell, self.Mc = out[:, 2], out[:, 1]
+        self.Q += dt * float(np.sum(m.area * (out[:, 2] + self.rho_groove * Ky * Ky)))
+        self.x_eff, self.Bn = x + self.Pm @ out[:, 1], Bn
+        if self.kc_law:
+            self.Kc = Kc_new
+        self.t += dt
+        self.stats["steps"] += 1
+        return x
+
+    def _solve(self, x_old, B_old, B_new, dt, I_new, tol, maxit):
+        """The macro unknowns and the cells' normal field at the end of the step, Kc as it stands; nothing stored."""
         model, m, N, Ne = self.model, self.model.mesh, self.N, self.Ne
         x = np.array(x_old, float)
         if I_new is not None:
@@ -334,7 +422,7 @@ class StriatedSheet:
         Bn_a = m.n @ np.asarray(B_new, float)
         Bn = Bn_a + self.Sn @ (x + self.x_eff - np.asarray(x_old, float))
         Gy, Gs, Sn, PmN = self.Gy[:, :N], self.Gs[:, :N], self.Sn[:, :N], self.Pm[:N]
-        r1, r2, s1, s2, out, sens, rho_y, Ky = self._residual(x, Bn, dt, rhs0, Bn_a)
+        r1, r2, s1, s2, _, sens, rho_y, _ = self._residual(x, Bn, dt, rhs0, Bn_a)
         merit = lambda a, b, sa, sb: math.hypot(np.linalg.norm(a) / sa, np.linalg.norm(b) / sb)
         f0, ok = merit(r1, r2, s1, s2), False
         for _ in range(maxit):
@@ -353,24 +441,15 @@ class StriatedSheet:
             while True:
                 xt, Bt = x.copy(), Bn + lam * d[N:]
                 xt[:N] += lam * d[:N]
-                t1, t2, u1, u2, out_t, sens_t, rho_t, Ky_t = self._residual(xt, Bt, dt, rhs0, Bn_a)
+                t1, t2, u1, u2, _, sens_t, rho_t, _ = self._residual(xt, Bt, dt, rhs0, Bn_a)
                 ft = merit(t1, t2, u1, u2)
                 if (np.isfinite(ft) and ft < f0) or lam < 1e-4:
                     break
                 lam *= 0.5
-            x, Bn, r1, r2, s1, s2, out, sens, rho_y, Ky, f0 = xt, Bt, t1, t2, u1, u2, out_t, sens_t, rho_t, Ky_t, ft
+            x, Bn, r1, r2, s1, s2, sens, rho_y, f0 = xt, Bt, t1, t2, u1, u2, sens_t, rho_t, ft
         if not ok:
             raise RuntimeError(f"StriatedSheet.step: no convergence in {maxit} iterations at t = {self.t + dt:g} (residual {f0:.1e})")
-        g = model.g(x)
-        Km, Ky = np.sum(g * self.y, axis=1), -np.sum(g * self.s, axis=1)
-        out, _ = self.cs.step(Km, Ky, Bn - self.Bn, dt, self.Kc, self.Ec, self.nexp, commit=True)
-        self.stats["cell_fail"] += int(np.sum(out[:, 4] < 0))
-        self.P_cell, self.Mc = out[:, 2], out[:, 1]
-        self.Q += dt * float(np.sum(m.area * (out[:, 2] + self.rho_groove * Ky * Ky)))
-        self.x_eff, self.Bn = x + self.Pm @ out[:, 1], Bn
-        self.t += dt
-        self.stats["steps"] += 1
-        return x
+        return x, Bn
 
     def run(self, B, t_end, dt, currents=None):
         """Uniform steps of dt from the present state to t_end. B: t -> (3,). Returns the last x."""

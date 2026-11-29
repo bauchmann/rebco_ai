@@ -203,3 +203,33 @@ filaments are coupled and 3.6 to 3.8 % high where they are not.
 **Next, in the note's order:** Kc(B) with the cell's own field, then the macro model inside `Model3D` (compressed,
 BDF2), then case C (the SCSC benchmark) as a reference test. Case C needs a helical mesh, where the macro mesh
 cannot have one column per filament for free: the general element-to-cell assignment comes first.
+
+## 11. Kc(B, angle) in the cell (0.74.0)
+
+Choice 4 is built: `StriatedSheet(Kc=None)` takes the model's own law (one power law with a constant n) and
+evaluates Kc at every element of every filament in the applied field, the field of all sheets (of Tm + Mc) and
+the cell's own normal field (`CellStates.own_field`, from the cell's kernel; zero mean over a period). Kc is
+held through a step and the step is solved again with Kc at the state it found, `kc_passes` times: the scheme
+of passes `Model3D` had before Kc went inside its Newton iteration.
+
+Against the resolved model with its self field, a Kim law (Kc0 = 2e4 A/m, alpha = 0.7, k = 0.3), six filaments,
+loss over 1.25 cycles (at 0.25, 0.75 and 1.25 where three numbers are given):
+
+| Tape, field scale B0 of the law, amplitude | Loss, macro / resolved | The same macro model with Kc held at Kc0 |
+|---|---|---|
+| endless, 20 mT, mu0 Kc0 | 0.987, 0.985, 0.984 | 1.075 |
+| endless, 5 mT, mu0 Kc0 | 0.986, 0.983, 0.983 | 1.407 |
+| endless, 5 mT, 0.3 mu0 Kc0 | 1.003 | 0.761 |
+| endless, 5 mT, 2.5 mu0 Kc0 | 0.976, 0.981, 0.982 | 2.373 |
+| 6 mm long, grooves 1e-4 ohm, 5 mT, mu0 Kc0 | 1.019, 1.022, 1.022; moment 1.034 | 1.515 |
+| 6 mm long, 20 mT | 1.020; moment 1.034 | 1.171 |
+
+Within 3 % in loss where a constant Kc is off by up to a factor of 2.4. One pass per step instead of two:
+1.032, 0.998, 0.992 (the first quarter cycle is 3 % high); four passes: 0.988, 0.982, 0.981.
+
+**Not in it:** Kc inside the Newton iteration (it is in passes); a law with a field-dependent n or a shunt; the
+temperature; a critical-current fit of a real tape has not been run (the Kim law is a benchmark law).
+
+**Next:** the macro model inside `Model3D` (compressed operators, BDF2), then the element-to-cell assignment on
+a helical mesh and case C.
+

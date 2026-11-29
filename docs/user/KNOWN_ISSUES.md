@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.74.0 (EXPERIMENTAL `em3d.striated`: Kc(B, angle) at every point of the filaments)
+
+- `StriatedSheet(model, cells, s_dir, R_groove=...)` without `Kc=` takes the model's law: Kc in the applied
+  field, the field of all sheets and the cell's own normal field, at every element of every filament. Against
+  the resolved model with a Kim law: loss within 3 % (endless and finite tape, three amplitudes), where the same
+  model with a constant Kc is off by 8 to 137 % (`docs/dev/ANISOTROPIC_SHEET.md` section 11).
+- Kc is corrected in passes (`kc_passes=2`), not inside the Newton iteration. One pass leaves the first quarter
+  cycle 3 % high.
+- One power law with a constant n for the whole mesh; a critical-current fit of a real tape has not been run.
+- All other limits of 0.70.0 stand: dense, implicit Euler, straight tapes, no report.
+
 ## 0.73.0 (several far points per triangle in the compressed inductance too: `compress=dict(far_points=6)`)
 
 The compressed inductance of `Model3D` stores every pair of triangles closer than `near_factor` = 4 longest edges

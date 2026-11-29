@@ -139,3 +139,29 @@ def test_finite_tape_with_coupling_currents_against_the_resolved_model(Rg):
     assert m1 == pytest.approx(ref[0]["m"][2], rel=0.05)
     assert ss.Q == pytest.approx(ref[1]["Q"], rel=0.03)
     assert ss.moment()[2] == pytest.approx(ref[1]["m"][2], rel=0.05)
+
+
+@pytest.mark.parametrize("amp", [0.3, 1.0])
+def test_kc_of_the_field_at_every_point_of_the_filaments(amp):
+    """``StriatedSheet(Kc=None)``: the model's law, here a Kim law whose field scale of 5 mT is far below the
+    applied amplitude (mu0 Kc0 = 25 mT times ``amp``), so that Kc varies by a factor of 1.3 to 2 across the tape
+    and through the cycle. Endless tape of six filaments, 1.25 cycles in steps of 0.01, against the resolved model
+    with its self field. Loss: measured +0.3 % (amp 0.3) and -1.7 % (amp 1); asked 3 %. The same macro model with
+    Kc held at its zero-field value is 24 % low and 41 % high: the comparison sees the field dependence, and the
+    cell's share of it. Two passes on Kc per step; four give the same to 2e-3 (measured)."""
+    from rebco_ai.materials.critical_current import KcKim
+
+    nf, wf, g, L = 6, 0.3e-3, 0.02e-3, 0.6e-3
+    law = PowerLaw(KcKim(Jc0=1e10, B0=5e-3, alpha=0.7, k=0.3, delta=2e-6), n=NEXP)
+    ye, img = np.linspace(0.0, L, 5), periodic_images(L, 10, axis=1)
+    Bf = lambda t: np.array([0.0, 0.0, amp * MU0 * KC * np.sin(2 * np.pi * t)])
+    mesh, laws, macro, edge = _tape(nf, wf, g, ye, True, 1e-4)
+    ref = Model3D(mesh, {1: law, 0: laws[0]}, images=img).run(Bf, 1.25, record=[1.25], dt_max=0.01, scheme="euler")[-1]["Q"]
+    cells = [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)]
+    ss = StriatedSheet(Model3D(macro, law, images=img), cells, (0.0, 1.0, 0.0), R_groove=1e-4, index=edge)
+    ss.run(Bf, 1.25, 0.01)
+    assert ss.stats["cell_fail"] == 0 and ss.Kc.shape == (macro.Ne, 16) and ss.Kc.max() > 1.25 * ss.Kc.min()
+    assert ss.Q == pytest.approx(ref, rel=0.03)
+    const = StriatedSheet(Model3D(macro, law, images=img), cells, (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
+    const.run(Bf, 1.25, 0.01)
+    assert abs(const.Q / ref - 1.0) > 0.2
