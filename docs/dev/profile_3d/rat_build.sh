@@ -89,7 +89,7 @@ for r in rat-common rat-mlfmm; do
     mv "$d" "$r" 2>/dev/null || true
     say "$r $(grep -m1 -o 'VERSION [0-9.]*' $r/CMakeLists.txt)"
 done
-sed -i 's/"75-real;80-real;86-real;89-real;90-real;100-real;120-real;120-virtual"/"80-real;89-real;90-real;90-virtual"/' rat-mlfmm/cmake/RatCompileOptions.cmake
+sed -i 's/"75-real;80-real;86-real;89-real;90-real;100-real;120-real;120-virtual"/"75-real;80-real;89-real;90-real;90-virtual"/' rat-mlfmm/cmake/RatCompileOptions.cmake
 grep -A1 "RAT_CUDA_ARCHITECTURES_PORTABLE$" rat-mlfmm/cmake/RatCompileOptions.cmake | tail -1 | tee -a "$REC"
 
 CPP="$P;$CMAKE_PREFIX_PATH"

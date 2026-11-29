@@ -45,7 +45,7 @@ Steps (each one a line of `rat_build.sh`):
    at `../ports`. They are not used here; the empty directory satisfies the guard.
 5. **The CUDA architectures are patched**, in `rat-mlfmm/cmake/RatCompileOptions.cmake`: RAT hard-sets
    `RAT_CUDA_ARCHITECTURES_PORTABLE` to eight targets (`75-real` ... `120-virtual`, a full device compile each)
-   and offers no cache variable to change it; `sed` replaces it by `80-real;89-real;90-real;90-virtual`
+   and offers no cache variable to change it; `sed` replaces it by `75-real;80-real;89-real;90-real;90-virtual`
    (A100, L40S, H100, and PTX for newer). `RAT_NATIVE_ARCH=ON` would ask the GPU at configure time, which a
    CPU node does not have.
 6. rat-common: `-DCMAKE_BUILD_TYPE=Release -DRAT_COMMON_BUILD_TESTING=OFF -DRAT_COMMON_BUILD_EXAMPLES=OFF
@@ -64,6 +64,11 @@ Steps (each one a line of `rat_build.sh`):
     RAT's own direct sum: 9.5e-5 in both builds (the host side is the same code in both).
 
 ## Known weak points
+
+- **The lxplus GPU pool has Tesla T4 cards (compute capability 7.5)**, not only A100, L40S and H100. The builds of
+  2026-11-29 up to `20261129_101712` were for 80/89/90 only, and a job that landed on a T4 (`fvt_sheets_1e4`, node
+  with "GPU 0: Tesla T4") failed on the GPU with `no kernel image is available for execution on the device`; its
+  CPU half ran. 75-real is in the list since. (A T4's fp64 rate is 1/32 of fp32: fp32 only there.)
 
 - **The first archive worked only where it was built** (2026-11-29, `20261129_025703`). RAT installs its
   libraries into `lib64/rat`; the wrappers put `lib/rat` on `LD_LIBRARY_PATH`. The build node's smoke test passed
