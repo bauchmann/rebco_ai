@@ -65,8 +65,7 @@ Steps (each one a line of `rat_build.sh`):
 ## Known weak points
 
 - **BLAS is the node's, not the view's.** CMake's FindBLAS found the system's FlexiBLAS and OpenBLAS in
-  `/usr/lib64` before the view's OpenBLAS. It runs on the GPU nodes as long as they carry the same EL9 packages
-. To pin it, pass `-DBLA_VENDOR=OpenBLAS` and the view's path; the MLFMM
+  `/usr/lib64` before the view's OpenBLAS. It runs on the GPU nodes as long as they carry the same EL9 packages. To pin it, pass `-DBLA_VENDOR=OpenBLAS` and the view's path; the MLFMM
   itself makes no BLAS calls that matter for its speed.
 - **Network on the build node** is used for three tarballs (sourceforge, GitHub). It was there (HTTP 200).
 - **The snapshots are of 2026-10-08.** A newer RAT may change the CMake options; the CHANGELOG renames them
