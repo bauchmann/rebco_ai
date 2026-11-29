@@ -87,6 +87,19 @@ Proposed order, each stage with its reference test and its runtime against the r
       only), several layers (contacts on curved faces: 0.36.0), the strand model, G1 to G7.) Periodic multi-strand cables (`surfT_pc`): G1 to G7
 - [x] 4. (0.44.0: sphere and Halbach cylinder against closed forms, coupled to sheets with the flux through holes.
       Open: the iron in the sheets' Jacobian, images, compression of the boundary operator, a cut.) 3D iron and permanent magnets (`iron3d`, `surfT_iron`, `halbach`)
+- [ ] 4b. (Asked by the owner 2026-11-29: "I am sure large BEMFEM cases need iterative solve. We should do that
+      today.") **The 3D iron's boundary operator compressed, and its solve iterative.** Today the BEM block (single
+      and double layer on Gamma) is dense, LU-factorised once and eliminated, and each Newton iteration on mu solves
+      a dense system on the boundary nodes: N^2 storage and N^3 factorisation in the boundary size. To build: the two
+      layers as H-matrices (the package's ACA on the BEM kernels, mirror and sector images included, as
+      `hmat_point` does for the sheets); the iron's linear solve by GMRES on the boundary unknowns, preconditioned by
+      a HODLR factorisation (`linalg.hodlr`) of the compressed block; the inner tolerance tied to the outer Newton on
+      mu. With it, the two coupling evaluations: iron -> sheets (`field_operator`, a dense map refused above 8 GB)
+      and sheets -> iron (`iron_source`, a direct sum over 7 points per triangle), compressed or by a tree. Not the
+      MLFMM for the block (it gives products, not a factorisation: `MLFMM_FARFIELD.md` section 6a). Formulation
+      written down and agreed first (the preconditioner, the inexact inner solve inside Newton, the tolerances);
+      reference tests: the sphere and the Halbach cylinder against their closed forms, and the dense path against
+      the compressed one to the compression's accuracy, with images and with a sector.
 - [~] 5. (0.37.0: face-to-face and edge-to-face interfaces, the coupling to `Model3D`, a normal zone along a tape
       against 1D to 3e-5, a tape on a copper block quenched. 0.40.0: the FiQuS Pancake3D benchmark at 30 x 4
       elements per turn: field +0.7 %, energy -1.6 %, voltage -2.6 %, temperatures within 0.05 K of FiQuS, the
