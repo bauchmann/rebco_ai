@@ -350,6 +350,15 @@ GPU memory on short runs is a polled lower bound or missing; the 1e6 rows ran on
 Timings are single jobs, not repeats: the product time of the same H-matrix configuration varied by about 20 %
 between two jobs on the same node type (sphere 1e5, tol 1e-5: 482 and 570 ms).
 
+## Kc on a subset of the elements (0.61.0)
+
+`Model3D.kc_on` against `update_kc`, 7200 triangles, the signed SuperOx fit at 15 K, the field per triangle given
+(no field evaluation in either), Mac (ARM), mean of 200 calls, two runs each: `update_kc` 822 and 877 us before
+the change, 822 and 925 us after (it now shares `_kc_of` with `kc_on`: unchanged within the run-to-run scatter).
+`kc_on`: 48 to 53 us for 72 triangles (1 %), 97 to 140 us for 450 (6 %), 939 to 979 us for all 7200. So a
+sample of 6 % costs an eighth of the whole mesh, not a sixteenth: about 45 us is the call's fixed cost (the fit's
+set-up per call), which is what a reduced model with a few dozen sampled elements will see.
+
 ## Kc(B) on needle elements (0.57.0)
 
 `field.SheetField(needle_far=10)` against the evaluation with one point per triangle, stacks of 4 mm tapes 0.3 mm

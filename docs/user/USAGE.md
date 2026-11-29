@@ -583,7 +583,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   source_currents=None)` (the critical current in a given field and state), `model.step(x_old, B_old, B_new, dt,
   I_new=None, ...)` (one implicit step: returns the new state and an info with `newton`, `ok`, `s`, `E`),
   `model.K(x)`, `model.energy(x)`, `model.strand_currents(x)`, `model.field_at(...)`,
-  `model.self_field_at_centroids(x)`, `model.report_setup(report)`. Names that begin with an underscore are not.
+  `model.self_field_at_centroids(x)`, `model.report_setup(report)`, and since 0.61.0 `model.g(x)`, `model.law(g)`,
+  `model.Mv(x)`, `model.b_all`, `model.moment(x)`, `model.moment_periodic(x, axis)`, `model.kc_on(...)`,
+  `model.law_on(...)` ("Reduced-order models" below). Names that begin with an underscore are not.
   **`step` does not repeat a step that failed: check `info["ok"]`.** `run` then halves the step (and, with Kc
   inside the Newton iteration, first redoes it with Kc held); a loop of your own has to do the like: a shorter
   step, or the same step again with `model.newton = "pd"`. **Neither is enough for the first step after a field
@@ -593,6 +595,30 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `step` takes such a step with the primal-dual iteration by itself.) `update_kc(..., self_field=B)` (0.54.4) takes the
   sheet currents' field where you have it already.
   A change to any of the listed ones is announced in `KNOWN_ISSUES.md` under the version that makes it.
+
+## Reduced-order models of a `Model3D` (0.61.0)
+
+For a model written as x = W q, with the columns of W full states (snapshots' principal directions, a transport
+pattern, a unit terminal current), `rebco_ai.em3d.reduced.Projection` makes the small matrices once, and the law
+is evaluated on any subset of the triangles:
+
+```python
+from rebco_ai.em3d.reduced import Projection
+
+P = Projection(model, W, periodic_axis=2)      # W: (model.N + model.nt, r), or (model.N, r)
+P.L, P.b, P.m                                  # (r, r) inductance; (r, 3) flux of a uniform field; (r, 3) moment
+el, w = sampled_elements, their_weights        # a hyper-reduction's choice; all triangles: None, None
+Bs = P.field(q, el)                            # the reduced state's own field at those centroids
+kc = model.kc_on(el, B_applied, self_field=Bs) # Kc there; the model is not changed
+E, a, b, e = model.law_on(el, P.g(q, el), kc)  # the law there, with its tangent dE/dg = a I + b e e^T
+F, J = P.forces(E, el, w, tangent=(a, b, e))   # W^T F and its Jacobian with respect to q
+r = P.L @ (q - q_old) / dt + F + P.b @ (B_new - B_old) / dt     # the reduced equations of an implicit step
+```
+
+`P.state(q)` is the full state; the energy is `0.5 * q @ P.L @ q`, the moment `q @ P.m`. A compressed model
+projects its inductance by r products and never forms it. These names and array layouts are part of the
+interface. The states of a run for the snapshots are the records' `"x"` (unknowns, then terminal currents:
+`model.N`, `model.nt`). Limits: KNOWN_ISSUES 0.61.0.
 
 ## Coupling time constants: the small-signal frequency response
 

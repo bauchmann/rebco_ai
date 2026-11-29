@@ -805,25 +805,71 @@ class Model3D:
             B = B + self.self_field_at_centroids(x)
         if self._B_iron is not None:
             B = B + self._B_iron
-        Bn = np.einsum("ij,ij->i", np.broadcast_to(B, m.n.shape), m.n)
-        Bt = np.linalg.norm(B - Bn[:, None] * m.n, axis=1)
-        self.B_elem = np.hypot(Bt, Bn)  # |B| per triangle as the laws saw it (a heat model's copper wants it too)
+        kc_old = self.kc.copy()
+        # in place: callers hold these arrays; B_elem: |B| per triangle as the laws saw it (a heat model's copper wants it too)
+        self.kc[:], self.aux[:], self.B_elem = self._kc_of(np.broadcast_to(B, m.n.shape), None, T)
+        return float(np.max(np.abs(self.kc - kc_old) / np.abs(kc_old)))
+
+    def _kc_of(self, B, el, T):
+        """Kc, the laws' auxiliary value and |B| of the triangles ``el`` (None: all) in the field B (one row per
+        triangle of ``el``); T: the element temperatures of the whole mesh, or None. The one place where the
+        field's components and the signed angle are worked out (``update_kc`` and ``kc_on`` both call it)."""
+        m = self.mesh
+        whole = el is None
+        el = slice(None) if whole else np.asarray(el, int)
+        n = m.n[el]
+        Bn = np.einsum("ij,ij->i", B, n)
+        Bt = np.linalg.norm(B - Bn[:, None] * n, axis=1)
+        Babs = np.hypot(Bt, Bn)
         if self.wdir is not None:  # signed angles: the tangential field with the sign of its component across the tape
-            Bw = np.einsum("ij,ij->i", np.broadcast_to(B, m.n.shape), self.wdir)
+            Bw = np.einsum("ij,ij->i", B, self.wdir[el])
             if self.angle_plane == "tangent":
                 Bt = np.where(Bw < 0.0, -Bt, Bt)
             else:  # the angle of (Bw, Bn), the size of all of B
                 h = np.hypot(Bw, Bn)
-                sc = np.divide(self.B_elem, h, out=np.zeros_like(h), where=h > 1e-14 * np.maximum(self.B_elem, 1e-300))
-                Bt, Bn = np.where(sc > 0.0, Bw * sc, self.B_elem), Bn * sc
-        kc_old = self.kc.copy()
+                sc = np.divide(Babs, h, out=np.zeros_like(h), where=h > 1e-14 * np.maximum(Babs, 1e-300))
+                Bt, Bn = np.where(sc > 0.0, Bw * sc, Babs), Bn * sc
+        kc, aux, reg = self.kc[el].copy(), self.aux[el].copy(), m.region[el]
+        Tl = None if T is None else np.asarray(T)[el]
         for r, law in self.laws.items():
-            el = self.rsel[r]
-            Te = None if T is None else T[el]
-            self.kc[el] = law.kc(Bt[el], Bn[el], Te)
+            k = self.rsel[r] if whole else np.nonzero(reg == r)[0]
+            Te = None if Tl is None else Tl[k]
+            kc[k] = law.kc(Bt[k], Bn[k], Te)
             if hasattr(law, "aux"):
-                self.aux[el] = law.aux(Bt[el], Bn[el], Te)
-        return float(np.max(np.abs(self.kc - kc_old) / np.abs(kc_old)))
+                aux[k] = law.aux(Bt[k], Bn[k], Te)
+        return kc, aux, Babs
+
+    def kc_on(self, elements, B, T=None, source_currents=None, self_field=None, return_aux=False):
+        """Kc of the triangles ``elements`` only (an index array), as ``update_kc`` would set it, WITHOUT changing
+        the model: for a reduced model that evaluates the law on a sample of the elements. B (3,): the applied
+        field; source_currents as in ``update_kc``; self_field (len(elements), 3): the sheet currents' field at
+        those triangles' centroids, which the caller has (``reduced.Projection.field``; this method evaluates no
+        field of a state). T: element temperatures of the whole mesh (default: those the model holds).
+        return_aux: also the laws' auxiliary value (a shunted law's parallel conductance)."""
+        el = np.asarray(elements, int)
+        Bf = np.broadcast_to(np.asarray(B, float)[None, :], (len(el), 3)).copy()
+        if source_currents is not None and len(self.sources):
+            Bf += np.einsum("k,kec->ec", np.asarray(source_currents, float), self.src_B[:, el])
+        if self_field is not None:
+            Bf += self_field
+        if self._B_iron is not None:
+            Bf += self._B_iron[el]
+        kc, aux, _ = self._kc_of(Bf, el, self.T_elem if T is None else T)
+        return (kc, aux) if return_aux else kc
+
+    def law_on(self, elements, g, kc, aux=None):
+        """The conductor law on the triangles ``elements`` only: g (len(elements), 3) their element fields
+        (``g``), kc (and aux) theirs, from ``kc_on``. Returns E (n, 3), a, b, e with dE/dg = a I + b e e^T, as
+        ``law`` does for all triangles from the model's own Kc."""
+        el = np.asarray(elements, int)
+        kc = np.asarray(kc, float)
+        s = np.sqrt(np.sum(g * g, axis=1) + (1e-6 * kc) ** 2)
+        E, dE, reg = np.empty(len(el)), np.empty(len(el)), self.mesh.region[el]
+        for r, law in self.laws.items():
+            k = np.nonzero(reg == r)[0]
+            E[k], dE[k] = law.E(s[k], kc[k], (self.aux[el][k] if aux is None else np.asarray(aux)[k]) if hasattr(law, "aux") else None)
+        rho = E / s
+        return rho[:, None] * g, rho, dE - rho, g / s[:, None]
 
     def _law(self, s):
         """E and dE/dK per triangle for the magnitudes s of K."""

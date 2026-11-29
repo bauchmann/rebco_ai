@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.61.0 (a reduced-order interface for `Model3D`: `em3d.reduced.Projection`, `kc_on`, `law_on`)
+
+Asked for by the cable project (its request 10 a and b). `Projection(model, W)` gives the model's linear operators
+on a basis W of full states (inductance, flux of a uniform field, element fields, own field at the centroids,
+moment), and `model.kc_on(elements, ...)` / `model.law_on(elements, ...)` evaluate Kc and the law on a subset of
+the triangles without touching the model. USAGE, "Reduced-order models".
+
+- **`kc_on` evaluates no field of a state.** The sheet currents' field at the sampled triangles is the caller's
+  (`Projection.field(q, elements)`, linear in q); with `self_field=None` Kc is that of the applied field, the
+  sources and the iron alone, whatever the model's `self_field` setting.
+- **`Projection.S` is r fields on all triangles** (r x Ne x 3 numbers, and r field evaluations to make): with
+  `field=False` it is left out.
+- **The equations are the caller's.** The module gives operators, not a reduced solver: the time scheme, the
+  Newton iteration and the choice of sampled elements and weights are those of the study. The test
+  `test_a_reduced_step_with_a_complete_basis_is_the_models_step` is a complete small example.
+- **Not covered:** contacts and volume conductors (their linear part `Lin` is not projected), circuits, iron
+  whose state changes with the reduced state, a thermal coupling. `Projection` does not refuse such a model; it
+  projects the sheets' part only.
+- No number of an existing run changes: `update_kc` now shares its field logic with `kc_on` (one routine,
+  `_kc_of`), and the signed-angle tests pass unchanged.
+
 ## Open (found 2026-11-29, in 0.60.0 and every version before): `Model3D.step` over a field reversal
 
 Reported by the cable project (its request 10 c) and reproduced: one helical tape with images, 3264 unknowns,
