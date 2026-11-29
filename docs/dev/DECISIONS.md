@@ -448,3 +448,53 @@ norm, the true residual judged, a miss counted and never silent; `bem="dense"` s
 reference tests agree. The owner asked whether an MLFMM will beat the H-matrix at some size: for the products
 yes (they go behind an interface for that), but the preconditioner it cannot replace is the real limit
 (section 9 of that file).
+
+## D33. The field's derivatives to order 8 at points: local expansions, elements by their edges, refusal per order (2026-11-29)
+
+The owner: "field evaluations from sheet currents, volume eddy-currents, and BEM boundaries. not only should they
+all be accelerated with H-matrix and/or MLFMM, but it would be interested to evaluate also their exact derivatives,
+since their kernels are all C^infty, that is much more accurate than a numerical derivative. I'd need up to 8th
+order or so in all three spatial direction"; the points "are probably all in free space [...] but point grids will
+be selected independently, and points could land on the coil by 'accident'. we may need many thousand evaluation
+points at times." He trusts recommendations where a formulation choice is needed; these are the choices, taken
+without a check-in, with what was rejected. Code: `em3d.derivatives`, `kernels.solid`, `kernels.local3d`.
+
+1. **One form for every source: B = mu0 / 4 pi (curl a + grad s)**, a and s sums of 1/r potentials of triangles,
+   tetrahedra and segments with constant densities. Sheets and the volume are that already. The iron is brought
+   to it: the gradient of a double layer with a continuous, piecewise linear density is the field of the sheet
+   current grad phi x n, so the iron's reaction is a sheet current and a charge per boundary triangle.
+   *Rejected:* differentiating the double layer with its linear density directly (products of linear functions with
+   the potentials, which are not harmonic term by term; a second kernel to carry through everything).
+   Checked: equal to `Iron3D.field_at` to 2e-9 far away, with mirror images.
+2. **Local expansion in solid harmonics at every point**, to degree order + 1 of the four potentials; B and its
+   derivatives follow by exact operations on the coefficients (the degree-n coefficients are the n-th derivative
+   tensor: 2 n + 1 numbers, Laplace's equation built in). Both forms are given: coefficients and Cartesian tensors.
+   *Rejected:* Cartesian recurrences for the derivatives of 1/r (286 terms to order 10 against 121, per source and
+   per channel, and no connection to a multipole method); numerical differentiation (the owner's point).
+3. **An element is taken down to line integrals along its edges, exactly** (grad U = -sum n_f u_f,
+   grad u = -sum nu_e w_e - n Omega, grad Omega = sum t_e x grad w_e), with u, Omega and U at the point in closed
+   form; the line integrals by Gauss-Legendre, the number of points and the halving of an edge set by the Bernstein
+   ellipse of the kernel's singularity. One error control at any distance; measured to round-off from 0.001 to 10
+   element sizes, per degree, against brute force and against the tolerance (`test_kernels_solid.py`).
+   *Rejected:* (a) quadrature points on the element everywhere: at degree 10 a 7-point rule needs 26 to 60 sizes
+   for 1e-8 to 1e-10 (measured constant 4e-4 C(n + 6, 6) eta^-6), and subdividing a near triangle until it does
+   takes some 1e4 points per pair; (b) closed forms for every derivative of the triangle's potential: they exist,
+   but to order 10 with every special position it is weeks of work for no gain in accuracy over (3).
+   Beyond eta sizes, eta from the tolerance and the order, the point rule (degree 5; tetrahedra also degree 7) is
+   used: there the edges cancel to size / distance and lose digits (1e-8 at 1e4 sizes for degree 0).
+4. **Refusal is per order, and its default is about the DISCRETE source, not about our arithmetic.** The
+   evaluation itself is exact down to 1e-9 of an element size. But a current that is constant per triangle jumps at
+   every mesh edge, and its n-th derivative near an edge is that of a line source. Measured on a sphere against the
+   dipole (720 to 11 520 triangles): at k element sizes order k is within about 1 % of the smooth source's (0.1 to
+   0.5 % for k = 1, 0.6 to 3.5 % for k = 8), at half that 2 to 40 %, at one size order 8 is wrong by factors of
+   1e2 to 1e6. And at a fixed number of sizes it gets WORSE as the mesh is refined, because the true derivative
+   stays and the artefact grows like 1 / d^k. Default: order k is given from k sizes (the longest edge) of every
+   triangle and tetrahedron, NaN closer, with a mask, the distances and a warning; `guard=` changes it, 0 gives the
+   discrete source's own derivatives everywhere off the elements. Segments have no guard (a straight filament is
+   not a discretisation); a point on one is refused.
+   *Rejected:* refusing by numerical accuracy alone (it would return, silently, numbers that are right for the
+   mesh and wrong for the magnet by orders of magnitude).
+5. **The tolerance is relative to each element's own contribution to each degree**: an order's error is below
+   tol times sum |density| k! / d^(k+1). Where the derivative itself is much smaller than that (it cancels), its
+   relative error is larger by the ratio, as for any sum; the result's `residuals()` (div, curl, Laplacian of the
+   tensors) show the level reached.
