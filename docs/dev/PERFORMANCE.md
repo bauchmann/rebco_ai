@@ -350,6 +350,20 @@ GPU memory on short runs is a polled lower bound or missing; the 1e6 rows ran on
 Timings are single jobs, not repeats: the product time of the same H-matrix configuration varied by about 20 %
 between two jobs on the same node type (sphere 1e5, tol 1e-5: 482 and 570 ms).
 
+## The near part of the sheet field, compiled (`SheetField`, 0.64.0)
+
+`docs/dev/profile_3d/time_near_build.py`: 21 flat tapes of 2 mm, 50 um apart, 20 mm long with 3 periodic images
+each way; M3 Max, 18 threads unless stated. The old build is the same release with `near_build="numpy"`.
+
+| Triangles | Near pairs (per triangle) | numpy build (to 0.63.0) | compiled, 18 threads | compiled, 4 / 1 thread | Stored |
+|---|---|---|---|---|---|
+| 12 096 | 38.6 M (3193) | 49.8 s, 1289 ns per pair | **0.5 s**, 12 ns per pair | 1.3 s / 4.6 s (33 / 119 ns) | 778 MB |
+| 32 256 | 188.8 M (5852) | not run (about 4 min by the rate above, and more by its temporaries) | **2.7 s**, 14 ns per pair | | 3.8 GB |
+
+A factor of 100 on 18 threads and 11 on one. The cable project measured 6.4 us per pair for the old build at its
+full size (571 s for 89 M pairs), five times the rate here: there the temporaries of 2 GB each were the cost.
+`tri3d.potential_gradient` alone, 400 000 random pairs: 108 ms in numpy, 2.7 ms compiled.
+
 ## RAT's MLFMM as the far field of whole runs (`compress=dict(far="mlfmm")`, 0.63.0, D34)
 
 Measured on lxplus by the session that wrote the prototype (2026-11-29; `MLFMM_FARFIELD.md`, "Status of the

@@ -268,3 +268,53 @@ def test_model_on_needles_takes_the_needle_far_field_for_kc():
         out.append((r["Qtr"], m.field.info()))
     assert out[0][1]["needle_far"] == 10 and out[1][1]["needle_far"] == 0 and out[0][1]["near_pairs"] < 0.6 * out[1][1]["near_pairs"]
     assert out[0][0] == pytest.approx(out[1][0], rel=1e-4)
+
+
+def test_compiled_gradient_against_the_numpy_one():
+    """``tri3d.potential_gradient`` is one compiled closed form per pair since 0.64.0; the numpy version it replaced
+    is kept as the reference. The same arithmetic in another order of the sums: 1e-11 of the largest entry
+    (measured 1e-12 on these random triangles, some of them slivers), the principal value included."""
+    rng = np.random.default_rng(5)
+    k = 20000
+    a, b, c = (rng.standard_normal((k, 3)) for _ in range(3))
+    x = 2.0 * rng.standard_normal((k, 3))
+    pv = np.zeros(k, bool)
+    pv[:500] = True
+    x[:500] = (a[:500] + b[:500] + c[:500]) / 3.0
+    ref = tri3d.potential_gradient_numpy(x, a, b, c, pv)
+    assert np.abs(tri3d.potential_gradient(x, a, b, c, pv) - ref).max() < 1e-11 * np.abs(ref).max()
+    # without the principal value a point ON its triangle has a solid angle of +- 2 pi by the sign of a rounding: left out
+    o = slice(500, None)
+    assert np.abs(tri3d.potential_gradient(x[o], a[o], b[o], c[o]) - ref[o]).max() < 1e-11 * np.abs(ref).max()
+
+
+@pytest.mark.parametrize("name", [*CASES, "needles", "needles_far", "graded", "no_near"])
+def test_compiled_near_build_is_the_numpy_one(name):
+    """The near part of ``SheetField`` built by the compiled passes (0.64.0: cell lists, count, fill; parallel over
+    the targets) against the build it replaced (a k-d tree's lists, numpy on all pairs, one global sort).
+    Asked for: the SAME pairs in the same order, row by row (integer arrays, compared exactly: both builds test
+    the same squared distance against the same squared reach), and values equal to 2e-6 of the largest entry
+    (they are stored in float32, 6e-8, and differ before that by the order of a sum of three edge terms that
+    cancel; measured 0 on five of these cases and 3e-13 on the bent sheet). "graded": triangle sizes over a factor of 30, which is several reach classes of the
+    cell lists. "no_near": near_factor 0, where only a triangle itself is its own near pair."""
+    kw = {}
+    if name in CASES:
+        make, images = CASES[name]
+        mesh = make()
+    elif name.startswith("needles"):
+        mesh, images = _needle_stack()[0], None
+        kw = dict(needle_far=10) if name == "needles_far" else {}
+    elif name == "graded":
+        mesh, images = rect_mesh(np.geomspace(0.01, 1.0, 25) - 0.5, np.geomspace(0.02, 3.0, 30)), periodic_images(4.0, 1, axis=1)
+    else:
+        mesh, images, kw = CASES["close_pair"][0](), CASES["close_pair"][1], dict(near_factor=0.0)
+    new, old = SheetField(mesh, images, **kw), SheetField(mesh, images, near_build="numpy", **kw)
+    assert new.n_near == old.n_near and new.n_near >= mesh.Ne
+    for a in ("ptr", "col", "pimg"):
+        assert np.array_equal(getattr(new, a), getattr(old, a)), a
+        assert getattr(new, a).dtype == getattr(old, a).dtype
+    assert new.g.dtype == np.float32 and np.abs(new.g - old.g).max() < 2e-6 * np.abs(old.g).max()
+    K = smooth_current(mesh)
+    assert np.abs(new.at_centroids(K) - old.at_centroids(K)).max() < 1e-6 * np.abs(old.at_centroids(K)).max()
+    with pytest.raises(ValueError, match="near_build"):
+        SheetField(mesh, images, near_build="fast")

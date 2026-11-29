@@ -18,6 +18,8 @@ Ported from ``striation/nearfield_nb.py`` of the research code. Same arithmetic,
 at full precision: results equal to 4e-10, which is the research code's own error (its weights had ten digits).
 """
 
+import math
+
 import numba as nb
 import numpy as np
 
@@ -200,6 +202,76 @@ def self_integral_exact(P, T):
     return -(4.0 * A * A / 3.0) * np.sum(np.log(1.0 - L / s[:, None]) / L, axis=1)
 
 
+_FMAX = np.finfo(float).max
+
+
+@nb.njit(cache=True, error_model="numpy", inline="always")
+def _log_edge(R1, s1, R2, s2):
+    """int_edge dl / R from the end points' distances and their projections on the edge; a point on the edge's line
+    gives what ``numpy.nan_to_num`` makes of the logarithm (0 for nan, the largest float for an infinity)."""
+    if s1 > 0:
+        v = math.log((R2 + s2) / (R1 + s1))
+    else:
+        v = math.log((R1 - s1) / max(R2 - s2, 1e-300))
+    if math.isnan(v):
+        return 0.0
+    if v > _FMAX:
+        return _FMAX
+    if v < -_FMAX:
+        return -_FMAX
+    return v
+
+
+@nb.njit(cache=True, error_model="numpy")
+def gradient_one(x0, x1, x2, a, b, c, pv):
+    """``potential_gradient`` for one point (x0, x1, x2) and one triangle with corners a, b, c (3,); pv: the point
+    is on the triangle (the principal value). Compiled, for loops over pairs (``em3d.field``)."""
+    nx = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1])
+    ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
+    nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    nn = math.sqrt(nx * nx + ny * ny + nz * nz)
+    nx, ny, nz = nx / nn, ny / nn, nz / nn
+    gx = gy = gz = 0.0
+    for k in range(3):
+        if k == 0:
+            p1, p2, p3 = a, b, c
+        elif k == 1:
+            p1, p2, p3 = b, c, a
+        else:
+            p1, p2, p3 = c, a, b
+        ex, ey, ez = p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]
+        el = math.sqrt(ex * ex + ey * ey + ez * ez)
+        ex, ey, ez = ex / el, ey / el, ez / el
+        mx, my, mz = ey * nz - ez * ny, ez * nx - ex * nz, ex * ny - ey * nx
+        if (p3[0] - p1[0]) * mx + (p3[1] - p1[1]) * my + (p3[2] - p1[2]) * mz > 0:
+            mx, my, mz = -mx, -my, -mz
+        ax, ay, az = p1[0] - x0, p1[1] - x1, p1[2] - x2
+        bx, by, bz = p2[0] - x0, p2[1] - x1, p2[2] - x2
+        R1, R2 = math.sqrt(ax * ax + ay * ay + az * az), math.sqrt(bx * bx + by * by + bz * bz)
+        I = _log_edge(R1, ax * ex + ay * ey + az * ez, R2, bx * ex + by * ey + bz * ez)
+        gx -= mx * I
+        gy -= my * I
+        gz -= mz * I
+    if pv:
+        return gx, gy, gz
+    ax, ay, az = a[0] - x0, a[1] - x1, a[2] - x2
+    bx, by, bz = b[0] - x0, b[1] - x1, b[2] - x2
+    cx, cy, cz = c[0] - x0, c[1] - x1, c[2] - x2
+    la, lb, lc = math.sqrt(ax * ax + ay * ay + az * az), math.sqrt(bx * bx + by * by + bz * bz), math.sqrt(cx * cx + cy * cy + cz * cz)
+    num = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
+    den = la * lb * lc + (ax * bx + ay * by + az * bz) * lc + (ax * cx + ay * cy + az * cz) * lb + (bx * cx + by * cy + bz * cz) * la
+    om = 2.0 * math.atan2(num, den)
+    return gx + nx * om, gy + ny * om, gz + nz * om
+
+
+@nb.njit(parallel=True, cache=True, error_model="numpy")
+def _gradient_pairs(x, a, b, c, pv):
+    g = np.empty((len(x), 3))
+    for k in nb.prange(len(x)):
+        g[k, 0], g[k, 1], g[k, 2] = gradient_one(x[k, 0], x[k, 1], x[k, 2], a[k], b[k], c[k], pv[k])
+    return g
+
+
 def potential_gradient(x, a, b, c, on_triangle=None):
     """grad_x int_T dS' / |x - r'| for triangles with corners a, b, c (k, 3) at the points x (k, 3), paired.
 
@@ -210,7 +282,17 @@ def potential_gradient(x, a, b, c, on_triangle=None):
     the principal value for points on the triangle itself, where the normal part jumps by 4 pi between the two
     faces and its mean, zero, is taken. The magnetic field of a uniform sheet current K on the triangle is
     B = -(mu0 / 4 pi) K x grad. Ported from ``striation/bsnear.py`` of the research code (there checked
-    against brute-force quadrature to 1e-8)."""
+    against brute-force quadrature to 1e-8). Compiled and parallel over the pairs since 0.64.0 (one closed form
+    per pair, ``gradient_one``); until then numpy on whole arrays, 3 to 50 times slower and with temporaries of
+    many times the result."""
+    x, a, b, c = (np.ascontiguousarray(v, float) for v in (x, a, b, c))
+    pv = np.zeros(len(x), np.bool_) if on_triangle is None else np.ascontiguousarray(on_triangle, np.bool_)
+    return _gradient_pairs(x, a, b, c, pv)
+
+
+def potential_gradient_numpy(x, a, b, c, on_triangle=None):
+    """``potential_gradient`` as it was until 0.63.0, on whole arrays: the reference the compiled one is tested
+    against."""
     x, a, b, c = (np.asarray(v, float) for v in (x, a, b, c))
     n = np.cross(b - a, c - a)
     n /= np.linalg.norm(n, axis=1)[:, None]

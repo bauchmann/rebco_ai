@@ -19,6 +19,9 @@ near part where a point is within ``near_factor`` sizes of a triangle). For a fe
 Ported from ``striation/bsfield.py`` (tree) and ``striation/bsnear.py`` (near part) of the research code, in SI.
 """
 
+import math
+import time
+
 import numba as nb
 import numpy as np
 from scipy.spatial import cKDTree
@@ -198,6 +201,118 @@ def _near_apply(ptr, col, img, g, T, K, B):
         B[i, 2] -= bz
 
 
+def _near_grid(C, reach):
+    """Cell lists for the near search: the image sources C (n, Ne, 3) in classes of their reach (a factor of two
+    each), every class in cells no smaller than its largest reach, so that a target finds all the sources of a
+    class that reach it in the 27 cells around its own. Sorted by cell key per class; no dense grid."""
+    n = C.shape[0]
+    pos = reach[reach > 0]
+    rmin = float(pos.min()) if len(pos) else 1.0
+    cls = np.clip(np.floor(np.log2(np.maximum(reach, rmin) / rmin)), 0, 30).astype(np.int64)
+    org = C.reshape(-1, 3).min(axis=0)
+    ext = float((C.reshape(-1, 3).max(axis=0) - org).max())
+    hs, dims, ptr, keys, ms, js = [], [], [0], [], [], []
+    for c in np.unique(cls):
+        mem = np.nonzero(cls == c)[0]
+        h = max(float(reach[mem].max()), ext / 2.0**20)
+        h = h if h > 0 else 1.0
+        idx = np.floor((C[:, mem] - org) / h).astype(np.int64)  # (n, len(mem), 3)
+        dim = idx.reshape(-1, 3).max(axis=0) + 1
+        key = ((idx[..., 0] * dim[1] + idx[..., 1]) * dim[2] + idx[..., 2]).ravel()
+        o = np.argsort(key, kind="stable")
+        keys.append(key[o])
+        ms.append(np.repeat(np.arange(n), len(mem))[o])
+        js.append(np.tile(mem, n)[o])
+        hs.append(h)
+        dims.append(dim)
+        ptr.append(ptr[-1] + len(key))
+    return (org, np.array(hs), np.array(dims, np.int64).reshape(-1, 3), np.array(ptr, np.int64), np.concatenate(keys), np.concatenate(ms).astype(np.int64),
+            np.concatenate(js).astype(np.int64))  # fmt: skip
+
+
+@nb.njit(cache=True)
+def _near_row(x, org, hs, dims, cptr, skey, sm, sj, C, reach2, needle, B0, B1, thr, Ne, out):
+    """The image sources (m, j) near the target x, as keys m Ne + j into ``out`` if it is long enough; returns their
+    number. Near: |x - C[m, j]| <= reach[j], and with ``needle`` also closer than thr[j] to the segment B0-B1."""
+    cnt = 0
+    for c in range(len(hs)):
+        h = hs[c]
+        i0 = int(np.floor((x[0] - org[0]) / h))
+        i1 = int(np.floor((x[1] - org[1]) / h))
+        i2 = int(np.floor((x[2] - org[2]) / h))
+        for a0 in range(max(i0 - 1, 0), min(i0 + 2, dims[c, 0])):
+            for a1 in range(max(i1 - 1, 0), min(i1 + 2, dims[c, 1])):
+                for a2 in range(max(i2 - 1, 0), min(i2 + 2, dims[c, 2])):
+                    key = (a0 * dims[c, 1] + a1) * dims[c, 2] + a2
+                    lo, hi = cptr[c], cptr[c + 1]
+                    while lo < hi:
+                        mid = (lo + hi) // 2
+                        if skey[mid] < key:
+                            lo = mid + 1
+                        else:
+                            hi = mid
+                    while lo < cptr[c + 1] and skey[lo] == key:
+                        m, j = sm[lo], sj[lo]
+                        lo += 1
+                        d0, d1, d2 = x[0] - C[m, j, 0], x[1] - C[m, j, 1], x[2] - C[m, j, 2]
+                        if d0 * d0 + d1 * d1 + d2 * d2 > reach2[j]:
+                            continue
+                        if needle:  # the distance of the point x to the segment, as needles._segment_distance has it
+                            v0, v1, v2 = B1[m, j, 0] - B0[m, j, 0], B1[m, j, 1] - B0[m, j, 1], B1[m, j, 2] - B0[m, j, 2]
+                            w0, w1, w2 = x[0] - B0[m, j, 0], x[1] - B0[m, j, 1], x[2] - B0[m, j, 2]
+                            cc = v0 * v0 + v1 * v1 + v2 * v2
+                            t = 0.0 if cc <= 0.0 else min(1.0, max(0.0, (v0 * w0 + v1 * w1 + v2 * w2) / cc))
+                            r0, r1, r2 = w0 - t * v0, w1 - t * v1, w2 - t * v2
+                            if math.sqrt(r0 * r0 + r1 * r1 + r2 * r2) > thr[j]:
+                                continue
+                        if cnt < len(out):
+                            out[cnt] = m * Ne + j
+                        cnt += 1
+    return cnt
+
+
+@nb.njit(parallel=True, cache=True)
+def _near_count(X, org, hs, dims, cptr, skey, sm, sj, C, reach2, needle, B0, B1, thr):
+    Ne = len(X)
+    cnt = np.zeros(Ne, np.int64)
+    for i in nb.prange(Ne):
+        cnt[i] = _near_row(X[i], org, hs, dims, cptr, skey, sm, sj, C, reach2, needle, B0, B1, thr, Ne, np.empty(0, np.int64))
+    return cnt
+
+
+@nb.njit(parallel=True, cache=True, error_model="numpy")
+def _near_fill(X, org, hs, dims, cptr, skey, sm, sj, C, reach2, needle, B0, B1, thr, ptr, V, area, idm, sptr, Ys, Ws, col, pimg, g):
+    """Exact minus point for every near pair, written straight into the rows of the sparse correction (float32):
+    one pass, parallel over the targets, each row in the order (image, source). V (n, 3, Ne, 3): the corners of
+    the image triangles. The point part is what the tree holds: the source's points Ys[m, sptr[j]:sptr[j + 1]]
+    with weights Ws (one, at the centroid, for an ordinary triangle, which is left out for the triangle itself)."""
+    Ne = len(X)
+    for i in nb.prange(Ne):
+        n = ptr[i + 1] - ptr[i]
+        if n == 0:
+            continue
+        keys = np.empty(n, np.int64)
+        _near_row(X[i], org, hs, dims, cptr, skey, sm, sj, C, reach2, needle, B0, B1, thr, Ne, keys)
+        keys.sort()
+        x0, x1, x2 = X[i, 0], X[i, 1], X[i, 2]
+        for k in range(n):
+            q = ptr[i] + k
+            m, j = keys[k] // Ne, keys[k] % Ne
+            pv = m == idm and i == j
+            gx, gy, gz = tri3d.gradient_one(x0, x1, x2, V[m, 0, j], V[m, 1, j], V[m, 2, j], pv)
+            if not (pv and sptr[j + 1] - sptr[j] == 1):  # an ordinary triangle's own point is not in the tree
+                for s in range(sptr[j], sptr[j + 1]):
+                    r0, r1, r2 = x0 - Ys[m, s, 0], x1 - Ys[m, s, 1], x2 - Ys[m, s, 2]
+                    d = math.sqrt(r0 * r0 + r1 * r1 + r2 * r2)
+                    f = Ws[s] * area[j] / (d * d * d)
+                    gx += f * r0
+                    gy += f * r1
+                    gz += f * r2
+            col[q] = j
+            pimg[q] = m
+            g[q, 0], g[q, 1], g[q, 2] = gx, gy, gz
+
+
 class SheetField:
     """The field of sheet currents on ``mesh`` with ``images`` (see the module text).
 
@@ -210,9 +325,12 @@ class SheetField:
     2 near_factor of its WIDTH of its axis, or closer to its axis than ``needle_reach`` of its length; with one
     point per needle everything within near_factor LENGTHS has to be exact, which on a stack of long tapes is
     half of all pairs. Ordinary triangles are treated as before, to the bit.
+    near_build: "compiled" (two compiled passes, parallel over the targets; since 0.64.0) or "numpy" (as before,
+    kept as the reference; chunk_pairs is its chunk size). The same pairs in the same order; values equal to the
+    rounding of the float32 they are stored in. ``t_near``: seconds the near part took to build.
     """
 
-    def __init__(self, mesh, images=None, near_factor=4.0, leaf=24, theta=0.1, needle_far=0, needle_reach=0.375, chunk_pairs=2_000_000):
+    def __init__(self, mesh, images=None, near_factor=4.0, leaf=24, theta=0.1, needle_far=0, needle_reach=0.375, chunk_pairs=2_000_000, near_build="compiled"):
         img = images if isinstance(images, Images) else Images(images)
         self.mesh, self.img, self.near_factor, self.theta = mesh, img, float(near_factor), float(theta)
         Ne, cent, area = mesh.Ne, mesh.cent, mesh.area
@@ -246,6 +364,48 @@ class SheetField:
         _geometry(self.Yp, st, en, self.cen, self.rad)
         self.J0, self.J1 = np.zeros((nn, 3)), np.zeros((nn, 3, 3))
         # ---- exact minus point for the near pairs, as sparse matrices acting on the components of K
+        t0 = time.perf_counter()
+        if not self.needle_far:
+            A0 = A1 = None
+            thr = reach
+        if near_build == "numpy":
+            self._near_numpy(reach, thr, sptr, Ys, Ws, A0, A1, chunk_pairs)
+        elif near_build == "compiled":
+            self._near_compiled(reach, thr, sptr, Ys, Ws, A0, A1)
+        else:
+            raise ValueError(f"near_build is 'compiled' or 'numpy', not {near_build!r}")
+        self.t_near = time.perf_counter() - t0
+
+    def _near_compiled(self, reach, thr, sptr, Ys, Ws, A0, A1):
+        """The near pairs in two compiled passes, parallel over the targets (0.64.0): count per target, then the
+        kernel written into its place. The pairs are found by cell lists (``_near_grid``). No list of pairs is
+        ever held but the result: 20 bytes per pair."""
+        mesh, img = self.mesh, self.img
+        cent, n = np.ascontiguousarray(mesh.cent), img.n
+        tr = lambda P: np.ascontiguousarray(np.stack([P @ img.R[m].T + img.t[m] for m in range(n)]))
+        C = tr(cent)
+        if self.needle_far:
+            B0, B1 = tr(A0), tr(A1)
+        else:
+            B0 = B1 = np.zeros((1, 1, 3))
+        grid = _near_grid(C, reach)
+        args = (cent, *grid, C, reach * reach, bool(self.needle_far), B0, B1, thr * (1.0 + 1e-12))
+        cnt = _near_count(*args)
+        self.ptr = np.concatenate([[0], np.cumsum(cnt)]).astype(np.int64)
+        self.n_near = int(self.ptr[-1])
+        self.col, self.pimg = np.empty(self.n_near, np.int32), np.empty(self.n_near, np.int32)
+        self.g = np.empty((self.n_near, 3), np.float32)
+        V = np.ascontiguousarray(np.stack([np.stack([mesh.p[mesh.t[:, k]] @ img.R[m].T + img.t[m] for k in range(3)]) for m in range(n)]))
+        _near_fill(*args, self.ptr, V, np.ascontiguousarray(mesh.area, float), img.idm, np.ascontiguousarray(sptr, np.int64), tr(Ys),
+                   np.ascontiguousarray(Ws, float), self.col, self.pimg, self.g)  # fmt: skip
+
+    def _near_numpy(self, reach, thr, sptr, Ys, Ws, A0, A1, chunk_pairs):
+        """The near pairs as they were built until 0.63.0 (a k-d tree's lists, numpy on whole arrays of pairs, one
+        sort of all of them): the reference ``_near_compiled`` is tested against. One core; 17 minutes where the
+        compiled passes take seconds (PERFORMANCE.md)."""
+        mesh, img = self.mesh, self.img
+        Ne, cent, area = mesh.Ne, mesh.cent, mesh.area
+        nd = np.diff(sptr) > 1
         tree = cKDTree(cent)
         rows, cols, imgs, gs = [], [], [], []
         v = [mesh.p[mesh.t[:, k]] for k in range(3)]
@@ -270,7 +430,7 @@ class SheetField:
                 if not len(I):
                     continue
                 pv = (I == J) if m == img.idm else np.zeros(len(I), bool)
-                g = tri3d.potential_gradient(cent[I], *(vk[J] @ R.T + t for vk in v), on_triangle=pv)
+                g = tri3d.potential_gradient_numpy(cent[I], *(vk[J] @ R.T + t for vk in v), on_triangle=pv)
                 if self.needle_far:  # what the tree holds for the pair: the source's points along its median
                     gpt = np.zeros((len(I), 3))
                     for q in range(self.needle_far if self.n_needles else 1):

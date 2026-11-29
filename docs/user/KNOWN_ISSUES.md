@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.64.0 (the near part of the sheet field for Kc(B) is built by compiled, parallel passes)
+
+Until 0.63.0 `em3d.field.SheetField.__init__` (built at the first `update_kc` of a `Model3D` with the self field
+on) found its near pairs with a k-d tree, evaluated them with numpy on whole arrays and sorted all of them once:
+one core, temporaries of gigabytes. On a cable whose layers are closer than a triangle is long (a CORC of 129
+tapes in 21 layers: 4 200 to 5 400 near pairs per triangle) that was 673 of the 684 s of a run of two steps
+(reported by the cable project, toolkit request 11b).
+
+- **Fixed in 0.64.0:** two compiled passes, parallel over the targets (count, then the kernel written into its
+  place). 1.3 microseconds per pair became 12 to 14 ns on 18 threads and 119 ns on one (PERFORMANCE.md).
+  The same pairs in the same order, the same values (tested against the old build, which is kept as
+  `SheetField(near_build="numpy")`). Nothing to change in a run.
+- `kernels.tri3d.potential_gradient` is compiled too (the old one: `potential_gradient_numpy`); values equal to
+  1e-12. `SheetField.at_points` gains from it.
+- **What is NOT changed: the memory.** 20 bytes per near pair are stored: 3.8 GB for 189 million pairs. On such a
+  cable the number of pairs, not the time, is now the limit; `near_factor` and `needle_far` are what lower it.
+- **Thread count:** the passes take numba's threads (`NUMBA_NUM_THREADS`). On a batch node set it to the cores
+  asked for.
+
 ## 0.63.0 (Project-Rat's MLFMM as the far field of the 3D sheet operator: `compress=dict(far="mlfmm")`, a prototype; D34)
 
 An option of `Model3D(compress=...)`, never the default (`far="hmat"`). Read before using it:
