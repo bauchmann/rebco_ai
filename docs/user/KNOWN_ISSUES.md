@@ -4,6 +4,18 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.69.0 (the 3D sheet solver's far field at a tolerance of 1e-5 by default; D37)
+
+- **`Model3D(compress={})` now compresses the far field to 1e-5, not 1e-7.** Results move by 2e-6 or less on the
+  three cases measured (SCSC cable AC loss: the same to five digits; Pancake3D with heat: V 2.2e-6, Bz0 3e-7;
+  a stack of 6 tapes with Kc(B): loss -2e-6), with 15 % less operator memory on Pancake3D.
+  **To reproduce a result of 0.68.0 or before to its last digits, pass `compress=dict(tol=1e-7)`.** A script
+  that passes `tol` itself is not affected (the SCSC benchmark, the cable project's runs).
+- Not looser than that without a measurement: 1e-4 moved the stack's loss by 1.6e-4 and 1e-3 by 1 %.
+- `Model2D(compress=)` keeps 1e-7.
+- **No reference test covers this.** The reference suite is 2D; the change rests on the unit tests of the 3D
+  compressed solver and on the batch runs in PERFORMANCE.md ("The far field's tolerance for sheets").
+
 ## 0.68.0 (the SuperOx and FFJ fits outside their data warn; D36)
 
 - `senatore.SenatoreFit(extrapolate=True)` (and so `senatore.superox(...)`, `senatore.ffj(...)`) gives a

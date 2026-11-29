@@ -608,3 +608,18 @@ extrapolation to be used."
 - It applies to every `SenatoreFit` (SuperOx and FFJ, raw, corrected and extended). `PrachtFit` has the same
   flag and no warning yet.
 
+## D37. The far field's tolerance of the 3D sheet solver: 1e-5 by default, 1e-7 an option (2026-11-29, B. Auchmann)
+
+The owner, in the coordinating session, on the proposal of `PERFORMANCE.md` ("The far field's tolerance for
+sheets"): "go ahead", on condition that the reference tests pass.
+- `em3d.compressed.CompressedInductance` and `em3d.mixed.MixedCompressed` take `tol=1e-5` where they took 1e-7;
+  so does `Model3D(compress={})`. `compress=dict(tol=1e-7)` gives the old operator. 2D is not touched
+  (`Model2D(compress=)` keeps 1e-7), nor the volume model (1e-5 already).
+- The grounds are the sweep of that section: on the SCSC cable, Pancake3D and a stack with Kc(B), 1e-5 agrees
+  with 1e-7 to 2e-6 or better; 1e-4 moves the stack's loss by 1.6e-4, 1e-3 by 1 %.
+- **What the condition was worth, said plainly:** the reference tests passed, but none of them runs the 3D
+  compressed solver (`tests/reference` holds the 2D HTS14 and stack cases and the Ic fits). What does exercise
+  the new default is the unit suite (13 files of 3D tests with `compress=`), which passed unchanged, and the
+  three measurements above, which are batch runs recorded in `PERFORMANCE.md`, not tests. A 3D reference case
+  is what is missing (ROADMAP).
+

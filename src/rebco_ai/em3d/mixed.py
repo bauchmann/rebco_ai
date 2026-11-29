@@ -163,7 +163,7 @@ class MixedCompressed:
     centroids and a sparse near correction (exact - point). Interface of ``CompressedInductance``."""
 
     def __init__(self, sheet, vol, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, nf_tet=1.5, nf_mix=2.0, nq_tet=3,
-                 tol=1e-7, pc_store=2.0, threads=None, leaf=64, eta=1.5, verbose=False, device=None):  # fmt: skip
+                 tol=1e-5, pc_store=2.0, threads=None, leaf=64, eta=1.5, verbose=False, device=None):  # fmt: skip
         t0 = time.time()
         self.device = device
         img = images if isinstance(images, operators.Images) else operators.Images(images)

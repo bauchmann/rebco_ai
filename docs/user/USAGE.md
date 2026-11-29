@@ -517,7 +517,8 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   tape numbers, or `mesh.joined(...)` on any endless mesh) joins strands at the cable's ends: one voltage per
   period, `currents=` then has one entry per group, and `model.strand_currents(x)` tells how they share it.
   Strands in contact (`contacts=`) must be joined.
-- `Model3D(mesh, law, compress={})` for more than a few thousand triangles (`compress=dict(tol=1e-7)`).
+- `Model3D(mesh, law, compress={})` for more than a few thousand triangles. The far field's tolerance is 1e-5
+  since 0.69.0 (D37; `compress=dict(tol=1e-7)` for the operator of earlier versions: results differ by 2e-6 or less).
 - **Long straight tapes: elements stretched along the tape.** The current changes along a straight tape only
   near its ends, so the mesh may have cells hundreds of times longer than wide in between:
   `ye = graded_nodes(length, width / 12, 1.6)` (cells of a twelfth of the width at the ends, growing by 1.6 per
