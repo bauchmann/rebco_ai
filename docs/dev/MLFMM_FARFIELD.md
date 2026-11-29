@@ -102,23 +102,46 @@ What RAT reaches (benchmark, num_exp up to 12):
 - fp32 bottoms out at 2 to 3e-6;
 - fp64 also gave 2.1e-6 at 12. Below that is unmeasured; it needs higher orders and the fp64 device build.
 
-**The solver's tolerances assume a near-exact operator, and that is the trap.**
-- Krylov forcing has `eta_min = 1e-7`, and the Newton tolerance of a step is 1e-8.
-- With eps_op = 3e-6, GMRES is asked for a relative residual below the noise of its own products. It cannot get
-  there at any iteration count (`CLAUDE.md`: "Pass a nonzero atol"; and the noise floor of a far-field split).
-- The cost would show up as GMRES failures and extra Newton iterations, not as a wrong number.
+**Measured 2026-11-29: the sheet solver does not need 1e-7. 1e-4 gives the same answer.** The H-matrix tolerance
+was swept on two sheet models with the code as it is (`scsc.py ac B=0.05 tol=...`, 4 cores;
+`pancake3d.py n_az=30 n_z=4 t_end=60 tol=...`, 8 cores; jobs `epsop_*`):
 
-The proposal, whichever accuracy is chosen:
-1. **The far-field operator states its accuracy** (`accuracy`: the measured e_max of its configuration, from a
-   table like the benchmark's, or measured on a sample at setup against a direct sum: 1000 targets cost 2 s at
-   1e5).
-2. **The model sets** `eta_min = max(eta_min, 10 eps_op)`, and puts eps_op times the scale of the far-field
-   terms into the rounding floor of the residual (`_residual_at_rounding`). With the H-matrix at 1e-7 this changes
-   nothing. Arguably it should be done there too: tol 1e-7 already gives 1.7e-7 against an `eta_min` of 1e-7.
-3. **Measure first what eps_op the 3D sheet solver needs**, with the code as it is: the sphere and the SCSC cable
-   with the H-matrix at tol 1e-5 and 1e-6 against 1e-7, on loss, field and Newton/GMRES counts.
-   - If 1e-5 is enough (as on TEAM 7), RAT's fp32 build at p = 6 to 10 does it: the cheapest point of the table.
-   - If 1e-7 is needed, the fp64 build has to be measured at p = 14 to 20 before anything is built.
+| tol (e_max about) | SCSC loss per cycle, J/m | SCSC Newton / GMRES | Pancake3D: largest change against tol 1e-7 over the run (V, Bz0, W, T) | Pancake3D Newton / GMRES, operator |
+|---|---|---|---|---|
+| 1e-7 (1.7e-7) | 1.3765e-3 | 654 / 4538 | reference | 190 / 1737, 737 MB |
+| 1e-6 (1.5e-6) | 1.3765e-3 | 654 / 4539 | 2.2e-5, 1.0e-6, 1.0e-6, 3.3e-7 | 183 / 1756, 679 MB |
+| 1e-5 (1.5e-5) | 1.3765e-3 | 654 / 4547 | 2.2e-6, 3.3e-7, 9.7e-8, 3.9e-9 | 190 / 1758, 624 MB |
+| 1e-4 (2.2e-4) | 1.3765e-3 | 654 / 4563 | 2.7e-6, 1.3e-6, 1.8e-6, 2.5e-8 | 191 / 1918, 573 MB |
+
+What the table shows:
+- **The changes do not fall with the tolerance.** At 1e-6 they are larger than at 1e-5, so they are the inexact
+  Newton's own stopping, not the far field. Against the discretisation error, the Pancake3D comparison with FiQuS
+  at this mesh is 0.7 to 2.6 % (same runs, unchanged to every printed digit), and these changes are four orders
+  below it.
+- **No GMRES failed in any run**, the 1e-4 one included, and Newton and GMRES counts hardly move. The SCSC run was
+  1.7 times faster at 1e-4 than at 1e-7 (409 against 683 s, different nodes).
+
+**Retraction of the warning first written here.** This section said that with eps_op = 3e-6, GMRES would be asked
+for a residual "below the noise of its own products". That confused two kinds of error:
+- **Truncation is not noise.** An FMM's or ACA's truncation error is a fixed, linear change of the operator.
+  GMRES then converges on that slightly different operator, to any tolerance, as the 1e-4 runs did with
+  `eta_min` 1e-7. It changes the answer, and the table measures by how much: by nothing visible.
+- **Rounding is noise.** What GMRES cannot get below is rounding: the products of an fp32 GPU code are not exactly
+  linear, at about 1e-7 of the largest terms, times the cancellation in the sum. That floor sits at the size of
+  `eta_min`, so with RAT's fp32 build the forcing floor still matters.
+
+The proposal, with that:
+1. **Accuracy: eps_op about 1e-4 is enough for the sheet solver**, as 1e-5 was for the volume solver on TEAM 7.
+   That is RAT's fp32 build at num_exp 5 to 6, the cheapest corner of the benchmark (9 to 41 ms from 1e4 to 1e6
+   points on the GPU). No fp64 build and no higher orders are needed. The H-matrix itself could also default
+   looser than 1e-7: 22 % less operator memory at 1e-4 on Pancake3D. That is a separate change, to be made with
+   its own reference test.
+2. **The forcing floor follows rounding, not truncation:** `eta_min = max(eta_min, c u)`, with u the unit roundoff
+   of the far field's arithmetic (fp32: 6e-8) and c about 10 to 100, to be set by one GMRES test on RAT's fp32
+   products. For the fp64 H-matrix nothing changes.
+3. **The operator states its accuracy anyway**, the measured e_max of its configuration, for the run report.
+   One more check is wanted before building: the same sweep on a model with Kc(B) and iron, where the far field
+   also feeds the field of the conductor law.
 
 ## 5. Interface
 
@@ -252,9 +275,8 @@ only compressed path, and nothing in this file applies to it.
 
 1. Agree the contract of section 3 (images as source copies, the scaled mask, the needle diagonal), and that the
    near field and preconditioners stay unchanged.
-2. The accuracy route of section 4: first measure the eps_op the sheet solver needs, with the H-matrix as it is.
-   Then fp32 (if 1e-5 suffices) or a further fp64 measurement (if 1e-7 is needed). Make `eta_min` and the residual
-   floor follow the operator's stated accuracy, for the H-matrix too.
+2. Accuracy (section 4, measured): eps_op about 1e-4 is enough on the sheet models, so RAT's fp32 build at
+   num_exp 5 to 6. `eta_min` floored by the fp32 rounding, not the truncation.
 3. The binding (section 5b): an optional extension package linking RAT, the GPU environment on lxplus, a
    CPU-only RAT build in a CI job for the contract tests, the licence entry above. And `pc="hlu"` (section 5a):
    unchanged, but measure its memory at 1e5 to 3e5 before promising it beside an MLFMM far field.
