@@ -378,3 +378,62 @@ def test_axisymmetric_sphere_discretisation_refusal_and_the_tree():
         assert np.abs(b.coef[:, :, s] - a.coef[:, :, s]).max() < 1e-8 * np.abs(a.coef[:, :, s]).max()
     np.testing.assert_allclose(b.dmin, a.dmin, rtol=1e-12)
     np.testing.assert_allclose(b.near, a.near, rtol=1e-12)
+
+
+# ------------------------------------------------------------------------------- the expansion about the axis
+def reached_error(r, ref, tol):
+    """The largest error over the point-orders both evaluations report as reached, relative to the order's size,
+    and how many of them there are."""
+    size = dv._order_size(ref.coef, r.order)
+    err = np.stack([np.abs(r.coef[:, :, k * k : (k + 1) ** 2] - ref.coef[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) for k in range(r.order + 1)], axis=1) / size
+    ok = (r.error_bound <= tol) & (ref.error_bound <= 0.01 * tol)
+    return float(np.where(ok, err, 0.0).max()), int(ok.sum())
+
+
+def test_axis_expansion_against_every_band_by_itself():
+    """Near an axis all its bands are one expansion about the axis point, shifted exactly to the point. Two
+    windings, 200 bands each: one about z with a charge on every band and on its end circles (what the iron's
+    boundary data are), one of 2 m radius about a tilted axis through another origin. 60 points within 3 cm of
+    the first axis, tol = 1e-8, orders 0 to 8: against every band by itself (``axis_expansion=False``, tol = 1e-11)
+    the orders that both report as reached, 95 % of all, are within tol (measured 0.5 tol). A point at 0.1 m,
+    two thirds of the way to the inner winding, is beyond the expansion's degree and goes to the bands of that
+    axis one by one while the outer winding's axis still takes it: the result is the same. The expansion does
+    1.0 ring per band and point where the band by itself does 70 kernel evaluations."""
+    nb_ = 200
+    z1, z2 = np.linspace(-0.5, 0.5, nb_ + 1), np.linspace(-2.0, 2.0, nb_ + 1)
+    k = np.arange(nb_)
+    src = dv.Sources().add_bands(np.column_stack([z1[:-1], np.full(nb_, 0.15)]), np.column_stack([z1[1:], np.full(nb_, 0.15)]), K=1e5, charge=3e3 * np.sin(k),
+                                 rings=10.0 * np.column_stack([np.cos(k), -np.cos(k + 1)]))  # fmt: skip
+    src = src + dv.Sources().add_bands(np.column_stack([z2[:-1], np.full(nb_, 2.0)]), np.column_stack([z2[1:], np.full(nb_, 2.0)]), K=3e5, origin=(0.01, 0.0, 0.1), axis=(0.02, -0.01, 1.0))
+    rng = np.random.default_rng(0)
+    X = np.column_stack([0.03 * rng.uniform(-1, 1, 60), 0.03 * rng.uniform(-1, 1, 60), rng.uniform(-0.8, 0.8, 60)])
+    X[0] = 0.0
+    X[1] = [0.1, 0.0, 0.2]
+    ref = dv.field_derivatives(src, X, order=ORDER, tol=1e-11, guard=0.0, axis_expansion=False)
+    r = dv.field_derivatives(src, X, order=ORDER, tol=1e-8, guard=0.0)
+    err, n = reached_error(r, ref, 1e-8)
+    assert err < 1e-8 and n > 0.9 * r.valid.size
+    assert reached_error(dv.field_derivatives(src, X[:2], order=ORDER, tol=1e-8, guard=0.0), ref_subset(ref, 2), 1e-8)[0] < 1e-8
+    one = dv.field_derivatives(src, X, order=ORDER, tol=1e-8, guard=0.0, relative_to="sum")
+    assert one.info["points_by_axis_expansion"] == 2 * len(X) - 1 and one.info["kernel_evaluations"] < 3 * 2 * nb_ * len(X)
+    np.testing.assert_allclose(r.dmin, ref.dmin, rtol=1e-12)
+    np.testing.assert_allclose(r.near, ref.near, rtol=1e-12)
+
+
+def ref_subset(r, n):
+    return dv.FieldDerivatives(r.x[:n], r.order, r.coef[:n], r.valid[:n], r.dmin[:n], r.near[:n], r.info, r.sum_abs[:n], r.error_bound[:n])
+
+
+def test_axis_expansion_with_the_iron_of_a_model():
+    """The axisymmetric model with its iron barrel and mirror, at points near the axis: with the expansion about
+    the axis and with every band by itself, 1e-9 of each order at tol = 1e-9 where both are reached; and
+    ``Model2D.field_derivatives`` takes the switch."""
+    fe = Iron(axi_torus_mesh(0.16, 0.20, 0.0, 0.08, nr=4, nz=8), BHCurve.linear(300.0), metric="axi")
+    m = axi_model(fe)
+    x = m.Uinc @ np.array([1000.0, 600.0])
+    st = m.iron_state(x)
+    pz, pr = np.array([0.0, 0.02, 0.07, -0.04, 0.2]), np.array([0.0, 0.01, 0.02, 0.005, 0.015])
+    a = m.field_derivatives(x, pz, pr, order=6, tol=1e-9, iron_state=st, guard=0.0)
+    b = m.field_derivatives(x, pz, pr, order=6, tol=1e-11, iron_state=st, guard=0.0, axis_expansion=False)
+    err, n = reached_error(a, b, 1e-9)
+    assert err < 1e-9 and n > 0.7 * a.valid.size and a.info["points_by_axis_expansion"] > 0 and "points_by_axis_expansion" not in b.info

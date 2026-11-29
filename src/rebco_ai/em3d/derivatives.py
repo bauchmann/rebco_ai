@@ -65,7 +65,7 @@ from ..kernels.local3d import (
     _tet_dist2,
     _tri_dist2,
 )
-from ..kernels.solid import _irregular
+from ..kernels.solid import _irregular, _regular
 from ..kernels.tet3d import tet_rule
 from ..kernels.tri3d import DUNAVANT7
 
@@ -350,9 +350,10 @@ def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, t
 
 
 @nb.njit(parallel=True, cache=True)
-def _bands(X, P, band_g, band_f, band_w, gx, gw, goff, rho, dmax, mt0, clog, L, sabs, dmin, ratio, nev):
+def _bands(X, P, band_g, band_f, band_w, band_ax, taken, gx, gw, goff, rho, dmax, mt0, clog, L, sabs, dmin, ratio, nev):
     """ADDS the bands' part to L and sabs, and takes their distances into dmin and ratio (the distance of a point
-    from a band is that from its segment in the meridian plane; its size is the segment's length)."""
+    from a band is that from its segment in the meridian plane; its size is the segment's length). A band whose
+    axis band_ax[j] is ``taken`` for the point (``_bands_axis``) gives its distance only."""
     nc = (P + 1) * (P + 2) // 2
     for i in nb.prange(len(X)):
         x0 = X[i]
@@ -380,6 +381,8 @@ def _bands(X, P, band_g, band_f, band_w, gx, gw, goff, rho, dmax, mt0, clog, L, 
                 rt = 0.0
                 continue
             rt = min(rt, d / h)
+            if taken[i, band_ax[j]]:
+                continue
             K, q, g1, g2 = band_w[j, 0], band_w[j, 1], band_w[j, 2], band_w[j, 3]
             count += _band(x0, org, e1, e2, e3, z1, r1, z2, r2, P, gx, gw, goff, rho, dmax, mt0, clog, g1 != 0.0 or g2 != 0.0, Wc, Wq, Wn, wk, sab)
             for k in range(nc):
@@ -405,6 +408,169 @@ def _bands(X, P, band_g, band_f, band_w, gx, gw, goff, rho, dmax, mt0, clog, L, 
         nev[i] += count
 
 
+@nb.njit(cache=True, inline="always")
+def _ring_series(z0, a, wI, wg, N, T, G, Ga):
+    """Adds to G[0 .. N] the Taylor coefficients in t of 2 pi (wI a^2 - wg zeta) (a^2 + zeta^2)^(-3/2) at
+    zeta = z0 + t (a ring of radius a with the current wI and the charge wg per unit of azimuth, on its axis),
+    and to Ga the same with every term in absolute value."""
+    r2 = a * a + z0 * z0
+    ir = 1.0 / np.sqrt(r2)
+    x = -z0 * ir
+    T[0] = 0.0  # T[n + 1]: the coefficient of t^n of (a^2 + zeta^2)^(-3/2)
+    c0 = ir * ir * ir
+    T[1] = c0
+    if N >= 1:
+        T[2] = 3.0 * x * c0 * ir
+    for n in range(2, N + 1):
+        # n C_n = 2 x (n + 1/2) C_(n-1) - (n + 1) C_(n-2), with a factor 1 / rho0 per degree
+        T[n + 1] = (2.0 * x * (n + 0.5) * T[n] * ir - (n + 1.0) * T[n - 1] * ir * ir) / n
+    cI, cg = 2.0 * np.pi * wI * a * a, 2.0 * np.pi * wg
+    for n in range(N + 1):
+        G[n] += cI * T[n + 1] - cg * (z0 * T[n + 1] + T[n])
+        Ga[n] += abs(cI * T[n + 1]) + abs(cg) * (abs(z0 * T[n + 1]) + abs(T[n]))
+    return 1
+
+
+@nb.njit(cache=True)
+def _band_series(zt, z1, r1, z2, r2, K, q, g1, g2, N, gx, gw, goff, rho, T, G, Ga, s0, s1):
+    """Adds a band's part to the series on the axis at zt (``_ring_series``): Gauss rings along its segment, the
+    segment halved while the axis point is too near for a rule (``rho``: what each rule needs at degree N), and
+    the two end circles with their charges g1, g2. Returns the number of rings."""
+    nrule = len(rho)
+    Lb = np.sqrt((z2 - z1) ** 2 + (r2 - r1) ** 2)
+    count = 0
+    if K != 0.0 or q != 0.0:
+        s0[0], s1[0] = 0.0, 1.0
+        sp = 1
+        while sp > 0:
+            sp -= 1
+            u0, u1 = s0[sp], s1[sp]
+            half = 0.5 * (u1 - u0) * Lb
+            dd = np.sqrt(_seg_dist2(zt, 0.0, 0.0, z1 + u0 * (z2 - z1), r1 + u0 * (r2 - r1), 0.0, z1 + u1 * (z2 - z1), r1 + u1 * (r2 - r1), 0.0)) / half
+            rh = dd + np.sqrt(dd * dd + 1.0)
+            kr = -1
+            for qq in range(nrule):
+                if rh >= rho[qq]:
+                    kr = qq
+                    break
+            if kr < 0:
+                if sp < 60:
+                    um = 0.5 * (u0 + u1)
+                    s0[sp], s1[sp] = u0, um
+                    s0[sp + 1], s1[sp + 1] = um, u1
+                    sp += 2
+                    continue
+                kr = nrule - 1
+            uc, uh = 0.5 * (u0 + u1), 0.5 * (u1 - u0)
+            for g in range(goff[kr], goff[kr + 1]):
+                u = uc + gx[g] * uh
+                aa = r1 + u * (r2 - r1)
+                if aa > 0.0:
+                    count += _ring_series(zt - (z1 + u * (z2 - z1)), aa, K * gw[g] * half, q * gw[g] * half, N, T, G, Ga)
+    if g1 != 0.0 and r1 > 0.0:
+        count += _ring_series(zt - z1, r1, 0.0, g1, N, T, G, Ga)
+    if g2 != 0.0 and r2 > 0.0:
+        count += _ring_series(zt - z2, r2, 0.0, g2, N, T, G, Ga)
+    return count
+
+
+AXIS_DEGREE = 64  # the highest degree of the expansion about an axis point
+
+
+@nb.njit(cache=True, inline="always")
+def _pm(c, n, m):
+    """Coefficient (n, m) for any m from the stored m >= 0: X_n^-m = (-1)^m conj(X_n^m)."""
+    if m >= 0:
+        return c[n * (n + 1) // 2 + m]
+    v = np.conj(c[n * (n + 1) // 2 - m])
+    return v if (-m) % 2 == 0 else -v
+
+
+@nb.njit(parallel=True, cache=True)
+def _bands_axis(X, P, tol, ax_ptr, ax_f, ax_T, band_g, band_w, gx, gw, goff, rho_tab, binom, L, sabs, taken, nev):
+    """The bands of each axis as ONE expansion about the point of the axis nearest to X[i], shifted to X[i]: adds
+    to L[i, 3] (the scalar channel: B = mu0 / 4 pi grad s) and to sabs, and sets taken[i, a] where it applied.
+
+    On the axis d s / d z = G(z) = 2 pi sum_rings [I a^2 - g zeta] (a^2 + zeta^2)^(-3/2) (I: the ring's current, g
+    its charge per unit of azimuth, zeta = z - z_ring), with Taylor coefficients about z_t from the Gegenbauer
+    recurrence, (a^2 + (zeta0 + t)^2)^(-3/2) = rho0^-3 sum_n C_n^(3/2)(-zeta0 / rho0) (t / rho0)^n; a band is a
+    Gauss rule of rings along its segment, by the Bernstein plan for the degree. An axisymmetric harmonic function
+    is its values on the axis continued: s(c + h) = sum_n (G_(n-1) / n) |h|^n P_n(h^ . e3), which in the solid
+    harmonics of the fixed frame is L^c_n^m = (G_(n-1) / n) T_n^m(e3) (the addition theorem), valid within the
+    distance D of the nearest ring from c. The shift to x0 = c + t is exact,
+    L_k^l = sum_(n >= k) sum_m L^c_n^m conj(Y_(n-k)^(m-l)(t)), and what is left out beyond n = k + p is bounded by
+    sum_(j > p) C(k + j, k) (|t| / D)^j relative to degree k: p from tol, and the expansion is used where k + p
+    stays within AXIS_DEGREE. ax_ptr: the bands of axis a are ax_ptr[a] ... ax_ptr[a + 1] - 1; ax_f: its frame;
+    ax_T: T_n^m(e3) to AXIS_DEGREE."""
+    NM = AXIS_DEGREE
+    for i in nb.prange(len(X)):
+        x0 = X[i]
+        G = np.empty(NM + 1)
+        Ga = np.empty(NM + 1)
+        T = np.empty(NM + 2)
+        Lc = np.empty((NM + 1) * (NM + 2) // 2, np.complex128)
+        Y = np.empty((NM + 1) * (NM + 2) // 2, np.complex128)
+        s0 = np.empty(66)
+        s1 = np.empty(66)
+        count = 0
+        for a in range(len(ax_ptr) - 1):
+            org, e3 = ax_f[a, 0:3], ax_f[a, 9:12]
+            vx, vy, vz = x0[0] - org[0], x0[1] - org[1], x0[2] - org[2]
+            zt = vx * e3[0] + vy * e3[1] + vz * e3[2]
+            tx, ty, tz = vx - zt * e3[0], vy - zt * e3[1], vz - zt * e3[2]  # from the axis point to x0
+            rt = np.sqrt(tx * tx + ty * ty + tz * tz)
+            D = np.inf
+            for j in range(ax_ptr[a], ax_ptr[a + 1]):
+                D = min(D, np.sqrt(_seg_dist2(zt, 0.0, 0.0, band_g[j, 0], band_g[j, 1], 0.0, band_g[j, 2], band_g[j, 3], 0.0)))
+            if not D > 0.0:
+                continue
+            th = rt / D
+            # the degrees beyond P that the shift needs: sum_(j > p) C(P + j, P) th^j <= tol
+            p = -1
+            thn = th
+            for pp in range(NM - P + 1):
+                r = th * (pp + 1 + P) / (pp + 1)
+                if th == 0.0 or (r < 1.0 and binom[pp + 1 + P, P] * thn / (1.0 - r) <= tol):
+                    p = pp
+                    break
+                thn *= th
+            if p < 0:
+                continue
+            N = P + p
+            rho = rho_tab[N]
+            for n in range(N + 1):
+                G[n] = 0.0
+                Ga[n] = 0.0
+            for j in range(ax_ptr[a], ax_ptr[a + 1]):
+                count += _band_series(zt, band_g[j, 0], band_g[j, 1], band_g[j, 2], band_g[j, 3], band_w[j, 0], band_w[j, 1], band_w[j, 2], band_w[j, 3],
+                                      N, gx, gw, goff, rho, T, G, Ga, s0, s1)  # fmt: skip
+            # the expansion about the axis point in the fixed frame, and its shift to x0
+            Lc[0] = 0.0
+            for n in range(1, N + 1):
+                b = n * (n + 1) // 2
+                f = G[n - 1] / n
+                for m in range(n + 1):
+                    Lc[b + m] = f * ax_T[a, b + m]
+            _regular(tx, ty, tz, N - 1, Y)
+            for k in range(1, P + 1):
+                b = k * (k + 1) // 2
+                mx = 0.0
+                for ll in range(k + 1):
+                    s = 0.0j
+                    for n in range(k, N + 1):
+                        nk = n - k
+                        for m in range(max(-n, ll - nk), min(n, ll + nk) + 1):
+                            s += _pm(Lc, n, m) * np.conj(_pm(Y, nk, m - ll))
+                    L[i, 3, b + ll] += s
+                    mx = max(mx, abs(s.real) + abs(s.imag))
+                # the size of the bands' contributions to this degree: the degree's own, times how much the
+                # rings cancel in the derivative on the axis that leads it
+                canc = Ga[k - 1] / abs(G[k - 1]) if G[k - 1] != 0.0 else np.inf
+                sabs[i, k] += mx * canc if mx > 0.0 else 0.0
+            taken[i, a] = True
+        nev[i] += count
+
+
 def _eta(c_rule, m, P, tol):
     """The distance, in sizes, from which a point rule of degree m with the error constant c_rule is good to
     tol for every degree of the expansion up to P."""
@@ -425,7 +591,22 @@ def _arrays(src, imag=False):
         tet_h=np.max([np.linalg.norm(tet_v[:, a] - tet_v[:, b], axis=1) for a in range(4) for b in range(a)], axis=0) if len(tet_v) else np.zeros(0),
         tet_w=np.ascontiguousarray(part(src.tet_c).astype(float)), seg_v=np.ascontiguousarray(src.seg_v), seg_i=np.ascontiguousarray(part(src.seg_i).astype(float)),
         B64=np.ascontiguousarray(B64), W64=W64, B27=np.ascontiguousarray(B27), W27=W27,
-        band_g=np.ascontiguousarray(src.band_g), band_f=np.ascontiguousarray(src.band_f), band_w=np.ascontiguousarray(part(src.band_w).astype(float)))  # fmt: skip
+        **_band_arrays(src, part))  # fmt: skip
+
+
+def _band_arrays(src, part):
+    """The bands sorted by their axis: band_ax[j] is the axis of band j, the bands of axis a are
+    ax_ptr[a] ... ax_ptr[a + 1] - 1, ax_f its frame and ax_T the irregular solid harmonics of its direction."""
+    f = np.ascontiguousarray(src.band_f)
+    if len(f):
+        ax_f, inv = np.unique(f, axis=0, return_inverse=True)
+        inv = np.asarray(inv).ravel()
+    else:
+        ax_f, inv = np.zeros((0, 12)), np.zeros(0, np.int64)
+    o = np.argsort(inv, kind="stable")
+    return dict(band_g=np.ascontiguousarray(src.band_g[o]), band_f=np.ascontiguousarray(f[o]), band_w=np.ascontiguousarray(part(src.band_w[o]).astype(float)),
+                band_ax=inv[o].astype(np.int64), ax_ptr=np.concatenate([[0], np.cumsum(np.bincount(inv, minlength=len(ax_f)))]).astype(np.int64),
+                ax_f=np.ascontiguousarray(ax_f), ax_T=np.ascontiguousarray(solid.irregular(ax_f[:, 9:12], AXIS_DEGREE).reshape(len(ax_f), solid.ncx(AXIS_DEGREE))))  # fmt: skip
 
 
 def point_sources(src, imag=False):
@@ -489,8 +670,8 @@ class _Evaluator:
     """The local expansions of the four potentials of one real part of the sources, at working tolerances that
     may differ from point to point: the direct sum, the tree, or a far field of point sources with the correction."""
 
-    def __init__(self, src, P, method, far, tree, imag):
-        self.src, self.P, self.method, self.far, self.imag = src, P, method, far, imag
+    def __init__(self, src, P, method, far, tree, imag, axis=True):
+        self.src, self.P, self.method, self.far, self.imag, self.axis = src, P, method, far, imag, axis
         self.a = _arrays(src, imag)
         self.info = dict(kernel_evaluations=0, passes=0, point_evaluations=0)
         self.tree = None
@@ -538,7 +719,14 @@ class _Evaluator:
                 _direct(Xb, P, 0 if self.far is None else 1, a["tri_v"], a["tri_cen"], a["tri_h"], a["tri_w"], eta_tri, a["tet_v"], a["tet_cen"], a["tet_h"], a["tet_w"], eta64, eta27,
                         a["B64"], a["W64"], a["B27"], a["W27"], a["seg_v"], a["seg_i"], *plans[0], *plans[1], *plans[2], Lb, sb, db, rb, nev)  # fmt: skip
             if len(a["band_g"]):
-                _bands(Xb, P, a["band_g"], a["band_f"], a["band_w"], *plans[2], *local3d.band_plan(P, tol), Lb, sb, db, rb, nev)
+                taken = np.zeros((len(sel), len(a["ax_f"])), np.bool_)
+                if self.axis:  # near an axis all its bands at once
+                    gxa, gwa, goa, _ = plans[2]
+                    rho_tab = np.array([[(comb(2 * N + n, n) / tol) ** (1.0 / (2 * N)) for N in local3d.GAUSS_POINTS] for n in range(AXIS_DEGREE + 1)])
+                    binom = np.array([[float(comb(i, j)) if j <= i else 0.0 for j in range(P + 1)] for i in range(AXIS_DEGREE + 3)])
+                    _bands_axis(Xb, P, tol, a["ax_ptr"], a["ax_f"], a["ax_T"], a["band_g"], a["band_w"], gxa, gwa, goa, rho_tab, binom, Lb, sb, taken, nev)
+                    self.info["points_by_axis_expansion"] = self.info.get("points_by_axis_expansion", 0) + int(taken.sum())
+                _bands(Xb, P, a["band_g"], a["band_f"], a["band_w"], a["band_ax"], taken, *plans[2], *local3d.band_plan(P, tol), Lb, sb, db, rb, nev)
             self.info["kernel_evaluations"] += int(nev.sum())
             L[sel], sabs[sel], dmin[sel], ratio[sel] = Lb, sb, db, rb
         if self.far is not None:
@@ -556,11 +744,11 @@ def _order_size(c, order):
     return np.stack([np.abs(c[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) for k in range(order + 1)], axis=1)
 
 
-def _one_part(src, X, order, tol, g, method, far, tree, relative, imag):
+def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=True):
     """The coefficients of B for one real part of the densities, with the tolerance relative to each order's own
     size if ``relative`` (module text): coef, sum_abs, error bound, dmin, ratio, info."""
     P, n = order + 1, len(X)
-    ev = _Evaluator(src, P, method, far, tree, imag)
+    ev = _Evaluator(src, P, method, far, tree, imag, axis)
     relative = relative and far is None
     # degree 0 of the potentials is not in B: nothing is asked of it. The first pass of a relative tolerance only
     # has to find the size of each order, so it need not be tighter than 1e-5.
@@ -604,7 +792,7 @@ def _one_part(src, X, order, tol, g, method, far, tree, relative, imag):
     return _field_coefficients(L), MU0 / (4.0 * np.pi) * sabs[:, 1:], bound, dmin, ratio, info
 
 
-def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct", far=None, tree=None, relative_to="value"):
+def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct", far=None, tree=None, relative_to="value", axis_expansion=True):
     """B and its derivatives to ``order`` at the points X (n, 3) for a ``Sources``: a ``FieldDerivatives``.
 
     tol, relative_to: with "value" (default) the error of every order at every point is asked to be below tol
@@ -625,7 +813,10 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
     (``point_sources``; ``point_sum`` is the reference implementation). The elements near each point are then
     corrected here by exact minus their point rule, so that the sum is the same as method="direct" to the
     tolerance, whatever computes the point sums (the seam for an MLFMM: docs/dev/MLFMM_FARFIELD.md). One pass, tol
-    relative to the sum."""
+    relative to the sum.
+    axis_expansion: bands (``Sources.add_bands``) near their axis are taken all at once, as the expansion about
+    the axis point shifted to the point (``_bands_axis``), where that meets the tolerance within degree 64; False
+    takes every band by itself everywhere (the reference, and 10 to 100 times the cost near an axis)."""
     if method not in ("direct", "tree"):
         raise ValueError(f"method must be 'direct' or 'tree', not {method!r}")
     if relative_to not in ("value", "sum"):
@@ -641,9 +832,9 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
     g = np.maximum.accumulate(g)
     t0 = time.time()
     rel = relative_to == "value"
-    coef, sum_abs, bound, dmin, ratio, info = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, False)
+    coef, sum_abs, bound, dmin, ratio, info = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, False, axis_expansion)
     if sources.is_complex:
-        ci, si, bi, _, _, info_i = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, True)
+        ci, si, bi, _, _, info_i = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, True, axis_expansion)
         coef, sum_abs, bound = coef + 1j * ci, sum_abs + si, np.fmax(bound, bi)
         for k in ("kernel_evaluations", "passes", "point_evaluations"):
             info[k] += info_i[k]
