@@ -31,9 +31,8 @@ import scipy.sparse as sp
 from scipy.spatial import cKDTree
 
 from ..kernels import tet3d, tri3d
-from ..linalg.hmat_point import PointHMatrix
 from . import operators
-from .compressed import _csr_matmat
+from .compressed import _csr_matmat, far_operator
 
 MU0 = 4e-7 * np.pi
 
@@ -163,7 +162,7 @@ class MixedCompressed:
     centroids and a sparse near correction (exact - point). Interface of ``CompressedInductance``."""
 
     def __init__(self, sheet, vol, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, nf_tet=1.5, nf_mix=2.0, nq_tet=3,
-                 tol=1e-5, pc_store=2.0, threads=None, leaf=64, eta=1.5, verbose=False, device=None):  # fmt: skip
+                 tol=1e-5, pc_store=2.0, threads=None, leaf=64, eta=1.5, verbose=False, device=None, far="hmat", far_options=None):  # fmt: skip
         t0 = time.time()
         self.device = device
         img = images if isinstance(images, operators.Images) else operators.Images(images)
@@ -190,7 +189,7 @@ class MixedCompressed:
                 with np.errstate(divide="ignore"):
                     vals = np.concatenate([img.W[c, m] * (x[2] - meas[x[0]] * meas[x[1]] / x[3]) for m, x in enumerate(near)])
                 C = (sp.coo_matrix((vals, (rows, cols)), shape=(Ne, Ne)).tocsr() + sp.diags(img.W[c, img.idm] * selfv)).tocsr()
-                self.group[key] = (0.5 * (C + C.T)).tocsr(), PointHMatrix(cent, img.weighted(c), leaf=leaf, eta=eta, tol=tol, threads=threads).to_device(device), [c]
+                self.group[key] = (0.5 * (C + C.T)).tocsr(), far_operator(far, cent, img.weighted(c), tol=tol, leaf=leaf, eta=eta, threads=threads, device=device, far_options=far_options), [c]
             else:
                 self.group[key][2].append(c)
         keep = [x[3] < pc_store * np.maximum(diam[x[0]], diam[x[1]]) for x in near]

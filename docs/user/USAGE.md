@@ -829,6 +829,12 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   H-matrix product of the far field and nothing else. It needs a RAT build (`far_options["rat"]` or `REBCO_RAT`;
   on lxplus `docs/dev/profile_3d/with_rat.py` sets it up) and is meant for a GPU above about 3e4 points. The
   default stays `far="hmat"`. Limits: KNOWN_ISSUES 0.63.0.
+  Since 0.72.0 the volume conductor takes it too: `VolumeModel(mesh, sources, compress=dict(far="mlfmm",
+  far_options=dict(num_exp=8, large_ilist=1, prec="fp32", device="gpu")))`, and `Model3D(volume=...)` with the same
+  `compress=`. `frequency()` then asks GMRES for 1e-6, not 1e-8, by default: below a few 1e-7 it stalls on RAT's
+  products (KNOWN_ISSUES 0.72.0). On TEAM 7 with 9e4 unknowns the time domain ran 5 times faster than with the
+  H-matrix on the same GPU node, in a seventh of the operator memory; the frequency domain about 8 times, measured
+  on another node (`PERFORMANCE.md`).
 
 ## A source field from a table
 

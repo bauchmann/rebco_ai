@@ -233,10 +233,6 @@ class Model3D:
                 # 2 sizes are all of the near field: 24 bytes each for a preconditioner of half a size)
                 self.cop = CompressedInductance(mesh, self.images, near_factor, self_term, sub_factor, pc_store=self.pc_factor, verbose=verbose, extruded=extruded, **opt)
             else:
-                if opt.get("far", "hmat") != "hmat":
-                    raise NotImplementedError("compress=dict(far='mlfmm') is for sheets only so far (linalg.mlfmm, a prototype)")
-                opt.pop("far", None)
-                opt.pop("far_options", None)
                 self.cop = MixedCompressed(mesh, volume, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)
             Mn = self.cop.near_matrix(self.pc_factor, self.pc_shift, S={c: self.Dx[c] for c in self.cop.comps})
             self.Mn = Mn[: self.N][:, : self.N].tocsc()

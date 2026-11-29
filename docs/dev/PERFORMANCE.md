@@ -410,6 +410,30 @@ Mac has no RAT build.
 The node types differ between the columns, so the factors are node and code together. Without `far=` nothing
 changes: the default path is the same code as in 0.62.0.
 
+### TEAM 7, the bulk T-formulation (`VolumeModel`, 0.72.0, 2026-11-29)
+
+`team7.py mesh=ec3d_team7_h4.npz` (103 371 tetrahedra, 89 886 unknowns), 8 cores and one GPU, jobs `t7h4_*`. The
+reference is the H-matrix at tol 1e-8 (frequency domain only); errors are relative to it. The first five rows ran on
+the same node (b9g47n4003); the last on another (b9pgpun301), so its time is node and code together.
+
+| far field | operator | power 50 / 200 Hz | Bz on the lines | GMRES 50 / 200 Hz | frequency solves | time domain, 1 period of 50 Hz (BDF3, rtol 1e-4, 126 steps) |
+|---|---|---|---|---|---|---|
+| H-matrix tol 1e-8 (reference) | 3458 MB | - | - | 26 / 46 | 84 + 106 s | - |
+| H-matrix tol 1e-5 | 2139 MB | 5e-7 / 4e-6 | 3e-6 | 26 / 46 | 77 + 91 s | 2702 s, 23.0 GMRES/step |
+| RAT fp32, num_exp 6 | 284 MB | 2e-6 / 2e-5 | 2e-5 | 1519 / 1604, stalled | 461 + 484 s | **456 s**, 24.3 GMRES/step |
+| RAT fp32, num_exp 8, large list | 284 MB | 8e-9 / 1e-8 | 6e-8 | 1519 / 1608, stalled | 513 + 544 s | 531 s, 25.4 GMRES/step |
+| RAT fp64, num_exp 8, large list | 284 MB | the same digits as fp32 | | 1519 / 1608, stalled | 512 + 534 s | 516 s |
+| RAT fp32, num_exp 8, large list, frequency tol 1e-6 | 284 MB | 8e-9 / 2e-8 | 8e-8 | **30 / 51** | **8.8 + 12.2 s** | - |
+
+- **The time domain is 5 times faster with RAT** at the same GMRES per step; every run gives the same mean power,
+  -10.284 % from the frequency domain's (that difference is the transient of one period, not the far field).
+- **At the frequency domain's old tolerance of 1e-8, GMRES stalled** at a relative residual of 3-5e-7 on RAT's
+  products and ran to its limit; at 1e-6 it needs about as many iterations as the H-matrix, and the frequency domain
+  is then about 8 times faster (on the other node). Hence `frequency(tol=None)`: 1e-6 with `far="mlfmm"` (KNOWN_ISSUES 0.72.0).
+- fp32 is enough: fp64 gives the same digits and stalls at the same iteration counts, so the stall is not fp32
+  rounding; its cause is open (`MLFMM_FARFIELD.md`, end).
+- The set-up (126 s; 74 s on the other node) is the near field's, which RAT does not replace.
+
 ## Kc on a subset of the elements (0.61.0)
 
 `Model3D.kc_on` against `update_kc`, 7200 triangles, the signed SuperOx fit at 15 K, the field per triangle given
