@@ -204,3 +204,31 @@ each other. The crossover is expected below 1e4 triangles; at 5 mm dense is not 
 5. **Interface**: `Iron3D(..., bem="dense" | "hmat", bem_tol=1e-6)`, dense the default until the reference tests
    agree; `info()` reports storage, ranks, GMRES counts.
 6. The coupling evaluations (section 6) after 1 to 5 are built and measured, as a second step.
+
+**Agreed by the owner on 2026-11-29 ("yes build it"): DECISIONS D32.**
+
+## 9. Will an MLFMM beat the H-matrix here at some size? (the owner's question, 2026-11-29)
+
+For the PRODUCTS, yes, and the design keeps the door open. For the iron as a whole, the binding limit at large
+sizes is the preconditioner, which an MLFMM does not replace.
+
+* **The products S q and Dn phi.** These are exactly the kind of operation RAT's MLFMM beat the H-matrix on
+  (`PERFORMANCE.md`, "Project-Rat's MLFMM against the H-matrix"): on a GPU at every size from 1e4 to 1e6; on a
+  CPU the H-matrix's product stays faster up to 3e5 but its memory does not (9.6 GB at 1e5 points and 1e-6,
+  refused at 3e5). The iron's boundary is a surface, so its blocks have lower ranks than the ball of that
+  benchmark, and the crossover in memory moves up, perhaps to a few 1e5 triangles; on a GPU it is already there
+  at 1e4 for product time. So the two products go behind one interface (`apply_S`, `apply_D`, which an MLFMM
+  can provide), and nothing else in the solve depends on them being H-matrices.
+* **What an MLFMM does not give: the preconditioner.** The HODLR of the single layer is built from the kernel's
+  ENTRIES (`Hodlr` takes a `block(I, J)` callable), not from the H-matrix, so it survives a switch of the
+  products unchanged. But a closed surface cut in two meets about sqrt(N) unknowns at the cut, so its ranks grow
+  like sqrt(N), and HODLR's memory like N^1.5 and its factorisation like N^2 (the `hodlr` module text: the
+  weakly admissible format pays for its BLAS-3 arithmetic this way). That, not the product, is what sets the
+  largest iron this path can hold. Where it binds is measured on the yoke (section 7: ranks by level against N).
+  The remedies past it are a strongly admissible H-LU, or a preconditioner on a coarser boundary mesh; not an
+  MLFMM.
+* **The coupling evaluations (section 6)** are products only, with targets distinct from the sources: the
+  MLFMM's case without reservation, decided on memory and per-pass time as `MLFMM_FARFIELD.md` 6a says.
+
+So: H-matrix products now, an MLFMM product as a later switch where the H-matrix's memory or the GPU's speed asks
+for it, the HODLR preconditioner in either case, and its own growth measured as the real limit.
