@@ -623,3 +623,23 @@ sheets"): "go ahead", on condition that the reference tests pass.
   three measurements above, which are batch runs recorded in `PERFORMANCE.md`, not tests. A 3D reference case
   is what is missing (ROADMAP).
 
+
+## D38. Bands near their axis: one expansion about the axis point, shifted to the point (2026-11-29, B. Auchmann: "Yes, build it")
+
+After D35 a field map near the axis of a solenoid cost one azimuthal quadrature per band and point (40
+core-microseconds at order 8), and the owner's first application is such a map. Built (`em3d.derivatives._bands_axis`):
+1. **An axisymmetric harmonic function is its values on the axis continued.** Per point and per axis: the Taylor
+   series on the axis of d s / d z of all its bands, where a ring is a closed form with a three-term (Gegenbauer)
+   recurrence for its coefficients and a band a Gauss rule of rings; then s(c + h) = sum_n (G_(n-1) / n) |h|^n
+   P_n(h^ . e3) is turned into solid harmonics of the fixed frame by the addition theorem (the axis may point
+   anywhere), and shifted exactly from the axis point to the point. The currents need no vector potential here:
+   everything is in the scalar channel.
+2. **Its error is the truncation of the shift, bounded as in the tree** (sum_(j > p) C(k + j, k) (rho / D)^j, D
+   the distance of the axis point from the nearest ring); it is used where the tolerance is met within degree 64,
+   at about half the way from the axis to the nearest winding and less; beyond, the bands of that axis are taken
+   one by one as before. Nothing is tuned by the user (`axis_expansion=False` is the reference).
+3. *Rejected:* tabulating the series along the axis and interpolating (an interpolation error to control, for a
+   cost that is already 0.4 ms per point for 2000 bands); a multipole tree for bands (a band is as large as the
+   winding: nothing to cluster).
+Measured: 2e-11 against every band by itself at tol = 1e-8 with a tilted axis and the iron's charges; 2000 bands
+and 1000 points within 3 cm of the axis in 0.12 / 0.30 / 0.44 s at order 0 / 4 / 8 against 2.2 / 8.4 / 32.7 s.

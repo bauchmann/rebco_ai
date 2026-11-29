@@ -4,6 +4,22 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.70.0 (bands near their axis as one expansion about the axis point; D38)
+
+- **Where it applies is decided per point and per axis**: where the shift from the axis point meets the working
+  tolerance within degree 64, which is up to about half the distance from the axis to the nearest ring of that
+  axis (less at a tight tolerance and a high order). `info["points_by_axis_expansion"]` counts the point-axis
+  pairs it took; the others go band by band at 100 times the cost. A map that straddles that distance has both
+  costs in it.
+- **"Not reached" near the middle of a long solenoid is expected at high order, and usually not an error.** There
+  the high derivatives of the field are small against a single ring's (the rings cancel: by 1e5 and more for order
+  8), and the bound, which works with tolerances no lower than 1e-13, says so (154 of 1000 points in order 8 at
+  tol = 1e-8 in the timing case). The series on the axis is a recurrence without quadrature error for a ring, so
+  the true error is nearer round-off times the cancellation; against a solenoid's closed form on its axis it is
+  4e-13 to order 8.
+- The expansion holds the bands of ONE axis. Two windings on different axes are two expansions; triangles,
+  tetrahedra and segments are not part of it.
+
 ## 0.69.0 (the 3D sheet solver's far field at a tolerance of 1e-5 by default; D37)
 
 - **`Model3D(compress={})` now compresses the far field to 1e-5, not 1e-7.** Results move by 2e-6 or less on the
@@ -142,7 +158,7 @@ pairs are the filament triangles', aspect 2 to 5.
   (Cartesian; the ranges are 60 to 960 segments: as in 3D, at a fixed number of lengths a finer mesh is WORSE at
   high order.) On the diagonal, order k at k lengths, the error is 3e-3 or better; the axisymmetric sphere of 120
   bands gives 2e-4, 2e-6 and 6e-9 at k = 2, 4, 8. A graded mesh has no such law: there the 3D table (about 1 %) is the guide.
-- **Bands are taken one by one**, also with `method="tree"` (the tree holds triangles, tetrahedra and segments):
+- **Bands are taken one by one** away from their axis (near it: 0.70.0), also with `method="tree"` (the tree holds triangles, tetrahedra and segments):
   about 0.1 ms per band and point at order 8 on a core. For points near the axis of a long winding an expansion
   about the axis would be far cheaper; not built (ROADMAP).
 - **`error_bound` is on the safe side by orders of magnitude where the trapezoid rule applies** (the measured

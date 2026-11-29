@@ -795,8 +795,17 @@ within 3 cm of the axis, `tol = 1e-8`.
 - At order 8, 78 points in order 7 and 250 in order 8 are reported as not reached at 1e-8: near the axis of a long
   solenoid the high orders are small against one band's contribution, and the bound is on the safe side
   (KNOWN_ISSUES 0.65.0). The measured errors against closed forms on the axis are 4e-13.
-- For points near the axis the whole sum could be replaced by the expansion about the axis point (ROADMAP): not
-  built.
+- **With the expansion about the axis (D38), the same case:**
+
+  | order | `relative_to="value"` | `relative_to="sum"` | against band by band |
+  |---|---|---|---|
+  | 0 | 0.12 s | 0.07 s | 18 times faster |
+  | 4 | 0.30 s | 0.11 s | 28 |
+  | 8 | 0.44 s | 0.14 s | 74 |
+
+  0.2 to 0.6 core-microseconds per band and point evaluation: two rings per band, each a recurrence to degree 9
+  to 40, and one shift per point. All 1000 points are within the expansion's reach here (3 cm against windings at
+  0.15 and 2 m).
 
 ## The 3D iron compressed (`Iron3D(bem="hmat")`, 2026-11-29, D32)
 
