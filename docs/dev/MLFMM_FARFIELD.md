@@ -263,6 +263,7 @@ point currents at the centroids, targets the sources themselves) by SheetField's
 | geometry | N | node | <= 1e-3: tree / RAT CPU / RAT GPU | <= 2e-4: tree / RAT CPU / RAT GPU |
 |---|---|---|---|---|
 | stacked tapes | 1.0e4 | Xeon 4216 + T4 | 40 / 53 / (T4 not in the build) | 40 / 78 / - |
+| stacked tapes | 1.0e4 | Xeon 8468 + H100 | 21 / - / **4.9** | 21 / - / **9.0** |
 | stacked tapes | 3.2e4 | Xeon 8468 + H100 | 155 / 61 / **5.3** | 287 / 73 / **8.6** |
 | stacked tapes | 1.0e5 | Xeon 4216 + T4 | 2016 / 582 / - | 4258 / 1112 / - |
 | stacked tapes | 2.9e5 | Xeon 8468 + H100 | 7039 / 534 / **9.1** | 16004 / 835 / **10.9** |
@@ -271,16 +272,18 @@ point currents at the centroids, targets the sources themselves) by SheetField's
 | pancake | 1.0e5 | Xeon 4216 + T4 | 2746 / 935 / - | 6762 / 1390 / - |
 | pancake | 3.0e5 | Xeon 8468 + H100 | 8788 / 662 / **12.0** | 22890 / 1061 / **15.1** |
 
-The T4 nodes' GPU columns are missing because the build had no code for compute capability 7.5 (`RAT_BUILD.md`;
-fixed, rerun pending). The 1e6 jobs are still out.
+The T4 nodes' GPU columns are missing because that build had no code for compute capability 7.5 (`RAT_BUILD.md`;
+fixed since). The 1e4 stacked tapes were rerun on an H100 node instead (job `fvt_sheets_1e4_gpu`): there the GPU
+has a floor of about 5 ms per evaluation whatever num_exp, so at 1e4 it gains only a factor of 2 to 4 over the
+tree. The 1e6 jobs are still out.
 
 What it says:
 - **This is a far bigger gain than for the inductance.** The tree is not a fast competitor at the accuracy Kc(B)
   needs: at theta 0.1 (about 2e-4) its cost grows faster than N log N, from 40 ms at 1e4 to 7 to 9 s at 3e5.
 - **On the CPU alone, RAT is 2.5 to 19 times faster than the tree from about 3e4 points** (from 1e4 on the pancake),
   and equal or slower only at 1e4 on the stacked tapes.
-- **On a GPU, RAT is 30 to 1500 times faster than the tree:** 5 to 15 ms from 3e4 to 3e5 points, nearly flat
-  in N. The field evaluation was 14 to 18 % of a wound-coil run and 45 to 72 % of a stacked-tape run with Kc(B)
+- **On a GPU, RAT is 30 to 1500 times faster than the tree from 3e4 points:** 5 to 15 ms from 3e4 to 3e5 points,
+  nearly flat in N; at 1e4 a factor of 2 to 4, against the GPU's floor of about 5 ms. The field evaluation was 14 to 18 % of a wound-coil run and 45 to 72 % of a stacked-tape run with Kc(B)
   (`PERFORMANCE.md`), so this is the single largest acceleration this study has found.
 - **So the field evaluation has its own threshold, and it is low:**
   - RAT on the CPU above about 3e4 points (1e4 on windings);
@@ -363,5 +366,20 @@ SCSC cable's AC loss at 50 mT (`with_rat.py ... scsc.py ac B=0.05 far=mlfmm nexp
 The same loss to every printed digit, the same Newton count, and no GMRES failure, with the prototype's first run.
 It ran on another node type than the H-matrix GPU run (an H100 NVL against an A100), so the factor of 2 is node
 and code together. Each image is a copy of the sources, so RAT sums 7 x 14 112 sources here. The product crosses a
-pipe in float64 twice. Neither cost has been taken out yet. Still out: the Pancake3D run (`mlfmm_pancake_gpu`) and
-the contract tests on the GPU (`mlfmm_tests_gpu`).
+pipe in float64 twice. Neither cost has been taken out yet.
+
+**Pancake3D with RAT as the far field (job `mlfmm_pancake_gpu`, H100 NVL, fp32, num_exp 6):** the FiQuS comparison
+table (V, Bz0, W and both temperatures at 10, 25, 50 and 60 s) is the same as with the H-matrix at tol 1e-7 to every
+printed digit, except Bz0 at 25 s (-329.86 against -329.85 mT). Sheet loss 0.01551 against 0.01552 J, everything
+else in the energy book identical. 187 Newton / 1916 GMRES (0 failed) against 190 / 1737: 10 % more GMRES. Operator
+345 MB (the near part alone) against 737 MB. Run 494 s against 611 s, but the reference ran on a CPU node, so that
+is no speed comparison; at 19 200 triangles the far field is not what this case spends its time on.
+
+**The contract tests on the GPU found a bug, now fixed (2026-11-29).** F2 says the coordinates go to RAT
+multiplied by s; the code divided them by s (and the result by s too). Where no pair is closer than RAT's mask after
+the division, the two are the same operator, because the kernel is homogeneous of degree -1. That is why the image
+tests, SCSC and Pancake3D were unaffected. Where pairs are closer than 1 um, dividing pushes them deeper into the
+mask: the test with points 0.3 um apart gave e_max 1.09, every near pair dropped. A second test, the sheet operator
+against `far="hmat"`, missed its 1e-5 by 25 % (1.25e-5). That is accuracy, not the contract: RAT's small
+interaction list stops at about 1e-5 at num_exp 8, so the test now asks for the large one. Rerun on GPU and CPU:
+jobs `mlfmm_tests_gpu` and `mlfmm_tests_cpu` (20261129_141153).

@@ -73,7 +73,7 @@ class MlfmmPointOperator:
         self._log = tempfile.NamedTemporaryFile(prefix="rat_serve_", suffix=".log", delete=False)  # noqa: SIM115  (the process writes to it)
         self._p = subprocess.Popen([rat, prec, "-", "-", f"serve-{device}", str(self.num_exp), "64", "0", str(self.large_ilist), "0", "A"],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._log, env=env)  # fmt: skip
-        self._send(np.array([len(Y), self.N], np.int64), np.ascontiguousarray(Y / self.scale), np.ascontiguousarray(X / self.scale))
+        self._send(np.array([len(Y), self.N], np.int64), np.ascontiguousarray(Y * self.scale), np.ascontiguousarray(X * self.scale))
         if np.frombuffer(self._read(8), np.int64)[0] != 0:
             raise RuntimeError("linalg.mlfmm: RAT did not start: " + self.log())
         self.ns = len(Y)
@@ -112,7 +112,7 @@ class MlfmmPointOperator:
             Qs = np.ascontiguousarray(np.vstack([w * q for w in self.w]))
             self._send(np.array([1], np.int64), Qs)
             Yc = np.frombuffer(self._read(24 * self.N), np.float64).reshape(self.N, 3)
-            out[:, c0 : c0 + 3] = Yc[:, : min(3, Q2.shape[1] - c0)] / self.scale
+            out[:, c0 : c0 + 3] = Yc[:, : min(3, Q2.shape[1] - c0)] * self.scale
             self.n_products += 1
         self.t_products += time.perf_counter() - t0
         return out[:, 0] if one else out

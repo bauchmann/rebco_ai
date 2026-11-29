@@ -96,7 +96,7 @@ def test_sheet_operator_with_mlfmm_far_field():
     img = Images(periodic_images(info["period"], 1, axis=2) if "period" in info else None)
     v = np.random.default_rng(5).standard_normal(mesh.N)
     a = CompressedInductance(mesh, img, tol=1e-10).apply(v)
-    cop = CompressedInductance(mesh, img, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, prec="fp64"))
+    cop = CompressedInductance(mesh, img, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, large_ilist=1, prec="fp64"))
     try:
         b = cop.apply(v)
     finally:
