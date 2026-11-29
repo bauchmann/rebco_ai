@@ -182,13 +182,15 @@ def entry_blocks(cop, Dx, N):
 
 
 class CompressedInductance:
-    """mesh, images (``operators.Images``), and the settings of ``operators.near_field``. tol: ACA tolerance.
+    """mesh, images (``operators.Images``), and the settings of ``operators.near_field``. tol: ACA tolerance;
+    1e-5 since 0.59.x (1e-7 before): on SCSC, Pancake3D and a Kc(B) tape stack the results agree with 1e-7 to 2e-6
+    and better, while 1e-4 moves the stack's loss by 1.6e-4 and 1e-3 by 1 % (docs/dev/PERFORMANCE.md, 2026-11-29).
     pc_store: pairs up to this many sizes are kept for ``near_matrix``. threads: for the H-matrices.
     chunk: the most triangles whose near pairs are found and integrated at a time (fewer where a triangle has
     many: about 300 000 pairs at a time). device: "gpu" for the H-matrix products on a GPU
     (``PointHMatrix.to_device``)."""
 
-    def __init__(self, mesh, images, near_factor=4.0, self_term="exact", sub_factor=0.5, tol=1e-7, pc_store=2.0, threads=None, leaf=64, eta=1.5,
+    def __init__(self, mesh, images, near_factor=4.0, self_term="exact", sub_factor=0.5, tol=1e-5, pc_store=2.0, threads=None, leaf=64, eta=1.5,
                  verbose=False, chunk=4000, extruded=False, needle_far=0, device=None):  # fmt: skip
         t0 = time.time()
         self.device = device

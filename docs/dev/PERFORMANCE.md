@@ -350,6 +350,27 @@ GPU memory on short runs is a polled lower bound or missing; the 1e6 rows ran on
 Timings are single jobs, not repeats: the product time of the same H-matrix configuration varied by about 20 %
 between two jobs on the same node type (sphere 1e5, tol 1e-5: 482 and 570 ms).
 
+## The far field's tolerance for sheets: 1e-5 instead of 1e-7 (2026-11-29)
+
+`CompressedInductance` and `MixedCompressed` defaulted to an ACA tolerance of 1e-7, which gives e_max about 1.7e-7 of
+the far field. Swept on three sheet models of different kinds and on the volume sphere, with the code as it is (lxplus
+batch, one job per tolerance, jobs `epsop_*`):
+
+| case | 1e-7 | 1e-6 | 1e-5 | 1e-4 | 1e-3 |
+|---|---|---|---|---|---|
+| SCSC cable, AC loss at 50 mT (`scsc.py ac B=0.05 tol=`, 4 cores): loss J/m, Newton / GMRES, run | 1.3765e-3, 654 / 4538, 683 s | 1.3765e-3, 654 / 4539, 509 s | 1.3765e-3, 654 / 4547, 545 s | 1.3765e-3, 654 / 4563, 409 s | - |
+| Pancake3D 30 x 4, charge with heat, Kc(B) (`pancake3d.py ... tol=`, 8 cores): largest change of V, Bz0, W, T over the run against 1e-7; operator | reference; 737 MB | 2.2e-5, 1e-6, 1e-6, 3e-7; 679 MB | 2.2e-6, 3e-7, 1e-7, 4e-9; 624 MB | 2.7e-6, 1.3e-6, 1.8e-6, 3e-8; 573 MB | - |
+| stack of 6 tapes, Kc(B) inside Newton, periodic images (`time_stack.py N=6 nu=16 nz=16 compress=1 tol=`, 8 cores): loss J/m, Newton / GMRES | 4.73251e-3, 660 / 4378 | - | 4.73250e-3 (-2e-6), 666 / 4730 | 4.73329e-3 (+1.6e-4), 660 / 4635 | 4.78205e-3 (+1.0e-2), 671 / 4809 |
+| eddy-current sphere, volume model, 73 877 unknowns (`sphere.py tol=`, 8 cores; its default is 1e-5): eps_P, eps_tau, run, operator | - | 0.305 %, 0.045 %, 1240 s, 4.0 GB | 0.305 %, 0.045 %, 831 s, 3.2 GB | 0.305 %, 0.045 %, 607 s, 2.5 GB | 0.305 %, 0.050 %, 604 s, 1.9 GB |
+
+No GMRES failed in any of the runs. On SCSC and Pancake3D, the changes do not fall with the tolerance, so they are
+the inexact Newton's own stopping. On the stack with Kc(B), 1e-4 is visible (1.6e-4 of the loss) and 1e-3 is not
+acceptable. **The sheet default is now 1e-5**: within 2e-6 of 1e-7 on all three, with 15 % less operator memory
+on Pancake3D. Where 1e-4 is wanted (a large model without a strongly field-dependent Kc), it is one option away.
+The volume model keeps its 1e-5, chosen on TEAM 7 (`volume.py`). The sphere would take 1e-4 at no visible cost,
+but TEAM 7's largest current density moved by 4e-4 there. The benchmarks that pass `tol=1e-7` explicitly (SCSC's
+`build`) keep it, so their reference results do not move.
+
 ## Kc(B) on needle elements (0.57.0)
 
 `field.SheetField(needle_far=10)` against the evaluation with one point per triangle, stacks of 4 mm tapes 0.3 mm
