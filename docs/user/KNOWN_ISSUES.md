@@ -74,8 +74,18 @@ pairs are the filament triangles', aspect 2 to 5.
   any rule. **The default is unchanged** (one point, 4 edges), and so is every result without the option.
 - **The price:** the tree holds 3 or 6 times the sources. On the striated stack of 21 layers (12 474 triangles,
   3 periodic images each way) an evaluation takes 59 ms against 27 ms, for 91 MB against 787 MB (PERFORMANCE.md).
-- **Not checked:** a full cable run with the option against one without. The numbers above are fields of a
-  smooth current on stacks of flat tapes; a helical cable has the same pairs but no test here.
+- **Checked on whole cable runs by the cable project (2026-11-29, toolkit 0.67.0; its numbers, not re-run here):**
+  the first ramp of an HTS14 turn (0 to 29 kA with the turn's field to 13.4 T in 1334 s, 600 s at the top, 140
+  steps, Fleiter Kc at 20 K with the self field, 3 images each way), loss with
+  `field=dict(far_points=6, near_factor=1.0)` against the default:
+
+  | Cable | default | far_points=6 | relative |
+  |---|---|---|---|
+  | striated tapes, 3 layers, 16 128 triangles (4608 in grooves), `pair_rule="extruded"`, with `needle_far=10` | 13.408403 J/m | 13.408406 J/m | +2.4e-7 |
+  | plain tapes, 21 helical layers, 8256 triangles | 428.41610 J/m | 428.41876 J/m | +6.2e-6 |
+
+  Wall time 10 to 15 % more with the far points (403 against 367 s, 390 against 341 s; four runs sharing a
+  laptop). The default of 0.67.0 gave the loss of 0.56.2 on the same ramp to the last printed digit.
 - `near_build="numpy"` (the old build, kept as a reference) refuses `far_points`.
 
 ## 0.65.0 (the field's derivatives in 2D, both metrics: `Model2D.field_derivatives`; bands as 3D sources; D35)
