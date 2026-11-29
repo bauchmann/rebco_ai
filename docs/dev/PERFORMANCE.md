@@ -232,6 +232,16 @@ during the call but before it loaded the machine visibly. Later the same afterno
 time by 4-6 (E1: 7.1 s instead of 1.19 s, code unchanged), which shows how much a busy machine can distort a
 BLAS-bound run. Treat "4.0" as "about 4"; re-measure both on a quiet machine before quoting it.
 
+## Kc(B) on needle elements (0.57.0)
+
+`field.SheetField(needle_far=10)` against the evaluation with one point per triangle, stacks of 4 mm tapes 0.3 mm
+apart, 12 elements across, `pair_rule="extruded"`, `compress=dict(needle_far=10)`, a Kim law, a field ramp of 10
+steps, 4 threads, laptop beside other jobs (the table is in KNOWN_ISSUES 0.57.0). 12 tapes of 1.5 m (5760
+triangles): field set-up 18.5 s -> 4.6 s, 233 -> 69 MB, peak 3.5 -> 2.3 GB, the run 27 s -> 25 s (56 Newton
+iterations and 66 field evaluations either way), the loss the same to 3e-8. 24 tapes of 14 m (24 192
+triangles), the case the operator's far field was measured on: operator set-up 231 s, field set-up 46 s, run
+288 s, peak 3.5 GB; the old evaluation would hold 102 million exact pairs there (1.8 GB) and was not run.
+
 ## T² with its rows by the slope of the notch edge (0.56.2)
 
 `t2_cable(stations="slope")` against the default rows of the research code, on the cable project's `t2_ladder`

@@ -4,6 +4,33 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.57.0 (Kc(B) on needle elements; a source field from a table)
+
+- **The field for Kc(B) knows the needle now** (roadmap N4 a; `field.SheetField(needle_far=q)`). The field
+  evaluation took a triangle as ONE point in its far field and so had to be exact for every pair within four of
+  the source's LONGEST edges: on tapes meshed with long, thin triangles that is half of all pairs, whatever the
+  inductance's operator did. A needle (aspect above 10) is now q points along its median, as in the operator's
+  far field (0.54.0), and exact only for the centroids within 8 widths of its axis or closer to it than 3/8 of
+  its length. `Model3D(pair_rule="extruded", compress=dict(needle_far=10))` gives the field the same q by
+  itself; `field=dict(needle_far=0)` keeps the old evaluation. Ordinary triangles are not touched (the same
+  numbers to the bit).
+
+  | stack of 4 mm tapes 0.3 mm apart | exact pairs per triangle | field set-up | its memory | peak of the run |
+  |---|---|---|---|---|
+  | 12 tapes of 1.5 m, 5760 triangles: before | 2021 | 18.5 s | 233 MB | 3.5 GB |
+  | after | 562 | 4.6 s | 69 MB | 2.3 GB |
+  | 24 tapes of 14 m, 24 192 triangles: before (counted, not run) | 4206 | | 1.8 GB | |
+  | after | 1138 | 46 s | 567 MB | 3.5 GB |
+
+  Accuracy against the exact field of every pair (768 needles of aspect 100): 4.6e-5 of the largest field, the
+  one-point evaluation 2.7e-5; the loss of a ramp with a Kim law on the 12 tapes the same to 3e-8. One
+  evaluation takes 8 ms at 5760 triangles (10 ms before) and 43 ms at 24 192.
+- **Still so:** the whole run on 24 tapes of 14 m with a Kim law takes 231 s to set up the operator and 288 s for
+  a ramp of 10 steps (65 Newton iterations), against 54 s for the ramp with a constant Kc: with Kc(B) the
+  Newton iteration takes more linear solves, the field evaluation itself is 75 calls of 43 ms. dKc/dx in the
+  3D Jacobian (N4 b) is not built: on these stacks no step fell back, so nothing measured here says it pays.
+  `SheetField.at_points` (fields off the sheets) is unchanged: a direct sum, exact within four lengths.
+
 ## 0.56.2 (the T² cable's stations by the slope of the notch edge)
 
 Asked for by the cable project (its request 9, the owner's wish): `t2_paths` put a row 2 um long across every wall

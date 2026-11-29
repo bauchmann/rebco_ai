@@ -20,7 +20,7 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
 - [x] Profiling study of the old 2D code (`PROFILE_2D.md`): 80-90 % dense linear algebra, kernels < 1 %;
       2D stays in Python, C++/CUDA is a 3D matter
 - [ ] Rat MLFMM GPU benchmark on lxplus against the H-matrix (open since `PROFILE_3D.md`), before Phase 3
-- [ ] Cluster job flow (D8): EOS drop box + scheduled job on lxplus, replacing the ssh bridge
+- [x] Cluster job flow (D8): EOS drop box + scheduled job on lxplus, replacing the ssh bridge. (Done and in use: `rebco_ai.cluster`, the box `rebco_ai_jobs` on EOS, deployed 2026-11-28; 77 jobs had come back through it by the morning of 2026-11-29, the toolkit's and the cable project's. This line was stale. What is still open is in `CLUSTER.md`.)
 
 ## Phase 2 — 2D core (D5)
 - [~] T-V-ψ thin-sheet: Cartesian dense core ported 2026-11-25 (0.7.0, bit-identical to the old code on the PSI stack);
@@ -208,7 +208,7 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       GMRES, run 41.8 -> 9.2 s. At 24 192 triangles against the point far field: set-up 701 -> 316 s, 3.7 -> 0.8 GB, run
       248 -> 54 s. The set-up's memory, 0.55.2: 4.4 -> 1.6 GB at 9216 triangles (the recognition of translates held a kilobyte per pair), but still 5.7 GB at 24 192, spread over the integration ranges, the lists and the preconditioner: see KNOWN_ISSUES 0.55.2 before trying again.) The preconditioner for long needles with the needle
       far field (24 tapes of 14 m: 9656 GMRES iterations against 682 with the point far field).
-- [~] N4. The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
+- [x] N4. (a: DONE, 0.57.0, `SheetField(needle_far=q)`: 2021 -> 562 exact pairs per triangle on 12 tapes of 1.5 m, 24 tapes of 14 m with Kc(B) run; KNOWN_ISSUES 0.57.0. b, dKc/dx: NOT built; the T² cable's fallbacks (13 of 40 steps, PERFORMANCE) are the case that would show whether it pays, the needle stacks have none.) The field evaluation for Kc(B) on needles (`field.SheetField` has its own near field by the longest edge).
       Done in 0.54.4: the cable project's slow stack was not the field evaluation's cost per call (47 ms at 13 824
       triangles) but a Newton iteration with Kc inside that stood still at long steps, 780 field evaluations per
       such step; now 2. Open: (a) the near field by the longest edge (1438 exact pairs per triangle on that

@@ -88,7 +88,10 @@ class Model3D:
     with a needle (aspect above 10) by the extruded rule of ``kernels.needles`` where they have parallel edges
     (structured meshes of straight or wound tapes do): accurate to 1e-10 at any aspect ratio, where the classic
     rule is 1 % off for a common short edge at aspect 3 and 6 % at 100; it costs 0.2 to 3 ms per such pair
-    at set-up. Not with a volume conductor yet."""
+    at set-up. Not with a volume conductor yet.
+    field: options of the field evaluation for Kc(B) (``field.SheetField``: near_factor, theta, leaf, needle_far,
+    needle_reach). With ``pair_rule="extruded"`` and ``compress=dict(needle_far=q)`` the field takes the same
+    needle far field (0.57.0) unless ``field=dict(needle_far=0)`` says otherwise."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
                  self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None, lumped_inductance=None, iron=None,
@@ -318,6 +321,10 @@ class Model3D:
         fd = any(_field_dependent(lw) for lw in self.laws.values())
         self.self_field = fd if self_field is None else bool(self_field)
         self.field_options = dict(field or {})
+        if extruded and compress is not None and compress.get("needle_far"):
+            # the field for Kc(B) with the far field the operator has: a needle as points along its length, exact
+            # only near its axis, in place of exact within four LENGTHS (half of all pairs on a stack of long tapes)
+            self.field_options.setdefault("needle_far", int(compress["needle_far"]))
         self._field = None
         # Kc(B(K)) over a step: Kc is evaluated at the extrapolated state (second order in the step, like the
         # extrapolation), and the step is solved kappa_iters times, Kc updated in between, while Kc moves by more

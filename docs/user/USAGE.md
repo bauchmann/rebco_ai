@@ -490,8 +490,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   such needles exactly along their length (the general rules are 6 % off at aspect 100); `needle_far` lets the far
   field take a needle as 10 points along its length, so that only needles that overlap are near. 24 tapes of 14 m
   with 12 elements across are 24 192 triangles: set-up 5 min, operator 0.8 GB, a field ramp in 10 steps 54 s
-  (`KNOWN_ISSUES.md`, 0.55.1 and 0.55.2; the set-up's memory peaks at 6 GB there). A field-dependent Kc on needles is not
-  optimised: its field evaluation still takes everything within four lengths as near.
+  (`KNOWN_ISSUES.md`, 0.55.1 and 0.55.2; the set-up's memory peaks at 6 GB there). A field-dependent Kc on needles: the field
+  evaluation takes the same needle far field (0.57.0; `field=dict(needle_far=0)` for the old one), 46 s and 0.6 GB more on
+  that mesh, the ramp with a Kim law 288 s.
 - `model.newton = "pd"` before a run: the hybrid primal-dual Newton, for heavy steps (elements far above Kc)
   and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).
   Since 0.55.3 the primal iteration hands a step to it by itself where a bare power-law element starts the

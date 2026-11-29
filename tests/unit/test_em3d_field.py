@@ -221,3 +221,50 @@ def test_kc_inside_newton_gives_up_at_once_where_its_update_is_no_descent_direct
         assert evaluations == (newton + 1 if inside else 0)  # one for the start, one per update
         assert ok or (inside and newton <= 3)  # a stalled iteration ends at its first exhausted line search (measured: at the first update)
     assert sum(not ok for _, _, ok in solves) == m.stats["kc_fallbacks"]
+
+
+def _needle_stack(tapes=4, nx=6, nz=6, aspect=60.0):
+    from rebco_ai.em3d.mesh import join_meshes
+
+    w = 4e-3
+    ze = np.linspace(0.0, nz * aspect * w / nx, nz + 1)
+    return join_meshes([rect_mesh(np.linspace(-w / 2, w / 2, nx + 1), ze, transform=lambda p, k=k: p + np.array([0.0, 0.0, 0.3e-3 * k])) for k in range(tapes)]), w, ze[-1]
+
+
+def test_field_on_needle_elements_with_the_needle_far_field():
+    """Kc(B) on long, thin triangles (roadmap N4): four tapes 0.3 mm apart on triangles 60 times as long as wide.
+    With one point per triangle in the far field everything within four LENGTHS of a needle has to be exact;
+    with ``needle_far`` a needle is 10 points along its median and exact only near its axis. Against the exact
+    field of every pair: both within 1e-3 of the largest field (measured 3e-5 and 5e-5: the tree's opening and
+    the points' neglect of the width), with a third of the exact pairs. Ordinary triangles are not touched: the
+    same numbers to the bit with and without the option."""
+    mesh, w, L = _needle_stack()
+    T = np.cos(np.pi * mesh.p[:, 0] / w) * (1.0 + 0.3 * np.sin(2 * np.pi * mesh.p[:, 1] / L)) * (1.0 + 200.0 * mesh.p[:, 2])
+    K = mesh.current_density(T)
+    ref = exact_all_pairs(mesh, None, K)
+    scale = np.abs(ref).max()
+    point, needle = SheetField(mesh, None), SheetField(mesh, None, needle_far=10)
+    assert needle.info()["needles"] == mesh.Ne
+    assert np.abs(point.at_centroids(K) - ref).max() < 1e-3 * scale
+    assert np.abs(needle.at_centroids(K) - ref).max() < 1e-3 * scale
+    assert needle.n_near < 0.5 * point.n_near
+    assert np.abs(SheetField(mesh, None, needle_far=10, near_factor=0.0, needle_reach=0.0).at_centroids(K) - ref).max() > 0.05 * scale  # the near part is needed
+    flat = rect_mesh(XE, YE)
+    Kf = smooth_current(flat)
+    assert np.array_equal(SheetField(flat, None, needle_far=10).at_centroids(Kf), SheetField(flat, None).at_centroids(Kf))
+
+
+def test_model_on_needles_takes_the_needle_far_field_for_kc():
+    """``Model3D(pair_rule="extruded", compress=dict(needle_far=10))`` gives its field evaluation the same far
+    field; a field ramp with a Kim law then gives the loss of the model whose field is exact within four
+    lengths, to 1e-4 (measured 2e-6), and ``field=dict(needle_far=0)`` keeps the old evaluation."""
+    mesh, _, _ = _needle_stack(tapes=3, nx=6, nz=6, aspect=40.0)
+    law = lambda: PowerLaw(KcKim(2.5e4, 0.02), n=25.0)
+    B = lambda t: np.array([0.0, 0.0, 0.03 * t])
+    out = []
+    for field in (None, dict(needle_far=0)):
+        m = Model3D(mesh, law(), pair_rule="extruded", compress=dict(needle_far=10, tol=1e-8), field=field)
+        r = m.run(B, 1.0, dt_max=0.1, record=[1.0])[-1]
+        out.append((r["Qtr"], m.field.info()))
+    assert out[0][1]["needle_far"] == 10 and out[1][1]["needle_far"] == 0 and out[0][1]["near_pairs"] < 0.6 * out[1][1]["near_pairs"]
+    assert out[0][0] == pytest.approx(out[1][0], rel=1e-4)

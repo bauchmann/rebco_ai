@@ -23,7 +23,7 @@ import numba as nb
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..kernels import tri3d
+from ..kernels import needles, tri3d
 from .operators import Images
 
 MU0 = 4e-7 * np.pi
@@ -204,16 +204,39 @@ class SheetField:
     near_factor: pairs closer than this many sizes (longest edge) of the source triangle are exact.
     leaf, theta: the tree's leaf size and opening angle (cell radius / distance); 0.4 with first moments is
     1e-3 of the field of the far part or better (tests/unit/test_em3d_field.py).
+    needle_far = q > 0: long, thin triangles (aspect above ``kernels.needles.NEEDLE_ASPECT``) are q point sources
+    along their median in the far field, not one at the centroid (``needles.sub_points``, the far field of the
+    inductance: docs/dev/NEEDLE_FAR_FIELD.md). A needle is then exact only for the centroids within
+    2 near_factor of its WIDTH of its axis, or closer to its axis than ``needle_reach`` of its length; with one
+    point per needle everything within near_factor LENGTHS has to be exact, which on a stack of long tapes is
+    half of all pairs. Ordinary triangles are treated as before, to the bit.
     """
 
-    def __init__(self, mesh, images=None, near_factor=4.0, leaf=24, theta=0.1):
+    def __init__(self, mesh, images=None, near_factor=4.0, leaf=24, theta=0.1, needle_far=0, needle_reach=0.375, chunk_pairs=2_000_000):
         img = images if isinstance(images, Images) else Images(images)
         self.mesh, self.img, self.near_factor, self.theta = mesh, img, float(near_factor), float(theta)
         Ne, cent, area = mesh.Ne, mesh.cent, mesh.area
-        # ---- tree over the centroids of every image
-        Y = np.vstack([cent @ img.R[m].T + img.t[m] for m in range(img.n)])
-        src = np.tile(np.arange(Ne), img.n)
-        own = np.repeat(np.arange(img.n) == img.idm, Ne)
+        self.needle_far = int(needle_far)
+        if self.needle_far:
+            sptr, Ys, Ws, A0, A1 = needles.sub_points(mesh.p, mesh.t, self.needle_far)
+            nd = np.diff(sptr) > 1
+            length = np.where(nd, np.linalg.norm(A1 - A0, axis=1), 0.0)
+            # near: within thr of the source's axis (twice near_factor widths: the points on the median ignore the
+            # needle's width; or a part of its length); candidates by the centroids, at most 2/3 of a length from the axis
+            thr = np.maximum(np.where(nd, 2.0 * self.near_factor * 2.0 * area / mesh.diam, self.near_factor * mesh.diam), float(needle_reach) * length)
+            reach = thr + (2.0 / 3.0) * length
+            self.n_needles = int(nd.sum())
+        else:
+            sptr, Ys, Ws = np.arange(Ne + 1), cent, np.ones(Ne)
+            reach = self.near_factor * mesh.diam
+            self.n_needles = 0
+        self.sub_tri, self.sub_w = np.repeat(np.arange(Ne), np.diff(sptr)), Ws
+        # ---- tree over the point sources of every image
+        Y = np.vstack([Ys @ img.R[m].T + img.t[m] for m in range(img.n)])
+        src = np.tile(self.sub_tri, img.n)
+        # A triangle's own point is left out of the tree (it sits on the target). A needle's own points do not: they
+        # stay in, wherever the tree takes them (singly, or inside a far cell), and the near part subtracts them.
+        own = np.repeat(np.arange(img.n) == img.idm, len(Ys)) & np.tile(np.diff(sptr)[self.sub_tri] == 1, img.n)
         perm, st, en, kids = _build_tree(Y, leaf)
         self.perm, self.st, self.en, self.kids = perm, st, en, kids
         self.Yp = np.ascontiguousarray(Y[perm])
@@ -229,22 +252,42 @@ class SheetField:
         for m in range(img.n):
             R, t = img.R[m], img.t[m]
             Ci = cent @ R.T + t
-            lists = tree.query_ball_point(Ci, r=self.near_factor * mesh.diam)  # targets near each image source
-            J = np.repeat(np.arange(Ne), [len(q) for q in lists])
-            I = np.concatenate([np.asarray(q, np.int64) for q in lists]) if Ne else np.zeros(0, np.int64)
-            if not len(I):
-                continue
-            pv = (I == J) if m == img.idm else np.zeros(len(I), bool)
-            g = tri3d.potential_gradient(cent[I], *(vk[J] @ R.T + t for vk in v), on_triangle=pv)
-            r = cent[I] - Ci[J]
-            d = np.linalg.norm(r, axis=1)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                gpt = -(area[J] / d**3)[:, None] * r  # the point source: A grad (1 / R)
-            gpt[pv] = 0.0  # the tree leaves the triangle itself out
-            rows.append(I)
-            cols.append(J.astype(np.int32))
-            imgs.append(np.full(len(I), m, np.int32))
-            gs.append((g - gpt).astype(np.float32))  # 18 bytes per pair in all; 7 digits of a correction
+            if self.needle_far:
+                B0, B1 = np.ascontiguousarray(A0 @ R.T + t), np.ascontiguousarray(A1 @ R.T + t)
+                Yi = Ys @ R.T + t
+            a, step = 0, max(64, min(Ne, 4096))
+            while a < Ne:  # the sources in ranges: on needles the candidates are many times the near pairs
+                b = min(Ne, a + step)
+                lists = tree.query_ball_point(Ci[a:b], r=reach[a:b])  # targets near each image source
+                cnt = np.array([len(q) for q in lists])
+                J = np.repeat(np.arange(a, b), cnt)
+                I = np.concatenate([np.asarray(q, np.int64) for q in lists]) if cnt.sum() else np.zeros(0, np.int64)
+                step = int(np.clip(step * chunk_pairs / max(len(I), 1), 64, Ne))
+                a = b
+                if self.needle_far and len(I):
+                    k = needles.segment_distance(cent, cent, B0, B1, I, J) <= thr[J] * (1.0 + 1e-12)
+                    I, J = I[k], J[k]
+                if not len(I):
+                    continue
+                pv = (I == J) if m == img.idm else np.zeros(len(I), bool)
+                g = tri3d.potential_gradient(cent[I], *(vk[J] @ R.T + t for vk in v), on_triangle=pv)
+                if self.needle_far:  # what the tree holds for the pair: the source's points along its median
+                    gpt = np.zeros((len(I), 3))
+                    for q in range(self.needle_far if self.n_needles else 1):
+                        on = np.nonzero(sptr[J + 1] - sptr[J] > q)[0]
+                        r = cent[I[on]] - Yi[sptr[J[on]] + q]
+                        gpt[on] -= (Ws[sptr[J[on]] + q] * area[J[on]] / np.linalg.norm(r, axis=1) ** 3)[:, None] * r
+                    gpt[pv & ~nd[J]] = 0.0  # an ordinary triangle's own point is not in the tree
+                else:
+                    r = cent[I] - Ci[J]
+                    d = np.linalg.norm(r, axis=1)
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        gpt = -(area[J] / d**3)[:, None] * r  # the point source: A grad (1 / R)
+                    gpt[pv] = 0.0  # the tree leaves the triangle itself out
+                rows.append(I)
+                cols.append(J.astype(np.int32))
+                imgs.append(np.full(len(I), m, np.int32))
+                gs.append((g - gpt).astype(np.float32))  # 18 bytes per pair in all; 7 digits of a correction
         rows = np.concatenate(rows) if rows else np.zeros(0, np.int64)
         o = np.argsort(rows, kind="stable")
         self.n_near = len(rows)
@@ -256,7 +299,8 @@ class SheetField:
     def _sources(self, K):
         """Point sources (A K of every image) in tree order."""
         m, img = self.mesh, self.img
-        C = np.vstack([(m.area[:, None] * K) @ img.T[k].T for k in range(img.n)])
+        AK = (m.area[:, None] * K)[self.sub_tri] * self.sub_w[:, None]
+        C = np.vstack([AK @ img.T[k].T for k in range(img.n)])
         return np.ascontiguousarray(C[self.perm])
 
     def at_centroids(self, K):
@@ -304,5 +348,5 @@ class SheetField:
         return (self.g.nbytes + self.col.nbytes + self.pimg.nbytes + self.ptr.nbytes + self.Yp.nbytes * 2 + self.J1.nbytes * 2) / 1e6
 
     def info(self):
-        return dict(near_factor=self.near_factor, theta=self.theta, near_pairs=int(self.n_near), tree_nodes=len(self.st),
+        return dict(near_factor=self.near_factor, theta=self.theta, near_pairs=int(self.n_near), tree_nodes=len(self.st), needle_far=self.needle_far, needles=self.n_needles,
                     megabytes=round(self.megabytes(), 1))  # fmt: skip
