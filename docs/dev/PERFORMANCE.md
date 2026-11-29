@@ -339,8 +339,10 @@ keep the H-matrix for CPU runs.** Specifically:
    all pairs plus a sparse exact-minus-point correction `C`, and none of the preconditioners reads the H-matrix
    (`near_matrix` and `Lnear` come from the near pairs, `pc="hlu"` from `entry_blocks`). The MLFMM replaces
    `H.apply` alone. What does need agreeing is that it reproduces exactly the point kernel `C` was made against
-   (images, needle sub-points, RAT's 1 um mask), and the accuracy: the solver's `eta_min = 1e-7` lies below RAT's
-   fp32 floor of 2 to 3e-6. Draft: `MLFMM_FARFIELD.md`. The field for Kc(B) (`SheetField`, a tree code with no
+   (images, needle sub-points, RAT's 1 um mask), and the accuracy, which was measured the same day: on SCSC and Pancake3D the
+   H-matrix at tol 1e-4 gives the same results as at 1e-7 (within 2e-5, no GMRES failure), so RAT's fp32 build at
+   num_exp 5 to 6 suffices. The fear that eta_min 1e-7 lay below the MLFMM's "noise" was a confusion of truncation
+   (a fixed linear change of the operator) with rounding. Draft: `MLFMM_FARFIELD.md`. The field for Kc(B) (`SheetField`, a tree code with no
    stored operator) is a different competitor and is to be measured separately, not given the 3e4 threshold.
 
 Caveats: RAT's timed products reuse the same currents (`set_currents` is called each time, so RAT recomputes); RAT's
