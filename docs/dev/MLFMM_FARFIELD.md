@@ -1,7 +1,10 @@
 # A far field by Project-Rat's MLFMM: the formulation, for agreement (draft, 2026-11-29)
 
-**Status: a draft. Nothing is built.** It follows the benchmark in `PERFORMANCE.md` ("Project-Rat's MLFMM against
-the H-matrix", 0.58.1). That benchmark recommended an MLFMM far field on the GPU above about 3e4 points. This file
+**Status: a draft. Nothing is built.** This is the proposal that DECISIONS D30 asks for. The owner agreed to a GPU far
+field by linking RAT, the first step being "a written proposal for the near-field blocks the preconditioner needs".
+Section 1 shows that this premise does not hold: the blocks exist already. The proposal is therefore about what
+does need deciding. It follows the benchmark in `PERFORMANCE.md` ("Project-Rat's MLFMM against the H-matrix",
+0.58.1). That benchmark recommended an MLFMM far field on the GPU above about 3e4 points. This file
 sets out what the MLFMM must compute, what stays as it is, and the decisions the owner has to make (section 7).
 
 ## 1. A correction to the 0.58.1 recommendation
@@ -132,6 +135,76 @@ The proposal, whichever accuracy is chosen:
   - Tests skip without it, and a nightly GPU job runs them.
 - **Run report:** it says which far field ran, its configuration and its stated accuracy.
 
+## 5a. The second preconditioner, `pc="hlu"` (D29), with an MLFMM far field
+
+`pc="hlu"` factorises all of `M / dt + J`, not only its near field (`em3d.model._hlu_factor`, `linalg.hodlr`).
+It gets M from `compressed.entry_blocks(cop, Dx, N)`, which returns any block M[I][:, J] **evaluated from the
+geometry**:
+- the point kernel comes from `hmat_point._k` directly, with the images and needle sub-points (`cop.sub`);
+- `C` comes from `cop.group` / `cop.cross`;
+- it never calls `H.apply` and never reads an ACA block.
+
+So `hlu` does not depend on which far field computes the Krylov products. Three conditions keep it so:
+1. **The operator object keeps the layout `entry_blocks` reads.** `group` holds (C, far, components), `cross`
+   holds (C, far, pairs, weights), plus `sub` and `images`. The MLFMM version replaces the far object in those
+   tuples and nothing else. The test of F5 also checks `entry_blocks` against the MLFMM's products on a small case.
+2. **The two must agree on the kernel.** `hlu` factorises the point kernel of `_k`, and GMRES applies the MLFMM's.
+   Their difference is eps_op (section 4), which sits far below `pc_tol` (1e-3, the HODLR's own compression). So a
+   preconditioner of that quality cannot tell the two apart. This is the same situation as today with the
+   H-matrix at tol 1e-7.
+3. **The memory argument moves to the preconditioner.** The MLFMM removes the far-field operator's storage (13 to
+   23 GB at 3e5, refused at 1e6). `hlu` then holds the whole of M again, compressed to `pc_tol` 1e-3.
+   - Its storage is O(N log N) with small ranks at that tolerance, but not measured at 1e5 to 1e6.
+   - **At the sizes where the MLFMM is the only far field that fits, `hlu` may not fit either**, and the near-field
+     preconditioner (`near_matrix`, sparse, O(N)) is then the one that goes with it.
+   - To measure: the HODLR's `megabytes()` on the benchmark's sheets at 1e5 and 3e5. One job each, no new code.
+
+## 5b. What is linked, and how it is built
+
+**What is linked.** rat-common and rat-mlfmm (Project-Rat, MIT), version 3.003.2. The build uses CMake 3.30, gcc
+13, CUDA 12.5, Boost 1.91, Armadillo 15.6, jsoncpp 1.9.6 and TCLAP 1.2.5, exactly as in `RAT_BUILD.md`. Nothing
+else of RAT is used: not rat-math, not rat-models.
+
+**The binding.** A separate, optional extension package in the repository, `ext/rat/` (a working name), not part of
+the `rebco_ai` wheel:
+- **Code:** one C++ file against RAT's public API (`CurrentSources`, `MgnTargets`, `Mlfmm`: what `rat_bench.cpp`
+  uses), exposed with nanobind and built with scikit-build-core.
+- **Interface:** set-up from the points and the image copies, then `apply(Q) -> Y`, in float64 at the boundary.
+- **Imports:** `rebco_ai.linalg.mlfmm` imports it lazily. Without it, `far="mlfmm"` raises an error that says
+  how to build it, and `far="auto"` falls back to the H-matrix with a warning in the run report.
+- **Dependencies:** the main package keeps no compiled dependency and no new runtime requirement.
+
+**On lxplus.** The GPU environment (`cluster/requirements-gpu.txt`, `env-gpu.sh`, built on demand) gains one step:
+- **Archive:** unpack the RAT archive built by `rat_build.sh` (on EOS, as today).
+- **Extension:** build the extension against it with the same LCG view (`env_rat.sh`), on the GPU node or once per
+  archive on a CPU node.
+- **Libraries:** the extension finds RAT's libraries through `LD_LIBRARY_PATH` from `env_rat.sh`, never through
+  an absolute RUNPATH. That failure cost the first archive (`RAT_BUILD.md`).
+- **Upgrades:** a new RAT version is a new archive and a rebuild of the extension; old archives stay on EOS for
+  reproducing old runs. The run report records the archive.
+
+**In CI.** The shared runners have no GPU, so CI tests the contract on the CPU:
+- **Image:** a CI job (`rat-ext`, on merge requests and nightly, like `reference`) builds rat-common and rat-mlfmm
+  with `RAT_MLFMM_CUDA=OFF`. That takes about 1 minute for rat-common and 2 to 3 minutes for rat-mlfmm without
+  CUDA, plus Armadillo. The result is cached as an image or a job artifact, keyed on the RAT version.
+- **Tests:** the job builds the extension and runs the F5 tests, MLFMM against `PointHMatrix` with every image kind
+  and with needles. The CPU path computes the same sum as the GPU path, so this tests the contract. It does not
+  test speed or the GPU kernels.
+- **Unit job:** the ordinary `unit` job is unchanged; the tests `pytest.importorskip` the extension.
+- **GPU tests:** a nightly lxplus GPU job through the job box runs them on the device.
+
+**Licence (for `THIRD_PARTY.md`).** RAT is MIT; this repository is GPL-3.0-or-later. Linking MIT code into a GPL
+work is allowed, and nothing is copied.
+- **What to list:** `THIRD_PARTY.md` gets a section "Linked, not copied" with: Project-Rat rat-common and
+  rat-mlfmm, version, source (gitlab.com/Project-Rat), MIT, "linked by the optional extension `ext/rat`; no RAT
+  source file is in this repository".
+- **Notices:** RAT's copyright and licence notice ship with the built extension, as MIT requires for
+  redistributed binaries (the archive's `prefix/share` or a `LICENSE-RAT` next to the extension).
+- **Snapshots:** the RAT tarballs used for the build stay in the parent folder (`../striation/rat-*`) and on EOS,
+  not in this repository.
+- **Benchmark driver:** `rat_bench.cpp` (`docs/dev/profile_3d/`) is our code, against RAT's public API, and is
+  marked so in its header.
+
 ## 6. The field for Kc(B): a separate question, with its own measurement
 
 The far part of `SheetField.at_centroids` is a different competitor, so the 3e4 threshold does not carry over:
@@ -182,7 +255,9 @@ only compressed path, and nothing in this file applies to it.
 2. The accuracy route of section 4: first measure the eps_op the sheet solver needs, with the H-matrix as it is.
    Then fp32 (if 1e-5 suffices) or a further fp64 measurement (if 1e-7 is needed). Make `eta_min` and the residual
    floor follow the operator's stated accuracy, for the H-matrix too.
-3. The binding: a C++ extension linking RAT, optional, GPU environment only.
+3. The binding (section 5b): an optional extension package linking RAT, the GPU environment on lxplus, a
+   CPU-only RAT build in a CI job for the contract tests, the licence entry above. And `pc="hlu"` (section 5a):
+   unchanged, but measure its memory at 1e5 to 3e5 before promising it beside an MLFMM far field.
 4. The field for Kc(B): run the field-mode benchmark of section 6 before deciding. The 3e4 threshold is not assumed
    for it.
 5. The iron (section 6a): the BEM block by the package's own H-matrix and HODLR (keeps the direct solve), not by
