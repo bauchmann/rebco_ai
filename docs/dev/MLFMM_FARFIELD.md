@@ -271,17 +271,42 @@ place of charges, and its own test against `field_operator` on a small case.
 kernels of `kernels.ring`) have no counterpart there. The 2D H-matrix (`em2d.compressed`, `pc="hlu"`) stays the
 only compressed path, and nothing in this file applies to it.
 
-## 7. To decide
+## 7. For the owner to agree
 
-1. Agree the contract of section 3 (images as source copies, the scaled mask, the needle diagonal), and that the
-   near field and preconditioners stay unchanged.
-2. Accuracy (section 4, measured): eps_op about 1e-4 is enough on the sheet models, so RAT's fp32 build at
-   num_exp 5 to 6. `eta_min` floored by the fp32 rounding, not the truncation.
-3. The binding (section 5b): an optional extension package linking RAT, the GPU environment on lxplus, a
-   CPU-only RAT build in a CI job for the contract tests, the licence entry above. And `pc="hlu"` (section 5a):
-   unchanged, but measure its memory at 1e5 to 3e5 before promising it beside an MLFMM far field.
-4. The field for Kc(B): run the field-mode benchmark of section 6 before deciding. The 3e4 threshold is not assumed
-   for it.
-5. The iron (section 6a): the BEM block by the package's own H-matrix and HODLR (keeps the direct solve), not by
-   the MLFMM; the two coupling evaluations (iron -> sheets, sheets -> iron) by a switch decided on memory and
-   per-pass time, after the field-mode benchmark has shown how RAT does on targets distinct from sources.
+**Not a point to agree: "the near-field blocks assembled separately".** D30 named this as the first step. It is
+already the case in every operator of the package (section 1), and no preconditioner reads the H-matrix. Nothing
+has to be built for it. What remains are the six points below; each is a yes / no / change.
+
+1. **The contract (section 3).** The MLFMM must compute exactly the point kernel that the near correction C was
+   made against:
+   - images as copies of the sources, with their weights;
+   - coordinates scaled so that RAT's 1 um mask drops only a point's own pair;
+   - a point at zero distance from another image refused;
+   - needle sub-points: their own pairs as a diagonal correction. Not in the prototype, which refuses needles.
+2. **Accuracy (section 4, measured).** e_max about 1e-4 is enough for the sheet solver: SCSC and Pancake3D give
+   the same results at tol 1e-4 as at 1e-7. That means RAT's fp32 build at num_exp 5 to 6, with the Krylov forcing
+   floor tied to fp32 rounding, not to the truncation.
+3. **Where it is used (benchmark, `PERFORMANCE.md`).**
+   - `compress=dict(far="mlfmm")` on the GPU above about 3e4 points, selected by `far="auto"`.
+   - The H-matrix stays the CPU path and stays the default.
+   - Sheets first. The volume and mixed operators later, with the same contract.
+4. **The binding and build (section 5b).**
+   - An optional extension package linking RAT (MIT, linked, not copied).
+   - Built against `rat_build.sh`'s archive in the lxplus GPU environment.
+   - A CPU-only RAT build in a CI job for the contract tests.
+   - Listed in `THIRD_PARTY.md` under "linked, not copied".
+   - The prototype on the branch uses a persistent RAT process over a pipe instead (no compiled extension). It is
+     to be replaced by the extension if the owner agrees.
+5. **`pc="hlu"` beside it (section 5a).** Unchanged. But its memory at 1e5 to 1e6 is to be measured before an
+   MLFMM far field is offered with it: where only the MLFMM fits, the near-field preconditioner may be the one
+   that goes with it.
+6. **The field evaluations (sections 6 and 6a).**
+   - The Kc(B) field and the sheets <-> iron coupling get the same switch only where the field-mode benchmark
+     shows a gain. That benchmark is running; the 3e4 threshold is not assumed.
+   - The iron's BEM block is NOT moved to the MLFMM. It went to the package's H-matrix with GMRES and a HODLR
+     preconditioner (ROADMAP 4b, branch `claude/iron-bem-compressed`).
+   - Field derivatives are a separate session's work.
+
+**Status of the prototype** (branch `claude/mlfmm-nearfield-draft`, `linalg.mlfmm`, an option only): tests in
+`tests/unit/test_linalg_mlfmm.py` (five image kinds, the mask, the sheet operator against `far="hmat"`); results
+from lxplus below when they are in.
