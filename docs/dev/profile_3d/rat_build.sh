@@ -125,7 +125,7 @@ find_package(RatMLFMM REQUIRED)
 add_executable(rat_bench rat_bench.cpp)
 target_link_libraries(rat_bench Rat::MLFMM Rat::Common)
 EOF
-    cmake -S "$W/bench-$prec" -B "$W/bench-$prec/b" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$P/$prec;$CPP" > bench-$prec.log 2>&1 \
+    cmake -S "$W/bench-$prec" -B "$W/bench-$prec/b" -DCMAKE_BUILD_TYPE=Release -DCMAKE_SKIP_BUILD_RPATH=ON -DCMAKE_PREFIX_PATH="$P/$prec;$CPP" > bench-$prec.log 2>&1 \
         || { tail -40 bench-$prec.log; exit 7; }
     cmake --build "$W/bench-$prec/b" >> bench-$prec.log 2>&1 || { grep -m20 -B2 -A8 "error" bench-$prec.log; exit 7; }
     mkdir -p "$P/bin" && cp "$W/bench-$prec/b/rat_bench" "$P/bin/rat_bench_$prec"
@@ -137,7 +137,7 @@ RAT_PREFIX=\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)
 unset PYTHONHOME PYTHONPATH
 source $VIEW/setup.sh > /dev/null 2>&1
 ${CUDA_EXTRA:+export LD_LIBRARY_PATH="$CUDA_EXTRA/lib64:\$LD_LIBRARY_PATH"}
-export LD_LIBRARY_PATH="\$RAT_PREFIX/lib:\$RAT_PREFIX/lib64:\$RAT_PREFIX/lib/rat:\$RAT_PREFIX/fp32/lib/rat:\$LD_LIBRARY_PATH"
+export LD_LIBRARY_PATH="\$RAT_PREFIX/lib:\$RAT_PREFIX/lib64:\$RAT_PREFIX/lib64/rat:\$LD_LIBRARY_PATH"
 EOF
 cat > "$P/run_rat.sh" << 'EOF'
 #!/bin/bash
@@ -145,7 +145,7 @@ cat > "$P/run_rat.sh" << 'EOF'
 H=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 prec=$1; shift
 source "$H/env_rat.sh"
-export LD_LIBRARY_PATH="$H/$prec/lib/rat:$H/$prec/lib:$LD_LIBRARY_PATH"
+export LD_LIBRARY_PATH="$H/$prec/lib64/rat:$H/$prec/lib/rat:$LD_LIBRARY_PATH"
 exec "$H/bin/rat_bench_$prec" "$@"
 EOF
 chmod +x "$P/run_rat.sh"
