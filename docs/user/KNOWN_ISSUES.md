@@ -24,6 +24,16 @@ trigger it. The full paragraph is under 0.57.0, "Hastelloy's thermal conductivit
   faster at 15 200, 19 times at 45 600). A cross-section on which it does not pay would show in
   `stats["hlu_factor_s"]` and in `model._hodlr.info()["setup_s"]` being a large part of the run.
 - **`Model3D` is unchanged**: `pc="hlu"` stays an option there (the entry below says why).
+- **`model.pc_coords`: the bisection of `pc="hlu"` on coordinates of your own in 3D** (an array per mesh node,
+  set before the first step), for a winding its turn coordinate: cuts then follow the tape. Tried on the
+  no-insulation double pancake and **it does not pay as it stands**: at 40 turns the factorisation is 9 times
+  cheaper and the memory lower than with plane cuts, and the iterations are the fewest of all (71 against 160
+  by default), but the one-off compression takes 342 s where the whole default run takes 49 s
+  (`PERFORMANCE.md`). Use it only for runs of several hundred steps, and check `model._hodlr.info()["setup_s"]`.
+- **The compression of `pc="hlu"` could stop too early on a block in which few rows carry the coupling**
+  (found with the turn-ordered coil: 1.1 % error where 0.1 % was asked). It now also checks the rows that
+  carry most of the block. A 3D run with `pc="hlu"` may need fewer iterations than in 0.58.0 (the coil with
+  plane cuts: 81 for 96) and a little longer to compress; 2D is unchanged to one iteration.
 
 ## 0.58.0 (the hierarchical factorisation as preconditioner of the compressed solvers, `compress=dict(pc="hlu")`; D29)
 

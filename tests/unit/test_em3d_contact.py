@@ -57,6 +57,15 @@ def test_copper_under_two_filaments_matches_the_research_code(name, path):
     assert r["contact_current"][0] == pytest.approx(c["transfer_abs"], rel=1e-7)
     assert float(r["x"] @ (m.Lc @ r["x"])) / MU0 == pytest.approx(c["contact_power"], rel=1e-7)
     assert m.nrej == 0 and m.stats["gmres_failures"] == 0
+    if path == "hlu":
+        # the bisection on coordinates of the caller's (``model.pc_coords``, per mesh node) instead of positions: here
+        # along the strip only, so that the copper and the filaments above it are never separated. Another
+        # preconditioner, the same result (Newton's tolerance).
+        m2 = build(c["rc"], compress=dict(tol=1e-10, pc="hlu", pc_tol=1e-6, pc_leaf=32))
+        m2.pc_coords = m2.mesh.p[:, 1]
+        r2 = m2.run(FIELD, 0.4, record=[0.4], dt_max=0.04, scheme="euler")[-1]
+        assert m2._hodlr is not None and m2.stats["gmres_failures"] == 0
+        assert np.max(np.abs(r2["T"] - T)) < 1e-7 * np.abs(T).max()
 
 
 def test_energy_balance_and_charge_with_contacts():

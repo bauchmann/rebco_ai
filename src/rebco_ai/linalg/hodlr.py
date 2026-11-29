@@ -119,7 +119,24 @@ def cross_approximation(row, col, m, n, tol, seed=0, patience=2, nref=16):
         rn = np.einsum("ij,ij->i", R, R)
         if calm >= patience:
             if np.sqrt(rn.sum() * m / len(ref)) <= tol * np.sqrt(abs(norm2)) or rn.max() == 0.0:
-                break
+                # The random rows agree. They can all lie away from a cut that only a few rows touch (a winding
+                # bisected by turn number: one turn in forty), so the rows that carry most of what has been found are
+                # asked as well, each against its own size; the first that is not resolved is the next pivot.
+                lev = np.einsum("ij,ij->i", U[:, :k], U[:, :k])
+                lev[used_r] = -1.0
+                bad = -1
+                for ii in np.argsort(lev)[::-1][: min(nref, int(np.count_nonzero(lev >= 0.0)))] if k else ():
+                    full = np.asarray(row(int(ii)), float)
+                    rr = full - U[ii, :k] @ V[:, :k].T
+                    if float(rr @ rr) > tol * tol * float(full @ full) and float(rr @ rr) * m > tol * tol * abs(norm2):
+                        bad, audit = int(ii), rr
+                        break
+                if bad < 0:
+                    break
+                ref.append(bad)
+                R = np.vstack([R, audit])
+                i, from_ref, calm = bad, len(ref) - 1, 0
+                continue
             q = int(np.argmax(rn))
             i, from_ref, calm = int(ref[q]), q, 0
             continue

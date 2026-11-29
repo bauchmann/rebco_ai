@@ -81,6 +81,15 @@ def test_cross_approximation_resolves_what_the_first_crosses_miss():
         U, V = cross_approximation(lambda i: B[i], lambda j: B[:, j], m, n, tol)
         assert np.linalg.norm(B - U @ V.T) < tol * np.linalg.norm(B)  # measured 1e-4 to 3e-4 of it, with 11 and 14 crosses
         assert U.shape[1] <= 20
+    # three rows in three thousand that are large, as where a cut follows a winding and few rows touch it. (This
+    # block is resolved with or without the audit of the heaviest rows; the case that needed it is the 40-turn coil
+    # bisected by turns, PERFORMANCE.md, too large for a unit test.)
+    m2 = 3000
+    x2 = np.linspace(0.0, 1.0, m2)
+    B2 = 1.0 / (x2[:, None] - y[None, :]) ** 2
+    B2[1500:1503] += 30.0 * rng.standard_normal((3, n))
+    U, V = cross_approximation(lambda i: B2[i], lambda j: B2[:, j], m2, n, 1e-4)
+    assert np.linalg.norm(B2 - U @ V.T) < 1e-4 * np.linalg.norm(B2)
     U, V = cross_approximation(lambda i: np.zeros(n), lambda j: np.zeros(m), m, n, 1e-6)
     assert U.shape[1] == 0  # a block that vanishes
     F = rng.standard_normal((20, 20))  # not of low rank at all: returned in full, not cut off
