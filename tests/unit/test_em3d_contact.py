@@ -41,10 +41,12 @@ def build(rc, contacts=True, **kw):
 
 
 @pytest.mark.parametrize("name", list(REF["cases"]))
-@pytest.mark.parametrize("path", ["dense", "compressed"])
+@pytest.mark.parametrize("path", ["dense", "compressed", "hlu"])
 def test_copper_under_two_filaments_matches_the_research_code(name, path):
+    """"hlu": the compressed path with the hierarchical factorisation as preconditioner (``linalg.hodlr``): with
+    psi and V the matrix it factorises is a saddle point, and the unknowns of a node must stay together."""
     c = REF["cases"][name]
-    m = build(c["rc"], **({} if path == "dense" else dict(compress=dict(tol=1e-10))))
+    m = build(c["rc"], **({} if path == "dense" else dict(compress=dict(tol=1e-10, **(dict(pc="hlu", pc_tol=1e-6, pc_leaf=32) if path == "hlu" else {})))))
     assert (m.nT, m.npsi, m.nV, m.N) == (115, 208, 210, 533)  # psi pinned once per sheet, V once for the connected three
     r = m.run(FIELD, 0.4, record=[0.4], dt_max=0.04, scheme="euler")[-1]
     T, K, V = np.array(c["T"]), np.array(c["sigma"]), np.array(c["V"])

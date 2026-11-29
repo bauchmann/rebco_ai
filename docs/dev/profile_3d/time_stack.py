@@ -3,7 +3,7 @@ signed angle), one period of the endless stack, the tapes joined at the ends, in
 in which Kc follows the field of the currents inside the Newton iteration, and in which long steps make that
 iteration fail (``model.stats["kc_fallbacks"]``). The cable project's ``stack3`` with the defaults.
 
-    python time_stack.py [N=3] [w=2e-3] [d=1e-4] [nu=12] [nz=12] [steps=150] [B=0.05] [compress=0] [kc=fit|const]
+    python time_stack.py [N=3] [w=2e-3] [d=1e-4] [nu=12] [nz=12] [steps=150] [B=0.05] [compress=0] [kc=fit|const] [pc=hlu] [pc_tol=1e-3] [pc_leaf=128]
 
 nu, nz: elements across and along a tape per period; steps: in the 1.25 periods that are run (BDF2).
 With ``where.py time_stack.py ...`` the shares of the run. Results: ../PERFORMANCE.md.
@@ -29,6 +29,8 @@ mesh, info = stack_cable(N, w, d, L, nz=nz, nu=nu, parallel="all")
 kc = KcConst(5e4) if opt.get("kc", "fit") == "const" else KcFromFit(senatore.superox(77.5), Bfloor=0.0, signed=True)
 law = PowerLaw(kc, n=25.0)
 kw = dict(compress=dict(tol=1e-7)) if int(opt.get("compress", 0)) else {}
+if kw and "pc" in opt:  # pc=hlu: the hierarchical factorisation as preconditioner (``linalg.hodlr``)
+    kw["compress"].update(pc=opt["pc"], **{k: (float if k == "pc_tol" else int)(opt[k]) for k in ("pc_tol", "pc_leaf") if k in opt})
 model = Model3D(mesh, {int(r): law for r in np.unique(mesh.region)}, images=periodic_images(info["period"], 3, axis=2), tape_direction=info["direction"],
                 angle_plane="transverse", **kw)  # fmt: skip
 t1 = time.perf_counter()
@@ -37,3 +39,5 @@ out = model.run(lambda t: np.array([0.0, Bm * np.sin(2 * np.pi * f * t), 0.0]), 
 t2 = time.perf_counter()
 print(f"{mesh.Ne} triangles, {model.N} unknowns, {'compressed' if kw else 'dense'}, Kc {type(kc).__name__}: set-up {t1 - t0:.1f} s, run {t2 - t1:.1f} s; "
       f"loss per cycle {(out[1]['Qtr'] - out[0]['Qtr']) / info['period']:.5e} J/m; {model.stats}")  # fmt: skip
+if getattr(model, "_hodlr", None) is not None:
+    print("   ", model._hodlr.info(), model._slu[0].info())

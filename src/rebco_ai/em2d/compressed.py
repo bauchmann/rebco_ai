@@ -40,6 +40,7 @@ from ..linalg.hmat import KernelHMatrix
 
 MU0 = 4e-7 * np.pi
 _HM_KEYS = ("leaf", "eta", "tol", "kmax", "dense_max", "threads")
+_PC_KEYS = ("pc", "pc_tol", "pc_leaf")  # the preconditioner's: read by the model, not by the H-matrices
 
 
 def _centres(E):
@@ -143,9 +144,9 @@ def _consistent(Pn, Dx, DxT):
 def _hm_options(opt):
     o = {k: opt[k] for k in _HM_KEYS if k in opt}
     o.setdefault("tol", 1e-7)
-    unknown = set(opt) - set(_HM_KEYS) - {"sym"}
+    unknown = set(opt) - set(_HM_KEYS) - {"sym"} - set(_PC_KEYS)
     if unknown:
-        raise ValueError(f"unknown compress option(s) {sorted(unknown)}; known: {sorted((*_HM_KEYS, 'sym'))}")
+        raise ValueError(f"unknown compress option(s) {sorted(unknown)}; known: {sorted((*_HM_KEYS, 'sym', *_PC_KEYS))}")
     return o
 
 
@@ -180,3 +181,30 @@ def build_field(model, opt, verbose=False):
             acc.append((float(sg), KernelHMatrix(X, kern, Y=Y, verbose=verbose, **o)))
     return CompressedOp(tx, MU0), CompressedOp(ty, MU0)
 
+
+
+def build_hodlr(model, tol=1e-3, leaf=128, verbose=False):
+    """P of the model, all image terms summed, in the hierarchical off-diagonal low-rank format
+    (``linalg.hodlr``), on the elements: what ``Model2D._hlu_preconditioner`` factorises.
+
+    On the elements and not on the unknowns, because there the Newton matrix is a kernel matrix plus a
+    DIAGONAL: Dx is square and invertible (per sheet it is the difference of neighbouring stream-function
+    values, the first of which is pinned), so that
+
+        M / dt + Dx^T diag(hd) Dx = Dx^T (mu0 P / dt + diag(hd)) Dx
+
+    and the stream-function system is solved through the current densities, with two sparse triangular solves
+    around it. The entries are the dense path's own (``Model2D.metric``)."""
+    from ..linalg.hodlr import Hodlr
+
+    E, metric = model.E, model.metric
+    terms = [(Em, sg) for Em, sg, _ in _terms(model)]
+
+    def block(I, J):
+        out = None
+        for Em, sg in terms:
+            b = sg * np.asarray(metric.P_block(E[I], Em[J]))
+            out = b if out is None else out + b
+        return out
+
+    return Hodlr(_centres(E), block, leaf=leaf, tol=tol, verbose=verbose)

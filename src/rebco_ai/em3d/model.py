@@ -208,11 +208,20 @@ class Model3D:
         self._absLin = None if self.Lin is None else abs(self.Lin).tocsr()
         self.DxT = [D_.T.tocsr() for D_ in self.Dx]
         self.compressed = compress is not None
+        self.pc, self.pc_options = None, {}
         if self.compressed:
             opt = dict(compress)
-            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "needle_far", "device"}
+            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "needle_far", "device", "pc", "pc_tol", "pc_leaf"}
             if bad:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
+            # the preconditioner: None / "near" (a sparse LU of the near field) or "hlu" (a hierarchical factorisation
+            # of the whole operator, ``linalg.hodlr``: ``_hlu_factor``)
+            self.pc, self.pc_options = opt.pop("pc", None), dict(tol=float(opt.pop("pc_tol", 1e-3)), leaf=int(opt.pop("pc_leaf", 128)))
+            if self.pc not in (None, "near", "hlu"):
+                raise ValueError(f"compress['pc'] is 'near' (default) or 'hlu', not {self.pc!r}")
+            self.pc = None if self.pc == "near" else self.pc
+            if self.pc == "hlu" and volume is not None:
+                raise NotImplementedError("compress=dict(pc='hlu') is for sheets; with a volume conductor use the default preconditioner")
             # the preconditioner's reach: 2 sizes; with the needle far field 1, where a size is a needle's length (on
             # 24 tapes of 14 m: 1511 GMRES and a run of 54 s against 1261 and 90 s with 2, for a sixth of the pairs)
             needles_far = bool(opt.get("needle_far")) and extruded
@@ -367,12 +376,16 @@ class Model3D:
         self.krylov_compressed = dict(eta_0=1e-2, eta_max=0.1, eta_min=1e-7, gamma=0.9, m=200, refresh=15, drift=1.6, dt_change=0.3, floor=1e-13,
                                       always=False, ordering=None, patience=1.0)  # fmt: skip
         self._scale = 0.0  # size of the terms of the residual at the current iterate (set by the Newton loops)
-        self._slu = None
+        self._slu = self._hodlr = None
+        if self.compressed and self.pc == "hlu":
+            # a hierarchical factorisation costs a few iterations: any drift counts, and it is replaced once the drift
+            # has cost as much as a new one (``patience``)
+            self.krylov_compressed.update(refresh=0, drift=1.0)
         self._lu_cost = self._lu_waste = self._it_cost = 0.0
         self._op_cost = 3.0 * self.cop.megabytes() * 1e6 / 8.0 if self.compressed else 0.0  # entries of the stored operator, three components
         self._eta = None
         self._lu = None
-        self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0, dual_elements=0, kc_passes=0)
+        self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0, dual_elements=0, kc_passes=0, hlu_factor_s=0.0)
         self.setup_s = time.time() - tw
         self.update_kc(np.zeros(3))
         if verbose:
@@ -1297,6 +1310,8 @@ class Model3D:
             return self.Mv(pad)[:N] / dt + J @ v
 
         def factor():
+            if self.pc == "hlu":
+                return self._hlu_factor(dt, J)
             A_ = (self.Mn / dt + J).tocsc()
             lu = None
             if kr["ordering"] == "symmetric":
@@ -1350,6 +1365,46 @@ class Model3D:
             warnings.warn(f"Model3D: GMRES did not reach {eta:g} in {kr['m']} iterations with a new preconditioner; the Newton correction is inexact. "
                           "Widen the near field of the preconditioner (compress=dict(pc_factor=...)) or raise krylov_compressed['m'].", stacklevel=3)  # fmt: skip
         return y
+
+    def _hlu_factor(self, dt, J):
+        """The preconditioner of ``compress=dict(pc="hlu")``: inv(M / dt + J) with ALL of M, by a hierarchical
+        factorisation (``linalg.hodlr``). M between the unknowns is compressed once per model, to ``pc_tol``, from
+        its entries (``compressed.entry_blocks``); the factorisation is for this dt and this J, which enters
+        exactly (it is sparse). The unknowns of one mesh node are kept in one cluster."""
+        from ..linalg.hodlr import Hodlr
+        from .compressed import entry_blocks
+
+        N = self.N
+        if self._hodlr is None:
+            block, X = entry_blocks(self.cop, self.Dx, N)
+            # T, psi and V at one mesh node stay together (``Hodlr``'s groups): the node where each unknown is largest
+            Nn, nT = self.mesh.N, self.nT
+            maps = abs(sp.hstack([self.mesh.Q[:, :nT], sp.csr_matrix((Nn, N - nT))]) + self.Ppsi[:, :N] + self.PV[:, :N]).tocsc()
+            node = np.full(N, -1)
+            for j in np.nonzero(np.diff(maps.indptr))[0]:
+                seg = slice(maps.indptr[j], maps.indptr[j + 1])
+                node[j] = maps.indices[seg][np.argmax(maps.data[seg])]
+            has = node >= 0
+            X[has] = self.mesh.p[node[has]]
+            groups = np.where(has, node, Nn + np.arange(N))
+            lost = np.isnan(X[:, 0])
+            if lost.any():  # an unknown with neither a node nor a current: where the unknowns it is coupled to are
+                pat = abs(self._jac(J)).tocsr()
+                for _ in range(8):
+                    if not lost.any():
+                        break
+                    w = pat @ (~lost).astype(float)
+                    Xn = pat @ np.where(lost[:, None], 0.0, X)
+                    got = lost & (w > 0.0)
+                    X[got] = Xn[got] / w[got, None]
+                    lost = lost & ~got
+                X[lost] = np.nanmean(X, axis=0)
+            self._hodlr = Hodlr(X, block, groups=groups, **self.pc_options)
+        inv = self._hodlr.factor(1.0 / dt, sp.csr_matrix(J))
+        self._slu = [inv, dt, None]
+        self._lu_cost, self._it_cost, self._lu_waste = inv.factor_cost, inv.solve_work + self._op_cost, 0.0
+        self.stats["factorisations"] += 1
+        self.stats["hlu_factor_s"] += inv.t_factor
 
     def _solve(self, dt, J, rhs, decrease=None, eta=None):
         """(M / dt + J) dx = rhs. Dense, "direct": factorise and solve. Dense, "krylov": flexible GMRES on the
@@ -1853,7 +1908,9 @@ class Model3D:
             self_field=dict(self.field.info(), kappa_iters=self.kappa_iters, kappa_iters_corner=self.kappa_iters_corner, kappa_tol=self.kappa_tol, extrapolate=self.kc_extrapolate) if self.self_field else None,
             unknowns=self.N, unknowns_T_psi_V=[self.nT, self.npsi, self.nV], volume=None if self.vol is None else dict(tetrahedra=self.vol.Nt, unknowns=self.nvol, resistivity_ohm_m=[float(self.vol.rho.min()), float(self.vol.rho.max())], coupling='inductive only'), sources=[s_.info() if hasattr(s_, 'info') else str(s_) for s_ in self.sources] or None, contacts=[dict(regions=list(c['regions']), rho_ohm_m2=c['rho'], area_m2=c['area']) for c in self.contacts] or None, triangles=m.Ne, holes=m.n_holes, terminals=m.n_terminals, images=self.images.n, operators=self.settings, time_integration=(stepping or {}).get("scheme", "euler"),
             nonlinear="Newton, step capped at |dK| <= 2 Kc, backtracking on the residual",
-            linear_solver="flexible GMRES on the compressed operator, preconditioned by a sparse LU of the near field"
+            linear_solver="flexible GMRES on the compressed operator, preconditioned by a hierarchical factorisation of the whole operator (linalg.hodlr: "
+            f"recursive bisection, low-rank blocks between the halves to {self.pc_options['tol']:g}, Woodbury recursion); tolerance by Eisenstat-Walker forcing" if self.compressed and self.pc == "hlu"
+            else "flexible GMRES on the compressed operator, preconditioned by a sparse LU of the near field"
             + (" with the shifted kernel" if self.pc_shift else "") + f" within {self.pc_factor:g} triangle sizes; tolerance by Eisenstat-Walker forcing" if self.compressed
             else "dense LU at every Newton iteration" if self.linear == "direct" or (self.linear == "auto" and self.N < self.linear_auto) else "flexible GMRES on the exact matrix to a relative true residual "
             f"{self.krylov['eta']:g}, preconditioned by the dense LU of an earlier Newton matrix (replaced when GMRES needs more than {self.krylov['refresh']} iterations)",

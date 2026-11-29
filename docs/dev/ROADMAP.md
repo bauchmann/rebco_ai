@@ -135,7 +135,8 @@ on this gitlab"; "speed matters (a lot!)". In this order; each item is ticked he
       the notch give 0.5 to 0.6 of the missing 0.74 micro-ohm), not run.) Discrepancies: TEAM 7 at 200 Hz, SCSC below 20 mT, the Pancake3D voltage (FiQuS's notch)
 - [x] h. (0.48.0: measured. A wider near field for the preconditioner halves the iterations and does not pay in time:
       83 s at the default against 98 to 196 s at 15 200 unknowns; 260 against 218 s at 45 600. Default unchanged. Open, and
-      not a night's work: a coarse space or deflation, an H-LU, a GPU product.) 2D speed at the converged mesh
+      not a night's work: a coarse space or deflation, an H-LU, a GPU product. **2026-11-29: the hierarchical factorisation is built,
+      `compress=dict(pc="hlu")`, D29: 19 times faster at 45 600 unknowns; in 3D it pays on a volume-filling stack only, PERFORMANCE.**) 2D speed at the converged mesh
 - [x] i. (0.47.0, as far as it goes without a login or a GPU: `rebco_ai.cluster` as a proposal, tested locally, not deployed; `PointHMatrix.apply_batched` for an array
       library, never run on a GPU; stack and Roebel generators. Open: everything that needs lxplus or a GPU.) Cluster job flow (D8), as far as it can be built without the user's login; GPU paths: what can be
       prepared without a GPU; cable generators (stack, Roebel, ...)

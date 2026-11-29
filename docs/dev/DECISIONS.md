@@ -334,3 +334,70 @@ the solver session as recommended and open to being overruled:
   shape changes in time is a sum of tables. No 4D tables.
 - **A table that fails a divergence check is refused** when A must be integrated from it.
 - **In 2D the table's flux density enters Kc(B)**; the field of a plain `aext` function still does not (unchanged).
+
+## D29. The hierarchical factorisation: off-diagonal low rank on a bisection, not the textbook H-LU (2026-11-29)
+
+The owner, through the coordinating session: "H-matrix LU, this has been coming up every now and then, so I guess
+we should just get it done so that it doesn't come up anymore", with "I'm going to trust your recommendations"
+for the night. Decided by the session that built it, as recommended and open to being overruled. What it is for:
+with the near field alone as preconditioner the GMRES count of the compressed solvers grows like sqrt(N).
+
+**Result** (`PERFORMANCE.md`): in 2D the iterations per Newton system stop following the mesh and the 14 T block
+coil runs 4 times faster at 15 200 unknowns and 19 times at 45 600; proposed as the 2D default of `compress=`,
+not switched. In 3D it lowers the iterations but pays only on a stack that fills a volume; no change proposed.
+
+**Chosen: `linalg.hodlr`.** The unknowns are bisected geometrically down to leaves; the block between the two
+halves of every cluster is one low-rank product, to a tolerance (`pc_tol`, the one knob); the leaves' blocks are
+dense. This is an H-matrix with the WEAK admissibility condition (HODLR). Its inverse is the Woodbury recursion,
+which written out is a sum of low-rank terms that all act on the same right-hand side. Option
+`compress=dict(pc="hlu")` in `Model2D` and `Model3D`; the default preconditioner is unchanged.
+
+**Why, in one measurement.** The rank of the block between two halves is the number of unknowns next to the
+cut (at 1e-2; 1.6 times that at 1e-3). On the 14 T block coil's scaled inductance matrix: 85 at 4560 unknowns
+and 137 at 9120 for the largest block at 1e-3, sqrt(N). On a stack of tapes in 3D that is as thick as it is
+wide: 254, 586, 1034 at 1415, 4331 and 8527 unknowns, N^(2/3)-(3/4). Conductors are long and thin (a
+cross-section in 2D, a winding or a cable in 3D): a cut across them meets few unknowns.
+
+**Rejected:**
+- *The H-LU on the existing cluster tree with strong admissibility* (blocks low rank only when far apart; block
+  recursion with truncated additions and H-matrix products). Its ranks stay at 10 to 20 whatever the geometry
+  and its cost is O(N log^2 N), so it is the right tool for a conductor that fills a volume compactly at 1e5
+  unknowns and more. But its arithmetic is of the order of C^2 N log N / leaf truncated operations on small
+  blocks (C, the blocks per cluster and level, is 15 to 30 here): tens of millions at 5e4 unknowns. In Python
+  that is minutes per factorisation unless the whole recursion is compiled, and it would not have been
+  finished, tested and measured in a night. The chosen format does the same work in a few thousand large
+  matrix products. If a volume-filling case of that size comes, this is what to build, and `linalg.hodlr`
+  stays as the tool for everything long and thin.
+- *A coarse space or deflation on top of the near-field LU.* Measured before (KNOWN_ISSUES 0.50.0): N / 45
+  outlying eigenvalues, about one or two per leaf cluster. A space of that size is a second solver.
+- *Widening the near field* (0.48.0): halves the iterations, does not pay in time.
+- *Sampling the blocks through products with the existing H-matrices* (randomised, "peeling"): 5 times the
+  largest rank in products per model; the entries are cheaper and exact.
+- *A Schur-complement LU in the same format* (updating the lower levels' blocks with truncation): its
+  recompressions cost L N r^2 where the Woodbury form costs about 3 N r^2 and never modifies a block.
+
+**What goes with the choice:**
+- *2D is factorised on the elements, not on the unknowns.* Dx is square and invertible, so
+  M / dt + Dx^T diag(hd) Dx = Dx^T (mu0 P / dt + diag(hd)) Dx: a kernel matrix plus a DIAGONAL. Nothing sparse
+  crosses a cut, the compression is of P alone and is done once per model, and a factorisation for a new dt and
+  hd takes 0.04 to 0.3 s (15 200 to 91 200 unknowns). The group rows and a circuit border are a dense Schur complement around it.
+- *3D is factorised on the unknowns* (Dx is not square there), from entries of M evaluated through the
+  operator's own kernel and near correction (`em3d.compressed.entry_blocks`). The resistive Jacobian and the
+  contacts enter exactly; what of them crosses a cut is added to the block as (columns) x (unit vectors).
+- *The unknowns of one mesh node are never separated.* With contacts the matrix is a saddle point between the
+  current potential psi and the voltage V, and a diagonal block with one and not the other is nearly singular
+  beside its coupling: the recursion then kept 1e-2 of an accuracy of 1e-9 (measured on the no-insulation
+  double pancake; with the nodes kept together 9e-9).
+- *The matrix is scaled to a unit diagonal before it is compressed and again before it is factorised.* A
+  tolerance relative to a block's norm otherwise resolves only the largest kind of unknown in it.
+- *When it is redone.* The iteration count of a new factorisation is the baseline, as for the sparse LU. It is
+  retired once the iterations beyond that have cost as much as a new factorisation, in counted work (a dense
+  product's multiply-add taken as 1/10 of an indexed one's, `hodlr.BLAS3`), and when dt changes by 30 %. In 2D
+  a factorisation costs about one iteration, so once a single system with a kept one has cost that much, every
+  system of the run gets a new one.
+- *Left out of it, as before:* the Kc(B) term of the Jacobian and the iron's low-rank term. They are what the
+  remaining iterations are.
+
+**Not done:** volume conductors (`Model3D(volume=)` refuses `pc="hlu"`; `VolumeModel` has no option); single
+precision for the factors (half the memory); threads in the compression. The numbers: `PERFORMANCE.md`,
+"The hierarchical factorisation"; limits: KNOWN_ISSUES.

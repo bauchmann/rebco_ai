@@ -2,12 +2,14 @@
 first ramp at 20.6 A/s in steps of 10 s, nonlinear yoke, Kc(B).
 
     python time_compress.py [lines=3] [ne=20] [T=100] [tol=1e-7] [leaf=64] [eta=1.5] [threads=1] [dense=1] [picard=1] [sheet_modes=0]
+                            [pc=hlu] [pc_tol=1e-3] [pc_leaf=128]
     python time_compress.py old=/path/to/research/repo [lines=3] [ne=20] [T=100] [tol=1e-7]
 
 dense=1: this code's dense path, where it fits (the reference for the result).
 picard=1: Kc(B) lagged (three fixed-point passes per step) instead of in the Newton Jacobian: the only mode the
 research code's compressed path has, so the like-for-like comparison.
 sheet_modes=0: the near-field preconditioner alone.
+pc=hlu: the hierarchical factorisation of the whole of M as preconditioner (``linalg.hodlr``).
 old=: the research code (sc2d), compressed, same mesh, yoke mesh from its own gmsh call (h 4 mm / 16 mm).
 Results: docs/dev/PERFORMANCE.md.
 """
@@ -37,6 +39,8 @@ else:
 
     if comp is not None:
         comp["threads"] = int(opt.get("threads", 1))
+        if "pc" in opt:
+            comp.update(pc=opt["pc"], **{k: (float if k == "pc_tol" else int)(opt[k]) for k in ("pc_tol", "pc_leaf") if k in opt})
     m = hts14.build(n_lines=nl, ne=ne, compress=comp)
     if opt.get("picard"):
         m.jc_newton = False
@@ -56,3 +60,5 @@ else:
     print("   ", {k: v for k, v in m.stats.items() if v})
     if comp is not None:
         print("   ", m.M.info(), "sheet modes", m._sheet_modes())
+        if m._hodlr is not None:
+            print("   ", m._hodlr.info())

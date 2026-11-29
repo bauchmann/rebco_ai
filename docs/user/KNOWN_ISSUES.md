@@ -4,6 +4,54 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.58.0 (the hierarchical factorisation as preconditioner of the compressed solvers, `compress=dict(pc="hlu")`; D29)
+
+`compress=dict(pc="hlu")` in `Model2D` and `Model3D`: the Newton systems of the compressed path preconditioned
+by a hierarchical factorisation of the whole operator (`linalg.hodlr`) instead of a sparse LU of its near field.
+The default is unchanged. The numbers are in `docs/dev/PERFORMANCE.md`, "The hierarchical factorisation".
+
+- **In 2D it is what to use from about 10 000 unknowns** (where `compress=` itself begins to pay): on the 14 T
+  block coil the iterations per Newton system are 2.6 / 3.9 to 5.4 / 8.1 at 4560 / 15 200 / 45 600 unknowns
+  where the default preconditioner needs 6.8 / 29 to 45 / 240, and the runs are 4 and 19 times faster at the
+  two larger sizes (at 4560 it is slower: 1.6 s against 0.7 s, the compression). It is NOT the default yet:
+  one benchmark geometry has been measured, and the default should change on the owner's word.
+- **What is left of the iterations in 2D is what the preconditioner leaves out:** the Kc(B) term of the
+  Jacobian and the iron's low-rank term, as in the default preconditioner. With a constant Kc and no iron a
+  new factorisation needs 1 to 2 iterations at any size (`tests/unit/test_hodlr.py`).
+- **A new factorisation is made for nearly every Newton system in 2D**, because it costs about as much as one
+  iteration (0.04 s at 15 200 unknowns, 0.11 s at 45 600). `stats["sparse_factorisations"]` counts them, and
+  `stats["hlu_factor_s"]` is their time. The compression they all start from is done once, at the first Newton
+  system of a run (not in the model's set-up time): 4 s at 15 200 unknowns, 14 s at 45 600, 30 s at 91 200,
+  single thread, in Python.
+- **In 3D it lowers the iterations everywhere and pays in time in one case of three.** A stack of 12 tapes
+  that fills a volume (8843 unknowns): 1203 iterations against 1627, 159 s against 233 s, 4.8 GB against
+  6.3 GB. The no-insulation double pancake at 31 214 unknowns: 96 against 160, but 102 s against 48 s and
+  9.3 GB against 6.7 GB. Twelve tapes of 1.5 m on needle elements: 495 against 784, 14 s against 7 s. Two
+  reasons. (1) In these runs the iterations come from the resistive Jacobian changing between Newton steps
+  while the preconditioner is kept, not from the far field: with a new preconditioner at every system the
+  near-field LU needs 2.2 iterations per system and the hierarchical one 1.2 (stack of 6 tapes). There is
+  little for it to win. (2) A factorisation is not cheap there: a plane through a wound coil cuts every turn,
+  and what the sparse part (resistive term, contacts) has across a cut enters the block exactly, one column
+  per unknown on the cut: rank 388 from the inductance and 665 from the sparse part at the first cut of 10
+  turns. On straight tapes the rank is the same at every level (132 for 12 tapes of 1.5 m, whatever their
+  length), which is the case the format is made for. It wins on the stack because the sparse LU of a near
+  field with hundreds of pairs per triangle is worse still. **Leave the default in 3D**, and try `pc="hlu"`
+  where the default's factorisation is what takes the memory.
+- **Its cost follows the number of unknowns at a cut, not their total.** Fine for cross-sections, windings and
+  cables. A conductor that fills a volume compactly has N^(2/3) unknowns at its cuts: a stack of tapes as thick
+  as it is wide had rank 1302 at 8843 unknowns, 600 MB of factors and 2.4 s per factorisation. Beyond some
+  10^5 unknowns of that kind the format to build is the one with strong admissibility (D29); `model._hodlr.info()`
+  shows the ranks per level.
+- **Not with volume conductors:** `Model3D(volume=..., compress=dict(pc="hlu"))` is refused, and `VolumeModel`
+  has no such option. The frequency-domain solve (`em3d.ac`) keeps its own preconditioner.
+- **With contacts the unknowns of one mesh node are kept in one cluster**, and must be: see D29. This is done
+  by the model. Whoever uses `linalg.hodlr.Hodlr` directly on a saddle-point matrix passes `groups=`.
+- **`pc_tol` is relative to each block of the operator scaled to a unit diagonal.** 1e-3 is the default; 1e-4
+  needed 100 iterations for 179 at 45 600 unknowns, with 151 MB for 91 MB of compressed operator and the same
+  run time. Looser than 1e-3 has been tried at 4560 unknowns only (1e-2: 35 iterations for 14).
+- **Double precision only**, and the compression runs on one thread; both are a factor of two that has not
+  been taken.
+
 ## 0.57.0 (raw and self-field-corrected critical-current fits; Kc(B) on needle elements; a source field from a table)
 
 ### Critical-current fits: raw and self-field corrected (the branch `kc-fitting`, merged 2026-11-29; D26, D27)
@@ -634,6 +682,7 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   a second solver. This is the research notes' finding seen from the other side (the far field is low rank block
   by block, never as a whole). What remains for 2D at that size: a hierarchical factorisation (H-LU), or a
   faster product (GPU). Neither is a quick lever; the width of the near field was the last one (0.48.0).
+  (The hierarchical factorisation is built: `compress=dict(pc="hlu")`, the first entry of this file.)
 - **Code that reasons about mirror planes** (the field map's clipping at a mirror, the axisymmetric kernels)
   iterates over the images and is refused with a sector; the field map of a sector model is simply not clipped.
 
@@ -775,7 +824,7 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   and every solve with them grow faster. At 45 600 unknowns leaf 128 is 16 % faster; nowhere is there a
   factor. **The default stays.** A Newton system at 45 600 costs 209 products of about 96 ms: what would help
   is fewer iterations at the same factorisation (a coarse space or deflation, an H-LU) or a faster product.
-  Neither is built. Against 0.14.0 on the same case at 15 200 unknowns the iterations per system are the same
+  Neither is built. (Since built: `compress=dict(pc="hlu")`, the first entry of this file.) Against 0.14.0 on the same case at 15 200 unknowns the iterations per system are the same
   (46 then, 44.5 now) and the Newton iterations fewer (90 then, 65 now); the "91 per system" that 0.14.0
   recorded at 45 600 was with twice the Newton iterations of today, each solved less tightly.
 
