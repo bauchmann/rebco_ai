@@ -494,20 +494,26 @@ without a check-in, with what was rejected. Code: `em3d.derivatives`, `kernels.s
    not a discretisation); a point on one is refused.
    *Rejected:* refusing by numerical accuracy alone (it would return, silently, numbers that are right for the
    mesh and wrong for the magnet by orders of magnitude).
-5. **The tolerance is relative to each element's own contribution to each degree**: an order's error is below
-   tol times the sum of the contributions in absolute value. Where the derivative itself is much smaller than that
-   (it cancels), its relative error is larger by the ratio, as for any sum. The result says what the ratio is, per
-   point and order (`sum_abs`, `cancellation()`), and `residuals()` (div, curl, Laplacian of the tensors) shows the
-   level reached. *Not done:* a second pass that tightens the tolerance by the measured cancellation, so that
-   `tol` is relative to the derivative itself (ROADMAP).
+5. **`tol` is relative to the derivative itself, order by order and point by point** (`relative_to="value"`,
+   the default). What a summation can control is the error relative to the sum of the contributions in absolute
+   value. That is not what the user means by a tolerance, and for high orders it is far from it: on a sphere of
+   100 820 triangles, at the points the default guard gives, the contributions to the 7th derivative are up to
+   3e6 times the derivative (median 60), and at 1e-6 "relative to the sum" the direct evaluation was 4e-5 off and
+   the tree 1e-5. So a first pass (at 1e-5 or tol, whichever is larger) measures the cancellation per point and
+   order, and the points that need it are evaluated again with the working tolerance tol / (4 x cancellation), not
+   below 1e-13. The result carries the bound reached (`error_bound`), counts the orders that could not be reached
+   (an order that vanishes by symmetry has no relative accuracy), and `relative_to="sum"` gives the one-pass
+   statement for those who want it. Cost: 2 evaluations per point, the second at the tighter tolerance.
+   *Rejected:* leaving the statement relative to the sum, with the cancellation reported for the user to act on
+   (first built that way; every user would have had to do the second pass by hand, or would not have known to).
 6. **Acceleration: a multipole tree over the elements, one target at a time** (`em3d.fieldtree`,
    `method="tree"`). Cells carry the EXACT moments of their elements to degree p (a rule of that degree on each
    element, exact shifts upwards), so that using a cell has one error, the truncation, bounded per derivative
    order j by C(n + j, j) (a / d)^n: the binomial is "each derivative order costs about one order of expansion".
    The degree used is chosen per cell, point and order from that bound. A cell's allowed error is tol times the
    larger of its own contribution and its share (by |density|) of the sum of all contributions in absolute value,
-   which a first pass down the tree bounds from below: the total stays below 2 tol times that sum, the statement of
-   item 5, and cells much further away than the nearest elements are not evaluated for the high orders at all
+   which a first pass down the tree bounds from below: the total stays below 2 tol times that sum (the working
+   tolerance of item 5), and cells much further away than the nearest elements are not evaluated for the high orders at all
    (their contribution falls like d^-(j+1)). A leaf too near for its degree hands its elements to the exact
    expansions of item 3.
    *Rejected:* (a) an H-matrix (one matrix per derivative component and per set of points; the owner's brief);
@@ -516,7 +522,8 @@ without a check-in, with what was rejected. Code: `em3d.derivatives`, `kernels.s
    (c) a tree of the targets with local expansions shifted to the points (an FMM): the points are few against the
    sources and arbitrary, the translation costs p^4 at the degree the derivatives need, and a local expansion
    shifted to a point loses the orders again; (d) one tolerance relative to each cell's own contribution: correct,
-   and three to ten times more work at order 8, all of it on cells that contribute nothing visible.
+   and 1.6 times the work at order 8 and tol = 1e-6 (measured on 100 820 triangles: 135 cells per point against
+   119, at higher degree), on cells that contribute nothing visible.
 7. **The seam for Project-Rat's MLFMM is `far=`**, not the tree: a callable that returns the local expansions at
    the targets of POINT sources (7 per triangle, 27 per tetrahedron, 4 per segment: `point_sources`); the elements
    near each point are then corrected by exact minus the same rule, as every other operator of the package is

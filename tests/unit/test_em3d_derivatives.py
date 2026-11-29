@@ -25,7 +25,7 @@ from rebco_ai.em3d.iron import Iron3D
 from rebco_ai.em3d.volume import TetMesh, VolumeModel, box_tets, delaunay_ball
 from rebco_ai.kernels import solid
 from rebco_ai.kernels.segments import Coil, circular_loop
-from rebco_ai.linalg.hmat_point import mirror_images
+from rebco_ai.linalg.hmat_point import mirror_images, sector_images
 from rebco_ai.materials.bh import BHCurve
 from rebco_ai.materials.sheet import Ohmic
 from rebco_ai.report import RunReport
@@ -394,6 +394,28 @@ def test_model_with_sheets_coil_iron_and_uniform_field(tmp_path):
         rr = model.field_derivatives(x, X, order=4, tol=1e-9, B=Bu, source_currents=cur, iron_state=st)
     rr.report(rep)
     assert not rr.valid[2, 1:].any() and rr.valid[2, 0] and rr.valid[:2].all()
+
+
+def test_sector_images_turn_the_current_with_the_geometry():
+    """A sheet in one sector of four, the current changing sign from sector to sector (a quadrupole's symmetry):
+    the images are rotated copies with the current turned and signed (``Images.T``). Order 0 against
+    ``SheetField.at_points`` with the same images (1e-7: its 7-point rule); the field has the symmetry itself,
+    B(g x) = -R B(x) for the quarter turn g, in every order (checked on B and on the gradient, 1e-11); and on
+    the axis the field vanishes."""
+    img = sector_images(4, antiperiodic=True)
+    m = rect_mesh(np.linspace(-0.004, 0.004, 5), np.linspace(-0.01, 0.01, 9), transform=lambda p: np.column_stack([0.03 + 0.2 * p[:, 0], p[:, 0], p[:, 1]]))
+    K = stream_function_current(m)
+    Rq = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    X = np.array([[0.012, 0.004, 0.003], [0.05, 0.02, -0.004], [0.0, 0.0, 0.002]])
+    r = dv.field_derivatives(dv.sheet_sources(m, K, img), np.vstack([X, X @ Rq.T]), order=3, tol=1e-10, guard=0.0, relative_to="sum")
+    assert r.info["triangles"] == 4 * m.Ne
+    B = SheetField(m, img).at_points(K, X[:2])
+    assert np.all(np.abs(r.B[:2] - B) < 1e-7 * np.abs(B).max(axis=1)[:, None])
+    scale = np.abs(r.B[:2]).max()
+    np.testing.assert_allclose(r.B[3:5], -r.B[:2] @ Rq.T, rtol=0, atol=1e-11 * scale)
+    G = r.gradient()
+    np.testing.assert_allclose(G[3:5], -np.einsum("ab,nbc,dc->nad", Rq, G[:2], Rq), rtol=0, atol=1e-11 * np.abs(G[:2]).max())
+    assert np.abs(r.B[2]).max() < 1e-11 * scale
 
 
 # ----------------------------------------------------------------------------------------------- refusal

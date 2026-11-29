@@ -658,7 +658,8 @@ r.cartesian(), r.indices # every derivative, (n, 3, 165), and the exponents (i, 
 r.coef                   # (n, 3, 81): per component the coefficients of the expansion about the point
 r.taylor(h)              # the expansion evaluated at x + h
 r.valid, r.dmin, r.near  # which orders were given per point; distance to the nearest element (m, and in its sizes)
-r.cancellation()         # (n, order + 1): how much the contributions cancel; tol times it bounds the relative error
+r.error_bound            # (n, order + 1): the bound of each order's relative error (at most tol where it was reached)
+r.cancellation()         # (n, order + 1): how much the elements' contributions cancel in each order
 r.residuals()            # div B, curl B and the Laplacian of the returned tensors, per order: round-off
 r.report(rep)            # into a run report, with the warning if points were refused
 ```
@@ -670,10 +671,13 @@ call `em3d.derivatives.field_derivatives`.
 - **`coef`** holds, per degree n, the 2 n + 1 independent numbers of the n-th derivative tensor (Laplace's equation
   ties the (n + 1)(n + 2) / 2 Cartesian ones together): entries n^2 to (n + 1)^2 - 1, basis `kernels.solid.real_basis`.
   `kernels.solid.cartesian` and `from_cartesian` convert either way.
-- **`tol`** is relative to each element's own contribution to each order. The error of order k is below
-  tol x sum |density| k! / d^(k+1) over the elements. If the derivative you look at is much smaller than that sum
-  (a multipole the magnet was designed to cancel), its own relative error is larger by the ratio. The floor is
-  about 1e-11.
+- **`tol`** is relative to the largest derivative of each order at each point (`relative_to="value"`, the
+  default): a first pass finds how much the elements' contributions cancel in every order, a second tightens the
+  work where needed. `r.error_bound` (n, order + 1) is the bound reached; `r.info["tolerance_not_reached"]` counts,
+  per order, the points where it is above `tol`: an order that vanishes there (odd orders at a centre of symmetry)
+  or cancels beyond 1e-13 / tol. `relative_to="sum"` is one pass with `tol` relative to the sum of the
+  contributions in absolute value: half the cost, and for a high order near a fine mesh a much weaker statement
+  (`r.cancellation()` says by how much, per point and order).
 - **Too near a source: refused, per order.** A point on a sheet, on a segment or inside the conductor has no
   derivatives and is NaN in every order. A point near an element has the derivatives of the DISCRETE current, which
   is constant per triangle and jumps at every mesh edge; the smooth current it stands for has no such jumps. So by
@@ -696,9 +700,6 @@ call `em3d.derivatives.field_derivatives`.
   `PERFORMANCE.md`. `tree=dict(p=16, leaf=16)` are its settings (degree of the multipoles, elements per leaf); they
   change the cost, not the result. The tree is built at every call (it holds the densities): ask for all points of
   a state in one call.
-- **How far to trust a derivative that cancels:** `r.cancellation()` is, per point and order, the sum of the
-  elements' contributions in absolute value over the largest coefficient of that order; `tol` times it bounds the
-  relative error. At 1e3 a tolerance of 1e-8 still gives five digits; lower `tol` where it is large.
 - `far=` takes a far field of your own for point sources (an MLFMM); see the function's text and DECISIONS D33.
 - Threads: numba's (`NUMBA_NUM_THREADS`).
 

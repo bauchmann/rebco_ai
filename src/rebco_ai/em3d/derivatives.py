@@ -33,10 +33,17 @@ for does not have. So an order k is given only where the point is at least ``gua
 from every element; closer, that order and all higher ones are NaN, never a number. The result carries the mask,
 the distance to the nearest element and that distance in element sizes (``FieldDerivatives``).
 
-``tol`` is relative to each element's own contribution to each degree, so the error of an order k is below
-tol times sum_elements |density| k! / d^(k+1): an absolute scale that the nearest elements dominate at high
-order. Where the true derivative is much smaller than that scale (it cancels by symmetry), its relative error
-is larger by that ratio, as for any sum.
+The tolerance. A sum can only be controlled relative to the sum of its terms in absolute value: every element
+is good to a working tolerance of its own contribution to each degree, so the error of an order is below that
+tolerance times S = sum_elements |density| x (its coefficients of that order). A derivative is often much smaller
+than S: the contributions cancel, the more the higher the order and the finer the mesh (on 1e5 triangles the 7th
+derivative was a 60th of S in the median and a 3e6th at worst). ``tol`` is therefore relative to the largest
+derivative of each order at the point (``relative_to="value"``): a first pass measures S / |derivative|, the
+points that need it are evaluated again with the working tolerance tightened by that ratio, and the result says
+what was reached (``error_bound``). ``relative_to="sum"`` is the one-pass statement.
+
+Many points and many elements: ``method="tree"`` (``em3d.fieldtree``), the same sum with the far elements taken
+together as multipoles. Another far field (an MLFMM for point sources): ``far=``.
 """
 
 import time

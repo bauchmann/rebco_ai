@@ -325,7 +325,9 @@ Not on the list: homogenised models ("a project apart"; the user is thinking of 
 - [ ] Bind Project-Rat's MLFMM to `far=` on a GPU. Needs from RAT what it does not expose today: the local
       expansion's coefficients at the targets to degree order + 1 (it gives first derivatives only), for four
       scalar channels. Its owner is the session of `MLFMM_FARFIELD.md`.
-- [ ] `tol` relative to the derivative itself: a second pass for the points whose `cancellation()` is large.
+- [x] `tol` relative to the derivative itself: a second pass where the contributions cancel (`relative_to="value"`).
+- [ ] The bound the second pass works to is on the safe side by about 100 (measured errors 0.01 tol): a
+      sharper one would save part of the second pass.
 - [ ] Keep the tree between calls for a fixed geometry (moments are linear in the densities: the geometric part
       per element could be stored where memory allows), for field maps at every time step.
 - [ ] `Iron3D.field_at` and `field_operator` near the iron's surface: 3 to 7 % off within half an element size
