@@ -4,6 +4,40 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.73.0 (several far points per triangle in the compressed inductance too: `compress=dict(far_points=6)`)
+
+The compressed inductance of `Model3D` stores every pair of triangles closer than `near_factor` = 4 longest edges
+exactly, because beyond that a triangle is one point. On a cable of many close layers that near part, and the
+memory of building it, is what a run does not fit in (cable project, request 11d: 4.2 GB stored and a peak of
+15 GB at 9 of 21 layers).
+
+- **New, an option:** `compress=dict(far_points=6)` (or 3) makes every ordinary triangle 6 quadrature points in
+  the far field, as `field=dict(far_points=6)` does for Kc(B) since 0.66.0; `Model3D(near_factor=1.0)` then ends
+  the exact part at one edge. With needles: `pair_rule="extruded"` and `compress=dict(far_points=6, needle_far=10)`.
+- **Measured against the dense operator with EVERY pair integrated** (relative error of a product; near pairs per
+  triangle in brackets), strips and a stack of four sheets, `tests/unit/test_em3d_compress.py`:
+
+  | far field | near_factor 4 | 2 | 1.5 | 1 | 0.75 |
+  |---|---|---|---|---|---|
+  | one point (default) | 2.4e-4 to 3.5e-4 (154 to 492) | 2.0e-3 to 2.8e-3 | | 1.8e-2 to 2.2e-2 | |
+  | 3 points | | 3.0e-5 to 4.2e-5 | 7.2e-5 to 1.2e-4 | | |
+  | 6 points | | **5.7e-7 to 7.2e-7** (42 to 155) | | **1.1e-4 to 1.2e-4** (12 to 42) | 2.0e-4 to 2.1e-4 |
+
+- **What that table also says: the default operator is right to 3e-4, not to its `tol`.** `tol` is the accuracy of
+  the compression of the point far field; the point far field itself is 2.4e-4 to 3.5e-4 from the exact
+  inductance at 4 edges. That has been so in every version (the research code's too). Six points at 2 edges are
+  400 times closer with a third of the near pairs. On a strip in a field ramp the loss moves by -2.8e-4.
+  **The default is not changed** (a change of every 3D result needs the owner's word).
+- **Recommended where memory is the limit:** 6 points, near_factor 1. Where accuracy is: 6 points, near_factor 2.
+- On a mock of a striated cable's stack (21 layers, 7560 triangles, 3 periodic images each way, extruded rule),
+  against 6 points at 2 edges: default 7.0e-4 with 3126 pairs per triangle and 325 MB; `needle_far=10` alone 7.3e-4,
+  2694, 308 MB; `far_points=6, needle_far=10` at near_factor 1: **5.3e-5, 573, 120 MB**. Products take the same 5 ms.
+- **Not checked:** a cable run with the option (the cable project will); the preconditioner's iteration count with
+  it beyond the strip of the test (there: the same Newton and GMRES counts as the default); `far="mlfmm"`, which
+  refuses sub-points; the set-up's PEAK memory, which on the cable project's runs is 3.5 times the stored
+  operator and is not addressed by this.
+- Not with `volume=` (raises).
+
 ## 0.72.0 (Project-Rat's MLFMM as the far field of the volume and mixed operators too; D34 point 3)
 
 - **`VolumeModel(compress=dict(far="mlfmm", far_options=...))` and `Model3D(volume=..., compress=dict(far="mlfmm"))`
@@ -67,6 +101,9 @@ A first build for verifying the formulation (`docs/dev/ANISOTROPIC_SHEET.md`), n
   that passes `tol` itself is not affected (the SCSC benchmark, the cable project's runs).
 - Not looser than that without a measurement: 1e-4 moved the stack's loss by 1.6e-4 and 1e-3 by 1 %.
 - `Model2D(compress=)` keeps 1e-7.
+- **On a cable, checked by the cable project (toolkit 0.69.0; its numbers):** a striated cable of 3 layers,
+  16 128 triangles, the first ramp of an HTS14 turn in 140 steps: loss at 1e-5 against 1e-7 -1.1e-8 relative,
+  operator 506 against 586 MB, GMRES 3526 against 3577.
 - **No reference test covers this.** The reference suite is 2D; the change rests on the unit tests of the 3D
   compressed solver and on the batch runs in PERFORMANCE.md ("The far field's tolerance for sheets").
 

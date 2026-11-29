@@ -364,6 +364,23 @@ A factor of 100 on 18 threads and 11 on one. The cable project measured 6.4 us p
 full size (571 s for 89 M pairs), five times the rate here: there the temporaries of 2 GB each were the cost.
 `tri3d.potential_gradient` alone, 400 000 random pairs: 108 ms in numpy, 2.7 ms compiled.
 
+## Several far points per triangle in the compressed inductance (`compress=dict(far_points=6)`, 0.73.0)
+
+`docs/dev/profile_3d/time_far_points.py layers=21 ny=20`: a mock of a striated cable's stack, 21 layers 50 um
+apart, tapes of 5 filaments of 0.392 mm with 10 um grooves, elements 1 mm long, 7560 triangles, 3 periodic images
+each way, tol 1e-5; M3 Max. The difference is that of a product with a random state against the first row.
+
+| `CompressedInductance(...)`, all with the extruded pair rule | Set-up | Near pairs (per triangle) | Stored | Product | Difference |
+|---|---|---|---|---|---|
+| `far_points=6, near_factor=2` (the reference here) | 5 s | 11.1 M (1463) | 194 MB | 5 ms | |
+| default | 9 s | 23.6 M (3126) | 325 MB | 5 ms | 7.0e-4 |
+| `needle_far=10` | 8 s | 20.4 M (2694) | 308 MB | 6 ms | 7.3e-4 |
+| `far_points=6, near_factor=1` | 2 s | 3.5 M (459) | 103 MB | 5 ms | 5.3e-4 |
+| `far_points=6, near_factor=1, needle_far=10` | 3 s | 4.3 M (573) | 120 MB | 5 ms | 5.3e-5 |
+
+Without the extruded rule the first four rows have the same pairs and megabytes; the general rule's own error on
+the groove needles is then 5e-3 of the product (the difference between the two rules at the same far field).
+
 ## A striated tape as an anisotropic sheet with a filament cell (`em3d.striated`, 0.70.0, experimental)
 
 Accuracy against the resolved model: `ANISOTROPIC_SHEET.md` section 10 (the table). Times on the M3 Max, both

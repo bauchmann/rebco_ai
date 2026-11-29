@@ -231,7 +231,7 @@ class CompressedInductance:
     (``linalg.mlfmm``, a PROTOTYPE, MLFMM_FARFIELD.md), with ``far_options`` for it (rat, num_exp, prec, ...)."""
 
     def __init__(self, mesh, images, near_factor=4.0, self_term="exact", sub_factor=0.5, tol=1e-5, pc_store=2.0, threads=None, leaf=64, eta=1.5,
-                 verbose=False, chunk=4000, extruded=False, needle_far=0, device=None, far="hmat", far_options=None):  # fmt: skip
+                 verbose=False, chunk=4000, extruded=False, needle_far=0, device=None, far="hmat", far_options=None, far_points=1):  # fmt: skip
         t0 = time.time()
         self.device = device
         self.far = far
@@ -269,7 +269,8 @@ class CompressedInductance:
         self.cross = []  # (C, H, [(c, d, sign)], weights per image)
         # The near part, a range of rows at a time, straight into compressed rows (12 bytes per pair and kernel).
         # All at once it took 250 bytes per pair: the whole of the memory of a wound stack.
-        nfr = operators.NearField(mesh, images, near_factor, sub_factor, extruded=extruded, needle_far=needle_far)
+        nfr = operators.NearField(mesh, images, near_factor, sub_factor, extruded=extruded, needle_far=needle_far, far_points=far_points)
+        self.far_points = nfr.far_points
         self.needle_far = nfr.needle_far
         self.sub = nfr.sub  # the needles' sub-points (``entry_blocks`` evaluates the far kernel as the H-matrices do)
         parts = {key: ([], [], []) for key in weights}  # per kernel: row counts, column indices, values
@@ -299,7 +300,7 @@ class CompressedInductance:
                 k = x[4] < pc_store * np.maximum(pcl[x[0]], pcl[x[1]])
                 for lst, v in zip(pc[m], (x[0][k].astype(np.int32), x[1][k].astype(np.int32), x[2][k], x[4][k]), strict=True):
                     lst.append(v)
-            if nfr.needle_far:
+            if nfr.sub is not None:
                 # near by width, the pairs within pc_store lengths are not all near: the preconditioner takes the
                 # others with the far field's value (``NearField.beyond``)
                 for m, (I, J, val, d) in enumerate(nfr.beyond(a, b, pc_store)):

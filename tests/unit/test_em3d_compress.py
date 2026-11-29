@@ -131,3 +131,47 @@ def test_near_part_built_by_row_ranges_is_the_one_built_at_once(name):
             k = x[4] < C.pc_store * np.maximum(mesh.diam[x[0]], mesh.diam[x[1]])
             np.testing.assert_array_equal(C.pairs[m][0], x[0][k])
             np.testing.assert_array_equal(C.pairs[m][2], x[2][k])
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_far_points_in_the_inductance(name):
+    """``far_points``: an ordinary triangle as 6 quadrature points in the far field of the inductance (0.73.0), so
+    that the exact near part can end at 1 or 2 longest edges instead of 4. The reference is the dense operator
+    with EVERY pair integrated (near_factor 1000), not the dense operator of the model, which has the same point
+    far field as the compressed one. Relative error of a product with a random state, measured on these cases:
+    the default (one point, 4 edges) 2.4e-4 to 3.0e-4, with 152 to 157 near pairs per triangle; 6 points at 1
+    edge 1.1e-4 with 12 to 13 pairs; 6 points at 2 edges 5.7e-7 with 42 to 44; one point at 1 edge 1.8e-2."""
+    make, imgs = CASES[name]
+    mesh, img = make(), operators.Images(imgs)
+    Md = operators.inductance_dense(mesh, operators.laplace_dense(mesh, img, near_factor=1e3))
+    v = np.random.default_rng(0).normal(size=mesh.N)
+    ref = Md @ v
+    err = lambda C: np.linalg.norm(C.apply(v) - ref) / np.linalg.norm(ref)
+    default = CompressedInductance(mesh, img, tol=1e-8)
+    one, two = CompressedInductance(mesh, img, tol=1e-8, far_points=6, near_factor=1.0), CompressedInductance(mesh, img, tol=1e-8, far_points=6, near_factor=2.0)
+    assert 1e-4 < err(default) < 5e-4  # the point far field's own level: not a tolerance of the compression
+    assert err(one) < 3e-4 and one.n_near < 0.1 * default.n_near
+    assert err(two) < 5e-6 and two.n_near < 0.3 * default.n_near
+    assert err(CompressedInductance(mesh, img, tol=1e-8, near_factor=1.0)) > 5e-3
+    assert one.far_points == 6 and default.far_points == 1
+    with pytest.raises(ValueError, match="far_points"):
+        CompressedInductance(mesh, img, far_points=4)
+
+
+def test_model_with_far_points_in_inductance_and_field():
+    """A field ramp on a strip with ``compress=dict(far_points=6)``, ``near_factor=1`` and the same for the field
+    of Kc(B) is not asked for here (constant Kc): loss, energy and moment against the dense model, whose far field
+    is one point beyond 4 edges. The two differ by the point far field's error, 3e-4 of the operator: asked 2e-3,
+    measured -2.8e-4 in the loss and +1.8e-4 in the energy (with 6 points at 2 edges the same to 2e-5: it is the
+    dense model that is off). No GMRES failure, and no more Newton iterations than 1.15 times the dense run's.
+    With a volume conductor the option is refused."""
+    xe = np.sin(0.5 * np.pi * np.linspace(-1, 1, 13))
+    B = lambda t: np.array([0.0, 0.0, MU0 * 2.0 * min(t, 0.3)])
+    md = Model3D(rect_mesh(xe, np.linspace(-4.0, 4.0, 33)), LAW)
+    dense = md.run(B, 0.4, breakpoints=[0.3], record=[0.4], dt_max=0.02)[-1]
+    mc = Model3D(rect_mesh(xe, np.linspace(-4.0, 4.0, 33)), LAW, compress=dict(tol=1e-8, far_points=6), near_factor=1.0)
+    comp = mc.run(B, 0.4, breakpoints=[0.3], record=[0.4], dt_max=0.02)[-1]
+    assert mc.cop.far_points == 6 and mc.cop.n_near < 0.15 * 154 * mc.mesh.Ne
+    assert comp["Qtr"] == pytest.approx(dense["Qtr"], rel=2e-3) and comp["W"] == pytest.approx(dense["W"], rel=2e-3)
+    np.testing.assert_allclose(comp["m"], dense["m"], rtol=0, atol=2e-3 * np.abs(dense["m"]).max())
+    assert mc.stats["gmres_failures"] == 0 and mc.stats["newton"] <= 1.15 * md.stats["newton"]

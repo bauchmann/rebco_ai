@@ -536,6 +536,8 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   50 um apart is thousands of pairs per triangle. With 6 far points per triangle the exact part can end at one
   edge: a tenth of the pairs and of the memory at the same accuracy, an evaluation twice as slow. Add
   `needle_far=10` where there are needle triangles (grooves). Measured errors and limits: KNOWN_ISSUES 0.66.0.
+  The same for the inductance since 0.73.0: `compress=dict(far_points=6)` with `Model3D(near_factor=1.0)`
+  (`near_factor=2.0` for an operator 400 times closer to the exact one than the default's; KNOWN_ISSUES 0.73.0).
 - `model.newton = "pd"` before a run: the hybrid primal-dual Newton, for heavy steps (elements far above Kc)
   and transport current; the default "primal" is as fast or faster elsewhere (`KNOWN_ISSUES.md`, 0.24.0).
   Since 0.55.3 the primal iteration hands a step to it by itself where a bare power-law element starts the

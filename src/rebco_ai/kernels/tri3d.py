@@ -211,6 +211,29 @@ def self_integral_exact(P, T):
     return -(4.0 * A * A / 3.0) * np.sum(np.log(1.0 - L / s[:, None]) / L, axis=1)
 
 
+def far_rule_points(P, T, q, ptr=None, Y=None, W=None):
+    """Points that stand for the triangles in a far field: the q points of ``FAR_RULES[q]`` for every triangle that
+    has ONE point so far (ptr, Y, W as ``kernels.needles.sub_points`` returns them; default: all triangles, at
+    their centroids); the others (needles, with points along their median) keep theirs. Returns ptr, Y, W."""
+    P, T = np.asarray(P, float), np.asarray(T, np.int64)
+    M = len(T)
+    if ptr is None:
+        ptr, Y, W = np.arange(M + 1), P[T].mean(axis=1), np.ones(M)
+    if q not in FAR_RULES:
+        raise ValueError(f"far_points is 1 or one of {sorted(FAR_RULES)}, not {q!r}")
+    rule = FAR_RULES[q]
+    cnt = np.diff(ptr)
+    plain, many = np.nonzero(cnt == 1)[0], np.nonzero(cnt > 1)[0]
+    nptr = np.concatenate([[0], np.cumsum(np.where(cnt == 1, q, cnt))]).astype(np.int64)
+    Yn, Wn = np.empty((nptr[-1], 3)), np.empty(nptr[-1])
+    idx = nptr[plain][:, None] + np.arange(q)[None, :]
+    Yn[idx] = np.einsum("qc,kcx->kqx", rule[:, :3], P[T[plain]])
+    Wn[idx] = rule[None, :, 3]
+    for k in many:  # few kinds of count: needles all have the same
+        Yn[nptr[k] : nptr[k + 1]], Wn[nptr[k] : nptr[k + 1]] = Y[ptr[k] : ptr[k + 1]], W[ptr[k] : ptr[k + 1]]
+    return nptr, Yn, Wn
+
+
 _FMAX = np.finfo(float).max
 
 

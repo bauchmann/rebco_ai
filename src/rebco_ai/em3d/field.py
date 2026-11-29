@@ -359,20 +359,7 @@ class SheetField:
                 raise ValueError(f"far_points is 1 or one of {sorted(tri3d.FAR_RULES)}, not {far_points!r}")
             if near_build != "compiled":
                 raise ValueError("far_points needs near_build='compiled'")
-            rule = tri3d.FAR_RULES[self.far_points]
-            old_cnt = np.diff(sptr)
-            plain = np.nonzero(old_cnt == 1)[0]
-            many = np.nonzero(old_cnt > 1)[0]
-            nptr = np.concatenate([[0], np.cumsum(np.where(old_cnt == 1, self.far_points, old_cnt))]).astype(np.int64)
-            Yn, Wn = np.empty((nptr[-1], 3)), np.empty(nptr[-1])
-            V = mesh.p[mesh.t[plain]]  # (k, 3 corners, 3)
-            idx = nptr[plain][:, None] + np.arange(self.far_points)[None, :]
-            Yn[idx] = np.einsum("qc,kcx->kqx", rule[:, :3], V)
-            Wn[idx] = rule[None, :, 3]
-            if len(many):
-                k = np.arange(self.needle_far)[None, :]
-                Yn[nptr[many][:, None] + k], Wn[nptr[many][:, None] + k] = Ys[sptr[many][:, None] + k], Ws[sptr[many][:, None] + k]
-            sptr, Ys, Ws = nptr, Yn, Wn
+            sptr, Ys, Ws = tri3d.far_rule_points(mesh.p, mesh.t, self.far_points, sptr, Ys, Ws)
         self.sub_tri, self.sub_w = np.repeat(np.arange(Ne), np.diff(sptr)), Ws
         # ---- tree over the point sources of every image
         Y = np.vstack([Ys @ img.R[m].T + img.t[m] for m in range(img.n)])
