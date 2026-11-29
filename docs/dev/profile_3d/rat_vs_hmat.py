@@ -276,7 +276,7 @@ def main():
             if est_next * 2.2 > 0.85 * mem_gb * 1e3:
                 emit(dict(code="hmat", tol=tol, skipped=f"estimated operator {est_next:.0f} MB, more than this job's memory allows"))
                 break
-            txt, rc, wall, gmb = run([sys.executable, __file__, "child=hmat", f"in={inp}", f"tol={tol}", f"out={work}/h", f"reps={reps}", f"cpus={CPUS}"], timeout=4 * budget)
+            txt, rc, wall, gmb = run([sys.executable, __file__, "child=hmat", f"in={inp}", f"tol={tol}", f"out={work}/h", f"reps={reps}", f"cpus={CPUS}", f"gpu={opt.get('gpu', '1')}"], timeout=4 * budget)
             line = [ln for ln in txt.splitlines() if ln.startswith("RESULT ")]
             if rc != 0 or not line:
                 emit(dict(code="hmat", tol=tol, error=f"exit {rc}: {txt[-800:]}"))
