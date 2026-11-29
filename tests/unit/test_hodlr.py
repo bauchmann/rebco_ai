@@ -13,6 +13,7 @@ import pytest
 import scipy.sparse as sp
 
 from rebco_ai.em2d import Model2D, Sheet
+from rebco_ai.em2d import model as em2d_model
 from rebco_ai.em2d.circuit import TurnLadder, turn_contact_resistance
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.kernels.log2d import Images
@@ -203,9 +204,24 @@ def test_a_circuit_run_with_the_hierarchical_preconditioner():
 
 
 def test_the_option_is_checked():
-    with pytest.raises(ValueError, match="'near' .* or 'hlu'"):
+    with pytest.raises(ValueError, match="'near' or 'hlu'"):
         model2d("cart", dict(COMP, pc="ilu"), "none")
-    assert model2d("cart", dict(COMP, pc="near"), "none").pc is None  # the default, by its name
+    assert model2d("cart", dict(COMP, pc="near"), "none").pc is None  # the near-field LU, by its name
+
+
+def test_the_default_follows_the_size(monkeypatch):
+    """D30: with ``compress=`` and no ``pc``, the hierarchical factorisation from ``PC_HLU_FROM`` unknowns (10 000:
+    where it was measured to win) and the near-field LU below; a ``pc`` that is given is kept either way. The
+    threshold is lowered here to the size of a test model."""
+    assert em2d_model.PC_HLU_FROM == 10000
+    assert model2d("cart", COMP, "none").pc is None and model2d("cart", None, "none").pc is None  # 120 unknowns; dense
+    monkeypatch.setattr(em2d_model, "PC_HLU_FROM", 100)
+    m = model2d("cart", COMP, "quarter")
+    assert m.pc == "hlu"
+    assert model2d("cart", dict(COMP, pc="near"), "none").pc is None and model2d("cart", None, "none").pc is None
+    r, rd = ramp(m), ramp(model2d("cart", None, "quarter"))
+    assert m._hodlr is not None and m.stats["gmres_failures"] == 0
+    assert rd["Qtr"] == pytest.approx(r["Qtr"], rel=1e-5)  # pc_tol at its default 1e-3: still the same run (Newton's tolerance)
 
 
 def test_the_run_report_names_the_preconditioner(tmp_path):

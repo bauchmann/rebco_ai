@@ -9,7 +9,8 @@ dense=1: this code's dense path, where it fits (the reference for the result).
 picard=1: Kc(B) lagged (three fixed-point passes per step) instead of in the Newton Jacobian: the only mode the
 research code's compressed path has, so the like-for-like comparison.
 sheet_modes=0: the near-field preconditioner alone.
-pc=hlu: the hierarchical factorisation of the whole of M as preconditioner (``linalg.hodlr``).
+pc=hlu: the hierarchical factorisation of the whole of M as preconditioner (``linalg.hodlr``); without it the
+near-field LU at every size (not the model's default, which is "hlu" from 10 000 unknowns).
 old=: the research code (sc2d), compressed, same mesh, yoke mesh from its own gmsh call (h 4 mm / 16 mm).
 Results: docs/dev/PERFORMANCE.md.
 """
@@ -39,8 +40,9 @@ else:
 
     if comp is not None:
         comp["threads"] = int(opt.get("threads", 1))
-        if "pc" in opt:
-            comp.update(pc=opt["pc"], **{k: (float if k == "pc_tol" else int)(opt[k]) for k in ("pc_tol", "pc_leaf") if k in opt})
+        # "near" unless asked: the rows of PERFORMANCE.md without pc= are the near-field LU at every size (the model's
+        # own default is "hlu" from 10 000 unknowns since D30)
+        comp.update(pc=opt.get("pc", "near"), **{k: (float if k == "pc_tol" else int)(opt[k]) for k in ("pc_tol", "pc_leaf") if k in opt})
     m = hts14.build(n_lines=nl, ne=ne, compress=comp)
     if opt.get("picard"):
         m.jc_newton = False

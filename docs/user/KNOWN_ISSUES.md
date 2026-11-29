@@ -4,6 +4,19 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## Not yet released: `pc="hlu"` is the 2D default of `compress=` from 10 000 unknowns (D30, 2026-11-29)
+
+- **A `Model2D(compress=...)` with 10 000 unknowns or more now takes the hierarchical factorisation as
+  preconditioner** unless `pc=` says otherwise; below, the near-field LU as before (`em2d.model.PC_HLU_FROM`).
+  The owner's decision on the measurements of 0.58.0. **A run above the threshold gives the same result in
+  fewer iterations** (both paths stop on the same true residual; 1e-10 on the block coil), so its iteration
+  and factorisation counts are not those of 0.58.0: `stats["sparse_factorisations"]` is then about one per
+  Newton system. To have the old behaviour: `compress=dict(pc="near")`.
+- **One geometry stands behind the threshold** (the 14 T block coil: slower at 4560 unknowns, 1.8 to 4 times
+  faster at 15 200, 19 times at 45 600). A cross-section on which it does not pay would show in
+  `stats["hlu_factor_s"]` and in `model._hodlr.info()["setup_s"]` being a large part of the run.
+- **`Model3D` is unchanged**: `pc="hlu"` stays an option there (the entry below says why).
+
 ## 0.58.0 (the hierarchical factorisation as preconditioner of the compressed solvers, `compress=dict(pc="hlu")`; D29)
 
 `compress=dict(pc="hlu")` in `Model2D` and `Model3D`: the Newton systems of the compressed path preconditioned
@@ -13,8 +26,8 @@ The default is unchanged. The numbers are in `docs/dev/PERFORMANCE.md`, "The hie
 - **In 2D it is what to use from about 10 000 unknowns** (where `compress=` itself begins to pay): on the 14 T
   block coil the iterations per Newton system are 2.6 / 3.9 to 5.4 / 8.1 at 4560 / 15 200 / 45 600 unknowns
   where the default preconditioner needs 6.8 / 29 to 45 / 240, and the runs are 4 and 19 times faster at the
-  two larger sizes (at 4560 it is slower: 1.6 s against 0.7 s, the compression). It is NOT the default yet:
-  one benchmark geometry has been measured, and the default should change on the owner's word.
+  two larger sizes (at 4560 it is slower: 1.6 s against 0.7 s, the compression). (Since made the default from
+  10 000 unknowns: the entry above.)
 - **What is left of the iterations in 2D is what the preconditioner leaves out:** the Kc(B) term of the
   Jacobian and the iron's low-rank term, as in the default preconditioner. With a constant Kc and no iron a
   new factorisation needs 1 to 2 iterations at any size (`tests/unit/test_hodlr.py`).

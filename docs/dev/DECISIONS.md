@@ -401,3 +401,14 @@ cross-section in 2D, a winding or a cable in 3D): a cut across them meets few un
 **Not done:** volume conductors (`Model3D(volume=)` refuses `pc="hlu"`; `VolumeModel` has no option); single
 precision for the factors (half the memory); threads in the compression. The numbers: `PERFORMANCE.md`,
 "The hierarchical factorisation"; limits: KNOWN_ISSUES.
+
+## D30. `pc="hlu"` is the 2D default of `compress=` from 10 000 unknowns; 3D stays as it is (2026-11-29, B. Auchmann)
+
+Asked after the measurements of D29: "Make pc="hlu" the 2D default of compress=?" The owner: "Yes, 2D default".
+- `Model2D(compress=...)` without `pc=` takes the hierarchical factorisation from `em2d.model.PC_HLU_FROM` =
+  10 000 unknowns and the near-field LU below. The threshold is where it was measured to win (slower at 4560:
+  the one-off compression; 1.8 times faster at 15 200 over three steps, 4 over ten; 19 at 45 600) and where
+  `compress=` itself begins to pay against dense. A `pc=` that is given is kept at any size.
+- One geometry stands behind it (the 14 T block coil). The results do not depend on the choice, only the cost.
+- `Model3D`: no default change. There it pays on a stack that fills a volume and costs a factor of two on a
+  wound coil with contacts (PERFORMANCE.md), and nothing in the model says which of the two a mesh is.

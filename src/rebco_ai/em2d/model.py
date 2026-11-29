@@ -55,6 +55,12 @@ from ._assemble import newton_matrix
 MU0 = 4e-7 * np.pi
 
 
+# From this many unknowns a model built with ``compress=`` takes the hierarchical factorisation as preconditioner
+# unless told otherwise (``compress=dict(pc="near")``). Measured on the 14 T block coil (PERFORMANCE.md): slower at
+# 4560 unknowns (the one-off compression), 1.8 to 4 times faster at 15 200, 19 times at 45 600. Decision D30.
+PC_HLU_FROM = 10000
+
+
 class Cartesian:
     """Sweep the cross-section along z. Every extensive quantity is per unit length."""
 
@@ -196,8 +202,10 @@ class Model2D:
         compress: None for dense matrices (up to roughly ten thousand unknowns: three (N, N) matrices in double
         and one in single precision), or a dict of H-matrix options (tol 1e-7, leaf 64, eta 1.5, kmax 96,
         sym True, threads 1; {} for the defaults): M and the self-field operators are then held compressed and
-        every Newton system is solved by GMRES with a sparse preconditioner (``em2d.compressed``,
-        ``_lin_solve_compressed``, settings in ``krylov_compressed``). Slower than dense where dense fits.
+        every Newton system is solved by GMRES with a preconditioner (``em2d.compressed``,
+        ``_lin_solve_compressed``, settings in ``krylov_compressed``): pc "hlu", a hierarchical factorisation
+        of the whole operator (the default from ``PC_HLU_FROM`` unknowns; pc_tol 1e-3, pc_leaf 128), or "near",
+        a sparse LU of its near field (the default below). Slower than dense where dense fits.
         ``linear = "direct"`` and ``shielded_state`` are not available then.
         aperture: dict(x0, y0, R_ref, npts) for field harmonics (Cartesian only).
         field_ops: False builds no self-field operators (Kc is then evaluated without the self field).
@@ -346,11 +354,14 @@ class Model2D:
         # those of a fresh one, absolute floor of the residual relative to the largest right-hand side of the run
         self.krylov_compressed = dict(basis_bytes=4e8, m_min=60, m_max=400, refresh=40, drift=1.6, dt_change=0.3, atol=1e-12,
                                       sheet_modes="auto", sheet_bytes=1.5e9, always=False)  # always: a new preconditioner for every system
-        # the preconditioner of the compressed path: None (the sparse LU of the near field, with the sheet currents'
-        # far field where it fits) or "hlu" (a hierarchical factorisation of the whole of M, ``_hlu_preconditioner``)
+        # the preconditioner of the compressed path: "hlu" (a hierarchical factorisation of the whole of M,
+        # ``_hlu_preconditioner``) or "near" (held as None: the sparse LU of the near field, with the sheet currents' far
+        # field where it fits). Not given: "hlu" from ``PC_HLU_FROM`` unknowns, "near" below (D30).
         self.pc = None if compress is None else compress.get("pc")
         if self.pc not in (None, "near", "hlu"):
-            raise ValueError(f"compress['pc'] is 'near' (default) or 'hlu', not {self.pc!r}")
+            raise ValueError(f"compress['pc'] is 'near' or 'hlu' (default: 'hlu' from {PC_HLU_FROM} unknowns), not {self.pc!r}")
+        if compress is not None and self.pc is None and self.N >= PC_HLU_FROM:
+            self.pc = "hlu"
         self.pc = None if self.pc == "near" else self.pc
         self.pc_options = {} if compress is None else dict(tol=float(compress.get("pc_tol", 1e-3)), leaf=int(compress.get("pc_leaf", 128)))
         self._hodlr = self._Dxlu = None

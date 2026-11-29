@@ -667,13 +667,14 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
 - **What to watch:** `stats["gmres"] / stats["linear_solves"]` (iterations per Newton system: 14 on the block
   coil at 4560 unknowns, 39 at 15 200, 91 at 45 600) and `stats["gmres_failures"]`, which must be zero; a failure also
   warns. The run report records all of it.
-- **A preconditioner that holds the whole of M: `compress=dict(tol=1e-7, pc="hlu")`.** By default the Newton
+- **The preconditioner: `pc="hlu"` from 10 000 unknowns by default, `pc="near"` below** (DECISIONS D30; either
+  can be asked for: `compress=dict(tol=1e-7, pc="near")`). With "near" the Newton
   systems are preconditioned with the near field of M, and the iterations per system grow with the mesh (the
-  numbers above). With `pc="hlu"` the whole operator is factorised hierarchically (`linalg.hodlr`, DECISIONS
+  numbers above are its). With `pc="hlu"` the whole operator is factorised hierarchically (`linalg.hodlr`, DECISIONS
   D29) and they do not: 3 to 8 per system on the same three meshes, the run 4 times faster at 15 200 unknowns
   and 19 times at 45 600, in less memory (`PERFORMANCE.md`, "The hierarchical factorisation"). The result
-  is the same: it is a preconditioner, and GMRES still stops on the true residual. **Recommended in 2D from
-  about 10 000 unknowns, which is where `compress=` itself begins to pay**; it is not the default yet.
+  is the same: it is a preconditioner, and GMRES still stops on the true residual. Below 10 000 unknowns the
+  one-off compression costs more than it saves (1.6 s against 0.7 s at 4560), hence the threshold.
   `pc_tol` (1e-3) is its one accuracy knob: tighter means fewer iterations and a larger factorisation (1e-4
   at 45 600 unknowns: 100 iterations for 179, 151 MB for 91 MB, the same run time);
   `pc_leaf` (128) is the size of the dense blocks at the bottom. `model._hodlr.info()` gives ranks, memory and
