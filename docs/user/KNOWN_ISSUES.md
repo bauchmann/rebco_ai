@@ -4,6 +4,18 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.77.0 (Project-Rat's MLFMM takes sub-points: `far="mlfmm"` with `needle_far` and with far points; MLFMM_FARFIELD F3)
+
+- **`MlfmmPointOperator(sub=...)` works now**; until 0.76.0 it raised `NotImplementedError`, so `far="mlfmm"` could
+  not be used with `compress=dict(needle_far=q)` nor with triangles that carry far points. The element's own
+  sub-point pairs are subtracted as an exact diagonal at set-up (F3).
+- **Where the own pairs dominate, digits are lost.** The subtraction is exact, but RAT's value of those pairs keeps
+  its rounding (fp32: about 1e-7), amplified by how much they outweigh the rest of the element's potential. For
+  needles and far points the sub-points are as far apart as the neighbours and nothing is lost; a test with
+  sub-points 0.3 um apart in elements cm apart lost to 3e-8 in float64.
+- **The contract now has a test that runs without RAT**: `tests/unit/fake_rat.py` speaks RAT's protocol with the
+  direct sum, so images, scaling, channels and sub-points are checked on every push (to 1e-9). RAT's own accuracy
+  still needs a RAT build (the tests marked `needs_rat`, lxplus only).
 ## 0.76.0 (EXPERIMENTAL `em3d.striated`: BDF2)
 
 - `StriatedSheet(scheme="bdf2")`: second order at a fixed step; at 100 steps per cycle 1e-5 in loss and 4e-4 in
@@ -305,8 +317,8 @@ An option of `Model3D(compress=...)`, never the default (`far="hmat"`). Read bef
 - **Its tests do not run in the pipeline or on the Mac.** `tests/unit/test_linalg_mlfmm.py` is skipped without
   `REBCO_RAT`. It passed 8 of 8 on an lxplus GPU node and on a CPU node (2026-11-29, as reported by the session
   that wrote it); nothing checks it on a push.
-- **Sheets only** (volume and mixed since 0.71.0). `Model3D(volume=)` with `far="mlfmm"` raises `NotImplementedError`; so does `needle_far`
-  (needle sub-points). `tol`, `leaf` and `eta` are ignored for the far field: its accuracy is set by
+- **Sheets only** (volume and mixed since 0.72.0). `Model3D(volume=)` with `far="mlfmm"` raises `NotImplementedError`; so does `needle_far`
+  (needle sub-points; since 0.77.0 it does not). `tol`, `leaf` and `eta` are ignored for the far field: its accuracy is set by
   `far_options=dict(num_exp=..., prec=...)` (num_exp 6 in fp32 gives about 1e-4, which the sheet solver was
   measured to need no better than: `MLFMM_FARFIELD.md` section 4).
 - **A point on a mirror plane is refused** (a zero distance to an image other than the point itself).

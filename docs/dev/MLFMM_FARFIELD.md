@@ -80,6 +80,9 @@ side:
 - **Its own pairs:** `_k` leaves out all of them (a != b included). RAT keeps the a != b ones. That is a known
   diagonal: -sum_{a != b} W_a W_b / |x_a - x_b| per needle, added to the diagonal of `C` at setup. It costs q^2
   per needle.
+- **Built (0.77.0)**, with the diagonal held by the operator rather than added to `C`, so that `C` stays the same
+  for both far fields. F2's scale counts the pairs within an element. The subtraction leaves RAT's rounding of those
+  pairs, amplified where they outweigh the rest of the element's potential; for needles and far points they do not.
 
 **F4. Channels and batching.** `apply` takes (N, k):
 - **Batching:** RAT takes three components per call, so it needs ceil(k / 3) calls. Ordinary sheets have k <= 3.
@@ -328,7 +331,7 @@ has to be built for it. What remains are the six points below; each is a yes / n
    - images as copies of the sources, with their weights;
    - coordinates scaled so that RAT's 1 um mask drops only a point's own pair;
    - a point at zero distance from another image refused;
-   - needle sub-points: their own pairs as a diagonal correction. Not in the prototype, which refuses needles.
+   - needle sub-points: their own pairs as a diagonal correction. Built in 0.77.0 (it was refused before).
 2. **Accuracy (section 4, measured).** e_max about 1e-4 is enough for the sheet solver: SCSC and Pancake3D give
    the same results at tol 1e-4 as at 1e-7. That means RAT's fp32 build at num_exp 5 to 6, with the Krylov forcing
    floor tied to fp32 rounding, not to the truncation.
