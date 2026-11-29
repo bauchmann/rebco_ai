@@ -240,3 +240,41 @@ def test_rri_fits_refuse_outside_their_data_unless_asked():
         assert f.info()["parameters"]["extrapolate"] and f.info()["parameters"]["extrapolated_in_T"]
         assert not make(T_low).info()["parameters"]["extrapolated_in_T"]
     senatore.superox(88.0).ic(B, 0.0)  # between 85 K and Tc the D10 factor stays on
+
+
+def test_senatore_fit_outside_its_range_warns_and_is_never_silent(tmp_path):
+    """DECISIONS D36: the SuperOx fit may be used above 8 T and below 15 K (``extrapolate=True``), with a
+    ``MaterialRangeWarning`` that names the fit, its range and the value asked for, once per fit object, and again
+    for another fit object in the same process (a second run must have it in its report too). Without
+    ``extrapolate=True`` it still raises. Inside the range: no warning, and ``params()`` says so. The values of the
+    fit are not touched by this: the extrapolated Ic equals that of 0.67.0 by construction (no line of ``_lnic`` or of
+    the continuation changed), checked here only for continuity at Bmax."""
+    import warnings
+
+    from rebco_ai.materials import MaterialRangeWarning, senatore
+    from rebco_ai.report import RunReport
+
+    with pytest.raises(ValueError, match="above the fitted range"):
+        senatore.superox(20.0).ic(np.array([9.0]), 30.0)
+    with pytest.raises(ValueError, match="below the fitted range"):
+        senatore.superox(4.5)
+    fit = senatore.superox(20.0, extrapolate=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MaterialRangeWarning)
+        inside = fit.ic(np.array([1.0, 8.0]), 30.0)  # no warning inside the range
+    assert not fit.params()["extrapolated_in_B"] and fit.params()["B_max_requested"] is None
+    with pytest.warns(MaterialRangeWarning, match=r"13708690.*\|B\| = 14 T is above its fitted range \(0-8 T\) at T = 20 K") as rec:
+        out, _ = fit.ic(np.array([1.0, 8.0 * (1 + 1e-9), 14.0]), 30.0), fit.ic(np.array([12.0, 16.0]), 30.0)  # the second call: not said twice
+    assert len(rec) == 1
+    assert fit.params()["extrapolated_in_B"] and fit.params()["B_max_requested"] == 16.0
+    assert out[1] == pytest.approx(inside[1], rel=1e-6) and 0.0 < out[2] < out[1]
+    for _ in range(2):  # every new fit object says it, whatever Python has already shown
+        with pytest.warns(MaterialRangeWarning, match="above its fitted range"):
+            senatore.superox(20.0, extrapolate=True).ic(np.array([10.0]), 0.0)
+        with pytest.warns(MaterialRangeWarning, match=r"T = 4.5 K is below its fitted range \(15-85 K\)"):
+            cold = senatore.superox(4.5, extrapolate=True)
+    assert cold.params()["extrapolated_in_T"]
+    with RunReport("range_warning", purpose="unit test: the range warning in the run report", path=tmp_path / "r.html") as rep:
+        senatore.superox(20.0, extrapolate=True).ic(np.array([10.0]), 0.0)
+    assert any(w["category"] == "MaterialRangeWarning" and "above its fitted range" in w["message"] for w in rep.rec["warnings"])
+    assert "above its fitted range" in (tmp_path / "r.html").read_text()

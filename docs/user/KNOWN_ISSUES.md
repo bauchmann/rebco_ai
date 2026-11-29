@@ -4,6 +4,22 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.68.0 (the SuperOx and FFJ fits outside their data warn; D36)
+
+- `senatore.SenatoreFit(extrapolate=True)` (and so `senatore.superox(...)`, `senatore.ffj(...)`) gives a
+  `MaterialRangeWarning` when it is used outside its data: below the lowest fitted temperature when it is made,
+  above `Bmax` at the first such evaluation, once per fit object. It names the fit, the range and the value. The
+  run report lists it; `params()` has `extrapolated_in_B` and `B_max_requested`. **Until 0.67.0 the only trace of a
+  run above 8 T was the flag `extrapolate=True` among the parameters.**
+- No value of any fit changes. Without `extrapolate=True` the fit raises as before.
+- The first field named is the one of the first evaluation above the range, not the largest of the run: read
+  `B_max_requested` after the run for that (the report's material entry is written before the run and does not
+  have it).
+- **How wrong the continuation is** (the class text, measured by hiding data): above the range in field 20 to 40 %
+  over a factor of 2.7; below it in temperature 4 % over 10 K and 8 % over 15 K on average, always too high.
+- `PrachtFit(extrapolate=True)` does not warn yet.
+- Expect the warning from runs that touch the edge: a field of 8.03 T is outside.
+
 ## 0.67.0 (`pc="hlu"` could damage the process's memory on Apple Silicon (a defect of Apple's Accelerate); its compression is compiled)
 
 - **Every version from 0.58.0 to 0.66.0, on a Mac whose numpy and scipy are built on Accelerate: a run with
@@ -510,10 +526,10 @@ such places be known. They are, in `rebco_ai.materials` as of this version (`sen
 | `sheet.PowerLawFitN`, n value | `nmin` to `nmax` (3 to 60) | n is held at the limit; `n_clipped` / `n_seen` count how often | where the count is large the creep rate is the limit's, not the data's |
 | `sheet.PowerLaw`, above `xmax` Kc (3 Kc) | | continued as a straight line (not a clamp; for Newton iterates only) | |
 | `bh.BHCurve` | the table's B | beyond the last point continued with the last segment's slope (not held) | deep saturation: check the last points of the curve |
-| `senatore.SenatoreFit`, Ic below the lowest fitted temperature (15 K SuperOx, 20 K FFJ; 4.2 K for the extended fits) | the fitted nodes | raises unless `extrapolate=True`; then continued with the log-rate of the two lowest nodes (not a clamp). `t_extrap="clamp"` holds the lowest node's Ic: opt-in, in `params` | a run below the data: see the measured extrapolation errors in the class text |
+| `senatore.SenatoreFit`, Ic below the lowest fitted temperature (15 K SuperOx, 20 K FFJ; 4.2 K for the extended fits) | the fitted nodes | raises unless `extrapolate=True`; then continued with the log-rate of the two lowest nodes (not a clamp), with a `MaterialRangeWarning` since 0.68.0 (D36). `t_extrap="clamp"` holds the lowest node's Ic: opt-in, in `params` | a run below the data: see the measured extrapolation errors in the class text |
 | `senatore.SenatoreFit`, **n below the lowest temperature of the n data** | the n data | **the n model's temperature terms are held at that temperature** (n still follows Ic). Said in the source notes of the EXTENDED fits; for every fit since 0.59.0 also in `params()["n_T_held"]` (and so in `info()` and the run report), which was not recorded before | a 4.2 K run on a plain fit: the creep rate uses the 15 K (SuperOx) or 20 K (FFJ) temperature dependence |
 | `senatore.SenatoreFit`, above the highest fitted temperature (85 K) | up to 85 K | default `t_high="tc"`: Ic continued to zero at Tc = 88.2 K (not a clamp), n held at its 85 K value up to Tc and 1 above, said in its text. `t_high="hold"` holds Ic at its 85 K value and never reaches zero: opt-in | a quench past 85 K with `t_high="hold"`: the tape never goes normal |
-| `senatore.SenatoreFit`, above `Bmax` (8 T; up to 19 T on the extended fits) | 0 to `Bmax` | raises unless `extrapolate=True`; then a power law in B with a minimum slope (not a clamp) | |
+| `senatore.SenatoreFit`, above `Bmax` (8 T; up to 19 T on the extended fits) | 0 to `Bmax` | raises unless `extrapolate=True`; then a power law in B with a minimum slope (not a clamp), with a `MaterialRangeWarning` since 0.68.0 (D36) | a run to 14 T: 20-40 % over a factor 2.7 in field |
 | `pracht.PrachtFit`, Ic outside the fitted T or B | the fit's `T_range`, 0 to `B_range` | raises unless `extrapolate=True`; then the closed form's own continuation (not a clamp) | |
 | `pracht.PrachtFit`, **n with `extrapolate=True` outside the fitted temperatures** | the fit's `T_range` | **the n fit is evaluated at the nearest end of the range**: at 4.2 K the FFJ fit gives the same n as at 20 K for the same Kc (17.0 at 300 kA/m, checked). Said in its text and in `params()["n_T_held"]` since 0.59.0; before, the text said only "the form's own continuation" | as the `SenatoreFit` row above |
 | `senatore.components`, `pracht.ic_per_width`: (1 - B / B_irr) | below the irreversibility field | held at 0: Ic is zero above B_irr, which is the physics (as `fleiter_jc`) | |

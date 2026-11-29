@@ -16,6 +16,7 @@ class SelfFieldMismatchWarning(UserWarning):
 
 
 class MaterialRangeWarning(UserWarning):
-    """A material law evaluated where it has no data and holds its edge value (DECISIONS D30): so far the thermal
-    conductivity of Hastelloy above 200 K. Python shows it once per place in the code that triggers it; filter it
+    """A material law evaluated where it has no data and holds its edge value or continues it (DECISIONS D30,
+    D36): the thermal conductivity of Hastelloy above 200 K (Python shows that once per place in the code that
+    triggers it); a ``SenatoreFit`` above its Bmax or below its lowest temperature (once per fit object). Filter it
     with ``warnings.simplefilter("ignore", MaterialRangeWarning)`` once that is understood."""

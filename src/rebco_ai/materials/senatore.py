@@ -157,6 +157,13 @@ class SenatoreFit(Documented):
                 "15 K on average, more in the ab plane); see SenatoreFit."
             )
         self.source = source
+        self._warned_B, self.B_max_requested = False, 0.0
+        if T < self._Tg[0]:  # permitted, never silent (DECISIONS D36)
+            self._range_warning(
+                f"T = {T:g} K is below its fitted range ({self._Tg[0]:g}-{self._Tg[-1]:g} K): Ic is continued downwards "
+                f"(t_extrap={t_extrap!r}), not data. Measured by hiding nodes: too high by about 4 % over 10 K and 8 % over "
+                "15 K on average, more in the ab plane."
+            )
         self.Tc = float(self.Tc_n if Tc is None else Tc)
         self.p_tc = float(p_tc)
         T_fit = float(self._Tg[-1])
@@ -177,9 +184,21 @@ class SenatoreFit(Documented):
         # the n model is used inside the range of the n DATA only: below it, its temperature terms are held
         self._Tn = min(max(self.T, self.T_data_min), self._Tg[-1])
 
+    def _range_warning(self, text):
+        """A ``MaterialRangeWarning`` that names the fit. Given with a registry of its own, so that Python does not
+        swallow it as a repetition when a second run in the same process meets the same text: every run's report
+        must have it (the report records the warnings raised while it is open)."""
+        import warnings
+
+        from . import MaterialRangeWarning
+
+        title = (self.source.url or self.source.citation[:80]) if self.source is not None else "no source stated"
+        warnings.warn_explicit(f"SenatoreFit ({title}; {self.kind}) is used OUTSIDE its data. {text}", MaterialRangeWarning, __file__, 0, registry={})
+
     def params(self):
         return dict(T=self.T, s_T=self.s_T, n_layers=self.nl, f2f=self.f2f, extrapolate=self.extrapolate,
-                    extrapolated_in_T=bool(self.T < self._Tg[0]), t_extrap=self.t_extrap,
+                    extrapolated_in_T=bool(self.T < self._Tg[0]), extrapolated_in_B=bool(self.B_max_requested > self.Bmax),
+                    B_max_requested=self.B_max_requested if self.B_max_requested > self.Bmax else None, t_extrap=self.t_extrap,
                     borrowed_below_K=self.T_data_min if self.constraint else None,
                     borrowed_above_T=float(self.constraint["B_ref"]) if self.constraint else None,
                     t_high=self.t_high, Tc=self.Tc, p_tc=self.p_tc, Bmax=self.Bmax, c_kind=self.c_kind,
@@ -219,6 +238,14 @@ class SenatoreFit(Documented):
                 f"|B| = {B.max():g} T is above the fitted range (0-{self.Bmax:g} T). There is no data there. "
                 "extrapolate=True continues the fit by a power law in B (errors of 20-40 % over a factor 2.7 "
                 "in field); see SenatoreFit."
+            )
+        self.B_max_requested = max(self.B_max_requested, float(B.max()))
+        if not self._warned_B:  # permitted, never silent (DECISIONS D36): once per fit object
+            self._warned_B = True
+            self._range_warning(
+                f"|B| = {B.max():g} T is above its fitted range (0-{self.Bmax:g} T) at T = {self.T:g} K: Ic is continued by "
+                "a power law in B, not data (errors of 20-40 % over a factor 2.7 in field, measured by hiding data). Said "
+                "once per fit; params()['B_max_requested'] has the largest field asked for."
             )
         v = self._lnic(np.minimum(B, self.Bmax), th)
         v1 = self._lnic(np.full(B.shape, 0.9 * self.Bmax), th)

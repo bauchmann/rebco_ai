@@ -590,3 +590,21 @@ FCC-ee MDI. The choices, taken as recommended, with what was rejected. Code: `em
    exponentially with the distance in element lengths (a lattice of line sources): order k at k lengths is within
    3e-3 in the Cartesian metric and 2e-4 in the axisymmetric one, order 8 at 8 lengths at 5e-9 to 2e-6; at 2
    lengths order 8 is wrong by factors of 330 to 2e10. Default as in 3D: order k from k element lengths.
+
+## D36. The SuperOx fit outside its range: permitted, with a warning (2026-11-29, B. Auchmann)
+
+Asked what a run above 8 T or below 15 K may do with the SuperOx fit (data: 15 to 85 K, 0 to 8 T; a 14 T magnet
+at 4.5 K or 20 K is outside), the owner, in the coordinating session: "give a warning, but permit the
+extrapolation to be used."
+- The extrapolation is the fit's own continuation, unchanged (`SenatoreFit(extrapolate=True)`: a power law in B
+  above `Bmax`, the log-rate of the two lowest nodes below the lowest temperature). No number of any fit changes.
+- It is never silent: a `MaterialRangeWarning` naming the fit (its DOI and kind), its range and the value asked
+  for; for the temperature when the fit is made, for the field at the first evaluation above `Bmax`, once per
+  fit object. The run report has it among the warnings raised during the run, and `params()` carries
+  `extrapolated_in_T`, `extrapolated_in_B` and `B_max_requested`.
+- **Not changed, and so recorded as this session's reading of the decision:** without `extrapolate=True` the fit
+  still raises outside its data. "Permit" is taken as "a run may ask for it", not as "it happens by default": a
+  default that extrapolates would let a run leave the data without anyone having asked.
+- It applies to every `SenatoreFit` (SuperOx and FFJ, raw, corrected and extended). `PrachtFit` has the same
+  flag and no warning yet.
+
