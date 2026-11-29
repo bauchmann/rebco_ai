@@ -277,7 +277,7 @@ fixed, rerun pending). The 1e6 jobs are still out.
 What it says:
 - **This is a far bigger gain than for the inductance.** The tree is not a fast competitor at the accuracy Kc(B)
   needs: at theta 0.1 (about 2e-4) its cost grows faster than N log N, from 40 ms at 1e4 to 7 to 9 s at 3e5.
-- **On the CPU alone, RAT is 3 to 13 times faster than the tree from about 3e4 points** (from 1e4 on the pancake),
+- **On the CPU alone, RAT is 2.5 to 19 times faster than the tree from about 3e4 points** (from 1e4 on the pancake),
   and equal or slower only at 1e4 on the stacked tapes.
 - **On a GPU, RAT is 30 to 1500 times faster than the tree:** 5 to 15 ms from 3e4 to 3e5 points, nearly flat
   in N. The field evaluation was 14 to 18 % of a wound-coil run and 45 to 72 % of a stacked-tape run with Kc(B)
