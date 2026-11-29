@@ -31,3 +31,9 @@ long, thin triangles" (2026-11-06, htsbem commit 666d327), which was written so 
 re-implemented without the code. No htsbem source file is in this repository; the compiled implementation here
 follows the description's formulas and its reference implementation's logic. The authors state that the method is
 checked numerically, not proven, and ask that it be described so and that htsbem be credited where it is used.
+
+## Project-Rat's MLFMM (`src/rebco_ai/linalg/mlfmm.py`, `docs/dev/profile_3d/rat_bench.cpp`)
+
+Nothing of Project-Rat (gitlab.com/Project-Rat, MIT) is copied into this repository. `rat_bench.cpp` is our own
+driver, which links rat-common and rat-mlfmm when it is built by `docs/dev/profile_3d/rat_build.sh`;
+`linalg.mlfmm` talks to that program as a separate process (DECISIONS D34).

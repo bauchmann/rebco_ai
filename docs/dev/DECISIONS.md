@@ -531,3 +531,21 @@ without a check-in, with what was rejected. Code: `em3d.derivatives`, `kernels.s
    has to deliver for it: the local expansion's coefficients at the targets to degree order + 1, of four scalar
    channels (it exposes first derivatives only today, and no local expansions). `point_sum` is the reference
    implementation and the test. RAT is not bound here.
+
+## D34. Project-Rat's MLFMM as a far field: the six points of `MLFMM_FARFIELD.md` section 7 agreed (2026-11-29, B. Auchmann)
+
+The owner: "yes to all six points in section 7". Agreed, as written there:
+1. the contract: images as weighted source copies, coordinates scaled past RAT's 1 um mask, a zero distance to
+   another image refused, needle sub-points as a diagonal correction;
+2. accuracy: e_max about 1e-4 is enough for the sheet solver (fp32, num_exp 5 to 6), the Krylov forcing floor
+   tied to fp32 rounding;
+3. `compress=dict(far="mlfmm")` on the GPU above about 3e4 points, chosen by `far="auto"`; the H-matrix stays
+   the CPU path and the default; sheets first, the volume and mixed operators later with the same contract;
+4. an optional extension package linking RAT (MIT, linked, not copied), built from `rat_build.sh`'s archive on
+   lxplus, a CPU-only RAT build in CI for the contract tests, listed in `THIRD_PARTY.md`; it replaces the
+   prototype's pipe to a RAT process;
+5. `pc="hlu"` unchanged, its memory at 1e5 to 1e6 to be measured before it is offered with an MLFMM far field;
+6. the field for Kc(B) by RAT on its own threshold (section 6b), the iron's boundary-element products behind
+   the same switch (section 6a); field derivatives are another session's work (D33).
+
+The prototype on `claude/mlfmm-nearfield-draft` may be merged as an option; it is not the default.

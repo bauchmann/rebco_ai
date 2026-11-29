@@ -775,6 +775,11 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   of two on a wound coil with contacts: read KNOWN_ISSUES before using it there. For a winding, `model.pc_coords = turn_coordinate_per_node`
   (set before the first step) makes its cuts follow the tape: cheaper factors, a slower one-off compression;
   measured, it pays only on long runs (KNOWN_ISSUES).
+- **The far field by Project-Rat's MLFMM (3D sheets, a prototype since 0.63.0, DECISIONS D34):**
+  `Model3D(compress=dict(far="mlfmm", far_options=dict(num_exp=6, prec="fp32", device="gpu")))` replaces the
+  H-matrix product of the far field and nothing else. It needs a RAT build (`far_options["rat"]` or `REBCO_RAT`;
+  on lxplus `docs/dev/profile_3d/with_rat.py` sets it up) and is meant for a GPU above about 3e4 points. The
+  default stays `far="hmat"`. Limits: KNOWN_ISSUES 0.63.0.
 
 ## A source field from a table
 

@@ -4,6 +4,7 @@ with heat, against FiQuS's own results.
     python pancake3d.py [n_az=30] [n_z=4] [turns=40] [defect=0] [t_end=60] [dt=0.5] [nf=2] [pcf=0.5]
                         [out=pancake3d.csv] [report=pancake3d.html] [kcn=0|1] [kctol=1e-5] [notch=0] [tubes=0] [rule=classic]
                         [pc=hlu] [pc_tol=1e-3] [pc_leaf=128] [cuts=turns] [tol=1e-7: the far field's H-matrix tolerance]
+                        [far=mlfmm nexp=6 prec=fp32 device=gpu: RAT's MLFMM, a prototype, through with_rat.py]
 
 n_az, n_z: elements per turn and across the tape (FiQuS: 60 and 8). defect: length in turns of the stretch
 without critical current from turn 10 of the first pancake, acting from the start as in FiQuS's run (0: the
@@ -27,7 +28,7 @@ t_end, dt, nf, pcf = float(opt.get("t_end", 60.0)), float(opt.get("dt", 0.5)), f
 t0 = time.perf_counter()
 notch, tubes = float(opt.get("notch", 0.0)), bool(int(opt.get("tubes", 0)))  # notch=0.016667 (1/60 turn) and tubes=1: FiQuS's terminals
 pc = dict(pc=opt["pc"], **{k: (float if k == "pc_tol" else int)(opt[k]) for k in ("pc_tol", "pc_leaf") if k in opt}) if "pc" in opt else {}  # pc=hlu: linalg.hodlr
-model, info = P3.build(n_az=n_az, n_z=n_z, turns=turns, defect=defect, notch=notch, compress=dict(pc_factor=pcf, **pc, **({"tol": float(opt["tol"])} if "tol" in opt else {})), near_factor=nf, field=dict(near_factor=nf),
+model, info = P3.build(n_az=n_az, n_z=n_z, turns=turns, defect=defect, notch=notch, compress=dict(pc_factor=pcf, **pc, **({"tol": float(opt["tol"])} if "tol" in opt else {}), **({"far": opt["far"], "far_options": dict(num_exp=int(opt.get("nexp", 6)), prec=opt.get("prec", "fp32"), device=opt.get("device", "gpu"))} if opt.get("far") == "mlfmm" else {})), near_factor=nf, field=dict(near_factor=nf),
                        pair_rule=opt.get("rule", "classic"))  # rule=extruded: kernels.needles for the pairs that share a vertex
 model.krylov_compressed["ordering"] = "symmetric"
 if opt.get("cuts") == "turns":  # pc=hlu bisecting by pancake and turn number instead of by planes in space

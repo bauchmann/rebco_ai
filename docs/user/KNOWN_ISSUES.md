@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.63.0 (Project-Rat's MLFMM as the far field of the 3D sheet operator: `compress=dict(far="mlfmm")`, a prototype; D34)
+
+An option of `Model3D(compress=...)`, never the default (`far="hmat"`). Read before using it:
+
+- **It needs a build of Project-Rat that the package does not ship or build.** `far_options=dict(rat=".../run_rat.sh")`
+  or the environment variable `REBCO_RAT`; without one the model raises at construction. The recipe is for lxplus
+  (`docs/dev/RAT_BUILD.md`, `docs/dev/profile_3d/rat_build.sh`, `with_rat.py`); there is no Mac build.
+- **Its tests do not run in the pipeline or on the Mac.** `tests/unit/test_linalg_mlfmm.py` is skipped without
+  `REBCO_RAT`. It passed 8 of 8 on an lxplus GPU node and on a CPU node (2026-11-29, as reported by the session
+  that wrote it); nothing checks it on a push.
+- **Sheets only.** `Model3D(volume=)` with `far="mlfmm"` raises `NotImplementedError`; so does `needle_far`
+  (needle sub-points). `tol`, `leaf` and `eta` are ignored for the far field: its accuracy is set by
+  `far_options=dict(num_exp=..., prec=...)` (num_exp 6 in fp32 gives about 1e-4, which the sheet solver was
+  measured to need no better than: `MLFMM_FARFIELD.md` section 4).
+- **A point on a mirror plane is refused** (a zero distance to an image other than the point itself).
+- **RAT runs as a separate process and the vectors cross a pipe**, each image a full copy of the sources. Measured
+  with these costs in: the SCSC cable (14 112 triangles) 217 s against 426 s with the H-matrix on a GPU, on
+  different node types, the same loss and Newton count. Below about 3e4 points expect no gain. The pipe is to be
+  replaced by an extension package (D34, point 4).
+- The field for Kc(B) and the iron do NOT use RAT yet (D34, point 6: agreed, not built).
+
 ## 0.62.0 (the field and its derivatives to order 8 at points: `field_derivatives`; D33)
 
 `Model3D.field_derivatives`, `VolumeModel.field_derivatives` and `em3d.derivatives` give B and all its spatial

@@ -350,6 +350,20 @@ GPU memory on short runs is a polled lower bound or missing; the 1e6 rows ran on
 Timings are single jobs, not repeats: the product time of the same H-matrix configuration varied by about 20 %
 between two jobs on the same node type (sphere 1e5, tol 1e-5: 482 and 570 ms).
 
+## RAT's MLFMM as the far field of whole runs (`compress=dict(far="mlfmm")`, 0.63.0, D34)
+
+Measured on lxplus by the session that wrote the prototype (2026-11-29; `MLFMM_FARFIELD.md`, "Status of the
+prototype"); RAT as a separate process, vectors over a pipe, fp32, num_exp 6. Not re-measured at the merge: the
+Mac has no RAT build.
+
+| Case | far="mlfmm" on a GPU (H100) | far="hmat", tol 1e-7 | Result |
+|---|---|---|---|
+| SCSC cable, AC loss at 50 mT, 14 112 triangles, 3 periodic images | 217 s (set-up 11.6 s), 654 Newton / 4517 GMRES, 0 failed | 426 s on a GPU (A100), 617 to 683 s on the CPU, 654 / 4538 | loss 1.3765e-3 J/m per cycle both |
+| Pancake3D with heat, 19 200 triangles | 494 s, 187 Newton / 1916 GMRES, 0 failed; operator 345 MB | 611 s on a CPU node, 190 / 1737; 737 MB | the FiQuS table the same but Bz0 at 25 s (-329.86 against -329.85 mT) |
+
+The node types differ between the columns, so the factors are node and code together. Without `far=` nothing
+changes: the default path is the same code as in 0.62.0.
+
 ## Kc on a subset of the elements (0.61.0)
 
 `Model3D.kc_on` against `update_kc`, 7200 triangles, the signed SuperOx fit at 15 K, the field per triangle given
