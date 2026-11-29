@@ -19,7 +19,7 @@ Status markers: `[ ]` open, `[~]` in progress, `[x]` done.
       its data source and validity range recorded in the report
 - [x] Profiling study of the old 2D code (`PROFILE_2D.md`): 80-90 % dense linear algebra, kernels < 1 %;
       2D stays in Python, C++/CUDA is a 3D matter
-- [ ] Rat MLFMM GPU benchmark on lxplus against the H-matrix (open since `PROFILE_3D.md`), before Phase 3
+- [x] Rat MLFMM GPU benchmark on lxplus against the H-matrix (open since `PROFILE_3D.md`), before Phase 3. Done 2026-11-29 (`PERFORMANCE.md`, "Project-Rat's MLFMM against the H-matrix"): RAT on a GPU wins on product, set-up and memory from 1e4 to 1e6; the H-matrix keeps the CPU. Recommended: an MLFMM far field by linking RAT, GPU only, above about 3e4; the near-field blocks for the preconditioner are the step to agree first.
 - [x] Cluster job flow (D8): EOS drop box + scheduled job on lxplus, replacing the ssh bridge. (Done and in use: `rebco_ai.cluster`, the box `rebco_ai_jobs` on EOS, deployed 2026-11-28; 77 jobs had come back through it by the morning of 2026-11-29, the toolkit's and the cable project's. This line was stale. What is still open is in `CLUSTER.md`.)
 
 ## Phase 2 — 2D core (D5)

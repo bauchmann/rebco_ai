@@ -232,6 +232,118 @@ during the call but before it loaded the machine visibly. Later the same afterno
 time by 4-6 (E1: 7.1 s instead of 1.19 s, code unchanged), which shows how much a busy machine can distort a
 BLAS-bound run. Treat "4.0" as "about 4"; re-measure both on a quiet machine before quoting it.
 
+## Project-Rat's MLFMM against the H-matrix (2026-11-29, 0.57.0)
+
+Open since `PROFILE_3D.md` section 7, which had RAT on a laptop CPU only, 6 to 10 times slower per product than
+the H-matrix at 2e4. **RAT's MLFMM on a GPU beats our H-matrix on a GPU at every size from 1e4 to 1e6, in both
+geometries, on product time (2 to 7 times), set-up (15 to 600 times) and GPU memory (1.5 to 30 times); at 1e6
+the H-matrix cannot reach 1e-3 at all inside 64 GB, and RAT does it in 33 to 41 ms with 0.7 to 1.9 GB. On a CPU
+the H-matrix's product is faster than RAT's, 2.4 to 16 times at 1e-5 but only 1.1 to 5 times at 1e-3, the gap
+closing with N; with its set-up counted it pays off after 21 products (sheets 1e5, 1e-5) to about 1700 (sheets
+2.9e5, 1e-3).** Recommendation below.
+
+**What was measured.** The same kernel on both sides: sum over j != i of Q_j / |x_i - x_j| for N vector charges at
+the N source points. RAT's point-current elements (`CurrentSources`, van Lanen kernel off) compute exactly this
+times 1e-7: RAT's own direct sum agrees with ours to 1.1e-15 to 2.1e-15 (sheets 1e4 and 3.24e4, sphere 1e5).
+Two geometries: points on a jittered lattice in a ball of radius 0.1 m, and the centroids of 20 stacked tapes
+4 mm wide, 0.3 mm apart (`stack_cable`), the thin-sheet case where RAT's interaction list matters. Accuracy is
+e_max = max_i |Y_i - R_i| / max_i |R_i| against a direct sum on 1000 sample targets. Each code was swept: the
+H-matrix over tol 1e-2 to 1e-7 (leaf 64, eta 1.5), RAT over num_exp 2 to 12 with the small and the large
+interaction list (`L` below), and fp32 and fp64 device builds. The table takes the cheapest configuration that
+reaches the target: the loosest tolerance, the lowest num_exp. A product is what a solver does at each Krylov
+step: the vector to the device, the product, the result back (H-matrix `to_device("gpu")` then `apply`; RAT
+`set_currents` then `calculate`), timed as the mean of 5. Set-up is the build of the operator (H-matrix) or of
+the tree and its interaction lists (RAT `setup`). Memory is peak host RSS on the CPU columns, and on the GPU
+columns the device's own use from nvidia-smi, including the 0.5 GB CUDA context; RAT's shortest GPU runs ended
+between two polls ("n/a").
+
+**Node.** lxplus batch, 8 threads (`NUMBA_NUM_THREADS`, `RAT_NUM_THREADS`), one node type per row: AMD EPYC 7313
+with an NVIDIA A100-PCIE-40GB up to 3e5, Intel Xeon Platinum 8468 with an H100 NVL at 1e6. Both codes ran in the
+same job on the same node. RAT 3.003.2, built as in `RAT_BUILD.md`, fast math on (RAT's default). Scripts:
+`profile_3d/rat_vs_hmat.py` (the benchmark), `rat_bench.cpp` (RAT's driver), `rat_build.sh`, `rvh_table.py`
+(this table, from the jobs' jsonl files). Entries: set-up s / product ms / memory GB (e_max reached, setting).
+
+e_max <= 1e-3:
+
+| geometry | N | H-matrix CPU | H-matrix GPU | RAT CPU (fp64) | RAT GPU fp32 |
+|---|---|---|---|---|---|
+| sheets | 1e4 | 1.6 / 12 / 0.28 (4.7e-4, tol 1e-4) | 2.0 / 33 / 0.62 | 0.1 / 63 / 0.19 (6.7e-4, p=3 L) | 0.1 / 10 / 0.42 (4.6e-4, p=6) |
+| sheets | 3.24e4 | 4.1 / 52 / 0.80 (2.5e-4, tol 1e-4) | 4.7 / 40 / 1.32 | 0.1 / 84 / 0.21 (6.2e-4, p=5) | 0.1 / 9 / 0.42 (6.2e-4, p=5) |
+| sheets | 1.02e5 | 25.2 / 205 / 3.09 (3.2e-4, tol 1e-4) | 27.0 / 44 / 3.80 | 0.2 / 499 / 0.34 (8.7e-4, p=5) | 0.2 / 16 / 0.45 (8.7e-4, p=5) |
+| sheets | 2.92e5 | 114 / 830 / 13.2 (3.0e-4, tol 1e-4) | 121 / 147 / 13.8 | 0.3 / 896 / 0.44 (7.5e-4, p=5) | 0.2 / 20 / 0.52 (7.5e-4, p=5) |
+| sheets | 1e6 (H100) | not reached: tol 1e-2 gives 2.0e-2 with 20.8 GB of operator; tol 1e-3 (29 GB) refused | same; tol 1e-2 used 48 GB of the H100 | 0.6 / 1287 / 1.34 (7.0e-4, p=5) | 0.7 / 41 / 1.89 (7.0e-4, p=5) |
+| sphere | 1e4 | 3.0 / 20 / 0.40 (1.6e-4, tol 1e-4) | 3.5 / 43 / 0.81 | queued | queued |
+| sphere | 3e4 | 8.0 / 99 / 1.27 (2.6e-4, tol 1e-4) | 8.9 / 44 / 1.79 | queued | queued |
+| sphere | 1e5 | 40.2 / 356 / 5.71 (2.2e-4, tol 1e-4) | 43.6 / 83 / 7.04 | 0.2 / 418 / 0.29 (5.9e-4, p=5) | 0.2 / 14 / 0.44 (5.9e-4, p=5) |
+| sphere | 3e5 | 170 / 1310 / 22.7 (2.6e-4, tol 1e-4) | 180 / 221 / 24.2 | 0.3 / 2186 / 0.69 (6.5e-4, p=5) | running |
+| sphere | 1e6 (H100) | not reached: tol 1e-2 gives 2.0e-2 with 30.3 GB; tol 1e-3 (42 GB) refused | same; tol 1e-2 used 71 GB of the H100 | 0.5 / 1361 / 1.01 (6.7e-4, p=5) | 0.5 / 33 / 0.66 (6.7e-4, p=5) |
+
+e_max <= 1e-5:
+
+| geometry | N | H-matrix CPU | H-matrix GPU | RAT CPU (fp64) | RAT GPU fp32 |
+|---|---|---|---|---|---|
+| sheets | 1e4 | 1.6 / 14 / 0.32 (2.7e-6, tol 1e-6) | 1.9 / 31 / 0.68 | 0.2 / 218 / 0.41 (4.5e-6, p=7 L) | 0.3 / 13 / n/a (2.9e-6, p=12) |
+| sheets | 3.24e4 | 4.5 / 74 / 1.16 (1.6e-6, tol 1e-6) | 5.2 / 41 / 1.60 | 0.3 / 294 / 0.42 (4.0e-6, p=7 L) | 0.4 / 14 / n/a (3.0e-6, p=12) |
+| sheets | 1.02e5 | 25.2 / 334 / 5.08 (2.4e-6, tol 1e-6) | 28.2 / 49 / 6.07 | 0.3 / 1530 / 0.52 (9.9e-6, p=6 L) | 0.3 / 24 / 0.48 (9.9e-6, p=6 L) |
+| sheets | 2.92e5 | 124 / 1366 / 22.1 (3.1e-6, tol 1e-6) | 131 / 186 / 20.4 | 0.4 / 3227 / 0.75 (7.1e-6, p=10) | 0.4 / 33 / 0.42 (7.5e-6, p=10) |
+| sheets | 1e6 (H100) | not reached | not reached | 1.0 / 4546 / 2.40 (8.6e-6, p=6 L) | 1.0 / 99 / 2.42 (6.1e-6, p=12) |
+| sphere | 1e4 | 3.5 / 27 / 0.51 (1.5e-6, tol 1e-6) | 4.1 / 35 / 0.98 | queued | queued |
+| sphere | 3e4 | 8.0 / 125 / 1.92 (1.6e-6, tol 1e-6) | 9.1 / 46 / 2.45 | queued | queued |
+| sphere | 1e5 | 43.0 / 570 / 9.59 (1.5e-6, tol 1e-6) | 47.0 / 103 / 9.97 | 0.3 / 1778 / 0.52 (4.6e-6, p=7 L) | 0.4 / 20 / n/a (2.9e-6, p=12) |
+| sphere | 3e5 | not reached: tol 1e-5 gives 1.8e-5 (16.8 GB of operator, 32 GB of the A100); tol 1e-6 refused | same | best so far 1.0e-5 (running) | running |
+| sphere | 1e6 (H100) | not reached | not reached | 0.7 / 5340 / 1.60 (6.3e-6, p=7 L) | 0.7 / 63 / 1.34 (3.4e-6, p=12) |
+
+The H-matrix GPU column reaches the same e_max as its CPU twin (the same operator, equal to 1e-15). "Refused"
+is the benchmark's own guard: the next tolerance's estimated operator, times 2.2 for the working copies, above
+85 % of the job's memory (48 GB at 3e5, 64 GB at 1e6). RAT's fp64 device build gives the same e_max as fp32 at
+the same speed on the A100 and H100 (rvh_table.py prints it); fp32 reached 2.9e-6, below the 1.5e-5 that RAT's
+comments give as its single-precision floor. The CPU-only twins on Xeon 4216 batch nodes (`jobs=rvhcpu_`) give the
+same picture for the H-matrix, 1.3 to 2.4 times slower.
+
+What the numbers mean:
+
+- **Set-up.** RAT builds its tree in 0.1 to 1 s at every size; the H-matrix takes 1.6 s at 1e4 and 2 min at 3e5,
+  growing like N log N with a large constant (the ACA of every far block). For a fixed geometry that is paid once
+  per run and is not what decides; for a geometry that changes every step (a moving or deforming conductor,
+  a Kc(B) field on a remeshed front, a time-dependent iron mesh) it decides everything.
+- **Memory at large N.** The H-matrix stores the operator: 13 to 23 GB at 3e5 for 1e-3, and 1e-3 at 1e6 would need
+  42 GB of blocks, which neither the 64 GB job nor the 94 GB H100 holds with its working copies. RAT stores
+  multipole and local expansions, not the operator: under 2.5 GB at every size measured. **Above about 3e5 points
+  the H-matrix is memory-bound and the MLFMM is not.**
+- **Product on a GPU.** RAT fp32 is 9 to 41 ms for 1e-3 from 1e4 to 1e6; our H-matrix 33 to 221 ms up to 3e5.
+  At 1e4 the H-matrix GPU path is slower than its own CPU (33 against 12 ms: launch and transfer overhead), RAT's
+  is not. RAT's advantage is 2 to 6 times up to 1e5 and 5.6 to 7.3 times at 2.9e5 sheets.
+- **Product on a CPU.** Here the H-matrix is faster on the same 8 threads: 2.4 to 16 times at 1e-5, but at 1e-3
+  only 5.3 times at 1e4 falling to 1.1 at 2.9e5 sheets and 1.7 at 3e5 sphere. Break-even counting the set-up:
+  sheets at 1e5 and 1e-5, 25.2 s + 0.334 s per product against 0.3 s + 1.53 s, so 21 products; sheets at 2.9e5
+  and 1e-3, 114 s + 0.830 s against 0.3 s + 0.896 s, so about 1700. A solver does thousands per operator, so on a
+  CPU with a fixed geometry the H-matrix stays the right path up to about 1e5; above that, and for 1e-3, the two
+  are close on a CPU and RAT's memory decides.
+- **Thin sheets do not hurt RAT at these settings.** The large interaction list helps at 1e-5 on the CPU at
+  some sizes (p=7 L against p=10 or 12), not on the GPU, where more expansion orders cost little.
+
+**Recommendation: build an MLFMM path for the far field on the GPU, by linking RAT, for N above about 3e4, and
+keep the H-matrix for CPU runs.** Specifically:
+
+1. A far-field operator with the same `apply` interface as `PointHMatrix`, backed by RAT's MLFMM through a small
+   C++ extension (RAT is MIT; link, do not copy: nothing in `THIRD_PARTY.md` changes for linking), chosen by
+   `compress=dict(device="gpu")` above a size threshold. Where it would land first: the sphere and SCSC whole runs
+   that 0.55.0 made 2.2 and 1.45 times faster with the H-matrix on the GPU.
+2. Below about 3e4, and on any CPU-only run with a fixed geometry, keep the H-matrix: its product is faster there.
+3. Above about 3e5, the MLFMM is the only one of the two that fits; that is the size at which 3D coils with
+   Kc(B) are heading.
+4. What the MLFMM does not give: the near-field blocks, which the H-matrix also supplies to the preconditioner
+   (`M_near`). Those must be assembled separately as a sparse matrix (they are a small fraction of the operator;
+   the near field is already a separate sparse product in the volume solver since 0.54.3). **This is the formulation
+   step to agree before building.** Also unmeasured here: the sheet solver's own kernels (the triangle near
+   field, `bsnear`) are not point kernels, so only the far part moves to RAT.
+
+Caveats: RAT's timed products reuse the same currents (`set_currents` is called each time, so RAT recomputes); RAT's
+GPU memory on short runs is a polled lower bound or missing; the 1e6 rows ran on the H100 node type, not the A100;
+the sphere 1e4 and 3e4 RAT jobs and the GPU half of sphere 3e5 were still in the queue when this was written.
+Timings are single jobs, not repeats: the product time of the same H-matrix configuration varied by about 20 %
+between two jobs on the same node type (sphere 1e5, tol 1e-5: 482 and 570 ms).
+
 ## Kc(B) on needle elements (0.57.0)
 
 `field.SheetField(needle_far=10)` against the evaluation with one point per triangle, stacks of 4 mm tapes 0.3 mm

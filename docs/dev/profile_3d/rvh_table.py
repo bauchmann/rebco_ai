@@ -46,9 +46,12 @@ def column(r):
 
 
 def mem_gb(r):
-    if r["code"] == "hmat":
-        return (r.get("gpu_used_mb") if r["device"] == "gpu" else r["op_mb"]) / 1e3
-    return (r.get("gpu_used_mb") if r["device"] == "gpu" and r.get("gpu_used_mb") else r["peak_rss_mb"]) / 1e3
+    """Peak host RSS on the CPU columns, the GPU's own use (nvidia-smi, polled; it includes the ~0.5 GB CUDA
+    context) on the GPU columns. A RAT GPU run shorter than the poll interval shows none: 'n/a'."""
+    if r["device"] == "cpu":
+        return f"{r['peak_rss_mb'] / 1e3:.2f}"
+    g = r.get("gpu_used_mb")
+    return f"{g / 1e3:.2f}" if g and g > 100 else "n/a"
 
 
 def label(r):
@@ -79,7 +82,7 @@ for t in targets:
                 else:
                     first = [min((r for r in ok if r.get("large_ilist") == li), key=lambda r: r["num_exp"]) for li in {r.get("large_ilist") for r in ok}]
                     b = min(first, key=lambda r: r["product_s"])
-                cells.append(f"{b['setup_s']:.1f} / {1e3 * b['product_s']:.0f} / {mem_gb(b):.2f} ({b['err_max']:.1e}, {label(b)})")
+                cells.append(f"{b['setup_s']:.1f} / {1e3 * b['product_s']:.0f} / {mem_gb(b)} ({b['err_max']:.1e}, {label(b)})")
             elif cand:
                 cells.append(f"floor {min(r['err_max'] for r in cand):.1e}")
             else:
