@@ -143,7 +143,10 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
             for i in range(1, n):
                 th[i] -= lam * step[i - 1]
             continue
-        if f0 < 1e-10 * scale:
+        if f0 < 1e-12 * scale:
+            ok = True
+            break
+        if its > 0 and f0 < 1e-9 * scale and f0 > 0.5 * fprev:  # at the rounding of its terms: no further
             ok = True
             break
         fprev = f0
@@ -371,6 +374,7 @@ class StriatedSheet:
         self.Bn = np.zeros(m.Ne)
         self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0)
         self._kc_ready = False
+        self._smax = (0.0, 0.0)
         # scheme: "euler" (implicit Euler; the loss booked as dt x the power at the end of the step) or "bdf2"
         # (second order at a fixed step, the first step Euler; the loss by the trapezoid rule). A BDF2 step is an
         # implicit Euler step of 2 dt / 3 from the state (4 old - older) / 3 of everything that is differentiated:
@@ -410,8 +414,12 @@ class StriatedSheet:
         Mx, F = model.Mv(xe - self.x_eff)[:N] / dt, model._F(Eg)[:N]
         r1 = Mx + F + rhs0[:N]
         r2 = Bn - Bn_a - self._field_n(xe)
+        # the residuals' scales, with a floor: on a plateau every term of them goes to zero and a purely relative
+        # test asks for less than the rounding of the terms (1e-4 of the largest scale the run has had)
         s1 = np.linalg.norm(Mx) + np.linalg.norm(F) + np.linalg.norm(rhs0[:N]) + 1e-300
         s2 = np.linalg.norm(Bn - self.Bn) + 1e-9 * np.linalg.norm(Bn) + 1e-300
+        self._smax = max(self._smax[0], s1), max(self._smax[1], s2)
+        s1, s2 = max(s1, 1e-4 * self._smax[0]), max(s2, 1e-4 * self._smax[1])
         return r1, r2, s1, s2, out, sens, rho_y, Ky
 
     def _kc_at(self, B, x_eff, own):
@@ -484,7 +492,7 @@ class StriatedSheet:
             Sn, PmN = self.Sn[:, :N], self.Pm[:N]
         r1, r2, s1, s2, _, sens, rho_y, _ = self._residual(x, Bn, dt, rhs0, Bn_a)
         merit = lambda a, b, sa, sb: math.hypot(np.linalg.norm(a) / sa, np.linalg.norm(b) / sb)
-        f0, ok = merit(r1, r2, s1, s2), False
+        f0, ok, slow = merit(r1, r2, s1, s2), False, 0
         tol = tol if self.dense else max(tol, 30.0 * self.krylov["eta"])  # the inexact corrections' own floor
         for _ in range(maxit):
             if f0 < tol:
@@ -510,6 +518,14 @@ class StriatedSheet:
                 if (np.isfinite(ft) and ft < f0) or lam < 1e-4:
                     break
                 lam *= 0.5
+            slow = slow + 1 if (f0 < 1e-6 and (lam < 1e-4 or ft > 0.7 * f0)) else 0
+            if slow >= 2:
+                # the residual is small and no longer falls: what is left is the rounding of the cells' own solves
+                # in a macro residual whose large terms cancel (filaments near saturation on a plateau: the
+                # resistive term is the same in every cell and only its differences count)
+                x, Bn, ok = xt, Bt, True
+                self.stats["stalled"] = self.stats.get("stalled", 0) + 1
+                break
             x, Bn, r1, r2, s1, s2, sens, rho_y, f0 = xt, Bt, t1, t2, u1, u2, sens_t, rho_t, ft
         if not ok:
             raise RuntimeError(f"StriatedSheet.step: no convergence in {maxit} iterations at t = {self.t + dt:g} (residual {f0:.1e})")

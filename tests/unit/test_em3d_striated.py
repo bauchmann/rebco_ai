@@ -255,3 +255,46 @@ def test_helical_tapes_report_where_a_triangle_sits_across_its_tape():
     best = u[np.argmin(np.abs(u - info["across"][None, :]), axis=0), np.arange(mesh.Ne)]
     # a triangle's centroid is a sixth of its column from the column's middle, towards its base
     assert np.abs(best - info["across"]).max() < (W / 5) / 6 * 1.05
+
+
+def test_helical_layers_report_across_as_helical_tapes_does():
+    """Several layers in one cell, joined at the ends (the cable project's case D): ``across`` and
+    ``across_width`` per triangle in the order of the mesh's triangles, which ``joined`` does not change."""
+    from rebco_ai.em3d.cables import helical_layers
+    from rebco_ai.em3d.striated import cells_across
+
+    W = 5 * 0.392e-3 + 4 * 10e-6
+    mesh, info = helical_layers(1.5e-3, 20e-3, [3, 3], 1, W, 0.0, dr=5e-5, parallel="all", cf=4, cg=1, ns=16)
+    assert info["across"].shape == (mesh.Ne,) == info["layer_of_tri"].shape and np.allclose(info["across_width"], W / 4)
+    for layer in (0, 1):
+        k = info["layer_of_tri"] == layer
+        assert sorted(np.unique(np.round(info["across"][k] / (W / 4), 6))) == [-1.5, -0.5, 0.5, 1.5]
+    cells, index = cells_across(info["across"], info["across_width"], W, 0.392e-3, 10e-6)
+    assert len(cells) == 2 and np.bincount(index)[0] == mesh.Ne // 2  # the two outer columns of four are edge columns
+
+
+def test_transport_current_runs_and_how_far_it_is_off():
+    """Transport current through the model's terminal (0.79.0), on the endless tape of six filaments whose grooves
+    let the current share inductively: ramp to 0.6 Ic in one unit of time, steps of 0.01. Against the resolved
+    tape. The net currents of the filaments (the differences of the macro stream function at the grooves):
+    measured 4.81 / 3.31 / 2.68 A against 5.05 / 3.14 / 2.61, within 5 % of the largest (asked 6 %).
+    **The loss is 21 % HIGH** (asked: between 1.0 and 1.3 of the resolved, which states the weakness and does not
+    excuse it). Neither the cell's resolution (16 or 32 elements) nor the resolved mesh (8 to 32 elements per
+    filament) nor the edge cell's kernel (blend 0 to 1: 1.17 to 1.24) is the reason: with transport current
+    neighbouring filaments carry very different currents, and a cell assumes its neighbours are like itself.
+    At 0.9 Ic the loss is 8 % high at the end of the ramp and 25 % after half a unit of plateau."""
+    nf, wf, g, L = 6, 0.3e-3, 0.02e-3, 0.6e-3
+    ye, img = np.linspace(0.0, L, 5), periodic_images(L, 10, axis=1)
+    cur = lambda t: np.array([0.6 * nf * wf * KC * min(t, 1.0)])
+    Bf = lambda t: np.zeros(3)
+    mesh, laws, macro, edge = _tape(nf, wf, g, ye, True, 1e-4)
+    ref = Model3D(mesh, laws, images=img).run(Bf, 1.0, record=[1.0], dt_max=0.01, scheme="euler", currents=cur)[-1]
+    mm = Model3D(macro, LAW, images=img)
+    ss = StriatedSheet(mm, [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
+    ss.run(Bf, 1.0, 0.01, currents=cur)
+    Tr = ref["T"][: 9 * nf + 1]
+    grooves = np.array([Tr[0]] + [0.5 * (Tr[9 * k - 1] + Tr[9 * k]) for k in range(1, nf)] + [Tr[9 * nf - 1]])
+    Im, Ir = np.diff((mm.Q @ ss.x)[: nf + 1]), np.diff(grooves)
+    assert Im.sum() == pytest.approx(cur(1.0)[0], rel=1e-9) and Ir.sum() == pytest.approx(cur(1.0)[0], rel=1e-9)
+    assert np.abs(Im - Ir).max() < 0.06 * Ir.max()
+    assert 1.0 < ss.Q / ref["Q"] < 1.3

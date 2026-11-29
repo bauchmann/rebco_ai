@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.79.0 (EXPERIMENTAL `em3d.striated`: several layers, transport current; transport loss is 10 to 25 % high)
+
+- `helical_layers` returns `info["across"]` and `info["across_width"]`, so `cells_across` works on several layers.
+- `StriatedSheet.run(..., currents=t -> [I])` carries transport current through the model's terminals.
+  **Its loss is not to be trusted yet:** on an endless tape of six filaments at 0.6 and 0.9 of Ic the filaments'
+  currents are within 5 % of the resolved tape's, the loss 8 to 25 % high (`ANISOTROPIC_SHEET.md` section 15).
+  Magnetisation loss in a field is unaffected (within 3 %, as before).
+- A step whose residual is small and no longer falls is accepted and counted in `stats["stalled"]`: expect it on
+  current plateaus with filaments near saturation. Until 0.78.0 such a step raised "no convergence".
+- Not built: an applied field with a gradient (`run` takes a uniform field).
+
 ## 0.78.0 (Project-Rat's MLFMM takes sub-points: `far="mlfmm"` with `needle_far` and with far points; MLFMM_FARFIELD F3)
 
 - **`MlfmmPointOperator(sub=...)` works now**; until 0.76.0 it raised `NotImplementedError`, so `far="mlfmm"` could

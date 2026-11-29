@@ -160,11 +160,12 @@ def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternat
     regions: "material" (0 filaments, 1 grooves everywhere), "layer" (layer i: 2 i and 2 i + 1) or "tape" (tape k,
     numbered through the layers: 2 k and 2 k + 1), for contacts between layers or between tapes.
     Returns the mesh and info: period, tape_of_tri (tapes numbered layer by layer, inside out), layer_of_tri,
-    direction, layers (per layer its radius, tapes, helicity, alpha_deg, triangles).
+    direction, layers (per layer its radius, tapes, helicity, alpha_deg, triangles), across and across_width (per
+    triangle the middle and the width of its column across its tape, as ``helical_tapes``).
     The research code's ``cable_layers.build_layers`` without its cable's dimensions."""
     if regions not in ("material", "layer", "tape"):
         raise ValueError("helical_layers: regions is \"material\", \"layer\" or \"tape\"")
-    parts, tape, layer, direction, layers = [], [], [], [], []
+    parts, tape, layer, direction, layers, across, across_width = [], [], [], [], [], [], []
     ntape = 0
     for i, n in enumerate(counts):
         h = -1 if alternate and i % 2 else 1
@@ -175,13 +176,16 @@ def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternat
         tape.append(inf["tape_of_tri"] + ntape)
         layer.append(np.full(m.Ne, i))
         direction.append(inf["direction"])
+        across.append(inf["across"])
+        across_width.append(inf["across_width"])
         layers.append(dict(R=R + i * dr, tapes=int(n), helicity=h, alpha_deg=inf["alpha_deg"], triangles=m.Ne))
         ntape += int(n)
     mesh = join_meshes(parts)
     if parallel is not None:
         mesh = mesh.joined(parallel)
     return mesh, dict(period=inf["period"], tape_of_tri=np.concatenate(tape), layer_of_tri=np.concatenate(layer), direction=np.vstack(direction),
-                      layers=layers, tape_width=inf["tape_width"], nodes_across=inf["nodes_across"])  # fmt: skip
+                      layers=layers, tape_width=inf["tape_width"], nodes_across=inf["nodes_across"], across=np.concatenate(across),
+                      across_width=np.concatenate(across_width))  # fmt: skip
 
 
 # ------------------------------------------------------------------------------------------- flat strands

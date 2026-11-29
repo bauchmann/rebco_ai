@@ -326,3 +326,36 @@ resolved; within 5 %). What it needs and does not have yet: `helical_layers` rep
 `helical_tapes` does; Kc from a real tape's fit (the law must be one power law with a constant n); transport
 current, which has never been run with a cell.
 
+## 15. Towards case D: layers, transport current, and where transport is weak (0.79.0)
+
+For the cable project's case D (three layers of its design S; it needs, by its own account, (a) the across
+coordinate from `helical_layers` and (b) transport current, then (c) a field with a gradient).
+
+- **(a) done:** `helical_layers` returns `across` and `across_width` per triangle.
+- **(b) runs:** `StriatedSheet.run(B, t_end, dt, currents=...)` sets the model's terminals as `Model3D` does. Two
+  things had to be changed for it: the Newton iteration's stopping test (on a current plateau with filaments near
+  saturation the resistive term is the same in every cell and only its differences count, so the residual stops
+  falling at about 4e-8 of its terms; such a step is now accepted and counted in `stats["stalled"]`), and the
+  cells' own tolerance (1e-12 of their terms instead of 1e-10).
+- **(b) is the model's weakest result so far.** Endless tape of six filaments whose grooves let the current share
+  inductively, ramp to a fraction of Ic, against the resolved tape:
+
+  | | filament currents, macro | resolved | loss at the end of the ramp, macro / resolved | after half a unit of plateau |
+  |---|---|---|---|---|
+  | 0.6 Ic | 4.81 / 3.31 / 2.68 A | 5.05 / 3.14 / 2.61 A | 1.21 | 1.10 |
+  | 0.9 Ic | | | 1.08 | 1.25 |
+
+  The currents are within 5 %; the loss is 8 to 25 % high. It is not the discretisation (cells of 16 and 32
+  elements: the same to 3e-4; the resolved tape with 8, 16, 32 elements per filament: the same to 2e-3) and not
+  the edge cell's kernel (blend 0 to 1: 1.17 to 1.24). **My reading, not established:** with transport current
+  neighbouring filaments carry very different net currents (5.1, 3.1, 2.6 A) and their profiles are one-sided,
+  while a cell assumes that its neighbours are in its own state. In a field the neighbours ARE alike, which is
+  why the magnetisation cases are within 3 %. A power law with n = 25 turns 5 % in a current into tens of percent
+  in a loss.
+- **What this means for case D:** without transport current the model should do as on case C. With the transport
+  share the 5 % asked for is not to be expected from this build if the filaments share current as unevenly as
+  here; in a twisted cable with the tapes joined at the ends the sharing may be far more even, and the cable
+  project's run will say. An improvement would have to give a cell its neighbours' net currents (the macro
+  current's gradient across the tape) as a further input: a formulation step, to be proposed before it is built.
+- **(c) not built:** `run` takes a uniform B(t).
+
