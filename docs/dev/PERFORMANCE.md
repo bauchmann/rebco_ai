@@ -430,6 +430,81 @@ regimes. TEAM 7's 5 s factorisation and 68 ms solve, the 3D iron's FEM tangent r
 and near fields too large for the dense budget (more than 11 180 unknowns) or between 0.1 % and 5 % dense, where
 SuperLU is serial and fills heavily (the 8000-row sweep: 11-21 % fill at 1-5 % density).
 
+## Volume near field: one evaluation per pair, graded by distance (`volume.pair_values`, 0.XX.0, audit R4)
+
+Before, `near_values` integrated every near pair of tetrahedra twice, the exact potential of one at the 27 points of
+the other and the other way round, and averaged, whatever the distance. Now each unordered pair is integrated once, by
+a rule that is symmetric in the two by construction (`tet3d.pair_integrals_graded`, compiled and prange-parallel):
+
+- pairs that share a vertex, an edge or a face: the old rule (exact inner potential both ways, averaged), equal to the
+  old values to 1e-14. The exact potential now takes its geometry once per tetrahedron, the four vertex distances
+  once, one logarithm per tetrahedron edge (it is the same in both faces) and one atan2 per face edge, not two:
+  about 2x per point;
+- pairs apart: Gauss-Gauss, 1 / |r - r'| between the points of two rules, 64 x 64 for q < 1, 27 x 27 for 1 <= q < 1.5,
+  the symmetric 14-point degree-5 rule (`tet_rule_14`) beyond; q = (|c_i - c_j| - r_i - r_j) / (2 max(r_i, r_j)),
+  the gap between the spheres about the centroids that hold the two, over the larger diameter (`tet3d.pair_geometry`).
+
+`near_rule="uniform"` keeps the old rule (with one evaluation per pair). All on lxplus batch, 8 cores (Xeon Silver
+4216); script `profile_3d/vol_near_rule.py`, and the audit's `bench_vol.py` with the old code.
+
+**The order table, by measured error** (largest relative error per class against the exact-inner rule with 216
+outer points; in brackets against the old values; TEAM 7 h4, job `20261130_095955_volnear-team7-table_2bc0be`):
+
+| class | share | GG 8 | GG 14 | GG 27 | GG 64 | old (exact inner, 27, both ways) |
+|---|---|---|---|---|---|---|
+| sharing a face | 0.017 | 9e-2 | 9e-2 | 5e-2 | 3e-2 | 7e-4 |
+| sharing an edge | 0.056 | 3e-2 | 1e-2 | 9e-3 | 4e-3 | 8e-4 |
+| sharing a vertex | 0.210 | 6e-3 | 2e-3 | 9e-4 | 1e-4 (4e-4) | 3e-4 |
+| apart, q < -0.25 | 0.007 | 4e-3 | 3e-4 | 4e-4 | 5e-5 (3e-4) | 2e-4 |
+| q -0.25..0 | 0.141 | 2e-3 | 2e-4 | 1e-4 | 1.2e-5 (6e-5) | 5e-5 |
+| q 0..0.25 | 0.376 | 7e-4 | 6e-5 | 3e-5 | 1.6e-6 (1.7e-5) | 1.5e-5 |
+| q 0.25..0.5 | 0.192 | 6e-4 | 2e-5 | 2e-5 | 5.5e-7 (1e-5) | 1e-5 |
+| q 0.5..0.75 | 0.001 | 2e-4 | 3e-6 | 3e-6 | 5e-8 (1.2e-6) | 1.3e-6 |
+
+On the structured box (48 000 tetrahedra, job `20261130_095954_volnear-48k-new_88ad6b`) the same picture an order
+lower: the old rule 9e-5 to 1.2e-4 on touching pairs, 2.5e-5 to 3.6e-5 at q < 0, 9e-6 at 0..0.25; GG 64 3e-6, 3e-7.
+**The old 27-point values are themselves 1e-5 to 2e-4 off on pairs apart**, so against them the new entries move by
+up to 4e-5 (box) and 4e-4 (TEAM 7), rms 6.5e-6 and 3.2e-6, while being 5-20x nearer the integrals. Touching pairs
+need the exact inner potential (Gauss-Gauss 64 is 3e-2 off on a shared face). At q >= 1 (only with `near_factor`
+above about 2.5; measured on a Delaunay ball at near_factor 4) GG 27 is 3e-7 and GG 14 1e-7, as near as the old rule.
+The near field at `near_factor = 1.5` reaches q of about 0.75: in practice everything apart is GG 64.
+
+**Time** (8 cores):
+
+| | 48 000 tets, 9.27 M pairs | TEAM 7 h4, 103 371 tets, 11.2 M pairs |
+|---|---|---|
+| pair integrals, old (both orders) | 92-101 s | 123 s |
+| the same rule once per pair | 41 s | 64 s |
+| graded (as released) | **27 s** (3.4-3.7x) | **48 s** (2.6x) |
+| `VolumeInductance`, old code | 123 s (`20261130_095955_volnear-48k-old_a0f485`) | |
+| `VolumeInductance`, new | 61-70 s | 55 s (72 s with the uniform rule) |
+| TEAM 7 frequency run (`team7.py`, `where.py`): set-up / run | | 224.8 / 385.9 s -> **104.2 / 249.5 s** |
+
+TEAM 7 runs: old `20261130_095956_volnear-team7-old_19d15a`, new `20261130_095954_volnear-team7-new_21389f`. The
+whole run is 1.55x faster; set-up from 58 % to 42 % of it, and the far field (43 %) is now the largest part. The pairs
+are no longer the whole of `VolumeInductance`: at 48 000 tetrahedra 61 s = 27 s pairs + 6 s H-matrix + 28 s
+elsewhere (near pairs, the two sparse assemblies of C and of `Lnear = W^T P_n W`; not profiled further).
+
+**Accuracy of the operator** (L x, graded against the old rule, same H-matrix):
+
+| | random x | eddy currents of a field ramp (R x = -b) |
+|---|---|---|
+| box, 48 000 tets | 2.3e-5 (far field at tol 1e-5 alone: 3.9e-5) | **2.7e-7** (far field alone: 1.3e-5) |
+| TEAM 7 h4 | 8.6e-6 | **7.0e-7** |
+
+For a physical current the product moves by 2-7e-7, about a fiftieth of what the far field's own tolerance moves it.
+For a random vector, which weighs the near field far more, it moves by 1-2e-5, comparable to the far field's
+tolerance; both rules are then 3.4e-4 from the reference operator (216 points, tol 1e-8), the touching pairs' error,
+which neither rule changes. **TEAM 7, old against new** (out.npz): power 3.2e-8 (50 Hz) and 9.2e-8 (200 Hz), Bz on
+the two lines 1e-8 to 2.3e-8, |J|max 2.5e-9 and 2.9e-8, the solution 1.6e-8 and 4.8e-8; GMRES counts identical (26, 72).
+
+*What a GPU kernel would add* (not done): the per-pair work is pure arithmetic with no memory traffic beyond 24
+coordinates, ideal for CUDA. After this change, on TEAM 7, roughly 18 of the 48 s are the touching pairs' exact
+potential (28 % of the pairs, transcendentals) and 30 s the 64 x 64 reciprocal square roots of the pairs apart
+(inferred from the uniform rule's 64 s for all pairs). Cheaper on the CPU: GG 27 for q >= 0 would roughly halve those
+30 s at twice the old rule's error there (3e-5 against 1.5e-5); not taken. Expected 10-30x on the pair integrals; on TEAM 7 that is
+at most the 48 s of 104 s of set-up, so the sparse assembly and the far field would then dominate.
+
 ## The memory of building the compressed 3D inductance (0.80.0)
 
 Peak resident memory above the start of the process, `CompressedInductance` alone, on the striated stack mock
