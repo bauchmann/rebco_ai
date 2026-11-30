@@ -50,7 +50,7 @@ def med(f):
 
 
 def stack(n):
-    k = max(4, round(np.sqrt(n / 16)))  # 8 tapes, k x k cells of two triangles
+    k = max(4, 2 * round(np.sqrt(n / 16) / 2))  # 8 tapes, k x k cells of two triangles (k even: the seam closes)
     mesh, info = stack_cable(8, 2e-3, 1e-4, 12e-3, nz=k, nu=k, parallel="all")
     return mesh, periodic_images(info["period"], 3, axis=2)
 

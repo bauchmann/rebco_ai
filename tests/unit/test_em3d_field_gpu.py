@@ -5,8 +5,9 @@ so these tests check the pre-order, the skip indices and the per-point bookkeepi
 needle_far) without a GPU: it takes the CPU walk's decisions in the CPU walk's order, so its B equals the CPU's to
 rounding (asserted to 1e-14 of the largest field; 0 on ARM). On a GPU (marked ``gpu``; run in a GPU job with
 ``docs/dev/profile_3d/gpu_check.py``) the order of the sums differs: B to 1e-12 of the largest field, a run's loss
-to 1e-7 and the same Newton counts within 2 and GMRES counts within one per Newton iteration (a stopping test on its
-threshold; this holds for "batched" too, which on x86_64 is not the CPU's walk to the bit).
+to 2e-6 and the same Newton counts within 2 and GMRES counts within one per Newton iteration: on x86_64 the CPU run itself
+moves its loss by up to 4.7e-7 from one run to the next (measured; see the test), and the batched and GPU runs stay within
+that spread's order. On ARM (the Mac) the CPU and batched runs are the same to the bit.
 """
 
 import numpy as np
@@ -96,8 +97,15 @@ def test_run_with_the_device_field_matches_the_cpu_field(kind):
     comp = dict(tol=1e-8, device="gpu", gpu_min=0) if kind == "gpu" else dict(tol=1e-8)
     md, od = _kim_run(comp, field=dict(device=kind, gpu_min=0))
     assert md.field.device == kind and mc.field.device is None
-    # the same counts within a stopping test on its threshold: on lxplus (x86_64) the batched run's Newton or GMRES count
-    # differed from the CPU's (job 20261130_162109_p2_field_tests_082d5b), though on ARM it is the same to the bit
+    mc2, oc2 = _kim_run(dict(tol=1e-8))  # the CPU run again: its own spread from run to run
+    for lab, m_, o_ in (("cpu again", mc2, oc2), (kind, md, od)):
+        d = max(abs(b["Qtr"] / a["Qtr"] - 1.0) for a, b in zip(oc, o_, strict=True))
+        print(f"Kim run, {lab} against cpu: Qtr {[b['Qtr'] for b in o_]} against {[a['Qtr'] for a in oc]}, largest rel. diff {d:.3e}; "
+              f"newton {m_.stats['newton']} / {mc.stats['newton']}, gmres {m_.stats['gmres']} / {mc.stats['gmres']}", flush=True)  # fmt: skip
+    # on lxplus (x86_64, 8 threads) the CPU run is not reproducible from one run to the next: its loss moved by 5.9e-9 to
+    # 4.7e-7 and its GMRES count by 1 between two runs in one process (jobs 20261130_222209_p2_field_tests3a_0754bd and
+    # 20261130_222210_p2_field_tests3b_f1c495); the batched and GPU runs differed from it by 3.1e-7 to 5.6e-7 and 2 GMRES.
+    # On ARM the CPU and batched runs are the same to the bit. The tolerances are four times the largest spread of the CPU's own.
     assert abs(md.stats["newton"] - mc.stats["newton"]) <= 2 and abs(md.stats["gmres"] - mc.stats["gmres"]) <= mc.stats["newton"]
     for a, b in zip(oc, od, strict=True):
-        assert b["Qtr"] == pytest.approx(a["Qtr"], rel=1e-7)
+        assert b["Qtr"] == pytest.approx(a["Qtr"], rel=2e-6)

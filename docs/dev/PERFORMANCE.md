@@ -163,27 +163,102 @@ near part, maps and Krylov on the CPU reproduce the same ten digits.
   stronger or cheaper preconditioner) or a GPU-friendly preconditioner.
 - **`MixedCompressed`** (sheets with a volume conductor, `Model3D(volume=...)`): still the old path, far field only.
 - **The MLFMM far field** (`far="mlfmm"`): RAT keeps its own device and is reached through the host.
-- **`SheetField`** (Kc(B)) and the conductor law: on the CPU (plan below).
+- **`SheetField`** (Kc(B)): on the GPU since 0.XX.0 (next section); the conductor law stays on the CPU.
 - The GPU test (`test_fused_gpu_product_is_the_compiled_one`) and the resident runs against the CPU path ran in GPU
   jobs `20261130_104656_r5_gpu_tests_5070ea` and `20261130_111823_r5_gpu_tests2_f2319a` (`gpu_check.py`).
 
-### Phase 2, not built: `SheetField` on the GPU (plan and estimate)
+### `SheetField` on the GPU (Kc(B), 2026-11-30, 0.XX.0; Phase 2 of R5)
 
-`at_centroids` is four steps: sources per image, moments per tree node (`_moments`), a Barnes-Hut walk per target
-with monopole and dipole terms (`_tree_eval`, theta 0.1), and the exact near pairs (`_near_apply`). It is 7-72 % of
-stack runs with Kc(B). Targets and tree are fixed for a model, so the field is a fixed linear map of K.
+`SheetField.at_centroids` runs on the GPU with `field=dict(device="gpu")`. This is the default with
+`compress=dict(device="gpu")`; `field=dict(device=None)` keeps it on the CPU. It is four fused CUDA kernels
+(`em3d.field_gpu`):
 
-1. At set-up, record the walk once: per target leaf, the list of source nodes taken as far and of leaves summed
-   directly. The CPU tree code stays the reference.
-2. On the GPU: moments as a segmented sum (one launch), the far list and the direct leaves as two gather kernels
-   (a CUDA block per target leaf, like `hmat_gpu`), `_near_apply` as a row-parallel kernel over the stored pairs.
-   K is already resident (the Dx maps); only B (Ne x 3) comes back for the law.
-3. Memory: about a few hundred list entries per target leaf; at 1e5 triangles the lists and near pairs fit in a
-   few hundred MB.
+1. the point sources;
+2. the moments of every tree node, one CUDA block per node;
+3. the walk, one thread per target;
+4. the exact near pairs, one warp per row, with the float32 values read as stored.
 
-Estimate 3-5 days with tests (numpy reference on the CPU, GPU tests in a job). Expected: the field step 10-20 times
-faster at 1e5 triangles, so 1.1-3x on whole stack runs where Kc(B) dominates. Risk medium: the bookkeeping of
-images and sub-points (needle_far, far_points) in the lists.
+K goes to the device and B comes back, because the conductor law runs on the host.
+
+**Not what the plan said.** The plan recorded interaction lists per target leaf. Instead, the tree is laid out in
+the CPU walk's own pre-order, with a skip index per node, so a walk needs no stack and nothing is stored per
+target. A warp steps through the union of its 32 targets' walks in lockstep, and each thread acts only on the nodes
+its own walk reaches. Every target therefore makes the CPU walk's decisions with the same terms. The same walk
+compiled for the host (`device="batched"`) equals the CPU's field bit for bit on ARM.
+
+**Accuracy.** On the strip the GPU's B equals the CPU's to 2-6e-15, and on the smallest stack to 4.6e-15. On the
+larger stacks it differs by 2.5e-6 to 1.3e-5 of the largest field. That is not rounding, and it is not a bug:
+- It is an opening test that sits on its threshold, decided one way on the GPU and the other on the CPU.
+- The CPU field moves just as much when nothing but θ changes by one part in 1e12: 2.4e-5 at 9216 triangles and
+  1.8e-5 at 25 600 (measured on the Mac).
+- So the GPU field matches the CPU field to the CPU field's own reproducibility, which at θ = 0.1 on a close stack
+  is about 1e-5, not to the 1e-6 that was hoped for.
+- Whole runs are unaffected: the stack's loss and every count are the same (table below).
+
+Float32 was not tried.
+
+**The field alone** (`gpu_field.py`; job `20261130_215654_p2_field_bench2_1a2742`, node b9pgpun003, H100 NVL
+against its 8 cores; ms per evaluation, median of 10). Stack: 8 tapes 2 mm wide, 0.1 mm apart, 12 mm period with
+3 periodic images each way. Strip: a bent strip, no images. The "gpu" column includes K there and B back.
+
+| case | triangles | near pairs per triangle | CPU | GPU | on device | speed-up | GPU memory MB | max diff / max B |
+|---|---|---|---|---|---|---|---|---|
+| stack | 5 184 | 2194 | 18.1 | 1.74 | 1.70 | 10.4 | 231 | 4.6e-15 |
+| stack | 9 216 | 2759 | 43.5 | 2.87 | 2.82 | 15.2 | 515 | 1.1e-5 |
+| stack | 25 600 | 3430 | 190.1 | 6.29 | 6.14 | 30.2 | 1772 | 2.5e-6 |
+| stack | 50 176 | 3512 | 483.0 | 12.07 | 11.82 | 40.0 | 3556 | 5.8e-6 |
+| stack | 102 400 | 3153 | 1262.3 | 17.71 | 17.33 | 71.3 | 6521 | 1.3e-5 |
+| strip | 5 000 | 173 | 6.71 | 1.26 | 1.20 | 5.3 | 18 | 2.0e-15 |
+| strip | 9 976 | 179 | 17.0 | 1.81 | 1.72 | 9.4 | 37 | 2.9e-15 |
+| strip | 25 024 | 186 | 58.6 | 3.24 | 3.07 | 18.1 | 97 | 3.8e-15 |
+| strip | 50 050 | 190 | 145.9 | 4.65 | 4.35 | 31.4 | 197 | 5.5e-15 |
+| strip | 99 918 | 192 | 347.4 | 6.12 | 5.56 | 56.8 | 398 | 5.8e-15 |
+
+The GPU's set-up (copying the tree and near pairs) takes 0.01-2.5 s. The first job
+(`20261130_162110_p2_field_bench_46701b`) gave the same first row and then stopped on an odd cell count in the
+script.
+
+**Size gate.** The GPU is ahead at every size measured: 5.3x at 5000 triangles on the strip, 10.4x on the stack.
+Its floor is about 1.2 ms, three kernel launches and two transfers, so it would stop paying only near 1000
+triangles. **`field.FIELD_GPU_MIN` = 4000**, the same as `GPU_MIN_POINTS`, so the field and the operator move to
+the GPU together; below that size was not measured. `field=dict(gpu_min=...)` changes it.
+
+**Whole runs** (`gpu_ab.py`, under `where.py`, each job's variants on one node).
+
+Stack, `time_stack.py N=8 nu=20 nz=20 compress=1 steps=40`: 6400 triangles, the database Kc(B, angle) fit inside
+Newton. Job `20261130_174517_p2_stack_ab_971c20`, node b9pgpun501. Every variant gave a loss of 4.61002e-3 J/m,
+340 Newton, 2405 GMRES, 20 factorisations, 293 field evaluations and 9 Kc fallbacks.
+
+| path | run | set-up | field (Kc) | far field | near field | triangular | factorisation | krylov | rest |
+|---|---|---|---|---|---|---|---|---|---|
+| CPU | 64.1 s | 27.2 | 12.5 | 13.9 | 17.3 | 3.4 | 4.1 | 1.2 | 3.6 |
+| GPU-resident, field on the CPU (0.93.0) | 37.0 s | 7.6 | 9.3 | 2.9 | 2.1 | 2.4 | 4.0 | 3.2 | 10.6 |
+| **GPU-resident, field on the GPU** | **21.0 s** | 8.0 | **0.8** | 2.7 | 1.6 | 2.2 | 4.3 | 2.7 | 3.9 |
+
+The field's share falls from 21 % to 2.8 %, and the run is 1.76x faster than 0.93.0's GPU path and 3.05x faster
+than the CPU. The CPU set-up of 27 s includes the numba compilation of a fresh environment. The 6.7 s more "rest"
+in the middle variant was not explained.
+
+SCSC, `scsc.py ac B=0.05`, job `20261130_174523_p2_scsc_ab_f19532`: constant Kc, so the field is never evaluated.
+CPU 139 s, GPU 79 s, the same loss 1.3765300809e-3 J/m and the same counts. The triangular solves are now 55 % of
+the GPU run.
+
+**Tests** (`tests/unit/test_em3d_field_gpu.py`; GPU cases in jobs `20261130_162109_p2_field_tests_082d5b` and
+`20261130_215642_p2_field_tests2_45b16e` through `gpu_check.py`):
+- the GPU's B against the CPU's on flat, mirrored, periodic, far_points and needle_far fields, to 1e-12. These are
+  small, and no opening test sits on its threshold there;
+- a Kim run with the GPU field. On lxplus the CPU run is not reproducible: its loss moved by 5.9e-9 to 4.7e-7, and
+  its GMRES count by 1, between two runs of the same case in one process. The batched and GPU runs differed from it by
+  3.1e-7 to 5.6e-7 and 2 GMRES, with the Newton counts the same (jobs `20261130_222209_p2_field_tests3a_0754bd` and
+  `20261130_222210_p2_field_tests3b_f1c495`). The test asks for 2e-6, four times the CPU's own largest spread. The
+  first two GPU test jobs had asked for 1e-7 and failed on that alone (`20261130_215642_p2_field_tests2_45b16e`).
+
+On ARM (the Mac) the batched run equals the CPU's to the bit.
+
+**What remains:**
+- `at_points` stays on the CPU (third-order moments and a cache of near pairs per point set);
+- K comes from the host, because the Newton state is there;
+- the triangular solves are now the largest part.
 
 ## Compiled 2D ACA, one H-matrix for all image terms (2026-11-30, 0.88.0; runtime audit R10)
 
