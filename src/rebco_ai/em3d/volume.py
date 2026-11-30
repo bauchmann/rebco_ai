@@ -33,6 +33,7 @@ import scipy.sparse.linalg as spla
 from scipy.spatial import cKDTree
 
 from ..kernels import tet3d
+from ..linalg.factor import factorize
 from .compressed import _csr_matmat, far_operator
 
 MU0 = 4e-7 * np.pi
@@ -464,10 +465,15 @@ def _spd_factor(A):
     2e-13 (``docs/dev/PERFORMANCE.md``, 2026-11-28)."""
     A = A.tocsc()
     d = A.diagonal()
-    if not np.all(d > 0.0):  # not positive definite after all (a near field cut too short: pc_factor 0.1): the general one
-        return spla.splu(A)
-    sc = 1.0 / np.sqrt(d)
-    return _ScaledLU(spla.splu((sp.diags(sc) @ A @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
+
+    def sparse():
+        if not np.all(d > 0.0):  # not positive definite after all (a near field cut too short: pc_factor 0.1): the general one
+            return spla.splu(A)
+        sc = 1.0 / np.sqrt(d)
+        return _ScaledLU(spla.splu((sp.diags(sc) @ A @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
+
+    # dense Cholesky (LU if it is not SPD after all) where the near field is dense enough: ``linalg.factor``
+    return factorize(A, sparse, spd=bool(np.all(d > 0.0)))
 
 
 class VolumeModel:

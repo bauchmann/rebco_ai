@@ -47,6 +47,7 @@ import scipy.sparse.linalg as spla
 
 from ..kernels import log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
+from ..linalg.factor import factorize
 from ..linalg.gmres import fgmres
 from ..linalg.stepctl import LTEController
 from ..materials import sheet as _sheet
@@ -1123,7 +1124,7 @@ class Model2D:
             blocks[1].append(sp.csr_matrix(np.asarray(ext[0])))
             blocks.append([sp.csr_matrix((nq, N)), sp.csr_matrix(np.asarray(ext[1])), sp.csr_matrix(np.asarray(ext[2]))])
         A = (sp.diags(dr) @ sp.bmat(blocks, format="csr") @ sp.diags(dc)).tocsc()
-        return spla.splu(A).solve
+        return factorize(A, lambda: spla.splu(A)).solve  # dense LAPACK where the near field is dense enough (``linalg.factor``)
 
     def _hlu_preconditioner(self, dt, hd, ext, dr, dc):
         """inv of dr [[M/dt + Dx^T diag(hd) Dx, C^T, 0], [C, 0, A0], [0, B1, D]] dc with ALL of M, by a hierarchical
@@ -1223,7 +1224,8 @@ class Model2D:
         Jy = (T.T @ (self.M.near / dt + self.DxT @ sp.diags(hd) @ self.Dx) @ T).tocsc()
         A11, A12s = Jy[:ni, :ni], Jy[:ni, ni:].tocsc()
         d1 = 1.0 / np.sqrt(np.abs(A11.diagonal()))
-        lu11 = spla.splu((sp.diags(d1) @ A11 @ sp.diags(d1)).tocsc())
+        A11s = (sp.diags(d1) @ A11 @ sp.diags(d1)).tocsc()
+        lu11 = factorize(A11s, lambda: spla.splu(A11s))  # dense LAPACK where dense enough; M_near is indefinite: LU
         W = np.empty((ni, ns), np.float32)
         Gi = G[:ni]
         inv_dt = np.float32(1.0 / dt)

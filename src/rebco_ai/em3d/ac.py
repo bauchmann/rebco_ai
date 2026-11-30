@@ -25,6 +25,8 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from scipy.optimize import least_squares
 
+from ..linalg.factor import factorize
+
 __all__ = ["debye_fit", "frequency_response", "small_signal_resistance"]
 
 
@@ -66,7 +68,8 @@ def frequency_response(model, freqs, B=None, source_currents=None, rho_sc=None, 
         if not model.compressed:
             x = np.linalg.solve(1j * w * model.M + A0.toarray(), rhs)
         else:
-            lu = spla.splu((1j * w * model.Mn + A0).tocsc(), permc_spec="COLAMD")
+            Aw = (1j * w * model.Mn + A0).tocsc()
+            lu = factorize(Aw, lambda Aw=Aw: spla.splu(Aw, permc_spec="COLAMD"))  # dense LAPACK where the near field is dense enough
             pad = np.zeros(N + model.nt)
 
             def Mv(v, pad=pad):
