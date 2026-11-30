@@ -10,6 +10,13 @@ its n^2 values fit in ``DENSE_BYTES``; otherwise it calls ``sparse()`` (the call
 and scaling, unchanged) or plain ``splu``. Both are exact factorisations, so a preconditioner built either way is
 the same operator to rounding.
 
+Where the dense route is not taken and the caller says the matrix is symmetric positive definite and asks for it
+(``cholmod=True``), CHOLMOD's supernodal Cholesky (through the optional package ``cholespy``, DECISIONS D40) replaces
+SuperLU: on a 3D Laplacian of 216 000 unknowns 52 s against 225 s for the factorisation and 82 ms against 3.7 s
+per solve, the same solution to 4e-14 (Mac). It is used only when the matrix is checked symmetric and CHOLMOD finds
+it positive definite; otherwise, or without ``cholespy``, the caller's sparse factorisation as before.
+``REBCO_AI_CHOLMOD`` = ``auto`` (default) or ``off``.
+
 ``REBCO_AI_DENSE_FACTOR`` = ``auto`` (default), ``off`` (always the sparse route: the old behaviour, for comparisons)
 or ``on`` (dense wherever it fits in memory).
 """
@@ -21,7 +28,7 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-__all__ = ["BLAS3_WEIGHT", "DENSE_BYTES", "DENSE_FRACTION", "DENSE_SMALL", "INVERT_AFTER", "DenseFactor", "factor_work", "factorize", "use_dense"]
+__all__ = ["BLAS3_WEIGHT", "DENSE_BYTES", "DENSE_FRACTION", "DENSE_SMALL", "INVERT_AFTER", "CholmodFactor", "DenseFactor", "factor_work", "factorize", "have_cholmod", "use_dense"]
 
 #: Least nnz / n^2 for the dense route. Measured on 8 cores (``docs/dev/profile_3d/dense_factor.py sweep``, job
 #: 20261130_005248_dense-lu-sweep_7b5012): with about a hundred solves per factorisation, as a preconditioner has, the
@@ -119,6 +126,45 @@ class DenseFactor:
         return sla.lu_solve(self._f, b, check_finite=False)
 
 
+def have_cholmod():
+    """Whether CHOLMOD can be used: ``cholespy`` importable and ``REBCO_AI_CHOLMOD`` not ``off``."""
+    if os.environ.get("REBCO_AI_CHOLMOD", "auto").strip().lower() in ("off", "0", "no"):
+        return False
+    try:
+        import cholespy  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+class CholmodFactor:
+    """CHOLMOD's Cholesky factorisation of a real sparse symmetric positive definite matrix; ``solve(b)`` as SuperLU's,
+    for b real or complex, (n,) or (n, k). Raises ValueError if the matrix is not positive definite (CHOLMOD finds
+    a pivot that is not positive)."""
+
+    kind = "cholmod"
+
+    def __init__(self, A):
+        from cholespy import CholeskySolverD, MatrixType
+
+        A = sp.csc_matrix(A, dtype=np.float64)
+        if A.nnz >= 2**31:
+            raise ValueError("CholmodFactor: more than 2^31 entries (cholespy takes 32-bit indices)")
+        A.sort_indices()
+        self.n = A.shape[0]
+        self._c = CholeskySolverD(self.n, A.indptr.astype(np.int32), A.indices.astype(np.int32), np.ascontiguousarray(A.data), MatrixType.CSC)
+
+    def solve(self, b):
+        b = np.asarray(b)
+        if np.iscomplexobj(b):
+            return self.solve(b.real) + 1j * self.solve(b.imag)
+        if b.ndim == 2:
+            return np.column_stack([self.solve(b[:, k]) for k in range(b.shape[1])]) if b.shape[1] else np.zeros_like(b, dtype=float)
+        x = np.zeros(self.n)
+        self._c.solve(np.ascontiguousarray(b, dtype=np.float64), x)
+        return x
+
+
 def _symmetric(A, rtol=1e-12):
     """Hermitian (symmetric if real): what Cholesky needs. A complex symmetric matrix is not, and would be factorised
     as the Hermitian matrix of its upper triangle."""
@@ -128,17 +174,24 @@ def _symmetric(A, rtol=1e-12):
     return bool(np.max(np.abs(A - A.conj().T)) <= rtol * np.max(np.abs(A)))
 
 
-def factorize(A, sparse=None, spd=False):
+def factorize(A, sparse=None, spd=False, cholmod=False):
     """A factorisation of the square matrix A with ``solve(b)``.
 
     sparse: a function returning the caller's sparse factorisation (anything with ``solve``), called when the dense
     route is not taken; default ``splu(A)``. spd: True if A is symmetric positive definite: the dense route then
     uses Cholesky, after checking symmetry (Cholesky reads one triangle only), and LU if A is not symmetric or a
-    pivot is not positive. A is not modified."""
+    pivot is not positive. cholmod: on the sparse route, CHOLMOD for a real A that is spd and checked symmetric
+    (``CholmodFactor``), the caller's sparse factorisation if CHOLMOD is not installed or finds A not positive
+    definite. A is not modified."""
     n = A.shape[0]
     nnz = A.nnz if sp.issparse(A) else int(np.count_nonzero(A))
     if use_dense(n, nnz, np.dtype(A.dtype).itemsize):
         return DenseFactor(A, spd=bool(spd) and _symmetric(A))
+    if cholmod and spd and not np.iscomplexobj(A) and sp.issparse(A) and have_cholmod() and _symmetric(A):
+        try:
+            return CholmodFactor(A)
+        except ValueError:  # not positive definite after all, or too large for 32-bit indices
+            pass
     if sparse is not None:
         return sparse()
     return spla.splu(sp.csc_matrix(A))
@@ -150,5 +203,7 @@ def factor_work(f):
     sparse ``L`` and ``U``): the sum over the pivots of (column of L) x (row of U), and nnz(L) + nnz(U)."""
     if isinstance(f, DenseFactor):
         return f.factor_work, f.nnz
+    if isinstance(f, CholmodFactor):
+        raise TypeError("factor_work: CHOLMOD does not expose its factor; a caller with a cost model must not ask for cholmod")
     L, U = f.L, f.U
     return float(np.diff(L.indptr) @ np.bincount(U.indices, minlength=L.shape[0])), L.nnz + U.nnz

@@ -507,7 +507,8 @@ def _spd_factor(A):
         return _ScaledLU(spla.splu((sp.diags(sc) @ A @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
 
     # dense Cholesky (LU if it is not SPD after all) where the near field is dense enough: ``linalg.factor``
-    return factorize(A, sparse, spd=bool(np.all(d > 0.0)))
+    # and CHOLMOD on the sparse route where it is installed (``linalg.factor``, D40)
+    return factorize(A, sparse, spd=bool(np.all(d > 0.0)), cholmod=True)
 
 
 class VolumeModel:

@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rebco_ai"
-version = "0.89.0"
+version = "0.90.0"
 description = "Screening currents, coupling currents, AC loss and heat transport in REBCO tapes, cables and magnets"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,6 +25,7 @@ dependencies = [
 dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "openpyxl>=3.1"]
 fit = ["openpyxl>=3.1"]  # reading the RRI workbooks, to fit new Ic laws
 mesh = ["gmsh"]
+cholmod = ["cholespy>=2.2"]  # CHOLMOD for sparse SPD factorisations (linalg.factor, D40); SuperLU without it
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rebco_ai"]
