@@ -376,6 +376,11 @@ Not on the list: homogenised models ("a project apart"; the user is thinking of 
       first needed), so that the set-up costs the iron's operators only; or the compiled ring entries of 0.88.0
       on the dense path too. What exists: `compress=dict(tol=1e-7)` builds M as an H-matrix with compiled entries
       (0.88.0) and never forms the dense one.
+      Measured by that session on 0.89.0 with `compress=`: 10 920 sheet elements beside an iron of 19 872
+      triangles set up in 285 s (the dense path never finished); at 1880 elements 23.8 s against 24.2 s dense,
+      where the set-up is the iron's. Identical results dense and compressed (Bz(0) 3.089301 T). The iron's solve
+      93 to 115 s; `field_derivatives` at 141 points to order 8 in 3 to 8.5 s. So the 285 s are the cost of an M
+      the query never uses: a source-only model would remove them.
 - [ ] (Same session.) A mesh helper for an axisymmetric iron body of TOUCHING rectangles (a barrel joined to end
       caps) with conforming internal edges. `IronMesh.merge` is for pieces that do not touch: an edge shared by two
       merged pieces would be an interface edge of both.
