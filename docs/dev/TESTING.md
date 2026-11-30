@@ -32,3 +32,22 @@ provenance of its reference result next to it: code, version, parameters, date.
 1. Write the reference test against the OLD code's validated result first.
 2. Port. The test must pass.
 3. Record the runtime of old and new on the same case in `PERFORMANCE.md`.
+
+## The unit job's time (2026-11-30)
+
+The unit job hit GitLab's one-hour limit on 2026-11-30 (pipeline 16562402) without a failing test: 980 tests,
+871 s on one thread of an M3 and three to four times that on a shared runner with `NUMBA_NUM_THREADS=1`. The
+suite had grown from about 750 tests in a day. Since then the job runs as two halves side by side (every other
+test file each), with a limit of 90 minutes, and prints its 25 slowest tests.
+
+That is a stopgap. A unit test is meant to take seconds. On one thread these took the longest (s):
+`test_em3d_volume::test_settings_of_the_compressed_time_integration` 57,
+`test_em2d_bdf2::test_with_the_yoke_and_field_dependent_critical_current` 44,
+`test_kernels_needles::test_preconditioner_pairs_beyond_the_needle_near_field` 37,
+`test_em3d_field::test_endless_strip_with_a_uniform_current` 25,
+`test_kernels_needles::test_far_field_that_knows_the_needle` 24,
+`test_kernels_needles::test_stack_of_needle_tapes_by_row_ranges_and_compressed` 22,
+`test_em3d_volume::test_time_domain_reaches_the_frequency_domain_state` 18; then 25 tests between 7 and 15 s.
+The first six are a quarter of the suite. **Rule for new tests: a unit test above about 10 s on one thread is
+shrunk or marked `reference`; say its time in the hand-over of a branch.**
+

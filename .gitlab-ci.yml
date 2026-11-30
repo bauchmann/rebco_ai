@@ -36,11 +36,19 @@ lint:
     - pip install --quiet ruff
     - ruff check src tests
 
+# The unit tests in two halves side by side (every other test file each), and a limit of 90 minutes each: on
+# 2026-11-30 the single job hit the project's one-hour limit (pipeline 16562402: 980 tests, 871 s on one thread
+# of an M3, three to four times that on a shared runner), with no test failing. --durations prints the slowest
+# tests into the log: a unit test is meant to take seconds (docs/dev/TESTING.md).
 unit:
   stage: test
+  timeout: 90m
+  parallel:
+    matrix:
+      - HALF: ["0", "1"]
   script:
     - *install
-    - pytest -q --timeout=600 --junitxml=report-unit.xml
+    - pytest -q --timeout=600 --durations=25 --junitxml=report-unit.xml $(ls tests/unit/test_*.py | awk -v h="$HALF" 'NR % 2 == h')
   artifacts:
     when: always
     reports:
