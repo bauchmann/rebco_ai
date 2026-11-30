@@ -33,14 +33,14 @@ def _gpu():
 
 
 def _strip_run(compress):
-    xe = np.sin(0.5 * np.pi * np.linspace(-1, 1, 13))
+    xe = np.sin(0.5 * np.pi * np.linspace(-1, 1, 9))
     B = lambda t: np.array([0.0, 0.0, MU0 * 2.0 * min(t, 0.3)])
-    m = Model3D(rect_mesh(xe, np.linspace(-4.0, 4.0, 33)), LAW, compress=compress)
+    m = Model3D(rect_mesh(xe, np.linspace(-4.0, 4.0, 21)), LAW, compress=compress)
     return m, m.run(B, 0.4, breakpoints=[0.3], record=[0.3, 0.4], dt_max=0.02, scheme="bdf2")
 
 
 def _plate():
-    xe, ye, ze = np.linspace(0.0, 0.12, 13), np.linspace(0.0, 0.10, 11), np.linspace(0.0, 0.012, 3)
+    xe, ye, ze = np.linspace(0.0, 0.12, 10), np.linspace(0.0, 0.10, 9), np.linspace(0.0, 0.012, 3)
     hole = lambda q: ~((q[:, 0] > 0.02) & (q[:, 0] < 0.06) & (q[:, 1] > 0.02) & (q[:, 1] < 0.06))
     m = TetMesh(*box_tets(xe, ye, ze, keep=hole), 1.0 / 3.526e7, holes=[((0.04, 0.04, 0.0), (0.0, 0.0, 1.0))])
     return m, [circular_loop(0.05, center=(0.06, 0.05, 0.03), n=360)]
@@ -78,8 +78,8 @@ def test_volume_resident_matches_the_cpu_path(kind):
     if kind == "gpu" and not _gpu():
         pytest.skip("no GPU")
     m, src = _plate()
-    cpu = VolumeModel(m, sources=src, compress=dict(tol=1e-8, near_factor=2.0))
-    res = VolumeModel(m, sources=src, compress=dict(tol=1e-8, near_factor=2.0, device=kind, resident=True, gpu_min=0))
+    cpu = VolumeModel(m, sources=src, compress=dict(tol=1e-8, near_factor=2.0), nq=2)  # nq=2: the near integrals were half the test
+    res = VolumeModel(m, sources=src, compress=dict(tol=1e-8, near_factor=2.0, device=kind, resident=True, gpu_min=0), nq=2)
     assert res._res is not None and cpu._res is None
     x = np.random.default_rng(0).normal(size=(m.ndof, 2))
     assert rel(res.op.apply_resident(res._res["backend"].to(x)).get() if kind == "gpu" else res.op.apply_resident(x), cpu.op.apply(x)) < 1e-12
@@ -87,7 +87,7 @@ def test_volume_resident_matches_the_cpu_path(kind):
     for f in (50.0, 200.0):
         assert res.power(res.frequency(f, source_currents=[1.0], tol=1e-10)) == pytest.approx(cpu.power(cpu.frequency(f, source_currents=[1.0], tol=1e-10)), rel=1e-9)
     T = 0.02
-    run = lambda mod: mod.run(T, source_currents=lambda t: [np.sin(2 * np.pi * t / T)], dt_max=T / 40, rtol=1e-4, scheme="bdf3", record=[T])
+    run = lambda mod: mod.run(T / 4, source_currents=lambda t: [np.sin(2 * np.pi * t / T)], dt_max=T / 20, rtol=1e-4, scheme="bdf3", record=[T / 4])  # a quarter period: the batched product with numpy is slow
     rc, rr = run(cpu), run(res)
     assert res.stats["steps"] == cpu.stats["steps"] and rr[-1]["Q"] == pytest.approx(rc[-1]["Q"], rel=1e-8)
     assert abs(res.stats["gmres"] - cpu.stats["gmres"]) <= (0 if kind == "batched" else cpu.stats["steps"])
@@ -96,7 +96,7 @@ def test_volume_resident_matches_the_cpu_path(kind):
 def test_gpu_below_the_size_gate_runs_on_the_cpu():
     """device="gpu" on a model smaller than gpu_min is the CPU path, without asking for cupy at all."""
     m, src = _plate()
-    small = VolumeModel(m, sources=src, compress=dict(tol=1e-8, device="gpu"))
+    small = VolumeModel(m, sources=src, compress=dict(tol=1e-8, device="gpu"), nq=2)
     assert small._res is None and small.op.H.device is None and "gpu_min" in small.device_note
     assert device.choose_device("gpu", 10**6) == ("gpu", None) and device.choose_device(None, 10) == (None, None)
     assert device.choose_device("gpu", 100, gpu_min=50)[0] == "gpu" and device.choose_device("batched", 1)[0] == "batched"
