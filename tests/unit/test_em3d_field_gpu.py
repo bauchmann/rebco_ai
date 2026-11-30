@@ -6,7 +6,7 @@ needle_far) without a GPU: it takes the CPU walk's decisions in the CPU walk's o
 rounding (asserted to 1e-14 of the largest field; 0 on ARM). On a GPU (marked ``gpu``; run in a GPU job with
 ``docs/dev/profile_3d/gpu_check.py``) the order of the sums differs: B to 1e-12 of the largest field, a run's loss
 to 2e-6 and the same Newton counts within 2 and GMRES counts within one per Newton iteration: on x86_64 the CPU run itself
-moves its loss by up to 4.7e-7 from one run to the next (measured; see the test), and the batched and GPU runs stay within
+moves its loss by up to 5.9e-7 from one run to the next (measured; see the test), and the batched and GPU runs stay within
 that spread's order. On ARM (the Mac) the CPU and batched runs are the same to the bit.
 """
 
@@ -103,9 +103,10 @@ def test_run_with_the_device_field_matches_the_cpu_field(kind):
         print(f"Kim run, {lab} against cpu: Qtr {[b['Qtr'] for b in o_]} against {[a['Qtr'] for a in oc]}, largest rel. diff {d:.3e}; "
               f"newton {m_.stats['newton']} / {mc.stats['newton']}, gmres {m_.stats['gmres']} / {mc.stats['gmres']}", flush=True)  # fmt: skip
     # on lxplus (x86_64, 8 threads) the CPU run is not reproducible from one run to the next: its loss moved by 5.9e-9 to
-    # 4.7e-7 and its GMRES count by 1 between two runs in one process (jobs 20261130_222209_p2_field_tests3a_0754bd and
-    # 20261130_222210_p2_field_tests3b_f1c495); the batched and GPU runs differed from it by 3.1e-7 to 5.6e-7 and 2 GMRES.
-    # On ARM the CPU and batched runs are the same to the bit. The tolerances are four times the largest spread of the CPU's own.
+    # 5.9e-7 and its GMRES count by 1 between two runs in one process (jobs 20261130_222209_p2_field_tests3a_0754bd,
+    # 20261130_222210_p2_field_tests3b_f1c495, 20261130_224918_p2_field_tests4_22ed09); the batched and GPU runs differed
+    # from it by 7.8e-8 to 5.6e-7 and 2 GMRES. On ARM the CPU and batched runs are the same to the bit. The tolerances are
+    # about three times the CPU's own largest spread.
     assert abs(md.stats["newton"] - mc.stats["newton"]) <= 2 and abs(md.stats["gmres"] - mc.stats["gmres"]) <= mc.stats["newton"]
     for a, b in zip(oc, od, strict=True):
         assert b["Qtr"] == pytest.approx(a["Qtr"], rel=2e-6)

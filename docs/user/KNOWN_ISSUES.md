@@ -22,9 +22,9 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   `device_note` says so. `field=dict(gpu_min=...)` changes it.
 - **`at_points` stays on the CPU** (field maps, harmonics, the iron's boundary points).
 - **On x86_64 (lxplus, 8 threads) a CPU run is not reproducible to the last digits from one run to the next.** On a
-  small Kim run, two runs of the same case in one process differed by up to 4.7e-7 in the loss and by 1 GMRES
+  small Kim run, two runs of the same case in one process differed by up to 5.9e-7 in the loss and by 1 GMRES
   iteration. A GPU run, or the host version of the GPU walk (`device="batched"`, a test path), differs from a CPU run
-  by about the same: 3.1e-7 to 5.6e-7. On ARM the CPU and batched runs are the same to the bit. Compare runs to a
+  by about the same: 7.8e-8 to 5.6e-7. On ARM the CPU and batched runs are the same to the bit. Compare runs to a
   few 1e-7, not closer.
 - The CPU path is unchanged.
 

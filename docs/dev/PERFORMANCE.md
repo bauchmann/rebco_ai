@@ -247,11 +247,12 @@ the GPU run.
 `20261130_215642_p2_field_tests2_45b16e` through `gpu_check.py`):
 - the GPU's B against the CPU's on flat, mirrored, periodic, far_points and needle_far fields, to 1e-12. These are
   small, and no opening test sits on its threshold there;
-- a Kim run with the GPU field. On lxplus the CPU run is not reproducible: its loss moved by 5.9e-9 to 4.7e-7, and
+- a Kim run with the GPU field. On lxplus the CPU run is not reproducible: its loss moved by 5.9e-9 to 5.9e-7, and
   its GMRES count by 1, between two runs of the same case in one process. The batched and GPU runs differed from it by
-  3.1e-7 to 5.6e-7 and 2 GMRES, with the Newton counts the same (jobs `20261130_222209_p2_field_tests3a_0754bd` and
-  `20261130_222210_p2_field_tests3b_f1c495`). The test asks for 2e-6, four times the CPU's own largest spread. The
-  first two GPU test jobs had asked for 1e-7 and failed on that alone (`20261130_215642_p2_field_tests2_45b16e`).
+  7.8e-8 to 5.6e-7 and 2 GMRES, with the Newton counts the same (jobs `20261130_222209_p2_field_tests3a_0754bd`,
+  `20261130_222210_p2_field_tests3b_f1c495` and `20261130_224918_p2_field_tests4_22ed09`, which passes). The test
+  asks for 2e-6, about three times the CPU's own largest spread. The first two GPU test jobs had asked for 1e-7 and
+  failed on that alone (`20261130_215642_p2_field_tests2_45b16e`).
 
 On ARM (the Mac) the batched run equals the CPU's to the bit.
 
