@@ -8,6 +8,11 @@ import scipy.sparse as sp
 from rebco_ai.linalg import factor as F
 
 
+@pytest.fixture(autouse=True)
+def _auto(monkeypatch):
+    monkeypatch.setenv("REBCO_AI_DENSE_FACTOR", "auto")  # whatever the shell running the tests has set
+
+
 def _spd(n, dens, seed=0):
     X = sp.random(n, n, dens / 2.0, random_state=seed)
     S = X + X.T
