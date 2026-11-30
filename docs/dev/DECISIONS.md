@@ -631,7 +631,7 @@ two kinds of cell (inner and edge); the crossing current inside the cell's law; 
 limits of section 6 as the scope of a first version, bridges left out; the verification cases A to D with their
 thresholds, B deciding whether the work goes on.
 - B passed (0.70.0, section 10 of the note), so the work goes on.
-- **Departure from what was agreed, to be confirmed:** the edge cell is not the kernel of a half-infinite row,
+- **Departure from what was agreed, confirmed by the owner on 2026-11-30 ("Yes, keep it"):** the edge cell is not the kernel of a half-infinite row,
   which has no energy (it is not symmetric), but the row's interaction counted on one side: half the periodic and
   half the isolated kernel. Measured, it is better than periodic cells everywhere (2.1 % against 4.8 % in loss on
   the decoupled finite tape).

@@ -158,6 +158,7 @@ cell's law and the filament's own resistance to it (3), without its cross terms 
   would see neighbours that are assumed to be in its own state, and they would not see it the same way), so the
   cell would have no energy. Built instead: the row's interaction energy counted on one side, which is half the
   periodic kernel plus half the isolated one (`FilamentCell(mix=0.5)`). It is what the measurements below prefer.
+  Confirmed by the owner on 2026-11-30 (D38).
 - **Mc on the nodes goes to zero at the rim** (the rim is not an unknown of the model), so the edge filaments'
   magnetisation is smeared over the edge element in the field. The moment must not be taken from that nodal form:
   it loses the edge filaments' share (17 % of the moment on six filaments). `StriatedSheet.moment` adds the
