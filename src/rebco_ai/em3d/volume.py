@@ -40,7 +40,7 @@ MU0 = 4e-7 * np.pi
 _LOC_EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
 _LOC_FACES = np.array([[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]])  # face k opposite to vertex k
 
-__all__ = ["TetMesh", "VolumeInductance", "VolumeModel", "box_tets", "delaunay_ball", "inductance_dense", "laplace_dense", "near_pairs", "near_sparse"]
+__all__ = ["TetMesh", "VolumeInductance", "VolumeModel", "box_tets", "delaunay_ball", "inductance_dense", "laplace_dense", "near_pairs", "near_sparse", "pair_values"]
 
 
 class TetMesh:
@@ -347,35 +347,68 @@ def near_pairs(mesh, near_factor=2.0):
     return I[keep], J[keep]
 
 
-def near_values(mesh, near_factor=2.0, nq=3):
-    """II, JJ, exact (symmetrised) values of P for the near pairs in both orders and the self terms, and the
-    centroid distance (0 for the self terms)."""
-    B, w = tet3d.tet_rule(nq)
+# The rule for the near pairs, by the pair's geometry (``near_rule="graded"``, 0.89.0). Pairs that share a vertex,
+# an edge or a face: the exact potential of one tetrahedron at the nq^3 points of the other, both ways, averaged
+# (the rule of every pair before). The others by Gauss-Gauss, 1 / |r - r'| between the points of two rules, whose
+# order falls with q = (|c_i - c_j| - r_i - r_j) / (2 max(r_i, r_j)), the gap between the spheres that hold the two
+# over the larger sphere's diameter. Measured on TEAM 7 (h4), a structured box and a Delaunay ball against the
+# exact-inner rule of 216 points (docs/dev/PERFORMANCE.md, "Volume near field: one evaluation per pair, graded"):
+# the largest relative error per class is at most that of the 27-point exact-inner rule used before, or below 3e-7.
+#     q < 1        64 x 64 points (tet_rule(4))       1e-5 at q < 0, 2e-6 at 0..0.1, 1e-8 at 0.75..1
+#     1 <= q < 1.5 27 x 27 (tet_rule(3))               3e-7
+#     q >= 1.5     14 x 14 (tet_rule_14, degree 5)     1e-7
+_GRADED = ((1.0, 1), (1.5, 0), (np.inf, 2))  # (q below, rule): rule 0 tet_rule(nq), 1 tet_rule(4), 2 tet_rule_14
+
+
+def pair_values(mesh, I, J, nq=3, rule="graded"):
+    """int_i dV int_j dV' / |r - r'| for the pairs (I, J), i = j allowed, with a rule that is symmetric in i and j:
+    rule "graded" (the table above) or "uniform" (the exact potential of each at the nq^3 points of the other,
+    averaged: the values before 0.89.0, to rounding)."""
+    rules = [tet3d.tet_rule(nq), tet3d.tet_rule(4), tet3d.tet_rule_14()]
+    B = np.vstack([r[0] for r in rules])
+    w = np.concatenate([r[1] for r in rules])
+    ptr = np.cumsum([0] + [len(r[1]) for r in rules]).astype(np.int64)
+    I, J = np.ascontiguousarray(I, np.int64), np.ascontiguousarray(J, np.int64)
+    R = np.full(len(I), -1, np.int64)
+    if rule == "graded":
+        shared, q = tet3d.pair_geometry(mesh.p, mesh.t, mesh.cent, I, J)
+        apart = shared == 0
+        lo = -np.inf
+        for hi, r in _GRADED:
+            R[apart & (q >= lo) & (q < hi)] = r
+            lo = hi
+    elif rule != "uniform":
+        raise ValueError(f"near_rule: 'graded' or 'uniform', not {rule!r}")
+    return tet3d.pair_integrals_graded(mesh.p, mesh.t, mesh.vol, I, J, R, B, w, ptr)
+
+
+def near_values(mesh, near_factor=2.0, nq=3, rule="graded"):
+    """II, JJ, the values of P for the near pairs in both orders and the self terms (``pair_values``: one
+    evaluation per unordered pair), and the centroid distance (0 for the self terms)."""
     I, J = near_pairs(mesh, near_factor)
     n = len(I)
+    ex = pair_values(mesh, np.concatenate([I, np.arange(mesh.Nt)]), np.concatenate([J, np.arange(mesh.Nt)]), nq, rule)
     II = np.concatenate([I, J, np.arange(mesh.Nt)])
     JJ = np.concatenate([J, I, np.arange(mesh.Nt)])
-    ex = tet3d.pair_integrals(mesh.p, mesh.t, mesh.vol, II, JJ, B, w)
-    sym = 0.5 * (ex[:n] + ex[n : 2 * n])
     d = np.linalg.norm(mesh.cent[I] - mesh.cent[J], axis=1)
-    return II, JJ, np.concatenate([sym, sym, ex[2 * n :]]), np.concatenate([d, d, np.zeros(mesh.Nt)])
+    return II, JJ, np.concatenate([ex[:n], ex[:n], ex[n:]]), np.concatenate([d, d, np.zeros(mesh.Nt)])
 
 
-def near_sparse(mesh, near_factor=2.0, nq=3):
+def near_sparse(mesh, near_factor=2.0, nq=3, near_rule="graded"):
     """The sparse correction P_exact - P_point on the near pairs, with the exact self terms on the diagonal."""
-    II, JJ, ex, d = near_values(mesh, near_factor, nq)
+    II, JJ, ex, d = near_values(mesh, near_factor, nq, near_rule)
     off = d > 0
     vals = ex.copy()
     vals[off] -= mesh.vol[II[off]] * mesh.vol[JJ[off]] / d[off]
     return sp.csr_matrix((vals, (II, JJ)), shape=(mesh.Nt, mesh.Nt))
 
 
-def laplace_dense(mesh, near_factor=2.0, nq=3):
+def laplace_dense(mesh, near_factor=2.0, nq=3, near_rule="graded"):
     """P (Nt, Nt): point values V_t V_s / |c_t - c_s| everywhere, exact values on the near pairs and the diagonal."""
     c, v = mesh.cent, mesh.vol
     D = np.linalg.norm(c[:, None, :] - c[None, :, :], axis=2)
     np.fill_diagonal(D, np.inf)
-    return v[:, None] * v[None, :] / D + near_sparse(mesh, near_factor, nq).toarray()
+    return v[:, None] * v[None, :] / D + near_sparse(mesh, near_factor, nq, near_rule).toarray()
 
 
 def inductance_dense(mesh, P=None, **kw):
@@ -397,8 +430,9 @@ class VolumeInductance:
     and ``Lnear``, a sparse positive definite part of L for a preconditioner: the exact values of the pairs within
     pc_factor sizes with the shifted kernel 1/r - 1/r_c (``shift``), which is what makes the truncated matrix
     positive definite (research code, where the unshifted near field was not).
-    near_factor: pairs within this many sizes are exact. nq: points per direction of the outer rule. tol: of
-    the H-matrix. Ported from ``striation/volT_fast.py`` (FastL).
+    near_factor: pairs within this many sizes are exact. nq: points per direction of the outer rule of the pairs
+    that touch. near_rule: "graded" (default since 0.89.0) or "uniform" (``pair_values``). tol: of the H-matrix.
+    Ported from ``striation/volT_fast.py`` (FastL).
 
     The defaults since 0.51.1, measured on TEAM 7 (18 730 unknowns) against tol = 1e-8: with tol = 1e-5 the power
     moves by 2.5e-6, the field on the measurement lines by 4e-6, the largest current density by 2e-5 (1e-4: 1e-5,
@@ -411,9 +445,9 @@ class VolumeInductance:
     MLFMM ignores tol: its accuracy is ``far_options``' num_exp, large_ilist and prec."""
 
     def __init__(self, mesh, near_factor=1.5, nq=3, tol=1e-5, shift=True, pc_factor=0.25, threads=None, leaf=64, eta=1.5, device=None, far="hmat", far_options=None,
-                 far_dtype=None):
+                 far_dtype=None, near_rule="graded"):  # fmt: skip
         self.mesh, Nt = mesh, mesh.Nt
-        II, JJ, ex, d = near_values(mesh, near_factor, nq)
+        II, JJ, ex, d = near_values(mesh, near_factor, nq, near_rule)
         off = d > 0
         corr = ex.copy()
         corr[off] -= mesh.vol[II[off]] * mesh.vol[JJ[off]] / d[off]
@@ -480,19 +514,20 @@ class VolumeModel:
     """Linear eddy currents in a volume conductor: R x + L dx/dt = -dPhi/dt, J = W x per tetrahedron.
 
     mesh: ``TetMesh``. sources: coils (anything with A(X), B(X) per ampere, ``kernels.segments``). compress:
-    None (dense L: a few thousand unknowns) or a dict of ``VolumeInductance`` options.
+    None (dense L: a few thousand unknowns) or a dict of ``VolumeInductance`` options. near_rule: the rule of the
+    near pairs, "graded" or "uniform" (``pair_values``), for both paths.
     The flux of a source linked with the unknowns is int curl w . A dV with A averaged over each tetrahedron by
     an 8-point rule; that of a uniform field B is exact (A = B x r / 2 is linear)."""
 
-    def __init__(self, mesh, sources=None, compress=None, near_factor=2.0, nq=3):
+    def __init__(self, mesh, sources=None, compress=None, near_factor=2.0, nq=3, near_rule="graded"):
         self.mesh, self.n = mesh, mesh.ndof
         self.R = mesh.R()
         self.compressed = compress is not None
         if self.compressed:
-            self.op = VolumeInductance(mesh, nq=nq, **dict(compress))
+            self.op = VolumeInductance(mesh, **{"nq": nq, "near_rule": near_rule, **dict(compress)})
             self.L = None
         else:
-            self.L = inductance_dense(mesh, near_factor=near_factor, nq=nq)
+            self.L = inductance_dense(mesh, near_factor=near_factor, nq=nq, near_rule=near_rule)
             self.op = None
         self.sources = list(sources or [])
         self.src_phi = np.zeros((self.n, len(self.sources)))

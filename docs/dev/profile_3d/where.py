@@ -7,15 +7,20 @@
 It times the Python-level entry points of the package while the script runs (exclusive times: a part's time
 does not include the parts it calls) and prints the shares at the end:
 
-    far field       the H-matrix products (``linalg.hmat_point.PointHMatrix.apply``, ``linalg.hmat.KernelHMatrix.apply``):
+    far field       the H-matrix products (``linalg.hmat_point.PointHMatrix.apply``, ``linalg.hmat.KernelHMatrix.apply``),
+                    RAT's MLFMM (``linalg.mlfmm.MlfmmPointOperator.apply``) and the HODLR products (``Hodlr.apply``):
                     what ``apply_batched`` can put on a GPU
     near field      the sparse exact part of the operator products
-    triangular      the solves with the preconditioner's (or a direct solver's) factorisation
-    factorisation   sparse and dense factorisations
+    triangular      the solves with the preconditioner's (or a direct solver's) factorisation, the HODLR's included
+    factorisation   sparse, dense and HODLR factorisations (``Hodlr.factor``)
     law             the conductor law with its Jacobian (``Model3D.resistive``, ``Model2D`` likewise)
-    field           the field of the currents for Kc(B) and at points
+    field (Kc)      the field of the sheet currents at their own centroids, for Kc(B) (``SheetField.at_centroids``)
+    field (points)  the field at given points (``SheetField.at_points``)
+    field (tree)    the evaluations of ``em3d.fieldtree.FieldTree`` (field and derivatives at points)
+    iron            the nonlinear iron solve (``em3d.iron.Iron3D.solve``, exclusive of the parts it calls)
     heat            the thermal steps of a coupled run
-    set-up          near-field integrals, building the H-matrices, the contacts
+    set-up          near-field integrals, building the H-matrices (and the MLFMM, the HODLR, the field tree, the
+                    iron), the contacts
     rest            what none of the above holds: the Krylov iteration's own arithmetic, the books, the report, Python
 
 The question it answers is what a faster far field (a GPU) could buy at most: 1 / (1 - share of the far field).
@@ -69,10 +74,10 @@ class _Factor:
 
 def install(clock):
     from rebco_ai.em2d import model as m2
-    from rebco_ai.em3d import compressed, field, mixed, operators, volume
+    from rebco_ai.em3d import compressed, field, fieldtree, iron, mixed, operators, volume
     from rebco_ai.em3d import model as m3
     from rebco_ai.linalg import factor as dense
-    from rebco_ai.linalg import hmat, hmat_point
+    from rebco_ai.linalg import hmat, hmat_point, hodlr, mlfmm
     from rebco_ai.thermal import fem
 
     splu, lu_factor, lu_solve = spla.splu, sla.lu_factor, sla.lu_solve
@@ -87,6 +92,17 @@ def install(clock):
     clock.wrap(hmat_point.PointHMatrix, "__init__", "set-up")
     clock.wrap(hmat.KernelHMatrix, "__init__", "set-up")
     clock.wrap(operators.NearField, "rows", "set-up")
+    clock.wrap(mlfmm.MlfmmPointOperator, "apply", "far field")
+    clock.wrap(mlfmm.MlfmmPointOperator, "__init__", "set-up")
+    clock.wrap(hodlr.Hodlr, "apply", "far field")
+    clock.wrap(hodlr.Hodlr, "__init__", "set-up")
+    clock.wrap(hodlr.Hodlr, "factor", "factorisation")
+    clock.wrap(hodlr.HodlrInverse, "solve", "triangular")
+    clock.wrap(iron.Iron3D, "__init__", "set-up")
+    clock.wrap(iron.Iron3D, "solve", "iron")
+    clock.wrap(fieldtree.FieldTree, "__init__", "set-up")
+    clock.wrap(fieldtree.FieldTree, "expansions", "field (tree)")
+    clock.wrap(fieldtree.FieldTree, "nearest", "field (tree)")
     for cls in (compressed.CompressedInductance, mixed.MixedCompressed, volume.VolumeInductance):
         clock.wrap(cls, "apply_currents", "near field")
         clock.wrap(cls, "apply", "near field")
@@ -98,8 +114,8 @@ def install(clock):
     clock.wrap(m2.Model2D, "__init__", "set-up")
     clock.wrap(m3.Model3D, "resistive", "law")
     clock.wrap(m2.Model2D, "resistive", "law")
-    clock.wrap(field.SheetField, "at_centroids", "field")
-    clock.wrap(field.SheetField, "at_points", "field")
+    clock.wrap(field.SheetField, "at_centroids", "field (Kc)")
+    clock.wrap(field.SheetField, "at_points", "field (points)")
     clock.wrap(field.SheetField, "__init__", "set-up")
     clock.wrap(fem.HeatModel, "step", "heat")
 
@@ -113,7 +129,7 @@ if __name__ == "__main__":
     total = time.perf_counter() - t0
     rest = total - sum(clock.t.values())
     print(f"\nwhere the {total:.1f} s went ({script} {' '.join(sys.argv[1:])}):")
-    for label in ("far field", "near field", "triangular", "factorisation", "law", "field", "heat", "set-up"):
+    for label in ("far field", "near field", "triangular", "factorisation", "law", "field (Kc)", "field (points)", "field (tree)", "iron", "heat", "set-up"):
         if clock.n[label]:
             print(f"  {label:14s} {clock.t[label]:8.1f} s  {clock.t[label] / total:6.1%}   {clock.n[label]} calls")
     print(f"  {'rest':14s} {rest:8.1f} s  {rest / total:6.1%}")

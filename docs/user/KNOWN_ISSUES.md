@@ -4,6 +4,21 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.89.0 (the volume near field integrated once per pair, by a rule graded by distance: set-up 2.2x faster on TEAM 7)
+
+- **What changed.** `VolumeInductance` and the dense `VolumeModel` integrated each near pair of tetrahedra twice with
+  the exact inner potential at 27 points and averaged. Now each pair once (`volume.pair_values`): pairs that touch keep
+  that rule (same values to 1e-14); pairs apart are integrated Gauss-Gauss with 64 x 64 points (27 x 27, 14 x 14
+  further than about one size). TEAM 7 h4: pair integrals 123 -> 48 s, set-up 225 -> 104 s, run 386 -> 250 s on 8
+  cores (`docs/dev/PERFORMANCE.md`, "Volume near field: one evaluation per pair, graded by distance").
+- **Accuracy change.** Entries of pairs apart move by up to 4e-4 (rms 3e-6) against the old values, because the old
+  27-point rule was itself 1e-5 to 2e-4 off there; the new one is 5-20x nearer the exact integrals (measured against
+  216 points). The product L x moves by 2-7e-7 for physical currents (a fiftieth of the far field's tolerance 1e-5),
+  1-2e-5 for random vectors. TEAM 7: power, Bz on the lines and |J|max move by at most 9e-8; GMRES counts unchanged.
+- **Unchanged:** the touching pairs, which carry the near field's largest error (3e-4 to 7e-4 per entry on TEAM 7, the
+  same before and after), and `em3d.mixed`'s volume pairs (still `pair_integrals_image`, both orders).
+- **To compare with the old rule:** `VolumeModel(..., near_rule="uniform")` or `compress=dict(near_rule="uniform")`.
+
 ## 0.88.0 (2D compressed operators: compiled ACA and one H-matrix for all image terms; set-up 4x faster)
 
 - **2D `compress=` builds M, Bxo and Byo with compiled entries and a compiled, threaded ACA, ONE H-matrix per
