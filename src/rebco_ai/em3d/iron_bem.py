@@ -21,13 +21,12 @@ is admissible if it is far from EVERY image of the column cluster. Admissible bl
 """
 
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import numba as nb
 import numpy as np
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
-from ..linalg.hmat import cluster_tree, product
+from ..linalg.hmat import cluster_tree, compress_blocks, numba_threads, product, push_pair
 from ..linalg.threads import resolve as resolve_threads
 
 __all__ = ["BEMHMatrix", "bem_block"]
@@ -96,10 +95,17 @@ def _block(kind, I, J, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, nea
 def _aca(kind, rp, cp, rs, re, cs, ce, tol, kmax, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near):
     """ACA with partial pivoting of the block rows rs:re, columns cs:ce (positions in the permutations rp, cp).
     (U, V, k); k = -1: not converged within kmax, or a vanishing row was met (the caller stores it exactly)."""
+    U = np.zeros((re - rs, kmax))
+    Vv = np.zeros((ce - cs, kmax))
+    k = _aca_into(kind, rp, cp, rs, re, cs, ce, tol, kmax, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near, U, Vv)
+    return U, Vv, k
+
+
+@nb.njit(cache=True, nogil=True)
+def _aca_into(kind, rp, cp, rs, re, cs, ce, tol, kmax, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near, U, Vv):
+    """``_aca`` into the slots U (m, >= kmax) and Vv (n, >= kmax); only the first k columns are written. Returns k."""
     m = re - rs
     n = ce - cs
-    U = np.zeros((m, kmax))
-    Vv = np.zeros((n, kmax))
     used = np.zeros(m, np.bool_)
     row = np.empty(n)
     k = 0
@@ -125,7 +131,7 @@ def _aca(kind, rp, cp, rs, re, cs, ce, tol, kmax, cen, V, nrm, area, hsz, pptr, 
             # vanish is the block finished.
             best, ib = _worst_row(kind, rp, cp, rs, cs, m, n, used, U, Vv, k, m, 0, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near)
             if ib < 0 or best < 1e-300:
-                return U, Vv, k
+                return k
             i = ib
             continue
         piv = row[jm]
@@ -166,14 +172,75 @@ def _aca(kind, rp, cp, rs, re, cs, ce, tol, kmax, cen, V, nrm, area, hsz, pptr, 
             # 2026-11-29). So a sample of the unused rows is checked in full first; a row whose residual exceeds
             # four times its share of the tolerance is the next pivot (``linalg.hodlr`` guards the same way).
             if nxt < 0:
-                return U, Vv, k
+                return k
             best, ib = _worst_row(kind, rp, cp, rs, cs, m, n, used, U, Vv, k, 16, nprobe, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near)
             nprobe += 1
             if ib < 0 or best <= 16.0 * tol * tol * abs(norm2) / m:
-                return U, Vv, k
+                return k
             nxt = ib
         i = nxt
-    return U, Vv, -1
+    return -1
+
+
+@nb.njit(cache=True, nogil=True)
+def _aca_lane(kind, rp, cp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w,
+              Q, near, p):  # fmt: skip
+    for a in range(lane_ptr[p], lane_ptr[p + 1]):
+        b = lane_idx[a]
+        m, n, km = re_a[b] - rs_a[b], ce_a[b] - cs_a[b], km_a[b]
+        U = Uw[wu[b] : wu[b] + m * km].reshape((m, km))
+        Vv = Vw[wv[b] : wv[b] + n * km].reshape((n, km))
+        kout[b] = _aca_into(kind, rp, cp, rs_a[b], re_a[b], cs_a[b], ce_a[b], tol, km, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near, U, Vv)
+
+
+@nb.njit(parallel=True, cache=True)
+def _aca_par(kind, rp, cp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w,
+             Q, near):  # fmt: skip
+    """The lanes of one batch of blocks (``linalg.hmat.compress_blocks``) in a prange."""
+    for p in nb.prange(len(lane_ptr) - 1):
+        _aca_lane(kind, rp, cp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t,
+                  w, Q, near, p)  # fmt: skip
+
+
+@nb.njit(cache=True)
+def _partition(rlo, rhi, rkids, ilo, ihi, ckids, dr, dc, eta):
+    """The dual-tree traversal of the row tree against the column tree and its images: (admissible (L, 2),
+    inadmissible (D, 2)) pairs (row node, column node), in the order of the Python loop it replaces. The larger
+    column node is split first, the row node otherwise."""
+    nimg = ilo.shape[1]
+    stack = np.empty((64, 2), np.int64)
+    stack = push_pair(stack, 0, 0, 0)
+    ns = 1
+    lr = np.empty((1024, 2), np.int64)
+    dn = np.empty((1024, 2), np.int64)
+    nl = nd = 0
+    while ns > 0:
+        ns -= 1
+        s, c = stack[ns, 0], stack[ns, 1]
+        dist = np.inf
+        for m in range(nimg):
+            g2 = 0.0
+            for x in range(3):
+                g = max(0.0, max(rlo[s, x] - ihi[c, m, x], ilo[c, m, x] - rhi[s, x]))
+                g2 += g * g
+            dist = min(dist, np.sqrt(g2))
+        if dist > 0 and min(dr[s], dc[c]) <= eta * dist:
+            lr = push_pair(lr, nl, s, c)
+            nl += 1
+            continue
+        ls, rs_, lc, rc = rkids[s, 0], rkids[s, 1], ckids[c, 0], ckids[c, 1]
+        if ls < 0 and lc < 0:
+            dn = push_pair(dn, nd, s, c)
+            nd += 1
+        elif ls < 0 or (lc >= 0 and dc[c] > dr[s]):
+            stack = push_pair(stack, ns, s, lc)
+            stack = push_pair(stack, ns + 1, s, rc)
+            ns += 2
+        else:
+            stack = push_pair(stack, ns, ls, c)
+            stack = push_pair(stack, ns + 1, rs_, c)
+            ns += 2
+    return lr[:nl].copy(), dn[:nd].copy()
 
 
 @nb.njit(cache=True, nogil=True)
@@ -273,89 +340,46 @@ class BEMHMatrix:
         self.shape = (nt, nt if self.kind == SINGLE else nb_)
         dr, dc = np.linalg.norm(rhi - rlo, axis=1), np.linalg.norm(chi - clo, axis=1)
         ib = [_box_images(clo, chi, R[m], tt[m]) for m in range(len(w)) if w[m] != 0.0]
-        ilo, ihi = np.stack([b[0] for b in ib], axis=1), np.stack([b[1] for b in ib], axis=1)
-        lr, dn, stack = [], [], [(0, 0)]
-        while stack:
-            s, c = stack.pop()
-            gap = np.maximum(0.0, np.maximum(rlo[s][None, :] - ihi[c], ilo[c] - rhi[s][None, :]))
-            dist = float(np.min(np.linalg.norm(gap, axis=1)))
-            if dist > 0 and min(dr[s], dc[c]) <= eta * dist:
-                lr.append((s, c))
-                continue
-            (ls, rs_), (lc, rc) = rkids[s], ckids[c]
-            if ls < 0 and lc < 0:
-                dn.append((s, c))
-            elif ls < 0 or (lc >= 0 and dc[c] > dr[s]):
-                stack += [(s, lc), (s, rc)]
-            elif lc < 0:
-                stack += [(ls, c), (rs_, c)]
-            else:
-                stack += [(ls, c), (rs_, c)]
+        ilo, ihi = np.ascontiguousarray(np.stack([b[0] for b in ib], axis=1)), np.ascontiguousarray(np.stack([b[1] for b in ib], axis=1))
+        rk = np.ascontiguousarray(np.array(rkids, np.int64).reshape(-1, 2))
+        ck = np.ascontiguousarray(np.array(ckids, np.int64).reshape(-1, 2))
+        lr, dn = _partition(np.ascontiguousarray(rlo, float), np.ascontiguousarray(rhi, float), rk, ilo, ihi, ck, dr, dc, float(eta))
+        rst, ren, cst, cen_ = (np.asarray(a, np.int64) for a in (rst, ren, cst, cen_))
         rp, cp, kind_, args = self.rperm, self.cperm, self.kind, self.data
+        # the admissible blocks, compressed in one prange per batch into bounded slots and compacted (hmat.compress_blocks)
+        rs_a, re_a, cs_a, ce_a = (np.ascontiguousarray(a) for a in (rst[lr[:, 0]], ren[lr[:, 0]], cst[lr[:, 1]], cen_[lr[:, 1]]))
+        km_a = np.minimum(np.minimum(re_a - rs_a, ce_a - cs_a), int(kmax)).astype(np.int64)
 
-        def compress(sc):
-            s, c = sc
-            km = int(min(kmax, ren[s] - rst[s], cen_[c] - cst[c]))
-            U, Vv, k = _aca(kind_, rp, cp, rst[s], ren[s], cst[c], cen_[c], tol, km, *args)
-            m, n = ren[s] - rst[s], cen_[c] - cst[c]
-            if k == 0:
-                return "zero"  # the kernel vanishes on the block (coplanar triangles in the double layer)
-            if k < 0 or k * (m + n) >= m * n:
-                return None
-            return np.ascontiguousarray(U[:, :k]), np.ascontiguousarray(Vv[:, :k])
+        def run(b0, b1, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout):
+            _aca_par(kind_, rp, cp, rs_a[b0:b1], re_a[b0:b1], cs_a[b0:b1], ce_a[b0:b1], km_a[b0:b1], lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, *args)
 
-        order_b = sorted(range(len(lr)), key=lambda b: -(ren[lr[b][0]] - rst[lr[b][0]]) * (cen_[lr[b][1]] - cst[lr[b][1]]))
-        res = [None] * len(lr)
-        if self.threads > 1 and len(lr) > 8:
-            _aca(kind_, rp, cp, 0, 1, 0, 1, tol, 1, *args)  # compile before the threads start
-            with ThreadPoolExecutor(self.threads) as ex:
-                for b, r in zip(order_b, ex.map(lambda b: compress(lr[b]), order_b), strict=True):
-                    res[b] = r
-        else:
-            for b in order_b:
-                res[b] = compress(lr[b])
-        extra = [lr[b] for b in range(len(lr)) if res[b] is None]
-        self.n_exact_far, self.n_zero = len(extra), sum(isinstance(r, str) for r in res)
-        dn = dn + extra
-        dm = np.array([(rst[s], ren[s], cst[c], cen_[c]) for s, c in dn], dtype=np.int64).reshape(-1, 4)
+        kk, keep, self.Uf, self.Vf, uo, vo = compress_blocks(re_a - rs_a, ce_a - cs_a, km_a, run, self.threads, "float64")
+        zero = kk == 0  # the kernel vanishes on the block (coplanar triangles in the double layer): not stored at all
+        exact = ~keep & ~zero
+        self.n_exact_far, self.n_zero = int(exact.sum()), int(zero.sum())
+        dn = np.concatenate([dn, lr[exact]]) if self.n_exact_far else dn
+        dm = np.column_stack([rst[dn[:, 0]], ren[dn[:, 0]], cst[dn[:, 1]], cen_[dn[:, 1]]]).astype(np.int64).reshape(-1, 4)
         sizes = (dm[:, 1] - dm[:, 0]) * (dm[:, 3] - dm[:, 2])
         off = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64) if len(dm) else np.zeros(0, np.int64)
         Df = np.empty(int(sizes.sum()))
         if len(dm):
-            _fill(kind_, rp, cp, dm[:, 0].copy(), dm[:, 1].copy(), dm[:, 2].copy(), dm[:, 3].copy(), off, Df, *args)
-        good = [(lr[b], res[b]) for b in range(len(lr)) if res[b] is not None and not isinstance(res[b], str)]
-        if rowsum:  # the product with ones, block by block; nothing kept
-            y = np.zeros(nt)
-            for (s, c), (U, Vv) in good:
-                y[rp[rst[s] : ren[s]]] += U @ Vv.sum(axis=0)
-            for b, (rs, re, cs, ce) in enumerate(dm):
-                y[rp[rs:re]] += Df[off[b] : off[b] + sizes[b]].reshape(re - rs, ce - cs).sum(axis=1)
-            self.rowsum = y
-            self.nlr, self.ndn, self.storage, self.dense_entries = len(good), len(dm), 0, 0
-            self.ranks = np.array([U.shape[1] for _, (U, _) in good], np.int64)
-            self.t_setup = time.time() - t0
-            return
-        Ul, Vl, meta = [], [], []
-        uo = vo = 0
-        for (s, c), (U, Vv) in good:
-            k = U.shape[1]
-            Ul.append(U.ravel())
-            Vl.append(Vv.ravel())
-            meta.append((rst[s], ren[s], cst[c], cen_[c], k, uo, vo, False))
-            uo += U.size
-            vo += Vv.size
-        meta = np.array(meta, dtype=np.int64).reshape(-1, 8)
-        self.lr = [np.ascontiguousarray(meta[:, i]) for i in range(7)]
-        self.lr_tr = np.zeros(len(meta), np.bool_)
-        self.Uf = np.concatenate(Ul) if Ul else np.zeros(0)
-        self.Vf = np.concatenate(Vl) if Vl else np.zeros(0)
+            with numba_threads(self.threads):
+                _fill(kind_, rp, cp, dm[:, 0].copy(), dm[:, 1].copy(), dm[:, 2].copy(), dm[:, 3].copy(), off, Df, *args)
+        self.lr = [np.ascontiguousarray(a[keep]) for a in (rs_a, re_a, cs_a, ce_a, kk, uo, vo)]
+        self.lr_tr = np.zeros(len(self.lr[0]), np.bool_)
         self.Df = Df
         self.dn = [np.ascontiguousarray(dm[:, i]) for i in range(4)] + [off]
         self.dn_tr = np.zeros(len(dm), np.bool_)
-        self.nlr, self.ndn = len(meta), len(dm)
-        self.ranks = meta[:, 4] if len(meta) else np.zeros(0, np.int64)
+        self.nlr, self.ndn = len(self.lr[0]), len(dm)
+        self.ranks = self.lr[4]
         self.kmax = int(self.ranks.max()) if len(self.ranks) else 0
         self.storage, self.dense_entries = len(self.Uf) + len(self.Vf), len(self.Df)
+        if rowsum:  # the product with ones; nothing kept
+            self.rowsum = self.apply(np.ones(self.shape[1]))
+            self.Uf = self.Vf = self.Df = None
+            self.storage, self.dense_entries = 0, 0
+            self.t_setup = time.time() - t0
+            return
         self.t_setup = time.time() - t0
         if verbose:
             print(f"  BEMHMatrix({'single' if self.kind == SINGLE else 'double'}): {self.shape}, {len(w)} images, {self.nlr} low-rank blocks "

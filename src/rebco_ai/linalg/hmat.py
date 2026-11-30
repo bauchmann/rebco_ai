@@ -36,6 +36,7 @@ Ported from ``striation/hmat.py`` of the research code (its ``KernelHMatrix``; t
 the 3D solvers comes with them).
 """
 
+import itertools
 import sys
 import time
 
@@ -450,6 +451,111 @@ def far_factors(Ul, Vl, far_dtype):
     Uf = np.concatenate(Ul).astype(dt, copy=False) if Ul else np.zeros(0, dt)
     Vf = np.concatenate(Vl).astype(dt, copy=False) if Vl else np.zeros(0, dt)
     return Uf, Vf
+
+
+# ------------------------------------------------------------------ compiled set-up: all blocks in one prange
+# Worst-case workspace of one batch of blocks, (m + n) x min(kmax, m, n) float64 each. The ranks are not known
+# before ACA has run, so a batch is compressed into bounded slots and then compacted into its share of the factors.
+SETUP_WORKSPACE_BYTES = 1024 * 2**20
+
+
+class numba_threads:
+    """``with numba_threads(n):`` runs the prange loops inside on n threads (at most numba's count), then restores."""
+
+    def __init__(self, n):
+        self.n = max(1, min(int(n), nb.config.NUMBA_NUM_THREADS))
+
+    def __enter__(self):
+        self.old = nb.get_num_threads()
+        nb.set_num_threads(self.n)
+
+    def __exit__(self, *exc):
+        nb.set_num_threads(self.old)
+
+
+@nb.njit(cache=True)
+def push_pair(buf, n, s, t):
+    """Append (s, t) to the growing (cap, 2) buffer holding n pairs; returns the buffer (doubled if full)."""
+    if n == buf.shape[0]:
+        nb_ = np.empty((2 * buf.shape[0], 2), np.int64)
+        nb_[:n] = buf[:n]
+        buf = nb_
+    buf[n, 0] = s
+    buf[n, 1] = t
+    return buf
+
+
+@nb.njit(parallel=True, cache=True)
+def _compact(b0, kk, keep, m, n, km, wu, wv, Uw, Vw, ou, ov, Uo, Vo):
+    """Copy the first k columns of each kept block's slots (rows of length km) into rows of length k."""
+    for b in nb.prange(len(wu)):
+        g = b0 + b
+        if not keep[g]:
+            continue
+        k, mb, nb_, kb = kk[g], m[g], n[g], km[g]
+        for i in range(mb):
+            for q in range(k):
+                Uo[ou[b] + i * k + q] = Uw[wu[b] + i * kb + q]
+        for j in range(nb_):
+            for q in range(k):
+                Vo[ov[b] + j * k + q] = Vw[wv[b] + j * kb + q]
+
+
+def compress_blocks(m, n, km, run, threads, far_dtype, keep_fn=None, budget=SETUP_WORKSPACE_BYTES):
+    """ACA of every admissible block, compiled, in batches of one ``prange`` each, into concatenated factors.
+
+    m, n, km (nb,): the blocks' sizes and rank limits, in storage order. run(b0, b1, lane_ptr, lane_idx, wu, wv, Uw,
+    Vw, kout): compresses blocks b0:b1 in ``prange`` over the lanes (lane p takes lane_idx[lane_ptr[p]:lane_ptr[p+1]],
+    indices local to the batch), block b into the slots Uw[wu[b]:] (m, km) and Vw[wv[b]:] (n, km), its rank into
+    kout[b]. keep_fn(k, m, n) -> bool array: which blocks keep their factors (default: converged, k >= 1, and
+    cheaper than the block). Returns (k (nb,), keep (nb,), Uf, Vf, uo, vo), the factors in ``far_dtype`` with block b
+    at uo[b], vo[b] (rows of length k), in the order of the blocks.
+
+    Lanes: the batch's blocks largest first, dealt round-robin to as many lanes as threads (numba's prange gives
+    each thread one contiguous range). Workspace: at most ``budget`` bytes per batch (at least one block)."""
+    dt = np.dtype(far_dtype)
+    if dt not in (np.float64, np.float32):
+        raise ValueError(f"far_dtype is 'float64' or 'float32', not {far_dtype!r}")
+    m, n, km = (np.ascontiguousarray(a, np.int64) for a in (m, n, km))
+    nbk = len(m)
+    kk = np.zeros(nbk, np.int64)
+    if nbk == 0:
+        return kk, np.zeros(0, np.bool_), np.zeros(0, dt), np.zeros(0, dt), kk.copy(), kk.copy()
+    T = max(1, min(int(threads), nb.config.NUMBA_NUM_THREADS))
+    wsz = (m + n) * km
+    cap = max(int(budget) // 8, int(wsz.max()))
+    cum = np.concatenate([[0], np.cumsum(wsz)])
+    bounds = [0]
+    while bounds[-1] < nbk:  # consecutive blocks whose slots fit the budget
+        b0 = bounds[-1]
+        bounds.append(max(b0 + 1, int(np.searchsorted(cum, cum[b0] + cap, side="right")) - 1))
+    W = np.empty(min(cap, int(cum[-1])))
+    keep = np.zeros(nbk, np.bool_)
+    Ul, Vl = [], []
+    with numba_threads(T):
+        for b0, b1 in itertools.pairwise(bounds):
+            wu = np.ascontiguousarray(cum[b0:b1] - cum[b0])
+            wv = wu + m[b0:b1] * km[b0:b1]
+            order = np.argsort(-(m[b0:b1] * n[b0:b1]), kind="stable")
+            lane = np.arange(len(order)) % T
+            lane_idx = np.ascontiguousarray(order[np.argsort(lane, kind="stable")])
+            lane_ptr = np.concatenate([[0], np.cumsum(np.bincount(lane, minlength=T))]).astype(np.int64)
+            kout = kk[b0:b1]
+            run(b0, b1, lane_ptr, lane_idx, wu, wv, W, W, kout)
+            kb, mb, nb_ = kout, m[b0:b1], n[b0:b1]
+            keep[b0:b1] = (kb >= 1) & (kb * (mb + nb_) < mb * nb_) if keep_fn is None else keep_fn(kb, mb, nb_)
+            su, sv = np.where(keep[b0:b1], mb * kb, 0), np.where(keep[b0:b1], nb_ * kb, 0)
+            ou, ov = np.concatenate([[0], np.cumsum(su)[:-1]]), np.concatenate([[0], np.cumsum(sv)[:-1]])
+            Uo, Vo = np.empty(int(su.sum()), dt), np.empty(int(sv.sum()), dt)
+            _compact(b0, kk, keep, m, n, km, wu, wv, W, W, ou, ov, Uo, Vo)
+            Ul.append(Uo)
+            Vl.append(Vo)
+    del W
+    Uf = Ul[0] if len(Ul) == 1 else np.concatenate(Ul)
+    Vf = Vl[0] if len(Vl) == 1 else np.concatenate(Vl)
+    su, sv = np.where(keep, m * kk, 0), np.where(keep, n * kk, 0)
+    uo, vo = np.concatenate([[0], np.cumsum(su)[:-1]]), np.concatenate([[0], np.cumsum(sv)[:-1]])
+    return kk, keep, Uf, Vf, uo.astype(np.int64), vo.astype(np.int64)
 
 
 class KernelHMatrix:

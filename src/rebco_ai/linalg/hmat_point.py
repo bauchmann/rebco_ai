@@ -19,12 +19,11 @@ replaces together):
 """
 
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import numba as nb
 import numpy as np
 
-from .hmat import cluster_tree, far_factors, product
+from .hmat import cluster_tree, compress_blocks, numba_threads, product, push_pair
 from .threads import resolve as resolve_threads
 
 # The smallest ACA tolerance at which the low-rank factors are stored in float32 by default (D40). float32 rounds a
@@ -117,10 +116,17 @@ def _k(X, sp, i, j, R, t, w, idm):
 def _aca(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm):
     """ACA with partial pivoting of the block rows rs:re, columns cs:ce. Returns (U, V, k); k = -1: not
     converged within kmax, or a vanishing row was met (the block is then stored exactly by the caller)."""
+    U = np.zeros((re - rs, kmax))
+    V = np.zeros((ce - cs, kmax))
+    k = _aca_into(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm, U, V)
+    return U, V, k
+
+
+@nb.njit(cache=True, nogil=True)
+def _aca_into(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm, U, V):
+    """``_aca`` into the slots U (m, >= kmax) and V (n, >= kmax); only the first k columns are written. Returns k."""
     m = re - rs
     n = ce - cs
-    U = np.zeros((m, kmax))
-    V = np.zeros((n, kmax))
     used = np.zeros(m, np.bool_)
     row = np.empty(n)
     k = 0
@@ -140,7 +146,7 @@ def _aca(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm):
                 am = abs(row[j])
                 jm = j
         if am < 1e-300:
-            return U, V, -1
+            return -1
         piv = row[jm]
         for j in range(n):
             V[j, k] = row[j] / piv
@@ -167,7 +173,7 @@ def _aca(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm):
         norm2 += nu2 * nv2 + 2.0 * cr
         k += 1
         if np.sqrt(nu2 * nv2) <= tol * np.sqrt(abs(norm2)):
-            return U, V, k
+            return k
         am = -1.0
         nxt = -1
         for ii in range(m):
@@ -175,9 +181,81 @@ def _aca(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm):
                 am = abs(U[ii, k - 1])
                 nxt = ii
         if nxt < 0:
-            return U, V, k
+            return k
         i = nxt
-    return U, V, -1
+    return -1
+
+
+@nb.njit(cache=True, nogil=True)
+def _aca_lane(X, sp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, R, t, w, idm, p):
+    for a in range(lane_ptr[p], lane_ptr[p + 1]):
+        b = lane_idx[a]
+        m, n, km = re_a[b] - rs_a[b], ce_a[b] - cs_a[b], km_a[b]
+        U = Uw[wu[b] : wu[b] + m * km].reshape((m, km))
+        V = Vw[wv[b] : wv[b] + n * km].reshape((n, km))
+        kout[b] = _aca_into(X, sp, rs_a[b], re_a[b], cs_a[b], ce_a[b], tol, km, R, t, w, idm, U, V)
+
+
+@nb.njit(parallel=True, cache=True)
+def _aca_par(X, sp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, R, t, w, idm):
+    for p in nb.prange(len(lane_ptr) - 1):
+        _aca_lane(X, sp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, R, t, w, idm, p)
+
+
+@nb.njit(cache=True)
+def _partition(lo, hi, kids, ilo, ihi, diam, eta):
+    """The dual-tree traversal of one cluster tree against itself and its images: (admissible (L, 2), inadmissible
+    (D, 2)) pairs of nodes, in the order of the Python loop it replaces (a stack, children pushed in the order
+    (ls, lt), (ls, rt), (rs, lt), (rs, rt)). A pair is admissible if it is apart from EVERY image of the column
+    node and min(diam) <= eta x the smallest such distance."""
+    nimg = ilo.shape[1]
+    stack = np.empty((64, 2), np.int64)
+    ns = 0
+    stack = push_pair(stack, ns, 0, 0)
+    ns = 1
+    lr = np.empty((1024, 2), np.int64)
+    dn = np.empty((1024, 2), np.int64)
+    nl = nd = 0
+    while ns > 0:
+        ns -= 1
+        s, t = stack[ns, 0], stack[ns, 1]
+        dist = np.inf
+        for m in range(nimg):
+            g2 = 0.0
+            for c in range(3):
+                g = max(0.0, max(lo[s, c] - ihi[t, m, c], ilo[t, m, c] - hi[s, c]))
+                g2 += g * g
+            dist = min(dist, np.sqrt(g2))
+        if dist > 0 and min(diam[s], diam[t]) <= eta * dist:
+            lr = push_pair(lr, nl, s, t)
+            nl += 1
+            continue
+        ls, rs_, lt, rt = kids[s, 0], kids[s, 1], kids[t, 0], kids[t, 1]
+        if ls < 0 and lt < 0:
+            dn = push_pair(dn, nd, s, t)
+            nd += 1
+        elif ls < 0:
+            stack = push_pair(stack, ns, s, lt)
+            stack = push_pair(stack, ns + 1, s, rt)
+            ns += 2
+        elif lt < 0:
+            stack = push_pair(stack, ns, ls, t)
+            stack = push_pair(stack, ns + 1, rs_, t)
+            ns += 2
+        else:
+            stack = push_pair(stack, ns, ls, lt)
+            stack = push_pair(stack, ns + 1, ls, rt)
+            stack = push_pair(stack, ns + 2, rs_, lt)
+            stack = push_pair(stack, ns + 3, rs_, rt)
+            ns += 4
+    return lr[:nl].copy(), dn[:nd].copy()
+
+
+def _mirrored(pairs, nc):
+    """True if the set of pairs (s, t) equals the set of (t, s)."""
+    a = np.sort(pairs[:, 0] * nc + pairs[:, 1])
+    b = np.sort(pairs[:, 1] * nc + pairs[:, 0])
+    return bool(np.array_equal(a, b))
 
 
 @nb.njit(parallel=True, cache=True)
@@ -249,80 +327,42 @@ class PointHMatrix:
         self.n_sub = len(Xs)
         diam = np.linalg.norm(hi - lo, axis=1)
         ib = [_box_images(lo, hi, Rm[m], tm[m]) for m in range(len(wm))]
-        ilo, ihi = np.stack([b[0] for b in ib], axis=1), np.stack([b[1] for b in ib], axis=1)  # (nc, nimg, 3)
-        lr, dn, stack = [], [], [(0, 0)]
-        while stack:
-            s, t = stack.pop()
-            gap = np.maximum(0.0, np.maximum(lo[s][None, :] - ihi[t], ilo[t] - hi[s][None, :]))
-            dist = float(np.min(np.linalg.norm(gap, axis=1)))
-            if dist > 0 and min(diam[s], diam[t]) <= eta * dist:
-                lr.append((s, t))
-                continue
-            (ls, rs_), (lt, rt) = kids[s], kids[t]
-            if ls < 0 and lt < 0:
-                dn.append((s, t))
-            elif ls < 0:
-                stack += [(s, lt), (s, rt)]
-            elif lt < 0:
-                stack += [(ls, t), (rs_, t)]
-            else:
-                stack += [(ls, lt), (ls, rt), (rs_, lt), (rs_, rt)]
-        if sym and (set(lr) != {(t, s) for s, t in lr} or set(dn) != {(t, s) for s, t in dn}):
+        ilo, ihi = np.ascontiguousarray(np.stack([b[0] for b in ib], axis=1)), np.ascontiguousarray(np.stack([b[1] for b in ib], axis=1))  # (nc, nimg, 3)
+        nc = len(st)
+        kid = np.ascontiguousarray(np.array(kids, np.int64).reshape(-1, 2))
+        lr, dn = _partition(np.ascontiguousarray(lo, float), np.ascontiguousarray(hi, float), kid, ilo, ihi, diam, float(eta))
+        if sym and not (_mirrored(lr, nc) and _mirrored(dn, nc)):
             sym = False  # boxes of images need not mirror exactly: store everything
         if sym:
-            lr = [(s, t) for s, t in lr if s < t]
-            dn = [(s, t) for s, t in dn if s <= t]
+            lr = lr[lr[:, 0] < lr[:, 1]]
+            dn = dn[dn[:, 0] <= dn[:, 1]]
         self.sym = bool(sym)
+        st, en = np.asarray(st, np.int64), np.asarray(en, np.int64)
+        # the admissible blocks, compressed in one prange per batch into bounded slots and compacted (hmat.compress_blocks)
+        rs_a, re_a, cs_a, ce_a = (np.ascontiguousarray(a) for a in (st[lr[:, 0]], en[lr[:, 0]], st[lr[:, 1]], en[lr[:, 1]]))
+        km_a = np.minimum(np.minimum(re_a - rs_a, ce_a - cs_a), int(kmax)).astype(np.int64)
 
-        def compress(st_):
-            s, t = st_
-            km = int(min(kmax, en[s] - st[s], en[t] - st[t]))
-            U, V, k = _aca(Xs, sp, st[s], en[s], st[t], en[t], tol, km, Rm, tm, wm, idm)
-            m, n = en[s] - st[s], en[t] - st[t]
-            if k < 0 or k * (m + n) >= m * n:
-                return None
-            return np.ascontiguousarray(U[:, :k]), np.ascontiguousarray(V[:, :k])
+        def run(b0, b1, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout):
+            _aca_par(Xs, sp, rs_a[b0:b1], re_a[b0:b1], cs_a[b0:b1], ce_a[b0:b1], km_a[b0:b1], lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, Rm, tm, wm, idm)
 
-        order = sorted(range(len(lr)), key=lambda b: -(en[lr[b][0]] - st[lr[b][0]]) * (en[lr[b][1]] - st[lr[b][1]]))
-        res = [None] * len(lr)
-        if self.threads > 1 and len(lr) > 8:
-            _aca(Xs, sp, 0, min(N, 2), 0, min(N, 2), tol, 1, Rm, tm, wm, idm)  # compile before the threads start
-            with ThreadPoolExecutor(self.threads) as ex:
-                for b, r in zip(order, ex.map(lambda b: compress(lr[b]), order), strict=True):
-                    res[b] = r
-        else:
-            for b in order:
-                res[b] = compress(lr[b])
-        Ul, Vl, meta, extra = [], [], [], []
-        uo = vo = 0
-        for (s, t), r in zip(lr, res, strict=True):
-            if r is None:
-                extra.append((s, t))
-                continue
-            U, V = r
-            k = U.shape[1]
-            Ul.append(U.ravel())
-            Vl.append(V.ravel())
-            meta.append((st[s], en[s], st[t], en[t], k, uo, vo, sym and s != t))
-            uo += U.size
-            vo += V.size
-        self.n_exact_far = len(extra)  # admissible blocks stored exactly (not compressible, or a vanishing row)
-        meta = np.array(meta, dtype=np.int64).reshape(-1, 8)
-        self.lr = [np.ascontiguousarray(meta[:, i]) for i in range(7)]
-        self.lr_tr = np.ascontiguousarray(meta[:, 7].astype(np.bool_))
-        self.Uf, self.Vf = far_factors(Ul, Vl, far_dtype)
+        kk, keep, self.Uf, self.Vf, uo, vo = compress_blocks(re_a - rs_a, ce_a - cs_a, km_a, run, self.threads, far_dtype)
         self.far_dtype = str(self.Uf.dtype)
-        dn = dn + extra
-        dm = np.array([(st[s], en[s], st[t], en[t]) for s, t in dn], dtype=np.int64).reshape(-1, 4)
+        self.n_exact_far = int((~keep).sum())  # admissible blocks stored exactly (not compressible, or a vanishing row)
+        trl = (lr[:, 0] != lr[:, 1]) & sym
+        self.lr = [np.ascontiguousarray(a[keep]) for a in (rs_a, re_a, cs_a, ce_a, kk, uo, vo)]
+        self.lr_tr = np.ascontiguousarray(trl[keep])
+        dn = np.concatenate([dn, lr[~keep]]) if self.n_exact_far else dn
+        dm = np.column_stack([st[dn[:, 0]], en[dn[:, 0]], st[dn[:, 1]], en[dn[:, 1]]]).astype(np.int64).reshape(-1, 4)
         sizes = (dm[:, 1] - dm[:, 0]) * (dm[:, 3] - dm[:, 2])
         off = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64) if len(dm) else np.zeros(0, np.int64)
         self.Df = np.empty(int(sizes.sum()))
         if len(dm):
-            _fill(Xs, sp, dm[:, 0].copy(), dm[:, 1].copy(), dm[:, 2].copy(), dm[:, 3].copy(), off, self.Df, Rm, tm, wm, idm)
+            with numba_threads(self.threads):
+                _fill(Xs, sp, dm[:, 0].copy(), dm[:, 1].copy(), dm[:, 2].copy(), dm[:, 3].copy(), off, self.Df, Rm, tm, wm, idm)
         self.dn = [np.ascontiguousarray(dm[:, i]) for i in range(4)] + [off]
-        self.dn_tr = np.ascontiguousarray(np.array([sym and s != t for s, t in dn], np.bool_))
-        self.nlr, self.ndn = len(meta), len(dm)
-        self.ranks = meta[:, 4] if len(meta) else np.zeros(0, np.int64)
+        self.dn_tr = np.ascontiguousarray((dn[:, 0] != dn[:, 1]) & sym)
+        self.nlr, self.ndn = len(self.lr[0]), len(dm)
+        self.ranks = self.lr[4]
         self.kmax = int(self.ranks.max()) if len(self.ranks) else 0
         self.storage, self.dense_entries = len(self.Uf) + len(self.Vf), len(self.Df)
         self.nbytes = self.Uf.nbytes + self.Vf.nbytes + self.Df.nbytes
