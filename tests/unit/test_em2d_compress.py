@@ -65,11 +65,14 @@ def same(ra, rb, tol=1e-6):
         assert rb[k] == pytest.approx(ra[k], rel=tol)
 
 
+@pytest.mark.parametrize("engine", ["compiled", "python"])
 @pytest.mark.parametrize("metric,kind", CASES)
-def test_compressed_M_matches_the_dense_one(metric, kind):
-    a, b = model(metric, None, kind), model(metric, COMP, kind)
+def test_compressed_M_matches_the_dense_one(metric, kind, engine):
+    """engine "compiled": one H-matrix holding every image term (``em2d.hmat2d``); "python": one per term."""
+    a, b = model(metric, None, kind), model(metric, dict(COMP, engine=engine), kind)
     assert isinstance(b.M, CompressedM) and isinstance(a.M, np.ndarray)
-    assert len(b.M.terms) == len(IMAGES[kind]().terms)
+    nimg = len(IMAGES[kind]().terms)
+    assert len(b.M.terms) == (1 if engine == "compiled" else nimg) and b.M.info()["images"] == nimg
     x = np.random.default_rng(0).normal(size=a.N)
     assert np.abs((b.M @ x) - (a.M @ x)).max() < 1e-8 * np.abs(a.M @ x).max()
     assert b.energy(x) == pytest.approx(a.energy(x), rel=1e-9)
@@ -77,22 +80,25 @@ def test_compressed_M_matches_the_dense_one(metric, kind):
     assert np.abs((b.M @ X) - (a.M @ X)).max() < 1e-8 * np.abs(a.M @ X).max()
 
 
-def test_the_mirror_is_really_applied():
-    """Each image term has its own tree on the mirrored points. With the mirror plane next to the conductor
-    the image is a near interaction, at 1 m a far one: an error in the second tree or its admissibility shows
-    in one and not in the other."""
+@pytest.mark.parametrize("engine", ["compiled", "python"])
+def test_the_mirror_is_really_applied(engine):
+    """With the mirror plane next to the conductor the image is a near interaction, at 1 m a far one: an error in
+    the admissibility against the image (compiled: one tree, every block tested against every image; python: a
+    tree per image term) shows in one and not in the other."""
     for z0 in (0.002, 1.0):
-        d0, d1, c1 = model("axi", None, "none", z0=z0), model("axi", None, "mirror", z0=z0), model("axi", COMP, "mirror", z0=z0)
+        d0, d1 = model("axi", None, "none", z0=z0), model("axi", None, "mirror", z0=z0)
+        c1 = model("axi", dict(COMP, engine=engine), "mirror", z0=z0)
         x = np.random.default_rng(0).normal(size=d0.N)
         assert np.abs((d1.M @ x) - (d0.M @ x)).max() > 1e-6 * np.abs(d0.M @ x).max()  # the mirror does something
         assert np.abs((c1.M @ x) - (d1.M @ x)).max() < 1e-8 * np.abs(d1.M @ x).max()
 
 
+@pytest.mark.parametrize("engine", ["compiled", "python"])
 @pytest.mark.parametrize("metric,kind", CASES)
-def test_the_field_operators_compress_too(metric, kind):
+def test_the_field_operators_compress_too(metric, kind, engine):
     """Bxo and Byo are a second pair of dense (Ne, Ne) matrices; without them compressed a field-dependent Kc,
     most of the physics of a screening-current calculation, could not run at scale."""
-    a, b = model(metric, None, kind, law=KIM), model(metric, COMP, kind, law=KIM)
+    a, b = model(metric, None, kind, law=KIM), model(metric, dict(COMP, engine=engine), kind, law=KIM)
     assert isinstance(b.Bxo, CompressedOp) and isinstance(a.Bxo, np.ndarray)
     K = np.random.default_rng(0).normal(size=a.Ne)
     scale = max(np.abs(a.Bxo @ K).max(), np.abs(a.Byo @ K).max())
@@ -243,7 +249,9 @@ def test_the_near_part_is_a_truncation_of_M_not_of_P():
     scale = np.abs(a.M).max()
     nz, nz0 = near != 0.0, naive != 0.0
     assert 0.2 < nz.mean() < nz0.mean() < 0.6  # sparse, and a little sparser than the naive one
-    assert np.abs(near[nz] - a.M[nz]).max() < 1e-13 * scale
+    # 1e-12, not 1e-13: the compiled entries integrate pairs beyond 2 lengths by Gauss, the dense path by the closed form,
+    # which carries (d/L)^2 eps there (em2d.hmat2d); measured 2.8e-13
+    assert np.abs(near[nz] - a.M[nz]).max() < 1e-12 * scale
     assert np.abs(naive[nz0] - a.M[nz0]).max() > 0.1 * scale  # the defect is there to be avoided
     top = np.linalg.eigvalsh(a.M)[-1]
     assert np.linalg.eigvalsh(near)[0] > -0.15 * top
@@ -350,6 +358,6 @@ def test_the_run_report_records_the_compression(tmp_path):
     with report.RunReport("compressed", purpose="unit test: compression in the run report", path=tmp_path / "r.html") as rep:
         ramp(m, I=300.0, report=rep)
     c = rep.rec["solver"]["compression"]
-    assert c["M"]["image_terms"] == 4 and c["field"]["Bxo"]["MB"] > 0
+    assert c["M"]["images"] == 4 and c["field"]["Bxo"]["MB"] > 0
     assert c["settings"]["drift"] == 1.6 and c["sheet_modes_in_preconditioner"] is True
     assert rep.rec["counters"]["sparse_factorisations"] > 0 and rep.rec["counters"]["gmres_failures"] == 0
