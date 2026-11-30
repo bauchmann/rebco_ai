@@ -4,6 +4,32 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.XX.0 (the near-field preconditioners factorise dense where the matrix is dense enough: the 8-tape stack 1.7-2.3x faster)
+
+- **What changed.** Until now every near-field preconditioner (`Model3D(compress=...)`, `VolumeModel`, `em3d.ac`,
+  `em3d.striated`, `Model2D(compress=...)`) was factorised by SuperLU, on one thread. Those matrices are often a
+  quarter dense (23 % of n^2 on an 8-tape stack, filled to 57 % by SuperLU), where SuperLU is ten times slower than
+  LAPACK. `linalg.factor.factorize` now takes the dense route when nnz >= 5 % of n^2 (or n <= 200): Cholesky where
+  the matrix is SPD, LU otherwise, and from the fifth solve on its explicit inverse (one threaded matrix-vector product
+  per GMRES iteration). On the stack: 0.2 s instead of 1.25 s per factorisation, 0.45 ms instead of 4-5 ms per solve,
+  the run 47.5 s instead of 82-110 s on 8 cores (`docs/dev/PERFORMANCE.md`, "Dense factorisation of the near field").
+- **Memory: the dense factor holds n^2 doubles.** It is used only up to `DENSE_BYTES` = 1 GB, i.e. **n <= 11 180
+  unknowns**; above that SuperLU as before, whatever the density. 3047 unknowns: 74 MB; 8000: 512 MB. While the factor
+  is made, a model with a potential (or any non-SPD matrix with `spd=True`) briefly holds a second n^2 copy. Lower it
+  with `rebco_ai.linalg.factor.DENSE_BYTES = ...` if memory is short.
+- **Iteration counts change a little.** The two routes solve the same system to 2e-12, but the preconditioner's
+  refresh model (`krylov_compressed["patience"]`) counts the dense route's BLAS-3 multiply-adds at 1/16
+  (`linalg.factor.BLAS3_WEIGHT`), so a run may refactorise at other steps: on the stack 20 factorisations against 23,
+  2405 GMRES against 2517, 340 Newton against 346; the loss per cycle moved by 2.6e-4 (a run with Kc(B) fallbacks,
+  whose Newton path is not unique). In the unit tests (`-k 'em3d or volume or iron or compress or em2d'`) 208 runs give
+  identical counts and 6 differ, all with the same Newton count; GMRES by 1-4 iterations, and once 285 against 298
+  with one factorisation more.
+- **To compare with the old route:** `REBCO_AI_DENSE_FACTOR=off` (environment); `on` forces the dense route wherever
+  it fits in `DENSE_BYTES`.
+- **Unchanged:** the FEM matrices (3D and 2D iron, heat conduction; 0.2-2 % dense) and large volume conductors
+  (TEAM 7 h4, 89 886 unknowns, 1.6e-4) stay on SuperLU, serial. A supernodal threaded factoriser would speed those up;
+  none is a dependency yet.
+
 ## 0.80.0 (the build of the compressed 3D inductance holds less; `info()["peak_rss_mb"]` says where a peak is)
 
 The set-up of `Model3D(compress=...)` needed several times the memory of the operator it leaves behind (cable

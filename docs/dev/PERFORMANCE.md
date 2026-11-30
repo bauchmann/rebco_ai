@@ -364,6 +364,72 @@ A factor of 100 on 18 threads and 11 on one. The cable project measured 6.4 us p
 full size (571 s for 89 M pairs), five times the rate here: there the temporaries of 2 GB each were the cost.
 `tri3d.potential_gradient` alone, 400 000 random pairs: 108 ms in numpy, 2.7 ms compiled.
 
+## Dense factorisation of the near field (`linalg.factor`, 0.XX.0, audit R2)
+
+The near-field preconditioners factorised with SuperLU, serial, whatever the matrix. The near field of an integral
+operator is sparse in name only: on the 8-tape stack (`time_stack.py N=8 nu=20 nz=20 compress=1 steps=40`, 3047
+unknowns) `M_near/dt + J` holds 716 entries per row, 23 % of n^2, and SuperLU fills it to 57 %. `linalg.factor.factorize`
+now takes LAPACK's blocked, threaded dense route when nnz >= 5 % of n^2 (or n <= 200) and the n^2 doubles fit in 1 GB
+(n <= 11 180): Cholesky where the caller knows the matrix is SPD, LU otherwise, and from the fifth solve on the explicit
+inverse, so that a preconditioner application is one threaded matrix-vector product. Below the threshold the caller's
+own SuperLU call is unchanged. `REBCO_AI_DENSE_FACTOR=off` restores the old route for comparisons.
+
+All on lxplus batch, 8 cores (Intel Xeon Silver 4216), OpenBLAS 0.3.34, `NUMBA_NUM_THREADS=8`.
+
+**One matrix of the stack** (`dense_factor.py capture`, job `20261130_005249_dense-lu-stack_e0ca1a`):
+
+| | SuperLU (before) | dense LU | dense Cholesky + inverse (used) |
+|---|---|---|---|
+| factorisation | 1.23-1.26 s | 0.06-0.07 s | 0.13 + 0.07 s |
+| one solve | 3.9-5.0 ms | 2.1-3.3 ms (serial triangular) | 0.45-0.49 ms (`dgemv`) |
+| agreement | | 1.8e-12 | 1.3e-12; inverse against factor 1.3e-15 |
+
+**The whole run** (same job, `where.py`):
+
+| | run (total) | factorisation | triangular | factorisations | Newton | GMRES | loss per cycle (J/m) |
+|---|---|---|---|---|---|---|---|
+| SuperLU, two runs | 75.9-100.0 s (82.2-109.5) | 28.8-29.5 s | 10.1-10.4 s | 23 | 346 | 2517 | 4.61121e-3 |
+| dense, refresh cost counted at face value | 49.6-50.3 s (56.2-56.3) | 1.7-1.8 s | 2.5-2.9 s | 11 | 372 | 3351 | 4.61136e-3 |
+| **dense, BLAS-3 weighted 1/16 (as released)** | **41.6 s (47.5)** | 3.3 s | 2.0 s | 20 | 340 | 2405 | 4.61002e-3 |
+
+1.7-2.3x on the whole run; factorisation and triangular solves from 39-40 s to 5.3 s. The far field is now the largest
+share (29 %), with the near field's products (21 %) and Kc(B) (16 %).
+
+*The refresh cost model.* `Model3D` replaces a preconditioner once the extra GMRES iterations it costs add up to a new
+factorisation, both counted in multiply-adds. Counted at face value a dense factorisation (n^3/2 with the inverse)
+looked five times dearer than SuperLU's (0.29 n^3/3) while it is six times faster, so the model kept stale factors
+twice as long: 11 factorisations instead of 23 and 33 % more GMRES. A multiply-add of the dense route now counts
+`BLAS3_WEIGHT = 1/16` (measured: 7e10 per second for Cholesky and inverse, 2.2e9 for SuperLU, 32x), which brings the
+counts back near SuperLU's. The loss moves by 2.6e-4: the run has 7-9 Kc(B) fallbacks either way and the Newton path
+differs with them; the two routes' solves agree to 2e-12.
+
+**The threshold** (`dense_factor.py sweep`, job `20261130_005248_dense-lu-sweep_7b5012`; synthetic SPD near fields of a
+flat region, SuperLU with `MMD_AT_PLUS_A`):
+
+| n | nnz/n^2 | SuperLU fill | SuperLU | dense Cholesky + inverse | solve SuperLU | solve dense (inverse) |
+|---|---|---|---|---|---|---|
+| 1000 | 0.047 / 0.191 / 0.386 | 0.15 / 0.41 / 0.61 | 7 / 24 / 68 ms | 15-17 ms | 0.13 / 0.23 / 0.35 ms | 0.14 ms |
+| 2000 | 0.047 / 0.192 / 0.387 | 0.18 / 0.44 / 0.61 | 34 / 124 / 335 ms | 52-55 ms | 0.48 / 0.82 / 1.33 ms | 0.22-0.27 ms |
+| 4000 | 0.048 / 0.192 / 0.387 | 0.20 / 0.46 / 0.61 | 0.22 / 0.83 / 2.69 s | 0.30-0.31 s | 1.9 / 3.8 / 5.1 ms | 0.7-1.2 ms |
+| 8000 | 0.019 / 0.048 / 0.193 / 0.388 | 0.11 / 0.21 / 0.46 / 0.62 | 1.4 / 1.1 / 6.5 / 18.5 s | 1.22-1.29 s | 7.0 / 8.9 / 13.7 / 20.4 ms | 3.7-10 ms |
+
+With about a hundred solves per factorisation (a preconditioner's), the two routes break even at 5-10 % for n = 1000-4000
+and at 2-5 % for n = 8000; at 20 % the dense route is 2-5x faster, at 40 % 4-15x. LAPACK's own triangular solves
+(`lu_solve`, `cho_solve`) are serial and as slow as SuperLU's (15 ms at n = 8000): the inverse is what makes the
+solves fast. On OpenBLAS `cho_factor` was slower than `lu_factor` (0.13 against 0.07 s at n = 3047); on Accelerate
+the other way round (0.08 against 0.12 s).
+
+**Not changed.** TEAM 7 h4 (`team7.py`, 103 371 tetrahedra, 89 886 unknowns, job
+`20261130_005249_dense-lu-team7_fe047a`): the volume preconditioner has nnz/n^2 = 1.6e-4 and stays on SuperLU, 5 s per
+factorisation and 68 ms per solve (2 factorisations and 156 solves, 6 % of the run; the set-up is 59 %, the far field
+30 %). The FEM matrices measured sparse in the unit tests and grow sparser with size: the 3D iron tangent and its other
+solves (`em3d/iron.py`, 0.2-0.5 % of n^2), `em2d/iron.py` (2 %), `thermal/fem.py` (0.3 %). They keep SuperLU.
+
+*What a supernodal threaded factoriser would add* (CHOLMOD, MUMPS, Pardiso; not added): the matrices between the two
+regimes. TEAM 7's 5 s factorisation and 68 ms solve, the 3D iron's FEM tangent refactorised every Newton iteration,
+and near fields too large for the dense budget (more than 11 180 unknowns) or between 0.1 % and 5 % dense, where
+SuperLU is serial and fills heavily (the 8000-row sweep: 11-21 % fill at 1-5 % density).
+
 ## The memory of building the compressed 3D inductance (0.80.0)
 
 Peak resident memory above the start of the process, `CompressedInductance` alone, on the striated stack mock
