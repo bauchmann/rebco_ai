@@ -50,4 +50,9 @@ That is a stopgap. A unit test is meant to take seconds. On one thread these too
 `test_em3d_volume::test_time_domain_reaches_the_frequency_domain_state` 18; then 25 tests between 7 and 15 s.
 The first six are a quarter of the suite. **Rule for new tests: a unit test above about 10 s on one thread is
 shrunk or marked `reference`; say its time in the hand-over of a branch.**
+- Done: `test_em3d_volume::test_settings_of_the_compressed_time_integration` is marked `reference` (57 s warm, 131
+  to 145 s with a cold numba cache). It still lives in `tests/unit` and needs no reference data.
+- Considered and not done: keeping numba's on-disk cache between pipelines. numba stamps a cached function with
+  its source file's modification time, and a fresh checkout gives every file a new one, so the cache would never
+  be hit unless the times were restored too.
 

@@ -255,6 +255,10 @@ def test_third_order_scheme_on_a_forced_oscillation():
         ball_model().run(1e-3, B=B, scheme="rk4")
 
 
+# 57 s on one thread with a warm numba cache and 131 to 145 s with a cold one (the RAT session's measurement), the
+# longest test of the unit suite by a factor of 1.5 to 3: run with the reference tests since 2026-11-30, when the
+# unit job hit its one-hour limit (docs/dev/TESTING.md). Nothing in it needs reference data.
+@pytest.mark.reference
 def test_settings_of_the_compressed_time_integration():
     """The linear solves of a compressed run stop at a hundredth of the step tolerance (at most 1e-6), not at 1e-8
     whatever the step tolerance; ``time_tol`` overrides. The preconditioner is renewed when the step has changed by
