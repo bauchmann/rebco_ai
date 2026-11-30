@@ -4,6 +4,35 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.XX.0 (trees for `at_points`, the volume conductor's field and the iron's field operator; small accuracy changes)
+
+Three paths that were direct sums or a dense map now sum fixed points with a tree (`em3d.field.PointTree`, moments
+to third order). Each keeps its old path as the reference. Where the new default applies, results change by the
+tree's error, measured as the largest error over the largest field (PERFORMANCE.md, jobs
+`20261130_093357_r3-field-trees-o3_29cd60` and `20261130_085523_r3-field-trees_b48816`):
+
+- **`SheetField.at_points`** (`Model3D.field_at`, and `iron_source`, the sheets' field on the iron), default
+  `method="auto"`: the tree where points x 7-point sources exceed 2e7, the direct sum below, so small cases are
+  unchanged. `points_theta` = 0.05 is 1.4e-8 to 4.3e-8 of the direct sum on the test sheets (images, a close pair,
+  periodic), 0.8e-7 to 5e-7 on 16-tape stacks with random currents. `points_theta=0.1`: 5e-6 to 1.4e-5 at 1.7 to 2.8
+  times the speed. The direct sum itself is good to 2e-9 of the exact field.
+  At points 1e-6 off a sheet both sums cancel a point term 1e12 times the field and are 1.3e-6 to 5e-6 off the
+  exact field there (the tree no worse than the direct sum); keep points off the sheets, as the method says.
+  Speed: 4 to 5 times the direct sum on 77 000 to 96 000 triangles, 16 to 76 on 5 000 to 20 000; not the 40 of
+  `at_centroids`, which works at 2e-4. `method="direct"` gives the old values.
+- **The volume conductor's field in `Model3D`** (`volume_field = "auto"`, Kc(B) at the sheets' centroids and
+  `field_at`): `TetField` above 1e6 point-tetrahedron pairs, `tet3d.field` (exact) below. 8 points per tetrahedron
+  beyond 4 longest edges, exact within, theta 0.05: 1.9e-7 to 3.6e-7. Speed: 21 to 26 times. `volume_field =
+  "direct"` gives the old values. `VolumeModel.field_at` is unchanged (still the exact direct sum).
+- **`Iron3D.field_operator(method="auto")`, which `Model3D` now takes**: the dense operator up to `max_bytes`
+  (8 GB) as before, so every case that ran before runs unchanged; above it, where the operator used to be refused
+  with a `MemoryError`, `IronFieldTree` (the dense operator's own 7-point dipoles and charges in a tree, the exact
+  single layer within 2 edges, theta 0.05): 2.9e-9 to 1.3e-8 of the float64 dense operator on a ball and on
+  half and quarter bricks with mirrors, 2.3e-8 to 1.6e-6 on slabs of 4 000 to 34 000 boundary triangles with points
+  1 to 5 mm above, where the float32 dense operator is 6.4e-7 to 1.6e-5 off. Each product costs 7 to 30 dense
+  products (21 s at 1e5 points and 8e4 boundary triangles), which is why it is not taken where the dense one fits.
+- Not done: the tree is a Barnes-Hut walk per target. At 1e-7 accuracy near a dense stack it opens nearly every
+  cell, which is why `at_points` gains only 4 to 5 there; a dual-tree or FMM evaluation would be the next step.
 ## 0.80.0 (the build of the compressed 3D inductance holds less; `info()["peak_rss_mb"]` says where a peak is)
 
 The set-up of `Model3D(compress=...)` needed several times the memory of the operator it leaves behind (cable

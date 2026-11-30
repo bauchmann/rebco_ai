@@ -322,7 +322,7 @@ class Model3D:
             if self.npsi or self.nV or volume is not None:
                 raise NotImplementedError("iron with contacts, electrodes or a volume conductor: their equations need the iron's vector potential, "
                                           "which the scalar-potential formulation does not give")  # fmt: skip
-            self._iron_op = iron.field_operator(mesh.cent, method="auto")  # a tree above 1 GB of dense operator (0.XX.0)
+            self._iron_op = iron.field_operator(mesh.cent, method="auto")  # a tree where the dense one would exceed 8 GB (0.XX.0)
             # the sources' field per ampere at the iron's tetrahedra: the iron's flux through a source coil is
             # sum (moment of a tetrahedron) . (that field), by reciprocity
             self._iron_src = None

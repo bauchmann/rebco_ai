@@ -350,6 +350,59 @@ GPU memory on short runs is a polled lower bound or missing; the 1e6 rows ran on
 Timings are single jobs, not repeats: the product time of the same H-matrix configuration varied by about 20 %
 between two jobs on the same node type (sphere 1e5, tol 1e-5: 482 and 570 ms).
 
+## Trees for the three quadratic 3D field paths (`at_points`, `TetField`, `IronFieldTree`, 0.XX.0)
+
+Audit item R3: `SheetField.at_points`, the volume conductor's field (`tet3d.field`, in `Model3D._volume_field`) and
+`Iron3D.field_operator` were direct sums or a dense map, quadratic in size. All three now sum fixed points with a
+`em3d.field.PointTree` (Barnes-Hut, moments to third order); what is near is exact as before. The old paths stay
+as the reference (`at_points(method="direct")`, `tet3d.field`, `field_operator(method="dense")`).
+
+Measured old against new in one job: `20261130_093357_r3-field-trees-o3_29cd60` (lxplus batch, 8 threads,
+`NUMBA_NUM_THREADS=8`; the script is in the job's payload, `bench_r3.py`). That node was 2.6 times slower than
+the one of the first job (`20261130_085523_r3-field-trees_b48816`, same direct sum 10.3 s against 27.0 s): read
+the ratios, not the seconds. "Again" is a second call on the same points (the tree and the near pairs are kept);
+JIT compilation (66 s in all) is excluded. Errors: largest over the largest field, against the old path.
+
+**`at_points`**: a 16- or 8-tape `stack_cable`, random currents, 20 000 points 1 to 3 mm below the stack.
+
+| Triangles (7-point sources) | direct | tree, first call | tree, again | speed-up | error | theta 0.1: again / error |
+|---|---|---|---|---|---|---|
+| 4 800 (33 600) | 34.2 s | 1.49 s | 0.45 s | 76 | 8.2e-8 | 0.26 s / 5.3e-6 |
+| 19 200 (134 400) | 19.7 s | 2.31 s | 1.20 s | 16 | 1.5e-7 | 0.61 s / 6.0e-6 |
+| 76 800 (537 600) | 19.2 s | 8.04 s | 5.02 s | 3.8 | 5.0e-7 | 1.91 s / 1.3e-5 |
+| 96 000 (672 000) | 27.0 s | 9.42 s | 5.58 s | 4.8 | 3.5e-7 | 2.01 s / 1.4e-5 |
+
+(The direct sum of the smallest case is slower than of the next, on both nodes: not explained.) On the large stacks the gain is only 4 to 5 at the default `points_theta` 0.05, 13 at 0.1: at an
+accuracy of 1e-7 a Barnes-Hut walk per target opens nearly every cell within a few mm of a dense stack. With
+moments to second order only (`c5ca100`, first job) it was 1.4 at theta 0.025. What would gain the factor of 10 to
+100 the audit expected is a dual-tree or FMM evaluation (targets clustered too), not a smaller theta.
+
+**`TetField`** (8 points per tetrahedron, exact within 4 longest edges, theta 0.05): a 0.1 x 0.1 x 0.005 m plate,
+5000 points, half in a layer 0.5 to 3 mm above it and half at centroids inside it.
+
+| Tetrahedra | `tet3d.field` | set-up | first call | again | speed-up | error |
+|---|---|---|---|---|---|---|
+| 10 800 | 12.9 s | 0.30 s | 2.37 s | 0.63 s | 21 | 3.1e-7 |
+| 45 000 | 49.1 s | 1.40 s | 4.77 s | 1.92 s | 26 | 2.9e-7 |
+| 115 200 | 121.3 s | 4.65 s | 9.34 s | 4.67 s | 26 | 3.6e-7 |
+
+**`IronFieldTree`** (theta 0.05) against the dense operator in float32, as the model holds it: an iron slab
+0.2 x 0.2 x 0.02 m, a random iron state, points 1 to 5 mm above it. Error against the float64 dense operator on
+2000 of the points; the float32 operator's own error in the last column.
+
+| Boundary triangles / points | dense: GB, build, product | tree: MB, build, product | tree error | float32 error |
+|---|---|---|---|---|
+| 4 080 / 20 000 | 1.5, 39 s, 0.039 s | 39, 0.68 s, 1.14 s | 2.3e-8 | 6.4e-7 |
+| 15 360 / 20 000 | 5.5, 169 s, 0.16 s | 43, 1.09 s, 1.97 s | 3.5e-7 | 1.7e-6 |
+| 33 840 / 20 000 | 12.2, 408 s, 0.44 s | 47, 1.61 s, 3.70 s | 1.6e-6 | 1.6e-5 |
+| 80 640 / 100 000 | 145 (refused) | 169, 4.4 s, 21.3 s | | |
+
+The tree is more accurate than the float32 operator throughout and needs a hundredth to a thousandth of the memory, but each
+product costs 7 to 30 dense products: a run of a thousand coupling iterations pays less for the dense build where it
+fits. So `method="auto"` (what `Model3D` takes) keeps the dense operator up to `max_bytes` (8 GB) and takes the tree
+only where the dense one used to be refused. At 1e5 sheet centroids that is the difference between possible and not;
+21 s per coupling iteration on this node is the next thing to make faster.
+
 ## The near part of the sheet field, compiled (`SheetField`, 0.64.0)
 
 `docs/dev/profile_3d/time_near_build.py`: 21 flat tapes of 2 mm, 50 um apart, 20 mm long with 3 periodic images

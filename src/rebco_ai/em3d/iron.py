@@ -913,7 +913,7 @@ class Iron3D:
         return TF @ x[:nf], x[nf:]
 
     # ------------------------------------------------------------------------------------------- the field
-    def field_operator(self, X, dtype=np.float32, max_bytes=8e9, method="dense", dense_bytes=1e9):
+    def field_operator(self, X, dtype=np.float32, max_bytes=8e9, method="dense", dense_bytes=None):
         """The linear map from an iron state's boundary data to its field B (T) at the fixed points X (n, 3) in
         the air: (D (3, n, nb), S (3, n, nt)) with B[:, k] = D[k] (psi_Gamma + u) + S[k] q. For the sheets'
         centroids of a coupled model it is assembled once. Its size, 3 n (nb + nt) entries, is checked against
@@ -922,13 +922,15 @@ class Iron3D:
         of 132 steps that way. Here it is an error that says what to change.
 
         method: "dense" (the above, the reference); "tree" (``IronFieldTree``: the same sum held as a tree and a
-        sparse near part, O(n + nt) memory, 0.XX.0); "auto": dense up to dense_bytes, the tree above.
-        ``field_from`` takes either."""
+        sparse near part, O(n + nt) memory, 0.XX.0); "auto": dense up to dense_bytes (default max_bytes), the
+        tree above, where the dense operator used to be refused. Not lower: where it fits, the dense operator
+        wins on a long run (on 34 000 boundary triangles and 2e4 points, 408 s and 12 GB to build, then 0.44 s
+        per evaluation, against 1.6 s and 47 MB, then 3.7 s: PERFORMANCE.md). ``field_from`` takes either."""
         X = np.ascontiguousarray(X, float)
         need = 3 * len(X) * (self.nb + self.nt) * np.dtype(dtype).itemsize
         if method not in ("dense", "tree", "auto"):
             raise ValueError(f"method is 'dense', 'tree' or 'auto', not {method!r}")
-        if method == "tree" or (method == "auto" and need > dense_bytes):
+        if method == "tree" or (method == "auto" and need > (max_bytes if dense_bytes is None else dense_bytes)):
             return IronFieldTree(self, X)
         if need > max_bytes:
             raise MemoryError(f"the iron's field operator at {len(X)} points needs {need / 1e9:.1f} GB (max_bytes = {max_bytes / 1e9:.1f} GB): "
