@@ -142,6 +142,58 @@ On this node: 32 physical cores, numba 8 (set from the job's CPUs) -> 8. On the 
 "Performance" -> 18. The old 3D cap of 8 and the 2D default of 1 are gone; products below
 `hmat.PAR_MIN_ENTRIES` (2e6 stored entries x columns) stay serial.
 
+## H-matrix set-up (2026-11-30, 0.XX.0; runtime audit R7)
+
+The set-up of `PointHMatrix` (and of the iron BEM's `BEMHMatrix`) ran its block partition as a Python loop (a numpy
+norm per pair of clusters) and compressed through one `ThreadPoolExecutor` future per admissible block (63 000 at
+1e5 points), with per-block copies, a Python loop for the metadata and a float64 concatenation of all factors
+before the cast to float32. Now the dual-tree traversal is compiled (same stack order, so the same pairs in the
+same order), and `hmat.compress_blocks` runs the ACA of all blocks in one `prange` per batch: blocks largest first,
+round-robin to one lane per thread, each into a bounded slot (m + n) x min(kmax, m, n) of a workspace of at most
+1 GB (`SETUP_WORKSPACE_BYTES`; 2 GB was 15 % faster on the Mac, 8 GB 3x slower from fresh pages), then compacted in
+parallel straight into the storage dtype. The near-block fill now uses the operator's thread count (it used all of
+numba's threads whatever `threads=` said).
+
+**Cluster job `20261130_095827_hmat_setup_r7_30c681`** (lxplus HTCondor, x86_64 node b9p29p1112, 8 CPUs,
+`NUMBA_NUM_THREADS=8`; old and new constructor in the same process, `docs/dev/profile_3d/bench_hmat_setup.py`, which
+holds the old constructors verbatim; best of 2; numba's thread count set to `threads` for both). `PointHMatrix` of
+N points on 20 tapes 0.3 mm apart, tol 1e-5, float32 factors, symmetric storage:
+
+| N | blocks (low rank) | MB | threads | old s | new s | speed-up |
+|---|---|---|---|---|---|---|
+| 1e4 | 6 480 | 102 | 1 | 1.68 | 1.23 | 1.37 |
+| 1e4 | 6 480 | 102 | 8 | 1.18 | 0.25 | 4.73 |
+| 1e5 | 62 762 | 1 539 | 1 | 23.95 | 20.18 | 1.19 |
+| 1e5 | 62 762 | 1 539 | 8 | 12.89 | 4.49 | 2.87 |
+| 3e5 | 260 467 | 4 488 | 1 | 84.58 | 66.30 | 1.28 |
+| 3e5 | 260 467 | 4 488 | 8 | 52.49 | 15.24 | 3.44 |
+
+Iron BEM (`BEMHMatrix`, tol 1e-6, float64) on the yoke of `time_iron_bem.py`:
+
+| mesh | layer | triangles | MB | threads | old s | new s | speed-up |
+|---|---|---|---|---|---|---|---|
+| 10 mm | single | 9 760 | 219 | 1 | 13.27 | 10.77 | 1.23 |
+| 10 mm | single | 9 760 | 219 | 8 | 2.65 | 1.92 | 1.38 |
+| 10 mm | double | 9 760 | 182 | 1 | 19.10 | 16.98 | 1.12 |
+| 10 mm | double | 9 760 | 182 | 8 | 3.19 | 2.99 | 1.07 |
+| 5 mm | single | 38 608 | 1 175 | 1 | 65.75 | 51.97 | 1.27 |
+| 5 mm | single | 38 608 | 1 175 | 8 | 11.90 | 9.43 | 1.26 |
+| 5 mm | double | 38 608 | 1 015 | 1 | 107.4 | 97.1 | 1.11 |
+| 5 mm | double | 38 608 | 1 015 | 8 | 16.83 | 16.84 | 1.00 |
+
+- **The same operator, bit for bit**, in every row: the same blocks in the same order, the same ranks, factor and
+  stored-block differences 0, product difference 0. The ACA arithmetic is unchanged (`_aca_into` is the old `_aca`
+  writing into given slots); only the scheduling and the bookkeeping moved.
+- **What is left is ACA itself.** On one thread the set-up of `PointHMatrix` is the kernel evaluations of ACA (and
+  the near fill); at 8 threads 1e5 points take 4.5 s against 20.2 / 8 = 2.5 s of perfectly parallel work: the rest
+  is the cluster tree (0.27 s, still Python recursion), the near fill and the tail of each batch (static lanes).
+- **The iron BEM gains little**: its entries (exact triangle potentials, 7-point double layer over a node's patch)
+  cost far more than the bookkeeping, and on the double layer the cost per block varies (dead rows, the
+  `_worst_row` probes), which static round-robin lanes balance worse than the old executor's dynamic queue: at
+  8 threads on the 5 mm double layer the two are equal. A dynamic schedule (an atomic block counter) would be the
+  next step there.
+- This node is 3-4x slower per thread than the Mac the audit measured on (1e5, 1 thread: 24 s against 5.5 s).
+
 ## Where the time goes, and what a GPU could buy (2026-11-28, 0.54.1)
 
 Asked by the owner: "you are now profiling the code to find out what could still be accelerated, e.g. by moving
