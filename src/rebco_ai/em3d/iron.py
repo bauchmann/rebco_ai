@@ -211,13 +211,13 @@ class IronFieldTree:
     The dense operator is a sum over the 7 points of every boundary triangle of every image: point dipoles for
     the double layer (moment w A phi(y) n / 4 pi, phi linear on the triangle) and, for the single layer, the exact
     potential of the triangle differenced over eps. Here the same 7 points carry the dipoles and point charges
-    -w A q / 4 pi, summed by ``em3d.field.PointTree`` (charges to third order, dipoles to second); the single
+    -w A q / 4 pi, summed by ``em3d.field.PointTree`` (moments to third order); the single
     layer of the triangles within near_factor of their longest edge of a point is the exact one, as in the dense
     operator, through a sparse correction built once. The double layer needs none: its 7 points are what the
     dense operator sums. Memory: the tree and the near pairs (32 bytes each); an evaluation is O(n log nt).
     Accuracy against the dense operator in float64: KNOWN_ISSUES 0.XX.0."""
 
-    def __init__(self, iron, X, near_factor=2.0, theta=0.025, leaf=24):
+    def __init__(self, iron, X, near_factor=2.0, theta=0.05, leaf=24):
         from .field import PointTree, _near_grid, _points_near_count
 
         self.iron, self.theta, self.near_factor = iron, float(theta), float(near_factor)

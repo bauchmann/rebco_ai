@@ -22,7 +22,7 @@ from rebco_ai.materials.sheet import PowerLaw
 
 
 def test_point_tree_against_the_direct_sums():
-    """Currents (second moments) and charges with dipoles on random sources in a box, theta 0.05: below 1e-6 of
+    """Currents and charges with dipoles on random sources in a box, theta 0.05: below 1e-6 of
     the largest value."""
     rng = np.random.default_rng(3)
     Y, X = rng.uniform(-1, 1, (4000, 3)), rng.uniform(-2, 2, (500, 3))
@@ -52,7 +52,7 @@ def exact_at_points(mesh, images, K, X):
 @pytest.mark.parametrize("name", list(CASES))
 def test_sheet_field_at_points_by_the_tree_against_the_direct_sum(name):
     """Points everywhere round the sheet and within 0.01 of a centroid (a twentieth of a triangle), with images:
-    the tree (points_theta 0.025) is the direct sum to 2e-9 to 1.5e-8 of the largest field; the near pairs, kept per point
+    the tree (points_theta 0.05) is the direct sum to 1.4e-8 to 4.3e-8 of the largest field; the near pairs, kept per point
     set, give the same on the second call; few points take the direct sum."""
     make, images = CASES[name]
     mesh = make()
@@ -63,9 +63,9 @@ def test_sheet_field_at_points_by_the_tree_against_the_direct_sum(name):
     f = SheetField(mesh, images)
     ref = f.at_points(K, X, method="direct")
     tree = f.at_points(K, X, method="tree")
-    assert np.abs(tree[:800] - ref[:800]).max() < 4e-8 * np.abs(ref).max()  # measured 2e-9 (flat) to 1.5e-8 (periodic)
+    assert np.abs(tree[:800] - ref[:800]).max() < 1e-7 * np.abs(ref).max()  # measured 1.4e-8 (flat) to 4.3e-8 (periodic)
     # 1e-6 off the sheet, over the 7-point rule's centroid point: both sums cancel a point term 1e12 times the
-    # field, and are 1.3e-6 (tree) and 2e-6 to 5e-6 (direct) off the exact field there (measured)
+    # field, and are 1.3e-6 to 1.9e-6 (tree) and 2e-6 to 5e-6 (direct) off the exact field there (measured)
     exact = exact_at_points(mesh, images, K, X[800:])
     assert np.abs(tree[800:] - exact).max() < 5e-6 * np.abs(exact).max()
     assert np.array_equal(f.at_points(K, X, method="tree"), tree)
@@ -77,7 +77,7 @@ def test_sheet_field_at_points_by_the_tree_against_the_direct_sum(name):
 @pytest.mark.parametrize("thin", [False, True])
 def test_tet_field_against_the_exact_direct_sum(thin):
     """Points far, near, at centroids and near nodes, inside the conductor too: the defaults (8 points, near_factor
-    4, theta 0.05) are 2.3e-7 to 6e-7 of the largest field (measured); one point at the centroid is its own
+    4, theta 0.05) are 2.2e-7 to 2.3e-7 of the largest field (measured); one point at the centroid is its own
     quadrupole, 2e-4 at near_factor 4 (the sheet field's at_centroids is 2e-4 to 3e-4)."""
     z = np.linspace(0.0, 1e-3, 2) if thin else np.linspace(0.0, 0.01, 4)
     p, t = box_tets(np.linspace(0.0, 0.06, 13), np.linspace(0.0, 0.05, 11), z)
@@ -96,7 +96,7 @@ def test_tet_field_against_the_exact_direct_sum(thin):
 
 def test_model_volume_field_by_the_tree():
     """``Model3D.volume_field``: a strip 1 mm over a 0.5 mm plate, tree against direct sum at the strip's
-    centroids: 6.7e-7 of the largest field (measured)."""
+    centroids: 2.6e-7 of the largest field (measured)."""
     strip = rect_mesh(2e-3 * np.sin(0.5 * np.pi * np.linspace(-1, 1, 9)), np.linspace(-6e-3, 6e-3, 13), transform=lambda p: p + np.array([0.0, 0.0, 1e-3]))
     vol = TetMesh(*box_tets(np.linspace(-4e-3, 4e-3, 9), np.linspace(-8e-3, 8e-3, 11), np.linspace(-5e-4, 0.0, 2)), 2e-9)
     m = Model3D(strip, PowerLaw(KcConst(2e4), n=25.0), volume=vol)
@@ -111,9 +111,9 @@ def test_model_volume_field_by_the_tree():
 
 
 def test_iron_field_operator_as_a_tree_against_the_dense_one():
-    """A ball, points from 0.2 % of its radius off the surface to six radii: the tree (theta 0.025, exact single
-    layer within 2 edges) is the dense operator in float64 to 3e-9 of the largest field (measured), below the
-    float32 the dense operator is stored in (9e-8); "auto" is dense below dense_bytes."""
+    """A ball, points from 0.2 % of its radius off the surface to six radii: the tree (theta 0.05, exact single
+    layer within 2 edges) is the dense operator in float64 to 2.9e-9 of the largest field (measured), below the
+    float32 the dense operator is stored in (1.2e-7); "auto" is dense below dense_bytes."""
     R = 0.05
     fe = Iron3D(*delaunay_ball(R, n_shells=4), BHCurve.linear(500.0))
     st = fe.solve(lambda X: np.tile([2e3, 0.0, 1e4], (len(X), 1)) + 1e4 * np.column_stack([X[:, 1], X[:, 2], X[:, 0]]) / R)
@@ -132,7 +132,7 @@ def test_iron_field_operator_as_a_tree_against_the_dense_one():
 @pytest.mark.parametrize("planes, signs", [("x", [1.0]), ("xy", [-1.0, 1.0])])
 def test_iron_field_tree_with_mirror_images(planes, signs):
     """A brick meshed as a half or a quarter with even and odd mirrors: the tree carries the images with their
-    signs as the dense operator does: 1.3e-8 of the largest field (measured, the quarter)."""
+    signs as the dense operator does: 5.9e-9 (half) and 1.3e-8 (quarter) of the largest field (measured)."""
     images = mirror_images(planes, signs=signs)
     p, t = box_tets(np.linspace(0.0, 0.03, 4), np.linspace(0.0, 0.02, 3), np.linspace(-0.01, 0.01, 4))
     fe = Iron3D(p, t, BHCurve.linear(500.0), images=images)
