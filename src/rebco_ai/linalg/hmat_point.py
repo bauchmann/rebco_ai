@@ -24,7 +24,13 @@ from concurrent.futures import ThreadPoolExecutor
 import numba as nb
 import numpy as np
 
-from .hmat import _matvec_serial, _matvec_threads, cluster_tree
+from .hmat import cluster_tree, far_factors, product
+from .threads import resolve as resolve_threads
+
+# The smallest ACA tolerance at which the low-rank factors are stored in float32 by default (D40). float32 rounds a
+# factor entry to 6e-8 relative; a product then moves by 2-3e-8 relative (measured at 1e4 and 1e5 points: PERFORMANCE.md
+# "H-matrix product kernel"), 300-500 times inside 1e-5, the sheets' far-field tolerance (D37). Below it: float64.
+FP32_MIN_TOL = 1e-5
 
 __all__ = ["PointHMatrix", "combine_images", "mirror_images", "periodic_images", "sector_images"]
 
@@ -196,9 +202,13 @@ def _box_images(lo, hi, R, t):
 class PointHMatrix:
     """X (N, 3). images: [(R (3, 3), t (3,), weight)], default the identity alone; the identity must be among
     them. tol: ACA tolerance (relative, Frobenius, per block). sym: None stores half if the image set allows
-    it. threads: for the set-up and, on large matrices, the product (default: up to 8)."""
+    it. threads: for the set-up and, on large matrices, the product (default ``linalg.threads.default_threads()``:
+    numba's count capped by the physical performance cores; the product is serial below ``hmat.PAR_MIN_ENTRIES``).
+    far_dtype: storage of the low-rank factors, summed in float64 either way. None (default): "float32" where
+    tol >= ``FP32_MIN_TOL`` (1e-5, the sheets' far field: D37, D40), "float64" below, where float32's rounding
+    would no longer sit well inside the tolerance."""
 
-    def __init__(self, X, images=None, leaf=64, eta=1.5, tol=1e-7, kmax=128, sym=None, threads=None, verbose=False, sub=None):
+    def __init__(self, X, images=None, leaf=64, eta=1.5, tol=1e-7, kmax=128, sym=None, threads=None, verbose=False, sub=None, far_dtype=None):
         t0 = time.time()
         self._dev = self.device = self.device_name = None  # see ``to_device``
         X = np.ascontiguousarray(X, float)
@@ -212,7 +222,8 @@ class PointHMatrix:
             raise ValueError("the images must contain the identity exactly once")
         idm = ident[0]
         self.R, self.t, self.w, self.idm = Rm, tm, wm, idm
-        self.threads = max(1, min(8, nb.get_num_threads())) if threads is None else int(threads)
+        self.threads = resolve_threads(threads)
+        far_dtype = ("float32" if tol >= FP32_MIN_TOL else "float64") if far_dtype is None else far_dtype
         closed = self._closed_under_inversion()
         if sym and not closed:
             raise ValueError("sym=True needs an image set that contains the inverse of each image with the same weight")
@@ -299,8 +310,8 @@ class PointHMatrix:
         meta = np.array(meta, dtype=np.int64).reshape(-1, 8)
         self.lr = [np.ascontiguousarray(meta[:, i]) for i in range(7)]
         self.lr_tr = np.ascontiguousarray(meta[:, 7].astype(np.bool_))
-        self.Uf = np.concatenate(Ul) if Ul else np.zeros(0)
-        self.Vf = np.concatenate(Vl) if Vl else np.zeros(0)
+        self.Uf, self.Vf = far_factors(Ul, Vl, far_dtype)
+        self.far_dtype = str(self.Uf.dtype)
         dn = dn + extra
         dm = np.array([(st[s], en[s], st[t], en[t]) for s, t in dn], dtype=np.int64).reshape(-1, 4)
         sizes = (dm[:, 1] - dm[:, 0]) * (dm[:, 3] - dm[:, 2])
@@ -314,10 +325,11 @@ class PointHMatrix:
         self.ranks = meta[:, 4] if len(meta) else np.zeros(0, np.int64)
         self.kmax = int(self.ranks.max()) if len(self.ranks) else 0
         self.storage, self.dense_entries = len(self.Uf) + len(self.Vf), len(self.Df)
+        self.nbytes = self.Uf.nbytes + self.Vf.nbytes + self.Df.nbytes
         self.t_setup = time.time() - t0
         if verbose:
             print(f"  PointHMatrix: N = {N}, {len(wm)} images, {self.nlr} low-rank blocks (mean rank {self.ranks.mean() if self.nlr else 0:.1f}), "
-                  f"{self.ndn} stored; {(self.storage + self.dense_entries) * 8 / 1e6:.0f} MB; sym = {self.sym}; setup {self.t_setup:.1f} s", flush=True)  # fmt: skip
+                  f"{self.ndn} stored; {self.nbytes / 1e6:.0f} MB ({self.far_dtype} factors); sym = {self.sym}; setup {self.t_setup:.1f} s", flush=True)  # fmt: skip
 
     def _closed_under_inversion(self):
         for m in range(len(self.w)):
@@ -335,8 +347,7 @@ class PointHMatrix:
         one = Q.ndim == 1
         Qp = np.ascontiguousarray((Q[:, None] if one else Q)[self.perm], dtype=np.float64)
         args = (self.N, Qp, Qp.shape[1], *self.lr, self.lr_tr, self.Uf, self.Vf, self.kmax, *self.dn, self.dn_tr, self.Df)
-        big = (self.storage + self.dense_entries) * Qp.shape[1] > 2_000_000
-        Y = _matvec_threads(*args, self.threads) if self.threads > 1 and big else _matvec_serial(*args)
+        Y = product(args, self.storage + self.dense_entries, self.threads)
         Y = Y[self.iperm]
         return Y[:, 0] if one else Y
 
@@ -432,7 +443,7 @@ class PointHMatrix:
 
     def info(self):
         out = dict(points=self.N, images=len(self.w), low_rank_blocks=self.nlr, stored_blocks=self.ndn, mean_rank=float(self.ranks.mean()) if self.nlr else 0.0,
-                   max_rank=self.kmax, megabytes=(self.storage + self.dense_entries) * 8 / 1e6, symmetric_storage=self.sym,
+                   max_rank=self.kmax, megabytes=self.nbytes / 1e6, far_dtype=self.far_dtype, symmetric_storage=self.sym,
                    far_blocks_stored_exactly=self.n_exact_far, setup_s=round(self.t_setup, 3))  # fmt: skip
         if self.device is not None:
             out["device"] = self.device if self.device_name is None else f"{self.device}: {self.device_name}"

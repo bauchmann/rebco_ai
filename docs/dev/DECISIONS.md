@@ -671,3 +671,18 @@ core-microseconds at order 8), and the owner's first application is such a map. 
    winding: nothing to cluster).
 Measured: 2e-11 against every band by itself at tol = 1e-8 with a tilted axis and the iron's charges; 2000 bands
 and 1000 points within 3 cm of the axis in 0.12 / 0.30 / 0.44 s at order 0 / 4 / 8 against 2.2 / 8.4 / 32.7 s.
+
+## D40. Runtime audit: float32 far-field factors by default, and a threaded sparse factoriser as a dependency (2026-11-30, B. Auchmann)
+
+An outside runtime audit (2026-11-30; report in the side-session notes, `audit_runtime_2026-11-30/AUDIT_RUNTIME.md`)
+found the CPU H-matrix product at 3-12 % of the memory bandwidth and the serial SuperLU of the near-field
+preconditioner up to 47 % of a run that more threads do not shorten. The owner, asked for the two choices that
+were held back as options: "ok for float32" and, for CHOLMOD, "whatever helps with speed and memory usage I support".
+
+1. **The low-rank far-field factors are stored in float32 by default**, accumulated in float64. Condition, set when
+   it was agreed: the measured error of a product must sit well inside the far field's tolerance (1e-5 for sheets,
+   D37); if it does not on some operator, that operator keeps float64 and the owner is told. float64 stays an option.
+2. **A threaded supernodal sparse factoriser may be added as a dependency** (CHOLMOD through scikit-sparse, or
+   another; licences as in D6), where it is measured to be faster or smaller than SuperLU, with SuperLU kept as
+   the fallback when it is not installed. Dense LAPACK where the near matrix is dense enough comes first; it needs
+   no dependency.

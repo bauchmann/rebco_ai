@@ -27,7 +27,8 @@ import numba as nb
 import numpy as np
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
-from ..linalg.hmat import _matvec_serial, _matvec_threads, cluster_tree
+from ..linalg.hmat import cluster_tree, product
+from ..linalg.threads import resolve as resolve_threads
 
 __all__ = ["BEMHMatrix", "bem_block"]
 
@@ -248,7 +249,7 @@ class BEMHMatrix:
         w = np.ascontiguousarray([abs(float(s)) if unsigned else float(s) for _, _, s in images])
         Q = np.ascontiguousarray(DUNAVANT7)
         self.data = (cen, V, nrm, area, hsz, pptr, ptri, pcor, R, tt, w, Q, float(near))
-        self.threads = max(1, min(8, nb.get_num_threads())) if threads is None else int(threads)
+        self.threads = resolve_threads(threads)
         # trees: rows on the centroids; columns on the triangles' centroids or the nodes, with the boxes of their extent
         rperm, rst, ren, rlo, rhi, rkids = cluster_tree(cen, leaf)
         if self.kind == SINGLE:
@@ -372,8 +373,7 @@ class BEMHMatrix:
         one = x.ndim == 1
         Xp = np.ascontiguousarray((x[:, None] if one else x)[self.cperm], dtype=np.float64)
         args = (self.shape[0], Xp, Xp.shape[1], *self.lr, self.lr_tr, self.Uf, self.Vf, self.kmax, *self.dn, self.dn_tr, self.Df)
-        big = (self.storage + self.dense_entries) * Xp.shape[1] > 2_000_000
-        Y = _matvec_threads(*args, self.threads) if self.threads > 1 and big else _matvec_serial(*args)
+        Y = product(args, self.storage + self.dense_entries, self.threads)
         Y = Y[self.irperm]
         return Y[:, 0] if one else Y
 

@@ -24,7 +24,6 @@ compressed operators, Kc from the SELF field (the applied field is in Kc), conta
 
 import time
 
-import numba as nb
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
@@ -33,6 +32,7 @@ import scipy.sparse.linalg as spla
 from ..kernels import tet3d, tri3d
 from ..linalg.gmres import fgmres
 from ..linalg.pdnewton import DualState
+from ..linalg.threads import resolve as resolve_threads
 from ..materials import sheet as _sheet
 from ..materials.sheet import PowerLaw
 from . import mortar, operators
@@ -212,7 +212,7 @@ class Model3D:
         self.pc, self.pc_options = None, {}
         if self.compressed:
             opt = dict(compress)
-            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "needle_far", "device", "pc", "pc_tol", "pc_leaf", "far", "far_options", "far_points"}
+            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "needle_far", "device", "pc", "pc_tol", "pc_leaf", "far", "far_options", "far_points", "far_dtype"}
             if bad:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
             # the preconditioner: None / "near" (a sparse LU of the near field) or "hlu" (a hierarchical factorisation
@@ -1468,7 +1468,7 @@ class Model3D:
                     X[got] = Xn[got] / w[got, None]
                     lost = lost & ~got
                 X[lost] = np.nanmean(X, axis=0)
-            threads = max(1, min(8, nb.get_num_threads())) if self._pc_threads is None else int(self._pc_threads)  # as ``PointHMatrix``
+            threads = resolve_threads(self._pc_threads)  # as ``PointHMatrix``
             self._hodlr = Hodlr(X, block, groups=groups, kernel=kernel, threads=threads, **self.pc_options)
         inv = self._hodlr.factor(1.0 / dt, sp.csr_matrix(J))
         self._slu = [inv, dt, None]

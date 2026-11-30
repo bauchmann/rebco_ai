@@ -82,6 +82,66 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-28 | 2D compressed path, 14 T block coil with yoke, the width of the near field the preconditioner factorises (H-matrix leaf 64 / 128 / 256), 4 threads, machine idle (`docs/dev/profile_2d/time_compress.py lines=5|15 ne=40 leaf=...`) | Mac (ARM) | not applicable | 15 200 unknowns, 10 steps: 83 / 196 / 98 s (44.5 / 24.8 / 20.8 GMRES per Newton system). 45 600 unknowns, 2 steps: 260 / 218 / 392 s (209 / 128 / 85) | at best 1.19 (45 600, leaf 128); 0.4 to 0.85 elsewhere | fewer iterations, dearer factorisations and solves: the default stays. KNOWN_ISSUES 0.48.0 |
 
 
+## H-matrix product kernel (2026-11-30, 0.82.0; runtime audit R1, R8, R9; D40)
+
+The product of every compressed operator (`linalg.hmat._matvec_serial` / `_matvec_threads`: `PointHMatrix`, the
+iron BEM, the 2D `KernelHMatrix`) was rewritten for throughput. Before, it accumulated into Y inside the reduction
+loop with the 1-3 column loop innermost, read each half-stored (symmetric) block twice, and dealt blocks to threads
+round-robin: the audit measured it at 3-12 % of memory bandwidth. Now: local sums written once per row; the rank
+loop (and the column loop of a stored block) innermost and contiguous, on a transposed input; one pass over U and
+over each row of D serving both a block and its transpose; own loops for 1 and 3 columns; per thread one
+contiguous range of blocks balanced by stored entries; a row-parallel reduction of the per-thread slabs.
+
+**Cluster job `20261130_085910_hmat-kernel-bench_ef076a`** (lxplus HTCondor, x86_64 node b9p29p0113, 8 CPUs,
+`NUMBA_NUM_THREADS=8`; old and new kernel in the same process, `docs/dev/profile_3d/bench_hmat_kernel.py`, median of
+7). `PointHMatrix` of N points on 20 tapes 0.3 mm apart, tol 1e-5, symmetric storage, mean rank 15.9:
+1e4 points 153 MB (102 MB with float32 factors), 1e5 points 2.35 GB (1.55 GB).
+
+| N | columns | threads | old ms | new ms | new, float32 ms | speed-up | speed-up float32 |
+|---|---|---|---|---|---|---|---|
+| 1e4 | 1 | 1 | 97.4 | 27.1 | 25.1 | 3.6 | 3.9 |
+| 1e4 | 1 | 4 | 25.7 | 7.1 | 6.3 | 3.6 | 4.1 |
+| 1e4 | 1 | 8 | 13.3 | 4.0 | 3.3 | 3.3 | 4.0 |
+| 1e4 | 3 | 1 | 121.7 | 40.3 | 36.1 | 3.0 | 3.4 |
+| 1e4 | 3 | 4 | 32.6 | 10.7 | 9.5 | 3.0 | 3.4 |
+| 1e4 | 3 | 8 | 17.0 | 5.5 | 4.9 | 3.1 | 3.5 |
+| 1e5 | 1 | 1 | 1523.9 | 379.3 | 393.9 | 4.0 | 3.9 |
+| 1e5 | 1 | 4 | 395.0 | 108.8 | 92.9 | 3.6 | 4.3 |
+| 1e5 | 1 | 8 | 198.4 | 55.0 | 46.6 | 3.6 | 4.3 |
+| 1e5 | 3 | 1 | 1787.6 | 546.2 | 518.3 | 3.3 | 3.5 |
+| 1e5 | 3 | 4 | 470.4 | 138.0 | 130.6 | 3.4 | 3.6 |
+| 1e5 | 3 | 8 | 245.7 | 74.4 | 67.5 | 3.3 | 3.6 |
+
+- **Equal:** new against old 1.3-1.8e-15 of the largest entry, every row.
+- **float32 factors (D40):** the product moves by 2.2-3.0e-8 (relative, 2-norm) against float64; against the exact
+  kernel 1/r on 300 rows both are off by 8.8e-6 to 1.5e-5 (the ACA error), identical in the first two digits. The
+  rounding sits 300-500 times inside the tolerance 1e-5, which is the condition D40 set; hence float32 by default
+  at tol >= 1e-5 (`hmat_point.FP32_MIN_TOL`). Speed: 10-18 % faster than float64 at 4-8 threads on this node, no
+  gain on one thread. On the Mac (M5 Max, local, noisy) no gain at all: the kernel is limited by arithmetic there
+  (1e5 points at 18 threads: 23 ms, ~100 GB/s), not by bandwidth. The memory saving, 34 %, holds everywhere.
+- **Still not at the roofline:** 6 GB/s on one thread, 43 GB/s at 8 on this node. Ranks of ~16 make short inner
+  loops; a further step would batch several rows of U per pass, or move to compiled C++ (D2).
+- Local numbers on the Mac (M5 Max, other benchmarks running, not for the record): 1e5 points 399 -> 168 ms
+  (1 column, 1 thread), 1110 -> 216 ms (3 columns, 1 thread), 70 -> 27 ms (1 column, 8 threads).
+
+**2D, whole run** (same job; `docs/dev/profile_2d/bench_2d_kernel.py`, which runs `time_compress.py lines=5 ne=40
+T=100 pc=hlu`, 15 200 unknowns, and times every H-matrix product; 5432 products per run):
+
+| kernel | threads | products s | run s (setup 66 s not included) |
+|---|---|---|---|
+| old | 1 (the old 2D default) | 78.1 | 125.0 |
+| old | 8 | 17.1 | 59.6 |
+| new | 1 | 26.1 | 71.8 |
+| new | default (8 on this node) | 8.8 | 52.7 |
+
+The run with the new defaults is **2.4 times faster** than with the old (125.0 -> 52.7 s); Q, Qtr, B1 and b3 agree
+to 1e-14 relative across all four. The set-up (66 s, the 2D ACA in Python, audit R10) is now larger than the run.
+
+**Threads (R8):** `linalg.threads.default_threads()` = numba's threads capped by the physical performance cores.
+On this node: 32 physical cores, numba 8 (set from the job's CPUs) -> 8. On the M5 Max: 6 "Super" + 12
+"Performance" -> 18. The old 3D cap of 8 and the 2D default of 1 are gone; products below
+`hmat.PAR_MIN_ENTRIES` (2e6 stored entries x columns) stay serial.
+
 ## Where the time goes, and what a GPU could buy (2026-11-28, 0.54.1)
 
 Asked by the owner: "you are now profiling the code to find out what could still be accelerated, e.g. by moving

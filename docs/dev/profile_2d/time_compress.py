@@ -1,7 +1,7 @@
 """Time the compressed path (``Model2D(compress=...)``) on the 14 T block-coil benchmark, first part of its
 first ramp at 20.6 A/s in steps of 10 s, nonlinear yoke, Kc(B).
 
-    python time_compress.py [lines=3] [ne=20] [T=100] [tol=1e-7] [leaf=64] [eta=1.5] [threads=1] [dense=1] [picard=1] [sheet_modes=0]
+    python time_compress.py [lines=3] [ne=20] [T=100] [tol=1e-7] [leaf=64] [eta=1.5] [threads=default] [dense=1] [picard=1] [sheet_modes=0]
                             [pc=hlu] [pc_tol=1e-3] [pc_leaf=128]
     python time_compress.py old=/path/to/research/repo [lines=3] [ne=20] [T=100] [tol=1e-7]
 
@@ -39,7 +39,8 @@ else:
     from rebco_ai.benchmarks import hts14
 
     if comp is not None:
-        comp["threads"] = int(opt.get("threads", 1))
+        if "threads" in opt:  # otherwise the default, ``linalg.threads.default_threads()`` (since 0.82.0; 1 before)
+            comp["threads"] = int(opt["threads"])
         # "near" unless asked: the rows of PERFORMANCE.md without pc= are the near-field LU at every size (the model's
         # own default is "hlu" from 10 000 unknowns since D31)
         comp.update(pc=opt.get("pc", "near"), **{k: (float if k == "pc_tol" else int)(opt[k]) for k in ("pc_tol", "pc_leaf") if k in opt})

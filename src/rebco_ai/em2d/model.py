@@ -201,7 +201,8 @@ class Model2D:
         potential and field; it sees the sheet currents and the applied field (``Bext``, ``aext``).
         compress: None for dense matrices (up to roughly ten thousand unknowns: three (N, N) matrices in double
         and one in single precision), or a dict of H-matrix options (tol 1e-7, leaf 64, eta 1.5, kmax 96,
-        sym True, threads 1; {} for the defaults): M and the self-field operators are then held compressed and
+        sym True, threads ``linalg.threads.default_threads()`` (serial below ``linalg.hmat.PAR_MIN_ENTRIES``),
+        far_dtype "float64"; {} for the defaults): M and the self-field operators are then held compressed and
         every Newton system is solved by GMRES with a preconditioner (``em2d.compressed``,
         ``_lin_solve_compressed``, settings in ``krylov_compressed``): pc "hlu", a hierarchical factorisation
         of the whole operator (the default from ``PC_HLU_FROM`` unknowns; pc_tol 1e-3, pc_leaf 128), or "near",
@@ -365,7 +366,7 @@ class Model2D:
         self.pc = None if self.pc == "near" else self.pc
         self.pc_options = {} if compress is None else dict(tol=float(compress.get("pc_tol", 1e-3)), leaf=int(compress.get("pc_leaf", 128)))
         self._hodlr = self._Dxlu = None
-        self._pc_threads = 1 if compress is None else int(compress.get("threads", 1))  # the compression of pc="hlu" follows the H-matrices' setting
+        self._pc_threads = None if compress is None else compress.get("threads")  # pc="hlu" follows the H-matrices' setting (None: default_threads)
         self._hlu_eager = False  # set by a run in which a kept factorisation has cost more than a new one
         self._Tsheet = None
         self._heat_prev = self._heat_last = None
