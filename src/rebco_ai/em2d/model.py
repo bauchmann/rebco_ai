@@ -45,7 +45,7 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from ..kernels import log2d, ring
+from ..kernels import log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
 from ..linalg.gmres import fgmres
 from ..linalg.stepctl import LTEController
@@ -82,6 +82,11 @@ class Cartesian:
 
     def B_block(self, px, py, Fj):
         return log2d.field_matrix(px, py, Fj)
+
+    def B_sum(self, px, py, E, images, K, potential=False):
+        """(Bx, By, A_z) per unit mu0 at points, of the densities K ((Ne,) or (Ne, columns)): ``B(...) @ K``
+        by the compiled parallel direct sum (``kernels.pointsum2d``), without the points x elements matrix."""
+        return pointsum2d.cart_field(px, py, E, K, images=images, potential=potential)
 
     def A_uniform(self, B1, B2, xc, yc):
         return B1 * yc - B2 * xc  # A_z of the uniform field (Bx, By)
@@ -140,6 +145,12 @@ class Axisymmetric:
 
     def B_block(self, px, py, Fj):
         return ring.field_matrix_axi(px, py, Fj, order=min(self.order, 8), graded=self.graded)
+
+    def B_sum(self, px, py, E, images, K, potential=False):
+        """(Bz, Br, psi) per unit mu0 at points, of the densities K ((Ne,) or (Ne, columns)): ``B(...) @ K`` and
+        ``ring.psi_points_axi(...) @ K`` by the compiled parallel direct sum (``kernels.pointsum2d``), without
+        the points x elements matrices."""
+        return pointsum2d.axi_field(px, py, E, K, images=images, order=min(self.order, 8), graded=self.graded, psi=potential)
 
     def A_uniform(self, B1, B2, xc, yc):
         """A_theta of a uniform axial field B_z. A uniform B_r is not solenoidal in axisymmetry, so it is
@@ -2163,35 +2174,48 @@ class Model2D:
         return self.iron_state(x, 0.0 if t is None else t)
 
     def field_at(self, x, pz, pr, t=None, iron_state=None):
-        """(Bz, Br) at arbitrary points IN THE AIR (T): the field of the sheet currents, of the iron's reaction
-        if the model has iron (at ``iron_state``, computed for x if not given), and, if a time ``t`` is given,
-        the applied field at that time (``Bext``, and ``aext`` differentiated numerically). Points on the
-        axis are allowed (pr = 0); there the field of ``aext`` is not added (it is formed as (1/r) d(r A)/dr).
-        Inside the iron use ``iron.B_iron``."""
-        self._require_axi("field_at")
+        """The field at arbitrary points IN THE AIR (T): (Bz, Br) at (z, r) in the axisymmetric metric, (Bx, By)
+        at (x, y) in the Cartesian one. The field of the sheet currents (images included), of the iron's reaction
+        if the model has iron (at ``iron_state``, computed for x if not given), and, if a time ``t`` is given, the
+        applied field at that time (``Bext``, and ``aext`` differentiated numerically). Points on the axis are
+        allowed (r = 0); there the field of ``aext`` is not added (it is formed as (1/r) d(r A)/dr). Inside the
+        iron use ``iron.B_iron``.
+
+        The sheets' part is a compiled parallel direct sum over the elements (``kernels.pointsum2d``): no
+        matrix of points x elements is formed, and the cost is points x elements x images kernel evaluations
+        spread over numba's threads. For the field's derivatives, ``field_derivatives``."""
         pz, pr = np.broadcast_arrays(np.atleast_1d(np.asarray(pz, float)), np.atleast_1d(np.asarray(pr, float)))
         shape = pz.shape
         pz, pr = pz.ravel(), pr.ravel()
-        bz, br = ring.field_matrix_axi(pz, pr, self.E, images=self.images)
-        K = self.Dx @ x
-        Bz = MU0 * (bz @ K)
-        Br = MU0 * (br @ K)
+        b1, b2, _ = self.metric.B_sum(pz, pr, self.E, self.images, self.Dx @ x)
+        B1, B2 = MU0 * b1, MU0 * b2
         if self.iron is not None:
-            bzi, bri = self.iron.B_points(self._iron_for_post(x, t, iron_state), pz, pr)
-            Bz, Br = Bz + bzi, Br + bri
+            st = self._iron_for_post(x, t, iron_state)
+            if self.metric.axisym:
+                bi1, bi2 = self.iron.B_points(st, pz, pr)
+            else:
+                bi1, bi2, _ = pointsum2d.iron_cart_field(self.iron, [st], pz, pr)
+                bi1, bi2 = bi1[:, 0], bi2[:, 0]
+            B1, B2 = B1 + bi1, B2 + bi2
         if t is not None:
             if self.Bext is not None:
-                Bz = Bz + self.Bext(t)[0]
+                e1, e2 = self.Bext(t)
+                B1, B2 = B1 + e1, B2 + e2  # in axisymmetry e2 is 0 (A_uniform refuses anything else)
             if self.aext is not None and hasattr(self.aext, "B"):  # a table: its own flux density
-                bz_, br_ = self.aext.B(t, pz, pr)
-                Bz, Br = Bz + bz_, Br + br_
-            elif self.aext is not None:  # B_z = (1/r) dpsi/dr, B_r = -(1/r) dpsi/dz by central differences
+                a1, a2 = self.aext.B(t, pz, pr)
+                B1, B2 = B1 + a1, B2 + a2
+            elif self.aext is not None and self.metric.axisym:  # B_z = (1/r) dpsi/dr, B_r = -(1/r) dpsi/dz by central differences
                 d = 1e-6 * max(1.0, float(np.max(pr)))
                 psi = lambda z, r: r * np.asarray(self.aext(t, z, r), float)
                 rr = np.where(pr > 0.0, pr, 1.0)
-                Bz = Bz + np.where(pr > 0.0, (psi(pz, rr + d) - psi(pz, rr - d)) / (2 * d) / rr, 0.0)
-                Br = Br - np.where(pr > 0.0, (psi(pz + d, rr) - psi(pz - d, rr)) / (2 * d) / rr, 0.0)
-        return Bz.reshape(shape), Br.reshape(shape)
+                B1 = B1 + np.where(pr > 0.0, (psi(pz, rr + d) - psi(pz, rr - d)) / (2 * d) / rr, 0.0)
+                B2 = B2 - np.where(pr > 0.0, (psi(pz + d, rr) - psi(pz - d, rr)) / (2 * d) / rr, 0.0)
+            elif self.aext is not None:  # B_x = dA/dy, B_y = -dA/dx by central differences
+                d = 1e-6 * max(1.0, float(np.max(np.abs(np.concatenate([pz, pr])))))
+                A = lambda px_, py_: np.asarray(self.aext(t, px_, py_), float)
+                B1 = B1 + (A(pz, pr + d) - A(pz, pr - d)) / (2 * d)
+                B2 = B2 - (A(pz + d, pr) - A(pz - d, pr)) / (2 * d)
+        return B1.reshape(shape), B2.reshape(shape)
 
     def field_derivatives(self, x, px, py, order=8, t=None, iron_state=None, **kw):
         """B and all its spatial derivatives to ``order`` at the points (px, py) in the air, exact derivatives of
@@ -2205,6 +2229,7 @@ class Model2D:
 
     def bz_axis(self, x, z, t=None, iron_state=None):
         """B_z (T) on the axis: what a Hall probe in the bore of a solenoid reads."""
+        self._require_axi("bz_axis")
         z = np.atleast_1d(np.asarray(z, float))
         return self.field_at(x, z, np.zeros_like(z), t=t, iron_state=iron_state)[0]
 
@@ -2214,8 +2239,7 @@ class Model2D:
         pr at pz. The applied field is not included."""
         self._require_axi("psi_at")
         pz, pr = np.broadcast_arrays(np.atleast_1d(np.asarray(pz, float)), np.atleast_1d(np.asarray(pr, float)))
-        P = ring.psi_points_axi(pz.ravel(), pr.ravel(), self.E, images=self.images)
-        psi = MU0 * (P @ (self.Dx @ x))
+        psi = MU0 * self.metric.B_sum(pz.ravel(), pr.ravel(), self.E, self.images, self.Dx @ x, potential=True)[2]
         if self.iron is not None:
             if iron_state is None and (self.Bext is not None or self.aext is not None):
                 raise ValueError("psi_at with iron and an applied field: give iron_state (model.iron_state(x, t))")

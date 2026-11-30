@@ -8,11 +8,17 @@ lines are the contours of the total potential: A_z in the Cartesian metric, psi 
 axisymmetric one. The field of an applied potential ``aext`` is NOT in |B| (it is in the field lines).
 Sheets are infinitely thin: right at a sheet the map shows the mean of the two sides, and the grid points next
 to it the full jump.
+
+The sheets' field and potential, and the Cartesian iron's reaction, are compiled parallel direct sums over the
+elements (``kernels.pointsum2d``): nothing of size points x elements is formed, and the cost is spread over
+numba's threads. The axisymmetric iron's reaction is still a pair of (air points x boundary) matrices built once
+per map (its double layer is not compiled), hence its own, smaller budget.
 """
 
+import numba as nb
 import numpy as np
 
-from ..kernels import log2d, ring
+from ..kernels import pointsum2d
 
 MU0 = 4e-7 * np.pi
 
@@ -21,9 +27,12 @@ class FieldMap:
     def __init__(self, model, bounds=None, n_max=150, margin=0.2, budget=None, budget_axi_iron=3.0e5):
         """bounds: (x0, x1, y0, y1) of the map; default the box around sheets and iron (fundamental domain)
         with a margin. The grid has square cells, at most ``n_max`` along the longer side, and fewer if the
-        kernel evaluations (grid points x sheet elements x images) would exceed ``budget`` (default 2e8 in the
-        Cartesian metric, 5e6 in the axisymmetric one, whose kernels cost more: several seconds either way).
-        Nothing of size points x elements is kept: all frames are evaluated in one pass (``evaluate_frames``)."""
+        kernel evaluations (grid points x sheet elements x images) would exceed ``budget``. Its default is a few
+        seconds of wall time: 3e8 per numba thread in the Cartesian metric, 3e7 per thread in the axisymmetric
+        one, whose kernels cost about ten times more (until 0.XX.0: 2e8 and 5e6 in all, because the map formed
+        the points x elements matrices with numpy on one thread). ``budget_axi_iron`` caps grid points x iron
+        boundary edges in axisymmetry, where the iron's reaction is still a matrix.
+        All frames are evaluated in one pass (``evaluate_frames``)."""
         m = self.model = model
         fe = m.iron
         pts = [m.E[:, :2], m.E[:, 2:]] + ([fe.mesh.p] if fe is not None else [])
@@ -42,7 +51,7 @@ class FieldMap:
         else:
             x0, x1, y0, y1 = bounds
         if budget is None:
-            budget = 5.0e6 if m.metric.axisym else 2.0e8 / len(m.images)
+            budget = (3.0e7 if m.metric.axisym else 3.0e8) * nb.get_num_threads() / len(m.images)
         ng = min(n_max * n_max, budget / max(m.Ne, 1))
         if fe is not None and m.metric.axisym:
             ng = min(ng, budget_axi_iron / max(fe.Nb, 1))  # the ring double layer is expensive per pair
@@ -73,8 +82,9 @@ class FieldMap:
                 self.tri[i0 + rows] = k[rows]
                 self.bary[i0 + rows] = np.column_stack([1.0 - u[rows, k[rows]] - v[rows, k[rows]], u[rows, k[rows]], v[rows, k[rows]]])
             self.air = np.nonzero(self.tri < 0)[0]
-            self.G = fe._rep_matrices_grad(px[self.air], py[self.air])
-            self.R = fe._rep_values(px[self.air], py[self.air])
+            if m.metric.axisym:
+                self.G = fe._rep_matrices_grad(px[self.air], py[self.air])
+                self.R = fe._rep_values(px[self.air], py[self.air])
 
     def evaluate(self, x, t=None, iron_state=None):
         """Bx, By, |B| (T) and the potential (A_z in T m, or psi in T m^2), each (ny, nx), at time t (for the
@@ -84,22 +94,16 @@ class FieldMap:
     def evaluate_frames(self, states, iron_states=None):
         """The same for several states [(t, x), ...] in one pass over the kernels: a list of dicts."""
         m = self.model
-        px, py, n = self.px, self.py, len(self.px)
+        px, py = self.px, self.py
         K = np.column_stack([m.Dx @ x for _, x in states])  # (Ne, frames)
-        nf = K.shape[1]
-        bx, by, A = np.empty((n, nf)), np.empty((n, nf)), np.empty((n, nf))
-        chunk = max(1, int(4e6 // max(m.Ne, 1)))
-        for i0 in range(0, n, chunk):
-            sl = slice(i0, i0 + chunk)
-            kx, ky = m.metric.B(px[sl], py[sl], m.E, m.images)
-            bx[sl], by[sl] = MU0 * (kx @ K), MU0 * (ky @ K)
-            if m.metric.axisym:
-                A[sl] = MU0 * (ring.psi_points_axi(px[sl], py[sl], m.E, images=m.images) @ K)
-            else:
-                A[sl] = MU0 * (log2d.potential_points(px[sl], py[sl], m.E, images=m.images) @ K)
+        bx, by, A = (MU0 * f for f in m.metric.B_sum(px, py, m.E, m.images, K, potential=True))
         out = []
         fe = m.iron
         sh = (self.ny, self.nx)
+        if fe is not None:
+            sts = [iron_states[k] if iron_states is not None and iron_states[k] is not None else m.iron_state(x, 0.0 if t is None else t) for k, (t, x) in enumerate(states)]
+            if not m.metric.axisym:
+                ix, iy, ia = pointsum2d.iron_cart_field(fe, sts, px[self.air], py[self.air], potential=True)
         for k, (t, x) in enumerate(states):
             tt = 0.0 if t is None else t
             fx, fy, fa = bx[:, k], by[:, k], A[:, k]
@@ -110,12 +114,17 @@ class FieldMap:
             if m.aext is not None:
                 fa = fa + m.metric.bem_pot(np.asarray(m.aext(tt, px, py), float), py)
             if fe is not None:
-                st = iron_states[k] if iron_states is not None and iron_states[k] is not None else m.iron_state(x, tt)
-                Ag = st["A"][fe.gnodes]
-                (Gqx, Gqy), (GAx, GAy) = self.G
-                fx[self.air] += Gqx @ st["q"] + GAx @ Ag
-                fy[self.air] += Gqy @ st["q"] + GAy @ Ag
-                fa[self.air] += self.R[0] @ st["q"] + self.R[1] @ Ag
+                st = sts[k]
+                if m.metric.axisym:
+                    Ag = st["A"][fe.gnodes]
+                    (Gqx, Gqy), (GAx, GAy) = self.G
+                    fx[self.air] += Gqx @ st["q"] + GAx @ Ag
+                    fy[self.air] += Gqy @ st["q"] + GAy @ Ag
+                    fa[self.air] += self.R[0] @ st["q"] + self.R[1] @ Ag
+                else:
+                    fx[self.air] += ix[:, k]
+                    fy[self.air] += iy[:, k]
+                    fa[self.air] += ia[:, k]
                 ins = np.nonzero(self.tri >= 0)[0]
                 bix, biy = fe.B_iron(st)
                 fx[ins], fy[ins] = bix[self.tri[ins]], biy[self.tri[ins]]  # total field: replaces, not adds
