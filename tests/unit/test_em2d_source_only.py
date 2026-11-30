@@ -37,6 +37,14 @@ def test_axisymmetric_source_with_iron_is_the_full_model_without_its_inductance(
     ds = ms.field_derivatives(x, np.array([0.0, 0.1]), np.array([0.0, 0.0]), order=4)
     df = mf.field_derivatives(x, np.array([0.0, 0.1]), np.array([0.0, 0.0]), order=4)
     assert np.array_equal(ds.B, df.B)
+    # the iron's reaction ON the sheets (element integrals of A_r, B at the centres) is what the sheets' own
+    # equations need; a source has none, so the attach does not build those matrices (92 % of its time on a
+    # solenoid in a yoke) and nothing above asked for them. Asked for, they are built and are the full model's.
+    assert ms.iron._sheet_ops is None and mf.iron._sheet_ops is not None
+    st = ms.iron_state(x)
+    for a, b in zip(ms.iron.B_sheets(st), mf.iron.B_sheets(mf.iron_state(x)), strict=True):
+        assert np.array_equal(a, b) and np.abs(a).max() > 0.0
+    assert ms.iron._sheet_ops is not None and np.array_equal(ms.iron.Rq, mf.iron.Rq)
     for what, call in (("run", lambda: ms.run(lambda t: Ic, 1.0)), ("step", lambda: ms.step(x, 0.0, 1.0, Ig))):
         with pytest.raises(RuntimeError, match=f"source_only.*{what} needs"):
             call()

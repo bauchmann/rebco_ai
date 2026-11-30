@@ -1488,6 +1488,22 @@ The 2D derivative paths, same job: `segments_field` (Cartesian, closed forms) sc
 serial is hot.** Note that order 0 of `segments_field` costs 144 core-ns per pair on x86 against 66 for the
 field sum: for the field alone, `field_at` is the cheaper call.
 
+## The 2D iron's set-up for a source-only model (0.100.0, 2026-12-01)
+
+`Iron.attach` on a mock of a solenoid in its yoke (axisymmetric, 16 layers of 528 elements = 8448 sheet elements,
+barrel and two end plates with 596 interface edges; Mac, the script's profile):
+
+| part of `attach` | time | used by a source-only model |
+|---|---|---|
+| reaction field at the element centres (`_rep_matrices_grad`: `Gq`, `GA`) | 23.9 s | no |
+| reaction potential over the elements (`_rep_matrices_int`: `Rq`, `RA`) | 13.8 s | no |
+| the iron on itself (`V`, `KA`) and the sheets at the edge midpoints (`S`) | 3.1 s | yes |
+| **whole attach, 0.99.0 / 0.100.0 with `source_only=True`** | **40.8 s / 3.2 s** | |
+
+The two builds a source never uses are skipped for it (built if `B_sheets` or `Ar_sheets` is asked). The iron's
+state and every field are the same bit for bit (`tests/unit/test_em2d_source_only.py`). A model that solves for
+its sheet currents pays what it paid. The ALLEGRO session's model on 0.98.0: 81 s of set-up, all attach.
+
 ## The 3D iron compressed (`Iron3D(bem="hmat")`, 2026-11-29, D32)
 
 The yoke of `profile_3d/time_iron.py` (300 x 230 x 240 mm, a through hole of 96 x 170 mm, a loop of 3e5 ampere-

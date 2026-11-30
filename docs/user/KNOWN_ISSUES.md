@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.100.0 (the iron's set-up for sheets that are only sources: 13 times shorter on a solenoid in its yoke)
+
+The ALLEGRO session measured on 0.98.0 that a source-only model (0.97.0) of its solenoid sets up in 81 s where
+the full model took 285 s, with the same results; that the 81 s were all the iron's `attach`; and, of the rest of
+its run, 82 s for the iron's solve, 25 s for `field_derivatives` and 24 s for `field_at` at 170 000 points.
+
+- **Fixed:** `Iron.attach` no longer builds the iron's reaction ON the sheet elements (`Rq`, `RA`: the element
+  integrals of its potential; `Gq`, `GA`: its field at the element centres) for `Model2D(source_only=True)`.
+  They are what the sheets' own equations need of the iron, a source has no equations, and they were 92 % of
+  the attach: 40.8 s -> 3.2 s on a mock (8448 sheet elements, 596 interface edges; 37.7 s of the 40.8 were these
+  two builds). `iron_state`, `field_at`, `psi_at`, `field_derivatives` and the harmonics never used them and
+  return the same numbers bit for bit. `Iron.B_sheets` and `Ar_sheets` build them when first asked.
+- A model that solves for its sheet currents is unchanged: it needs the matrices and builds them in `attach` as
+  before.
+- What is left of the set-up is the boundary-element matrices of the iron on itself (edges x edges) and the
+  sheets' potential at the edge midpoints (edges x elements), by numpy on one thread: 3.2 s on the mock.
+- Not changed: the iron's nonlinear solve.
+- The version after 0.99.0 is 0.100.0, not 1.0.0: the minor number counts on, and no 1.0 has been declared.
+
 ## 0.99.0 (the field for Kc(B) on the GPU: 10-71x faster alone, the stack run 1.76x faster than 0.93.0's GPU path)
 
 - **With `compress=dict(device="gpu")`, `SheetField.at_centroids` (Kc(B)) now runs on the GPU by default**

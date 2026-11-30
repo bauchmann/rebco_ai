@@ -473,14 +473,27 @@ class Iron:
         self.BA = 0.5 * avg + self.KA  # coefficient of A_Gamma in the BEM rows
         # source operator: A_s at the collocation points per unit K of the sheet elements (mu0 included)
         self.S = MU0 * self.metric.source(xm[:, 0], xm[:, 1], model.E, model.images)
-        # representation on the sheet elements (element integrals) and at their centres (field)
-        self.Rq, self.RA = self._rep_matrices_int(model.E)
-        self.Gq, self.GA = self._rep_matrices_grad(model.xc, model.yc)
+        # representation on the sheet elements (element integrals) and at their centres (field): what the sheets'
+        # own equations need of the iron. Sheets that are only sources have no equations, and these matrices were
+        # 92 % of this function's time on a solenoid in its yoke; they are then built only if something asks.
+        self._sheet_ops = None
+        if not getattr(model, "source_only", False):
+            self._sheet_matrices()
         self._BAf = None
         self._lin_cache = None
         self.setup_s = time.time() - tw
         if self.verbose:
             print(f"Iron: {len(tri)} triangles, {self.nf} free nodes, {Nb} interface edges; setup {self.setup_s:.1f} s")
+
+    def _sheet_matrices(self):
+        if self._sheet_ops is None:
+            self._sheet_ops = (self._rep_matrices_int(self.model.E), self._rep_matrices_grad(self.model.xc, self.model.yc))
+        return self._sheet_ops
+
+    Rq = property(lambda self: self._sheet_matrices()[0][0])
+    RA = property(lambda self: self._sheet_matrices()[0][1])
+    Gq = property(lambda self: self._sheet_matrices()[1][0])
+    GA = property(lambda self: self._sheet_matrices()[1][1])
 
     def _rep_values(self, px, py):
         """A_r at points: (Rq, RA) with A_r = Rq q + RA A_Gamma."""
