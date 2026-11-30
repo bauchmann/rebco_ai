@@ -169,7 +169,7 @@ segments_field(Z[:2], A_[:3], B_[:3], np.ones(3), 8)
 for order in (0, 8):
     for th in THREADS:
         nb.set_num_threads(th)
-        t, _ = tm(lambda: segments_field(Z, A_, B_, K + 0j, order))
+        t, _ = tm(lambda o=order: segments_field(Z, A_, B_, K + 0j, o))
         row(f"cart derivatives {len(Z)} x {len(F)}", f"segments_field order {order}", th, t, len(Z) * len(F))
 bands = [Sheet((0.0, 0.05 + 0.0005 * k), (0.1, 0.05 + 0.0005 * k), Ohmic(1e-12), group=0, ne=100) for k in range(10)]
 ma = Model2D(bands, [dict(circuit=0, weight=1.0)], metric="axi", images=log2d.Images.half_even_x())
@@ -191,5 +191,6 @@ top = sorted(((v[2], f"{k[0].split('/')[-1]}:{k[2]}") for k, v in st.stats.items
 log("axi derivatives, own time by function (s):", [(f, round(s, 3)) for s, f in top], "total", round(tot, 3))
 out["axi_derivative_profile"] = [(f, s) for s, f in top]
 
-json.dump(out, open("bench_field2d.json", "w"), indent=1)
+with open("bench_field2d.json", "w") as fh:
+    json.dump(out, fh, indent=1)
 log("done", sys.version.split()[0], "numba", nb.__version__)
