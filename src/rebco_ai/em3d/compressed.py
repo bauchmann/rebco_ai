@@ -220,6 +220,79 @@ def entry_blocks(cop, Dx, N):
     return block, X, (_hk_prep, _hk_row, _hk_col, args)
 
 
+@nb.njit(parallel=True, cache=True)
+def _symmetrise_csr(indptr, indices, data):
+    """data <- (data + its transpose) / 2 for a CSR matrix with sorted column indices and a symmetric pattern, IN
+    PLACE: every entry (i, j) with i < j finds (j, i) by bisection in row j, and both get their mean. Returns the
+    number of entries without a partner (0: done; otherwise the pattern is not symmetric and the caller takes
+    another way; the entries that had a partner are already averaged, which the other way does not undo: it is
+    only called when this returns 0 on a dry run, see ``_symmetric_pattern``)."""
+    n = len(indptr) - 1
+    miss = 0
+    for i in nb.prange(n):
+        for q in range(indptr[i], indptr[i + 1]):
+            j = indices[q]
+            if j <= i:
+                continue
+            lo, hi = indptr[j], indptr[j + 1]
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if indices[mid] < i:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            if lo < indptr[j + 1] and indices[lo] == i:
+                m = 0.5 * (data[q] + data[lo])
+                data[q] = m
+                data[lo] = m
+            else:
+                miss += 1
+    return miss
+
+
+@nb.njit(parallel=True, cache=True)
+def _symmetric_pattern(indptr, indices):
+    """Whether every entry (i, j) of a CSR matrix with sorted column indices has its (j, i)."""
+    n = len(indptr) - 1
+    miss = 0
+    for i in nb.prange(n):
+        for q in range(indptr[i], indptr[i + 1]):
+            j = indices[q]
+            lo, hi = indptr[j], indptr[j + 1]
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if indices[mid] < i:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            if not (lo < indptr[j + 1] and indices[lo] == i):
+                miss += 1
+    return miss == 0
+
+
+def _join(chunks, dtype=None):
+    """The chunks of a list as one array, each chunk released as soon as it is copied: ``np.concatenate`` holds
+    all of them and the result at once, which on the near part of a cable is the operator twice."""
+    n = sum(len(c) for c in chunks)
+    out = np.empty(n, dtype or (chunks[0].dtype if chunks else float))
+    a = 0
+    chunks.reverse()
+    while chunks:
+        c = chunks.pop()
+        out[a : a + len(c)] = c
+        a += len(c)
+    return out
+
+
+def peak_rss_mb():
+    """The largest resident memory this process has had so far, in MB (the kernel's high-water mark: it never
+    falls, so a stage's own need is the rise of this number across it)."""
+    import resource
+    import sys
+
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1e6 if sys.platform == "darwin" else 1e3)
+
+
 class CompressedInductance:
     """mesh, images (``operators.Images``), and the settings of ``operators.near_field``. tol: ACA tolerance;
     1e-5 since 0.69.0 (1e-7 before; DECISIONS D37): on SCSC, Pancake3D and a Kc(B) tape stack the results agree with 1e-7 to 2e-6
@@ -269,6 +342,8 @@ class CompressedInductance:
         self.cross = []  # (C, H, [(c, d, sign)], weights per image)
         # The near part, a range of rows at a time, straight into compressed rows (12 bytes per pair and kernel).
         # All at once it took 250 bytes per pair: the whole of the memory of a wound stack.
+        # the process's memory high-water mark after each stage of the build (MB): where a set-up's peak comes from
+        self.rss = {"start": peak_rss_mb()}
         nfr = operators.NearField(mesh, images, near_factor, sub_factor, extruded=extruded, needle_far=needle_far, far_points=far_points)
         self.far_points = nfr.far_points
         self.needle_far = nfr.needle_far
@@ -308,8 +383,9 @@ class CompressedInductance:
                         lst.append(v)
             del nf, rows, cols
             a, rows_now = b, rows_next
+        self.rss["near pairs integrated"] = peak_rss_mb()
         for key, pairs in xkeys.items():
-            counts, idx, dat = (np.concatenate(v) for v in parts[key])
+            counts, idx, dat = _join(parts[key][0]), _join(parts[key][1], np.int32), _join(parts[key][2], float)
             parts[key] = None
             indptr = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64 if len(idx) > 2**31 - 2 else np.int32)
             C = sp.csr_matrix((dat, idx, indptr), shape=(Ne, Ne))
@@ -319,25 +395,25 @@ class CompressedInductance:
             H = far_field([(images.R[m], images.t[m], key[m]) for m in range(images.n)], nfr.sub)
             self.cross.append((C, H, pairs, np.array(key)))
         for key, cs in keys.items():
-            counts, idx, dat = (np.concatenate(v) for v in parts[key])
+            counts, idx, dat = _join(parts[key][0]), _join(parts[key][1], np.int32), _join(parts[key][2], float)
             parts[key] = None
             indptr = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64 if len(idx) > 2**31 - 2 else np.int32)
             C = sp.csr_matrix((dat, idx, indptr), shape=(Ne, Ne))
             # symmetric part: the pattern is symmetric (the pair rule is, and the images come with their inverses),
-            # so the transpose's values are a permutation of the same array
-            ri = np.repeat(np.arange(Ne, dtype=np.int32), counts)
-            perm = np.lexsort((ri, C.indices))
-            if np.array_equal(C.indices[perm], ri):
-                C.data = 0.5 * (C.data + C.data[perm])
+            # so every entry finds its transpose in place. (Until 0.79.0 through a permutation of all entries:
+            # 20 bytes per pair beside the 12 that are kept, a third of the build's peak on a cable.)
+            if _symmetric_pattern(C.indptr, C.indices):
+                _symmetrise_csr(C.indptr, C.indices, C.data)
             else:
                 C = (0.5 * (C + C.T)).tocsr()
-            del ri, perm
             H = far_field(images.weighted(cs[0]), nfr.sub)
             self.group[key] = C, H, list(cs)
             for c in cs:
                 self.C[c], self.H[c] = C, H
+        self.rss["corrections and far field built"] = peak_rss_mb()
         self.n_extruded = nfr.n_extruded
-        self.pairs = [tuple(np.concatenate(v) if v else np.zeros(0, t_) for v, t_ in zip(pm, (np.int32, np.int32, float, float), strict=True)) for pm in pc]
+        self.pairs = [tuple(_join(v, t_) for v, t_ in zip(pm, (np.int32, np.int32, float, float), strict=True)) for pm in pc]
+        self.rss["preconditioner's pairs joined"] = peak_rss_mb()
         self.selfv = sv
         self.Wc = {c: mesh.Wc[c] for c in self.comps}
         self.WcT = {c: mesh.Wc[c].T.tocsr() for c in self.comps}
@@ -416,4 +492,5 @@ class CompressedInductance:
     def info(self):
         return dict(triangles=self.mesh.Ne, images=self.images.n, near_pairs_per_triangle=round(self.n_near / self.mesh.Ne, 1), megabytes=round(self.megabytes(), 1),
                     kernels=[dict(components=cs, **h.info()) for _, h, cs in self.group.values()] + [dict(component_pairs=[list(q) for q in pairs], **h.info()) for _, h, pairs, _ in self.cross],
-                    matvecs=self.n_matvec, setup_s=round(self.t_setup, 3))  # fmt: skip
+                    matvecs=self.n_matvec, setup_s=round(self.t_setup, 3), peak_rss_mb={k: round(v) for k, v in self.rss.items()},
+                    preconditioner_pairs=int(sum(len(p[0]) for p in self.pairs)))  # fmt: skip

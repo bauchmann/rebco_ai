@@ -238,6 +238,10 @@ class Model3D:
                 self.cop = MixedCompressed(mesh, volume, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)
             Mn = self.cop.near_matrix(self.pc_factor, self.pc_shift, S={c: self.Dx[c] for c in self.cop.comps})
             self.Mn = Mn[: self.N][:, : self.N].tocsc()
+            if hasattr(self.cop, "rss"):
+                from .compressed import peak_rss_mb
+
+                self.cop.rss["near matrix for the preconditioner"] = peak_rss_mb()
             self.Mall = self.M = self.P = None
         elif volume is None:
             self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor, extruded=extruded)

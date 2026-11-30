@@ -4,6 +4,34 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.80.0 (the build of the compressed 3D inductance holds less; `info()["peak_rss_mb"]` says where a peak is)
+
+The set-up of `Model3D(compress=...)` needed several times the memory of the operator it leaves behind (cable
+project, request 11d: 7.4 to 8.6 GB at 9 layers for 1.5 to 4.3 GB stored).
+
+- **Fixed in part.** Each kernel's sparse correction is now made symmetric in place (it went through a
+  permutation of all entries: 20 bytes per pair beside the 12 that are kept), and the lists of rows are joined
+  one piece at a time instead of all at once. On a mock of a striated stack, peak above the start of the process:
+
+  | 21 layers, extruded rule, tol 1e-5 | stored | peak until 0.79.0 | peak now |
+  |---|---|---|---|
+  | 15 120 triangles, default | 742 MB | 4058 MB | 2396 MB |
+  | 30 240 triangles, default | 1922 MB | 4776 MB | 3458 MB |
+  | 30 240 triangles, `far_points=6, needle_far=10`, near_factor 1 | 628 MB | 2761 MB | 2693 MB |
+
+  The same operator to the bit (the mean of an entry and its transpose, as before).
+- **Not fixed: with far points the peak hardly moves.** There the operator is small and what is left is the far
+  field's H-matrix on six points per triangle (670 MB at 30 240 triangles) and the pairs kept for the
+  preconditioner (24 bytes each; 35.5 M of them at 2 sizes on that mock, more than the operator). The mock does
+  not show the factor of five between peak and operator that the cable project sees on its helical cable.
+- **So that a run can say where its peak is:** `model.cop.info()["peak_rss_mb"]` gives the process's memory
+  high-water mark (MB) at the start of the build, after the near pairs are integrated, after the corrections and
+  the far field are built, after the preconditioner's pairs are joined, and after the near matrix of the
+  preconditioner; `info()["preconditioner_pairs"]` their number. A high-water mark never falls: a stage's need is
+  the rise across it.
+- Smaller ranges of rows in the build do not lower the peak (2.4, 2.2, 2.5 GB at 2 M, 0.6 M, 0.2 M pairs per
+  range) and cost time (17, 24, 48 s): not changed.
+
 ## 0.79.0 (EXPERIMENTAL `em3d.striated`: several layers, transport current; transport loss is 10 to 25 % high)
 
 - `helical_layers` returns `info["across"]` and `info["across_width"]`, so `cells_across` works on several layers.

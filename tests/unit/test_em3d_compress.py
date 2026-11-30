@@ -175,3 +175,35 @@ def test_model_with_far_points_in_inductance_and_field():
     assert comp["Qtr"] == pytest.approx(dense["Qtr"], rel=2e-3) and comp["W"] == pytest.approx(dense["W"], rel=2e-3)
     np.testing.assert_allclose(comp["m"], dense["m"], rtol=0, atol=2e-3 * np.abs(dense["m"]).max())
     assert mc.stats["gmres_failures"] == 0 and mc.stats["newton"] <= 1.15 * md.stats["newton"]
+
+
+def test_build_of_the_near_part_symmetrises_in_place_and_reports_its_memory():
+    """0.80.0. The sparse correction of every kernel is made symmetric by giving each entry and its transpose
+    their mean, in place (until 0.79.0 through a permutation of all entries, 20 bytes per pair beside the 12 that
+    are kept). Checked: the routine against (C + C^T) / 2 of scipy on a random matrix with a symmetric pattern, to
+    rounding; a pattern that is not symmetric is recognised; and the operator's corrections are symmetric.
+    ``info()["peak_rss_mb"]`` gives the process's memory high-water mark after each stage of the build, rising."""
+    import scipy.sparse as sp
+
+    from rebco_ai.em3d.compressed import _join, _symmetric_pattern, _symmetrise_csr
+
+    rng = np.random.default_rng(1)
+    A = sp.random(300, 300, density=0.05, random_state=3, format="csr")
+    P = (A + A.T).tocsr()  # a symmetric pattern
+    P.data = rng.normal(size=P.nnz)  # with values that are not symmetric
+    P.sort_indices()
+    ref = (0.5 * (P + P.T)).tocsr()
+    ref.sort_indices()
+    assert _symmetric_pattern(P.indptr, P.indices) and _symmetrise_csr(P.indptr, P.indices, P.data) == 0
+    assert np.array_equal(P.indices, ref.indices) and np.allclose(P.data, ref.data, rtol=1e-15, atol=0.0)
+    U = sp.triu(A, k=1).tocsr()
+    U.sort_indices()
+    assert U.nnz > 0 and not _symmetric_pattern(U.indptr, U.indices)
+    chunks = [np.arange(3), np.arange(3, 7), np.zeros(0, int)]
+    assert np.array_equal(_join(chunks), np.arange(7)) and chunks == [] and len(_join([], np.int32)) == 0
+    make, imgs = CASES["periodic strip"]
+    C = CompressedInductance(make(), operators.Images(imgs), tol=1e-6)
+    for Cc, _, _ in C.group.values():
+        assert abs(Cc - Cc.T).max() == 0.0
+    rss = list(C.info()["peak_rss_mb"].values())
+    assert len(rss) == 4 and rss == sorted(rss) and rss[0] > 10 and C.info()["preconditioner_pairs"] > 0

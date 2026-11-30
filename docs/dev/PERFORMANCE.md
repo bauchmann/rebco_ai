@@ -364,6 +364,14 @@ A factor of 100 on 18 threads and 11 on one. The cable project measured 6.4 us p
 full size (571 s for 89 M pairs), five times the rate here: there the temporaries of 2 GB each were the cost.
 `tri3d.potential_gradient` alone, 400 000 random pairs: 108 ms in numpy, 2.7 ms compiled.
 
+## The memory of building the compressed 3D inductance (0.80.0)
+
+Peak resident memory above the start of the process, `CompressedInductance` alone, on the striated stack mock
+(21 layers, 3 periodic images each way, extruded rule, tol 1e-5; M3 Max). Table and what is not fixed:
+KNOWN_ISSUES 0.80.0. Where the old build's 3.65 GB at 15 120 triangles went, by the high-water mark after each
+stage: 2.36 GB when the near pairs were integrated, 2.68 after the lists were joined, 3.59 after the
+symmetrisation, 3.80 after the preconditioner's pairs were joined. Set-up time 17 s against 19 to 20 s.
+
 ## Several far points per triangle in the compressed inductance (`compress=dict(far_points=6)`, 0.73.0)
 
 `docs/dev/profile_3d/time_far_points.py layers=21 ny=20`: a mock of a striated cable's stack, 21 layers 50 um
