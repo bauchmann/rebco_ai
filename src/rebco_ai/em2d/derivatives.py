@@ -48,11 +48,11 @@ __all__ = ["FieldDerivatives2D", "cartesian_sources", "field_derivatives", "segm
 
 
 @nb.njit(parallel=True, cache=True)
-def _segments(Z, A, B, C, ZN, CN, order, coef, sabs, dmin, ratio):
+def _segments(Z, A, B, C, G, ZN, CN, order, coef, sabs, dmin, ratio):
     """coef[i, n] = the Taylor coefficient F^(n) / n! about Z[i] of
     F = sum_e C_e ln((z - A_e) / (z - B_e)) + sum_k CN_k / (z - ZN_k)   (C already holds 1 / (2 pi tau)).
     sabs[i, n]: the same sum with every term in absolute value. dmin, ratio: distance to the nearest segment and
-    the least distance in segment lengths (0: on a segment)."""
+    the least distance in segment lengths over the segments with G[e] > 0 (0: on a segment)."""
     for i in nb.prange(len(Z)):
         z = Z[i]
         acc = np.zeros(order + 1, np.complex128)
@@ -70,7 +70,8 @@ def _segments(Z, A, B, C, ZN, CN, order, coef, sabs, dmin, ratio):
             if d <= ON_SOURCE * L:
                 rt = 0.0
                 continue
-            rt = min(rt, d / L)
+            if G[e] > 0.0:
+                rt = min(rt, d / L)
             c = C[e]
             if c == 0.0:
                 continue
@@ -110,10 +111,11 @@ def _segments(Z, A, B, C, ZN, CN, order, coef, sabs, dmin, ratio):
         ratio[i] = rt
 
 
-def segments_field(Z, A, B, C, order, ZN=None, CN=None):
+def segments_field(Z, A, B, C, order, ZN=None, CN=None, guard=True):
     """The Taylor coefficients (n, order + 1) about the points Z (complex) of
     F(z) = sum_e (C_e / (2 pi tau_e)) ln((z - A_e) / (z - B_e)) + sum_k CN_k / (2 pi (z - ZN_k)),
-    with the sums in absolute value, the distance to the nearest segment and that distance in segment lengths."""
+    with the sums in absolute value, the distance to the nearest segment and that distance in segment lengths
+    (over the segments with ``guard``: one flag, or one per segment; False for a segment that is a whole conductor)."""
     Z = np.ascontiguousarray(np.asarray(Z, complex).ravel())
     A, B = np.ascontiguousarray(A, complex), np.ascontiguousarray(B, complex)
     tau = (B - A) / np.abs(B - A)
@@ -123,19 +125,24 @@ def segments_field(Z, A, B, C, order, ZN=None, CN=None):
     n = len(Z)
     coef, sabs = np.zeros((n, order + 1), complex), np.zeros((n, order + 1))
     dmin, ratio = np.full(n, np.inf), np.full(n, np.inf)
-    _segments(Z, A, B, Ce, ZN, CNk, order, coef, sabs, dmin, ratio)
+    G = np.ascontiguousarray(np.broadcast_to(np.asarray(guard, bool), (len(A),)).astype(float))
+    _segments(Z, A, B, Ce, G, ZN, CNk, order, coef, sabs, dmin, ratio)
     return coef, sabs, dmin, ratio
 
 
 def cartesian_sources(model, x, iron_state=None):
-    """(A, B, C, ZN, CN) for ``segments_field``: the sheet elements of a Cartesian ``Model2D`` in the state x with
-    the model's images, and the iron's boundary edges for ``iron_state`` with the iron's images."""
+    """(A, B, C, ZN, CN, G) for ``segments_field``: the sheet elements of a Cartesian ``Model2D`` in the state x with
+    the model's images, and the iron's boundary edges for ``iron_state`` with the iron's images. G: the guard flag
+    per segment, False for a sheet of one element (a whole conductor with a uniform current: its ends are its
+    edges, not a mesh's nodes; DECISIONS D41)."""
     K = model.Dx @ x
-    A, B, C, ZN, CN = [], [], [], [], []
+    alone = np.bincount(model.esheet, minlength=int(model.esheet.max()) + 1)[model.esheet] == 1
+    A, B, C, ZN, CN, G = [], [], [], [], [], []
     for x1, y1, x2, y2, sg in model.images.images_of(model.E):
         A.append(x1 + 1j * y1)
         B.append(x2 + 1j * y2)
         C.append(MU0 * sg * K)
+        G.append(~alone)
     if iron_state is not None:
         fe = model.iron
         m = fe.mesh
@@ -152,10 +159,11 @@ def cartesian_sources(model, x, iron_state=None):
             A.append(za)
             B.append(zb)
             C.append(sg * (q + 1j * sigma * (a2 - a1) / L))
+            G.append(np.ones(len(za), bool))
             ZN += [zb, za]
             CN += [-1j * sg * sigma * a2, 1j * sg * sigma * a1]
     cat = lambda v: np.concatenate(v) if v else np.zeros(0, complex)
-    return cat(A), cat(B), cat(C), cat(ZN), cat(CN)
+    return cat(A), cat(B), cat(C), cat(ZN), cat(CN), (np.concatenate(G) if G else np.zeros(0, bool))
 
 
 class FieldDerivatives2D:
@@ -258,8 +266,8 @@ def field_derivatives(model, x, px, py, order=8, t=None, iron_state=None, guard=
         raise ValueError(f"guard needs {order + 1} values, one per order")
     g = np.maximum.accumulate(g)
     z = px.ravel() + 1j * py.ravel()
-    A, B, C, ZN, CN = cartesian_sources(model, x, iron_state)
-    coef, sabs, dmin, ratio = segments_field(z, A, B, C, order, ZN, CN)
+    A, B, C, ZN, CN, G = cartesian_sources(model, x, iron_state)
+    coef, sabs, dmin, ratio = segments_field(z, A, B, C, order, ZN, CN, guard=G)
     if t is not None and model.Bext is not None:
         bx, by = model.Bext(t)
         coef[:, 0] += by + 1j * bx

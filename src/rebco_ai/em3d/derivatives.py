@@ -100,20 +100,27 @@ class Sources:
         self.tet_v, self.tet_c = np.zeros((0, 4, 3)), np.zeros((0, 3))
         self.seg_v, self.seg_i = np.zeros((0, 2, 3)), np.zeros(0)
         self.band_g, self.band_f, self.band_w = np.zeros((0, 4)), np.zeros((0, 12)), np.zeros((0, 4))
+        self.tri_gd, self.tet_gd, self.band_gd = np.zeros(0), np.zeros(0), np.zeros(0)  # 1: the element is a piece of a mesh (guarded), 0: not
         self.uniform = np.zeros(3)
 
-    def add_triangles(self, v, c=None, q=None):
+    def add_triangles(self, v, c=None, q=None, guard=True):
+        """Triangles v (n, 3, 3) with a vector density c (n, 3) and a scalar density q (n,). guard (one flag, or one
+        per triangle): False where the triangle is a source in its own right, not a piece of a mesh standing for a
+        smooth density, so that its edges are physical and no order is refused near them (``field_derivatives``)."""
         v = np.asarray(v, float).reshape(-1, 3, 3)
         c = np.zeros((len(v), 3)) if c is None else np.asarray(c).reshape(len(v), 3)
         q = np.zeros(len(v)) if q is None else np.asarray(q).reshape(len(v))
         self.tri_v, self.tri_c, self.tri_q = np.concatenate([self.tri_v, v]), np.concatenate([self.tri_c, c]), np.concatenate([self.tri_q, q])
+        self.tri_gd = np.concatenate([self.tri_gd, _flags(guard, len(v))])
         return self
 
-    def add_tets(self, v, c):
+    def add_tets(self, v, c, guard=True):
+        """Tetrahedra v (n, 4, 3) with a current density c (n, 3); guard as for ``add_triangles``."""
         v = np.array(v, float).reshape(-1, 4, 3)
         neg = np.linalg.det(v[:, 1:] - v[:, :1]) < 0
         v[neg] = v[neg][:, [0, 1, 3, 2]]
         self.tet_v, self.tet_c = np.concatenate([self.tet_v, v]), np.concatenate([self.tet_c, np.asarray(c).reshape(len(v), 3)])
+        self.tet_gd = np.concatenate([self.tet_gd, _flags(guard, len(v))])
         return self
 
     def add_segments(self, a, b, current):
@@ -123,13 +130,17 @@ class Sources:
         self.seg_v, self.seg_i = np.concatenate([self.seg_v, v[keep]]), np.concatenate([self.seg_i, cur[keep]])
         return self
 
-    def add_bands(self, zr1, zr2, K=None, charge=None, rings=None, origin=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0)):
+    def add_bands(self, zr1, zr2, K=None, charge=None, rings=None, origin=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0), guard=True):
         """Bodies of revolution: the bands that the segments zr1 -> zr2 ((n, 2): z along the axis, r from it) of a
         meridian plane sweep about ``axis`` through ``origin`` (any line in space: a solenoid that is tilted or
         off-centre is the same source). K: an azimuthal sheet current density per band (A/m, positive round the
         axis by the right hand), the conical band of an axisymmetric model. charge, rings: what the iron's boundary
         data need (``axisymmetric_sources``): a charge per band that is uniform per unit of azimuth and of length
-        along the segment (A), and a charge per unit of azimuth on the circles through its two ends ((n, 2), A m)."""
+        along the segment (A), and a charge per unit of azimuth on the circles through its two ends ((n, 2), A m).
+        guard (one flag, or one per band): False for a band that is a whole conductor with a uniform current (a turn
+        of tape in a winding given turn by turn), True (default) for a band that is one element of a sheet's mesh.
+        Near an unguarded band no order is refused for being near it (it is not a discretisation); just above its
+        surface the high orders are still reported as not reached where they cannot be had (DECISIONS D35, D41)."""
         z1, z2 = np.asarray(zr1, float).reshape(-1, 2), np.asarray(zr2, float).reshape(-1, 2)
         n = len(z1)
         if np.any(z1[:, 1] < 0.0) or np.any(z2[:, 1] < 0.0):
@@ -142,6 +153,7 @@ class Sources:
         keep = np.linalg.norm(z2 - z1, axis=1) > 0.0
         self.band_g = np.concatenate([self.band_g, np.column_stack([z1, z2])[keep]])
         self.band_f, self.band_w = np.concatenate([self.band_f, frame[keep]]), np.concatenate([self.band_w, w[keep]])
+        self.band_gd = np.concatenate([self.band_gd, _flags(guard, n)[keep]])
         return self
 
     def add_uniform(self, B):
@@ -150,10 +162,11 @@ class Sources:
 
     def __add__(self, o):
         out = Sources()
-        out.add_triangles(self.tri_v, self.tri_c, self.tri_q).add_triangles(o.tri_v, o.tri_c, o.tri_q)
-        out.add_tets(self.tet_v, self.tet_c).add_tets(o.tet_v, o.tet_c)
+        out.add_triangles(self.tri_v, self.tri_c, self.tri_q, self.tri_gd).add_triangles(o.tri_v, o.tri_c, o.tri_q, o.tri_gd)
+        out.add_tets(self.tet_v, self.tet_c, self.tet_gd).add_tets(o.tet_v, o.tet_c, o.tet_gd)
         out.add_segments(self.seg_v[:, 0], self.seg_v[:, 1], self.seg_i).add_segments(o.seg_v[:, 0], o.seg_v[:, 1], o.seg_i)
         out.band_g, out.band_f, out.band_w = np.concatenate([self.band_g, o.band_g]), np.concatenate([self.band_f, o.band_f]), np.concatenate([self.band_w, o.band_w])
+        out.band_gd = np.concatenate([self.band_gd, o.band_gd])
         return out.add_uniform(self.uniform).add_uniform(o.uniform)
 
     @property
@@ -161,7 +174,14 @@ class Sources:
         return any(np.iscomplexobj(a) for a in (self.tri_c, self.tri_q, self.tet_c, self.seg_i, self.band_w, self.uniform))
 
     def info(self):
-        return dict(triangles=len(self.tri_v), tetrahedra=len(self.tet_v), segments=len(self.seg_v), bands=len(self.band_g), uniform_T=np.asarray(self.uniform).tolist())
+        unguarded = int((self.tri_gd == 0).sum() + (self.tet_gd == 0).sum() + (self.band_gd == 0).sum())
+        return dict(triangles=len(self.tri_v), tetrahedra=len(self.tet_v), segments=len(self.seg_v), bands=len(self.band_g), unguarded_elements=unguarded,
+                    uniform_T=np.asarray(self.uniform).tolist())  # fmt: skip
+
+
+def _flags(guard, n):
+    """1.0 / 0.0 per element from one flag or one per element."""
+    return np.broadcast_to(np.asarray(guard, bool), (n,)).astype(float).copy()
 
 
 def sheet_sources(mesh, K, images=None):
@@ -189,7 +209,8 @@ def coil_sources(coil, current=1.0):
 def axisymmetric_sources(model, x, iron_state=None, origin=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0)):
     """An axisymmetric ``em2d.Model2D`` in the state x as sources in space: its sheets as bands about ``axis``
     through ``origin`` (the model's first coordinate along the axis, the second the radius) with the sheet
-    current K = dg/ds, and its mirror images about z = 0. With ``iron_state`` also the iron's reaction: the
+    current K = dg/ds, and its mirror images about z = 0. A sheet of ONE element is a whole conductor with a uniform
+    current (a turn of tape), not a mesh: it is not guarded (``add_bands``, DECISIONS D41). With ``iron_state`` also the iron's reaction: the
     representation psi_r = sum_f [q_f S_f - sum_k psi_k D_fk] of ``em2d.iron`` is, edge by edge, the band with the
     azimuthal current q_f / mu0 (the single layer has the sheets' own kernel) and, for the double layer of a psi
     that is linear along the edge, a charge -sigma psi' / mu0 per unit of azimuth and length with -sigma psi_1 / mu0
@@ -201,8 +222,9 @@ def axisymmetric_sources(model, x, iron_state=None, origin=(0.0, 0.0, 0.0), axis
     out = Sources()
     K = model.Dx @ x
     E = model.E
+    alone = np.bincount(model.esheet, minlength=int(model.esheet.max()) + 1)[model.esheet] == 1  # a sheet of one element: a whole conductor
     for sz, sg in ring.axi_terms(model.images):
-        out.add_bands(np.column_stack([sz * E[:, 0], E[:, 1]]), np.column_stack([sz * E[:, 2], E[:, 3]]), K=sg * K, origin=origin, axis=axis)
+        out.add_bands(np.column_stack([sz * E[:, 0], E[:, 1]]), np.column_stack([sz * E[:, 2], E[:, 3]]), K=sg * K, origin=origin, axis=axis, guard=~alone)
     if iron_state is not None:
         fe = model.iron
         m = fe.mesh
@@ -239,7 +261,7 @@ def iron_sources(iron, state):
 
 # -------------------------------------------------------------------------------------------- the direct sum
 @nb.njit(parallel=True, cache=True)
-def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, tet_h, tet_w, eta64, eta27, B64, W64, B27, W27, seg_v, seg_i,
+def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_gh, tri_w, eta_tri, tet_v, tet_cen, tet_h, tet_gh, tet_w, eta64, eta27, B64, W64, B27, W27, seg_v, seg_i,
             gx3, gw3, go3, rho3, gx4, gw4, go4, rho4, gx1, gw1, go1, rho1, L, sabs, dmin, ratio, nev):  # fmt: skip
     """L[i, c, :] = the local expansion (to degree P) about X[i] of channel c: a_x, a_y, a_z, s. sabs[i, j]: the
     sum over the elements of |density| times the size of their degree-j coefficients. dmin: distance
@@ -266,7 +288,10 @@ def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, t
             if dc - h < dm or dc - h < rt * h:  # it can be the nearest, in metres or in its own sizes
                 d = np.sqrt(_tri_dist2(x0[0], x0[1], x0[2], v))
                 dm = min(dm, d)
-                rt = min(rt, d / h) if d > ON_SOURCE * h else 0.0
+                if d <= ON_SOURCE * h:
+                    rt = 0.0
+                elif tri_gh[j] > 0.0:
+                    rt = min(rt, d / tri_gh[j])
             if mode == 1 and far:
                 continue
             cnt = _element_triangle(x0, v, tri_cen[j], h, P, eta_tri, gx3, gw3, go3, rho3, U, wk, tmp)
@@ -293,7 +318,10 @@ def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, t
             if dc - h < dm or dc - h < rt * h:
                 d = np.sqrt(_tet_dist2(x0[0], x0[1], x0[2], v))
                 dm = min(dm, d)
-                rt = min(rt, d / h) if d > ON_SOURCE * h else 0.0
+                if d <= ON_SOURCE * h:
+                    rt = 0.0
+                elif tet_gh[j] > 0.0:
+                    rt = min(rt, d / tet_gh[j])
             if mode == 1 and far:
                 continue
             cnt = _element_tet(x0, v, tet_cen[j], h, P, eta64, eta27, B64, W64, B27, W27, gx4, gw4, go4, rho4, U, wk, tmp)
@@ -350,7 +378,7 @@ def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_w, eta_tri, tet_v, tet_cen, t
 
 
 @nb.njit(parallel=True, cache=True)
-def _bands(X, P, band_g, band_f, band_w, band_ax, taken, gx, gw, goff, rho, dmax, mt0, clog, L, sabs, dmin, ratio, nev):
+def _bands(X, P, band_g, band_f, band_w, band_gd, band_ax, taken, gx, gw, goff, rho, dmax, mt0, clog, L, sabs, dmin, ratio, nev):
     """ADDS the bands' part to L and sabs, and takes their distances into dmin and ratio (the distance of a point
     from a band is that from its segment in the meridian plane; its size is the segment's length). A band whose
     axis band_ax[j] is ``taken`` for the point (``_bands_axis``) gives its distance only."""
@@ -380,7 +408,8 @@ def _bands(X, P, band_g, band_f, band_w, band_ax, taken, gx, gw, goff, rho, dmax
             if d <= ON_SOURCE * h:
                 rt = 0.0
                 continue
-            rt = min(rt, d / h)
+            if band_gd[j] > 0.0:
+                rt = min(rt, d / h)
             if taken[i, band_ax[j]]:
                 continue
             K, q, g1, g2 = band_w[j, 0], band_w[j, 1], band_w[j, 2], band_w[j, 3]
@@ -586,6 +615,7 @@ def _arrays(src, imag=False):
     return dict(
         tri_v=tri_v, tri_cen=np.ascontiguousarray(tri_v.mean(axis=1)),
         tri_h=np.max(np.linalg.norm(tri_v - np.roll(tri_v, 1, axis=1), axis=2), axis=1) if len(tri_v) else np.zeros(0),
+        tri_gd=np.ascontiguousarray(src.tri_gd), tet_gd=np.ascontiguousarray(src.tet_gd),
         tri_w=np.ascontiguousarray(np.column_stack([part(src.tri_c), part(src.tri_q)]).astype(float)),
         tet_v=tet_v, tet_cen=np.ascontiguousarray(tet_v.mean(axis=1)),
         tet_h=np.max([np.linalg.norm(tet_v[:, a] - tet_v[:, b], axis=1) for a in range(4) for b in range(a)], axis=0) if len(tet_v) else np.zeros(0),
@@ -604,7 +634,7 @@ def _band_arrays(src, part):
     else:
         ax_f, inv = np.zeros((0, 12)), np.zeros(0, np.int64)
     o = np.argsort(inv, kind="stable")
-    return dict(band_g=np.ascontiguousarray(src.band_g[o]), band_f=np.ascontiguousarray(f[o]), band_w=np.ascontiguousarray(part(src.band_w[o]).astype(float)),
+    return dict(band_g=np.ascontiguousarray(src.band_g[o]), band_gd=np.ascontiguousarray(src.band_gd[o]), band_f=np.ascontiguousarray(f[o]), band_w=np.ascontiguousarray(part(src.band_w[o]).astype(float)),
                 band_ax=inv[o].astype(np.int64), ax_ptr=np.concatenate([[0], np.cumsum(np.bincount(inv, minlength=len(ax_f)))]).astype(np.int64),
                 ax_f=np.ascontiguousarray(ax_f), ax_T=np.ascontiguousarray(solid.irregular(ax_f[:, 9:12], AXIS_DEGREE).reshape(len(ax_f), solid.ncx(AXIS_DEGREE))))  # fmt: skip
 
@@ -716,7 +746,7 @@ class _Evaluator:
             else:
                 Lb, sb = np.zeros((len(sel), 4, solid.ncx(P)), np.complex128), np.zeros((len(sel), P + 1))
                 db, rb, nev = np.full(len(sel), np.inf), np.full(len(sel), np.inf), np.zeros(len(sel), np.int64)
-                _direct(Xb, P, 0 if self.far is None else 1, a["tri_v"], a["tri_cen"], a["tri_h"], a["tri_w"], eta_tri, a["tet_v"], a["tet_cen"], a["tet_h"], a["tet_w"], eta64, eta27,
+                _direct(Xb, P, 0 if self.far is None else 1, a["tri_v"], a["tri_cen"], a["tri_h"], a["tri_h"] * a["tri_gd"], a["tri_w"], eta_tri, a["tet_v"], a["tet_cen"], a["tet_h"], a["tet_h"] * a["tet_gd"], a["tet_w"], eta64, eta27,
                         a["B64"], a["W64"], a["B27"], a["W27"], a["seg_v"], a["seg_i"], *plans[0], *plans[1], *plans[2], Lb, sb, db, rb, nev)  # fmt: skip
             if len(a["band_g"]):
                 taken = np.zeros((len(sel), len(a["ax_f"])), np.bool_)
@@ -726,7 +756,7 @@ class _Evaluator:
                     binom = np.array([[float(comb(i, j)) if j <= i else 0.0 for j in range(P + 1)] for i in range(AXIS_DEGREE + 3)])
                     _bands_axis(Xb, P, tol, a["ax_ptr"], a["ax_f"], a["ax_T"], a["band_g"], a["band_w"], gxa, gwa, goa, rho_tab, binom, Lb, sb, taken, nev)
                     self.info["points_by_axis_expansion"] = self.info.get("points_by_axis_expansion", 0) + int(taken.sum())
-                _bands(Xb, P, a["band_g"], a["band_f"], a["band_w"], a["band_ax"], taken, *plans[2], *local3d.band_plan(P, tol), Lb, sb, db, rb, nev)
+                _bands(Xb, P, a["band_g"], a["band_f"], a["band_w"], a["band_gd"], a["band_ax"], taken, *plans[2], *local3d.band_plan(P, tol), Lb, sb, db, rb, nev)
             self.info["kernel_evaluations"] += int(nev.sum())
             L[sel], sabs[sel], dmin[sel], ratio[sel] = Lb, sb, db, rb
         if self.far is not None:

@@ -189,7 +189,7 @@ def _m2m(parents, kids, ccen, p, chan, M):
 
 
 @nb.njit(parallel=True, cache=True)
-def _nearest(X, st, en, kids, perm, kind, idx, ccen, crad, chmax, size, tri_v, tet_v, seg_v, dmin, ratio):
+def _nearest(X, st, en, kids, perm, kind, idx, ccen, crad, chmax, size, gsize, tri_v, tet_v, seg_v, dmin, ratio):
     """The distance to the nearest element and the least distance in element sizes, exactly, by branch and bound."""
     for i in nb.prange(len(X)):
         x0 = X[i]
@@ -219,8 +219,8 @@ def _nearest(X, st, en, kids, perm, kind, idx, ccen, crad, chmax, size, tri_v, t
                     dm = min(dm, de)
                     if de <= ON_SOURCE * size[e]:
                         rt = 0.0
-                    elif kind[e] != 2:
-                        rt = min(rt, de / size[e])
+                    elif gsize[e] > 0.0:
+                        rt = min(rt, de / gsize[e])
             else:
                 a_, b_ = kids[k, 0], kids[k, 1]
                 da = (x0[0] - ccen[a_, 0]) ** 2 + (x0[1] - ccen[a_, 1]) ** 2 + (x0[2] - ccen[a_, 2]) ** 2
@@ -433,6 +433,7 @@ class FieldTree:
         seg_len = np.linalg.norm(a["seg_v"][:, 1] - a["seg_v"][:, 0], axis=1)
         self.ecen = np.ascontiguousarray(np.concatenate([a["tri_cen"], a["tet_cen"], a["seg_v"].mean(axis=1)]))
         self.size = np.concatenate([a["tri_h"], a["tet_h"], seg_len])
+        self.gsize = np.concatenate([a["tri_h"] * a["tri_gd"], a["tet_h"] * a["tet_gd"], np.zeros(len(seg_len))])  # 0: not guarded (segments never)
         lo = np.concatenate([a["tri_v"].min(axis=1), a["tet_v"].min(axis=1), a["seg_v"].min(axis=1)])
         hi = np.concatenate([a["tri_v"].max(axis=1), a["tet_v"].max(axis=1), a["seg_v"].max(axis=1)])
         area = 0.5 * np.linalg.norm(np.cross(a["tri_v"][:, 1] - a["tri_v"][:, 0], a["tri_v"][:, 2] - a["tri_v"][:, 0]), axis=1)
@@ -470,7 +471,7 @@ class FieldTree:
         a = self.a
         dmin, ratio = np.full(len(X), np.inf), np.full(len(X), np.inf)
         if len(self.kind):
-            _nearest(X, self.st, self.en, self.kids, self.perm, self.kind, self.idx, self.ccen, self.crad, self.chmax, self.size, a["tri_v"], a["tet_v"], a["seg_v"], dmin, ratio)
+            _nearest(X, self.st, self.en, self.kids, self.perm, self.kind, self.idx, self.ccen, self.crad, self.chmax, self.size, self.gsize, a["tri_v"], a["tet_v"], a["seg_v"], dmin, ratio)
         return dmin, ratio
 
     def expansions(self, X, P, tolw, eta, plans):

@@ -4,6 +4,14 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.96.0 (the refusal near a source per element: whole conductors are not guarded; D41)
+
+- **A sheet of one element in `Model2D` is no longer guarded**, in both metrics: a winding given turn by turn now
+  returns every order near its turns where it returned NaN before. A model that meshes each turn into a single
+  element although the turn's current is NOT uniform across it (a coarse mesh of a screening-current problem) gets
+  the high orders of that coarse mesh without warning: mesh such a turn into several elements, or pass `guard=`.
+- **`near` now ignores unguarded elements**; it is infinite when every source is unguarded. `dmin` is unchanged.
+- Just above an unguarded band the high orders are still reported as not reached where they cannot be had (D35).
 ## 0.95.0 (`em3d.striated` on a large compressed model: a coarser field tree inside GMRES, CHOLMOD for its preconditioner)
 
 The cable project ran the sheet on its full cable (132 tapes in 21 layers, 42 240 triangles, 17 027 unknowns,
