@@ -69,6 +69,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
+from ..linalg.factor import factorize
 from ..linalg.hodlr import Hodlr
 from .iron_bem import DOUBLE, SINGLE, BEMHMatrix
 from .mortar import _pairs_kernel, planar_chart
@@ -773,7 +774,8 @@ class Iron3D:
         F, TF, C, Tb = self._free, self._TF, self._C, self._TbF
         Kh = K.tocsr() if self._plain else (TF.T @ K @ TF).tocsr()
         nf, nt = len(F), self.nt
-        lu = spla.splu((Kh + self._RF).tocsc())
+        Kt = (Kh + self._RF).tocsc()
+        lu = factorize(Kt, lambda: spla.splu(Kt), spd=True, cholmod=True)  # CHOLMOD where installed and SPD (D40)
         A, sb = self.area, self._kappa / nF
 
         def pinv(y):

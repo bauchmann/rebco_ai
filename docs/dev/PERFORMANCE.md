@@ -364,6 +364,20 @@ A factor of 100 on 18 threads and 11 on one. The cable project measured 6.4 us p
 full size (571 s for 89 M pairs), five times the rate here: there the temporaries of 2 GB each were the cost.
 `tri3d.potential_gradient` alone, 400 000 random pairs: 108 ms in numpy, 2.7 ms compiled.
 
+## CHOLMOD for sparse SPD factorisations (`linalg.factor`, 0.XX.0, D40)
+
+Job `20261130_101025_cholmod_team7_iron_fd761c` (lxplus, 8 cores, cholespy 2.2 installed in the job), the same
+job with `REBCO_AI_CHOLMOD=off` and `auto`:
+
+| case | SuperLU | CHOLMOD | results |
+|---|---|---|---|
+| TEAM 7 h4, 89 886 unknowns: frequency solve 50 Hz / 200 Hz (26 / 46 GMRES) | 63.9 s / 88.7 s | 50.8 s / 79.3 s | P, Bz, |J|max, x identical to 1.6e-14 |
+| 3D iron, `time_iron.py h=8` (153 000 tets): set-up / nonlinear solve / field operator | 98.5 / 153.5 / 23.6 s | 83.0 / 135.1 / 16.8 s | 9 Newton, residual 3.8e-10 both |
+| 3D Laplacian, 216 000 unknowns (Mac M5 Pro): factorisation / one solve | 224.8 s / 3.7 s | 51.7 s / 82 ms | 4.2e-14 |
+
+The whole-solve gains are 1.1-1.25x: in TEAM 7's frequency domain the H-matrix products and the near field's
+set-up dominate, in the iron its BEM. The factorisation itself is 4x faster, the solves 45x.
+
 ## Dense factorisation of the near field (`linalg.factor`, 0.XX.0, audit R2)
 
 The near-field preconditioners factorised with SuperLU, serial, whatever the matrix. The near field of an integral

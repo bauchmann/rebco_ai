@@ -74,3 +74,31 @@ def test_routes_agree_and_count_work():
     ws, ns = F.factor_work(s)
     assert wd == F.BLAS3_WEIGHT * 800**3 / 2.0 and nd == 800**2 / 2.0
     assert 0.0 < ws < 800**3 / 3.0 and ns == s.L.nnz + s.U.nnz
+
+
+def test_cholmod_route_for_sparse_spd():
+    """D40: CHOLMOD (cholespy) on the sparse route for an spd matrix when asked, the same solution as SuperLU; the
+    caller's factorisation for one that is not positive definite, or when not asked, or when switched off."""
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as spla
+
+    from rebco_ai.linalg import factor
+
+    if not factor.have_cholmod():
+        pytest.skip("cholespy not installed")
+    n = 30
+    L1 = sp.diags([-np.ones(n - 1), 2.0 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1])
+    A = (sp.kron(L1, sp.eye(n)) + sp.kron(sp.eye(n), L1)).tocsc()  # 900 unknowns, 0.5 % dense: the sparse route
+    b = np.random.default_rng(0).standard_normal((A.shape[0], 2)) + 1j
+    ref = spla.splu(A).solve(b.real) + 1j * spla.splu(A).solve(b.imag)
+    f = factor.factorize(A, spd=True, cholmod=True)
+    assert isinstance(f, factor.CholmodFactor)
+    assert np.linalg.norm(f.solve(b) - ref) < 1e-12 * np.linalg.norm(ref)
+    assert np.linalg.norm(f.solve(b[:, 0]) - ref[:, 0]) < 1e-12 * np.linalg.norm(ref[:, 0])
+    assert not isinstance(factor.factorize(A, spd=True), factor.CholmodFactor)  # not asked
+    indef = (A - 3.7 * sp.eye(A.shape[0])).tocsc()  # symmetric, not positive definite
+    g = factor.factorize(indef, spd=True, cholmod=True)
+    assert not isinstance(g, factor.CholmodFactor)
+    assert np.linalg.norm(indef @ g.solve(b.real) - b.real) < 1e-10 * np.linalg.norm(b.real)
+    with pytest.raises(TypeError):
+        factor.factor_work(f)

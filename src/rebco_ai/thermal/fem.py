@@ -60,6 +60,7 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from ..linalg.factor import factorize
 from ..linalg.gmres import fgmres
 from ..linalg.stepctl import LTEController
 
@@ -403,7 +404,7 @@ class HeatModel:
             Jsym = (dt * K + sp.diags(Jd)).tocsr()[fi][:, fi]
             fresh = fac is None
             if fresh:
-                fac = spla.splu(Jsym.tocsc()).solve
+                fac = factorize(Jsym.tocsc(), lambda Jsym=Jsym: spla.splu(Jsym.tocsc()), spd=True, cholmod=True).solve
                 nfac += 1
                 self._fac, self._fac_key = fac, key
             if newton == "full":
@@ -420,7 +421,7 @@ class HeatModel:
                 dx, its, conv, _ = fgmres(Av, fac, -R[fi], eta=1e-10, m=60, atol=atol)
                 ngm += its
                 if not conv and not fresh:  # a stale preconditioner: one attempt with a new one
-                    fac = spla.splu(Jsym.tocsc()).solve
+                    fac = factorize(Jsym.tocsc(), lambda Jsym=Jsym: spla.splu(Jsym.tocsc()), spd=True, cholmod=True).solve
                     nfac += 1
                     self._fac, self._fac_key = fac, key
                     dx, its, conv, _ = fgmres(Av, fac, -R[fi], eta=1e-10, m=60, atol=atol)

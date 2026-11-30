@@ -4,6 +4,22 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.XX.0 (CHOLMOD for sparse symmetric positive definite factorisations, where installed; D40)
+
+- **Optional:** `pip install rebco_ai[cholmod]` (cholespy, BSD; bundles CHOLMOD, LGPL). Without it nothing changes.
+  `REBCO_AI_CHOLMOD=off` switches it off where installed.
+- **Where:** `linalg.factor.factorize(..., spd=True, cholmod=True)` on the sparse route (where the dense LAPACK route
+  does not apply): the volume conductor's preconditioner (`VolumeModel`, `_spd_factor`), the 3D iron's FEM tangent,
+  and the two symmetric factorisations of the heat conduction (`thermal.fem`). Only for a real matrix checked
+  symmetric; if CHOLMOD finds it not positive definite, the caller's SuperLU as before.
+- **Not** for the 3D sheet model's near preconditioner, whose refactorisation schedule counts the factor's work
+  (`factor_work`), which cholespy does not expose: it keeps dense LAPACK or SuperLU.
+- **Measured** (lxplus, 8 cores, job `20261130_101025_cholmod_team7_iron_fd761c`, both in one job): TEAM 7 h4 (89 886
+  unknowns) frequency solves 63.9 -> 50.8 s at 50 Hz and 88.7 -> 79.3 s at 200 Hz, results identical to 1e-14; the
+  3D iron benchmark (`time_iron.py h=8`, 153 000 tets) set-up 98.5 -> 83.0 s, nonlinear solve 153 -> 135 s, the
+  same Newton count and residual. A modest gain: the factorisation is a minority of these solves. On a 3D Laplacian
+  of 216 000 unknowns (Mac) 52 s against 225 s for the factorisation and 82 ms against 3.7 s per solve.
+
 ## 0.XX.0 (the near-field preconditioners factorise dense where the matrix is dense enough: the 8-tape stack 1.7-2.3x faster)
 
 - **What changed.** Until now every near-field preconditioner (`Model3D(compress=...)`, `VolumeModel`, `em3d.ac`,

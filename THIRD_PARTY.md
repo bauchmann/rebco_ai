@@ -32,6 +32,12 @@ re-implemented without the code. No htsbem source file is in this repository; th
 follows the description's formulas and its reference implementation's logic. The authors state that the method is
 checked numerically, not proven, and ask that it be described so and that htsbem be credited where it is used.
 
+## CHOLMOD through cholespy (`src/rebco_ai/linalg/factor.py`, optional, D40)
+
+Linked, not copied: an optional dependency (`pip install rebco_ai[cholmod]`). cholespy (Baptiste Nicolet, EPFL) is
+BSD-3-Clause; the wheel bundles SuiteSparse's CHOLMOD, whose Core and Cholesky modules are LGPL-2.1-or-later, and
+METIS (Apache-2.0). All compatible with GPL-3.0-or-later. Without it the code uses SuperLU, as before.
+
 ## Project-Rat's MLFMM (`src/rebco_ai/linalg/mlfmm.py`, `docs/dev/profile_3d/rat_bench.cpp`)
 
 Nothing of Project-Rat (gitlab.com/Project-Rat, MIT) is copied into this repository. `rat_bench.cpp` is our own
