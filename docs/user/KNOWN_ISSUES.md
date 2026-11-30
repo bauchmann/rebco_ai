@@ -4,6 +4,15 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.XX.0 (the refusal near a source per element: whole conductors are not guarded; D41)
+
+- **A sheet of one element in `Model2D` is no longer guarded**, in both metrics: a winding given turn by turn now
+  returns every order near its turns where it returned NaN before. A model that meshes each turn into a single
+  element although the turn's current is NOT uniform across it (a coarse mesh of a screening-current problem) gets
+  the high orders of that coarse mesh without warning: mesh such a turn into several elements, or pass `guard=`.
+- **`near` now ignores unguarded elements**; it is infinite when every source is unguarded. `dmin` is unchanged.
+- Just above an unguarded band the high orders are still reported as not reached where they cannot be had (D35).
+
 ## 0.93.0 (device="gpu": vectors resident on the GPU, a fused GPU product; SCSC 1.6x faster than the CPU, TEAM 7 2.6x faster than before)
 
 - **`compress=dict(device="gpu")` now keeps the vectors on the GPU** through a whole product and through the flexible

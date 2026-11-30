@@ -437,3 +437,72 @@ def test_axis_expansion_with_the_iron_of_a_model():
     b = m.field_derivatives(x, pz, pr, order=6, tol=1e-11, iron_state=st, guard=0.0, axis_expansion=False)
     err, n = reached_error(a, b, 1e-9)
     assert err < 1e-9 and n > 0.7 * a.valid.size and a.info["points_by_axis_expansion"] > 0 and "points_by_axis_expansion" not in b.info
+
+
+# ------------------------------------------------------------------------- the guard per source (DECISIONS D41)
+def tape_winding(nturn=20, w=0.012, r=0.15, pitch=0.013):
+    """A screening-winding-like stack: nturn tapes of width w along z at radius r, one band each."""
+    z0 = (np.arange(nturn) - (nturn - 1) / 2) * pitch
+    return np.column_stack([z0 - w / 2, np.full(nturn, r)]), np.column_stack([z0 + w / 2, np.full(nturn, r)])
+
+
+def test_whole_turns_are_not_guarded_and_still_refused_on_the_tape():
+    """Twenty turns of 12 mm tape, each one band with a uniform current: their edges are physical, not a mesh's.
+    With the default guard the orders above 2 are refused at 2.5 tape widths (order k from k widths); with
+    guard=False every order is given there, equal to the numbers with the guard switched off (guard=0), and
+    the result counts the unguarded bands. A point ON a tape is still refused in every order, and just above a
+    tape the high orders that cannot be had are still reported as not reached (D35 item 4)."""
+    z1, z2 = tape_winding()
+    w = 0.012
+    X = np.array([[0.15 - 2.5 * w, 0.0, 0.004], [0.0, 0.15 - 2.5 * w, -0.03], [0.0, 0.0, 0.0]])
+    on = np.array([[0.15, 0.0, 0.0065]])  # the middle of a tape (z = 0 is in the 1 mm gap between two)
+    with pytest.warns(UserWarning, match="refused"):
+        g = dv.field_derivatives(dv.Sources().add_bands(z1, z2, K=1e5), X, order=ORDER, tol=1e-8)
+    assert not g.valid[:2, 3:].any() and g.valid[2].all()
+    free = dv.Sources().add_bands(z1, z2, K=1e5, guard=False)
+    r = dv.field_derivatives(free, X, order=ORDER, tol=1e-8)
+    r0 = dv.field_derivatives(dv.Sources().add_bands(z1, z2, K=1e5), X, order=ORDER, tol=1e-8, guard=0.0)
+    assert r.valid.all() and r.info["unguarded_elements"] == 20 and np.all(np.isinf(r.near)) and r.dmin[0] == pytest.approx(2.5 * w, rel=1e-9)
+    np.testing.assert_allclose(r.coef, r0.coef, rtol=1e-12, atol=0)
+    with pytest.warns(UserWarning, match="1 on an element"):
+        ro = dv.field_derivatives(free, on, order=4, tol=1e-8)
+    assert not ro.valid.any() and np.isnan(ro.coef).all()
+    above = dv.field_derivatives(free, np.array([[0.15 - 0.1 * w, 0.0, 0.0]]), order=ORDER, tol=1e-9)
+    assert above.valid.all() and above.info["tolerance_not_reached"][-1] == 1 and np.isfinite(above.coef[:, :, 0]).all()
+
+
+def test_flags_survive_a_sum_and_reach_the_tree():
+    """``+`` keeps each element's flag; triangles added with guard=False do not count for the refusal, through the
+    direct sum and through the tree's own search (``FieldTree.nearest``) alike."""
+    p, f = icosphere(4)
+    v = 0.3 * p[f]
+    n = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+    tri = dv.Sources().add_triangles(v, np.cross([1.0, 0.0, 0.0], n / np.linalg.norm(n, axis=1)[:, None]), guard=False)
+    both = tri + dv.Sources().add_bands(*tape_winding(), K=1e5)
+    assert both.info()["unguarded_elements"] == len(f) and both.info()["bands"] == 20
+    h = np.linalg.norm(v[0, 1] - v[0, 0])
+    X = np.array([[0.3 + 0.5 * h, 0.0, 0.0], [0.0, 0.0, 0.31]])
+    for method in ("direct", "tree"):
+        r = dv.field_derivatives(tri, X, order=6, tol=1e-8, method=method)
+        assert r.valid.all() and np.all(np.isinf(r.near))
+        with pytest.warns(UserWarning, match="refused"):
+            assert not dv.field_derivatives(dv.Sources().add_triangles(v, np.zeros((len(f), 3))), X, order=6, tol=1e-8, method=method).valid[0, 1:].all()
+
+
+def test_models_leave_a_sheet_of_one_element_unguarded():
+    """In ``Model2D`` a sheet of ONE element is a whole conductor: both metrics leave it unguarded, while a sheet
+    meshed into several elements keeps the guard. Axisymmetric: turns of tape as one-element sheets, all orders at
+    2.5 widths; Cartesian: the same with straight tapes. In both the meshed sheet still refuses orders 3 and up at
+    2.5 element lengths."""
+    w = 0.012
+    tapes = [Sheet((z - w / 2, 0.15), (z + w / 2, 0.15), OHM, group=0, ne=1) for z in (np.arange(6) - 2.5) * 0.013]
+    meshed = Sheet((-0.04, 0.3), (0.04, 0.3), OHM, group=1, ne=8)
+    for metric in ("axi", "cart"):
+        m = Model2D(tapes + [meshed], [dict(circuit=0, weight=1.0), dict(circuit=0, weight=0.5)], metric=metric)
+        x = m.Uinc @ np.r_[np.full(6, 500.0), 200.0]  # a current per sheet
+        pz, pr = np.array([0.0, 0.0]), np.array([0.15 - 2.5 * w, 0.3 - 2.5 * 0.01])
+        kw = dict(tol=1e-8) if metric == "axi" else {}
+        with pytest.warns(UserWarning, match="refused"):
+            r = m.field_derivatives(x, pz, pr, order=ORDER, **kw)
+        assert r.valid[0].all(), metric
+        assert r.valid[1, :3].all() and not r.valid[1, 3:].any(), metric

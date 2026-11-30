@@ -722,6 +722,11 @@ call `em3d.derivatives.field_derivatives`.
   or cancels beyond 1e-13 / tol. `relative_to="sum"` is one pass with `tol` relative to the sum of the
   contributions in absolute value: half the cost, and for a high order near a fine mesh a much weaker statement
   (`r.cancellation()` says by how much, per point and order).
+- **A whole conductor is not guarded** (DECISIONS D41): `Sources.add_bands(..., guard=False)` (likewise
+  `add_triangles`, `add_tets`) for an element that IS the conductor, e.g. a turn of tape with its prescribed current,
+  and in `Model2D` any sheet of one element. Its edges are physical: no order is refused for being near it, only a
+  point on it. `r.info["unguarded_elements"]` counts them; `r.near` is the distance in sizes of the nearest
+  GUARDED element (inf if there is none).
 - **Too near a source: refused, per order.** A point on a sheet, on a segment or inside the conductor has no
   derivatives and is NaN in every order. A point near an element has the derivatives of the DISCRETE current, which
   is constant per triangle and jumps at every mesh edge; the smooth current it stands for has no such jumps. So by

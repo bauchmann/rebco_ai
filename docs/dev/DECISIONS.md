@@ -686,3 +686,25 @@ were held back as options: "ok for float32" and, for CHOLMOD, "whatever helps wi
    another; licences as in D6), where it is measured to be faster or smaller than SuperLU, with SuperLU kept as
    the fallback when it is not installed. Dense LAPACK where the near matrix is dense enough comes first; it needs
    no dependency.
+
+## D41. The refusal near a source is a property of each source: a whole conductor is not guarded (2026-11-30)
+
+Asked by the ALLEGRO 2D field-model session (through the solver session): the 12 mm tape bands of a screening
+winding are whole turns with a uniform prescribed current, one band each, so their edges are physical, not a mesh
+artefact; yet the default guard (order k from k element sizes, D33 item 4) returned orders 7 and 8 as NaN within
+8 x 12 mm of the winding, and the only lever was the global `guard=`.
+The guard exists because a density that is constant per ELEMENT of a mesh jumps at the mesh's nodes, which the
+smooth density it stands for does not. A band, triangle or tetrahedron that IS the conductor has no such
+artefact: its field and its derivatives are those of the real source at any distance off it.
+- Every element carries a flag: `Sources.add_bands`, `add_triangles`, `add_tets` take `guard=` (one flag or one
+  per element; default True). An unguarded element does not count for the distance in element sizes (`near`);
+  a point ON it is still refused in every order (its derivatives do not exist there), and its distance is still in
+  `dmin`. Segments were never guarded.
+- `Model2D`, both metrics: a sheet of ONE element is a whole conductor and is not guarded; a sheet meshed into
+  several elements is. (A sheet's two end nodes are physical edges too, but its interior nodes are not, and the
+  guard is per element; a finer rule was not needed.)
+- Unchanged: just above a band's surface the high orders cannot be had in double precision (D35 item 4); they
+  are still counted in `tolerance_not_reached` with their bound. The guard is about the model, that report about
+  the arithmetic.
+*Rejected:* a guard per source object passed to `field_derivatives` (the sources are already merged into one
+`Sources` by then, and the flag belongs to the element that is or is not a piece of a mesh).
