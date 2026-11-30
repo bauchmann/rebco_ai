@@ -1,15 +1,22 @@
 """The 2D model's operators as H-matrices (``linalg.hmat``), for meshes whose dense matrices do not fit:
 ``Model2D(..., compress=dict(...))``.
 
-    M = mu0 Dx^T P Dx     P held as H-matrices, one per image term; ``near`` is the sparse part of M
+    M = mu0 Dx^T P Dx     P held as ONE H-matrix of all image terms; ``near`` is the sparse part of M
     Bxo, Byo              the self-field operators, likewise
 
-One H-matrix PER IMAGE TERM, each with its own tree of the mirrored sources: the image of a near pair can be
-far and the image of a far pair near, so admissibility must be judged on the mirrored positions. Only the
-identity term is symmetric in the stored sense and is held halved.
+Engine "compiled" (default, since 0.88.0; ``em2d.hmat2d``): the entries are compiled functions of one pair, the ACA
+a compiled loop over them in threads, and one H-matrix holds the sum over the images, a block being admissible only
+if it is far from the image of the other cluster under EVERY map. Engine "python" (as before, and for a metric that
+redefines its blocks): one ``KernelHMatrix`` per image term, each with its own tree of the mirrored sources, the
+kernels being the dense path's numpy functions (``Model2D.metric``), block by block. Only its identity term is
+symmetric in the stored sense and held halved; the folded matrix is symmetric whole (the image sets are closed under
+inversion) and is held halved.
 
-The kernels are the dense path's own (``Model2D.metric``), block by block, so that with tol -> 0 the compressed
-operators ARE the dense ones.
+The folded matrix is the more accurate: a tolerance relative to the SUM of the images, where the terms of odd
+images cancel, instead of relative to each term (on the block coil at 4560 unknowns the loss Q moved by 6e-5 from
+the dense result with one matrix per term, by 3e-6 with one for all). It is also the more demanding of the
+kernel: the closed form of the log kernel carries (d/L)^2 eps on distant pairs, a noise floor that the sum lifts to
+the tolerance; the compiled entries integrate distant pairs by Gauss instead (``hmat2d.p_cart_pair``).
 
 Why the near part of M matters. At small time steps M/dt dominates the Newton matrix, and a preconditioner
 without it does not converge. ``CompressedM.near`` is what the compressed linear solve factorises.
@@ -39,6 +46,7 @@ import scipy.sparse as sp
 from ..kernels import log2d, ring
 from ..linalg.hmat import KernelHMatrix
 from ..linalg.threads import resolve as resolve_threads
+from . import hmat2d
 
 MU0 = 4e-7 * np.pi
 _HM_KEYS = ("leaf", "eta", "tol", "kmax", "dense_max", "threads", "far_dtype")
@@ -99,7 +107,7 @@ class CompressedM:
 
     def info(self):
         n = self.shape[0]
-        return dict(image_terms=len(self.terms), P_MB=round(self.nbytes / 1e6, 1), M_near_MB=round(self.near.nnz * 12 / 1e6, 1),
+        return dict(image_terms=len(self.terms), images=sum(getattr(h, "n_images", 1) for _, h in self.terms), P_MB=round(self.nbytes / 1e6, 1), M_near_MB=round(self.near.nnz * 12 / 1e6, 1),
                     dense_M_MB=round(n * n * 8 / 1e6, 1), mean_rank=float(self.ranks.mean()) if len(self.ranks) else 0.0,
                     max_rank=int(self.ranks.max()) if len(self.ranks) else 0, blocks_at_kmax=int(sum(h.n_unconverged for _, h in self.terms)),
                     setup_s=round(sum(h.t_setup for _, h in self.terms), 2))  # fmt: skip
@@ -148,19 +156,48 @@ def _consistent(Pn, Dx, DxT):
 def _hm_options(opt):
     o = {k: opt[k] for k in _HM_KEYS if k in opt}
     o.setdefault("tol", 1e-7)
-    unknown = set(opt) - set(_HM_KEYS) - {"sym"} - set(_PC_KEYS)
+    unknown = set(opt) - set(_HM_KEYS) - {"sym", "engine"} - set(_PC_KEYS)
     if unknown:
-        raise ValueError(f"unknown compress option(s) {sorted(unknown)}; known: {sorted((*_HM_KEYS, 'sym', *_PC_KEYS))}")
+        raise ValueError(f"unknown compress option(s) {sorted(unknown)}; known: {sorted((*_HM_KEYS, 'sym', 'engine', *_PC_KEYS))}")
+    if opt.get("engine", "compiled") not in ("compiled", "python"):
+        raise ValueError(f"compress['engine'] is 'compiled' or 'python', not {opt['engine']!r}")
     return o
+
+
+def _compiled(model, opt):
+    """(kind of P, kind of B, maps, quadrature) if the model's kernels have compiled entries (``em2d.hmat2d``): the
+    package's own two metrics, not a subclass that redefines a block. None otherwise, or with engine="python"."""
+    from .model import Axisymmetric, Cartesian
+
+    if opt.get("engine", "compiled") == "python":
+        return None
+    metric = model.metric
+    if type(metric) is Cartesian:
+        maps = [np.array([[a, b], [c, d]], float) for a, b, c, d, _ in model.images.maps]
+        return hmat2d.P_CART, hmat2d.B_CART, maps, {}
+    if type(metric) is Axisymmetric:
+        maps = [np.diag([sz, 1.0]) for sz, _ in ring.axi_terms(model.images)]
+        return hmat2d.P_AXI, hmat2d.B_AXI, maps, dict(order=metric.order, graded=metric.graded)
+    return None
 
 
 def build_M(model, opt, verbose=False):
     """M of the model as a ``CompressedM``. opt: tol (1e-7), leaf (64), eta (1.5), kmax (96), dense_max, sym
     (True), threads (``linalg.threads.default_threads()``; serial below ``hmat.PAR_MIN_ENTRIES``), far_dtype
-    ("float64"; "float32" stores the low-rank factors in single precision, see ``KernelHMatrix``)."""
+    ("float64"; "float32" stores the low-rank factors in single precision, see ``KernelHMatrix``), engine
+    ("compiled": one H-matrix of all image terms, compiled entries and ACA, ``em2d.hmat2d``; "python": one
+    ``KernelHMatrix`` per image term on the numpy kernels, as before 0.88.0, and always for a metric of one's own)."""
     o = _hm_options(opt)
     E, metric = model.E, model.metric
     Xc = _centres(E)
+    cm = _compiled(model, opt)
+    if cm is not None:
+        kp, _, maps, quad = cm
+        tm = _terms(model)
+        sg = np.array([g for _, g, _ in tm])
+        sym = opt.get("sym", True) and hmat2d.closed_under_inversion(maps, list(sg))
+        hm = hmat2d.HMatrix2D(kp, Xc, E, np.stack([Em for Em, _, _ in tm]), sg, maps, sym=sym, verbose=verbose, **quad, **o)
+        return CompressedM([(1.0, hm)], model.Dx, model.DxT, MU0)
     terms = []
     for Em, sg, ident in _terms(model):
         kern = lambda I, J, Em=Em: metric.P_block(E[I], Em[J])
@@ -173,11 +210,23 @@ def build_M(model, opt, verbose=False):
 
 
 def build_field(model, opt, verbose=False):
-    """(Bxo, Byo) of the model as ``CompressedOp``s: an H-matrix per image term and component."""
+    """(Bxo, Byo) of the model as ``CompressedOp``s: one H-matrix of all image terms per component (engine
+    "compiled"), or an H-matrix per image term and component (engine "python")."""
     o = _hm_options(opt)
     metric = model.metric
     px, py = model.xc, model.yc
     X = np.column_stack([px, py])
+    cm = _compiled(model, opt)
+    if cm is not None:
+        _, kb, maps, quad = cm
+        if "order" in quad:
+            quad = dict(quad, order=min(quad["order"], 8))  # the field's order, as ``Axisymmetric.B_block``
+        tm = _terms(model)
+        sg = np.array([g for _, g, _ in tm])
+        F = np.stack([Em for Em, _, _ in tm])
+        R = np.column_stack([px, py, px, py])
+        ops = [hmat2d.HMatrix2D(kb, X, R, F, sg, maps, comp=c, verbose=verbose, **quad, **o) for c in (0, 1)]
+        return CompressedOp([(1.0, ops[0])], MU0), CompressedOp([(1.0, ops[1])], MU0)
     tx, ty = [], []
     for Em, sg, _ in _terms(model):
         Y = _centres(Em)
@@ -185,7 +234,6 @@ def build_field(model, opt, verbose=False):
             kern = lambda I, J, Em=Em, comp=comp: metric.B_block(px[I], py[I], Em[J])[comp]
             acc.append((float(sg), KernelHMatrix(X, kern, Y=Y, verbose=verbose, **o)))
     return CompressedOp(tx, MU0), CompressedOp(ty, MU0)
-
 
 
 @nb.njit(nogil=True, cache=True)
