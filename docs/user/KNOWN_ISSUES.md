@@ -4,6 +4,22 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.91.0 (Project-Rat's MLFMM in process: `ext/rat`, the pipe as fallback)
+
+- **What was slow, in every version with `far="mlfmm"`:** each far-field product wrote n_img x M x 3 float64 to a
+  pipe to a separate RAT process, after stacking the image copies in Python, and read M x 3 back: 168 MB per
+  product at 1e6 points and 7 images. Now the extension `ext/rat` holds RAT in the Python process and makes the
+  copies in C++: the product 1.6 to 3.2 times faster at 1e5 to 1e6 points, the same results (PERFORMANCE.md,
+  "RAT in process").
+- **How to get it:** only on lxplus: `with_rat.py ARCHIVE --ext ext/rat CMD` builds it (about a minute) and sets
+  LD_LIBRARY_PATH and PYTHONPATH. Without it nothing changes: `backend="auto"` uses the pipe; `backend="ext"`
+  raises; `REBCO_RAT_BACKEND=pipe|ext` overrides `auto`. `info()["backend"]` says which ran.
+- **One precision per process.** fp32 and fp64 RAT have the same library name; after one precision has loaded,
+  an operator of the other uses the pipe. Mixing them in one process is slower, not wrong.
+- **More memory in the process:** RAT's host side, 1.1 GB at 1e6 points, 2.2 GB with 7 images, is now counted in
+  the solver's own resident memory instead of a subprocess's.
+- **RAT archives up to 2026-11-29 name the build node's path** in Armadillo's CMake config; `build.sh` rewrites it.
+  RAT's licence notices are not in those archives (`rat_build.sh` adds them from the next build on).
 ## 0.90.0 (CHOLMOD for sparse symmetric positive definite factorisations, where installed; D40)
 
 - **Optional:** `pip install rebco_ai[cholmod]` (cholespy, BSD; bundles CHOLMOD, LGPL). Without it nothing changes.

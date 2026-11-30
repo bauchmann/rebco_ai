@@ -87,3 +87,45 @@ Steps (each one a line of `rat_build.sh`):
   (`ENABLE_CUDA` became `RAT_MLFMM_CUDA` at 3.x).
 - The fp64 device build is meaningful only on cards with fp64 throughput (A100, H100); on an L40S or a consumer
   card it runs at 1/64 of fp32.
+
+## The extension: RAT in process (`ext/rat`, D34 point 4, 2026-11-30)
+
+`linalg.mlfmm` first talked to RAT through a pipe to `rat_bench`'s serve mode: per product n_img x M x 3 float64
+in and M x 3 out, the image copies stacked in Python. The extension `ext/rat/rat_ext.cpp` (nanobind) holds RAT's
+tree in the Python process instead; per product q (M x 3) goes in and M x 3 comes out, read and written in
+place, and the n_img copies of the sources and their weighted currents are made in C++. Our code against RAT's
+public API, as `rat_bench.cpp`: nothing of RAT is copied.
+
+**It is not part of the wheel, and there is no Mac build.** It is compiled on lxplus, against an archive of
+`rat_build.sh`, for the Python that runs the jobs, by `ext/rat/build.sh PREFIX` (about a minute for both
+precisions). `with_rat.py ARCHIVE --ext EXT_DIR CMD` does all of it in the job that uses it:
+
+1. unpacks the archive (as before; `REBCO_RAT` still points at `run_rat.sh`, so the pipe stays available);
+2. unless the archive already carries `prefix/python/_rebco_rat_*.so`, runs `build.sh` with `PYTHON` = the job's
+   interpreter. `build.sh` installs nanobind 2.9.2 into the job's environment with pip if it is missing (the
+   `rat` extra of `pyproject.toml` names it), then for fp32 and fp64: sources `env_rat.sh` in a subshell (gcc 13,
+   CMake 3.30 from the LCG view), unsets the view's PYTHONPATH, and configures `ext/rat/CMakeLists.txt` with
+   `-DRAT_EXT_PREC=fpXX -DPython_EXECUTABLE=$PYTHON -Dnanobind_DIR=$(python -m nanobind --cmake_dir)
+   -DCMAKE_PREFIX_PATH="$P/fpXX;$P;$CMAKE_PREFIX_PATH" -DTCLAP_INCLUDE_DIR=$P/include`. The modules
+   `_rebco_rat_fp32` and `_rebco_rat_fp64` go to `prefix/python/`;
+3. runs `ext/rat/ldpath.sh PREFIX`: the libraries the modules resolve under the view's LD_LIBRARY_PATH (gcc 13's
+   libstdc++, Boost, Armadillo, jsoncpp, rat-common, CUDA's runtime), as symbolic links in `prefix/python/libs`;
+4. puts that one directory on LD_LIBRARY_PATH and `prefix/python` on PYTHONPATH, and only then starts CMD (the
+   loader reads LD_LIBRARY_PATH when a process starts, not later).
+
+**Why not source the view as `run_rat.sh` does.** The extension lives in the job's Python, and the view's whole
+environment would shadow it (its PYTHONPATH, its numpy 1.26). Only the libraries the extension needs go on the
+path. The view's libstdc++ (gcc 13) then serves the whole process, which it can: it is newer than the system's.
+
+**Two precisions, one at a time.** RAT's fp32 and fp64 device builds both install `libratmlfmm.so.3.003`, and the
+loader keeps the first library of a soname it has loaded. Each module therefore carries `DT_RPATH`
+`$ORIGIN/../fpXX/lib64/rat` (relative: the lesson of the first archive; RPATH, not RUNPATH, so that
+LD_LIBRARY_PATH cannot hand it the other precision's), and `linalg.mlfmm.extension(prec)` refuses the second
+precision in a process that has loaded the first; that operator then uses the pipe.
+
+**What it changes, and what not.** The same RAT, the same tree, the same arithmetic per source (w_m q_j becomes a
+direction and a current exactly as `rat_bench` does it): the two backends agree to the device's rounding. RAT
+still builds its tree over n_img x M sources; images as operators inside RAT do not exist.
+
+**Licence.** `rat_build.sh` copies RAT's MIT notices into `prefix/share/licenses` from the next archive on, and
+`build.sh` puts them beside the modules. The archive of 2026-11-29 has none.

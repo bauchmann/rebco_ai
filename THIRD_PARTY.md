@@ -38,8 +38,16 @@ Linked, not copied: an optional dependency (`pip install rebco_ai[cholmod]`). ch
 BSD-3-Clause; the wheel bundles SuiteSparse's CHOLMOD, whose Core and Cholesky modules are LGPL-2.1-or-later, and
 METIS (Apache-2.0). All compatible with GPL-3.0-or-later. Without it the code uses SuperLU, as before.
 
-## Project-Rat's MLFMM (`src/rebco_ai/linalg/mlfmm.py`, `docs/dev/profile_3d/rat_bench.cpp`)
+## Linked, not copied
 
-Nothing of Project-Rat (gitlab.com/Project-Rat, MIT) is copied into this repository. `rat_bench.cpp` is our own
-driver, which links rat-common and rat-mlfmm when it is built by `docs/dev/profile_3d/rat_build.sh`;
-`linalg.mlfmm` talks to that program as a separate process (DECISIONS D34).
+| What | Version, source | Licence | How |
+|---|---|---|---|
+| Project-Rat rat-common and rat-mlfmm | 3.003.2, snapshots of gitlab.com/Project-Rat master (2026-10-08), built by `docs/dev/profile_3d/rat_build.sh` | MIT | linked by the optional extension `ext/rat` (`_rebco_rat_fp32`, `_rebco_rat_fp64`) and by the benchmark driver `docs/dev/profile_3d/rat_bench.cpp`; no RAT source file is in this repository. RAT's notices ship with the build (`prefix/share/licenses`, from the next archive on) |
+| nanobind | 2.9.2, PyPI, at build time only | BSD-3-Clause | the extension's binding layer, compiled into it (`NB_STATIC`) |
+
+## Project-Rat's MLFMM (`src/rebco_ai/linalg/mlfmm.py`, `ext/rat/rat_ext.cpp`, `docs/dev/profile_3d/rat_bench.cpp`)
+
+Nothing of Project-Rat (gitlab.com/Project-Rat, MIT) is copied into this repository. `rat_ext.cpp` and
+`rat_bench.cpp` are our own code against RAT's public API, which link rat-common and rat-mlfmm when they are built
+(`ext/rat/build.sh`, `docs/dev/profile_3d/rat_build.sh`); `linalg.mlfmm` calls the extension in process, or talks
+to `rat_bench` as a separate process when the extension is not there (DECISIONS D34).

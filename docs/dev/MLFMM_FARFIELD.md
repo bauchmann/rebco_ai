@@ -231,6 +231,22 @@ work is allowed, and nothing is copied.
 - **Benchmark driver:** `rat_bench.cpp` (`docs/dev/profile_3d/`) is our code, against RAT's public API, and is
   marked so in its header.
 
+**Built (2026-11-30, D34 point 4): `ext/rat`.** What was built differs from the plan above here:
+- **Where it is built.** Not once per archive on a CPU node: in the job that uses it, by `ext/rat/build.sh` called
+  from `with_rat.py --ext` (about a minute for both precisions; it needs the job's own Python headers, which the
+  build node of the archive does not have). Recipe: `RAT_BUILD.md`, "The extension".
+- **Interface.** `Far(T, R, t, w, gpu, num_exp, ...)` takes the points and the images, not the copies: the copies
+  and their currents are made in C++, so nothing of size n_img x M is ever in Python. `apply(q, out)` reads q
+  (M x 3) and writes out (M x 3) in place.
+- **Fallback.** `far="mlfmm"` without the extension does not raise: `MlfmmPointOperator(backend="auto")` uses
+  the pipe, which stays (and is what the `fake_rat.py` contract tests exercise everywhere). `backend="ext"` raises
+  with the build instructions.
+- Not done: the CPU-only RAT build in a CI job (`rat-ext`); `far="auto"` (D34 point 3) is still not built.
+
+Measured on GPU nodes (`PERFORMANCE.md`, "RAT in process"): the product 1.6 to 3.2 times faster (1e5 to 1e6
+points, 1 and 7 images, fp32), the two backends equal to 2e-16 without images and 5e-8 with them; SCSC 181 s
+against 198 s through the pipe on the same node, the same loss.
+
 ## 6. The field for Kc(B): a separate question, with its own measurement
 
 The far part of `SheetField.at_centroids` is a different competitor, so the 3e4 threshold does not carry over:
@@ -345,7 +361,8 @@ has to be built for it. What remains are the six points below; each is a yes / n
    - A CPU-only RAT build in a CI job for the contract tests.
    - Listed in `THIRD_PARTY.md` under "linked, not copied".
    - The prototype on the branch uses a persistent RAT process over a pipe instead (no compiled extension). It is
-     to be replaced by the extension if the owner agrees.
+     to be replaced by the extension if the owner agrees. **Built 2026-11-30** (`ext/rat`, end of section 5b); the
+     pipe stays as the fallback where the extension is not built.
 5. **`pc="hlu"` beside it (section 5a).** Unchanged. But its memory at 1e5 to 1e6 is to be measured before an
    MLFMM far field is offered with it: where only the MLFMM fits, the near-field preconditioner may be the one
    that goes with it.

@@ -12,8 +12,9 @@
 #   python -m rebco_ai.cluster submit --box BOX --name rat_build --cpus 8 --memory 16 --hours 3
 #     --file rat_build.sh --file rat_bench.cpp --file rat-common-master.tar.gz --file rat-mlfmm-master.tar.gz
 #     -- bash rat_build.sh
-# Output: $REBCO_OUT/rat_build.tgz (prefix with lib/, include/, bin/rat_bench_fp32|fp64, env_rat.sh) and
-# $REBCO_OUT/recipe.txt.
+# Output: $REBCO_OUT/rat_build.tgz (prefix with lib/, include/, bin/rat_bench_fp32|fp64, env_rat.sh, RAT's MIT
+# notices in share/licenses) and $REBCO_OUT/recipe.txt. The in-process extension (ext/rat) is built against the
+# unpacked archive by ext/rat/build.sh, in the job that uses it (with_rat.py --ext): it needs the job's Python.
 set -e -o pipefail
 HERE=$PWD
 OUT=${REBCO_OUT:-$HERE/out}
@@ -88,6 +89,7 @@ for r in rat-common rat-mlfmm; do
     d=$(ls -d $r-master* | head -1); [ -d "$d/$r-master" ] && d=$d/$r-master
     mv "$d" "$r" 2>/dev/null || true
     say "$r $(grep -m1 -o 'VERSION [0-9.]*' $r/CMakeLists.txt)"
+    mkdir -p "$P/share/licenses/$r" && cp "$r/LICENSE" "$P/share/licenses/$r/LICENSE"
 done
 sed -i 's/"75-real;80-real;86-real;89-real;90-real;100-real;120-real;120-virtual"/"75-real;80-real;89-real;90-real;90-virtual"/' rat-mlfmm/cmake/RatCompileOptions.cmake
 grep -A1 "RAT_CUDA_ARCHITECTURES_PORTABLE$" rat-mlfmm/cmake/RatCompileOptions.cmake | tail -1 | tee -a "$REC"
