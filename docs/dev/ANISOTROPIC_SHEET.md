@@ -482,3 +482,29 @@ the transport current to 0.6 Ic together in 100 s** (J per period, at half the r
   remainder only, and it is a small part of any case with a field.
 - Section 17's "not to be used with transport current" is withdrawn for helical tapes in a field, from 0.86.0.
 
+## 19. Case D on 0.86.0: it passes, and the sheet follows the refined references (cable project, 2026-11-30)
+
+The cable project's numbers, not re-run here. Three layers of its design S, the first ramp of an HTS14 turn in a
+uniform field to 13.44 T; the sheet has 2321 unknowns, the resolved model 2, 4 or 8 elements per filament (8 only
+to 500 s). Loss in J/m as with transport / without / the transport part; the layers' mean strand currents in A.
+
+| Time | sheet, 0.86.0 | resolved, 8 per filament | resolved, 4 | resolved, 2 |
+|---|---|---|---|---|
+| 500 s | 6.504 / 6.465 / 0.040 (76 / 122 / 49) | 6.486 / 6.449 / 0.037 (74 / 122 / 51) | 6.541 / 6.479 / 0.062 (75 / 122 / 50) | 6.616 / 6.506 / 0.110 (75 / 120 / 52) |
+| 1000.5 s | 9.682 / 9.296 / 0.386 (130 / 236 / 128) | not run | 9.568 / 9.283 / 0.285 (150 / 237 / 108) | 9.513 / 9.303 / 0.210 (178 / 243 / 73) |
+| 1334 s | 12.782 / 10.620 / 2.162 (194 / 273 / 192) | not run | 12.607 / 10.588 / 2.019 (196 / 275 / 189) | 12.510 / 10.602 / 1.908 (244 / 275 / 140) |
+
+- **Case D passes:** at the end of the ramp +1.4 % with transport current against the resolved model with four
+  elements per filament (+2.2 % against two), +0.29 % without (asked 5 %).
+- **The transport part alone** is +7 % against four elements per filament at the end and +6 % against eight at
+  500 s. The resolved transport part is not converged in its own mesh (at 500 s it halves with each doubling of
+  the elements; at 1000 s it rises by 36 % from two to four), so whether the 7 % is the sheet's or the
+  reference's is open until eight elements per filament have been run over the whole ramp.
+- **The split of the current between the layers** in the resolved model moves towards the sheet's as its mesh
+  is refined: the outer layer at 1000 s carries 73 A at two elements per filament, 108 A at four, and 128 A in
+  the sheet; at the end of the ramp the sheet and four elements agree to 1.5 %. The "screened outer layer" of the
+  first reference was the coarse mesh.
+- The sheet's runs: 863 s with transport current (1086 Newton iterations, 23 392 GMRES), 278 s without, on a
+  laptop.
+- The factor of ten of section 17 was the direction error of section 18 and is gone.
+
