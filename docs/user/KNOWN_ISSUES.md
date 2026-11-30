@@ -30,7 +30,20 @@ inductance products 12 %.
   triangle is 0.4 by 0.6 mm, so every layer is "near" and its matrix has 1085 entries per row at 21 layers;
   `Model3D(compress=dict(pc_factor=0.5))` shrinks it and has not been tried there. The GMRES count per Newton
   system grows from 18 on 3 layers to 42 on 21.
-- NOT measured by me on the cable: all timings there are the cable project's, on a shared laptop.
+- **Measured on the cable by the cable project (its numbers; one step of the full cable, 42 240 triangles, 17 027
+  unknowns, six threads on a shared laptop):**
+
+  | | 0.91.0 | 0.95.0 | 0.95.0 with `compress=dict(pc_factor=0.5)` |
+  |---|---|---|---|
+  | the step | 2113 s | 241 s | **116 s** |
+  | Newton / GMRES | 8 / 337 | 8 / 350 | 8 / 385 |
+  | factorisation | SuperLU, 2 x 206 s | CHOLMOD, 85 s | CHOLMOD, 7.9 s |
+  | one solve | 0.90 s | 0.063 s | 0.017 s |
+  | one field evaluation | 2.26 s | 0.205 s | 0.182 s |
+  | peak footprint | 7.8 GB | 6.7 GB | 3.6 GB |
+
+  The loss after the step is the same in the last two to 3e-15 and within 5e-8 of 0.91.0. **So on a cable use
+  `pc_factor=0.5`.** What is left of the 116 s: the field at the centroids, 62 %.
 
 ## 0.94.0 (`BHCurve(B, H, pack=)`)
 
