@@ -40,6 +40,10 @@ axisymmetric metric: 47.9 s for 3478 points beside 1540 interface edges, 13.7 ms
 - **The two routes differ by up to 1.4e-9 relative, and the old one is the less exact:** its field moves by
   9e-10 with its own internal difference step. A field map (`FieldMap`, still by the matrices) and `field_at`
   therefore agree to 1e-8 where they agreed to 1e-9; the test that compares them says so.
+- **On the model that reported it (the FCC-ee IDEA session's numbers):** a field map of 29 763 points in one
+  `field_at` call beside 1540 interface edges takes 8.1 s, where it took about 7 minutes on 0.89.0: 0.27 ms per
+  point against about 14. The map agrees with 0.89.0 to the last digit it prints (1e-8 T). Of its whole run of
+  101 s, 41 s are now the iron's set-up and 22 s four nonlinear solves, neither of which is changed.
 - `Iron.B_points` is unchanged (the aperture's harmonics use it), and so is `psi_at`, which still forms its
   matrices.
 - Not changed: the iron's set-up (38 s for 1540 interface edges in that session's model) and its nonlinear solve.
