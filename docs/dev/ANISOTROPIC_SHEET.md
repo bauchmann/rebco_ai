@@ -348,7 +348,8 @@ coordinate from `helical_layers` and (b) transport current, then (c) a field wit
 
   The currents are within 5 %; the loss is 8 to 25 % high. It is not the discretisation (cells of 16 and 32
   elements: the same to 3e-4; the resolved tape with 8, 16, 32 elements per filament: the same to 2e-3) and not
-  the edge cell's kernel (blend 0 to 1: 1.17 to 1.24). **My reading, not established:** with transport current
+  the edge cell's kernel (blend 0 to 1: 1.17 to 1.24). **My first reading, not established, and one of two
+  hypotheses now (section 16):** with transport current
   neighbouring filaments carry very different net currents (5.1, 3.1, 2.6 A) and their profiles are one-sided,
   while a cell assumes that its neighbours are in its own state. In a field the neighbours ARE alike, which is
   why the magnetisation cases are within 3 %. A power law with n = 25 turns 5 % in a current into tens of percent
@@ -359,4 +360,51 @@ coordinate from `helical_layers` and (b) transport current, then (c) a field wit
   project's run will say. An improvement would have to give a cell its neighbours' net currents (the macro
   current's gradient across the tape) as a further input: a formulation step, to be proposed before it is built.
 - **(c) not built:** `run` takes a uniform B(t).
+
+## 16. Transport current: what is known, two hypotheses, and what I propose to try (for agreement)
+
+**Status: a proposal. Nothing of it is built.** Section 15 has the measurement: on an endless tape of six
+filaments that share current inductively, the filaments' net currents are within 5 % of the resolved tape's and
+the loss is 8 to 25 % high.
+
+**What is ruled out** (measured): the cell's resolution, the resolved reference's resolution, the edge cell's
+kernel.
+
+**A test that cannot be made, and why.** The obvious check, a cell alone carrying transport current against the
+2D solver's rows of strips with equal currents, is not a test of the cell. A cell holds the fluctuation K - Km
+only; the net current's own field is the macro model's. Run alone with a prescribed Km, the periodic cell loses
+8.0e-9 J/m in a ramp to 0.6 Ic where the 2D solver's rows of 5, 11 and 21 strips lose 4.4e-7, 5.5e-7 and 6.2e-7
+per strip, rising with the number of strips: a finite row is a wide tape whose own field crowds the current at
+its ends, and that field grows with the row. An endless row with equal currents has no such field, and nothing
+finite converges to it. So transport can only be tested with the macro model attached, as in section 15.
+
+**Two hypotheses for the 8 to 25 %. I cannot tell them apart from what has been run.**
+- **H1, the macro field is not uniform across a filament.** The cell takes the macro normal field as one number
+  per triangle (A = -Bn y). With transport current the tape's own field is that of a strip carrying a net
+  current: it changes sign across the tape and is steep at the edges, so across an edge filament it varies by
+  much of its own size. In a magnetisation case the tape-level field is steep too, and those cases are within
+  3 %, which speaks against H1 being the whole story; but there the loss is carried by the filaments'
+  magnetisation, here by the fronts of the net current at the filaments' edges.
+- **H2, the neighbours are not alike.** The cell's kernel is that of a row whose members are all in the cell's
+  own state. With transport current neighbouring filaments carry 5.1, 3.1 and 2.6 A, and their profiles are
+  one-sided in opposite senses on the two halves of the tape.
+
+**What I propose, in this order, each as an experiment with a stated outcome:**
+1. **E1 for H1: the macro field's slope across the cell as a second input** (A = -Bn y - Bn' y^2 / 2, with Bn'
+   from the macro field of the neighbouring columns, not from within the cell, where the smeared currents' own
+   steps would be counted twice). One more number per triangle, one more term in the cell. If the transport
+   loss comes within 5 % and the magnetisation cases stay within 3 %, it is kept. Cost: small.
+2. **E2 for H2, only if E1 does not do it: the neighbouring columns' net currents as inputs of the cell**, their
+   excess over the cell's own treated as that much more of the neighbour's own profile. This couples cells
+   across the tape through the macro unknowns only; the cells stay local. It needs a kernel between a cell and
+   its two neighbours with unequal weights, which is new.
+3. **Not proposed:** solving the filaments of a cross-section together at every station along the tape. It is
+   the resolved model across the width, and gives up what the cell is for.
+
+**The measure for both:** the endless tape of section 15 at 0.6 and 0.9 Ic (loss at the end of the ramp and
+after the plateau, filament currents), with the six magnetisation cases of sections 10, 11 and 14 as the check
+that nothing else moves; then the cable project's case D with and without the transport share, whose
+difference (1.908 J/m resolved) is the number that isolates transport.
+
+**For the owner to agree:** that E1 is tried first as described, and E2 only on a written result of E1.
 
