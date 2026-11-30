@@ -4,6 +4,20 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.87.0 (H-matrix set-up compiled: 2.9-4.7x faster at 8 threads, the same operator bit for bit)
+
+- **`PointHMatrix` set-up** (3D sheets, volume conductor) no longer does its bookkeeping in Python: the block
+  partition is compiled and all blocks are compressed in one `prange` per batch. On an lxplus node at 8 threads:
+  1e4 points 1.18 -> 0.25 s, 1e5 12.9 -> 4.5 s, 3e5 52.5 -> 15.2 s; on one thread 1.2-1.4x (ACA itself is the rest).
+  The stored operator is identical bit for bit (blocks, ranks, factors), so results do not change at all.
+  `PERFORMANCE.md` "H-matrix set-up", job `20261130_095827_hmat_setup_r7_30c681`.
+- **Iron BEM** (`Iron3D(bem="hmat")`): the same change, 1.0-1.4x (its kernel dominates); identical operator.
+- **Set-up threads now obey `threads=`** for the near blocks too: they were filled on all of numba's threads
+  whatever `threads=` said. A run with `threads=1` is now single-threaded throughout.
+- The set-up holds a workspace of up to 1 GB (`linalg.hmat.SETUP_WORKSPACE_BYTES`) while it compresses; it no
+  longer holds a float64 copy of all factors before the cast to float32, so the peak is lower on large operators.
+
+## 0.87.0 (H-matrix products 3-4x faster; threads by default in 2D and up to the physical cores in 3D; float32 far-field factors, D40)
 ## 0.86.0 (`em3d.striated`: transport current on helical tapes was wrong by a mesh-direction error; fixed)
 
 - **Wrong in 0.70.0 to 0.85.0, on helical tapes with transport current:** the filaments' direction per triangle

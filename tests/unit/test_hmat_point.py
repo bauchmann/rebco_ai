@@ -153,3 +153,59 @@ def test_points_with_sub_points():
     assert H.n_sub == N * q and H.info()["low_rank_blocks"] > 0
     plain = PointHMatrix(C, images, leaf=16, tol=1e-9)
     assert plain.n_sub == N and np.linalg.norm(plain.apply(v) - K @ v) > 1e-3 * np.linalg.norm(K @ v)  # the rods are not points
+
+
+def _python_partition(lo, hi, kids, ilo, ihi, diam, eta):
+    """The dual-tree loop the set-up ran in Python until 2026-11-30, for the compiled one to be checked against."""
+    lr, dn, stack = [], [], [(0, 0)]
+    while stack:
+        s, t = stack.pop()
+        gap = np.maximum(0.0, np.maximum(lo[s][None, :] - ihi[t], ilo[t] - hi[s][None, :]))
+        dist = float(np.min(np.linalg.norm(gap, axis=1)))
+        if dist > 0 and min(diam[s], diam[t]) <= eta * dist:
+            lr.append((s, t))
+            continue
+        (ls, rs_), (lt, rt) = kids[s], kids[t]
+        if ls < 0 and lt < 0:
+            dn.append((s, t))
+        elif ls < 0:
+            stack += [(s, lt), (s, rt)]
+        elif lt < 0:
+            stack += [(ls, t), (rs_, t)]
+        else:
+            stack += [(ls, lt), (ls, rt), (rs_, lt), (rs_, rt)]
+    return np.array(lr, np.int64).reshape(-1, 2), np.array(dn, np.int64).reshape(-1, 2)
+
+
+@pytest.mark.parametrize("name", ["none", "mirror odd even", "one-sided chain"])
+def test_compiled_partition_is_the_python_loop(name):
+    from rebco_ai.linalg.hmat import cluster_tree
+    from rebco_ai.linalg.hmat_point import _box_images, _partition
+
+    imgs = SETS[name] or [(np.eye(3), np.zeros(3), 1.0)]
+    _, _, _, lo, hi, kids = cluster_tree(X, 32)
+    ib = [_box_images(lo, hi, np.asarray(R, float), np.asarray(t, float)) for R, t, _ in imgs]
+    ilo, ihi = np.ascontiguousarray(np.stack([b[0] for b in ib], axis=1)), np.ascontiguousarray(np.stack([b[1] for b in ib], axis=1))
+    diam = np.linalg.norm(hi - lo, axis=1)
+    lr, dn = _partition(lo, hi, np.array(kids, np.int64), ilo, ihi, diam, 1.5)
+    lr0, dn0 = _python_partition(lo, hi, kids, ilo, ihi, diam, 1.5)
+    assert len(lr) > 100 and np.array_equal(lr, lr0) and np.array_equal(dn, dn0)  # the same pairs in the same order
+
+
+@pytest.mark.parametrize("far_dtype", ["float64", "float32"])
+def test_batched_compression_gives_the_same_operator(far_dtype, monkeypatch):
+    """The blocks compressed in many small batches (a workspace of 64 kB) on 3 threads, against one batch on one
+    thread: the same blocks, ranks and factors, bit for bit (the same ACA on each block, only scheduled otherwise)."""
+    from rebco_ai.linalg import hmat
+
+    imgs = SETS["mirror odd even"]
+    H1 = PointHMatrix(X, imgs, tol=1e-6, threads=1, far_dtype=far_dtype)
+    d = list(hmat.compress_blocks.__defaults__)
+    d[-1] = 64 * 1024
+    monkeypatch.setattr(hmat.compress_blocks, "__defaults__", tuple(d))
+    H3 = PointHMatrix(X, imgs, tol=1e-6, threads=3, far_dtype=far_dtype)
+    assert H1.far_dtype == H3.far_dtype == far_dtype
+    for a, b in zip(list(H1.lr) + [H1.lr_tr] + list(H1.dn) + [H1.dn_tr], list(H3.lr) + [H3.lr_tr] + list(H3.dn) + [H3.dn_tr], strict=True):
+        assert np.array_equal(a, b)
+    assert np.array_equal(H1.Uf, H3.Uf) and np.array_equal(H1.Vf, H3.Vf) and np.array_equal(H1.Df, H3.Df)
+    assert np.abs(H1.apply(Q) - H3.apply(Q)).max() <= 1e-12 * np.abs(H1.apply(Q)).max()
