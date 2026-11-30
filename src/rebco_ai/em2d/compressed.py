@@ -38,9 +38,10 @@ import scipy.sparse as sp
 
 from ..kernels import log2d, ring
 from ..linalg.hmat import KernelHMatrix
+from ..linalg.threads import resolve as resolve_threads
 
 MU0 = 4e-7 * np.pi
-_HM_KEYS = ("leaf", "eta", "tol", "kmax", "dense_max", "threads")
+_HM_KEYS = ("leaf", "eta", "tol", "kmax", "dense_max", "threads", "far_dtype")
 _PC_KEYS = ("pc", "pc_tol", "pc_leaf")  # the preconditioner's: read by the model, not by the H-matrices
 
 
@@ -70,6 +71,7 @@ class CompressedM:
         self.near = (scale * near).tocsc()
         self._far = None
         self.storage = sum(h.storage + h.dense_entries for _, h in terms)  # entries of P held
+        self.nbytes = sum(h.nbytes for _, h in terms)
         self.ranks = np.concatenate([h.ranks for _, h in terms]) if terms else np.zeros(0)
         self.n_matvec = 0
 
@@ -97,7 +99,7 @@ class CompressedM:
 
     def info(self):
         n = self.shape[0]
-        return dict(image_terms=len(self.terms), P_MB=round(self.storage * 8 / 1e6, 1), M_near_MB=round(self.near.nnz * 12 / 1e6, 1),
+        return dict(image_terms=len(self.terms), P_MB=round(self.nbytes / 1e6, 1), M_near_MB=round(self.near.nnz * 12 / 1e6, 1),
                     dense_M_MB=round(n * n * 8 / 1e6, 1), mean_rank=float(self.ranks.mean()) if len(self.ranks) else 0.0,
                     max_rank=int(self.ranks.max()) if len(self.ranks) else 0, blocks_at_kmax=int(sum(h.n_unconverged for _, h in self.terms)),
                     setup_s=round(sum(h.t_setup for _, h in self.terms), 2))  # fmt: skip
@@ -112,6 +114,7 @@ class CompressedOp:
         n = terms[0][1].N if terms else 0
         self.shape = (n, n)
         self.storage = sum(h.storage + h.dense_entries for _, h in terms)
+        self.nbytes = sum(h.nbytes for _, h in terms)
         self.ranks = np.concatenate([h.ranks for _, h in terms]) if terms else np.zeros(0)
 
     def __matmul__(self, v):
@@ -124,7 +127,7 @@ class CompressedOp:
 
     def info(self):
         n = self.shape[0]
-        return dict(MB=round(self.storage * 8 / 1e6, 1), dense_MB=round(n * n * 8 / 1e6, 1), mean_rank=float(self.ranks.mean()) if len(self.ranks) else 0.0,
+        return dict(MB=round(self.nbytes / 1e6, 1), dense_MB=round(n * n * 8 / 1e6, 1), mean_rank=float(self.ranks.mean()) if len(self.ranks) else 0.0,
                     setup_s=round(sum(h.t_setup for _, h in self.terms), 2))  # fmt: skip
 
 
@@ -153,7 +156,8 @@ def _hm_options(opt):
 
 def build_M(model, opt, verbose=False):
     """M of the model as a ``CompressedM``. opt: tol (1e-7), leaf (64), eta (1.5), kmax (96), dense_max, sym
-    (True), threads (1)."""
+    (True), threads (``linalg.threads.default_threads()``; serial below ``hmat.PAR_MIN_ENTRIES``), far_dtype
+    ("float64"; "float32" stores the low-rank factors in single precision, see ``KernelHMatrix``)."""
     o = _hm_options(opt)
     E, metric = model.E, model.metric
     Xc = _centres(E)
@@ -214,9 +218,10 @@ def _hk_col(data, ctx, rows, cols, j, out):
         out[ii] = s
 
 
-def build_hodlr(model, tol=1e-3, leaf=128, verbose=False, threads=1):
+def build_hodlr(model, tol=1e-3, leaf=128, verbose=False, threads=None):
     """P of the model, all image terms summed, in the hierarchical off-diagonal low-rank format
-    (``linalg.hodlr``), on the elements: what ``Model2D._hlu_preconditioner`` factorises. threads: for the compression (Cartesian).
+    (``linalg.hodlr``), on the elements: what ``Model2D._hlu_preconditioner`` factorises. threads: for the compression (Cartesian;
+    default ``linalg.threads.default_threads()``).
 
     On the elements and not on the unknowns, because there the Newton matrix is a kernel matrix plus a
     DIAGONAL: Dx is square and invertible (per sheet it is the difference of neighbouring stream-function
@@ -243,7 +248,7 @@ def build_hodlr(model, tol=1e-3, leaf=128, verbose=False, threads=1):
     kernel = None
     if not metric.axisym and type(metric).P_block is _cartesian_P_block():
         kernel = (_hk_prep, _hk_row, _hk_col, (np.ascontiguousarray(E, float), np.ascontiguousarray([Em for Em, _ in terms], float), np.array([sg for _, sg in terms], float)))
-    return Hodlr(_centres(E), block, leaf=leaf, tol=tol, verbose=verbose, kernel=kernel, threads=threads)
+    return Hodlr(_centres(E), block, leaf=leaf, tol=tol, verbose=verbose, kernel=kernel, threads=resolve_threads(threads))
 
 
 def _cartesian_P_block():

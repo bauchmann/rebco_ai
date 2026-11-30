@@ -409,7 +409,8 @@ class VolumeInductance:
     "mlfmm", Project-Rat's MLFMM for the far field with ``far_options`` (``compressed.far_operator``; D34). The
     MLFMM ignores tol: its accuracy is ``far_options``' num_exp, large_ilist and prec."""
 
-    def __init__(self, mesh, near_factor=1.5, nq=3, tol=1e-5, shift=True, pc_factor=0.25, threads=None, leaf=64, eta=1.5, device=None, far="hmat", far_options=None):
+    def __init__(self, mesh, near_factor=1.5, nq=3, tol=1e-5, shift=True, pc_factor=0.25, threads=None, leaf=64, eta=1.5, device=None, far="hmat", far_options=None,
+                 far_dtype=None):
         self.mesh, Nt = mesh, mesh.Nt
         II, JJ, ex, d = near_values(mesh, near_factor, nq)
         off = d > 0
@@ -422,7 +423,7 @@ class VolumeInductance:
         pn = ex - (mesh.vol[II] * mesh.vol[JJ] / rc if (shift and pc_factor > 0) else 0.0)
         Pn = sp.csr_matrix((pn[keep], (II[keep], JJ[keep])), shape=(Nt, Nt))
         self.far = far
-        self.H = far_operator(far, mesh.cent, None, tol=tol, leaf=leaf, eta=eta, threads=threads, device=device, far_options=far_options)
+        self.H = far_operator(far, mesh.cent, None, tol=tol, leaf=leaf, eta=eta, threads=threads, device=device, far_options=far_options, far_dtype=far_dtype)
         self.W, self.WT = mesh.W, [W.T.tocsr() for W in mesh.W]
         self.Lnear = (MU0 / (4.0 * np.pi) * sum(WT @ Pn @ W for W, WT in zip(self.W, self.WT, strict=True))).tocsr()
         self.n_matvec, self.n_near = 0, len(II)
