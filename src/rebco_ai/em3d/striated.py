@@ -404,7 +404,12 @@ class StriatedSheet:
                 e[j] = 1.0
                 Sn[:, j] = np.sum(model.self_field_at_centroids(e) * m.n, axis=1)
             self.Sn = Sn
-        self.krylov = dict(eta=1e-7, m=200)
+        # theta: the opening of the field tree INSIDE the Krylov products (the Jacobian's action), where 1 % is
+        # enough; the residual keeps the model's own (0.1). On a mock of a cable's sheet model the field at the
+        # centroids takes 3.5 s at 0.1, 0.71 s at 0.2 (1e-3 off) and 0.21 s at 0.4 (9e-3), and one is needed per
+        # GMRES iteration: 38 % of a step on the cable project's full cable (0.95.0).
+        self.krylov = dict(eta=1e-7, m=200, theta=0.4)
+        self._field_fast = None
         self._lu = None
         self.x_eff = np.zeros(self.Nd)
         self.Bn = np.zeros(m.Ne)
@@ -427,11 +432,21 @@ class StriatedSheet:
         out[: self.model.nT] = self._QtQ.solve(self._QtA @ mc)
         return out
 
-    def _field_n(self, v):
-        """The normal flux density at the centroids of the state v (Nd,)."""
+    def _field_n(self, v, fast=False):
+        """The normal flux density at the centroids of the state v (Nd,). fast: with the coarser tree of
+        ``krylov["theta"]``, for the Jacobian's action (the same near part: a shallow copy of the model's field
+        evaluation with another opening)."""
         if self.dense:
             return self.Sn @ v
-        return np.sum(self.model.self_field_at_centroids(v) * self.model.mesh.n, axis=1)
+        model = self.model
+        if not fast or not self.krylov.get("theta"):
+            return np.sum(model.self_field_at_centroids(v) * model.mesh.n, axis=1)
+        if self._field_fast is None or self._field_fast.theta != self.krylov["theta"]:
+            import copy
+
+            self._field_fast = copy.copy(model.field)
+            self._field_fast.theta = float(self.krylov["theta"])
+        return np.sum(self._field_fast.at_centroids(model.K(v)) * model.mesh.n, axis=1)
 
     def _eval(self, x, dBn, dt):
         g = self.model.g(x)
@@ -587,12 +602,16 @@ class StriatedSheet:
             pad[:N] = dx
             dxe = pad + self._P(dMc)
             top = model.Mv(dxe)[:N] / dt + Gy.T @ (A * dE0) + Gs.T @ (A * rho_y * (Gs @ dx))
-            return np.concatenate([top / s1, (db - self._field_n(dxe)) / s2])
+            return np.concatenate([top / s1, (db - self._field_n(dxe, fast=True)) / s2])
 
         def factor():
             Jl = (Gy.T @ sp.diags(A * sens[:, 0]) @ Gy + Gs.T @ sp.diags(A * rho_y) @ Gs).tocsc()
             A_ = (model.Mn / dt + Jl).tocsc()
-            self._lu = (factorize(A_, lambda: spla.splu(A_)), dt)  # dense LAPACK where the near field is dense enough
+            # dense LAPACK where the near field is dense enough; on the sparse route CHOLMOD where it is installed and
+            # the matrix is symmetric positive definite (the near inductance over dt plus the law's tangent is
+            # symmetric; where it is not definite, SuperLU as before). 0.95.0.
+            self._lu = (factorize(A_, lambda: spla.splu(A_), spd=True, cholmod=True), dt)
+            self.stats["factor_kind"] = type(self._lu[0]).__name__
             self.stats["factorisations"] += 1
 
         if self._lu is None or abs(self._lu[1] / dt - 1.0) > 0.2:

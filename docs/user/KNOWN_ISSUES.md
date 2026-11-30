@@ -4,6 +4,26 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.95.0 (`em3d.striated` on a large compressed model: a coarser field tree inside GMRES, CHOLMOD for its preconditioner)
+
+The cable project ran the sheet on its full cable (132 tapes in 21 layers, 42 240 triangles, 17 027 unknowns,
+toolkit 0.91.0): it fits in 7.8 GB, and one step took 2113 s. Its profile: the field at the centroids, needed
+in every GMRES product, 38 %; the preconditioner's triangular solves 29 % and its factorisation 20 %; the
+inductance products 12 %.
+
+- **The field inside the Krylov products uses a coarser tree** (`ss.krylov["theta"]`, 0.4; the residual keeps
+  the model's 0.1). On a mock of such a model (80 640 triangles) one evaluation takes 0.21 s instead of 3.5 s
+  and is 9e-3 off, which is enough for the action of a Jacobian. On the test tape: the same loss to 3e-10, 102
+  Newton iterations against 94, 662 GMRES against 603. `ss.krylov["theta"] = None` restores the old behaviour.
+- **The preconditioner is factorised by CHOLMOD where it is installed and the matrix is positive definite**
+  (`pip install rebco_ai[cholmod]`; SuperLU otherwise, as before). The same results and counts on the test tape;
+  `ss.stats["factor_kind"]` says which was used. Not timed on the cable.
+- **Not addressed, and the larger part:** the preconditioner's pattern. The layers are 50 um apart and a macro
+  triangle is 0.4 by 0.6 mm, so every layer is "near" and its matrix has 1085 entries per row at 21 layers;
+  `Model3D(compress=dict(pc_factor=0.5))` shrinks it and has not been tried there. The GMRES count per Newton
+  system grows from 18 on 3 layers to 42 on 21.
+- NOT measured by me on the cable: all timings there are the cable project's, on a shared laptop.
+
 ## 0.94.0 (`BHCurve(B, H, pack=)`)
 
 - **The lamination packing factor can be given with a curve from arrays.** Until now only `BHCurve.from_file(fname,

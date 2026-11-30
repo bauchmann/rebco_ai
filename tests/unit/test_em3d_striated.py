@@ -190,6 +190,13 @@ def test_compressed_model_gives_the_dense_result():
     assert np.abs(comp.x - dense.x).max() < 1e-6 * np.abs(dense.x).max()
     st = comp.stats
     assert st["gmres_failures"] == 0 and st["gmres"] <= 10 * st["newton"] and st["factorisations"] <= 2
+    # 0.95.0: inside the Krylov products the field tree is coarser (theta 0.4); with the model's own tree there
+    # (theta None) the result is the same to 1e-8, with fewer Newton iterations (measured 94 against 102)
+    ss = StriatedSheet(Model3D(macro, LAW, compress=dict(tol=1e-8)), [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
+    ss.krylov["theta"] = None
+    ss.run(Bf, 0.5, 0.01)
+    assert comp.krylov["theta"] == 0.4 and ss.Q == pytest.approx(comp.Q, rel=1e-8) and ss.stats["newton"] <= st["newton"]
+    assert st["factor_kind"] in ("DenseFactor", "CholmodFactor", "SuperLU")
 
 
 def test_bdf2_is_second_order_where_euler_is_first():
