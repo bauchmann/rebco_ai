@@ -82,6 +82,47 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-28 | 2D compressed path, 14 T block coil with yoke, the width of the near field the preconditioner factorises (H-matrix leaf 64 / 128 / 256), 4 threads, machine idle (`docs/dev/profile_2d/time_compress.py lines=5|15 ne=40 leaf=...`) | Mac (ARM) | not applicable | 15 200 unknowns, 10 steps: 83 / 196 / 98 s (44.5 / 24.8 / 20.8 GMRES per Newton system). 45 600 unknowns, 2 steps: 260 / 218 / 392 s (209 / 128 / 85) | at best 1.19 (45 600, leaf 128); 0.4 to 0.85 elsewhere | fewer iterations, dearer factorisations and solves: the default stays. KNOWN_ISSUES 0.48.0 |
 
 
+## Compiled 2D ACA, one H-matrix for all image terms (2026-11-30, 0.XX.0; runtime audit R10)
+
+`em2d.hmat2d` (engine "compiled", the default): the 2D kernels as compiled functions of one pair, the ACA of
+`hmat.aca` compiled and run in threads, and one H-matrix per operator holding all image terms (a block admissible
+only if far from every image of the other cluster). `compress=dict(engine="python")` is the old path: one
+`KernelHMatrix` per image term, Python ACA on the numpy kernels.
+
+Cluster job **20261130_101618_aca2d-bench2_1a4a6c** (x86_64, 8 CPUs, threads default = 8), old and new in one job,
+`docs/dev/profile_2d/bench_aca2d_job.sh`: `bench_2d_kernel.py engine=... lines=5 ne=40 T=100 pc=hlu`, the 14 T
+block coil with yoke, 15 200 unknowns, quarter model (4 images), 10 steps:
+
+| engine | set-up s | of which M / Bxo / Byo / HLU s | peak RSS after set-up | run s | H-matrix products | Newton / GMRES |
+|---|---|---|---|---|---|---|
+| python | 84.9 | 18.7 / 20.2 / 20.2 / 23.6 | 1.42 GB | 69.3 | 5432 in 24.7 s | 65 / 350 |
+| compiled, first (numba compiles) | 27.3 | 13.6 / 1.4 / 1.3 / 19.9 | 1.55 GB | 59.0 | 1358 in 6.7 s | 65 / 350 |
+| compiled, cached | 19.6 | 3.8 / 1.6 / 1.6 / 20.5 | 1.49 GB | 60.0 | 1358 in 6.8 s | 65 / 350 |
+
+- The three operators: 59.1 s -> 7.0 s (8.5x; 16.3 s with the compilation, which is cached after the first run).
+  Set-up 4.3x, set-up plus run 154 -> 80 s (1.9x). The HODLR preconditioner's compression (20 s, of which ~7 s
+  numba compiling its closure, not cached) is now most of the set-up.
+- Products: 4 times fewer (one matrix instead of four per operator), 3.7x less time. Storage: P 94.6 -> 82.8 MB
+  (held halved whole), Bxo/Byo 195 -> 177 MB each.
+- Peak memory after set-up 5-9 % higher (1.42 -> 1.49 / 1.55 GB). A first version held every block's (m, kmax)
+  ACA work array until all blocks were done: 2.5 GB in job 20261130_095721_aca2d-bench_270ed5. Fixed (copies to the
+  rank); what is left is mostly numba's compilation (the cached run is the lower one).
+- Results: Newton and GMRES counts identical; Q 11.1947812 -> 11.1947678 J/m (1.2e-6), b3 -127.385364 ->
+  -127.385338 (2e-7). Which of the two is nearer the truth was checked where the dense path fits (4560 unknowns,
+  `lines=3 ne=20 T=50`, Mac): dense Q 4.7358925e-6, python 4.7361722e-6 (6e-5 off), compiled 4.7358780e-6 (3e-6
+  off). The folded matrix meets the tolerance relative to the sum of the images, which cancel; one matrix per
+  term met it relative to each term.
+- Job 20261130_095721_aca2d-bench_270ed5 (the first version, a noisier node): set-up 131 / 163 s (python) against
+  31.5 / 22.5 s (compiled), the same results and counts.
+
+**The log kernel's far-field noise floor.** `log2d.seg_seg` (closed form) is a difference of antiderivatives
+(d/L)^2 larger than the entry: relative error 4e-15 at 2.5 lengths, 1.3e-13 at 20, 2e-12 at 100, 6e-12 at 200,
+3.4e-10 at 1000, against a 30-point Gauss rule (Mac, random orientations). Gauss at the ring kernel's graded orders
+(8 at <= 3 lengths ... 3 beyond 200) is within 1e-15 of that rule from 2.5 lengths. Per image term the floor sat
+below the tolerance; the sum over odd images lifted it to it (a 64 x 64 block of the folded P: rank 37 at tol
+1e-10, 9 with Gauss). The compiled entries integrate pairs beyond 2 lengths by Gauss; the dense path keeps the
+closed form.
+
 ## H-matrix product kernel (2026-11-30, 0.XX.0; runtime audit R1, R8, R9; D40)
 
 The product of every compressed operator (`linalg.hmat._matvec_serial` / `_matvec_threads`: `PointHMatrix`, the

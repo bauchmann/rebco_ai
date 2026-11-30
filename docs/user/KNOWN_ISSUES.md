@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.XX.0 (2D compressed operators: compiled ACA and one H-matrix for all image terms; set-up 4x faster)
+
+- **2D `compress=` builds M, Bxo and Byo with compiled entries and a compiled, threaded ACA, ONE H-matrix per
+  operator holding every image term** (`em2d.hmat2d`; engine "compiled", the default for the Cartesian and
+  axisymmetric metrics). On the block coil at 15 200 unknowns (lxplus, 8 CPUs): set-up 84.9 -> 19.6 s, the three
+  operators 59 -> 7 s, 4 times fewer H-matrix products, run 69 -> 60 s (`PERFORMANCE.md` "Compiled 2D ACA").
+  `compress=dict(engine="python")` restores the old path (one per image term); a metric of one's own takes it.
+- **Results move within the compression tolerance, towards the dense result**: Q by 1.2e-6 and b3 by 2e-7 on that
+  run, same Newton and GMRES counts. Where the dense path fits (4560 unknowns), the old path was 6e-5 from the dense
+  Q, the new one 3e-6: the tolerance now applies to the sum over the images, not to each (cancelling) term.
+- **The near part of M changed**: on every pair of clusters near under ANY image it holds the whole sum over the
+  images (before, a pair near only in an image lacked its direct term, and vice versa). Its diagonal, which scales
+  the Newton system, is now exact; before it missed the image terms of elements far from their mirror (by up to
+  45 % on the block coil). `compress=dict(pc="near")` therefore factorises a slightly different (better) matrix.
+- **`log2d.seg_seg` (the dense path's closed form) loses (d/L)^2 eps on distant pairs**: 2e-12 relative at 100
+  element lengths, 3e-10 at 1000. Harmless to a dense solve; fatal to compressing a sum of odd images, whose
+  terms cancel. The compiled entries integrate pairs beyond 2 lengths by Gauss; the dense path still has it.
+- `CompressedM.info()` has `images` (the image count); `image_terms` is now the number of H-matrices (1).
+- Peak memory of the set-up 5-9 % higher (numba compilation); the HODLR (`pc="hlu"`) compression, 20 s, is now
+  most of the set-up, and its axisymmetric blocks still come from the numpy kernels.
+
 ## 0.XX.0 (H-matrix products 3-4x faster; threads by default in 2D and up to the physical cores in 3D; float32 far-field factors, D40)
 
 - **The H-matrix product kernel is rewritten for throughput** (`linalg.hmat`; every compressed operator: 3D sheets,

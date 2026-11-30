@@ -584,7 +584,10 @@ class HMatrix2D(KernelHMatrix):
             km = min(kmax, len(rows), len(cols))
             if km <= 0:
                 return None, None, True
-            return aca(*args, rows, cols, tol, km)
+            U, V, conv = aca(*args, rows, cols, tol, km)
+            # copies: U[:, :k] is a view of the (m, kmax) work array, and every block's would be held until all are
+            # done (1.1 GB more at the peak on the block coil at 15 200 unknowns, kmax 96 against ranks of ~10)
+            return np.ascontiguousarray(U), np.ascontiguousarray(V), conv
 
         res = [None] * len(lr)
         order_ = sorted(range(len(lr)), key=lambda b: -(en[lr[b][0]] - st[lr[b][0]]) * (en[lr[b][1]] - st[lr[b][1]]))
