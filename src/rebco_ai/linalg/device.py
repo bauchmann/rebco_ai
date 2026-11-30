@@ -15,10 +15,12 @@ the device sends one vector to the host and one back per iteration, and nothing 
 import numpy as np
 import scipy.sparse as sp
 
-# Below this many points (triangles of a sheet model, tetrahedra of a volume model) ``device="gpu"`` runs on the CPU:
-# there the launches and the transfers cost more than the product saves. Measured on lxplus GPU nodes (A100/H100)
-# against 8 batch cores, PERFORMANCE.md "Vectors resident on the GPU".
-GPU_MIN_POINTS = 20_000
+# Below this many points (triangles of a sheet model, tetrahedra of a volume model) ``device="gpu"`` runs on the CPU.
+# Measured on an lxplus GPU node against its 8 cores (job 20261130_111824_r5_prod_fused_69d6be, PERFORMANCE.md
+# "Vectors resident on the GPU"): with the fused kernel a resident product is faster than the CPU's at every size
+# measured, from 4000 points (0.9 against 1.4 ms) to 120 000 (16 against 55-98 ms). Below 4000 it was not measured,
+# and a run there is short anyway.
+GPU_MIN_POINTS = 4_000
 
 transfers = dict(to_device_calls=0, to_device_bytes=0, to_host_calls=0, to_host_bytes=0)
 
