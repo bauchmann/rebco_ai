@@ -38,7 +38,7 @@ from ..materials import sheet as _sheet
 from ..materials.sheet import PowerLaw
 from . import mortar, operators
 from .compressed import CompressedInductance
-from .field import SheetField
+from .field import SheetField, TetField
 from .mixed import MixedCompressed, MixedDense
 
 MU0 = operators.MU0
@@ -323,7 +323,7 @@ class Model3D:
             if self.npsi or self.nV or volume is not None:
                 raise NotImplementedError("iron with contacts, electrodes or a volume conductor: their equations need the iron's vector potential, "
                                           "which the scalar-potential formulation does not give")  # fmt: skip
-            self._iron_op = iron.field_operator(mesh.cent)
+            self._iron_op = iron.field_operator(mesh.cent, method="auto")  # a tree where the dense one would exceed 8 GB (0.85.0)
             # the sources' field per ampere at the iron's tetrahedra: the iron's flux through a source coil is
             # sum (moment of a tetrahedron) . (that field), by reciprocity
             self._iron_src = None
@@ -348,6 +348,7 @@ class Model3D:
             # only near its axis, in place of exact within four LENGTHS (half of all pairs on a stack of long tapes)
             self.field_options.setdefault("needle_far", int(compress["needle_far"]))
         self._field = None
+        self.volume_field, self._tet_field = "auto", None  # the volume conductor's field (``_volume_field``)
         # Kc(B(K)) over a step: Kc is evaluated at the extrapolated state (second order in the step, like the
         # extrapolation), and the step is solved kappa_iters times, Kc updated in between, while Kc moves by more
         # than kappa_tol. One solve where there is an extrapolation; kappa_iters_corner where there is none (the
@@ -640,9 +641,21 @@ class Model3D:
         return np.column_stack([D_ @ x for D_ in self.Dv])
 
     def _volume_field(self, x, X):
+        """The field of the volume conductor's currents at the points X. ``volume_field``: "direct" is
+        ``tet3d.field``, the exact direct sum (1.2 core-us per pair); "tree" is ``em3d.field.TetField`` (exact
+        within 4 longest edges, 8 points per tetrahedron beyond, summed by a tree: below 1e-6 of the largest
+        field, KNOWN_ISSUES 0.85.0); "auto" (default) the direct sum up to 1e6 point-tetrahedron pairs, the tree above."""
         if self.images.n > 1:
             raise NotImplementedError("the field of the volume's currents with images is not implemented")
-        return tet3d.field(self.vol.p, self.vol.t, np.ascontiguousarray(self.volume_current(x)), np.ascontiguousarray(X, float))
+        X = np.ascontiguousarray(X, float)
+        mode = self.volume_field
+        if mode not in ("auto", "tree", "direct"):
+            raise ValueError(f"volume_field is 'auto', 'tree' or 'direct', not {mode!r}")
+        if mode == "direct" or (mode == "auto" and len(X) * self.vol.Nt <= 1e6):
+            return tet3d.field(self.vol.p, self.vol.t, np.ascontiguousarray(self.volume_current(x)), X)
+        if self._tet_field is None:
+            self._tet_field = TetField(self.vol.p, self.vol.t)
+        return self._tet_field.at(self.volume_current(x), X)
 
     def field_at(self, x, X, B=None, source_currents=None, iron_state=None):
         """B (n, 3) at the points X (none on a sheet) from the sheet currents of the state x, plus the uniform
