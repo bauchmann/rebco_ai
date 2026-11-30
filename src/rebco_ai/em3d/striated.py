@@ -589,10 +589,19 @@ class StriatedSheet:
         self.x = x
         return x
 
-    def moment(self):
+    def moment(self, periodic_axis=None):
         """The magnetic moment (A m^2): that of the macro currents, plus the filaments' magnetisation, which is the
         cells' moment density times the area along the normal. (Not ``model.moment(x_eff)``: the nodal form of Mc
         that the field uses goes to zero at the rim and loses the edge filaments' share, 17 % of the moment on a
-        tape of six filaments.)"""
+        tape of six filaments.)
+        periodic_axis: for one period of an endless structure along that axis, the transverse moment per period
+        with the macro part from ``model.moment_periodic``. **Compare it with the resolved model's
+        ``moment_periodic``, never with its ``moment`` or its record "m":** those are 1/2 int r x K over the period,
+        which counts an endless filament's magnetisation at half (the other half closes at infinity), while the
+        cells' moment here is whole. On the cable project's three layers that mismatch read as "40 % high"."""
         m = self.model.mesh
-        return self.model.moment(self.x) + np.sum((m.area * self.Mc)[:, None] * m.n, axis=0)
+        cell = np.sum((m.area * self.Mc)[:, None] * m.n, axis=0)
+        if periodic_axis is None:
+            return self.model.moment(self.x) + cell
+        cell[periodic_axis] = 0.0
+        return self.model.moment_periodic(self.x, axis=periodic_axis) + cell

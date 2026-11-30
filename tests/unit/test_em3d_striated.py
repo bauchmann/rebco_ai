@@ -104,6 +104,9 @@ def test_endless_tape_against_the_resolved_model():
     ss.run(Bf, 1.25, 0.01)
     assert ss.stats["cell_fail"] == 0
     assert ss.Q == pytest.approx(ref["Q"], rel=0.03)
+    # the moment per period of an endless tape: against the resolved model's moment_periodic, asked 3 %;
+    # its plain moment() counts the filaments' magnetisation at half and is not the same quantity
+    assert ss.moment(periodic_axis=1)[2] == pytest.approx(mr.moment_periodic(ref["x"], axis=1)[2], rel=0.03)
     Tm = (mm.Q @ ss.x)[: nf + 1]
     Tr = ref["T"][: 9 * nf]  # the first row of the resolved mesh: 8 elements and a groove per filament
     grooves = np.array([0.0] + [0.5 * (Tr[9 * k - 1] + Tr[9 * k]) for k in range(1, nf)] + [0.0])
