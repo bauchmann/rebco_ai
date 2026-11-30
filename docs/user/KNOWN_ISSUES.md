@@ -21,6 +21,11 @@ its run, 82 s for the iron's solve, 25 s for `field_derivatives` and 24 s for `f
 - What is left of the set-up is the boundary-element matrices of the iron on itself (edges x edges) and the
   sheets' potential at the edge midpoints (edges x elements), by numpy on one thread: 3.2 s on the mock.
 - Not changed: the iron's nonlinear solve.
+- **Two products of one compressed operator are not bit-identical on x86.** `PointHMatrix.apply` called twice on
+  the CPU gave two results in the pipeline of this version's first commit; a unit test that had asserted equality
+  since 0.55.0 failed there for the first time. It now asserts rounding (1e-12 of the largest value). This is the
+  product-level face of the x86 run-to-run spread recorded with 0.99.0 (up to 5.9e-7 on a whole run); its cause,
+  the order in which the threads' partial sums are added, is not yet pinned down or fixed.
 - The version after 0.99.0 is 0.100.0, not 1.0.0: the minor number counts on, and no 1.0 has been declared.
 
 ## 0.99.0 (the field for Kc(B) on the GPU: 10-71x faster alone, the stack run 1.76x faster than 0.93.0's GPU path)

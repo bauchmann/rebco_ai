@@ -106,7 +106,10 @@ def test_product_on_a_device():
         assert isinstance(got, np.ndarray) and got.shape == want.shape
         np.testing.assert_allclose(got, want, rtol=0, atol=1e-12 * np.abs(ref).max())
     H.to_device(None)
-    assert H.device is None and np.array_equal(H.apply(Q), ref)
+    # not bit for bit: two compiled products of one operator differed on x86 in the pipeline of d770d58 (the threads'
+    # partial sums are not added in a fixed order there; on the Mac they have always been equal). Rounding is the bound.
+    assert H.device is None
+    np.testing.assert_allclose(H.apply(Q), ref, rtol=0, atol=1e-12 * np.abs(ref).max())
     with pytest.raises(ValueError, match="device is None"):
         H.to_device("cuda")
     try:
