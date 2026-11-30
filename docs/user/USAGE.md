@@ -202,7 +202,9 @@ Geometry to scale in one figure (conductor, iron with its mesh and boundary), an
 |B| with field lines across conductor and iron at up to 12 of the recorded times, with a slider and a play
 button; with iron a second map zoomed on the conductor. Heat runs show the temperature at the nodes the same
 way. `model.report_options = dict(field_map=True, frames=12, field_map_bounds=None)` changes it;
-`rebco_ai.em2d.fieldmap.FieldMap(model).evaluate(x)` gives the arrays behind the picture.
+`rebco_ai.em2d.fieldmap.FieldMap(model).evaluate(x)` gives the arrays behind the picture. The map coarsens its grid
+below `n_max` = 150 per side only past `budget` kernel evaluations, by default 3e8 per numba thread (Cartesian) and
+3e7 (axisymmetric): a few seconds whatever the thread count (until 0.83.0 a fixed 2e8 and 5e6).
 
 ## A 2D screening-current model
 
@@ -279,6 +281,12 @@ model.field_at(x, z, r)                       # (Bz, Br) anywhere, the axis incl
 model.psi_at(x, z, r)                         # r A_theta; its contours are the field lines
 model.moment_z(x)                             # A m^2 of the whole magnet
 ```
+
+`field_at` works in the Cartesian metric too (since 0.83.0): `model.field_at(x, px, py, t=None, iron_state=None)`
+gives (Bx, By) in the air, with images, iron and, with `t`, the applied field. In both metrics it, `psi_at` and
+the field maps are compiled direct sums over the elements spread over numba's threads (`NUMBA_NUM_THREADS`),
+without a points x elements matrix; the cost is points x elements x images kernel evaluations, about 25 core-ns
+each in the Cartesian metric and 100 to 250 in the axisymmetric one.
 
 - **Units become totals.** A group voltage `u` is the turn voltage in V (not V/m), `M` is in H, and `Q`, `Qtr`,
   `W`, `Wsrc` are in J for the whole magnet (not J/m). Nothing has to be multiplied by a length.

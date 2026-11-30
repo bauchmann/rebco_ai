@@ -4,6 +4,21 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.83.0 (2D fields at points and field maps: compiled, parallel, no matrix)
+
+- **`FieldMap`, `Model2D.field_at` and `psi_at` are compiled direct sums over numba's threads** (`kernels.pointsum2d`)
+  and no longer form a points x elements matrix: 7 to 18x faster on 8 cores than 0.78 (PERFORMANCE.md, "Fields at
+  points and field maps in 2D"), results equal to 1e-13 relative. Set the threads with `NUMBA_NUM_THREADS`; on a
+  shared machine give it the cores you may use.
+- **The map's `budget` scales with the threads**: 3e8 kernel evaluations per thread (Cartesian), 3e7
+  (axisymmetric); until 0.78 a fixed 2e8 and 5e6. Maps of large models therefore come out finer than before at
+  the same `n_max`; pass `budget=` to keep the old grid. `budget_axi_iron` is unchanged: the axisymmetric iron's
+  reaction is still a matrix.
+- **`field_at` works in the Cartesian metric** and returns (Bx, By) (until 0.78 it raised `NotImplementedError`).
+  `bz_axis` stays axisymmetric only.
+- A point exactly on a Gauss node of a band (its midpoint at an odd order) gives NaN in the axisymmetric field,
+  as the old matrices did; any value ON a band is the side average at best.
+- At 1e5 points x 1e5 elements the direct sum takes minutes; a 2D FMM is not built.
 ## 0.82.0 (H-matrix products 3-4x faster; threads by default in 2D and up to the physical cores in 3D; float32 far-field factors, D40)
 
 - **The H-matrix product kernel is rewritten for throughput** (`linalg.hmat`; every compressed operator: 3D sheets,
