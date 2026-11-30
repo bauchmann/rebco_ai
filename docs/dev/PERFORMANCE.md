@@ -870,6 +870,45 @@ within 3 cm of the axis, `tol = 1e-8`.
   to 40, and one shift per point. All 1000 points are within the expansion's reach here (3 cm against windings at
   0.15 and 2 m).
 
+## Fields at points and field maps in 2D: compiled direct sums (0.XX.0, audit R11)
+
+Until 0.XX.0 `FieldMap`, `Model2D.field_at` and `psi_at` formed the points x elements matrices with numpy on one
+thread (1.6 GB for 5000 points x 20 000 segments) and `FieldMap` capped itself at 2e8 (Cartesian) and 5e6
+(axisymmetric) kernel evaluations. `kernels.pointsum2d` sums the same closed forms, Gauss rules, graded orders
+and near splits per pair in a `prange` over the points, without the matrix. Cluster job
+`20261130_085533_field2d-r11_114d94` (lxplus batch, 8 cores, x86_64), `docs/dev/profile_2d/bench_field2d.py`, old
+and new in the same process; "max diff" is relative to the largest value.
+
+| case | old (numpy, 1 thread) | new, 1 thread | new, 8 threads | gain at 8 | max diff |
+|---|---|---|---|---|---|
+| Cartesian 5000 points x 20 000 segments, B | 8.51 s | 6.60 s | 1.18 s | 7.2x | 9e-15 |
+| the same, B and A | 17.95 s | 8.41 s | 1.67 s | 10.7x | 4e-14 |
+| Cartesian 4000 x 5000 x 4 images, 12 states, B and A | 14.56 s | 6.75 s | 1.36 s | 10.7x | 1e-13 |
+| axisymmetric 2000 x 5000 x 2 images, B | 12.62 s | 5.00 s | 0.94 s | 13.5x | 1e-14 |
+| the same, B and psi | 27.21 s | 8.24 s | 1.50 s | 18.1x | 9e-15 |
+| `FieldMap` 150 x 150, 3000 elements x 4 images, iron (384 edges), 12 frames | 54.2 s | 22.8 s | 5.35 s | 10.1x | 3e-14 |
+
+- Per core the new sums are faster than the numpy matrices already (1.3 to 2.2x on x86, 2 to 2.5x on the Mac):
+  the subtended angle is one `atan2` instead of two arctangents that cancel far from a segment (more accurate
+  too), the ring series is summed as four short chains in k^4 and truncated at 1e-18, and nothing is written
+  to memory. The threads scale 5.6 to 6.6x on 8 cores.
+- 1e4 points x 1e5 segments: 11.8 s on 8 threads (11.8 ns per pair). **1e5 x 1e5 is 1e10 pairs, about 2 minutes
+  for B and 3 with A on 8 threads**: the direct sum is still the limit there. A 2D FMM in complex arithmetic
+  (B_y + i B_x is analytic; a segment's multipole moments are closed forms) at p of about 25 for 1e-12 would cost
+  O((N + M) p) plus O(boxes p^2): estimated well under a second on 8 threads, 100 to 500x at 1e5 x 1e5 and
+  worthwhile from about 1e9 pairs. Not built. It does not cover the axisymmetric metric, whose ring kernel is
+  not analytic in z + i r; there a tree of ring expansions as in 3D (`em3d.fieldtree`) would be the route.
+- The axisymmetric iron's reaction in a map is still a pair of (air points x edges) matrices, hence
+  `budget_axi_iron`; the Cartesian iron is in the compiled sum.
+
+The 2D derivative paths, same job: `segments_field` (Cartesian, closed forms) scales 6.1x at order 0 (5.76 to
+0.95 s, 2000 x 20 000) and 7.0x at order 8 (14.2 to 2.03 s). The axisymmetric `field_derivatives` (2000 points x
+1000 bands x 2 images, order 4, points off the axis expansion's reach) scales 5.4x (91.0 to 17.0 s), and of its
+17.3 s profiled, 17.18 s are inside the compiled band kernels called from `_Evaluator.run`; the Python around them
+(Gauss rules, sorting, coefficients) is 0.15 s. **Both 2D derivative paths are parallel end to end; nothing
+serial is hot.** Note that order 0 of `segments_field` costs 144 core-ns per pair on x86 against 66 for the
+field sum: for the field alone, `field_at` is the cheaper call.
+
 ## The 3D iron compressed (`Iron3D(bem="hmat")`, 2026-11-29, D32)
 
 The yoke of `profile_3d/time_iron.py` (300 x 230 x 240 mm, a through hole of 96 x 170 mm, a loop of 3e5 ampere-
