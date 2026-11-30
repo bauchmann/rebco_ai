@@ -369,4 +369,14 @@ Not on the list: homogenised models ("a project apart"; the user is thinking of 
       a far-field rule or a tree.
 - [ ] The field at arbitrary points that may lie inside the iron: the FE field of the containing triangle,
       flagged. `FieldMap` has the point location inside; it is not public.
+- [ ] (ALLEGRO 2D cross-check, toolkit 0.89.0, same day.) **A source-only `Model2D`**: for prescribed currents
+      with iron, `Model2D(metric="axi")` still assembles the dense inductance matrix, by numpy on one thread
+      (`ring.potential_matrix_axi`): 0.1 s at 300 elements, 1 to 5 s at 1200, 24 s at 2400, over 10 min at 4800;
+      a screening solenoid of 11 000 elements never finished its set-up. Wanted: no M (a flag, or M built when
+      first needed), so that the set-up costs the iron's operators only; or the compiled ring entries of 0.88.0
+      on the dense path too. What exists: `compress=dict(tol=1e-7)` builds M as an H-matrix with compiled entries
+      (0.88.0) and never forms the dense one.
+- [ ] (Same session.) A mesh helper for an axisymmetric iron body of TOUCHING rectangles (a barrel joined to end
+      caps) with conforming internal edges. `IronMesh.merge` is for pieces that do not touch: an edge shared by two
+      merged pieces would be an interface edge of both.
 
