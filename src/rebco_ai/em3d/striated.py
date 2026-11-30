@@ -11,6 +11,7 @@ Its place is the verification of the formulation (cases A and B of that note), n
                      current along the filament, the current across it and the change of the macro normal field
     StriatedSheet    the macro problem on a ``Model3D``'s operators, with one cell per macro triangle
     cells_across     the cells of a macro mesh whose columns do not follow the filaments
+    filament_direction   the filaments' direction per triangle as the mesh has it (its lines along the tape)
 
 Coordinates per macro triangle: s along the filaments, n the mesh normal, y = n x s across. The model writes the
 sheet current as K = g x n (``Model3D.g``), so K_s = g . y and K_y = -g . s, and a field E enters the weak form as
@@ -286,6 +287,36 @@ class CellStates:
         return c.ym, np.diff(self.theta[e]) / c.h
 
 
+def filament_direction(mesh, direction, max_angle=0.3):
+    """The filaments' direction per triangle as the MESH has it: the unit vector of the triangle's edge that lies
+    nearest to ``direction`` (3,) or (Ne, 3), with its sense, where one lies within max_angle (rad); elsewhere,
+    and everywhere with max_angle <= 0, ``direction`` projected into the triangle's plane.
+
+    Why it matters. A macro current that depends only on the coordinate across the tape flows along the mesh
+    lines that run along the tape: on a flat triangle, along that edge. On a helical ribbon the analytic tangent
+    at the triangle's centroid is another direction, by 0.3 to 0.6 degrees with 24 elements per turn (measured:
+    0.005 rad on average, 0.010 at most). Taken as the filaments' direction, it makes half a percent to one
+    percent of every transport current a current ACROSS the filaments, which pays the grooves' resistance: small
+    as a current and large as a loss, because the transport current is large. On two helical layers carrying
+    0.6 Ic the loss was 650 times the resolved model's, and on the cable project's three layers the transport
+    part ten times (0.80.0)."""
+    d = np.broadcast_to(np.asarray(direction, float), (mesh.Ne, 3))
+    d = d - np.sum(d * mesh.n, axis=1)[:, None] * mesh.n
+    d = d / np.linalg.norm(d, axis=1)[:, None]
+    P = mesh.p[mesh.t]
+    if max_angle <= 0.0:  # no snapping
+        return d
+    best, cosb = d.copy(), np.full(mesh.Ne, math.cos(max_angle))
+    for k in range(3):
+        e = P[:, (k + 1) % 3] - P[:, k]
+        e = e / np.linalg.norm(e, axis=1)[:, None]
+        c = np.sum(e * d, axis=1)
+        take = np.abs(c) > cosb
+        best[take] = np.sign(c[take])[:, None] * e[take]
+        cosb[take] = np.abs(c[take])
+    return best
+
+
 def cells_across(across, width, tape_width, wf, g, n=16):
     """The cells of a macro mesh whose columns do not follow the filaments: per triangle the middle of its column
     across the tape (``across``, from -tape_width / 2 to tape_width / 2) and the column's width. A column that
@@ -315,7 +346,7 @@ class StriatedSheet:
     ``step`` is implicit Euler. The state is x (the model's unknowns, then the terminal currents): the macro stream
     function Tm. The field sees x_eff = x + Pm Mc, with Mc the cells' moment densities put on the nodes."""
 
-    def __init__(self, model, cells, s_dir, Kc=None, n=25.0, Ec=1e-4, R_groove=1e-4, index=None, kc_passes=2, kc_tol=1e-3, scheme="euler"):
+    def __init__(self, model, cells, s_dir, Kc=None, n=25.0, Ec=1e-4, R_groove=1e-4, index=None, kc_passes=2, kc_tol=1e-3, scheme="euler", snap=True):
         import scipy.sparse as sp
 
         if model.npsi or model.nvol:
@@ -332,9 +363,9 @@ class StriatedSheet:
         self.model, self.Ne, self.N, self.Nd = model, m.Ne, model.N, model.N + model.nt
         self.cs = CellStates(cells, m.Ne, index)
         c = self.cs.c0
-        s = np.broadcast_to(np.asarray(s_dir, float), (m.Ne, 3))
-        s = s - np.sum(s * m.n, axis=1)[:, None] * m.n
-        self.s = s / np.linalg.norm(s, axis=1)[:, None]
+        # snap=True (default since 0.86.0): the filaments run along the mesh lines nearest to s_dir, which is what
+        # the mesh can carry (``filament_direction``); False: s_dir as given, projected into the triangles
+        self.s = filament_direction(m, s_dir, 0.3 if snap else -1.0)
         self.y = np.cross(m.n, self.s)
         self.Gy = sum(sp.diags(self.y[:, k]) @ model.Gx[k] for k in range(3)).tocsr()
         self.Gs = sum(sp.diags(self.s[:, k]) @ model.Gx[k] for k in range(3)).tocsr()

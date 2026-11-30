@@ -437,3 +437,48 @@ The sheet's run without transport took 352 s on four threads with a peak of 0.67
   model's record counts an endless filament's magnetisation at half); `StriatedSheet.moment(periodic_axis=)` is
   the one to compare with `moment_periodic` (0.81.0). Its x component, 2 to 4 times low, is not explained.
 
+## 18. The failure of case D with transport current was a wrong filament direction on helical meshes (0.86.0)
+
+**What I had wrong.** Sections 15 to 17 looked for the cause in the cell (unequal neighbours, a macro field that
+is not uniform across a filament) and in the sharing between tapes. It was none of these. `StriatedSheet` took
+the filaments' direction per triangle as it was handed in, and for a helical tape that was the helix's analytic
+tangent at the triangle's centroid. A flat triangle carries a current that depends only on the coordinate across
+the tape along its mesh line, which on a helix is another direction by 0.3 to 0.6 degrees (24 elements per
+turn). So half a percent to one percent of every transport current counted as crossing the filaments and paid
+the grooves' resistance. Without transport current the macro currents are small and the error is not seen
+(cases C and D without transport: -2.6 % and +0.16 %); on straight tapes the two directions are the same, which
+is why none of my tests had it.
+
+**How it was found.** The cable project's diagnostics showed the filaments' currents inside a tape roughly right
+and the maxima of |K| / Kc equal in both models, which excluded an overload. Three straight tapes joined at the
+ends shared the current alike in both models (22.4 / 9.1 / 22.4 A), in the fast and in the slow regime. Two
+helical layers then reproduced it in a minute: equal layer currents in both models, the sheet's loss 650 times
+the resolved one with transport current alone and equal to 0.2 % without it.
+
+**The fix.** `striated.filament_direction(mesh, direction)`: per triangle the unit vector of its edge nearest to
+the given direction (within 0.3 rad), which is the direction the mesh can carry. `StriatedSheet` uses it by
+default (`snap=True`). A fast unit test pins the defect on the geometry alone.
+
+**Two helical layers of three tapes, five filaments each, joined at the ends; a transverse field to 5 mu0 Kc and
+the transport current to 0.6 Ic together in 100 s** (J per period, at half the ramp and at its end):
+
+| | half the ramp | end of the ramp |
+|---|---|---|
+| resolved, 8 elements per filament (12 672 triangles) | 1.4513e-5 | 3.7922e-5 |
+| resolved, 2 elements per filament (4032 triangles) | 1.4061e-5 (-3 %) | 3.0964e-5 (**-18 %**) |
+| sheet until 0.85.0 | 6.57e-5 | 4.43e-4 |
+| sheet now (1440 triangles) | 1.4510e-5 (-0.02 %) | 3.8717e-5 (+2.1 %) |
+| the same without transport current: resolved 8 / resolved 2 / sheet | 1.2863e-5 / 1.2710e-5 / 1.2888e-5 | 2.8201e-5 / 2.7962e-5 / 2.8239e-5 |
+| transport current alone, no field: resolved 2 / sheet now | 5.8e-10 / 6.6e-8 | 6.27e-7 / 1.07e-6 |
+
+- **With the field, the sheet is within 2.1 % of the resolved model that has eight elements per filament.**
+- **A resolved model with two elements per filament loses 18 % of the loss when there is transport current**,
+  and 1 % without. The cable project's references for case D have two. Its 12.510 J/m with transport is
+  therefore itself in question, and the comparison must be redone against a finer reference before the sheet is
+  judged on it.
+- **Still weak: transport current with no field at all.** There the loss is tiny (1e-6 against 4e-5) and the
+  sheet has 1.7 times the resolved model's at the end and far more at half the ramp; on the straight endless
+  tape of section 15 it was 8 to 25 % high. The hypotheses and experiments of section 16 are about this
+  remainder only, and it is a small part of any case with a field.
+- Section 17's "not to be used with transport current" is withdrawn for helical tapes in a field, from 0.86.0.
+

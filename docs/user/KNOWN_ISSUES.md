@@ -4,6 +4,23 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.86.0 (`em3d.striated`: transport current on helical tapes was wrong by a mesh-direction error; fixed)
+
+- **Wrong in 0.70.0 to 0.85.0, on helical tapes with transport current:** the filaments' direction per triangle
+  was taken as given (the helix's tangent at the centroid), half a degree off the mesh line along which a flat
+  triangle carries its current. Up to 1 % of the transport current counted as crossing the grooves and paid
+  their resistance: the loss with transport was 10 times too large on the cable project's three layers and 650
+  times on a small case without field. **Runs without transport current were not affected** (the SCSC cable,
+  case D without transport), nor were straight tapes.
+- **Fixed:** `StriatedSheet` snaps the direction to the mesh line (`striated.filament_direction`, `snap=True` by
+  default). Two helical layers with a field and 0.6 Ic: +2.1 % against the resolved model with eight elements per
+  filament (`tests/reference/test_striated_scsc.py`).
+- **A warning for references, measured on that case:** a RESOLVED model with two elements per filament has 18 %
+  too little loss when there is transport current (1 % without). Check the resolution of a reference before
+  judging the sheet against it.
+- Still weak: transport current with no field (a tiny loss, 1.7 times the resolved one's; 8 to 25 % high on a
+  straight endless tape). `ANISOTROPIC_SHEET.md` sections 16 and 18.
+
 ## 0.85.0 (trees for `at_points`, the volume conductor's field and the iron's field operator; small accuracy changes)
 
 Three paths that were direct sums or a dense map now sum fixed points with a tree (`em3d.field.PointTree`, moments
@@ -151,9 +168,9 @@ project, request 11d: 7.4 to 8.6 GB at 9 layers for 1.5 to 4.3 GB stored).
   **Its loss is not to be trusted yet:** on an endless tape of six filaments at 0.6 and 0.9 of Ic the filaments'
   currents are within 5 % of the resolved tape's, the loss 8 to 25 % high (`ANISOTROPIC_SHEET.md` section 15).
   Magnetisation loss in a field is unaffected (within 3 %, as before).
-- **Do not use it with transport current.** On the cable project's three layers (case D, 0.80.0) the loss with
-  the transport share is 30.65 J/m against 12.51 resolved, the transport part ten times too large; without
-  transport the same run is +0.16 %. Not understood (`ANISOTROPIC_SHEET.md` section 17).
+- **With transport current on helical tapes, use 0.86.0 or later.** On the cable project's three layers (case D,
+  0.80.0) the loss with the transport share was 30.65 J/m against 12.51 resolved; the cause was a wrong filament
+  direction on helical meshes, fixed in 0.86.0 (see there). Without transport the same run is +0.16 %.
 - A step whose residual is small and no longer falls is accepted and counted in `stats["stalled"]`: expect it on
   current plateaus with filaments near saturation. Until 0.78.0 such a step raised "no convergence".
 - Not built: an applied field with a gradient (`run` takes a uniform field).

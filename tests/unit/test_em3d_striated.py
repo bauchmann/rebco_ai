@@ -312,3 +312,38 @@ def test_a_model_with_sources_is_refused():
     coil = circular_loop(0.02, center=(0.0, 0.0, 3e-3), n=24, name="primary")
     with pytest.raises(NotImplementedError, match="sources"):
         StriatedSheet(Model3D(macro, LAW, sources=[coil]), FilamentCell(0.3e-3, 0.02e-3), (0.0, 1.0, 0.0), KC)
+
+
+def test_filament_direction_follows_the_mesh_lines_on_a_helix():
+    """The defect of 0.70.0 to 0.85.0 on helical tapes. A stream function that depends only on the coordinate
+    across the tape is a current along the filaments and nothing else. With the filaments' direction taken as the
+    helix's analytic tangent at each triangle's centroid, 0.5 % of that current on average and 1.0 % at most
+    counted as crossing the filaments (asserted: more than 0.5 % somewhere, with 24 elements per turn), and paid
+    the grooves' resistance, which with a transport current is a large loss; with the direction of
+    the mesh line (``filament_direction``, the default of ``StriatedSheet`` now) none does (1e-12). On a straight
+    tape the two are the same direction."""
+    from rebco_ai.em3d.cables import helical_tapes
+    from rebco_ai.em3d.striated import filament_direction
+
+    W = 2e-3
+    mesh, info = helical_tapes(R=1.5e-3, pitch=20e-3, ntape=3, nfil=1, wf=W, wg=0.0, cf=5, ns=24)
+    # T at the nodes = the across coordinate of the node's mesh line: per triangle, K is along that line
+    g = np.zeros((mesh.Ne, 3))
+    P = mesh.p[mesh.t]
+    u_tri, h = info["across"], info["across_width"]
+    for e in range(mesh.Ne):  # the gradient of the function that is u on the triangle's nodes
+        E = P[e]
+        d = [np.linalg.norm(np.cross(E[(k + 1) % 3] - E[k], E[(k + 2) % 3] - E[k])) for k in range(3)]
+        ed = [(k, (k + 1) % 3) for k in range(3)]
+        along = min(ed, key=lambda q: abs(abs(np.dot((E[q[1]] - E[q[0]]) / np.linalg.norm(E[q[1]] - E[q[0]]), info["direction"][e])) - 1.0))
+        t = (E[along[1]] - E[along[0]]) / np.linalg.norm(E[along[1]] - E[along[0]])
+        g[e] = np.cross(mesh.n[e], t)  # across the mesh line, in the triangle's plane
+        assert d[0] > 0 and h[e] > 0 and abs(u_tri[e]) < W
+    K = np.cross(g, mesh.n)  # the model's convention, K = g x n: along the mesh line
+    snapped, analytic = filament_direction(mesh, info["direction"]), filament_direction(mesh, info["direction"], max_angle=-1.0)
+    cross = lambda s: np.linalg.norm(np.cross(K, s), axis=1) / np.linalg.norm(K, axis=1)
+    assert cross(snapped).max() < 1e-12
+    assert cross(analytic).max() > 0.005
+    assert np.all(np.sum(snapped * analytic, axis=1) > 0.9999)  # the same sense, half a degree apart
+    flat = rect_mesh(np.linspace(-1e-3, 1e-3, 5), np.linspace(0.0, 4e-3, 9))
+    assert np.allclose(filament_direction(flat, (0.0, 1.0, 0.0)), np.array([0.0, 1.0, 0.0]), atol=1e-14)
