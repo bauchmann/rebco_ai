@@ -27,6 +27,8 @@ import math
 import numba as nb
 import numpy as np
 
+from ..linalg.factor import factorize
+
 MU0 = 4e-7 * np.pi
 
 
@@ -558,7 +560,8 @@ class StriatedSheet:
 
         def factor():
             Jl = (Gy.T @ sp.diags(A * sens[:, 0]) @ Gy + Gs.T @ sp.diags(A * rho_y) @ Gs).tocsc()
-            self._lu = (spla.splu((model.Mn / dt + Jl).tocsc()), dt)
+            A_ = (model.Mn / dt + Jl).tocsc()
+            self._lu = (factorize(A_, lambda: spla.splu(A_)), dt)  # dense LAPACK where the near field is dense enough
             self.stats["factorisations"] += 1
 
         if self._lu is None or abs(self._lu[1] / dt - 1.0) > 0.2:

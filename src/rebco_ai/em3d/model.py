@@ -31,6 +31,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from ..kernels import tet3d, tri3d
+from ..linalg.factor import factor_work, factorize
 from ..linalg.gmres import fgmres
 from ..linalg.pdnewton import DualState
 from ..materials import sheet as _sheet
@@ -391,6 +392,7 @@ class Model3D:
             # has cost as much as a new one (``patience``)
             self.krylov_compressed.update(refresh=0, drift=1.0)
         self._lu_cost = self._lu_waste = self._it_cost = 0.0
+        self._near_spd = True
         self._op_cost = 3.0 * self.cop.megabytes() * 1e6 / 8.0 if self.compressed else 0.0  # entries of the stored operator, three components
         self._eta = None
         self._lu = None
@@ -1376,26 +1378,36 @@ class Model3D:
             if self.pc == "hlu":
                 return self._hlu_factor(dt, J)
             A_ = (self.Mn / dt + J).tocsc()
-            lu = None
-            if kr["ordering"] == "symmetric":
-                # The matrix is symmetric and quasi-definite (positive on T and psi, negative on V): scaled by
-                # its diagonal it has an LDL^T for any symmetric ordering, and a fill-reducing one without
-                # pivoting is far sparser than COLAMD on a wound stack, where the near field of a triangle spans
-                # many turns (20 turns of the Pancake3D coil: 11 s against minutes; residual of a solve 2e-2,
-                # which is a preconditioner's).
-                sc = 1.0 / np.sqrt(np.maximum(np.abs(A_.diagonal()), 1e-300))
-                try:
-                    lu = _ScaledLU(spla.splu((sp.diags(sc) @ A_ @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
-                except RuntimeError:  # a zero pivot: the general factorisation instead
-                    lu = None
-            if lu is None:
-                lu = spla.splu(A_, permc_spec=(kr["ordering"] if kr["ordering"] not in (None, "symmetric") else None) or ("COLAMD" if self.nV else "MMD_AT_PLUS_A"))
+
+            def sparse():
+                lu = None
+                if kr["ordering"] == "symmetric":
+                    # The matrix is symmetric and quasi-definite (positive on T and psi, negative on V): scaled by
+                    # its diagonal it has an LDL^T for any symmetric ordering, and a fill-reducing one without
+                    # pivoting is far sparser than COLAMD on a wound stack, where the near field of a triangle spans
+                    # many turns (20 turns of the Pancake3D coil: 11 s against minutes; residual of a solve 2e-2,
+                    # which is a preconditioner's).
+                    sc = 1.0 / np.sqrt(np.maximum(np.abs(A_.diagonal()), 1e-300))
+                    try:
+                        lu = _ScaledLU(spla.splu((sp.diags(sc) @ A_ @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
+                    except RuntimeError:  # a zero pivot: the general factorisation instead
+                        lu = None
+                if lu is None:
+                    lu = spla.splu(A_, permc_spec=(kr["ordering"] if kr["ordering"] not in (None, "symmetric") else None) or ("COLAMD" if self.nV else "MMD_AT_PLUS_A"))
+                return lu
+
+            # the near field is dense enough on stacks and windings (23 % of n^2 on 8 tapes) that LAPACK's threaded
+            # dense factorisation beats serial SuperLU by 9-19x (``linalg.factor``); Cholesky where it is SPD (no
+            # potential V: the quasi-definite one has a negative block), LU if a pivot says it is not
+            lu = factorize(A_, sparse, spd=not self.nV and self._near_spd)
+            if getattr(lu, "kind", "") == "lu" and not self.nV:
+                self._near_spd = False  # it was not: do not try Cholesky again
             self._slu = [lu, dt, None]
             # what it cost and what an iteration with it costs, in multiply-adds (counted, not timed, so that a
             # run does not depend on the load of the machine): sum over the pivots of (column of L) x (row of U);
             # two triangular solves and one product with the compressed operator
-            self._lu_cost = float(np.diff(lu.L.indptr) @ np.bincount(lu.U.indices, minlength=N))
-            self._it_cost = 2.0 * (lu.L.nnz + lu.U.nnz) + self._op_cost
+            self._lu_cost, nnz_lu = factor_work(lu)
+            self._it_cost = 2.0 * nnz_lu + self._op_cost
             self._lu_waste = 0.0
             self.stats["factorisations"] += 1
 

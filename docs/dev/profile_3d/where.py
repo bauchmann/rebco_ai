@@ -71,6 +71,7 @@ def install(clock):
     from rebco_ai.em2d import model as m2
     from rebco_ai.em3d import compressed, field, mixed, operators, volume
     from rebco_ai.em3d import model as m3
+    from rebco_ai.linalg import factor as dense
     from rebco_ai.linalg import hmat, hmat_point
     from rebco_ai.thermal import fem
 
@@ -78,6 +79,9 @@ def install(clock):
     spla.splu = lambda *a, **k: _Factor(clock.timed(splu, "factorisation")(*a, **k), clock)
     sla.lu_factor = clock.timed(lu_factor, "factorisation")
     sla.lu_solve = clock.timed(lu_solve, "triangular")
+    clock.wrap(dense.DenseFactor, "__init__", "factorisation")  # the dense route of ``linalg.factor``; its inversion counts as factorisation
+    clock.wrap(dense.DenseFactor, "_invert", "factorisation")
+    clock.wrap(dense.DenseFactor, "solve", "triangular")
     clock.wrap(hmat_point.PointHMatrix, "apply", "far field")
     clock.wrap(hmat.KernelHMatrix, "apply", "far field")
     clock.wrap(hmat_point.PointHMatrix, "__init__", "set-up")
