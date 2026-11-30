@@ -573,3 +573,41 @@ def test_run_report_describes_the_iron(tmp_path):
     titles = [r["title"] for r in rec["results"]]
     assert "Field in the iron at the last time" in titles and any(t.startswith("Field map") for t in titles)
     assert all("Data" in s for s in rec["missing_sections"])  # the driver adds data files; the model fills the rest
+
+
+def test_iron_meshes_of_several_pieces_are_merged():
+    """``IronMesh.merge`` (0.92.0): the pieces of a yoke that do not touch, each meshed on its own, as one mesh.
+    Checked: counts and index shifts; one piece merged alone is that piece; ``regions="piece"`` numbers the
+    triangles by piece; and a coil between two end plates that mirror each other in z = 0 has a field that is
+    even in z for Bz and odd for Br to 1e-5 of its size (measured 3e-7: the two plates' meshes are translates of
+    each other, not mirror images, so their diagonals run the same way); with one plate alone the field is
+    not symmetric, by 3.2e-3 of its size (asserted above 1e-3: 10 000 times the tolerance above). A piece with a cut is refused."""
+    from rebco_ai.em2d import Model2D, Sheet
+    from rebco_ai.em2d.iron import Iron, IronMesh, axi_torus_mesh
+    from rebco_ai.materials.bh import BHCurve
+    from rebco_ai.materials.sheet import Ohmic
+
+    a, b = axi_torus_mesh(0.07, 0.10, 0.04, 0.06, nr=3, nz=4), axi_torus_mesh(0.07, 0.10, -0.06, -0.04, nr=3, nz=4)
+    both = IronMesh.merge([a, b])
+    assert len(both.p) == len(a.p) + len(b.p) and len(both.tri) == len(a.tri) + len(b.tri) and len(both.iface) == len(a.iface) + len(b.iface)
+    assert both.tri[len(a.tri) :].min() == len(a.p) and both.iface[len(a.iface) :].min() >= len(a.p)
+    one = IronMesh.merge([a])
+    assert np.array_equal(one.p, a.p) and np.array_equal(one.tri, a.tri) and np.array_equal(one.iface, a.iface)
+    assert list(np.unique(IronMesh.merge([a, b], regions="piece").region)) == [0, 1] and list(np.unique(both.region)) == [0]
+
+    def field(mesh):
+        m = Model2D([Sheet((-0.02, 0.05), (0.02, 0.05), Ohmic(1e-12), group=0, ne=16)], [dict(circuit=0, weight=1.0)], metric="axi",
+                    iron=Iron(mesh, BHCurve.linear(200.0), metric="axi"))  # fmt: skip
+        z = np.array([-0.03, 0.03, -0.01, 0.01])
+        return m.field_at(m.Uinc @ np.array([500.0]), z, np.full(4, 0.03))
+
+    bz, br = field(both)
+    scale = np.abs(bz).max()
+    assert abs(bz[0] - bz[1]) < 1e-5 * scale and abs(bz[2] - bz[3]) < 1e-5 * scale
+    assert abs(br[0] + br[1]) < 1e-5 * scale and abs(br[2] + br[3]) < 1e-5 * scale
+    bz1, _ = field(a)
+    assert abs(bz1[0] - bz1[1]) > 1e-3 * scale  # one plate alone: not symmetric (measured 3.2e-3)
+    with pytest.raises(NotImplementedError, match="cut"):
+        IronMesh.merge([IronMesh(a.p, a.tri, a.iface, cut=([0], [1]))])
+    with pytest.raises(ValueError):
+        IronMesh.merge([])

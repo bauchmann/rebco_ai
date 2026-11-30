@@ -4,6 +4,19 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.92.0 (`IronMesh.merge`; requests from the FCC-ee field models recorded)
+
+- New: `em2d.iron.IronMesh.merge([piece, piece, ...], regions=None | "piece")` joins the meshes of yoke pieces
+  that do not touch (each from `axi_torus_mesh`, say) into one. Pieces with `cut=` are refused; pieces that share
+  nodes or edges are not detected and give a wrong interface.
+- **Asked for by the FCC-ee field-model session on 0.80.0 and NOT done yet** (ROADMAP, "Requests of 2026-11-30"):
+  a documented prescribed-current source without a conductor law; the iron's reaction in `field_at` by a tree
+  and in threads (it measured 7 to 22 ms per point with iron in the axisymmetric metric on 0.80.0; the sheets'
+  part of `field_at` is a compiled parallel sum since 0.83.0, the iron's part is as it was); the field at points
+  that may lie inside the iron.
+- What exists for the first of these today: any law will do for a current that is only prescribed
+  (`Ohmic(1e-12)` is what the tests use), and `model.Uinc @ currents` is the state of uniform current per group.
+
 ## 0.91.0 (Project-Rat's MLFMM in process: `ext/rat`, the pipe as fallback)
 
 - **What was slow, in every version with `far="mlfmm"`:** each far-field product wrote n_img x M x 3 float64 to a

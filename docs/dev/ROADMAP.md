@@ -347,3 +347,18 @@ Not on the list: homogenised models ("a project apart"; the user is thinking of 
 - [ ] Cable generator: stack, Roebel, T², DTM, SCSC, oblong SCSC
 - [ ] Homogenised models for screening-current loss and field-quality distortion, 2D and 3D,
       validated against the resolved models; SCSC and oblong SCSC are the hard cases
+
+## Requests of 2026-11-30 from the FCC-ee MDI field models (IDEA detector solenoid, 2D axisymmetric with iron; toolkit 0.80.0)
+
+- [x] `IronMesh.merge` for a yoke of several pieces (0.92.0).
+- [ ] A documented way to build a prescribed-current source, axisymmetric and Cartesian, with iron and its iron
+      state, without a conductor law: sheets or a thick winding with a total current. (Today: any law, e.g.
+      `Ohmic(1e-12)`, and `model.Uinc @ currents` for the uniform state; `benchmarks.hts14.uniform_state` is not
+      public API.)
+- [ ] `Model2D.field_at` with iron: the iron's reaction by the tree or far-field expansion that
+      `field_derivatives` has, in threads. Measured by that session on 0.80.0: 7 ms per point at 400 points, 16 to
+      22 ms per point in batches of 4000, one core; a map of 30 000 points 8 minutes. To be re-measured on 0.83.0
+      or later, where the sheets' part is compiled and parallel.
+- [ ] The field at arbitrary points that may lie inside the iron: the FE field of the containing triangle,
+      flagged. `FieldMap` has the point location inside; it is not public.
+

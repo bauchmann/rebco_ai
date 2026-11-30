@@ -159,6 +159,27 @@ class IronMesh:
     The iron may consist of several disconnected pieces. ``region``: an integer per triangle (default 0) that
     ``Iron`` maps to a material: different steels, permanent magnets with their own magnetisation."""
 
+    @classmethod
+    def merge(cls, meshes, regions=None):
+        """One mesh of several pieces that do not touch (the plates and barrels of a yoke, each from
+        ``axi_torus_mesh`` or a generator of one's own): nodes, triangles, interface edges and held nodes joined,
+        the indices shifted. regions: None keeps each piece's own region numbers; "piece" numbers the triangles of
+        piece k with k, for a material per piece. Pieces with a ``cut`` (a sector of iron that goes all the way
+        round) are refused: their two faces belong to one piece, and joining says nothing about them.
+        The pieces must not share nodes or edges: an edge between two pieces would be an interface edge of both."""
+        meshes = list(meshes)
+        if not meshes:
+            raise ValueError("IronMesh.merge: no mesh given")
+        if any(m.cut is not None for m in meshes):
+            raise NotImplementedError("IronMesh.merge: a piece with cut= cannot be merged")
+        if regions not in (None, "piece"):
+            raise ValueError("IronMesh.merge: regions is None or 'piece'")
+        off = np.concatenate([[0], np.cumsum([len(m.p) for m in meshes])])
+        return cls(np.vstack([m.p for m in meshes]), np.vstack([m.tri + off[k] for k, m in enumerate(meshes)]),
+                   np.vstack([m.iface + off[k] for k, m in enumerate(meshes)]),
+                   dir_nodes=np.concatenate([m.dir_nodes + off[k] for k, m in enumerate(meshes)]).astype(int),
+                   region=np.concatenate([np.full(len(m.tri), k) if regions == "piece" else m.region for k, m in enumerate(meshes)]))  # fmt: skip
+
     def __init__(self, p, tri, iface, dir_nodes=(), region=None, cut=None):
         self.p = np.asarray(p, float)
         # cut: (nodes on one cut face, nodes on the other) of a sector of iron that goes all the way round: the
