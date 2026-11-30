@@ -355,7 +355,7 @@ Not on the list: homogenised models ("a project apart"; the user is thinking of 
       state, without a conductor law: sheets or a thick winding with a total current. (Today: any law, e.g.
       `Ohmic(1e-12)`, and `model.Uinc @ currents` for the uniform state; `benchmarks.hts14.uniform_state` is not
       public API.)
-- [ ] `Model2D.field_at` with iron: the iron's reaction by the tree or far-field expansion that
+- [x] (0.98.0: `pointsum2d.iron_axi_field`, compiled; 0.17 s against 5.6 to 6.6 s on a mock, the same field to 6e-10. No tree: the direct sum in threads is enough at these sizes.) `Model2D.field_at` with iron: the iron's reaction by the tree or far-field expansion that
       `field_derivatives` has, in threads. Measured by that session on 0.80.0: 7 ms per point at 400 points, 16 to
       22 ms per point in batches of 4000, one core; a map of 30 000 points 8 minutes. To be re-measured on 0.83.0
       or later, where the sheets' part is compiled and parallel.

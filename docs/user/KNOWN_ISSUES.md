@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.98.0 (the axisymmetric iron's reaction in `Model2D.field_at` is compiled: 37 times faster on a map)
+
+The FCC-ee IDEA session measured on 0.89.0 that the iron's reaction was 99.9 % of `field_at` in the
+axisymmetric metric: 47.9 s for 3478 points beside 1540 interface edges, 13.7 ms per point, on one core.
+
+- **Fixed:** `kernels.pointsum2d.iron_axi_field`, used by `field_at`. The single layer goes through the compiled
+  sum the sheets use; the double layer is summed compiled and in threads for every point and edge further apart
+  than 2.5 edge lengths, and by the old accurate routine (`ring.dl_linear_axi`) for the pairs that are closer.
+  On a mock of a detector magnet's yoke (2606 points, 316 interface edges): 0.17 s against 5.6 to 6.6 s, the
+  same field to 6e-10 of its largest value, points on the axis and next to the iron included.
+- **The two routes differ by up to 1.4e-9 relative, and the old one is the less exact:** its field moves by
+  9e-10 with its own internal difference step. A field map (`FieldMap`, still by the matrices) and `field_at`
+  therefore agree to 1e-8 where they agreed to 1e-9; the test that compares them says so.
+- `Iron.B_points` is unchanged (the aperture's harmonics use it), and so is `psi_at`, which still forms its
+  matrices.
+- Not changed: the iron's set-up (38 s for 1540 interface edges in that session's model) and its nonlinear solve.
+- Tried on the way and not kept (0.92.0): the old sum in threads, 2.4 times slower.
+
 ## 0.97.0 (`Model2D(source_only=True)`: a coil as a prescribed-current source, without an inductance matrix or a law)
 
 Asked for by the two FCC-ee field-model sessions (IDEA and ALLEGRO, on 0.80.0 and 0.89.0): a magnet whose

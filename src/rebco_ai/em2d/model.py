@@ -2212,6 +2212,7 @@ class Model2D:
         allowed (r = 0); there the field of ``aext`` is not added (it is formed as (1/r) d(r A)/dr). Inside the
         iron use ``iron.B_iron``.
 
+        The iron's part is compiled in both metrics (``pointsum2d.iron_cart_field``, ``iron_axi_field``).
         The sheets' part is a compiled parallel direct sum over the elements (``kernels.pointsum2d``): no
         matrix of points x elements is formed, and the cost is points x elements x images kernel evaluations
         spread over numba's threads. For the field's derivatives, ``field_derivatives``."""
@@ -2223,7 +2224,9 @@ class Model2D:
         if self.iron is not None:
             st = self._iron_for_post(x, t, iron_state)
             if self.metric.axisym:
-                bi1, bi2 = self.iron.B_points(st, pz, pr)
+                # compiled since 0.98.0 (the far pairs in threads, the near ones by ring.dl_linear_axi); the points x
+                # edges matrices of ``Iron.B_points`` were 99.9 % of a field map with iron
+                bi1, bi2 = pointsum2d.iron_axi_field(self.iron, st, pz, pr)
             else:
                 bi1, bi2, _ = pointsum2d.iron_cart_field(self.iron, [st], pz, pr)
                 bi1, bi2 = bi1[:, 0], bi2[:, 0]

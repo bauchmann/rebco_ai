@@ -245,3 +245,38 @@ def test_a_point_on_a_gauss_node_is_nan_not_zero():
     oz, _ = ring.field_matrix_axi(pz, pr, F, order=5)
     assert np.isnan(bz[0]) and np.isnan((oz @ K)[0])
     np.testing.assert_allclose(bz[1], (oz @ K)[1], rtol=1e-12)
+
+
+def test_axisymmetric_iron_reaction_at_points_compiled_against_the_matrices():
+    """``iron_axi_field`` (0.98.0) against ``Iron.B_points``, which forms the points x edges matrices with
+    ``ring.seg_field_axi`` and ``ring.dl_linear_axi``: a coil inside a barrel with two end plates (nonlinear
+    steel), points on the axis, in the bore, close to the iron (a twentieth of an edge from a plate) and outside
+    the yoke. Asked: 1e-7 of the largest reaction field (measured 6e-10, which is the OLD routine's own: its
+    differenced remainder moves by 9e-10 with its step, and at its better steps it is within 1e-10 of the
+    compiled sum on 2000 far pairs; the near pairs are the same routine in both). And the whole of
+    ``Model2D.field_at`` on that model equals sheets plus this."""
+    from rebco_ai.em2d import Model2D, Sheet
+    from rebco_ai.em2d.iron import Iron, IronMesh, axi_torus_mesh
+    from rebco_ai.kernels.pointsum2d import iron_axi_field
+    from rebco_ai.materials.bh import BHCurve
+
+    mesh = IronMesh.merge([axi_torus_mesh(0.40, 0.46, -0.3, 0.3, nr=3, nz=20), axi_torus_mesh(0.05, 0.46, 0.31, 0.37, nr=14, nz=3),
+                           axi_torus_mesh(0.05, 0.46, -0.37, -0.31, nr=14, nz=3)])  # fmt: skip
+    B = np.array([0.0, 0.5, 1.0, 1.5, 1.8, 2.0, 2.2])
+    H = np.array([0.0, 80.0, 250.0, 1500.0, 9000.0, 3.0e4, 1.6e5])
+    sheets = [Sheet((-0.26, 0.25 + 0.002 * k), (0.26, 0.25 + 0.002 * k), None, group=0, ne=40) for k in range(4)]
+    m = Model2D(sheets, [dict(circuit=0, weight=1.0)], metric="axi", iron=Iron(mesh, BHCurve(B, H), metric="axi"), source_only=True)
+    x = m.uniform_state([8e5])
+    st = m.iron_state(x)
+    rng = np.random.default_rng(4)
+    z = np.concatenate([np.linspace(-0.3, 0.3, 7), rng.uniform(-0.29, 0.29, 60), np.full(4, 0.3085), rng.uniform(-0.6, 0.6, 20)])
+    r = np.concatenate([np.zeros(7), rng.uniform(0.01, 0.38, 60), np.linspace(0.1, 0.4, 4), np.full(20, 0.6)])
+    ref = m.iron.B_points(st, z, r)
+    new = iron_axi_field(m.iron, st, z, r)
+    scale = max(np.abs(ref[0]).max(), np.abs(ref[1]).max())
+    assert scale > 0.01  # tesla: the yoke matters
+    assert np.abs(new[0] - ref[0]).max() < 1e-7 * scale and np.abs(new[1] - ref[1]).max() < 1e-7 * scale
+    bz, br = m.field_at(x, z, r, iron_state=st)
+    bs = Model2D(sheets, [dict(circuit=0, weight=1.0)], metric="axi", source_only=True).field_at(x, z, r)
+    assert np.abs(bz - bs[0] - new[0]).max() < 1e-12 * np.abs(bz).max() and np.abs(br - bs[1] - new[1]).max() < 1e-12 * np.abs(bz).max()
+    assert len(iron_axi_field(m.iron, st, np.zeros(0), np.zeros(0))[0]) == 0
