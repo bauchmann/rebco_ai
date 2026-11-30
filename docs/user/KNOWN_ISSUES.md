@@ -59,6 +59,9 @@ project, request 11d: 7.4 to 8.6 GB at 9 layers for 1.5 to 4.3 GB stored).
   **Its loss is not to be trusted yet:** on an endless tape of six filaments at 0.6 and 0.9 of Ic the filaments'
   currents are within 5 % of the resolved tape's, the loss 8 to 25 % high (`ANISOTROPIC_SHEET.md` section 15).
   Magnetisation loss in a field is unaffected (within 3 %, as before).
+- **Do not use it with transport current.** On the cable project's three layers (case D, 0.80.0) the loss with
+  the transport share is 30.65 J/m against 12.51 resolved, the transport part ten times too large; without
+  transport the same run is +0.16 %. Not understood (`ANISOTROPIC_SHEET.md` section 17).
 - A step whose residual is small and no longer falls is accepted and counted in `stats["stalled"]`: expect it on
   current plateaus with filaments near saturation. Until 0.78.0 such a step raised "no convergence".
 - Not built: an applied field with a gradient (`run` takes a uniform field).

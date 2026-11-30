@@ -408,3 +408,32 @@ difference (1.908 J/m resolved) is the number that isolates transport.
 
 **For the owner to agree:** that E1 is tried first as described, and E2 only on a written result of E1.
 
+## 17. Case D, run by the cable project on 0.80.0 (2026-11-30; its numbers)
+
+Three layers of its design S (18 tapes of five filaments, joined at the ends), the first ramp of an HTS14 turn in
+a uniform field to 13.44 T, 120 BDF2 steps, a Fleiter law at 20 K with the self field. Macro mesh: five columns
+per tape, 5760 triangles, 2321 unknowns, compressed; the resolved model has 16 128 triangles.
+
+| | resolved | sheet with cells | |
+|---|---|---|---|
+| **without transport current**, loss at the end of the ramp | 10.602 J/m | 10.619 J/m | **+0.16 %** (asked 5 %) |
+| the same along the ramp, at 111 / 334 / 667 / 1000 s | 1.864 / 5.030 / 7.624 / 9.303 | 1.825 / 4.982 / 7.593 / 9.296 | -2.1 / -1.0 / -0.4 / -0.1 % |
+| **with the transport share** (3955 A at the end) | 12.510 J/m | 30.652 J/m | **+145 %** |
+| the transport part alone (with minus without) | 1.908 J/m | 20.03 J/m | 10.5 times |
+
+The sheet's run without transport took 352 s on four threads with a peak of 0.67 GB.
+
+- **Case D passes without transport current and fails with it, by a factor of ten in the transport part.** That is
+  far beyond the 8 to 25 % of section 15. The excess starts near the middle of the ramp and grows as the current
+  rises and Kc falls with the field; in the resolved run the transport adds almost nothing until late.
+- **Not reproduced here and not understood.** With n = 30 a factor of ten is a 10 % error in a current against its
+  critical current, so it may be the weakness of section 15 on a case that runs closer to Ic, or the sharing of
+  the terminal current among the eighteen joined tapes being different in the sheet. Which, is not known; the
+  cable project has been asked for the strand currents, the filament currents of one tape and the largest
+  |K| / Kc of both runs.
+- **Until this is understood the sheet is not to be used with transport current.** The experiments of section 16
+  stand, but a reproduction on a small helical case comes first.
+- The moment the cable project read as 40 % high was a comparison of two different quantities (the resolved
+  model's record counts an endless filament's magnetisation at half); `StriatedSheet.moment(periodic_axis=)` is
+  the one to compare with `moment_periodic` (0.81.0). Its x component, 2 to 4 times low, is not explained.
+
