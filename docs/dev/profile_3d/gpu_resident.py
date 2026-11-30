@@ -6,6 +6,7 @@ what the transfers cost. A GPU job (``submit(gpus=1)``):
 
 Per size and kind, milliseconds per product (median of reps, the device synchronised):
     cpu        the compiled path on the job's threads
+    kernel     the GPU's H-matrix product: "batched" (blocks grouped by shape, until 0.XX.0) or "fused" (linalg.hmat_gpu)
     far-gpu    the far field on the GPU, its vector sent there and back at each product, the rest on the CPU
     resident   v to the GPU, the whole product there, the result back (what Mv / Lv cost a Newton iteration)
     on-device  the same without the two transfers (what a GMRES iteration's product costs)
@@ -51,7 +52,7 @@ def sheet(n):
     bend = lambda p: np.column_stack([p[:, 0], np.sin(p[:, 1] / 8.0) * 8.0, 8.0 * (1.0 - np.cos(p[:, 1] / 8.0)) + 0.1 * p[:, 0]])
     t0 = time.perf_counter()
     m = Model3D(rect_mesh(np.linspace(-1, 1, nx + 1), np.linspace(-6, 6, ny + 1), transform=bend), PowerLaw(KcConst(1.0), n=25.0, Ec=MU0), compress=dict(tol=1e-5))
-    return m, m.mesh.Ne, m.N + m.nt, time.perf_counter() - t0, m.Mv, m._Mv_resident, lambda: [H.to_device("gpu") for _, H, _ in m.cop.group.values()]
+    return m, m.mesh.Ne, m.N + m.nt, time.perf_counter() - t0, m.Mv, m._Mv_resident, lambda kernel: [H.to_device("gpu", kernel=kernel) for _, H, _ in m.cop.group.values()]
 
 
 def volume(n):
@@ -59,27 +60,32 @@ def volume(n):
     t0 = time.perf_counter()
     mesh = TetMesh(*box_tets(np.linspace(0, 0.3, k + 1), np.linspace(0, 0.3, k + 1), np.linspace(0, 0.02, 4)), 1.0 / 3.5e7)
     m = VolumeModel(mesh, compress=dict(tol=1e-5))
-    return m, mesh.Nt, mesh.ndof, time.perf_counter() - t0, m.Lv, m.op.apply_resident, lambda: m.op.H.to_device("gpu")
+    return m, mesh.Nt, mesh.ndof, time.perf_counter() - t0, m.Lv, m.op.apply_resident, lambda kernel: m.op.H.to_device("gpu", kernel=kernel)
 
 
-print(f"{'kind':7s} {'points':>8s} {'unknowns':>9s} {'set-up s':>9s} {'cpu ms':>8s} {'far-gpu':>8s} {'resident':>9s} {'on-device':>10s} {'transfer':>9s}  max rel. diff", flush=True)
+print(f"{'kind':7s} {'points':>8s} {'unknowns':>9s} {'set-up s':>9s} {'cpu ms':>8s} {'kernel':>8s} {'far-gpu':>8s} {'resident':>9s} {'on-device':>10s} {'transfer':>9s}  max rel. diff", flush=True)
+
+
 def row(kind, n):
     m, pts, nu, tsu, Mv, Mres, far_to_gpu = (sheet if kind == "sheet" else volume)(n)
     prod = m.Mv if kind == "sheet" else m.Lv
     v = np.random.default_rng(0).normal(size=nu)
     ref = Mv(v)
     t_cpu = med(lambda: Mv(v))
-    far_to_gpu()
-    y_far = Mv(v)
-    t_far = med(lambda: Mv(v))
-    m.make_resident("gpu")
-    y_res = prod(v)
-    t_res = med(lambda: prod(v))
-    vd = cupy.asarray(v)
-    t_dev = med(lambda: Mres(vd))
     t_tr = med(lambda: cupy.asnumpy(cupy.asarray(v)))
-    d = max(np.abs(y_far - ref).max(), np.abs(y_res - ref).max()) / np.abs(ref).max()
-    print(f"{kind:7s} {pts:8d} {nu:9d} {tsu:9.1f} {t_cpu:8.2f} {t_far:8.2f} {t_res:9.2f} {t_dev:10.2f} {t_tr:9.3f}  {d:.1e}", flush=True)
+    for kernel in ("batched", "fused"):
+        m.make_resident(None)
+        far_to_gpu(kernel)
+        y_far = Mv(v)
+        t_far = med(lambda: Mv(v))
+        m.make_resident("gpu")
+        y_res = prod(v)
+        t_res = med(lambda: prod(v))
+        vd = cupy.asarray(v)
+        t_dev = med(lambda: Mres(vd))  # noqa: B023
+        d = max(np.abs(y_far - ref).max(), np.abs(y_res - ref).max()) / np.abs(ref).max()
+        print(f"{kind:7s} {pts:8d} {nu:9d} {tsu:9.1f} {t_cpu:8.2f} {kernel:>8s} {t_far:8.2f} {t_res:9.2f} {t_dev:10.2f} {t_tr:9.3f}  {d:.1e}", flush=True)
+        cupy.get_default_memory_pool().free_all_blocks()
 
 
 for kind in kinds:

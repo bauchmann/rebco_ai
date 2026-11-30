@@ -10,7 +10,7 @@ Results: ../PERFORMANCE.md and ../../user/KNOWN_ISSUES.md.
     far=mlfmm nexp=6 li=0|1 prec=fp32|fp64 device=gpu    the far field by Project-Rat's MLFMM (D34)
     ftol=1e-6                                             GMRES tolerance of the frequency domain (default: the model's, 1e-8 or 1e-6 with far=mlfmm)
     save=out.npz                                          power, largest |J| and Bz on the lines, for comparing runs
-    device=gpu resident=0|1 gpu_min=...                   the H-matrix on a GPU: with the vectors resident there (0.XX.0) or only the far field
+    device=gpu resident=0|1 gpu_min=... kernel=fused|batched   the H-matrix on a GPU: vectors resident there (0.XX.0) or only the far field; its kernel
 """
 
 import os
@@ -39,7 +39,7 @@ else:
     p, t = box_tets(xe, xe, np.linspace(0.0, 0.019, nz + 1), keep=keep)
 mesh = TetMesh(p, t, 1.0 / team7.SIGMA, holes=[((0.072, 0.072, 0.0), (0.0, 0.0, 1.0))], verbose=True)
 cmp = dict(tol=float(opt.get("tol", 1e-6)), **({"device": opt["device"]} if "device" in opt else {}))
-cmp.update({k: (bool(int(opt[k])) if k == "resident" else int(opt[k])) for k in ("resident", "gpu_min") if k in opt})
+cmp.update({k: (bool(int(opt[k])) if k == "resident" else int(opt[k])) for k in ("resident", "gpu_min") if k in opt}, **({"gpu_kernel": opt["kernel"]} if "kernel" in opt else {}))
 if opt.get("far", "hmat") == "mlfmm":
     # Project-Rat's MLFMM as the far field (D34): far=mlfmm nexp=6 li=0|1 prec=fp32|fp64 device=gpu|cpu
     cmp.update(far="mlfmm", far_options=dict(num_exp=int(opt.get("nexp", 6)), large_ilist=int(opt.get("li", 0)), prec=opt.get("prec", "fp32")))

@@ -218,7 +218,7 @@ class Model3D:
         if self.compressed:
             opt = dict(compress)
             bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "needle_far", "device", "pc", "pc_tol", "pc_leaf", "far", "far_options", "far_points", "far_dtype",
-                              "resident", "gpu_min"}  # fmt: skip
+                              "resident", "gpu_min", "gpu_kernel"}  # fmt: skip
             if bad:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
             from ..linalg.device import choose_device
@@ -244,6 +244,7 @@ class Model3D:
                 # 2 sizes are all of the near field: 24 bytes each for a preconditioner of half a size)
                 self.cop = CompressedInductance(mesh, self.images, near_factor, self_term, sub_factor, pc_store=self.pc_factor, verbose=verbose, extruded=extruded, **opt)
             else:
+                opt.pop("gpu_kernel", None)  # the mixed operator's far fields take the default ("fused")
                 if opt.pop("far_points", 1) != 1:
                     raise NotImplementedError("compress=dict(far_points=...) is for sheets (not with volume=)")
                 self.cop = MixedCompressed(mesh, volume, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)

@@ -29,19 +29,20 @@ from . import operators
 from .operators import MU0
 
 
-def far_operator(far, X, images, sub=None, tol=1e-7, leaf=64, eta=1.5, threads=None, device=None, far_options=None, far_dtype=None):
+def far_operator(far, X, images, sub=None, tol=1e-7, leaf=64, eta=1.5, threads=None, device=None, far_options=None, far_dtype=None, gpu_kernel="fused"):
     """The far field of the point kernel on the points X with the images: ``PointHMatrix`` (far="hmat") or
     Project-Rat's MLFMM (far="mlfmm", ``linalg.mlfmm``, an option, never the default: DECISIONS D34,
     MLFMM_FARFIELD.md). The two have the same ``apply``, so the near correction made against the point kernel holds
     with either. far_options: for the MLFMM (rat, num_exp, large_ilist, prec, device); device defaults to "gpu".
-    far_dtype: storage of the H-matrix's low-rank factors (``PointHMatrix``; None: float32 where tol allows it, D40)."""
+    far_dtype: storage of the H-matrix's low-rank factors (``PointHMatrix``; None: float32 where tol allows it, D40).
+    gpu_kernel: the H-matrix's product on a GPU, "fused" or "batched" (``PointHMatrix.to_device``)."""
     if far == "mlfmm":
         from ..linalg.mlfmm import MlfmmPointOperator
 
         return MlfmmPointOperator(X, images, sub=sub, threads=threads, **{"device": device or "gpu", **(far_options or {})})
     if far != "hmat":
         raise ValueError(f"far is 'hmat' or 'mlfmm', not {far!r}")
-    return PointHMatrix(X, images, leaf=leaf, eta=eta, tol=tol, threads=threads, sub=sub, far_dtype=far_dtype).to_device(device)
+    return PointHMatrix(X, images, leaf=leaf, eta=eta, tol=tol, threads=threads, sub=sub, far_dtype=far_dtype).to_device(device, kernel=gpu_kernel)
 
 
 @nb.njit(parallel=True, cache=True)
@@ -306,7 +307,7 @@ class CompressedInductance:
     (``linalg.mlfmm``, a PROTOTYPE, MLFMM_FARFIELD.md), with ``far_options`` for it (rat, num_exp, prec, ...)."""
 
     def __init__(self, mesh, images, near_factor=4.0, self_term="exact", sub_factor=0.5, tol=1e-5, pc_store=2.0, threads=None, leaf=64, eta=1.5,
-                 verbose=False, chunk=4000, extruded=False, needle_far=0, device=None, far="hmat", far_options=None, far_points=1, far_dtype=None):  # fmt: skip
+                 verbose=False, chunk=4000, extruded=False, needle_far=0, device=None, far="hmat", far_options=None, far_points=1, far_dtype=None, gpu_kernel="fused"):  # fmt: skip
         t0 = time.time()
         self.device = device
         self.far = far
@@ -314,7 +315,7 @@ class CompressedInductance:
 
         def far_field(imgs, sub):
             return far_operator(far, mesh.cent, imgs, sub=sub, tol=tol, leaf=leaf, eta=eta, threads=threads, device=device, far_options=far_options,
-                                far_dtype=far_dtype)
+                                far_dtype=far_dtype, gpu_kernel=gpu_kernel)
 
         self.mesh, self.images = mesh, images
         Ne, diam = mesh.Ne, mesh.diam

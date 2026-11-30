@@ -100,3 +100,28 @@ def test_gpu_below_the_size_gate_runs_on_the_cpu():
     assert small._res is None and small.op.H.device is None and "gpu_min" in small.device_note
     assert device.choose_device("gpu", 10**6) == ("gpu", None) and device.choose_device(None, 10) == (None, None)
     assert device.choose_device("gpu", 100, gpu_min=50)[0] == "gpu" and device.choose_device("batched", 1)[0] == "batched"
+
+
+@pytest.mark.gpu
+def test_fused_gpu_product_is_the_compiled_one():
+    """``to_device("gpu")``'s fused kernels (``linalg.hmat_gpu``) against the compiled CPU product: free space and a
+    symmetric periodic image set (blocks stored once, transposed on the fly), float32 and float64 factors, 1 and 3
+    columns. Atomic sums: equal to rounding, 1e-12 of the largest entry."""
+    if not _gpu():
+        pytest.skip("no GPU")
+    from rebco_ai.linalg.hmat_point import PointHMatrix, periodic_images
+
+    rng = np.random.default_rng(3)
+    X = rng.uniform(size=(6000, 3)) * [1.0, 1.0, 0.1]
+    for images in (None, periodic_images(1.0, 2, axis=0)):
+        for fd in ("float32", "float64"):
+            H = PointHMatrix(X, images, tol=1e-5, far_dtype=fd)
+            Q = rng.normal(size=(len(X), 3))
+            ref = H.apply(Q)
+            H.to_device("gpu")
+            assert H._fused is not None and "fused" in H.info()["device"]
+            for q, r in ((Q, ref), (Q[:, 0], ref[:, 0])):
+                np.testing.assert_allclose(H.apply(q), r, rtol=0, atol=1e-12 * np.abs(r).max())
+                np.testing.assert_allclose(H.apply_resident(device.Backend("gpu").to(q)).get(), r, rtol=0, atol=1e-12 * np.abs(r).max())
+            H.to_device("gpu", kernel="batched")
+            np.testing.assert_allclose(H.apply(Q), ref, rtol=0, atol=1e-12 * np.abs(ref).max())
