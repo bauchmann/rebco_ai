@@ -4,6 +4,26 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.81.0 (the preconditioner's near matrix of a compressed `Model3D` no longer costs gigabytes to build)
+
+- **What was wrong, in every version with `compress=`:** `CompressedInductance.near_matrix` summed the pairs
+  image by image into one matrix, made it symmetric and multiplied it whole by the maps to the unknowns; and in
+  0.80.0's first rework it added each block's product to the result one at a time, reallocating the whole
+  result about 250 times. On the cable project's 9 layers (48 384 triangles) that stage raised the process's
+  memory by 1.67 GB for a matrix of 9.3 M entries (its measurement with 0.80.0's record). On a mock of 30 240
+  triangles with 35.5 M kept pairs the process went from 3.7 to 7.0 GB during the call and kept 6.7 GB after it.
+- **Now:** the pairs go through the products a block at a time and the products are added a few at a time; the
+  symmetric part is taken after the products, in place. The same matrix to rounding (4e-16; tested against the
+  old routine on plain, periodic, mirrored and sector images). On that mock the call raises the process by 1.0 GB
+  instead of 3.3 GB and takes 2 s instead of 7 s; the whole set-up of the model peaks at 4.4 GB instead of 6.7
+  to 7.2 GB and takes 52 s instead of 82 to 93 s.
+- **Not addressed, from the cable project's record:** 3.2 GB more after the build, for the preconditioner's
+  factorisation and the field evaluation at 16 threads; and the integration of the near pairs itself (1.6 GB at
+  its 9 layers), which holds the kept pairs at 24 bytes each.
+- Memory numbers here are the process's resident memory on macOS, which counts pages the allocator has freed
+  and not yet returned: a rise that is kept after a call need not be in use. The cable project's "peak
+  footprint" is the stricter number.
+
 ## 0.80.0 (the build of the compressed 3D inductance holds less; `info()["peak_rss_mb"]` says where a peak is)
 
 The set-up of `Model3D(compress=...)` needed several times the memory of the operator it leaves behind (cable

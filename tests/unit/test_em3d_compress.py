@@ -207,3 +207,33 @@ def test_build_of_the_near_part_symmetrises_in_place_and_reports_its_memory():
         assert abs(Cc - Cc.T).max() == 0.0
     rss = list(C.info()["peak_rss_mb"].values())
     assert len(rss) == 4 and rss == sorted(rss) and rss[0] > 10 and C.info()["preconditioner_pairs"] > 0
+
+
+def test_near_matrix_block_by_block_is_the_matrix_made_whole():
+    """0.81.0: ``near_matrix`` sends the kept pairs through the products with the maps to the unknowns a block at
+    a time and takes the symmetric part afterwards, where it formed the whole pair matrix first. Against that
+    construction written out here with scipy (sum over the images, symmetric part, self terms, two products):
+    1e-13 of the largest entry (measured 4e-16), with periodic images, with and without the shift. Not covered
+    by this test: several blocks (the strip's pairs fit in one) and a sector's rotated images, whose cross terms
+    between components were compared with the old routine by hand at the change (the same 2e-16)."""
+    import scipy.sparse as sp
+
+    make, imgs = CASES["periodic strip"]
+    mesh, img = make(), operators.Images(imgs)
+    C = CompressedInductance(mesh, img, tol=1e-6)
+    Ne, A, diam = mesh.Ne, mesh.area, mesh.diam
+    for pcf, shift in ((2.0, True), (1.0, False)):
+        ref = sp.csr_matrix((mesh.N, mesh.N))
+        for _C, _H, cs in C.group.values():
+            Pn = sp.csr_matrix((Ne, Ne))
+            for m, (I, J, ex, d) in enumerate(C.pairs):
+                rc = pcf * np.maximum(diam[I], diam[J])
+                k = d < rc
+                Pn = Pn + sp.coo_matrix((img.W[cs[0], m] * (ex[k] - (A[I[k]] * A[J[k]] / rc[k] if shift else 0.0)), (I[k], J[k])), shape=(Ne, Ne)).tocsr()
+            Pn = Pn + sp.diags(img.W[cs[0], img.idm] * (C.selfv - (A * A / (pcf * diam) if shift else 0.0)))
+            Pn = 0.5 * (Pn + Pn.T)
+            for c in cs:
+                ref = ref + C.WcT[c] @ Pn @ C.Wc[c]
+        ref = MU0 / (4.0 * np.pi) * ref
+        got = C.near_matrix(pcf, shift)
+        assert abs(got - ref).max() < 1e-13 * abs(ref).max()

@@ -461,30 +461,61 @@ class CompressedInductance:
         WcT = self.WcT if S is None else {c: S[c].T.tocsr() for c in self.comps}
         n = mesh.N if S is None else S[self.comps[0]].shape[1]
         out = sp.csr_matrix((n, n))
+
+        def congruence(terms, weights, block=1_000_000):
+            """sum over ``terms`` = [(left, right, sign)] of sign x left @ Pn @ right with Pn = sum over the images of weight x (exact - shift) on the kept pairs within
+            pc_factor sizes, WITHOUT forming Pn: a block of pairs at a time goes through the two products and is
+            added to the result. (Until 0.80.0 Pn was summed image by image, made symmetric and multiplied whole:
+            180 bytes per entry of the result on a cable, 1.7 GB for 9.3 M entries.)"""
+            acc, pending, held = sp.csr_matrix((n, n)), [], 0
+
+            def merge():
+                # the blocks' products are added to the result a few at a time: one sum per block reallocated the
+                # whole result 250 times on a cable, and the process kept 3 GB of it
+                nonlocal acc, held
+                while len(pending) > 1:
+                    pending[:] = [pending[q] + pending[q + 1] if q + 1 < len(pending) else pending[q] for q in range(0, len(pending), 2)]
+                if pending:
+                    acc = acc + pending.pop()
+                held = 0
+
+            for m, (I, J, ex, d) in enumerate(self.pairs):
+                if weights[m] == 0.0:
+                    continue
+                for a0 in range(0, len(I), block):
+                    Ib, Jb = I[a0 : a0 + block], J[a0 : a0 + block]
+                    rc = pc_factor * np.maximum(diam[Ib], diam[Jb])
+                    k = np.nonzero(d[a0 : a0 + block] < rc)[0]
+                    if not len(k):
+                        continue
+                    Ik, Jk = Ib[k], Jb[k]
+                    v = weights[m] * (ex[a0 : a0 + block][k] - (A[Ik] * A[Jk] / rc[k] if shift else 0.0))
+                    Pb = sp.coo_matrix((v, (Ik, Jk)), shape=(Ne, Ne)).tocsr()
+                    for left, right, sg in terms:
+                        Z = left @ (Pb @ right)
+                        pending.append(Z if sg == 1.0 else sg * Z)
+                        held += Z.nnz
+                    if held > max(2 * acc.nnz, 4_000_000):
+                        merge()
+            merge()
+            return acc
+
         for _C, _H, cs in self.group.values():
             c0 = cs[0]
-            Pn = sp.csr_matrix((Ne, Ne))
-            for m, (I, J, ex, d) in enumerate(self.pairs):
-                rc = pc_factor * np.maximum(diam[I], diam[J])
-                k = d < rc
-                vals = ex[k] - (A[I[k]] * A[J[k]] / rc[k] if shift else 0.0)
-                Pn = Pn + sp.coo_matrix((img.W[c0, m] * vals, (I[k], J[k])), shape=(Ne, Ne)).tocsr()
-            sv = self.selfv - (A * A / (pc_factor * diam) if shift else 0.0)
-            Pn = Pn + sp.diags(img.W[c0, img.idm] * sv)
-            Pn = 0.5 * (Pn + Pn.T)
+            sv = sp.diags(img.W[c0, img.idm] * (self.selfv - (A * A / (pc_factor * diam) if shift else 0.0)))
+            X = congruence([(WcT[c], Wc[c], 1.0) for c in cs], img.W[c0]).tocsr()
+            # the symmetric part of Pn, taken after the products (W^T (Pn + Pn^T) W / 2 = (X + X^T) / 2), in place
+            X.sort_indices()
+            if _symmetric_pattern(X.indptr, X.indices):
+                _symmetrise_csr(X.indptr, X.indices, X.data)
+            else:
+                X = (0.5 * (X + X.T)).tocsr()
+            out = out + X
+            del X
             for c in cs:
-                out = out + WcT[c] @ Pn @ Wc[c]
+                out = out + WcT[c] @ sv @ Wc[c]
         for _C, _H, pairs, wk in self.cross:
-            Pn = sp.csr_matrix((Ne, Ne))
-            for m, (I, J, ex, d) in enumerate(self.pairs):
-                if wk[m] == 0.0:
-                    continue
-                rc = pc_factor * np.maximum(diam[I], diam[J])
-                k = d < rc
-                vals = ex[k] - (A[I[k]] * A[J[k]] / rc[k] if shift else 0.0)
-                Pn = Pn + sp.coo_matrix((wk[m] * vals, (I[k], J[k])), shape=(Ne, Ne)).tocsr()
-            for c, d_, sg in pairs:
-                out = out + sg * (WcT[c] @ Pn @ Wc[d_])
+            out = out + congruence([(WcT[c], Wc[d_], sg) for c, d_, sg in pairs], wk)
         if self.cross:
             out = 0.5 * (out + out.T)  # the pair rule is not symmetric to rounding, and the factorisation assumes it
         return (MU0 / (4.0 * np.pi) * out).tocsr()
