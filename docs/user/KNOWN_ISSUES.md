@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.99.0 (the field for Kc(B) on the GPU: 10-71x faster alone, the stack run 1.76x faster than 0.93.0's GPU path)
+
+- **With `compress=dict(device="gpu")`, `SheetField.at_centroids` (Kc(B)) now runs on the GPU by default**
+  (`em3d.field_gpu`, four fused CUDA kernels). `field=dict(device=None)` keeps it on the CPU, and
+  `field=dict(device="gpu")` puts it there without a compressed operator on the GPU.
+- Measured on an lxplus H100 NVL node against its 8 cores (`PERFORMANCE.md` "SheetField on the GPU"):
+  - the field alone: 18 against 1.7 ms at 5184 triangles of a stack, 1262 against 17.7 ms at 102 400;
+  - the stack (`time_stack.py N=8 nu=20 nz=20`, 6400 triangles): 21.0 s against 37.0 s for the 0.93.0 GPU path and
+    64.1 s on the CPU, with the same loss and Newton, GMRES and field-evaluation counts.
+- **Accuracy.** The GPU's walk makes the CPU walk's decisions, so B agrees to rounding (2e-15 to 6e-15) on the strip
+  and on small stacks. Where an opening test sits on its threshold, the GPU and the CPU decide it differently: up to
+  1.3e-5 of the largest field on stacks of 9e3 to 1e5 triangles. The CPU field itself moves by 2.4e-5 when θ
+  changes by one part in 1e12, so this is the tree's own reproducibility at θ = 0.1, not an error of the GPU.
+  Float32 was not tried.
+- **Size gate:** below `field.FIELD_GPU_MIN` (4000 triangles) the field stays on the CPU, and the field's
+  `device_note` says so. `field=dict(gpu_min=...)` changes it.
+- **`at_points` stays on the CPU** (field maps, harmonics, the iron's boundary points).
+- **On x86_64 (lxplus, 8 threads) a CPU run is not reproducible to the last digits from one run to the next.** On a
+  small Kim run, two runs of the same case in one process differed by up to 5.9e-7 in the loss and by 1 GMRES
+  iteration. A GPU run, or the host version of the GPU walk (`device="batched"`, a test path), differs from a CPU run
+  by about the same: 7.8e-8 to 5.6e-7. On ARM the CPU and batched runs are the same to the bit. Compare runs to a
+  few 1e-7, not closer.
+- The CPU path is unchanged.
 ## 0.98.0 (the axisymmetric iron's reaction in `Model2D.field_at` is compiled: 37 times faster on a map)
 
 The FCC-ee IDEA session measured on 0.89.0 that the iron's reaction was 99.9 % of `field_at` in the
@@ -113,7 +136,7 @@ inductance products 12 %.
     fused kernel) and 41 % of SCSC's;
   - `MixedCompressed` (sheets with a volume conductor): far field only, as before;
   - the MLFMM far field (`far="mlfmm"`): through the host;
-  - `SheetField` (Kc(B)) and the conductor law: CPU.
+  - `SheetField` (Kc(B)) and the conductor law: CPU (the field moved to the GPU in 0.99.0).
 - The CPU path is unchanged.
 
 ## 0.92.0 (`IronMesh.merge`; requests from the FCC-ee field models recorded)

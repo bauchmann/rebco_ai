@@ -33,6 +33,12 @@ from .operators import Images
 
 MU0 = 4e-7 * np.pi
 
+# Below this many triangles ``SheetField(device="gpu")`` evaluates at_centroids on the CPU. Measured on an lxplus H100
+# NVL node against its 8 cores (job 20261130_215654_p2_field_bench2_1a2742, PERFORMANCE.md "SheetField on the GPU"):
+# the GPU is ahead at every size measured, 5.3x at 5000 triangles of a strip and 10.4x of a stack, with a floor of
+# about 1.2 ms. 4000 is the operator's GPU_MIN_POINTS too, so the two move together; below 5000 was not measured.
+FIELD_GPU_MIN = 4_000
+
 
 def _build_tree(Y, leaf):
     """Binary tree by median splits along the longest extent. Returns perm, start, end, children per node
@@ -707,9 +713,12 @@ class SheetField:
     points_theta: the opening angle of the tree of ``at_points`` (0.85.0), whose cells carry moments to third
     order. 0.05 (default): 1.4e-8 to 4.3e-8 of the largest field from the direct sum on the test sheets, 1.7e-7 to
     3.4e-7 on a 16-tape stack with random currents; 0.1: 1.2e-5 there at half the cost (KNOWN_ISSUES 0.85.0).
+    device: "gpu" evaluates ``at_centroids`` with CUDA kernels (``field_gpu``, the same walk and the same near
+    pairs, equal to the CPU's to rounding), on the CPU below ``gpu_min`` triangles (default ``FIELD_GPU_MIN``;
+    ``device_note`` says so); "batched" the GPU's algorithm on the host (a test). ``at_points`` stays on the CPU.
     """
 
-    def __init__(self, mesh, images=None, near_factor=4.0, leaf=24, theta=0.1, needle_far=0, needle_reach=0.375, chunk_pairs=2_000_000, near_build="compiled", far_points=1, points_theta=0.05):
+    def __init__(self, mesh, images=None, near_factor=4.0, leaf=24, theta=0.1, needle_far=0, needle_reach=0.375, chunk_pairs=2_000_000, near_build="compiled", far_points=1, points_theta=0.05, device=None, gpu_min=None):
         img = images if isinstance(images, Images) else Images(images)
         self.mesh, self.img, self.near_factor, self.theta = mesh, img, float(near_factor), float(theta)
         self.points_theta = float(points_theta)
@@ -762,6 +771,19 @@ class SheetField:
         else:
             raise ValueError(f"near_build is 'compiled' or 'numpy', not {near_build!r}")
         self.t_near = time.perf_counter() - t0
+        # at_centroids on a device (``field_gpu``): "gpu" above gpu_min triangles (default FIELD_GPU_MIN), "batched"
+        # the same walk on the host (a test); None the compiled CPU path
+        self.device, self.device_note, self._dev = device, None, None
+        if device == "gpu":
+            from ..linalg.device import choose_device
+
+            self.device, self.device_note = choose_device(device, Ne, FIELD_GPU_MIN if gpu_min is None else gpu_min)
+        elif device not in (None, "batched"):
+            raise ValueError(f"device is None, 'gpu' or 'batched', not {device!r}")
+        if self.device is not None:
+            from .field_gpu import CentroidField
+
+            self._dev = CentroidField(self, self.device)
 
     def _near_compiled(self, reach, thr, sptr, Ys, Ws, A0, A1):
         """The near pairs in two compiled passes, parallel over the targets (0.64.0): count per target, then the
@@ -852,6 +874,8 @@ class SheetField:
 
     def at_centroids(self, K):
         """B (Ne, 3) in tesla at the centroids for the sheet current densities K (Ne, 3) in A/m."""
+        if self._dev is not None:
+            return self._dev(K)
         K = np.asarray(K, float)
         Cp = self._sources(K)
         _moments(self.Yp, Cp, self.st, self.en, self.cen, self.J0, self.J1)
@@ -944,4 +968,4 @@ class SheetField:
 
     def info(self):
         return dict(near_factor=self.near_factor, theta=self.theta, near_pairs=int(self.n_near), tree_nodes=len(self.st), far_points=self.far_points, needle_far=self.needle_far, needles=self.n_needles,
-                    megabytes=round(self.megabytes(), 1))  # fmt: skip
+                    megabytes=round(self.megabytes(), 1), device=self.device)  # fmt: skip
