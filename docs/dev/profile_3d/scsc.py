@@ -4,6 +4,7 @@ without bridges, against the values of the source.
     python scsc.py tau [cf=4] [ns=48] [rg=2.6e-3] [bridges=31] small-signal sweep at 0.15 mT, Debye fit
     python scsc.py ac B=0.05 [f=65.44] [cf=4] [ns=48] [rg=...] [steps=160] [newton=primal] [n=15] [device=gpu]
                                                                 1.25 periods, loss of the last full period
+                                       [resident=0|1] [gpu_min=...]   with device=gpu: the vectors on the GPU (0.XX.0) or only the far field
 
 rg: sheet resistance of the grooves (ohm). steps: per period. bridges: the sample with bridges every 31, 21 or
 11 mm (its period is 7, 3 or 5 pitches; the loss readings are those of the sample without). Results: ../PERFORMANCE.md, KNOWN_ISSUES 0.35.0.
@@ -26,6 +27,8 @@ sample = float(opt["bridges"]) * 1e-3 if "bridges" in opt else None  # bridges=3
 # device=gpu: the far field on a GPU; tol=: the H-matrix tolerance (1e-7, the default; MLFMM_FARFIELD.md section 4)
 # far=mlfmm [nexp=6] [prec=fp32]: Project-Rat's MLFMM for the far field (linalg.mlfmm, a prototype; run through with_rat.py)
 compress = dict(tol=float(opt.get("tol", 1e-7)), **({"device": opt["device"]} if "device" in opt else {}), **({"far": opt["far"], "far_options": dict(num_exp=int(opt.get("nexp", 6)), prec=opt.get("prec", "fp32"), device=opt.get("device", "gpu"))} if opt.get("far") == "mlfmm" else {})) if ("device" in opt or "tol" in opt or "far" in opt) else None
+if compress is not None:  # resident=0: only the far field on the GPU (the path until 0.XX.0); gpu_min=: the size gate (linalg.device)
+    compress.update({k: (bool(int(opt[k])) if k == "resident" else int(opt[k])) for k in ("resident", "gpu_min") if k in opt})
 model, info = scsc.build(cf=cf, ns=ns, groove_resistance=rg, sample=sample, n=float(opt.get("n", scsc.N_VALUE)), compress=compress)
 L = info["period"]
 print(f"{model.mesh.Ne} triangles, {model.N} unknowns, set-up {time.perf_counter() - t0:.1f} s, {model.cop.megabytes():.0f} MB; "
@@ -52,5 +55,5 @@ else:
         meas = scsc.measured_loss(Bm, f)
     except KeyError:
         meas = float("nan")
-    print(f"B {Bm * 1e3:g} mT, f {f:g} Hz: loss {Q:.4e} J/m per cycle (reading of the measurement {meas:.3e}: {Q / meas - 1:+.1%}); "
+    print(f"B {Bm * 1e3:g} mT, f {f:g} Hz: loss {Q:.10e} J/m per cycle (reading of the measurement {meas:.3e}: {Q / meas - 1:+.1%}); "
           f"run {time.perf_counter() - t1:.0f} s, {model.stats}, rejected {model.nrej}")  # fmt: skip

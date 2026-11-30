@@ -19,7 +19,7 @@ import numpy as np
 from scipy.linalg import solve_triangular
 
 
-def fgmres(op, pre, b, eta=1e-6, m=40, atol=0.0):
+def fgmres(op, pre, b, eta=1e-6, m=40, atol=0.0, xp=np):
     """Solve A y = b by flexible GMRES from a zero start, without restart.
 
     op(v): A v, in double precision.  pre(v): an approximation of inv(A) v; any precision, need not be linear.
@@ -30,18 +30,21 @@ def fgmres(op, pre, b, eta=1e-6, m=40, atol=0.0):
     must act on it (a discarded flag is how an inexact correction goes unnoticed).
     Arnoldi with two Gram-Schmidt passes, so the recursive residual is the true one to rounding.
     Memory: 2 (m + 1) vectors.
+    xp: the array library of b, the Krylov vectors, op and pre (numpy; cupy to keep them on a GPU, where pre is the
+    caller's wrapper of a host solve). The small Hessenberg problem stays on the host either way; y is in xp.
     """
     n = len(b)
-    beta = float(np.linalg.norm(b))
+    beta = float(xp.linalg.norm(b))
     if beta == 0.0:
-        return np.zeros(n), 0, True, 0.0
+        return xp.zeros(n), 0, True, 0.0
     if not np.isfinite(beta):
-        return np.full(n, np.nan), 0, False, np.nan
+        return xp.full(n, np.nan), 0, False, np.nan
     target = max(eta * beta, atol)
     if beta <= atol:
-        return np.zeros(n), 0, True, 1.0
-    V = np.empty((m + 1, n))
-    Z = np.empty((m, n))
+        return xp.zeros(n), 0, True, 1.0
+    host = np.asarray if xp is np else xp.asnumpy
+    V = xp.empty((m + 1, n))
+    Z = xp.empty((m, n))
     H = np.zeros((m + 1, m))
     cs = np.empty(m)
     sn = np.empty(m)
@@ -59,10 +62,10 @@ def fgmres(op, pre, b, eta=1e-6, m=40, atol=0.0):
         h2 = Vk @ w
         w -= h2 @ Vk
         h += h2
-        hn = float(np.linalg.norm(w))
+        hn = float(xp.linalg.norm(w))
         if not np.isfinite(hn):
-            return np.full(n, np.nan), k + 1, False, np.nan
-        H[: k + 1, k] = h
+            return xp.full(n, np.nan), k + 1, False, np.nan
+        H[: k + 1, k] = host(h)
         for i in range(k):  # the previous Givens rotations, then a new one
             a = cs[i] * H[i, k] + sn[i] * H[i + 1, k]
             H[i + 1, k] = -sn[i] * H[i, k] + cs[i] * H[i + 1, k]
@@ -82,6 +85,6 @@ def fgmres(op, pre, b, eta=1e-6, m=40, atol=0.0):
             break
         V[k + 1] = w / hn
     if kk == 0:
-        return np.zeros(n), 0, False, 1.0
+        return xp.zeros(n), 0, False, 1.0
     c = solve_triangular(H[:kk, :kk], g[:kk], check_finite=False)
-    return c @ Z[:kk], kk, ok, abs(g[kk]) / beta
+    return (c if xp is np else xp.asarray(c)) @ Z[:kk], kk, ok, abs(g[kk]) / beta

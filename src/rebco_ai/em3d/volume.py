@@ -443,6 +443,29 @@ class VolumeInductance:
         out = MU0 / (4.0 * np.pi) * sum(WT @ PQ[:, c * k : (c + 1) * k] for c, WT in enumerate(self.WT))
         return out[:, 0] if one else out
 
+    def resident(self, backend):
+        """The operator's parts on ``backend`` (``linalg.device.Backend``), made once. Returns self."""
+        if getattr(self, "_res", None) is not None and self._res["backend"] is backend:
+            return self
+        from ..linalg.device import resident_far
+
+        self._res = dict(backend=backend, C=backend.csr(self.C), far=resident_far(self.H, backend), vol=backend.to(self.mesh.vol)[:, None],
+                         W=[backend.csr(W) for W in self.W], WT=[backend.csr(WT) for WT in self.WT])  # fmt: skip
+        return self
+
+    def apply_resident(self, x):
+        """``apply`` for x (ndof,) or (ndof, k) on the backend of ``resident``; the result stays there."""
+        self.n_matvec += 1
+        r = self._res
+        xp, v = r["backend"].xp, r["vol"]
+        one = x.ndim == 1
+        X = x[:, None] if one else x
+        k = X.shape[1]
+        Q = xp.hstack([W @ X for W in r["W"]])
+        PQ = v * r["far"](xp.ascontiguousarray(Q * v)) + r["C"] @ Q
+        out = MU0 / (4.0 * np.pi) * sum(WT @ xp.ascontiguousarray(PQ[:, c * k : (c + 1) * k]) for c, WT in enumerate(r["WT"]))
+        return out[:, 0] if one else out
+
     def megabytes(self):
         return self.H.info()["megabytes"] + (self.C.data.nbytes + self.C.indices.nbytes + self.Lnear.data.nbytes + self.Lnear.indices.nbytes) / 1e6
 
@@ -482,8 +505,18 @@ class VolumeModel:
         self.mesh, self.n = mesh, mesh.ndof
         self.R = mesh.R()
         self.compressed = compress is not None
+        self._res, self.device_note = None, None
         if self.compressed:
-            self.op = VolumeInductance(mesh, nq=nq, **dict(compress))
+            from ..linalg.device import choose_device
+
+            opt = dict(compress)
+            resident, gpu_min = opt.pop("resident", None), opt.pop("gpu_min", None)
+            if opt.get("far", "hmat") == "hmat":  # the MLFMM keeps its own device and has no size gate
+                opt["device"], self.device_note = choose_device(opt.get("device"), mesh.Nt, gpu_min)
+            self.op = VolumeInductance(mesh, nq=nq, **opt)
+            dev = opt.get("device") if opt.get("far", "hmat") == "hmat" else None
+            if dev in ("gpu", "batched") and (resident if resident is not None else dev == "gpu"):
+                self.make_resident(dev)
             self.L = None
         else:
             self.L = inductance_dense(mesh, near_factor=near_factor, nq=nq)
@@ -507,7 +540,22 @@ class VolumeModel:
         # factorisations on that case against 7 with 3, for 2 % more iterations (10: 4, and 8 % more).
         self.refactor = 3.0
 
+    def make_resident(self, kind):
+        """Keep the vectors on a device ("gpu", or "batched": numpy) through the products and GMRES from now on;
+        None: the host again. The far field must be on the same device (``compress=dict(device=kind)``)."""
+        if kind is None:
+            self._res = None
+            return
+        from ..linalg.device import Backend
+
+        be = Backend(kind)
+        self.op.resident(be)
+        self._res = dict(backend=be, R=be.csr(self.R))
+
     def Lv(self, v):
+        if self._res is not None:
+            be = self._res["backend"]
+            return be.host(self.op.apply_resident(be.to(np.asarray(v, dtype=float))))
         return self.op.apply(v) if self.compressed else self.L @ v
 
     def linked_flux(self, B=None, source_currents=None):
@@ -564,7 +612,16 @@ class VolumeModel:
         if not self.compressed:
             return np.linalg.solve(self.R.toarray() + 1j * w * self.L, rhs)
         lu = _spd_factor(self.R + w * self.op.Lnear)
-        A = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: self.R @ v + 1j * w * (self.op.apply(np.ascontiguousarray(v.real)) + 1j * self.op.apply(np.ascontiguousarray(v.imag))))
+        if self._res is not None:  # both parts of v in one product on the device, one transfer each way
+            be = self._res["backend"]
+
+            def Lc(v):
+                Y = be.host(self.op.apply_resident(be.to(np.column_stack([v.real, v.imag]))))
+                return Y[:, 0] + 1j * Y[:, 1]
+
+            A = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: self.R @ v + 1j * w * Lc(v))
+        else:
+            A = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: self.R @ v + 1j * w * (self.op.apply(np.ascontiguousarray(v.real)) + 1j * self.op.apply(np.ascontiguousarray(v.imag))))
         M = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: lu.solve(np.ascontiguousarray(v.real)) + 1j * lu.solve(np.ascontiguousarray(v.imag)))
         it = [0]
         x, info = spla.gmres(A, rhs, M=M, rtol=tol, atol=0.0, restart=100, maxiter=20, callback=lambda _: it.__setitem__(0, it[0] + 1), callback_type="pr_norm")
@@ -595,10 +652,18 @@ class VolumeModel:
         if self._lu is None or max(c / self._lu[0], self._lu[0] / c) > self.refactor:
             self._lu = (c, _spd_factor(self.R + c * self.op.Lnear))
             self.stats["factorisations"] += 1
-        A = lambda v: c * self.op.apply(v) + self.R @ v
-        r0 = rhs - A(x0)  # solve for the correction to the predictor: its right-hand side is small
         scale = float(np.linalg.norm(rhs)) + 1e-300
-        dx, its, ok, _ = fgmres(A, self._lu[1].solve, r0, self._lin_tol * scale / max(float(np.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale)
+        if self._res is not None:  # the Krylov vectors and the products on the device; the preconditioner's solve on the host
+            be = self._res["backend"]
+            xp, Rd = be.xp, self._res["R"]
+            A = lambda v: c * self.op.apply_resident(v) + Rd @ v
+            r0 = be.to(rhs) - A(be.to(x0))
+            dx, its, ok, _ = fgmres(A, be.wrap_host(self._lu[1].solve), r0, self._lin_tol * scale / max(float(xp.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale, xp=xp)
+            dx = be.host(dx)
+        else:
+            A = lambda v: c * self.op.apply(v) + self.R @ v
+            r0 = rhs - A(x0)  # solve for the correction to the predictor: its right-hand side is small
+            dx, its, ok, _ = fgmres(A, self._lu[1].solve, r0, self._lin_tol * scale / max(float(np.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale)
         self.stats["gmres"] += its
         if not ok:
             self.stats["gmres_failures"] += 1

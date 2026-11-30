@@ -16,9 +16,14 @@ does not include the parts it calls) and prints the shares at the end:
     field           the field of the currents for Kc(B) and at points
     heat            the thermal steps of a coupled run
     set-up          near-field integrals, building the H-matrices, the contacts
-    rest            what none of the above holds: the Krylov iteration's own arithmetic, the books, the report, Python
+    krylov          the flexible GMRES's own arithmetic (``linalg.gmres.fgmres``, exclusive), with the maps to the
+                    current densities and J v of the operator it is given
+    transfer        vectors between host and GPU on the resident path (``linalg.device.Backend.to`` / ``host``)
+    rest            what none of the above holds: the books, the report, Python
 
 The question it answers is what a faster far field (a GPU) could buy at most: 1 / (1 - share of the far field).
+On a GPU (cupy imported) the device is synchronised before and after every timed call, so that work queued
+asynchronously is counted where it was launched; that costs some microseconds per call.
 Results: ../PERFORMANCE.md.
 """
 
@@ -34,14 +39,17 @@ import scipy.sparse.linalg as spla
 class Clock:
     def __init__(self):
         self.t, self.n, self.stack = defaultdict(float), defaultdict(int), []
+        self.sync = lambda: None
 
     def timed(self, f, label):
         def g(*a, **k):
+            self.sync()
             t0 = time.perf_counter()
             self.stack.append(0.0)
             try:
                 return f(*a, **k)
             finally:
+                self.sync()
                 dt = time.perf_counter() - t0
                 inner = self.stack.pop()
                 self.t[label] += dt - inner
@@ -71,14 +79,29 @@ def install(clock):
     from rebco_ai.em2d import model as m2
     from rebco_ai.em3d import compressed, field, mixed, operators, volume
     from rebco_ai.em3d import model as m3
-    from rebco_ai.linalg import hmat, hmat_point
+    from rebco_ai.linalg import device, gmres, hmat, hmat_point
     from rebco_ai.thermal import fem
+
+    try:
+        import cupy
+
+        cupy.cuda.Device().synchronize()
+        clock.sync = lambda: cupy.cuda.Device().synchronize()
+    except Exception:  # noqa: BLE001, S110  (no cupy, or no device: nothing runs asynchronously)
+        pass
 
     splu, lu_factor, lu_solve = spla.splu, sla.lu_factor, sla.lu_solve
     spla.splu = lambda *a, **k: _Factor(clock.timed(splu, "factorisation")(*a, **k), clock)
     sla.lu_factor = clock.timed(lu_factor, "factorisation")
     sla.lu_solve = clock.timed(lu_solve, "triangular")
     clock.wrap(hmat_point.PointHMatrix, "apply", "far field")
+    clock.wrap(hmat_point.PointHMatrix, "apply_resident", "far field")
+    clock.wrap(compressed.CompressedInductance, "apply_currents_resident", "near field")
+    clock.wrap(volume.VolumeInductance, "apply_resident", "near field")
+    clock.wrap(device.Backend, "to", "transfer")
+    clock.wrap(device.Backend, "host", "transfer")
+    clock.wrap(gmres, "fgmres", "krylov")
+    clock.wrap(m3, "fgmres", "krylov")
     clock.wrap(hmat.KernelHMatrix, "apply", "far field")
     clock.wrap(hmat_point.PointHMatrix, "__init__", "set-up")
     clock.wrap(hmat.KernelHMatrix, "__init__", "set-up")
@@ -109,10 +132,15 @@ if __name__ == "__main__":
     total = time.perf_counter() - t0
     rest = total - sum(clock.t.values())
     print(f"\nwhere the {total:.1f} s went ({script} {' '.join(sys.argv[1:])}):")
-    for label in ("far field", "near field", "triangular", "factorisation", "law", "field", "heat", "set-up"):
+    for label in ("far field", "near field", "triangular", "factorisation", "law", "field", "heat", "krylov", "transfer", "set-up"):
         if clock.n[label]:
             print(f"  {label:14s} {clock.t[label]:8.1f} s  {clock.t[label] / total:6.1%}   {clock.n[label]} calls")
     print(f"  {'rest':14s} {rest:8.1f} s  {rest / total:6.1%}")
+    from rebco_ai.linalg.device import transfers
+
+    if transfers["to_device_calls"]:
+        print(f"  host -> GPU {transfers['to_device_calls']} times, {transfers['to_device_bytes'] / 1e9:.2f} GB; GPU -> host {transfers['to_host_calls']} times, "
+              f"{transfers['to_host_bytes'] / 1e9:.2f} GB (the old path's transfers sit inside 'far field')")
     run = total - clock.t["set-up"]
     far = clock.t["far field"]
     if far > 0:

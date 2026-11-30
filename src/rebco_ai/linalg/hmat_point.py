@@ -383,13 +383,29 @@ class PointHMatrix:
         """K Q for Q (N,) or (N, nd), in the original order of the points."""
         if self._dev is not None:
             xp, bt, add, host = self._dev
-            return host(self.apply_batched(xp.asarray(np.ascontiguousarray(Q, dtype=np.float64)), bt, xp=xp, scatter_add=add))
+            Qh = np.ascontiguousarray(Q, dtype=np.float64)
+            if self.device == "gpu":  # counted, so that a run can say what crossed the bus (linalg.device)
+                from .device import transfers
+
+                transfers["to_device_calls"] += 1
+                transfers["to_device_bytes"] += Qh.nbytes
+                transfers["to_host_calls"] += 1
+                transfers["to_host_bytes"] += Qh.nbytes
+            return host(self.apply_batched(xp.asarray(Qh), bt, xp=xp, scatter_add=add))
         one = Q.ndim == 1
         Qp = np.ascontiguousarray((Q[:, None] if one else Q)[self.perm], dtype=np.float64)
         args = (self.N, Qp, Qp.shape[1], *self.lr, self.lr_tr, self.Uf, self.Vf, self.kmax, *self.dn, self.dn_tr, self.Df)
         Y = product(args, self.storage + self.dense_entries, self.threads)
         Y = Y[self.iperm]
         return Y[:, 0] if one else Y
+
+    def apply_resident(self, Q):
+        """K Q for Q already in the device's array library (cupy for "gpu", numpy for "batched"), the result left
+        there: no transfer. Needs ``to_device("gpu" | "batched")`` first."""
+        if self._dev is None:
+            raise RuntimeError("apply_resident: the H-matrix is on no device (to_device first)")
+        xp, bt, add, _host = self._dev
+        return self.apply_batched(xp.ascontiguousarray(Q, dtype=xp.float64), bt, xp=xp, scatter_add=add)
 
     # ------------------------------------------------------------------ a product for an array library (GPU)
     def to_device(self, device):

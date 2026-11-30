@@ -72,8 +72,12 @@ class Model3D:
     compress: None (dense matrices: a few thousand triangles) or a dict of options for the compressed operator
     (``compressed.CompressedInductance``: tol, pc_factor, shift, threads, leaf, eta; {} for the defaults). The
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field.
-    ``compress=dict(device="gpu")``: the far-field products on a GPU (``linalg.hmat_point.PointHMatrix.to_device``;
-    cupy and a CUDA device, an error where there is none).
+    ``compress=dict(device="gpu")``: the operator products on a GPU (cupy and a CUDA device, an error where there is
+    none). Since 0.XX.0 the vectors stay there through a whole product (near correction, far field, the maps to the
+    current densities) and through the flexible GMRES; only the preconditioner's solve runs on the host
+    (``linalg.device``). Below ``gpu_min`` triangles (default ``linalg.device.GPU_MIN_POINTS``) the CPU is used.
+    ``resident=False``: only the far-field product on the GPU, every product's vector sent there and back (the
+    path until 0.XX.0, kept for comparison). device="batched" with resident=True: the resident path with numpy (a test).
     tape_direction: (Ne, 3) or (3,) or a function of the centroids: the direction ALONG the tape at every
     triangle, for laws that are not mirror symmetric in the field angle (a measured fit with a tilted ab peak,
     ``sheet.KcFromFit(fit, signed=True)``). The law then receives the tangential field with the sign of its
@@ -209,12 +213,19 @@ class Model3D:
         self._absLin = None if self.Lin is None else abs(self.Lin).tocsr()
         self.DxT = [D_.T.tocsr() for D_ in self.Dx]
         self.compressed = compress is not None
+        self._res, self.device_note = None, None
         self.pc, self.pc_options = None, {}
         if self.compressed:
             opt = dict(compress)
-            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "needle_far", "device", "pc", "pc_tol", "pc_leaf", "far", "far_options", "far_points", "far_dtype"}
+            bad = set(opt) - {"tol", "pc_factor", "shift", "threads", "leaf", "eta", "needle_far", "device", "pc", "pc_tol", "pc_leaf", "far", "far_options", "far_points", "far_dtype",
+                              "resident", "gpu_min"}  # fmt: skip
             if bad:
                 raise ValueError(f"unknown compress option {sorted(bad)}")
+            from ..linalg.device import choose_device
+
+            resident, gpu_min = opt.pop("resident", None), opt.pop("gpu_min", None)
+            if volume is None and opt.get("far", "hmat") == "hmat":  # the MLFMM keeps its own device; the mixed operator is not gated
+                opt["device"], self.device_note = choose_device(opt.get("device"), mesh.Ne, gpu_min)
             # the preconditioner: None / "near" (a sparse LU of the near field) or "hlu" (a hierarchical factorisation
             # of the whole operator, ``linalg.hodlr``: ``_hlu_factor``)
             self._pc_threads = opt.get("threads")  # the compression of pc="hlu" follows the H-matrices' setting
@@ -238,6 +249,9 @@ class Model3D:
                 self.cop = MixedCompressed(mesh, volume, self.images, near_factor, self_term, sub_factor, pc_store=max(2.0, self.pc_factor), verbose=verbose, **opt)
             Mn = self.cop.near_matrix(self.pc_factor, self.pc_shift, S={c: self.Dx[c] for c in self.cop.comps})
             self.Mn = Mn[: self.N][:, : self.N].tocsc()
+            self._res = None  # the vectors on a device through a whole product and GMRES (``linalg.device``, 0.XX.0)
+            if volume is None and opt.get("far", "hmat") == "hmat" and opt.get("device") in ("gpu", "batched") and (resident if resident is not None else opt.get("device") == "gpu"):
+                self.make_resident(opt["device"])
             if hasattr(self.cop, "rss"):
                 from .compressed import peak_rss_mb
 
@@ -1346,6 +1360,9 @@ class Model3D:
 
     def Mv(self, v):
         """Mall v for a full state vector (unknowns, then terminals)."""
+        if self._res is not None:
+            be = self._res["backend"]
+            return be.host(self._Mv_resident(be.to(np.asarray(v, dtype=float))))
         if self.compressed:
             K = np.zeros((self.Dx[0].shape[0], 3))
             for c in self.cop.comps:
@@ -1353,6 +1370,29 @@ class Model3D:
             PK = self.cop.apply_currents(K)
             return MU0 / (4.0 * np.pi) * sum(self.DxT[c] @ PK[:, c] for c in self.cop.comps)
         return self.Mall @ v
+
+    def make_resident(self, kind):
+        """Keep the vectors on a device ("gpu", or "batched": numpy) through the products and GMRES from now on;
+        None: the host again. The far fields must be on the same device (``compress=dict(device=kind)``)."""
+        if kind is None:
+            self._res = None
+            return
+        from ..linalg.device import Backend
+
+        be = Backend(kind)
+        self.cop.resident(be)
+        self._res = dict(backend=be, Dx=[be.csr(self.Dx[c]) if c in self.cop.comps else None for c in range(3)],
+                         DxT=[be.csr(self.DxT[c]) if c in self.cop.comps else None for c in range(3)])  # fmt: skip
+
+    def _Mv_resident(self, v):
+        """``Mv`` with v and the result on the device of ``compress=dict(device=...)``."""
+        r = self._res
+        xp, Dx, DxT = r["backend"].xp, r["Dx"], r["DxT"]
+        K = xp.zeros((Dx[self.cop.comps[0]].shape[0], 3))
+        for c in self.cop.comps:
+            K[:, c] = Dx[c] @ v
+        PK = self.cop.apply_currents_resident(K)
+        return MU0 / (4.0 * np.pi) * sum(DxT[c] @ PK[:, c] for c in self.cop.comps)
 
     def _solve_compressed(self, dt, J, rhs, decrease, eta=None):
         """(M / dt + J) dx = rhs with M as an operator: flexible GMRES, preconditioned by a sparse LU of
@@ -1408,6 +1448,19 @@ class Model3D:
         # the floor of the residual is the rounding of its terms, which cancel: it scales with them and not with
         # a right-hand side that Newton has already driven to zero
         solve = lambda: fgmres(op, lambda v: self._slu[0].solve(v), rhs, eta, kr["m"], atol=kr["floor"] * self._scale + 1e-300)
+        if self._res is not None:  # the Krylov vectors and the products on the device; the preconditioner's solve on the host
+            be = self._res["backend"]
+            xp, Jd, padd = be.xp, be.csr(J), be.xp.zeros(N + self.nt)
+
+            def op_d(v):
+                padd[:N] = v
+                return self._Mv_resident(padd)[:N] / dt + Jd @ v
+
+            pre_d = be.wrap_host(lambda v: self._slu[0].solve(v))
+
+            def solve():
+                y, its_, ok_, rr = fgmres(op_d, pre_d, be.to(rhs), eta, kr["m"], atol=kr["floor"] * self._scale + 1e-300, xp=xp)
+                return be.host(y), its_, ok_, rr
         first_use = self._slu[2] is None
         y, its, ok, _ = solve()
         self.stats["gmres"] += its

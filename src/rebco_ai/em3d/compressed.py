@@ -310,6 +310,7 @@ class CompressedInductance:
         t0 = time.time()
         self.device = device
         self.far = far
+        self._res = None  # the parts on a device (``resident``)
 
         def far_field(imgs, sub):
             return far_operator(far, mesh.cent, imgs, sub=sub, tol=tol, leaf=leaf, eta=eta, threads=threads, device=device, far_options=far_options,
@@ -440,6 +441,34 @@ class CompressedInductance:
         for C, H, pairs, _w in self.cross:  # component c of the potential from component d of the current
             Qd = np.ascontiguousarray(K[:, [d for _, d, _ in pairs]])
             Y = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if C.nnz > 200_000 else C @ Qd)
+            for k, (c, _, sg) in enumerate(pairs):
+                out[:, c] += sg * Y[:, k]
+        self.n_matvec += 1
+        return out
+
+    def resident(self, backend):
+        """The operator's parts on ``backend`` (``linalg.device.Backend``), made once: the near corrections as the
+        backend's CSR matrices, the areas, the far fields' products on device arrays. Returns self."""
+        if getattr(self, "_res", None) is not None and self._res["backend"] is backend:
+            return self
+        from ..linalg.device import resident_far
+
+        self._res = dict(backend=backend, A=backend.to(self.mesh.area)[:, None],
+                         group=[(backend.csr(C), resident_far(H, backend), cs) for C, H, cs in self.group.values()],
+                         cross=[(backend.csr(C), resident_far(H, backend), [d for _, d, _ in pairs], pairs) for C, H, pairs, _w in self.cross])  # fmt: skip
+        return self
+
+    def apply_currents_resident(self, K):
+        """``apply_currents`` for K (Ne, 3) on the backend of ``resident``; the result stays there."""
+        r = self._res
+        xp, A = r["backend"].xp, r["A"]
+        out = xp.zeros((self.mesh.Ne, 3))
+        for C, far, cs in r["group"]:
+            Qd = xp.ascontiguousarray(K[:, cs])
+            out[:, cs] = A * far(A * Qd) + C @ Qd
+        for C, far, ds, pairs in r["cross"]:
+            Qd = xp.ascontiguousarray(K[:, ds])
+            Y = A * far(A * Qd) + C @ Qd
             for k, (c, _, sg) in enumerate(pairs):
                 out[:, c] += sg * Y[:, k]
         self.n_matvec += 1
