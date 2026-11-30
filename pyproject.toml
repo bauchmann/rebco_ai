@@ -25,6 +25,10 @@ dependencies = [
 dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "openpyxl>=3.1"]
 fit = ["openpyxl>=3.1"]  # reading the RRI workbooks, to fit new Ic laws
 mesh = ["gmsh"]
+# The in-process binding of Project-Rat's MLFMM (ext/rat, DECISIONS D34 point 4) is not part of the wheel: it is
+# compiled on lxplus against a RAT archive by ext/rat/build.sh (docs/dev/RAT_BUILD.md). This extra is its build
+# dependency; there is no Mac build.
+rat = ["nanobind==2.9.2"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rebco_ai"]

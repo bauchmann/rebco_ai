@@ -1,6 +1,8 @@
 """linalg.mlfmm (Project-Rat's MLFMM as the far field, a prototype): the contract of MLFMM_FARFIELD.md section 3,
-checked against PointHMatrix at a tight tolerance. Needs a RAT build (REBCO_RAT = .../prefix/run_rat.sh; on lxplus
-through docs/dev/profile_3d/with_rat.py); skipped without one. REBCO_RAT_DEVICE: cpu (default) or gpu.
+checked against PointHMatrix at a tight tolerance. The tests that need RAT run once per backend: "pipe" needs a RAT
+build (REBCO_RAT = .../prefix/run_rat.sh), "ext" the in-process extension (``_rebco_rat_fp64`` importable); on lxplus
+both through docs/dev/profile_3d/with_rat.py ARCHIVE --ext ext/rat. Each is skipped without what it needs.
+REBCO_RAT_DEVICE: cpu (default) or gpu. The tests with ``fake_rat`` run everywhere, through the pipe.
 
 Tolerance: num_exp 8 reaches e_max of a few 1e-6 in the benchmark (fp32 and fp64 alike), so 1e-4 against an
 H-matrix at 1e-10 leaves a factor of ten for the geometry; a broken contract (a missing image, a wrong weight, a
@@ -15,8 +17,21 @@ import pytest
 
 from rebco_ai.linalg.hmat_point import PointHMatrix, mirror_images, periodic_images, sector_images
 
-needs_rat = pytest.mark.skipif(not os.environ.get("REBCO_RAT"), reason="no RAT build (REBCO_RAT)")
 DEVICE = os.environ.get("REBCO_RAT_DEVICE", "cpu")
+
+
+def _have_ext():
+    from rebco_ai.linalg.mlfmm import extension
+
+    return extension("fp64") is not None
+
+
+HAVE_PIPE, HAVE_EXT = bool(os.environ.get("REBCO_RAT")), _have_ext()
+BACKENDS = [
+    pytest.param("pipe", marks=pytest.mark.skipif(not HAVE_PIPE, reason="no RAT build (REBCO_RAT)")),
+    pytest.param("ext", marks=pytest.mark.skipif(not HAVE_EXT, reason="no RAT extension (_rebco_rat_fp64)")),
+]
+needs_rat = pytest.mark.parametrize("backend", BACKENDS)
 
 
 @pytest.fixture
@@ -65,7 +80,7 @@ def points(n, rng):
     "kind",
     ["identity", "periodic", "mirror_odd", "mirror_even", "sector"],
 )
-def test_against_hmat(kind):
+def test_against_hmat(kind, backend):
     from rebco_ai.linalg.mlfmm import MlfmmPointOperator
 
     rng = np.random.default_rng(3)
@@ -81,7 +96,7 @@ def test_against_hmat(kind):
         X = X + np.array([0.08, 0.0, 0.0])  # off the axis
     Q = rng.standard_normal((len(X), 3))
     ref = PointHMatrix(X, imgs, tol=1e-10).apply(Q)
-    op = MlfmmPointOperator(X, imgs, device=DEVICE, num_exp=8, prec="fp64")
+    op = MlfmmPointOperator(X, imgs, device=DEVICE, num_exp=8, prec="fp64", backend=backend)
     try:
         Y = op.apply(Q)
         Y1 = op.apply(Q[:, 1])  # one column, and a second product on the same tree
@@ -92,7 +107,7 @@ def test_against_hmat(kind):
 
 
 @needs_rat
-def test_close_points_are_scaled_past_the_mask():
+def test_close_points_are_scaled_past_the_mask(backend):
     """Pairs 0.3 um apart: inside RAT's 1 um mask unless the coordinates are scaled (F2)."""
     from rebco_ai.linalg.mlfmm import MlfmmPointOperator
 
@@ -100,7 +115,7 @@ def test_close_points_are_scaled_past_the_mask():
     X = points(500, rng) * 1e-4  # a cube of 5 um: neighbours well under 1 um apart
     Q = rng.standard_normal((len(X), 3))
     ref = PointHMatrix(X, None, tol=1e-10).apply(Q)
-    op = MlfmmPointOperator(X, None, device=DEVICE, num_exp=8, prec="fp64")
+    op = MlfmmPointOperator(X, None, device=DEVICE, num_exp=8, prec="fp64", backend=backend)
     try:
         assert op.scale > 1.0
         assert emax(op.apply(Q), ref) < 1e-4
@@ -121,7 +136,7 @@ def test_refuses_what_it_does_not_cover():
 
 
 @needs_rat
-def test_sheet_operator_with_mlfmm_far_field():
+def test_sheet_operator_with_mlfmm_far_field(backend):
     """CompressedInductance(far="mlfmm") against far="hmat": the same near correction, so the same M v."""
     from rebco_ai.em3d.cables import stack_cable
     from rebco_ai.em3d.compressed import CompressedInductance
@@ -131,7 +146,7 @@ def test_sheet_operator_with_mlfmm_far_field():
     img = Images(periodic_images(info["period"], 1, axis=2) if "period" in info else None)
     v = np.random.default_rng(5).standard_normal(mesh.N)
     a = CompressedInductance(mesh, img, tol=1e-10).apply(v)
-    cop = CompressedInductance(mesh, img, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, large_ilist=1, prec="fp64"))
+    cop = CompressedInductance(mesh, img, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, large_ilist=1, prec="fp64", backend=backend))
     try:
         b = cop.apply(v)
     finally:
@@ -148,14 +163,14 @@ def _volume_mesh():
 
 
 @needs_rat
-def test_volume_operator_with_mlfmm_far_field():
+def test_volume_operator_with_mlfmm_far_field(backend):
     """VolumeInductance(far="mlfmm") against far="hmat": the bulk T-formulation's L v (no images; D34 point 3)."""
     from rebco_ai.em3d.volume import VolumeInductance
 
     mesh = _volume_mesh()
     X = np.random.default_rng(6).standard_normal((mesh.ndof, 2))
     a = VolumeInductance(mesh, tol=1e-10).apply(X)
-    op = VolumeInductance(mesh, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, large_ilist=1, prec="fp64"))
+    op = VolumeInductance(mesh, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, large_ilist=1, prec="fp64", backend=backend))
     try:
         b = op.apply(X)
         b0 = op.apply(X[:, 0])
@@ -166,7 +181,7 @@ def test_volume_operator_with_mlfmm_far_field():
 
 
 @needs_rat
-def test_mixed_operator_with_mlfmm_far_field():
+def test_mixed_operator_with_mlfmm_far_field(backend):
     """MixedCompressed(far="mlfmm") against far="hmat": sheets above a volume conductor, with periodic images."""
     from rebco_ai.em3d.mesh import rect_mesh
     from rebco_ai.em3d.mixed import MixedCompressed
@@ -176,7 +191,7 @@ def test_mixed_operator_with_mlfmm_far_field():
     imgs = periodic_images(0.02, 1, axis=1)
     K = np.random.default_rng(7).standard_normal((sheet.Ne + vol.Nt, 3))
     a = MixedCompressed(sheet, vol, imgs, tol=1e-10).apply_currents(K)
-    mc = MixedCompressed(sheet, vol, imgs, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, large_ilist=1, prec="fp64"))
+    mc = MixedCompressed(sheet, vol, imgs, far="mlfmm", far_options=dict(device=DEVICE, num_exp=8, large_ilist=1, prec="fp64", backend=backend))
     try:
         b = mc.apply_currents(K)
     finally:
@@ -194,7 +209,7 @@ def test_contract_with_the_direct_sum(kind, fake_rat):
     X = points(400, rng) + (np.array([0.08, 0.0, 0.0]) if kind == "sector" else 0.0)
     Q = rng.standard_normal((len(X), 4))  # two products: three channels and one
     ref = PointHMatrix(X, IMAGES[kind](), tol=1e-12).apply(Q)
-    op = MlfmmPointOperator(X, IMAGES[kind](), rat=fake_rat, device="cpu")
+    op = MlfmmPointOperator(X, IMAGES[kind](), rat=fake_rat, device="cpu", backend="pipe")
     try:
         assert emax(op.apply(Q), ref) < 1e-9
     finally:
@@ -216,7 +231,7 @@ def test_subpoints_with_the_direct_sum(kind, shrink, fake_rat):
         X, sub = X + np.array([0.08, 0.0, 0.0]), (sub[0], sub[1] + np.array([0.08, 0.0, 0.0]), sub[2])
     Q = rng.standard_normal((len(X), 3))
     ref = PointHMatrix(X, IMAGES[kind](), tol=1e-12, sub=sub).apply(Q)
-    op = MlfmmPointOperator(X, IMAGES[kind](), sub=sub, rat=fake_rat, device="cpu")
+    op = MlfmmPointOperator(X, IMAGES[kind](), sub=sub, rat=fake_rat, device="cpu", backend="pipe")
     try:
         assert emax(op.apply(Q), ref) < 1e-9
         assert shrink == 1.0 or op.scale > 1e3
@@ -226,7 +241,7 @@ def test_subpoints_with_the_direct_sum(kind, shrink, fake_rat):
 
 @needs_rat
 @pytest.mark.parametrize("kind", ["identity", "periodic"])
-def test_subpoints_against_hmat(kind):
+def test_subpoints_against_hmat(kind, backend):
     """F3 with RAT itself."""
     from rebco_ai.linalg.mlfmm import MlfmmPointOperator
 
@@ -234,7 +249,7 @@ def test_subpoints_against_hmat(kind):
     X, sub = needles(2000, rng)
     Q = rng.standard_normal((len(X), 3))
     ref = PointHMatrix(X, IMAGES[kind](), tol=1e-10, sub=sub).apply(Q)
-    op = MlfmmPointOperator(X, IMAGES[kind](), sub=sub, device=DEVICE, num_exp=8, large_ilist=1, prec="fp64")
+    op = MlfmmPointOperator(X, IMAGES[kind](), sub=sub, device=DEVICE, num_exp=8, large_ilist=1, prec="fp64", backend=backend)
     try:
         assert emax(op.apply(Q), ref) < 1e-4
     finally:
@@ -253,10 +268,43 @@ def test_sheet_operator_with_far_points_through_the_direct_sum(fake_rat):
     v = np.random.default_rng(11).standard_normal(mesh.N)
     opts = dict(far_points=6, near_factor=2.0)
     a = CompressedInductance(mesh, img, tol=1e-12, **opts).apply(v)
-    cop = CompressedInductance(mesh, img, far="mlfmm", far_options=dict(rat=fake_rat, device="cpu"), **opts)
+    cop = CompressedInductance(mesh, img, far="mlfmm", far_options=dict(rat=fake_rat, device="cpu", backend="pipe"), **opts)
     try:
         b = cop.apply(v)
     finally:
         for _C, H, *_ in [*cop.group.values(), *cop.cross]:
             H.close()
     assert np.linalg.norm(b - a) / np.linalg.norm(a) < 1e-8
+
+
+def test_backend_ext_refused_without_the_extension():
+    """backend="ext" asks for the extension and says how to build it; an unknown backend is refused."""
+    from rebco_ai.linalg.mlfmm import MlfmmPointOperator, extension
+
+    if extension("fp32") is not None:
+        pytest.skip("the extension is here")
+    X = points(50, np.random.default_rng(12))
+    with pytest.raises(RuntimeError, match="ext/rat"):
+        MlfmmPointOperator(X, None, prec="fp32", backend="ext")
+    with pytest.raises(ValueError):
+        MlfmmPointOperator(X, None, backend="socket")
+
+
+@pytest.mark.skipif(not (HAVE_PIPE and HAVE_EXT), reason="needs both the RAT build and the extension")
+def test_extension_against_the_pipe():
+    """The same RAT, the same tree, two ways in: the products agree to the device's run-to-run rounding, and the
+    extension keeps nothing of n_img x M in Python."""
+    from rebco_ai.linalg.mlfmm import MlfmmPointOperator
+
+    rng = np.random.default_rng(13)
+    X = points(3000, rng)
+    imgs = periodic_images(0.06, 3, axis=2)
+    Q = rng.standard_normal((len(X), 5))
+    ops = [MlfmmPointOperator(X, imgs, device=DEVICE, num_exp=8, prec="fp64", backend=b) for b in ("pipe", "ext")]
+    try:
+        a, b = (op.apply(Q) for op in ops)
+        assert ops[1].info()["backend"] == "ext" and ops[1].info()["rat"]["sources"] == 7 * len(X)
+    finally:
+        for op in ops:
+            op.close()
+    assert emax(b, a) < 1e-10
