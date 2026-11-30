@@ -22,12 +22,21 @@ class BHCurve:
 
     The points must describe a single-valued, monotone curve: no hysteresis, no remanence.
     ``source``: where the points come from (free text, for the run report).
+    ``pack`` < 1: the points are those of the SOLID steel and the curve is that of a laminated stack. For flux in
+    the lamination plane iron and interlaminar gaps are in PARALLEL, so at a given H the average induction is
+    pack B_iron(H) + (1 - pack) mu0 H (ROXIE's convention; its default packing factor is 0.985). ``points`` keeps
+    the stack's curve, ``pack`` goes into the run report.
     """
 
-    def __init__(self, B, H, source="not stated", name="iron"):
+    def __init__(self, B, H, source="not stated", name="iron", pack=1.0):
         B, H = np.asarray(B, float), np.asarray(H, float)
         if B.shape != H.shape or B.ndim != 1 or len(B) < 2:
             raise ValueError("BHCurve needs matching 1D arrays of at least two (B, H) points")
+        pack = float(pack)
+        if not 0.0 < pack <= 1.0:
+            raise ValueError(f"BHCurve packing factor must lie in (0, 1], got {pack}")
+        if pack != 1.0:
+            B = pack * B + (1.0 - pack) * MU0 * H
         if np.any(np.diff(B) <= 0.0) or np.any(np.diff(H) <= 0.0):
             raise ValueError("BHCurve points must increase strictly in both B and H")
         m = B > 0
@@ -41,7 +50,7 @@ class BHCurve:
         self.nu = np.concatenate([nu, h_ext / b_ext])
         self._finish()
         self.points = (B.copy(), H.copy())
-        self.source, self.name, self.pack = source, name, 1.0
+        self.source, self.name, self.pack = source, name, pack
         self.linear_mu_r = None
 
     def _finish(self):
@@ -51,15 +60,9 @@ class BHCurve:
 
     @classmethod
     def from_file(cls, fname, pack=1.0, source=None, name="iron"):
-        """Two columns, B (T) and H (A/m). ``pack`` < 1 is a laminated stack: for flux in the lamination plane
-        iron and interlaminar gaps are in PARALLEL, so at a given H the average induction is
-        pack B_iron(H) + (1 - pack) mu0 H (ROXIE's convention; its default packing factor is 0.985)."""
+        """Two columns, B (T) and H (A/m), of the solid steel. ``pack`` as in the constructor."""
         B, H = np.loadtxt(fname).T
-        if pack != 1.0:
-            B = pack * B + (1.0 - pack) * MU0 * H
-        obj = cls(B, H, source=source or f"file {fname}", name=name)
-        obj.pack = float(pack)
-        return obj
+        return cls(B, H, source=source or f"file {fname}", name=name, pack=pack)
 
     @classmethod
     def linear(cls, mu_r, name="linear iron"):
