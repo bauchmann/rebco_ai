@@ -98,7 +98,9 @@ class Model3D:
     at set-up. Not with a volume conductor yet.
     field: options of the field evaluation for Kc(B) (``field.SheetField``: near_factor, theta, leaf, needle_far,
     needle_reach, far_points). With ``pair_rule="extruded"`` and ``compress=dict(needle_far=q)`` the field takes the same
-    needle far field (0.57.0) unless ``field=dict(needle_far=0)`` says otherwise."""
+    needle far field (0.57.0) unless ``field=dict(needle_far=0)`` says otherwise. With ``compress=dict(device="gpu")`` the
+    field at the centroids runs on the GPU as well (``field=dict(device="gpu")``, above ``field.FIELD_GPU_MIN`` triangles
+    or the field's own ``gpu_min``); ``field=dict(device=None)`` keeps it on the CPU."""
 
     def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
                  self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None, lumped_inductance=None, iron=None,
@@ -358,6 +360,9 @@ class Model3D:
             # a raw fit with the self field on counts it twice, a corrected fit without it misses it (D26)
             _sheet.warn_self_field(lw, self.self_field)
         self.field_options = dict(field or {})
+        if compress is not None and compress.get("device") == "gpu":
+            # the field for Kc(B) on the GPU too (``field_gpu``, its own size gate); field=dict(device=None) keeps it on the CPU
+            self.field_options.setdefault("device", "gpu")
         if extruded and compress is not None and compress.get("needle_far"):
             # the field for Kc(B) with the far field the operator has: a needle as points along its length, exact
             # only near its axis, in place of exact within four LENGTHS (half of all pairs on a stack of long tapes)
