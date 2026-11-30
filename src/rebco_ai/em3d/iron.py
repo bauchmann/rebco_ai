@@ -70,11 +70,12 @@ from scipy.spatial import cKDTree
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
 from ..linalg.hodlr import Hodlr
+from .field import _near_row
 from .iron_bem import DOUBLE, SINGLE, BEMHMatrix
 from .mortar import _pairs_kernel, planar_chart
 
 MU0 = 4e-7 * np.pi
-__all__ = ["Iron3D", "IronState", "cut_face_tie", "halbach_remanence"]
+__all__ = ["Iron3D", "IronFieldTree", "IronState", "cut_face_tie", "halbach_remanence"]
 
 
 @nb.njit(parallel=True, cache=True)
@@ -164,6 +165,96 @@ def _dipole_A(X, C, mom):
             az += (mom[j, 0] * ry - mom[j, 1] * rx) * w
         out[i, 0], out[i, 1], out[i, 2] = 1e-7 * ax, 1e-7 * ay, 1e-7 * az
     return out
+
+
+@nb.njit(parallel=True, cache=True, error_model="numpy")
+def _single_near_fill(X, org, hs, dims, cptr, skey, sm, sj, C, reach2, Ne, ptr, V, area, sgn, Q, eps, col, g):
+    """For every near pair (point i, image m, triangle j): the single layer's map to the field as
+    ``_field_ops`` has it (central difference of the exact potential over eps) MINUS the 7 point charges the
+    tree holds for it, times the image's sign: the near correction of ``IronFieldTree``, acting on q[j]."""
+    nq = len(Q)
+    for i in nb.prange(len(X)):
+        n = ptr[i + 1] - ptr[i]
+        if n == 0:
+            continue
+        keys = np.empty(n, np.int64)
+        dummy, thr = np.zeros((1, 1, 3)), np.zeros(1)
+        _near_row(X[i], org, hs, dims, cptr, skey, sm, sj, C, reach2, False, dummy, dummy, thr, Ne, keys)
+        keys.sort()
+        for k in range(n):
+            q_ = ptr[i] + k
+            m, j = keys[k] // Ne, keys[k] % Ne
+            v = V[m, j]
+            for c in range(3):
+                xp = np.array([X[i, 0], X[i, 1], X[i, 2]])
+                xm = xp.copy()
+                xp[c] += eps
+                xm[c] -= eps
+                s = (_tri_pot(xp[0], xp[1], xp[2], v) - _tri_pot(xm[0], xm[1], xm[2], v)) / (2.0 * eps * 4.0 * np.pi)
+                for q in range(nq):
+                    yc = (Q[q, 0] * v[0, 0] + Q[q, 1] * v[1, 0] + Q[q, 2] * v[2, 0], Q[q, 0] * v[0, 1] + Q[q, 1] * v[1, 1] + Q[q, 2] * v[2, 1],
+                          Q[q, 0] * v[0, 2] + Q[q, 1] * v[1, 2] + Q[q, 2] * v[2, 2])  # fmt: skip
+                    r0, r1, r2 = X[i, 0] - yc[0], X[i, 1] - yc[1], X[i, 2] - yc[2]
+                    R2 = r0 * r0 + r1 * r1 + r2 * r2
+                    if R2 == 0.0:
+                        continue
+                    rc = r0 if c == 0 else (r1 if c == 1 else r2)
+                    s += Q[q, 3] * area[j] * rc / (4.0 * np.pi * R2 * np.sqrt(R2))
+                g[q_, c] = sgn[m] * s
+            col[q_] = j
+
+
+class IronFieldTree:
+    """``Iron3D.field_operator(X, method="tree")``: the same map from an iron state to its field at the fixed
+    points X as the dense operator, held as a tree instead of 3 n (nb + nt) numbers.
+
+    The dense operator is a sum over the 7 points of every boundary triangle of every image: point dipoles for
+    the double layer (moment w A phi(y) n / 4 pi, phi linear on the triangle) and, for the single layer, the exact
+    potential of the triangle differenced over eps. Here the same 7 points carry the dipoles and point charges
+    -w A q / 4 pi, summed by ``em3d.field.PointTree`` (charges to third order, dipoles to second); the single
+    layer of the triangles within near_factor of their longest edge of a point is the exact one, as in the dense
+    operator, through a sparse correction built once. The double layer needs none: its 7 points are what the
+    dense operator sums. Memory: the tree and the near pairs (32 bytes each); an evaluation is O(n log nt).
+    Accuracy against the dense operator in float64: KNOWN_ISSUES 0.XX.0."""
+
+    def __init__(self, iron, X, near_factor=2.0, theta=0.025, leaf=24):
+        from .field import PointTree, _near_grid, _points_near_count
+
+        self.iron, self.theta, self.near_factor = iron, float(theta), float(near_factor)
+        X = np.ascontiguousarray(X, float)
+        self.X, Q = X, DUNAVANT7
+        Vs = np.ascontiguousarray(np.stack([iron.V @ R.T + t_ for R, t_, _ in iron.images]))  # (ni, nt, 3, 3)
+        self.nrm = np.stack([iron.n @ R.T for R, _, _ in iron.images])
+        self.sgn = np.array([float(sg) for _, _, sg in iron.images])
+        Y = np.einsum("qk,mjkc->mjqc", Q[:, :3], Vs)  # (ni, nt, 7, 3)
+        self.tree = PointTree(Y.reshape(-1, 3), leaf)
+        cen = np.ascontiguousarray(Vs.mean(axis=2))
+        diam = np.max([np.linalg.norm(iron.V[:, a] - iron.V[:, b], axis=1) for a, b in ((0, 1), (1, 2), (2, 0))], axis=0)
+        reach = self.near_factor * diam
+        eps = 1e-3 * float(np.sqrt(iron.area.min()))
+        grid = _near_grid(cen, reach)
+        args = (X, *grid, cen, np.ascontiguousarray(reach * reach), iron.nt)
+        cnt = _points_near_count(*args)
+        ptr = np.concatenate([[0], np.cumsum(cnt)]).astype(np.int64)
+        col, g = np.empty(ptr[-1], np.int32), np.empty((ptr[-1], 3))
+        _single_near_fill(*args, ptr, Vs, np.ascontiguousarray(iron.area), self.sgn, np.ascontiguousarray(Q), eps, col, g)
+        self.near = [sp.csr_matrix((g[:, c], col, ptr), shape=(len(X), iron.nt)) for c in range(3)]
+        self.n_near = int(ptr[-1])
+
+    def field(self, state):
+        """B (n, 3) in tesla at the points for an ``IronState``: the iron's reaction."""
+        fe, Q = self.iron, DUNAVANT7
+        phiq = (state.psi[fe.bnodes] + state.u)[fe.tnode] @ Q[:, :3].T  # (nt, 7): phi at the 7 points
+        wA = fe.area[:, None] * Q[None, :, 3] / (4.0 * np.pi)  # (nt, 7)
+        ch = np.concatenate([(-sg * state.q[:, None] * wA).ravel() for sg in self.sgn])
+        dp = np.concatenate([(sg * (phiq * wA)[:, :, None] * nm[:, None, :]).reshape(-1, 3) for sg, nm in zip(self.sgn, self.nrm, strict=True)])
+        E = self.tree.scalar(ch, dp, self.X, self.theta)
+        E += np.column_stack([self.near[c] @ state.q for c in range(3)])
+        return MU0 * E
+
+    @property
+    def nbytes(self):
+        return int(self.tree.megabytes() * 1e6) + sum(m.data.nbytes + m.indices.nbytes + m.indptr.nbytes for m in self.near)
 
 
 def halbach_remanence(centroids, Br, nseg=0, k=1, phase=0.0):
@@ -822,15 +913,23 @@ class Iron3D:
         return TF @ x[:nf], x[nf:]
 
     # ------------------------------------------------------------------------------------------- the field
-    def field_operator(self, X, dtype=np.float32, max_bytes=8e9):
+    def field_operator(self, X, dtype=np.float32, max_bytes=8e9, method="dense", dense_bytes=1e9):
         """The linear map from an iron state's boundary data to its field B (T) at the fixed points X (n, 3) in
         the air: (D (3, n, nb), S (3, n, nt)) with B[:, k] = D[k] (psi_Gamma + u) + S[k] q. For the sheets'
         centroids of a coupled model it is assembled once. Its size, 3 n (nb + nt) entries, is checked against
         max_bytes BEFORE anything is allocated: the research code fell back silently to a full boundary
         evaluation at every iteration when its cap was exceeded, 4000 times slower, and a 40 h job finished 20
-        of 132 steps that way. Here it is an error that says what to change."""
+        of 132 steps that way. Here it is an error that says what to change.
+
+        method: "dense" (the above, the reference); "tree" (``IronFieldTree``: the same sum held as a tree and a
+        sparse near part, O(n + nt) memory, 0.XX.0); "auto": dense up to dense_bytes, the tree above.
+        ``field_from`` takes either."""
         X = np.ascontiguousarray(X, float)
         need = 3 * len(X) * (self.nb + self.nt) * np.dtype(dtype).itemsize
+        if method not in ("dense", "tree", "auto"):
+            raise ValueError(f"method is 'dense', 'tree' or 'auto', not {method!r}")
+        if method == "tree" or (method == "auto" and need > dense_bytes):
+            return IronFieldTree(self, X)
         if need > max_bytes:
             raise MemoryError(f"the iron's field operator at {len(X)} points needs {need / 1e9:.1f} GB (max_bytes = {max_bytes / 1e9:.1f} GB): "
                               "raise max_bytes with the memory to hold it, or coarsen the iron's surface mesh")  # fmt: skip
@@ -845,6 +944,8 @@ class Iron3D:
     def field_from(self, op, state):
         """B (n, 3) in tesla at the points of ``field_operator`` for an iron state: the iron's REACTION (the
         source's own field is not in it)."""
+        if isinstance(op, IronFieldTree):
+            return op.field(state)
         D, S_ = op
         phiG, q = (state.psi[self.bnodes] + state.u).astype(D.dtype), state.q.astype(S_.dtype)
         return np.stack([D[k] @ phiG + S_[k] @ q for k in range(3)], axis=1).astype(float)
