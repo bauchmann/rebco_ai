@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.XX.0 (H-matrix products 3-4x faster; threads by default in 2D and up to the physical cores in 3D; float32 far-field factors, D40)
+
+- **The H-matrix product kernel is rewritten for throughput** (`linalg.hmat`; every compressed operator: 3D sheets,
+  volume conductor, iron BEM, 2D `compress=`). Same result to 2e-15 relative; timings in `PERFORMANCE.md`
+  "H-matrix product kernel": 3.0-4.0x on an lxplus node at 1e4-1e5 points, 1 and 3 columns, 1-8 threads; a 2D
+  compressed run at 15 200 unknowns 2.4x faster with the new thread default. Nothing to change in a script.
+- **Thread defaults changed.** 3D: the cap of 8 threads is gone; the default is `linalg.threads.default_threads()`,
+  numba's thread count capped by the physical performance cores (18 on an M5 Max, the job's CPUs on the cluster,
+  where the worker sets `NUMBA_NUM_THREADS`). 2D: `compress=` H-matrices and the `pc="hlu"` compression used 1
+  thread by default and now use the same default. Any product below `linalg.hmat.PAR_MIN_ENTRIES` (2e6 stored
+  entries times columns) still runs serially, so the 2-vCPU-container trap of 0.14.0 stays closed; on such a
+  container `compress=dict(threads=1)` (or `NUMBA_NUM_THREADS=1`) still makes sure. `threads=1` reproduces the
+  old 2D behaviour exactly; results do not depend on the thread count beyond rounding (1e-15).
+- **The far field's low-rank factors are stored in float32 by default where the tolerance is 1e-5 or looser**
+  (DECISIONS D40): the 3D sheets (`Model3D(compress=...)`, default tol 1e-5) and the volume conductor. Summed in
+  float64. Measured: the product moves by 2-3e-8 relative against an ACA error of 1e-5 (a 300th of it); the
+  operator needs a third less memory. Speed: 10-18 % on an lxplus node at 4-8 threads, nothing on the Mac
+  (the kernel there is limited by arithmetic, not memory bandwidth). Results of a run change in the eighth digit.
+  `compress=dict(far_dtype="float64")` restores double precision; a tolerance below 1e-5 gets float64 without asking.
+- **Not float32 by default:** 2D `compress=` (tol 1e-7: float32's 3e-8 would not sit well inside it; option
+  `compress=dict(far_dtype="float32")`) and the 3D iron BEM (tol 1e-6, not measured; no option yet).
+- `PointHMatrix.info()["megabytes"]` and the 2D `info()` MB now count the bytes actually held (float32 factors
+  count half).
 ## 0.80.0 (the build of the compressed 3D inductance holds less; `info()["peak_rss_mb"]` says where a peak is)
 
 The set-up of `Model3D(compress=...)` needed several times the memory of the operator it leaves behind (cable

@@ -28,8 +28,8 @@ from .hmat import cluster_tree, far_factors, product
 from .threads import resolve as resolve_threads
 
 # The smallest ACA tolerance at which the low-rank factors are stored in float32 by default (D40). float32 rounds a
-# factor entry to 6e-8 relative; a product then carries a relative error of order 1e-7 (measured: PERFORMANCE.md
-# "H-matrix product kernel"), a hundredth of 1e-5, the sheets' far-field tolerance (D37). Below it: float64.
+# factor entry to 6e-8 relative; a product then moves by 2-3e-8 relative (measured at 1e4 and 1e5 points: PERFORMANCE.md
+# "H-matrix product kernel"), 300-500 times inside 1e-5, the sheets' far-field tolerance (D37). Below it: float64.
 FP32_MIN_TOL = 1e-5
 
 __all__ = ["PointHMatrix", "combine_images", "mirror_images", "periodic_images", "sector_images"]

@@ -796,12 +796,18 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   interactions stored, far ones as low-rank blocks to the tolerance `tol`), and every Newton system is solved
   by GMRES with a sparse preconditioner. The model, its laws, images, iron, circuits and books are the same.
 - **Options:** `tol` (1e-7), `leaf` (64: largest cluster that is not split), `eta` (1.5: clusters further apart
-  than their size / eta are "far"), `kmax` (96: largest rank tried), `threads` (1). A larger `leaf` or a
+  than their size / eta are "far"), `kmax` (96: largest rank tried), `threads` (default since 0.XX.0: numba's threads capped by the physical
+  performance cores, `linalg.threads.default_threads()`; 1 before), `far_dtype` ("float64"). A larger `leaf` or a
   smaller `eta` stores more near field: more memory, fewer GMRES iterations.
 - **Accuracy.** `tol` is the tolerance of the blocks, not of the result. Measured on the 14 T block coil
   against the dense path: loss 2e-6, b3 1e-7 relative at `tol=1e-7`. Tighten `tol` to check.
-- **Threads** are off by default (see KNOWN_ISSUES 0.14.0). On a machine of your own, `threads=4` made the
-  run 1.9 times faster at 15 200 unknowns.
+- **Threads** are on by default since 0.XX.0 (KNOWN_ISSUES 0.XX.0): the product of an H-matrix with more than
+  `linalg.hmat.PAR_MIN_ENTRIES` (2e6) stored entries times columns runs in `default_threads()` threads, a smaller
+  one serially, which is what keeps a 2-vCPU container safe (KNOWN_ISSUES 0.14.0). `threads=1` gives the old
+  behaviour. On a machine of your own, `threads=4` made the run 1.9 times faster at 15 200 unknowns.
+- **`far_dtype="float32"`** stores the low-rank factors in single precision (summed in double): 34 % less memory
+  for the operator, the product off by about 3e-8 of its largest entry. With the 2D default `tol=1e-7` that is not
+  well inside the tolerance, so the 2D default stays "float64" (DECISIONS D40).
 - **Not available:** `linear = "direct"` and `shielded_state` (both need the dense matrix).
 - **What to watch:** `stats["gmres"] / stats["linear_solves"]` (iterations per Newton system: 14 on the block
   coil at 4560 unknowns, 39 at 15 200, 91 at 45 600) and `stats["gmres_failures"]`, which must be zero; a failure also
@@ -837,6 +843,12 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   products (KNOWN_ISSUES 0.72.0). On TEAM 7 with 9e4 unknowns the time domain ran 5 times faster than with the
   H-matrix on the same GPU node, in a seventh of the operator memory; the frequency domain about 8 times, measured
   on another node (`PERFORMANCE.md`).
+- **The far field's low-rank factors are stored in float32 since 0.XX.0** (DECISIONS D40), wherever the H-matrix
+  tolerance is 1e-5 or looser (sheets, the volume conductor, both by default): summed in float64, the product
+  moves by about 3e-8 of its largest entry against an ACA error of 1e-5, and the operator takes a third less memory.
+  It is still one fixed linear operator, so GMRES converges on it as before (unlike RAT's fp32 arithmetic).
+  `compress=dict(far_dtype="float64")` restores double; a tolerance below 1e-5 gets double without asking.
+  Threads: `compress=dict(threads=n)`, default numba's threads capped by the physical performance cores.
 
 ## A source field from a table
 
