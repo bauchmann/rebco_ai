@@ -416,6 +416,7 @@ from rebco_ai.em2d.iron import Iron, IronMesh, axi_torus_mesh, disc_mesh
 from rebco_ai.materials.bh import BHCurve
 
 bh = BHCurve.from_file("my_steel.txt", pack=0.985, source="supplier data sheet ...")   # two columns: B (T), H (A/m)
+bh = BHCurve(B, H, pack=0.985, source="supplier data sheet ...")   # the same from arrays (pack= since 0.XX.0)
 mesh = IronMesh(nodes, triangles, interface_edges, held_nodes)       # or IronMesh.from_gmsh(...), or a structured mesh
 model = Model2D(sheets, groups, images=Images.quarter_odd(), iron=Iron(mesh, bh), aperture=dict(...))
 out = model.run(current, t_end, ...)                                 # unchanged

@@ -4,6 +4,14 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.XX.0 (`BHCurve(B, H, pack=)`)
+
+- **The lamination packing factor can be given with a curve from arrays.** Until now only `BHCurve.from_file(fname,
+  pack=)` took it: a curve given as arrays had to fold `pack B + (1 - pack) mu0 H` in by hand and set `.pack` itself,
+  or the run report said `packing_factor = 1.0` for a packed curve. `docs/user/USAGE.md` already showed
+  `BHCurve(B, H, pack=0.985)`, which raised a `TypeError`. Both routes now go through the constructor and give the
+  same curve; a packing factor outside (0, 1] is refused.
+
 ## 0.93.0 (device="gpu": vectors resident on the GPU, a fused GPU product; SCSC 1.6x faster than the CPU, TEAM 7 2.6x faster than before)
 
 - **`compress=dict(device="gpu")` now keeps the vectors on the GPU** through a whole product and through the flexible

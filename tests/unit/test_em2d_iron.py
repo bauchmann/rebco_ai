@@ -93,6 +93,25 @@ def test_bh_curve_interpolation_energy_and_packing(tmp_path):
         BHCurve([0.0, 1.0, 0.9], [0.0, 100.0, 200.0])
 
 
+def test_bh_curve_packing_from_arrays_equals_from_file_and_reaches_the_report(tmp_path):
+    """BHCurve(B, H, pack=) and BHCurve.from_file(fname, pack=) are the same curve (one code path now, so to
+    rounding: 1e-15), and the packing factor is in the run report's material entry."""
+    from rebco_ai import report
+
+    np.savetxt(tmp_path / "bh.txt", np.column_stack([BH_B, BH_H]), fmt="%.17g")
+    arr, fil = BHCurve(BH_B, BH_H, pack=0.985), BHCurve.from_file(tmp_path / "bh.txt", pack=0.985)
+    for a, b in ((arr.b2, fil.b2), (arr.nu, fil.nu), *zip(arr.points, fil.points, strict=True)):
+        np.testing.assert_allclose(a, b, rtol=1e-15, atol=0.0)
+    assert arr.pack == fil.pack == 0.985 and BHCurve(BH_B, BH_H).pack == 1.0
+    assert arr.H_of_B(0.985 * 1.6 + 0.015 * MU0 * 3000.0) == pytest.approx(3000.0, rel=1e-12)  # iron and gaps in parallel
+    with pytest.raises(ValueError, match="packing factor"):
+        BHCurve(BH_B, BH_H, pack=1.2)
+    with report.RunReport("bh_pack", purpose="unit test: packing factor in the report", path=tmp_path / "bh_pack.html") as rep:
+        rep.add_material(arr, role="yoke")
+    (entry,) = report.load(tmp_path / "bh_pack.html")["materials"]
+    assert entry["role"] == "yoke" and entry["info"]["packing_factor"] == 0.985
+
+
 # ------------------------------------------------------------------ Cartesian, against the old code
 @pytest.mark.parametrize("name", ["lin", "nl"])
 def test_cartesian_ring_operators_and_static_solve_match_the_old_code(name):
