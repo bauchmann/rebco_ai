@@ -359,6 +359,14 @@ Not on the list: homogenised models ("a project apart"; the user is thinking of 
       `field_derivatives` has, in threads. Measured by that session on 0.80.0: 7 ms per point at 400 points, 16 to
       22 ms per point in batches of 4000, one core; a map of 30 000 points 8 minutes. To be re-measured on 0.83.0
       or later, where the sheets' part is compiled and parallel.
+      Re-measured by that session on 0.89.0: 47.9 s for 3478 points, of which the sheets 0.05 s; the iron's
+      reaction is 99.9 % (13.7 ms per point, 9 us per point and interface edge), and the iron's set-up 38 s.
+      **Tried here and not kept (2026-11-30):** the same sum evaluated directly for chunks of points in threads,
+      without the points x edges matrices. Identical values (4e-16) and 2.4 times SLOWER on 18 cores (14.3 s
+      against 5.9 s for 3000 points beside 316 edges): the ring kernels' numpy code is dominated by interpreter
+      work on small arrays and the threads contend for the lock. What it needs is the kernels compiled
+      (`metric.single_field` and `double_field` for points, as `kernels.pointsum2d` did for the sheets) and then
+      a far-field rule or a tree.
 - [ ] The field at arbitrary points that may lie inside the iron: the FE field of the containing triangle,
       flagged. `FieldMap` has the point location inside; it is not public.
 
