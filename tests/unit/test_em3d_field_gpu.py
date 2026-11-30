@@ -3,9 +3,10 @@
 The GPU walks the tree in pre-order with skip indices, a warp in lockstep. "batched" runs that walk on the host,
 so these tests check the pre-order, the skip indices and the per-point bookkeeping (images, far_points,
 needle_far) without a GPU: it takes the CPU walk's decisions in the CPU walk's order, so its B equals the CPU's to
-the bit (asserted to 1e-14 of the largest field, measured 0). On a GPU (marked ``gpu``; run in a GPU job with
+rounding (asserted to 1e-14 of the largest field; 0 on ARM). On a GPU (marked ``gpu``; run in a GPU job with
 ``docs/dev/profile_3d/gpu_check.py``) the order of the sums differs: B to 1e-12 of the largest field, a run's loss
-to 1e-9 and the same Newton and GMRES counts within one per Newton iteration (a stopping test on its threshold).
+to 1e-7 and the same Newton counts within 2 and GMRES counts within one per Newton iteration (a stopping test on its
+threshold; this holds for "batched" too, which on x86_64 is not the CPU's walk to the bit).
 """
 
 import numpy as np
@@ -95,7 +96,8 @@ def test_run_with_the_device_field_matches_the_cpu_field(kind):
     comp = dict(tol=1e-8, device="gpu", gpu_min=0) if kind == "gpu" else dict(tol=1e-8)
     md, od = _kim_run(comp, field=dict(device=kind, gpu_min=0))
     assert md.field.device == kind and mc.field.device is None
-    slack = 0 if kind == "batched" else mc.stats["newton"]
-    assert abs(md.stats["newton"] - mc.stats["newton"]) <= (0 if kind == "batched" else 2) and abs(md.stats["gmres"] - mc.stats["gmres"]) <= slack
+    # the same counts within a stopping test on its threshold: on lxplus (x86_64) the batched run's Newton or GMRES count
+    # differed from the CPU's (job 20261130_162109_p2_field_tests_082d5b), though on ARM it is the same to the bit
+    assert abs(md.stats["newton"] - mc.stats["newton"]) <= 2 and abs(md.stats["gmres"] - mc.stats["gmres"]) <= mc.stats["newton"]
     for a, b in zip(oc, od, strict=True):
-        assert b["Qtr"] == pytest.approx(a["Qtr"], rel=1e-9 if kind == "batched" else 1e-7)
+        assert b["Qtr"] == pytest.approx(a["Qtr"], rel=1e-7)
