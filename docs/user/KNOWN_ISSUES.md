@@ -102,10 +102,27 @@ memory of building it, is what a run does not fit in (cable project, request 11d
 - On a mock of a striated cable's stack (21 layers, 7560 triangles, 3 periodic images each way, extruded rule),
   against 6 points at 2 edges: default 7.0e-4 with 3126 pairs per triangle and 325 MB; `needle_far=10` alone 7.3e-4,
   2694, 308 MB; `far_points=6, needle_far=10` at near_factor 1: **5.3e-5, 573, 120 MB**. Products take the same 5 ms.
-- **Not checked:** a cable run with the option (the cable project will); the preconditioner's iteration count with
-  it beyond the strip of the test (there: the same Newton and GMRES counts as the default); `far="mlfmm"`, which
-  refused sub-points (it takes them since 0.78.0); the set-up's PEAK memory, which on the cable project's runs is 3.5 times the stored
-  operator and is not addressed by this.
+- **Checked on a cable by the cable project (2026-11-30, toolkit 0.73.0; its numbers, not re-run here).** A
+  striated cable, `compress=dict(far_points=6, needle_far=10, tol=1e-5)`, the field with far points too; the
+  reference is far points at near_factor 4, the best operator there is:
+
+  | | 3 layers, loss of a whole ramp (140 steps) | stored | 9 layers, loss after 3 steps | stored |
+  |---|---|---|---|---|
+  | far points, near_factor 4 (reference) | 13.4085895 J/m | 581 MB | 0.29147862 | 4314 MB |
+  | far points, near_factor 2 | -7e-9 | 329 MB | +3.3e-6 | 2047 MB |
+  | far points, near_factor 1 | -4.6e-7 | 266 MB | +2.5e-4 | 1483 MB |
+  | one point, near_factor 4 (the default) | -1.4e-5 | 506 MB | **+7.3e-4** | 3790 MB |
+
+  **So on a cable the setting to use is far points with near_factor 2:** as close as the reference at half its
+  storage, and 200 times closer than the default at 9 layers. near_factor 1 is fine on 3 layers and 2.5e-4 off
+  on 9. The default's error grows with the number of layers.
+- **Not addressed, and measured: the PEAK memory of the set-up does not fall with the pairs.** 7.4 to 8.6 GB at
+  9 layers whatever the setting (cable project); on a mock of 21 layers and 15 120 triangles the peak is 4.1 GB
+  for 742 MB stored with the default, 5.5 times, and all of it inside the build of the operator: the lists of
+  rows per kernel before they are joined, the symmetrisation of each correction, the pairs kept for the
+  preconditioner. Not the preconditioner's factorisation and not the field. Open.
+- **Not checked:** the preconditioner's iteration count with the option beyond the strip of the test (there: the
+  same Newton and GMRES counts as the default; on the cable 3783 to 4114 GMRES against 3526).
 - Not with `volume=` (raises).
 
 ## 0.72.0 (Project-Rat's MLFMM as the far field of the volume and mixed operators too; D34 point 3)
