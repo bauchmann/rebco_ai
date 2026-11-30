@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from rebco_ai.benchmarks import team7
+from rebco_ai.em3d import volume
 from rebco_ai.em3d.volume import MU0, TetMesh, VolumeModel, box_tets, delaunay_ball, inductance_dense
 from rebco_ai.kernels import tet3d
 from rebco_ai.kernels.segments import circular_loop
@@ -64,7 +65,7 @@ def test_operators_and_modal_response_match_the_research_code(name):
     c = REF["cases"][name]
     p, t = box_tets(c["xe"], c["ye"], c["ze"], keep=None if name == "plate" else HOLE)
     m = TetMesh(p, t, 1.0 / REF["sigma"], holes=[(h[0], h[1]) for h in c["holes"]])
-    model = VolumeModel(m)
+    model = VolumeModel(m, near_rule="uniform")  # the research code's rule; the graded one: test_graded_near_rule
     R, L = model.R.toarray(), model.L
     assert rel(np.diag(R), c["R_diag"]) < 1e-12 and rel(np.diag(L), c["L_diag"]) < 1e-12 and rel(L[0], c["L_row0"]) < 1e-12
     assert np.abs(L - L.T).max() < 1e-14 * np.abs(L).max() and np.linalg.eigvalsh(L).min() > 0.0
@@ -76,7 +77,42 @@ def test_operators_and_modal_response_match_the_research_code(name):
     assert model.power(x) == pytest.approx(c["P_steady"], rel=1e-10)
     assert rel(model.current(x), c["J_steady"]) < 1e-10
     assert rel(model.field_at(x, np.array(c["X"])), c["B_points"]) < 1e-10
-    assert rel(inductance_dense(m), L) < 1e-15
+    assert rel(inductance_dense(m, near_rule="uniform"), L) < 1e-15
+
+
+def test_graded_near_rule():
+    """The near pairs once each, with the rule graded by the pair's geometry (``volume.pair_values``, 0.XX.0):
+    symmetric by construction, the touching pairs as before to rounding, the others nearer the exact integrals
+    than the old 27-point rule (measured: docs/dev/PERFORMANCE.md), and L itself moves by little."""
+    rng = np.random.default_rng(3)
+    e = np.linspace(0.0, 0.02, 6)
+    m = TetMesh(*box_tets(e, e, np.linspace(0.0, 0.01, 4)), 1e-8)
+    I, J = volume.near_pairs(m, 5.0)  # far enough for q > 1.5
+    g, u = volume.pair_values(m, I, J), volume.pair_values(m, I, J, rule="uniform")
+    np.testing.assert_allclose(volume.pair_values(m, J, I), g, rtol=1e-13)  # symmetric
+    B, w = tet3d.tet_rule(3)
+    old = 0.5 * (tet3d.pair_integrals(m.p, m.t, m.vol, I, J, B, w) + tet3d.pair_integrals(m.p, m.t, m.vol, J, I, B, w))
+    np.testing.assert_allclose(u, old, rtol=1e-13)  # the same rule, once per pair
+    shared, q = tet3d.pair_geometry(m.p, m.t, m.cent, I, J)
+    touch = shared > 0
+    assert touch.any() and (~touch).any() and q[~touch].max() > 1.5  # every rule of the table is used
+    np.testing.assert_allclose(g[touch], old[touch], rtol=1e-13)
+    s = rng.choice(np.where(~touch)[0], 300, replace=False)
+    ref = volume.pair_values(m, I[s], J[s], nq=6, rule="uniform")
+    eg, eu = np.abs(g[s] / ref - 1.0), np.abs(old[s] / ref - 1.0)
+    assert eg.max() < eu.max() and eg.max() < 3e-5 and np.abs(g / old - 1.0).max() < 1e-4
+    # the potential with the per-tetrahedron geometry against tet_potential_gradient
+    v = m.p[m.t[7]]
+    F, E, w4, w6a, w6b = np.empty((4, 13)), np.empty((6, 4)), np.empty(4), np.empty(6), np.empty(6)
+    tet3d._tet_geometry(v, F, E)
+    for r in (v.mean(axis=0), v[0] + 1e-3 * (v[1] - v[0]), np.array([0.05, -0.01, 0.02]), v[0] + 0.3 * (v[1] - v[0]) + 0.3 * (v[2] - v[0])):
+        assert tet3d._tet_potential_pre(*r, v, F, E, w4, w6a, w6b) == pytest.approx(tet3d.tet_potential_gradient(*r, v)[0], rel=1e-13)
+    # the dense inductance moves by little; the rule is chosen per pair, not per path
+    Lg, Lu = inductance_dense(m), inductance_dense(m, near_rule="uniform")
+    x = rng.standard_normal(m.ndof)
+    assert 0.0 < np.linalg.norm((Lg - Lu) @ x) < 1e-4 * np.linalg.norm(Lu @ x) and np.abs(Lg - Lg.T).max() < 1e-14 * np.abs(Lg).max()
+    with pytest.raises(ValueError):
+        volume.pair_values(m, I[:3], J[:3], rule="gauss")
 
 
 def test_sphere_in_a_field_ramp():
