@@ -351,7 +351,7 @@ Not on the list: homogenised models ("a project apart"; the user is thinking of 
 ## Requests of 2026-11-30 from the FCC-ee MDI field models (IDEA detector solenoid, 2D axisymmetric with iron; toolkit 0.80.0)
 
 - [x] `IronMesh.merge` for a yoke of several pieces (0.92.0).
-- [ ] A documented way to build a prescribed-current source, axisymmetric and Cartesian, with iron and its iron
+- [x] (0.97.0: `Model2D(source_only=True)`, `Sheet(..., None, ...)`, `uniform_state`; a thick winding as one object is NOT built.) A documented way to build a prescribed-current source, axisymmetric and Cartesian, with iron and its iron
       state, without a conductor law: sheets or a thick winding with a total current. (Today: any law, e.g.
       `Ohmic(1e-12)`, and `model.Uinc @ currents` for the uniform state; `benchmarks.hts14.uniform_state` is not
       public API.)
@@ -369,7 +369,7 @@ Not on the list: homogenised models ("a project apart"; the user is thinking of 
       a far-field rule or a tree.
 - [ ] The field at arbitrary points that may lie inside the iron: the FE field of the containing triangle,
       flagged. `FieldMap` has the point location inside; it is not public.
-- [ ] (ALLEGRO 2D cross-check, toolkit 0.89.0, same day.) **A source-only `Model2D`**: for prescribed currents
+- [x] (0.97.0.) (ALLEGRO 2D cross-check, toolkit 0.89.0, same day.) **A source-only `Model2D`**: for prescribed currents
       with iron, `Model2D(metric="axi")` still assembles the dense inductance matrix, by numpy on one thread
       (`ring.potential_matrix_axi`): 0.1 s at 300 elements, 1 to 5 s at 1200, 24 s at 2400, over 10 min at 4800;
       a screening solenoid of 11 000 elements never finished its set-up. Wanted: no M (a flag, or M built when

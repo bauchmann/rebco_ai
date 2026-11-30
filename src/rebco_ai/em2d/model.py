@@ -206,7 +206,7 @@ class Sheet:
 
 class Model2D:
     def __init__(self, sheets, groups, images=None, aperture=None, verbose=False, field_ops=True, aext=None, metric="cart", iron=None,
-                 compress=None):  # fmt: skip
+                 compress=None, source_only=False):  # fmt: skip
         """groups: list of dicts {circuit: int, weight: float} -> I_group = weight * I_circuit(t).
         images: ``kernels.log2d.Images`` (mirror symmetry); default none.
         iron: an ``em2d.iron.Iron`` (nonlinear FEM-BEM iron), which acts on the sheets through its reaction
@@ -222,6 +222,12 @@ class Model2D:
         ``linear = "direct"`` and ``shielded_state`` are not available then.
         aperture: dict(x0, y0, R_ref, npts) for field harmonics (Cartesian only).
         field_ops: False builds no self-field operators (Kc is then evaluated without the self field).
+        source_only: True for sheets that are only SOURCES with prescribed currents (a coil's field with or
+        without iron, a field map, harmonics, field derivatives): no inductance matrix and no self-field operators
+        are built, which in the axisymmetric metric were the whole of the set-up beyond the iron (0.97.0). The
+        sheets need no conductor law (``Sheet(p1, p2, None, group)``). ``uniform_state(I)`` gives the state of
+        uniform current density per sheet; ``iron_state``, ``field_at``, ``psi_at``, ``harmonics`` and
+        ``field_derivatives`` work as on any model; everything that steps in time raises.
         aext: a ``kernels.tables.FieldTable2D`` (a source field from a table: its potential in the equations, its
         flux density in Kc(B)), or a
         callable (t, xc, yc) -> applied potential at the element centres (A_z, or A_theta in the
@@ -318,8 +324,13 @@ class Model2D:
                 uv.append(sh.s[nd])
         self.Uinc = sp.csr_matrix((uv, (ui, uj)), shape=(self.N, ns))
         # ---------------------------------------------------------------- operators
+        self.source_only = bool(source_only)
+        if self.source_only:
+            field_ops, compress = False, None
         self.compressed = compress is not None
-        if not self.compressed:
+        if self.source_only:
+            self.M = None
+        elif not self.compressed:
             P = self.metric.P(self.E, images)
             DP = np.asarray(self.Dx.T @ P)  # (N, Ne) = Dx^T P
             self.M = MU0 * np.asarray(self.Dx.T @ DP.T)  # Dx^T P Dx  (P symmetric)
@@ -395,7 +406,7 @@ class Model2D:
         # only if some law depends on B, and only if the self-field operators exist: the Jacobian term
         # differentiates the self field only
         self.jc_field_dep = bool(field_ops) and any(_fd(self.law_of[k]) for k in self.law_elems)
-        for lw in self.law_of.values():
+        for lw in [] if self.source_only else self.law_of.values():
             # a raw fit with the self field on counts it twice, a corrected fit without it misses it (D26)
             _sheet.warn_self_field(lw, bool(field_ops))
         self.T = None  # optional temperature per element
@@ -404,7 +415,7 @@ class Model2D:
                           gmres_failures=0, hlu_factor_s=0.0)  # fmt: skip
         self._Cd = None if self.compressed else self.C.toarray()
         self._Dx2T = self.Dx.multiply(self.Dx).T.tocsr()  # (Dx^T diag(hd) Dx)_ii = (Dx2T hd)_i
-        self._Mdiag = self.M.near.diagonal() if self.compressed else np.diag(self.M).copy()  # the diagonal is always "near"
+        self._Mdiag = None if self.source_only else (self.M.near.diagonal() if self.compressed else np.diag(self.M).copy())  # the diagonal is always "near"
         self._self_field = None  # (x, bx, by) of the last evaluation
         self._pc = None  # (P, dr, dc): single-precision inverse of the scaled Newton matrix it was built from, and the scaling
         self._pc_fresh, self._pc_extra, self._pc_its0 = False, 0, 0
@@ -414,7 +425,8 @@ class Model2D:
         self.report_options = dict(field_map=True, frames=12, field_map_bounds=None)
         if iron is not None:
             iron.attach(self)
-        self.update_kc(np.zeros(self.N), 0.0)
+        if not self.source_only:  # sheets that are only sources need no law, and have no Kc
+            self.update_kc(np.zeros(self.N), 0.0)
         self.setup_s = time.time() - tw
         if verbose:
             print(f"Model2D: {ns} sheets, {self.Ne} elements, {self.N} unknowns, {ng} groups, setup {self.setup_s:.1f} s")
@@ -553,6 +565,7 @@ class Model2D:
         state at the solution.
         x_guess: an extrapolated state; x_last: the last accepted state. With both, the iteration starts
         between them where the residual is smallest (``_start``); with x_guess alone, at x_guess."""
+        self._no_source_only("step")
         dt = t - t_old
         Dx = self.Dx
         nN = 0
@@ -632,6 +645,7 @@ class Model2D:
         One Newton system for the field, the group voltages, the free currents and z. Kc(B) is in the Jacobian
         when ``jc_newton`` is set; otherwise Kc stays at its last ``update_kc`` (no fixed-point loop here).
         Returns x, u, I (nc,), z, V (nc,), info."""
+        self._no_source_only("step_net")
         dt = t - t_old
         fc = list(net.free)
         nfc, nz = len(fc), int(net.nz)
@@ -723,6 +737,7 @@ class Model2D:
     def step_circ(self, x_old, t_old, t, I_presc, free, I_old, x_guess=None, u0=None, I_guess=None, tol=1e-8, maxit=60, Ar_old=None):
         """``step_net`` for independent circuit rows: free = {c: (alpha, beta, gamma)} with
         alpha V_c + beta I_c + gamma = 0 (``circuit.Diagonal``). Returns x, u, I, V, info."""
+        self._no_source_only("step_circ")
         from .circuit import Diagonal
 
         x, u, I, _, V, info = self.step_net(x_old, t_old, t, I_presc, Diagonal(free, self.nc), I_old, np.zeros(0), x_guess=x_guess,
@@ -1278,6 +1293,17 @@ class Model2D:
     def group_currents(self, Ic):
         return self.gw * np.asarray(Ic)[self.gc]
 
+    def uniform_state(self, Ic):
+        """The state x of a uniform current density in every sheet, for the circuit currents Ic (A): a group's
+        current, ``group_currents(Ic)``, shared equally among the sheets of the group. What a prescribed-current
+        source is (``source_only=True``), and the starting point of ``benchmarks``' uniform states."""
+        Ig = self.group_currents(np.atleast_1d(np.asarray(Ic, float)))
+        return self.Uinc @ (Ig / self.group_size)[self.sheet_group]
+
+    def _no_source_only(self, what):
+        if self.source_only:
+            raise RuntimeError(f"Model2D(source_only=True) has no inductance matrix: {what} needs a model built without source_only")
+
     def run(self, currents, t_end, t_start=0.0, breakpoints=(), dt_max=10.0, dI_max=None, dt_min=1e-9,
             dt_plateau=(1.0, 1.25), record=None, record_all=False, kappa_iters=3, x0=None, verbose=False,
             callback=None, on_record=None, progress_s=300.0, lte=None, report=None, thermal=None, scheme="bdf2", dt_corner=None):  # fmt: skip
@@ -1307,6 +1333,7 @@ class Model2D:
         thermal: an ``em2d.quench.Adiabatic`` or ``Conduction``: the conductor's temperature is stepped with the
         currents and enters the sheet laws; records then carry the element temperatures ``T``.
         Returns a list of records."""
+        self._no_source_only("run")
         tw = time.time()
         if scheme not in ("euler", "bdf2"):
             raise ValueError("scheme must be 'euler' or 'bdf2'")
@@ -1657,6 +1684,7 @@ class Model2D:
         field energy by ``Dnum``, so keep the steps short against the decay (``growth`` near 1, or ``lte``)
         when the temperature matters.
         Returns the list of records."""
+        self._no_source_only("run_circuit")
         tw = time.time()
         if scheme not in ("euler", "bdf2"):
             raise ValueError("scheme must be 'euler' or 'bdf2'")

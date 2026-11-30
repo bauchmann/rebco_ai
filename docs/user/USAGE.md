@@ -409,6 +409,25 @@ model.energy                                                     # stored, sourc
 - Example with its report: `examples/pancake_heat_pulse_report.py`. `mesh.line` with the `ne` and `grade` of an
   `em2d.Sheet` gives the same elements as the electromagnetic model.
 
+## A coil as a source: the field of prescribed currents, with or without iron (2D, 0.97.0)
+
+For a field map, harmonics or field derivatives of a magnet whose currents are given (no screening currents, no
+time stepping), build the model as a source only: no conductor law, no inductance matrix.
+
+```python
+from rebco_ai.em2d import Model2D, Sheet
+
+sheets = [Sheet((z0, r), (z1, r), None, group=0, ne=200) for r in radii]            # the winding as current sheets
+model = Model2D(sheets, [dict(circuit=0, weight=1.0)], metric="axi", iron=iron, source_only=True)
+x = model.uniform_state([I])                    # uniform current density; the group's current shared by its sheets
+st = model.iron_state(x)                         # the iron's nonlinear solve, once
+Bz, Br = model.field_at(x, z, r, iron_state=st)  # points in the air
+d = model.field_derivatives(x, z_axis, 0 * z_axis, order=8, iron_state=st)
+```
+
+The numbers are those of the full model. `run` and `step` raise on it. What the set-up still costs is the iron's
+(KNOWN_ISSUES 0.97.0). Several yoke pieces that do not touch: `IronMesh.merge` (0.92.0).
+
 ## Iron (nonlinear, both metrics)
 
 ```python

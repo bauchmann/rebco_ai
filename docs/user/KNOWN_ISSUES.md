@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.97.0 (`Model2D(source_only=True)`: a coil as a prescribed-current source, without an inductance matrix or a law)
+
+Asked for by the two FCC-ee field-model sessions (IDEA and ALLEGRO, on 0.80.0 and 0.89.0): a magnet whose
+currents are only prescribed still needed a conductor law that was never evaluated, and its set-up assembled
+the inductance matrix, which no field query uses (285 s of a set-up at 10 920 axisymmetric elements even with
+`compress=`; the dense path did not finish).
+
+- **New:** `Model2D(sheets, groups, metric=..., iron=..., source_only=True)`, with `Sheet(p1, p2, None, group)`.
+  No inductance matrix and no self-field operators are built. `x = model.uniform_state(I_circuits)` is the
+  state of uniform current density (a group's current shared equally among its sheets); then `iron_state`,
+  `field_at`, `psi_at`, `harmonics`, `field_derivatives` and `FieldMap` as on any model.
+- **The same numbers as the full model**, exactly (the two share all code after the constructor; tested with
+  `array_equal` in both metrics, with iron).
+- `run`, `step`, `run_circuit` and the other steppers raise on such a model. `energy` and `inductance_uniform`
+  need the matrix too and fail with a less helpful message (`None` has no product).
+- **What is left of the set-up is the iron's:** on a test with 2400 elements beside a small yoke, 2.1 s against
+  4.6 s; the iron's attach grows with sheets times interface edges and is not changed.
+- `uniform_state` is also the public way to what `benchmarks.hts14.uniform_state` did for that benchmark.
+- Not done of the same requests: a thick winding as one object (it is still sheets), the iron's reaction in
+  `field_at` by compiled kernels, the field at points inside the iron, a mesh of touching iron rectangles.
+
 ## 0.96.0 (the refusal near a source per element: whole conductors are not guarded; D41)
 
 - **A sheet of one element in `Model2D` is no longer guarded**, in both metrics: a winding given turn by turn now
