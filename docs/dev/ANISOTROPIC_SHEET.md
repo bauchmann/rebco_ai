@@ -508,3 +508,23 @@ to 500 s). Loss in J/m as with transport / without / the transport part; the lay
   laptop.
 - The factor of ten of section 17 was the direction error of section 18 and is gone.
 
+## 20. Case D against eight elements per filament over the whole ramp (cable project, 2026-11-30)
+
+The run asked for in section 19, the cable project's numbers: the resolved model with 8 elements per filament
+(50 688 triangles, 24 785 unknowns, about three hours a run), against the sheet of 0.86.0 (2321 unknowns).
+
+| Time | | resolved, 2 | 4 | 8 | sheet |
+|---|---|---|---|---|---|
+| 1000.5 s | transport part, J/m | 0.210 | 0.285 | 0.377 | 0.386 (+2.4 % against 8) |
+| 1000.5 s | layers, A | 178 / 243 / 73 | 150 / 237 / 108 | 137 / 236 / 121 | 130 / 236 / 128 |
+| 1334 s | with transport, J/m | 12.510 | 12.607 | 12.658 | 12.782 (+1.0 %) |
+| 1334 s | without, J/m | 10.602 | 10.588 | 10.561 | 10.620 (+0.55 %) |
+| 1334 s | transport part, J/m | 1.908 | 2.019 | 2.097 | 2.162 (+3.1 %) |
+| 1334 s | layers, A | 244 / 275 / 140 | 196 / 275 / 189 | 193 / 275 / 192 | 194 / 273 / 192 |
+
+- **The 7 % of section 19 was mostly the reference's:** against eight elements per filament the sheet's transport
+  part is +3.1 % at the end of the ramp and +2.4 % at 1000 s, and the split between the layers agrees to 0.7 %.
+- The resolved transport part is still rising with its mesh (1.908, 2.019, 2.097: steps of 0.111 and 0.078); a
+  geometric extrapolation gives about 2.28, so the sheet lies between eight elements and that limit.
+- With transport current the sheet is +1.0 % in the total; without, +0.55 %. Case D asked 5 %.
+
