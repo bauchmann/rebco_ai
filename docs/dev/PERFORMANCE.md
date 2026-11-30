@@ -600,6 +600,47 @@ threads. The difference is against the default evaluation, whose own error is ab
 Sixteen times fewer pairs and a ninth of the memory for an evaluation twice as slow. Against all pairs exact (on 6
 layers, 2160 triangles, where that can be computed): 2.3e-4 for the default, 1.3e-4 for the fifth row.
 
+## RAT in process instead of through a pipe (`ext/rat`, 2026-11-30, audit R6, D34 point 4)
+
+The MLFMM far field's product, pipe (n_img x M x 3 float64 to `rat_bench`'s serve mode, image copies stacked in
+Python) against the extension (q in, M x 3 out, copies made in C++). Same RAT archive
+(`20261129_120717_rat_build_7ca19e`), same node per row, fp32, num_exp 6, GPU. Points on a jittered lattice in a
+slab, images periodic -3..3 along z. Mean of 5 products after a warm-up, as `apply` sees it.
+Job `20261130_110337_ratext_tests_bench2_c8586f` (`docs/dev/profile_3d/rat_ext_bench.py`, node b9g57n0025).
+
+| points | images (sources) | product, pipe | product, extension | gain | set-up pipe / ext | max |ext - pipe| / max |pipe| |
+|---|---|---|---|---|---|---|
+| 1e5 | 1 (1e5) | 62 ms | 38 ms | 1.6 | 0.46 / 0.41 s | 2e-16 |
+| 1e5 | 7 (7e5) | 116 ms | 60 ms | 1.9 | 1.23 / 1.03 s | 5e-8 |
+| 1e6 | 1 (1e6) | 396 ms | 172 ms | 2.3 | 3.0 / 2.4 s | 2e-16 |
+| 1e6 | 7 (7e6) | 1224 ms | 381 ms | 3.2 | 11.9 / 9.9 s | 4e-8 |
+
+- **The gain grows with what the pipe carried**: 7e6 sources x 24 bytes = 168 MB per product in, plus the
+  `np.vstack` of the copies, against 24 MB of q now. The difference with 7 images is fp32 run-to-run rounding on
+  the device (the extension feeds RAT the same w_m q_j bits); without images the two are equal.
+- **What remains is RAT**: the extension's own record of RAT's time (`set_direction` to `get_field`, averaged with
+  the warm-up product, so an overestimate) is at or above the measured product: the binding adds nothing
+  measurable. A further gain needs RAT itself (images inside RAT instead of n_img x M sources).
+- **The price is memory in the Python process**: RAT's host side, which lived in the separate process, rose the
+  process's resident memory by 0.3 to 0.5 GB at 1e5 points and 1.1 / 2.2 GB at 1e6 (1 / 7 images).
+- RAT's 41 ms at 1e6 points of the benchmark (`Project-Rat's MLFMM against the H-matrix`) was on another node and
+  point set; here RAT's own product at 1e6 is about 0.16 s.
+
+**Whole run**, SCSC AC loss at 50 mT (`with_rat.py ARCHIVE --ext rat ... scsc.py ac B=0.05 far=mlfmm nexp=6
+device=gpu`), both backends one after the other in job `20261130_110337_ratext_scsc_gpu2_9afaf8` (node b9pgpun205,
+8 cores):
+
+| backend | set-up | run | Newton / GMRES (failed) | loss J/m per cycle |
+|---|---|---|---|---|
+| extension | 7.5 s | **181 s** | 654 / 4517 (0) | 1.3765e-3 |
+| pipe | 5.0 s | 198 s | 654 / 4534 (0) | 1.3765e-3 |
+| pipe, 2026-11-29 (`mlfmm_scsc_gpu`, H100 NVL, 4 cores) | 11.6 s | 217 s | 654 / 4517 (0) | 1.3765e-3 |
+
+9 % on the whole run: at 14 112 triangles (1e5 sources with the images) the product is a small part of a step.
+The GMRES count moves by 17 between two pipe runs and the extension run: fp32 rounding on the device, not the
+backend. The set-up difference (7.5 against 5.0 s) is not investigated; the extension ran first, in a fresh
+process.
+
 ## RAT's MLFMM as the far field of whole runs (`compress=dict(far="mlfmm")`, 0.63.0, D34)
 
 Measured on lxplus by the session that wrote the prototype (2026-11-29; `MLFMM_FARFIELD.md`, "Status of the
