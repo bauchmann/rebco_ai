@@ -4,6 +4,30 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.93.0 (device="gpu": vectors resident on the GPU, a fused GPU product; SCSC 1.6x faster than the CPU, TEAM 7 2.6x faster than before)
+
+- **`compress=dict(device="gpu")` now keeps the vectors on the GPU** through a whole product and through the flexible
+  GMRES: `Model3D` with sheets (Newton-Krylov), `VolumeModel` (time and frequency domain). Until now only the far
+  field ran there and each product's vector went there and back. Only the preconditioner's solve runs on the host.
+- **The GPU's H-matrix product is two fused CUDA kernels** (`linalg.hmat_gpu`; float32 factors kept). The batched
+  product before it cost 15-60 ms per product whatever the size (hundreds of launches), so below about 1e5 points the
+  GPU was slower than the CPU: the SCSC cable took 312 s on the GPU against 163 s on the CPU. Now 102 s.
+  `compress=dict(gpu_kernel="batched")` restores the old kernel; `resident=False` the old far-field-only path.
+- Measured on lxplus GPU nodes, same node per comparison (`PERFORMANCE.md` "Vectors resident on the GPU"):
+  - SCSC (14 112 triangles): CPU 163 s, old GPU path 312 s, now 102 s.
+  - TEAM 7 h4 (89 886 unknowns), one period: old GPU path 434.9 s, now 170.0 s.
+  - Loss, powers and Newton/GMRES counts are identical to every printed digit (10-11).
+  - The sums of the fused kernel are atomic: the last bit of a product can differ between runs.
+- **Size gate:** below `linalg.device.GPU_MIN_POINTS` (4000 triangles or tetrahedra) `device="gpu"` runs on the CPU
+  and does not need cupy; the model's `device_note` says so. `compress=dict(gpu_min=...)` changes the threshold.
+- **Not resident (still the old path or the CPU):**
+  - the preconditioner's sparse triangular solves: now the largest part, **42 % of TEAM 7's run** (24 % before the
+    fused kernel) and 41 % of SCSC's;
+  - `MixedCompressed` (sheets with a volume conductor): far field only, as before;
+  - the MLFMM far field (`far="mlfmm"`): through the host;
+  - `SheetField` (Kc(B)) and the conductor law: CPU.
+- The CPU path is unchanged.
+
 ## 0.92.0 (`IronMesh.merge`; requests from the FCC-ee field models recorded)
 
 - New: `em2d.iron.IronMesh.merge([piece, piece, ...], regions=None | "piece")` joins the meshes of yoke pieces

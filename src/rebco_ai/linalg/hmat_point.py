@@ -288,7 +288,7 @@ class PointHMatrix:
 
     def __init__(self, X, images=None, leaf=64, eta=1.5, tol=1e-7, kmax=128, sym=None, threads=None, verbose=False, sub=None, far_dtype=None):
         t0 = time.time()
-        self._dev = self.device = self.device_name = None  # see ``to_device``
+        self._dev = self.device = self.device_name = self._fused = None  # see ``to_device``
         X = np.ascontiguousarray(X, float)
         N = len(X)
         images = [(np.eye(3), np.zeros(3), 1.0)] if images is None else images
@@ -383,7 +383,17 @@ class PointHMatrix:
         """K Q for Q (N,) or (N, nd), in the original order of the points."""
         if self._dev is not None:
             xp, bt, add, host = self._dev
-            return host(self.apply_batched(xp.asarray(np.ascontiguousarray(Q, dtype=np.float64)), bt, xp=xp, scatter_add=add))
+            Qh = np.ascontiguousarray(Q, dtype=np.float64)
+            if self.device == "gpu":  # counted, so that a run can say what crossed the bus (linalg.device)
+                from .device import transfers
+
+                transfers["to_device_calls"] += 1
+                transfers["to_device_bytes"] += Qh.nbytes
+                transfers["to_host_calls"] += 1
+                transfers["to_host_bytes"] += Qh.nbytes
+            if self._fused is not None:
+                return host(self._fused(xp.asarray(Qh)))
+            return host(self.apply_batched(xp.asarray(Qh), bt, xp=xp, scatter_add=add))
         one = Q.ndim == 1
         Qp = np.ascontiguousarray((Q[:, None] if one else Q)[self.perm], dtype=np.float64)
         args = (self.N, Qp, Qp.shape[1], *self.lr, self.lr_tr, self.Uf, self.Vf, self.kmax, *self.dn, self.dn_tr, self.Df)
@@ -391,13 +401,26 @@ class PointHMatrix:
         Y = Y[self.iperm]
         return Y[:, 0] if one else Y
 
+    def apply_resident(self, Q):
+        """K Q for Q already in the device's array library (cupy for "gpu", numpy for "batched"), the result left
+        there: no transfer. Needs ``to_device("gpu" | "batched")`` first."""
+        if self._dev is None:
+            raise RuntimeError("apply_resident: the H-matrix is on no device (to_device first)")
+        xp, bt, add, _host = self._dev
+        if self._fused is not None:
+            return self._fused(Q)
+        return self.apply_batched(xp.ascontiguousarray(Q, dtype=xp.float64), bt, xp=xp, scatter_add=add)
+
     # ------------------------------------------------------------------ a product for an array library (GPU)
-    def to_device(self, device):
+    def to_device(self, device, kernel="fused"):
         """Where ``apply`` runs from now on. Returns self.
 
-        "gpu"      the batched product with cupy on the GPU. The blocks are copied there once (``megabytes`` of
-                   them, padded to the largest rank of each group of equal blocks); a vector travels there and
-                   back at every product. Needs cupy and a device (a cluster job: ``submit(gpus=1)``); raises
+        "gpu"      the product on the GPU. kernel="fused" (default since 0.93.0): two CUDA kernels over all blocks
+                   as stored, float32 factors kept (``linalg.hmat_gpu``); kernel="batched": the batched product
+                   with cupy, blocks grouped by shape and padded to float64 (until 0.93.0; a few launches per
+                   group of blocks of equal shape, so 25 ms or more per product whatever the size). The blocks are
+                   copied there once; ``apply`` sends a vector there and back at every product, ``apply_resident``
+                   none. Needs cupy and a device (a cluster job: ``submit(gpus=1)``); raises
                    RuntimeError where there is none, so that a run asked for on a GPU does not quietly take hours
                    on a CPU.
         "batched"  the same product with numpy on the CPU. Slower than the compiled product: it exists so that
@@ -405,6 +428,9 @@ class PointHMatrix:
                    array library only.
         None       the compiled product on the CPU (the default).
         """
+        if kernel not in ("fused", "batched"):
+            raise ValueError(f"kernel is 'fused' or 'batched', not {kernel!r}")
+        self._fused = None
         if device is None:
             self._dev = None
         elif device == "batched":
@@ -419,8 +445,14 @@ class PointHMatrix:
             except Exception as e:  # no cupy, no driver, no device: all end here, with the reason
                 raise RuntimeError(f"device=\"gpu\": no GPU can be used here ({type(e).__name__}: {e}). It needs cupy (cupy-cuda12x) and a CUDA device; "
                                    "a cluster job gets both with submit(gpus=1).") from e  # fmt: skip
-            self._dev = (cupy, self.batches(cupy), cupyx.scatter_add, cupy.asnumpy)
-            self.device_name = f"{name} (cupy {cupy.__version__})"
+            if kernel == "fused":
+                from .hmat_gpu import FusedProduct
+
+                self._fused = FusedProduct(self, cupy)
+                self._dev = (cupy, None, cupyx.scatter_add, cupy.asnumpy)
+            else:
+                self._dev = (cupy, self.batches(cupy), cupyx.scatter_add, cupy.asnumpy)
+            self.device_name = f"{name} (cupy {cupy.__version__}, {kernel} kernel)"
         else:
             raise ValueError(f"device is None, \"gpu\" or \"batched\", not {device!r}")
         self.device = device

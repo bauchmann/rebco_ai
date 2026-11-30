@@ -10,6 +10,7 @@ Results: ../PERFORMANCE.md and ../../user/KNOWN_ISSUES.md.
     far=mlfmm nexp=6 li=0|1 prec=fp32|fp64 device=gpu    the far field by Project-Rat's MLFMM (D34)
     ftol=1e-6                                             GMRES tolerance of the frequency domain (default: the model's, 1e-8 or 1e-6 with far=mlfmm)
     save=out.npz                                          power, largest |J| and Bz on the lines, for comparing runs
+    device=gpu resident=0|1 gpu_min=... kernel=fused|batched   the H-matrix on a GPU: vectors resident there (0.93.0) or only the far field; its kernel
 """
 
 import os
@@ -38,6 +39,7 @@ else:
     p, t = box_tets(xe, xe, np.linspace(0.0, 0.019, nz + 1), keep=keep)
 mesh = TetMesh(p, t, 1.0 / team7.SIGMA, holes=[((0.072, 0.072, 0.0), (0.0, 0.0, 1.0))], verbose=True)
 cmp = dict(tol=float(opt.get("tol", 1e-6)), **({"device": opt["device"]} if "device" in opt else {}))
+cmp.update({k: (bool(int(opt[k])) if k == "resident" else int(opt[k])) for k in ("resident", "gpu_min") if k in opt}, **({"gpu_kernel": opt["kernel"]} if "kernel" in opt else {}))
 if opt.get("far", "hmat") == "mlfmm":
     # Project-Rat's MLFMM as the far field (D34): far=mlfmm nexp=6 li=0|1 prec=fp32|fp64 device=gpu|cpu
     cmp.update(far="mlfmm", far_options=dict(num_exp=int(opt.get("nexp", 6)), large_ilist=int(opt.get("li", 0)), prec=opt.get("prec", "fp32")))
@@ -64,7 +66,7 @@ for f in team7.FREQUENCIES:
     best = float(ds[int(np.argmin([np.sum(np.square(turned(d))) for d in ds]))])
     out.append(f"with the measurement's phase turned by {best:+.2f} deg: " + ", ".join(f"{100 * e:.1f}" for e in turned(best)) + " %")
     saved[f"P_{f:g}"], saved[f"Jmax_{f:g}"], saved[f"gmres_{f:g}"], saved[f"solve_s_{f:g}"] = model.power(x), np.abs(model.current(x)).max(), model.stats["gmres"], t3 - t2
-    print(f"{f:g} Hz: " + "; ".join(out) + f"; power in the plate {model.power(x):.4g} W; GMRES {model.stats['gmres']} so far; solve {t3 - t2:.1f} s, fields {time.perf_counter() - t3:.1f} s", flush=True)
+    print(f"{f:g} Hz: " + "; ".join(out) + f"; power in the plate {model.power(x):.10g} W; GMRES {model.stats['gmres']} so far; solve {t3 - t2:.1f} s, fields {time.perf_counter() - t3:.1f} s", flush=True)
 if "transient" in opt:
     # as the time-domain codes run the benchmark (RAT-EC: at most 1 / (100 f) per step, some periods until the
     # response is periodic): the coil current sin(2 pi f t) from rest, the mean power of the last period against
@@ -81,6 +83,6 @@ if "transient" in opt:
     mean = np.trapezoid(PP[last], tt[last]) / (tt[last][-1] - tt[last][0])
     Pf = model.power(model.frequency(f, source_currents=[1.0], tol=float(opt["ftol"]) if "ftol" in opt else None))
     print(f"transient, {n:g} periods of 50 Hz: {t5 - t4:.1f} s, {model.stats['steps']} steps ({model.stats['rejected']} rejected), {(t5 - t4) / model.stats['steps']:.3f} s per step, "
-          f"{its / model.stats['steps']:.1f} GMRES per step, {model.stats['factorisations']} factorisations; mean power of the last period {mean / Pf - 1:+.3%} from the frequency domain's")
+          f"{its / model.stats['steps']:.1f} GMRES per step, {model.stats['factorisations']} factorisations; mean power of the last period {mean:.10g} W, {mean / Pf - 1:+.3%} from the frequency domain's")
 if "save" in opt:
     np.savez(os.path.join(os.environ.get("REBCO_OUT", "."), opt["save"]), **saved)  # REBCO_OUT: what a cluster job sends back

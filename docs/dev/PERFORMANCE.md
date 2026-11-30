@@ -82,6 +82,109 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-28 | 2D compressed path, 14 T block coil with yoke, the width of the near field the preconditioner factorises (H-matrix leaf 64 / 128 / 256), 4 threads, machine idle (`docs/dev/profile_2d/time_compress.py lines=5|15 ne=40 leaf=...`) | Mac (ARM) | not applicable | 15 200 unknowns, 10 steps: 83 / 196 / 98 s (44.5 / 24.8 / 20.8 GMRES per Newton system). 45 600 unknowns, 2 steps: 260 / 218 / 392 s (209 / 128 / 85) | at best 1.19 (45 600, leaf 128); 0.4 to 0.85 elsewhere | fewer iterations, dearer factorisations and solves: the default stays. KNOWN_ISSUES 0.48.0 |
 
 
+## Vectors resident on the GPU, and a fused GPU product (2026-11-30, 0.93.0; runtime audit R5)
+
+With `compress=dict(device="gpu")` until now only the far-field H-matrix product ran on the GPU. Each product sent
+its vector there and back. The near correction, the maps to the current densities, J v and the Krylov arithmetic
+ran on the CPU. Now (`linalg.device`) the sheet operator in `Model3D`'s Newton-Krylov solve, and the volume operator
+in `VolumeModel`'s time-domain and frequency solves, keep the vectors on the device through a whole product and the
+flexible GMRES. Only the preconditioner's solve runs on the host: one vector each way per GMRES iteration.
+
+**The finding that mattered: the transfers were never the problem; the GPU product was.** A vector there and back
+costs 0.04-0.3 ms. The batched cupy product groups blocks by shape and launches a few kernels per group, for
+hundreds of groups, so it cost 15-60 ms whatever the size. `linalg.hmat_gpu` replaces it with two fused CUDA
+kernels, one launch for all low-rank blocks and one for all stored blocks. They read the factors as stored, keeping
+float32, with float64 sums and atomic adds. `to_device("gpu")` uses them by default; `gpu_kernel="batched"` keeps
+the old kernel.
+
+### One product, ms (`gpu_resident.py kind=both`, one lxplus GPU node against its 8 cores)
+
+Job `20261130_111824_r5_prod_fused_69d6be` (node b9pgpun205). Operators at tol 1e-5. Sheets: a bent strip.
+Volume: a plate, 3 layers. "far-gpu": only the far field on the GPU, as before. "resident": v there, whole product,
+result back. "on-device": without the transfers. Every path equals the CPU's to 1e-15.
+
+| kind | points | CPU | batched far-gpu | batched resident | fused far-gpu | fused resident | fused on-device | transfer |
+|---|---|---|---|---|---|---|---|---|
+| sheet | 3 996 | 1.40 | 15.2 | 14.2 | 1.08 | **0.89** | 0.78 | 0.04 |
+| sheet | 9 976 | 3.10 | 21.1 | 19.4 | 2.71 | **1.58** | 1.50 | 0.06 |
+| sheet | 30 000 | 11.1 | 26.8 | 23.0 | 7.15 | **4.10** | 3.98 | 0.06 |
+| sheet | 60 066 | 25.3 | 42.6 | 35.5 | 14.7 | **8.02** | 7.85 | 0.09 |
+| sheet | 120 000 | 55.3 | 58.6 | 43.6 | 30.5 | **16.3** | 16.1 | 0.14 |
+| volume | 4 050 | 1.43 | 16.9 | 16.3 | 1.05 | **0.79** | 0.65 | 0.04 |
+| volume | 10 368 | 3.94 | 13.5 | 12.3 | 2.32 | **1.31** | 1.19 | 0.07 |
+| volume | 30 258 | 15.7 | 35.0 | 30.6 | 6.83 | **3.42** | 3.26 | 0.09 |
+| volume | 60 552 | 35.8 | 48.5 | 39.4 | 15.8 | **7.06** | 6.84 | 0.14 |
+| volume | 121 032 | 97.6 | 98.4 | 74.1 | 39.6 | **16.3** | 15.7 | 0.23 |
+
+The earlier job `20261130_104605_r5_prod_sizes_3b06db` (batched kernel only, node b9g57n0025) gave 27-60 ms for
+the batched resident product on the same cases. With the fused kernel the resident product beats the CPU at every
+size measured, so **`linalg.device.GPU_MIN_POINTS` = 4000**. Below that `device="gpu"` runs on the CPU (not
+measured; such runs are short).
+
+### Whole runs, each job's variants one after the other on one node (`gpu_ab.py`, under `where.py`)
+
+**SCSC cable, AC loss at 50 mT** (`scsc.py ac B=0.05`, 14 112 triangles, tol 1e-7, 8 cores). Jobs
+`20261130_111824_r5_scsc_ab2_c978f3` and `20261130_104606_r5_scsc_ab_030a95`, both on b9g57n0025. Every variant:
+loss 1.3765300809e-3 J/m, 654 Newton, 4538 GMRES, 4 factorisations, 0 failures.
+
+| path | run | far field | near field | triangular | krylov | transfer |
+|---|---|---|---|---|---|---|
+| CPU | 163 s | 57.4 | 34.8 | 45.5 | 4.9 | - |
+| far field on the GPU, batched (until now) | 312 s | 199.5 | 40.7 | 46.8 | 4.8 | (in far field; 4.1 GB) |
+| resident, batched | 269 s | 176.6 | 7.0 | 43.6 | 11.3 | 2.3 (1.2 GB) |
+| far field on the GPU, fused | 116 s | 9.8 | 35.6 | 45.3 | 4.9 | (in far field) |
+| **resident, fused (default now)** | **102 s** | 6.5 | 7.0 | 44.9 | 12.2 | 2.5 |
+
+The default GPU path is 1.60 times faster than the CPU and 3.06 times faster than the old GPU path, which was
+slower than the CPU at this size.
+
+**TEAM 7, h4 mesh** (`team7.py mesh=ec3d_team7_h4.npz tol=1e-5 device=gpu transient=1 scheme=bdf3 rtol=1e-4`,
+103 371 tetrahedra, 89 886 unknowns, 8 cores). Jobs `20261130_104607_r5_t7h4_ab_e677d4` (batched) and
+`20261130_111824_r5_t7h4_fused_fcaa89` (fused), both on b9pgpun205. Every variant: power 4.707788345 W (50 Hz) and
+9.444898026 W (200 Hz), 26 / 72 GMRES; one period 126 steps (3 rejected), 23.0 GMRES per step, 5 factorisations,
+mean power 4.223653531 W.
+
+| path | one period | whole job | far field | near field | triangular | krylov |
+|---|---|---|---|---|---|---|
+| far field on the GPU, batched (until now) | 434.9 s | 559 s | 211.8 | 95.7 | 131.9 | 12.4 |
+| resident, batched | 328.6 s | 479 s | 214.7 | 17.1 | 117.0 | 2.8 |
+| far field on the GPU, fused | 257.4 s | 369 s | 33.0 | 90.0 | 127.5 | 11.4 |
+| **resident, fused (default now)** | **170.0 s** | **297 s** | 29.4 | 17.3 | 123.4 | 3.2 |
+
+The time domain is 2.56 times faster than the old GPU path; the whole job 1.89 times. Transfers fell from 16.1 to
+5.1 GB. No CPU twin of TEAM 7 h4 was run (a period would take hours on 8 cores). The variants that keep the
+near part, maps and Krylov on the CPU reproduce the same ten digits.
+
+### What is NOT resident, and where the time is now
+
+- **The preconditioner's triangular solves** (SuperLU on the host): **42 % of TEAM 7's run (123 s of 297, 24 % before
+  the fused kernel) and 41 % of SCSC's**. They are now the largest part, followed by TEAM 7's set-up (96 s, the near
+  integrals on the CPU). Sparse triangular solves port badly to a GPU; levers are fewer of them (pc="hlu", a
+  stronger or cheaper preconditioner) or a GPU-friendly preconditioner.
+- **`MixedCompressed`** (sheets with a volume conductor, `Model3D(volume=...)`): still the old path, far field only.
+- **The MLFMM far field** (`far="mlfmm"`): RAT keeps its own device and is reached through the host.
+- **`SheetField`** (Kc(B)) and the conductor law: on the CPU (plan below).
+- The GPU test (`test_fused_gpu_product_is_the_compiled_one`) and the resident runs against the CPU path ran in GPU
+  jobs `20261130_104656_r5_gpu_tests_5070ea` and `20261130_111823_r5_gpu_tests2_f2319a` (`gpu_check.py`).
+
+### Phase 2, not built: `SheetField` on the GPU (plan and estimate)
+
+`at_centroids` is four steps: sources per image, moments per tree node (`_moments`), a Barnes-Hut walk per target
+with monopole and dipole terms (`_tree_eval`, theta 0.1), and the exact near pairs (`_near_apply`). It is 7-72 % of
+stack runs with Kc(B). Targets and tree are fixed for a model, so the field is a fixed linear map of K.
+
+1. At set-up, record the walk once: per target leaf, the list of source nodes taken as far and of leaves summed
+   directly. The CPU tree code stays the reference.
+2. On the GPU: moments as a segmented sum (one launch), the far list and the direct leaves as two gather kernels
+   (a CUDA block per target leaf, like `hmat_gpu`), `_near_apply` as a row-parallel kernel over the stored pairs.
+   K is already resident (the Dx maps); only B (Ne x 3) comes back for the law.
+3. Memory: about a few hundred list entries per target leaf; at 1e5 triangles the lists and near pairs fit in a
+   few hundred MB.
+
+Estimate 3-5 days with tests (numpy reference on the CPU, GPU tests in a job). Expected: the field step 10-20 times
+faster at 1e5 triangles, so 1.1-3x on whole stack runs where Kc(B) dominates. Risk medium: the bookkeeping of
+images and sub-points (needle_far, far_points) in the lists.
+
 ## Compiled 2D ACA, one H-matrix for all image terms (2026-11-30, 0.88.0; runtime audit R10)
 
 `em2d.hmat2d` (engine "compiled", the default): the 2D kernels as compiled functions of one pair, the ACA of
