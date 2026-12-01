@@ -1,0 +1,28 @@
+# rebco_ai
+
+> Solvers for screening currents, coupling currents, AC loss, field quality and heat transport in REBCO tapes,
+> cables and magnets, in 2D and 3D. Python with compiled kernels; GPL-3.0-or-later, Copyright CERN. Public repository.
+> Current version (0.100.1): `pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.100.1"`.
+
+Start with AGENTS.md: it has the install, two examples that run as written, a task-to-page map and the rules a
+user cannot afford to miss.
+
+## Using the package
+
+- [AGENTS.md](AGENTS.md): entry point for any agent
+- [docs/user/README.md](docs/user/README.md): index of the user documentation
+- [docs/user/CAPABILITIES.md](docs/user/CAPABILITIES.md): what can be computed, with the test behind each entry
+- [docs/user/USAGE.md](docs/user/USAGE.md): how to set up and run each kind of model
+- [docs/user/KNOWN_ISSUES.md](docs/user/KNOWN_ISSUES.md): per version, newest first; read before trusting a result
+- [docs/user/DOCUMENTATION_STANDARD.md](docs/user/DOCUMENTATION_STANDARD.md): the run report every computation writes
+- [examples/quickstart_2d.py](examples/quickstart_2d.py): AC loss of one tape, 2D
+- [examples/quickstart_3d.py](examples/quickstart_3d.py): a tape piece in a field ramp, 3D
+- [examples/](examples/): complete drivers with run reports (iron, pancakes, quench, discharge)
+
+## Changing the package
+
+- [CLAUDE.md](CLAUDE.md): developer rules
+- [docs/dev/ROADMAP.md](docs/dev/ROADMAP.md): what is being built
+- [docs/dev/DECISIONS.md](docs/dev/DECISIONS.md): what has been decided and why
+- [docs/dev/TESTING.md](docs/dev/TESTING.md): test policy and tolerances
+- [docs/dev/PERFORMANCE.md](docs/dev/PERFORMANCE.md): measured runtimes

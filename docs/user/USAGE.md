@@ -7,11 +7,11 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.54.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.100.1"
 ```
 
-(Kerberos: a valid `kinit` is needed for gitlab.cern.ch.) On the development laptop the checkout itself can be
-installed instead, `pip install -e ~/Documents/rebco_ai/code`, when a study needs the code as it is being changed;
+(The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
+the code as it is being changed, install a checkout instead, `pip install -e <path to the checkout>`;
 the run report then records the commit. `python -c "import rebco_ai; print(rebco_ai.__version__)"` says what
 is installed; read `KNOWN_ISSUES.md` for that version before trusting a result.
 
@@ -256,6 +256,10 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
   `face=-1` for the tape that faces it. Each sheet then sees the fit at its own signed angle. With one sheet
   standing for a pair, use the folded law with `senatore.superox(T, f2f=True)` instead. Laws without a tilt
   (Fleiter, Kim) ignore `face`.
+- **With an applied field** (`model.Bext`) the supply's work `Wsrctr` is not the whole input: the field's work on
+  the currents is the record's `Wext` (rectangle book only). The check of a settled cycle there is the
+  magnetisation loop: the loss per cycle equals `-∮ m dB` with `model.moment(x)` at the record times.
+- **Record keys:** `help(Model2D.run)` lists them. (`Enet` is a key of `run_circuit` only.)
 - Symmetry: `images=Images.quarter_odd()` and the like. It forces some field harmonics to zero whatever the
   conductor does (`Model2D.harmonics` lists which).
 - The ready-made benchmark: `rebco_ai.benchmarks.psi_stack.run(ne=100, circuit="INS")`.
@@ -436,7 +440,7 @@ from rebco_ai.materials.bh import BHCurve
 
 bh = BHCurve.from_file("my_steel.txt", pack=0.985, source="supplier data sheet ...")   # two columns: B (T), H (A/m)
 bh = BHCurve(B, H, pack=0.985, source="supplier data sheet ...")   # the same from arrays (pack= since 0.94.0)
-mesh = IronMesh(nodes, triangles, interface_edges, held_nodes)       # or IronMesh.from_gmsh(...), or a structured mesh
+mesh = IronMesh(p, tri, iface, dir_nodes)                           # or IronMesh.from_gmsh(...), or a structured mesh
 model = Model2D(sheets, groups, images=Images.quarter_odd(), iron=Iron(mesh, bh), aperture=dict(...))
 out = model.run(current, t_end, ...)                                 # unchanged
 out[-1]["C"]                         # harmonics now include the iron's field
@@ -464,9 +468,15 @@ nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_I
   mirror line across which the current keeps its sign needs nothing: no interface edges, no held nodes.
 - **Axisymmetric:** `Iron(mesh, bh, metric="axi")` with the mesh in (z, r). Nodes on the axis are held (psi = 0
   there); `axi_ball_mesh` does it for you. `bz_axis`, `field_at` and `psi_at` include the iron.
-- **Meshes without a mesh generator:** `disc_mesh` (disc or ring), `axi_torus_mesh` (a ring of rectangular
-  section), `axi_ball_mesh`. Anything else: build it with gmsh and call `IronMesh.from_gmsh(surface_tag,
-  interface_curve_tags, held_curve_tags)`, or pass arrays.
+- **Meshes without a mesh generator:** `disc_mesh` (CARTESIAN: a disc or a ring in the x-y plane), `axi_torus_mesh`
+  (AXISYMMETRIC: a ring of rectangular section, entirely at r > 0), `axi_ball_mesh` (axisymmetric: a ball on the
+  axis); several pieces: `IronMesh.merge`. Anything else: build it with gmsh and call `IronMesh.from_gmsh(surface_tag,
+  interface_curve_tags, held_curve_tags)`, or pass arrays: `IronMesh(p, tri, iface, dir_nodes)` with the nodes `p`
+  (N, 2), in the axisymmetric metric as (z, r); the triangles `tri` (Nt, 3); the boundary edges towards the air
+  `iface` (Nb, 2) as node pairs in any orientation; the held nodes `dir_nodes`.
+- **Iron that touches the axis** (a solid plate, a plug): there is no helper for it yet. In your own arrays the
+  nodes on the axis are passed as `dir_nodes`, and the edges ON the axis are not interface edges; `axi_ball_mesh`
+  is the worked case to copy from.
 - **The B-H curve is yours.** None is shipped. `BHCurve(B, H, source=...)`, `BHCurve.from_file(...)`,
   `BHCurve.linear(mu_r)`. `pack` folds a lamination packing factor into the curve.
 - **The applied field reaches the iron** (`Bext`, `aext`). With one, `field_at` needs the time `t`.
@@ -514,7 +524,10 @@ iron.magnet_working_point(st)         # per magnet region: B and mu0 H along the
 ## 3D: thin sheets as triangulated surfaces (first stage)
 
 ```python
+import numpy as np
 from rebco_ai.em3d import Model3D, rect_mesh, annulus_mesh, SurfaceMesh
+from rebco_ai.materials.critical_current import KcConst
+from rebco_ai.materials.sheet import PowerLaw
 
 mesh = rect_mesh(x_nodes, y_nodes, transform=bend)      # or annulus_mesh(r_in, r_out), or SurfaceMesh(nodes, triangles)
 model = Model3D(mesh, PowerLaw(KcConst(2e4), n=25))     # the 2D sheet laws; {region: law} for several
@@ -545,6 +558,10 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   tape numbers, or `mesh.joined(...)` on any endless mesh) joins strands at the cable's ends: one voltage per
   period, `currents=` then has one entry per group, and `model.strand_currents(x)` tells how they share it.
   Strands in contact (`contacts=`) must be joined.
+- **Mesh across the width:** grade it towards the edges for a loss below full penetration,
+  `xe = graded_nodes(w, w / 64, 1.4) - w / 2` (`rebco_ai.em3d.mesh`): 12 uniform cells across were 25 % low and 24
+  cells 7 % low on a 4 mm tape at 21 mT, where 16 to 20 graded cells are within 1 to 3 %.
+- **A flat sheet answers only to the normal component of a uniform field.** Steps are `dt_max` (no `dt_plateau`).
 - `Model3D(mesh, law, compress={})` for more than a few thousand triangles. The far field's tolerance is 1e-5
   since 0.69.0 (D37; `compress=dict(tol=1e-7)` for the operator of earlier versions: results differ by 2e-6 or less).
 - **Long straight tapes: elements stretched along the tape.** The current changes along a straight tape only

@@ -1332,7 +1332,18 @@ class Model2D:
         excitation and first results to it (``report_setup``, ``report_results``).
         thermal: an ``em2d.quench.Adiabatic`` or ``Conduction``: the conductor's temperature is stepped with the
         currents and enters the sheet laws; records then carry the element temperatures ``T``.
-        Returns a list of records."""
+        Returns a list of records, one dict per record time, the books counted from the start of the run and for
+        the whole cross-section (``n_copies`` images included); per metre, in the axisymmetric metric totals:
+          t, x      time (s) and the state: the argument of ``moment``, ``field_at``, ``harmonics``, ``energy``
+          I, u      circuit currents (A) and the voltages of the groups
+          Qtr, Q    loss (J/m; J): the trapezoid book, which is the one to quote, and the rectangle book
+                    (dt x power at the end of the step), implicit Euler's own
+          Qel       the rectangle book per element (of the modelled part)
+          W         magnetic energy of the currents; with iron ``Wtot`` includes the iron
+          Wsrctr, Wsrc  work of the current supply, trapezoid and rectangle books
+          Wext      work of the applied field (``Bext``, ``aext``) on the currents, rectangle book
+          Dnum      implicit Euler's numerical dissipation (nan with "bdf2")
+          C         the harmonics, with ``aperture=``; T: the element temperatures, with ``thermal=``"""
         self._no_source_only("run")
         tw = time.time()
         if scheme not in ("euler", "bdf2"):
@@ -2026,7 +2037,8 @@ class Model2D:
             "equation with the circumference 2 pi r as element weight; totals (V, H, J)" if axi
             else "thin sheets, stream function per sheet (K = dg/ds), Galerkin log-kernel integral equation, per unit length",
             unknowns=self.N, elements=self.Ne, sheets=self.ns, groups=self.ng, images=self.n_copies,
-            time_integration="implicit Euler", nonlinear="Newton with backtracking line search, step capped at |dK| <= 2 Kc",
+            time_integration="variable-step BDF2 (second order); an implicit Euler step at the start and after every breakpoint" if (stepping or {}).get("scheme") == "bdf2" else "implicit Euler",
+            nonlinear="Newton with backtracking line search, step capped at |dK| <= 2 Kc",
             critical_current_field_dependence=("in the Newton Jacobian (self field)" if self.jc_newton and self.jc_field_dep
                                                else "lagged, fixed-point iteration per step" if self.jc_field_dep else "none"),
             linear_solver="dense double-precision solve of the scaled Newton matrix, every iteration" if self.linear == "direct"

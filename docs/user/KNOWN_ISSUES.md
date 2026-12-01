@@ -4,6 +4,37 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.100.1 (an entry point for agents, examples that are tests, and what two fresh agents tripped over)
+
+`AGENTS.md` at the root is now the entry point for anyone, person or LLM agent, who uses the package: install,
+two examples that run as written (`examples/quickstart_2d.py`, `quickstart_3d.py`), a map from task to page, the
+rules that cannot be missed. `llms.txt` is the same index in short form. A test runs the examples, checks that
+`AGENTS.md` shows them verbatim, that every import written in the user documentation resolves, and that the
+documents name the installed version (`tests/unit/test_docs_examples.py`).
+
+Two agents that had never seen the repository were given a clone and a task each (a tape in an AC field with a
+transport current; a pancake with an iron plate, and a piece of tape in 3D). Both finished without an error. What
+they tripped over, and what was done:
+
+- **Fixed: a 2D run report said "implicit Euler" for every run**, also for the default BDF2
+  (`solver.time_integration`), beside `stepping.scheme = "bdf2"` in the same report. It now names the scheme that ran.
+- **A uniform mesh across a tape's width loses a partial-penetration loss in 3D:** 12 uniform cells across a 4 mm
+  tape were 25 % low at 21 mT, 24 cells 7 % low; nothing warns. The 3D example and `USAGE.md` now grade the mesh
+  across (`graded_nodes(w, w / 64, 1.4) - w / 2`). `rect_mesh` has no `grade` argument of its own.
+- **Brandt's strip formula is not a tight check of a power-law result:** n = 25 to 30 gives up to about 10 % more
+  loss; the first example's agreement to 0.03 % is particular to its amplitude. Said in `AGENTS.md`.
+- **Now documented:** the criterion `Ec = 1e-4 V/m`; the keys of a record (`help(Model2D.run)`, a table in
+  `AGENTS.md`); that a field and a transport current can be applied together, with a uniform grid and no `dI_max`
+  for AC; that a flat sheet in 3D answers only to the normal field; that `disc_mesh` is Cartesian;
+  `IronMesh(p, tri, iface, dir_nodes)` with its real argument names; one report per run.
+- **Open: no mesh helper for iron that touches the axis** (a solid plate, a plug). The agent built the arrays by
+  hand from `axi_ball_mesh`'s source. `USAGE.md` says what to pass.
+- **Open: this file is 3300 lines** and has no index by solver; both agents searched it by word and found little
+  that applied to them. With an applied field the energy balance has no trapezoid book of the field's work in 2D
+  (`Wext` is the rectangle book): the check there is the magnetisation loop.
+- **Open: `Iron.__init__`, `IronMesh.__init__` and `PowerLaw.__init__` have no docstring of their own**; the
+  arguments are in the class docstrings, not all of them with units.
+
 ## 0.100.0 (the iron's set-up for sheets that are only sources: 13 times shorter on a solenoid in its yoke)
 
 The ALLEGRO session measured on 0.98.0 that a source-only model (0.97.0) of its solenoid sets up in 81 s where

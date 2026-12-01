@@ -3,25 +3,38 @@
 Fast, tested solvers for screening currents, coupling currents, AC loss and heat transport in REBCO
 tapes, cables and magnets.
 
-> **Status (0.54.0):** the 2D and 3D solvers are ported from the research code in github.com/bauchmann/rebco_ai
-> (`striation/`, `sc2d/`), tested and measured against it. `docs/user/CAPABILITIES.md` lists what there is,
-> `docs/dev/ROADMAP.md` what is being built. Applications (magnets, cables) live in their own repositories and
-> use this package: `docs/user/README.md`.
+> **Status (0.100.1):** 2D (Cartesian, axisymmetric) and 3D solvers with iron, circuits, heat and quench, tested
+> against the research code they were ported from and against published benchmarks. `docs/user/CAPABILITIES.md`
+> lists what there is, with the test behind each entry; `docs/dev/ROADMAP.md` what is being built.
+
+**Using it (people and LLM agents): read [`AGENTS.md`](AGENTS.md).** It has the install, two examples that run as
+written, a map from task to documentation page, and the rules a user cannot afford to miss. Applications (magnets,
+cables) live in their own repositories and install this package at a named version.
+
+```bash
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.100.1"
+```
+
+The repository is public: no CERN account is needed to install it, run the examples and the unit tests. The
+reference tests' data and the cluster flow need CERN access (`AGENTS.md` has the table).
 
 ## Scope
 
-- **Electromagnetics:** T-V-ψ thin-sheet formulation of the tapes, in 2D (Cartesian and axisymmetric)
-  and 3D. Mortar coupling between layers for coupling currents through contacts. BEM-FEM for non-linear
-  iron and permanent magnets. T-ψ for bulk eddy currents.
-- **Thermal:** 2D and 3D heat conduction, with contact elements that carry several transverse nodes
-  for heat transport through full or partial insulation.
-- **Cables:** generator for stacks, Roebel, T², DTM, SCSC and oblong SCSC.
-- **Materials:** critical-current fits (Fleiter, Senatore; RRI and other data sources), heat capacity,
-  thermal conductivity, electrical resistivity.
-- **Homogenisation** (planned): screening-current loss and field-quality distortion of cables,
-  especially SCSC and oblong SCSC, in 2D and 3D.
+- **Electromagnetics:** thin-sheet (stream function) formulation of the tapes in 2D (Cartesian and axisymmetric)
+  and 3D; the air is not meshed. Field-dependent critical current with the tapes' own field. Circuits with free
+  currents (no-insulation windings, discharges). Mortar contacts between layers for coupling currents. Nonlinear
+  iron and permanent magnets by finite elements coupled to boundary elements, 2D and 3D. Eddy currents in volume
+  conductors. Field, harmonics and field derivatives at points.
+- **Thermal:** 2D and 3D heat conduction with thin insulation layers; quench with the temperature fed back
+  into the conductor laws.
+- **Cables:** generators for stacks, Roebel, T², meander-striated tapes, and striated helical tapes on a round
+  or oblong core (CORC- and SCSC-like), in one periodic cell.
+- **Materials:** critical-current fits from public datasets (raw and self-field corrected), a fitter for new
+  data, copper, Hastelloy, steel, G-10, Kapton, B-H curves.
+- **Large models:** compressed operators (H-matrices) with iterative solvers; the far field on a GPU.
 - **Run reports:** every computation writes one self-contained interactive HTML file with all inputs,
   the material laws used, runtime, memory, code versions and first plots.
+- **Planned:** homogenised cable models, conductor statistics.
 
 ## Layout
 
@@ -29,7 +42,9 @@ tapes, cables and magnets.
 |---|---|
 | `src/rebco_ai/` | Package |
 | `tests/unit/`, `tests/reference/` | Fast tests; reference simulations with confirmed results |
-| `docs/user/` | For users of the code (and for Claude sessions using it) |
+| `AGENTS.md`, `llms.txt` | Entry point for LLM agents using or changing the code |
+| `docs/user/` | For users of the code |
+| `examples/` | Drivers that run as they are: two quick starts and complete studies with reports |
 | `docs/dev/` | Roadmap, decisions, test and performance policy |
 | `ci/` | Pipeline helper scripts |
 

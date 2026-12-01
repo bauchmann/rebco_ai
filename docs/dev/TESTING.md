@@ -56,3 +56,12 @@ shrunk or marked `reference`; say its time in the hand-over of a branch.**
   its source file's modification time, and a fresh checkout gives every file a new one, so the cache would never
   be hit unless the times were restored too.
 
+## The documentation is tested
+
+`tests/unit/test_docs_examples.py` runs `examples/quickstart_2d.py` and `quickstart_3d.py`, compares their losses
+with the values `AGENTS.md` quotes (1e-3: the same on ARM and x86 to many more digits), requires `AGENTS.md` to
+show the two files verbatim, imports every `from rebco_ai... import ...` written in `AGENTS.md`, `README.md`,
+`llms.txt` and `docs/user/*.md`, and requires `AGENTS.md`, `README.md`, `llms.txt` and `docs/user/README.md` to
+name the installed version. **A release therefore changes the version in those four files and in the install
+line of `docs/user/USAGE.md` together with `pyproject.toml`**; an example that is edited is pasted into `AGENTS.md`
+again.

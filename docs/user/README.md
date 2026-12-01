@@ -1,26 +1,32 @@
 # Using rebco_ai — start here
 
-This folder is written for people **and for Claude sessions** that use the code to run studies. A
-session in another folder can load it by adding this line to that folder's `CLAUDE.md`:
+This folder is written for people and for LLM agents that use the code to run studies. **If you have not read
+`AGENTS.md` at the root of the repository, read it first:** it has the install, two examples that run as written,
+the map from task to section, and the rules that cannot be missed. This page is the index of the folder.
+
+A Claude Code session in another folder can load both by adding these lines to that folder's `CLAUDE.md`, with the
+path of its own checkout of this repository:
 
 ```
-@~/Documents/rebco_ai/code/docs/user/README.md
+@<path to the rebco_ai checkout>/AGENTS.md
+@<path to the rebco_ai checkout>/docs/user/README.md
 ```
 
 | File | Read it when |
 |---|---|
 | `CAPABILITIES.md` | Deciding whether the code can do a study, and with which model |
-| `USAGE.md` | Setting up and running a computation, locally or on lxplus |
+| `../../AGENTS.md` | First. The entry point |
+| `USAGE.md` | Setting up and running a computation, locally or on the cluster at CERN |
+| `../../examples/` | You want a driver that runs as it is: `quickstart_2d.py`, `quickstart_3d.py`, and complete studies with reports |
 | `KNOWN_ISSUES.md` | Always, before trusting a result. Tied to the installed version. |
 | `DOCUMENTATION_STANDARD.md` | Always. Every computation must produce the run report it describes. |
 
 Check the installed version with `python -c "import rebco_ai; print(rebco_ai.__version__)"` and read
 the known issues for that version.
 
-**Status (0.54.0, 2026-11-28):** the 2D solvers (Cartesian and axisymmetric, with iron, circuits, heat, compressed
-operators) and the 3D solvers (thin sheets, cables, contacts, volume conductors, iron, quench) are ported, tested
-and faster than the research code; `CAPABILITIES.md` is the list, with the test behind every entry. The research
-code in `../striation` and `../sc2d` is a read-only reference.
+**Status (0.100.1, 2026-12-01):** the 2D solvers (Cartesian and axisymmetric, with iron, circuits, heat, compressed
+operators) and the 3D solvers (thin sheets, cables, contacts, volume conductors, iron, quench) are tested and faster
+than the research code they came from; `CAPABILITIES.md` is the list, with the test behind every entry.
 
 **If you are a session working in ANOTHER repository** (a magnet study, the cable project `rebco_cable`): this
 package is your tool, not your workspace. Install it at a named version (`USAGE.md`, first section), read
