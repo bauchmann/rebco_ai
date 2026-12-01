@@ -145,7 +145,7 @@ def main():
     if tgz == "auto":
         import glob
 
-        ok = [d_ for d_ in sorted(glob.glob(opt.get("box", "/eos/user/r/rebcoai/rebco_ai_jobs") + "/results/*_rat_build_*")) if os.path.exists(d_ + "/rat_build.tgz") and _exit0(d_)]
+        ok = [d_ for d_ in sorted(glob.glob((opt.get("box") or os.environ["REBCO_JOB_BOX"]) + "/results/*_rat_build_*")) if os.path.exists(d_ + "/rat_build.tgz") and _exit0(d_)]
         tgz = ok[-1] + "/rat_build.tgz"
     work = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"fvt_{os.getpid()}")
     os.makedirs(work, exist_ok=True)

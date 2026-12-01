@@ -4,6 +4,38 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.101.0 (six far points per triangle are the default of the 3D sheets: every 3D sheet result moves, towards the exact one)
+
+**Read this if you compare a 3D number with one computed up to 0.100.1.** Decided by the owner (DECISIONS D42).
+
+- **What changed:** in `Model3D` a triangle beyond the exact pair integrals is 6 quadrature points and the exact
+  part ends at 2 longest edges, in the dense inductance, the compressed inductance and the field for Kc(B). Until
+  0.100.1 it was one point at the centroid, exact within 4 edges (as in the research code). The option existed
+  since 0.66.0 (field) and 0.73.0 (compressed inductance); the dense operator has it from this version.
+- **Why:** the one-point operator is 2.4e-4 to 4.4e-4 from the inductance with every pair integrated, whatever
+  `tol` says; the new default is 4e-7 to 6e-7. A strip in a field ramp up and down: the loss was 8.3e-4 HIGH
+  and is now 4e-8 from the all-pairs result (dense; -1.2e-6 compressed at its tolerance of 1e-5).
+- **How far results move:** up to about 1e-3. On a stack of four tapes with Kc(B) (20 480 triangles, compressed)
+  the loss of a ramp moves by -4.9e-4.
+- **To reproduce an old number:** `Model3D(..., far_points=1)`. It sets `near_factor` back to 4. The tests that
+  compare with the research code do that.
+- **It costs less, not more:** on that stack the set-up takes 2.3 s where it took 6.8 s, the operator 142 MB
+  where it took 247 MB (146 near pairs per triangle against 637), the field's near part 68 MB against 262 MB,
+  the run 36 s against 39 s with 1207 GMRES iterations against 1255. The dense operator of 4608 triangles builds
+  in 0.18 s against 0.39 s.
+- **Not changed:** models with `volume=` (the mixed operators keep one point), `VolumeModel`, the iron, 2D.
+  `operators.laplace_dense` and `SheetField` called directly keep their own defaults (one point).
+- Where memory is the limit, `near_factor=1.0` (5e-5 to 1.2e-4, a tenth of the old near pairs) is still better
+  than the old default. `field=dict(far_points=1)` keeps four edges for the field alone.
+- The needle far field (`compress=dict(needle_far=)`) now has 0.54 of the default's near pairs on the test's
+  stack, where it had a third: the default came down to it.
+
+Also in this version (DECISIONS D43): the names of unpublished studies are replaced by neutral descriptions in the
+documentation; the cluster section says that every user submits under their own account with their own job box,
+and no box is a default in any script (a job learns its box as `$REBCO_JOB_BOX`); `THIRD_PARTY.md` lists the HTS14
+benchmark's B-H table and the reference values taken from FiQuS and GetDP runs; `CLAUDE.md` opens by sending
+users of the package to `AGENTS.md`.
+
 ## 0.100.1 (an entry point for agents, examples that are tests, and what two fresh agents tripped over)
 
 `AGENTS.md` at the root is now the entry point for anyone, person or LLM agent, who uses the package: install,
@@ -37,7 +69,7 @@ they tripped over, and what was done:
 
 ## 0.100.0 (the iron's set-up for sheets that are only sources: 13 times shorter on a solenoid in its yoke)
 
-The ALLEGRO session measured on 0.98.0 that a source-only model (0.97.0) of its solenoid sets up in 81 s where
+A field-model session (a detector solenoid with iron) measured on 0.98.0 that a source-only model (0.97.0) of its solenoid sets up in 81 s where
 the full model took 285 s, with the same results; that the 81 s were all the iron's `attach`; and, of the rest of
 its run, 82 s for the iron's solve, 25 s for `field_derivatives` and 24 s for `field_at` at 170 000 points.
 
@@ -84,7 +116,7 @@ its run, 82 s for the iron's solve, 25 s for `field_derivatives` and 24 s for `f
 - The CPU path is unchanged.
 ## 0.98.0 (the axisymmetric iron's reaction in `Model2D.field_at` is compiled: 37 times faster on a map)
 
-The FCC-ee IDEA session measured on 0.89.0 that the iron's reaction was 99.9 % of `field_at` in the
+A field-model session (a detector solenoid with iron) measured on 0.89.0 that the iron's reaction was 99.9 % of `field_at` in the
 axisymmetric metric: 47.9 s for 3478 points beside 1540 interface edges, 13.7 ms per point, on one core.
 
 - **Fixed:** `kernels.pointsum2d.iron_axi_field`, used by `field_at`. The single layer goes through the compiled
@@ -95,7 +127,7 @@ axisymmetric metric: 47.9 s for 3478 points beside 1540 interface edges, 13.7 ms
 - **The two routes differ by up to 1.4e-9 relative, and the old one is the less exact:** its field moves by
   9e-10 with its own internal difference step. A field map (`FieldMap`, still by the matrices) and `field_at`
   therefore agree to 1e-8 where they agreed to 1e-9; the test that compares them says so.
-- **On the model that reported it (the FCC-ee IDEA session's numbers):** a field map of 29 763 points in one
+- **On the model that reported it (that session's numbers):** a field map of 29 763 points in one
   `field_at` call beside 1540 interface edges takes 8.1 s, where it took about 7 minutes on 0.89.0: 0.27 ms per
   point against about 14. The map agrees with 0.89.0 to the last digit it prints (1e-8 T). Of its whole run of
   101 s, 41 s are now the iron's set-up and 22 s four nonlinear solves, neither of which is changed.
@@ -106,7 +138,7 @@ axisymmetric metric: 47.9 s for 3478 points beside 1540 interface edges, 13.7 ms
 
 ## 0.97.0 (`Model2D(source_only=True)`: a coil as a prescribed-current source, without an inductance matrix or a law)
 
-Asked for by the two FCC-ee field-model sessions (IDEA and ALLEGRO, on 0.80.0 and 0.89.0): a magnet whose
+Asked for by two field-model sessions (detector solenoids with iron, on 0.80.0 and 0.89.0): a magnet whose
 currents are only prescribed still needed a conductor law that was never evaluated, and its set-up assembled
 the inductance matrix, which no field query uses (285 s of a set-up at 10 920 axisymmetric elements even with
 `compress=`; the dense path did not finish).
@@ -198,12 +230,12 @@ inductance products 12 %.
   - `SheetField` (Kc(B)) and the conductor law: CPU (the field moved to the GPU in 0.99.0).
 - The CPU path is unchanged.
 
-## 0.92.0 (`IronMesh.merge`; requests from the FCC-ee field models recorded)
+## 0.92.0 (`IronMesh.merge`; requests from a field-model session recorded)
 
 - New: `em2d.iron.IronMesh.merge([piece, piece, ...], regions=None | "piece")` joins the meshes of yoke pieces
   that do not touch (each from `axi_torus_mesh`, say) into one. Pieces with `cut=` are refused; pieces that share
   nodes or edges are not detected and give a wrong interface.
-- **Asked for by the FCC-ee field-model session on 0.80.0 and NOT done yet** (ROADMAP, "Requests of 2026-11-30"):
+- **Asked for by a field-model session on 0.80.0 and NOT done yet** (ROADMAP, "Requests of 2026-11-30"):
   a documented prescribed-current source without a conductor law; the iron's reaction in `field_at` by a tree
   and in threads (it measured 7 to 22 ms per point with iron in the axisymmetric metric on 0.80.0; the sheets'
   part of `field_at` is a compiled parallel sum since 0.83.0, the iron's part is as it was); the field at points

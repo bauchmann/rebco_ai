@@ -11,7 +11,8 @@ SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/rebco_job.XXXXXX")
 cp -R "$JOBDIR/payload" "$SCRATCH/payload"
 mkdir -p "$SCRATCH/code" "$SCRATCH/out" && tar xzf "$JOBDIR/code.tgz" -C "$SCRATCH/code"
 for v in OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS VECLIB_MAXIMUM_THREADS NUMBA_NUM_THREADS; do export $v="$CPUS"; done
-export PYTHONPATH="$SCRATCH/code${PYTHONPATH:+:$PYTHONPATH}" REBCO_OUT="$SCRATCH/out" PYTHONUNBUFFERED=1
+# REBCO_JOB_BOX: the box this job came from (RESULTS is <box>/results/<job>), for a job that reads another job's results
+export PYTHONPATH="$SCRATCH/code${PYTHONPATH:+:$PYTHONPATH}" REBCO_OUT="$SCRATCH/out" PYTHONUNBUFFERED=1 REBCO_JOB_BOX="$(dirname "$(dirname "$RESULTS")")"
 # the box's environment: the one with cupy for a job that asked for a GPU, if the runner has built it
 ENVSH="$JOBDIR/../../env.sh"
 grep -qs '"gpus": [1-9]' "$JOBDIR/job.json" && [ -f "$JOBDIR/../../env-gpu.sh" ] && ENVSH="$JOBDIR/../../env-gpu.sh"

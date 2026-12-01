@@ -3,6 +3,16 @@
 **State, 2026-11-28, evening: deployed; the first job has gone through** (section "What needs the owner's login":
 the day's runs and what each found). The scheduled pass and GPU jobs are still to be seen working.
 
+## Who runs what (DECISIONS D43, 2026-12-01)
+
+**Every user submits under their own CERN account**, with a job box in their own EOS space and the runner in
+their own acrontab: `python -m rebco_ai.cluster install --box <a folder in your EOS space>`, the runner once by
+hand, then the acrontab line it prints. Nothing in the package names a box: `--box` (or `box=`) is always given,
+and a job learns its own box as `$REBCO_JOB_BOX`. The service account `rebcoai` exists for the pipeline's read
+access to the reference data only (D4); it is not a shared submission account, and it cannot log in to lxplus.
+The sections below are the record of how the first box was set up, on a folder of that service account shared
+with the owner; that arrangement is not the model for other users.
+
 ## What it replaces
 
 The research code reaches the cluster through `striation/lxplus_bridge.py`, a process on the Mac that holds an
@@ -101,7 +111,7 @@ directions; quotas.
    Python starts on a worker.
 3. **The scheduler.** DECIDED 2026-11-28 (B. Auchmann): every 5 minutes. In `acrontab -e` of the account that
    owns the box:
-   `*/5 * * * * lxplus.cern.ch bash /eos/user/r/rebcoai/rebco_ai_jobs/setup/runner.sh >> $HOME/rebco_ai_jobs.log 2>&1`
+   `*/5 * * * * lxplus.cern.ch bash <box>/setup/runner.sh >> $HOME/rebco_ai_jobs.log 2>&1`
    The runner, its settings and its code are in the box (`python -m rebco_ai.cluster install`, which every
    `submit` repeats when the submitting checkout has other versions), so nothing is installed on lxplus. The
    acrontab is the personal account's (see 1). One
@@ -115,17 +125,17 @@ directions; quotas.
 
 ## What needs the owner's login
 
-The box exists (`/eos/user/r/rebcoai/rebco_ai_jobs`, synced to the laptop) and holds its `setup/` since
+The box exists (`<box>`, synced to the laptop) and holds its `setup/` since
 2026-11-28. Left to do on lxplus, as the owner (not as `rebcoai`, which cannot log in there):
 
-1. `bash /eos/user/r/rebcoai/rebco_ai_jobs/setup/runner.sh` once by hand. The first pass builds the environment
+1. `bash <box>/setup/runner.sh` once by hand. The first pass builds the environment
    (minutes) and says which Python it took; it fails loudly if it finds none or cannot install.
    **The runs of 2026-11-28, by the owner, and what each one found:**
    - 10:29: failed after three minutes on the Python it chose (3.11.9) and had started a venv in the synced EOS
      home (above). `acrontab -l` was empty: the entry made earlier in the day had not been kept (the acron
      subscription was still being activated), so it has to be made again.
    - 14:37: Python 3.13.11 from CVMFS (gcc16 build), the environment built in 34 s in `/tmp/<user>`. Then
-     `mkdir -p <box>/env` failed: "cannot create directory '/eos/user/r/rebcoai': Permission denied". The box is
+     `mkdir -p <box>/env` failed: "cannot create directory '/eos/user/x/owner': Permission denied". The box is
      a folder SHARED with the account that runs the runner, which may not look at the folder above it, and
      `mkdir -p` walks down from the top. The scripts now create directories walking up from the path.
    - 14:41: the archive (144 MB) and `env.sh` written into the box, the first job claimed (the rename on EOS

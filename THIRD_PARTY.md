@@ -18,8 +18,25 @@ Every file copied or adapted from another project is listed here, with its licen
 | `src/rebco_ai/materials/data/babouche2026/ffj3155_fig1.json` | Babouche, Zurmuehle, Okada, Tsuchiya, Awaji, Senatore, Supercond. Sci. Technol. 39 085021 (2026), doi:10.1088/1361-6668/ae940e, fig. 1 (tape FFJ/SuperOx #3155) | CC BY 4.0; values READ OFF the published figure by us (a change that CC BY requires to be stated), 1-2 % |
 | `src/rebco_ai/materials/data/babouche2026/sst_yp506_fig1.json`, `sst_yp506_tables.json`, `sst_yp506_mem_fig8.json` | same paper, figs. 1 and 8 (tape SST YP-506) and tables 1-3 | CC BY 4.0; figure values read off by us (1-3 %), table values typed from the paper |
 | `src/rebco_ai/materials/data/fits/*_extended_ic.json` | our fits to the RRI datasets, extended with ratios of the table above | derived from CC BY 4.0 data |
+| `src/rebco_ai/benchmarks/data/hts14/bh.txt` | ROXIE's B-H table BHiron2 (CERN) with the lamination filling factor 0.985 applied, as the 14 T block-coil benchmark defines its yoke | redistributed with the agreement of the benchmark's author, who confirmed that the table may be published (DECISIONS D13, D43) |
+| `src/rebco_ai/benchmarks/data/hts14/yoke_*.npz` | our meshes of the benchmark's yoke (gmsh, from the key points in `benchmarks/hts14.py`) | ours |
 
 Details: `src/rebco_ai/materials/data/README.md`.
+
+## Reference VALUES from other codes (results, no code)
+
+Numbers computed with another code and used as what a test compares with. No source of these codes is in this
+repository.
+
+| Where | Code | What |
+|---|---|---|
+| `src/rebco_ai/benchmarks/pancake3d.py`: `FIQUS_RAMP`, `FIQUS_DEFECT` | FiQuS (GPL-3.0), master 2026.10.1, run by us | voltages and currents of the Pancake3D benchmark; `tests/unit/test_benchmark_pancake3d.py` |
+| `tests/reference/test_psi_stack.py`, `tests/reference/test_hts14.py`, `src/rebco_ai/benchmarks/hts14.py` | CERNGetDP (GPL-2.0-or-later), run by us on the two benchmarks | losses, field and stored energy |
+| `src/rebco_ai/benchmarks/team7.py` | the TEAM 7 problem description (compumag.org) | the measured fields of the benchmark |
+
+**Open (D43):** the SuperPower fit parameters in the first table come from the STEAM material library, which has no
+licence. They are published with the FiQuS benchmark by the owner's decision D17. Before the repository is
+mirrored outside CERN the owner asks the STEAM team; until that is answered the entry stands as it is.
 
 ## The extruded pair rule for needle elements (`src/rebco_ai/kernels/needles.py`)
 

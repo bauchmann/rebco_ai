@@ -31,7 +31,7 @@ ext = None
 if cmd[:1] == ["--ext"]:
     ext, cmd = os.path.abspath(cmd[1]), cmd[2:]
 if tgz == "auto":
-    res = "/eos/user/r/rebcoai/rebco_ai_jobs/results"
+    res = os.environ["REBCO_JOB_BOX"] + "/results"  # set by the worker: the box the job came from
     ok = [d for d in sorted(glob.glob(res + "/*_rat_build_*")) if os.path.exists(d + "/rat_build.tgz") and exit0(d)]
     tgz = ok[-1] + "/rat_build.tgz"
 work = tempfile.mkdtemp(prefix="rat_", dir=os.environ.get("TMPDIR"))

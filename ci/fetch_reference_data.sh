@@ -4,7 +4,7 @@
 # Needs these CI/CD variables in the GitLab project:
 #   KRB_USERNAME   rebcoai (the service account, without @CERN.CH)
 #   KRB_PASSWORD   its password (masked)
-#   REF_EOS_PATH   /eos/user/a/auchmann/rebco_ai_reference   (shared read-only with rebcoai)
+#   REF_EOS_PATH   the reference folder's path on EOS   (shared read-only with rebcoai)
 # Needs kinit (krb5-workstation) and xrdcp (xrootd-client, from EPEL on AlmaLinux 9).
 set -euo pipefail
 

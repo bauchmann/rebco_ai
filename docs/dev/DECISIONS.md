@@ -30,7 +30,7 @@ Spec: `docs/user/DOCUMENTATION_STANDARD.md`.
 Private reference data stays on EOS. CI reads it with a Kerberos login from masked CI variables
 (`ci/fetch_reference_data.sh`). Account: the CERN service account `rebcoai` (available 2026-11-24).
 The reference folder is `~/Documents/rebco_ai_reference/` on the Mac, synced by CERNbox to
-`/eos/user/a/auchmann/rebco_ai_reference/`, and shared read-only with `rebcoai`. Public data does not
+EOS (`REF_EOS_PATH`, a CI variable), and shared read-only with `rebcoai`. Public data does not
 go there: it ships with the package (D9).
 
 ## D5 — Order of work (2026-11-24, B. Auchmann)
@@ -57,7 +57,7 @@ what the licence governs.
 
 ## D7 — Tool, not applications (2026-11-24, B. Auchmann)
 This repository is the numerical tool. Applications (a magnet, a design study, a measurement campaign:
-RS2, CCT/FFQ, RACC, ROCCO, HTS14 rebuilds, RS1, NARSIL, the FCC-ee MDI solenoid, …) live in their own
+CCT/FFQ, ROCCO, HTS14 rebuilds, RS1, …) live in their own
 Claude Code sessions, versioned elsewhere if needed, and use this package through its public API and
 `docs/user/`. Application-specific geometry, drivers and post-processing are not ported here.
 Benchmarks with confirmed results stay here as reference tests.
@@ -276,7 +276,7 @@ there; what the cable work finds missing or wrong in the tool is changed here, w
 ## D25. The 3D iron in a sector: scope and master face agreed; magnet yokes stay in their projects (2026-11-28)
 
 The owner, on the proposal in `SECTOR_SYMMETRY.md`: "agreed with 3d iron sector scope and master proposal", and
-"the ROCCO and RS2 yokes do not belong in the rebco_ai gitlab. they are project files. unless you want to use
+"the ROCCO and [a second magnet's] yokes do not belong in the rebco_ai gitlab. they are project files. unless you want to use
 them for a unit test."
 - Scope: rotation about z, combined with mirrors (`combine_images`). No helical or screw symmetry.
 - The master of the two cut faces is the one with the coarser trace.
@@ -554,7 +554,7 @@ The prototype on `claude/mlfmm-nearfield-draft` may be merged as an option; it i
 
 The owner, after D33: "let's do the derivatives in 2D first, both, axi-symmetric and cartesian symmetry please",
 for a first application, a field map with derivatives of the detector solenoid and the screening solenoid of the
-FCC-ee MDI. The choices, taken as recommended, with what was rejected. Code: `em2d.derivatives`,
+a detector solenoid's field model. The choices, taken as recommended, with what was rejected. Code: `em2d.derivatives`,
 `em3d.derivatives.Sources.add_bands`, `kernels.local3d._band`.
 
 1. **Cartesian: no quadrature at all.** B_y + i B_x is an analytic function of z = x + i y, and that of a
@@ -689,7 +689,7 @@ were held back as options: "ok for float32" and, for CHOLMOD, "whatever helps wi
 
 ## D41. The refusal near a source is a property of each source: a whole conductor is not guarded (2026-11-30)
 
-Asked by the ALLEGRO 2D field-model session (through the solver session): the 12 mm tape bands of a screening
+Asked by a 2D field-model session (through the solver session): the 12 mm tape bands of a screening
 winding are whole turns with a uniform prescribed current, one band each, so their edges are physical, not a mesh
 artefact; yet the default guard (order k from k element sizes, D33 item 4) returned orders 7 and 8 as NaN within
 8 x 12 mm of the winding, and the only lever was the global `guard=`.
@@ -708,3 +708,39 @@ artefact: its field and its derivatives are those of the real source at any dist
   the arithmetic.
 *Rejected:* a guard per source object passed to `field_derivatives` (the sources are already merged into one
 `Sources` by then, and the flag belongs to the element that is or is not a piece of a mesh).
+
+## D42. Six far points per triangle are the default of the 3D sheets (2026-12-01, B. Auchmann)
+Asked "Make six far points the default for 3D sheets?" (the open point of KNOWN_ISSUES 0.73.0: "a change of every
+3D result needs the owner's word"): "Yes, default".
+- **Since 0.101.0** a triangle beyond the exact pair integrals is six quadrature points (`tri3d.FAR_RULES[6]`,
+  degree 4) and the exact part ends at two longest edges: `Model3D(far_points=6)` with `near_factor=2.0`, in the
+  dense inductance, the compressed inductance and the field for Kc(B). Until then: one point at the centroid,
+  exact within four edges.
+- **Why.** The one-point operator is 2.4e-4 to 4.4e-4 from the inductance with every pair integrated, whatever
+  the compression tolerance; six points at two edges are 4e-7 to 7e-7, with a third of the near pairs. On a
+  strip in a field ramp the loss was 8.3e-4 high and is now 4e-8 from the all-pairs result.
+- **`Model3D(far_points=1)` is the old operator** (it sets `near_factor` back to 4): the switch for reproducing a
+  number computed up to 0.100.1, and what the comparisons with the research code use. `near_factor=`,
+  `compress=dict(far_points=)` and `field=dict(far_points=, near_factor=)` still override each part.
+- **Not changed:** models with a volume conductor (`volume=`: the mixed operators have one point), `VolumeModel`,
+  the 3D iron, everything in 2D. `em3d.operators.laplace_dense` and `SheetField` called directly keep their own
+  defaults (one point): the decision is about the model.
+- Where memory is the limit (cables of many layers): `near_factor=1.0` with six points is 5e-5 to 1.2e-4, still
+  better than the old default, with a tenth of its near pairs (KNOWN_ISSUES 0.73.0).
+
+## D43. Before a mirror: who submits to the cluster, what is named, third-party notes (2026-12-01, B. Auchmann)
+Answers to the audit before publication (the project has been public on gitlab.cern.ch since 2026-11-24; a mirror
+outside CERN is planned; the cable project is to become public too):
+- **Cluster: every user under their own account**, with a job box in their own EOS space and the runner in their
+  own acrontab; `rebcoai` is for the pipeline's read access to the reference data only ("yes" to that proposal).
+  No box is a default anywhere in the package or its scripts; a job learns its box as `$REBCO_JOB_BOX`.
+- **Unpublished studies are not named** in the repository's head ("named studies I'd rather remove the names ...
+  Why tell the whole world?"). Their requests and measurements stay, described neutrally (a field-model session, a
+  detector solenoid with iron, a no-insulation racetrack). HTS14 stays: it is a shipped benchmark (D13). Names in
+  the history are not rewritten unless he decides so.
+- **ROXIE's table BHiron2** in the HTS14 benchmark data may be redistributed ("ROXIE BH data no problem").
+- **The SuperPower fit parameters** (D17) stay as they are; before they go to a mirror outside CERN he asks the
+  STEAM team, whose material library has no licence. Open.
+- **CLAUDE.md** opens with the split "using the package: AGENTS.md; changing it: this file" (his "Yes, edit
+  CLAUDE.md as proposed", given in the solver session).
+- New commits carry his CERN address; the old commit identities are left.

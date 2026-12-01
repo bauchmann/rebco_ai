@@ -9,7 +9,7 @@ map. It is checked by a test (`tests/unit/test_docs_examples.py`): the two examp
 
 ## What it is, and what it is not
 
-`rebco_ai` (0.100.1) computes screening currents, coupling currents, AC loss, field quality and heat transport in
+`rebco_ai` (0.101.0) computes screening currents, coupling currents, AC loss, field quality and heat transport in
 REBCO tapes, cables and magnets. Tapes are thin sheets (a stream function on a line in 2D, on a triangulated
 surface in 3D); the air is never meshed. Python, with compiled kernels (numba). SI units throughout.
 
@@ -25,7 +25,7 @@ The repository is public; no CERN account, no Kerberos and no VPN are needed.
 (A mirror outside CERN is planned; until its address is written here, the address below is the only one.)
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.100.1"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.101.0"
 ```
 
 To read the documentation and run the examples, clone it instead:
@@ -46,7 +46,7 @@ each solver compiles its kernels (some seconds, cached afterwards).
 | install, examples, unit tests (`pytest`, about 10 min) | yes | yes |
 | shipped critical-current fits and material data | yes | yes |
 | reference tests (`pytest tests/reference -m reference`) | most skip: their data is on CERN storage | yes |
-| cluster jobs (`python -m rebco_ai.cluster`) | no: HTCondor at CERN through a folder on EOS | yes, `docs/user/USAGE.md` |
+| cluster jobs (`python -m rebco_ai.cluster`) | no: HTCondor at CERN through a folder on EOS | yes, under your own account with your own job box: `docs/user/USAGE.md` |
 | GPU | any CUDA device with `cupy` | the cluster's, `--gpus 1` |
 
 ## A 2D run: AC loss of a tape (`examples/quickstart_2d.py`, about a second)
@@ -222,6 +222,7 @@ The docstrings are the reference for what this page leaves out: `help(Model2D)`,
 | time integration | `scheme="bdf2"` (second order) | `"euler"` only to reproduce a number documented before 0.38.0 |
 | dense or compressed operators | dense | `compress={}` above roughly 10 000 unknowns (2D) or a few thousand triangles (3D) |
 | compressed tolerance | 1e-7 in 2D, 1e-5 for 3D sheets | tighten to check a result; it is the blocks' tolerance, not the result's |
+| far field of a 3D triangle | 6 points, exact within 2 edges (since 0.101.0) | `Model3D(far_points=1)` to reproduce a 3D number computed up to 0.100.1 (they differ by up to about 1e-3); `near_factor=1.0` where memory is the limit |
 | preconditioner of compressed 2D models | `pc="hlu"` from 10 000 unknowns, `"near"` below | watch `model.stats["gmres_failures"]`: it must be zero |
 | device | CPU | `compress=dict(device="gpu")` in 3D with cupy and a CUDA device; without one it is an error, not a slow run |
 | threads | numba's, capped at the physical cores | set `NUMBA_NUM_THREADS` to the cores you were given on a shared machine or a container |

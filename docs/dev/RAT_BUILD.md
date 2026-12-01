@@ -15,7 +15,7 @@ Ubuntu's Armadillo). This is the recipe that worked on 2026-11-29 (the build fir
   (Project-Rat master; both CMake projects say version 3.003.2), shipped in the job's payload. Only rat-common
   and rat-mlfmm are needed for the MLFMM: rat-mlfmm links `Rat::Common` and nothing else. rat-math is not needed.
 - The result is one archive, 16 MB, kept on EOS in the job's results:
-  `/eos/user/r/rebcoai/rebco_ai_jobs/results/20261129_054406_rat_build_5b65a9/rat_build.tgz`. **Not** the first
+  `<box>/results/20261129_054406_rat_build_5b65a9/rat_build.tgz`. **Not** the first
   build's archive (`20261129_025703_rat_build_5262fe`), which does not run anywhere but its build node; see below.
   `rat_vs_hmat.py rat=auto` takes the newest such archive whose job ended with exit 0.
 

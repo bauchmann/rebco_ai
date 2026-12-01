@@ -1,5 +1,8 @@
 # Working in this repository
 
+**Using the package (a study, a number): read `AGENTS.md` and `docs/user/`, not this file.** This file is for
+sessions that CHANGE the package; everything in `AGENTS.md` applies to them too.
+
 `rebco_ai` on gitlab.cern.ch: the refactored, tested and optimised successor of the solvers in the
 parent folder (`../striation`, `../sc2d`). Screening currents, coupling currents, AC loss and heat
 transport in REBCO tapes, cables and magnets, 2D and 3D. Owner: Bernhard Auchmann (CERN).
@@ -24,7 +27,7 @@ finds missing or wrong in the tool; the change is made here, with a test, and re
 | `docs/dev/` | Roadmap, decisions, migration map from the old code, test policy. |
 | `ci/` | Scripts the GitLab pipeline calls. |
 | `../striation`, `../sc2d` | The old code. **Read-only reference.** Never edit it from a session working here. |
-| `../<use case folders>` | ROCCO, RS1, RS2, NARSIL, ... studies run with the old code. Source of reference cases. |
+| `../<use case folders>` | Magnet studies run with the old code. Source of reference cases. |
 | `~/Documents/rebco_ai_private_data/` | Private measurement and reference data. Never commit it here. |
 
 The parent folder's `CLAUDE.md` holds years of hard-won solver knowledge (its "Known weaknesses and

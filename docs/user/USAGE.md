@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.100.1"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.101.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -23,16 +23,20 @@ project.
 
 ## Running on the cluster (HTCondor at CERN)
 
-Jobs go through a drop box, a folder that is synced between the laptop and EOS; no login is needed
-(`docs/dev/CLUSTER.md` has the design and its history). On the owner's laptop the box is
-`~/rebcoai/rebco_ai_jobs`; a scheduled job on lxplus picks jobs up every five minutes.
+Jobs go through a drop box: a folder in YOUR OWN EOS space, which your laptop syncs through CERNBox (or which you
+reach on lxplus directly); no login is needed to submit (`docs/dev/CLUSTER.md` has the design and its history).
+Every user has their own box and runs the runner under their own CERN account: `python -m rebco_ai.cluster install
+--box BOX` puts the runner into the box, you run it once by hand on lxplus (`bash BOX/setup/runner.sh`: the first
+pass builds the jobs' Python environment) and add the line it documents to your `acrontab -e`, so that a pass on
+lxplus picks jobs up every five minutes. There is no shared box and no default one. This needs a CERN account
+with EOS, lxplus and HTCondor; without one, run locally.
 
 ```bash
-python -m rebco_ai.cluster submit --box ~/rebcoai/rebco_ai_jobs --name my_run --cpus 8 --memory 16 --hours 8 --file run.py --file mesh.npz -- python run.py h=5
+python -m rebco_ai.cluster submit --box BOX --name my_run --cpus 8 --memory 16 --hours 8 --file run.py --file mesh.npz -- python run.py h=5
 ```
 
 ```bash
-python -m rebco_ai.cluster status --box ~/rebcoai/rebco_ai_jobs
+python -m rebco_ai.cluster status --box BOX
 ```
 
 - The job runs the package AS IT IS IN THE SUBMITTING CHECKOUT (it is packed with the job), in an environment
@@ -562,6 +566,10 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `xe = graded_nodes(w, w / 64, 1.4) - w / 2` (`rebco_ai.em3d.mesh`): 12 uniform cells across were 25 % low and 24
   cells 7 % low on a 4 mm tape at 21 mT, where 16 to 20 graded cells are within 1 to 3 %.
 - **A flat sheet answers only to the normal component of a uniform field.** Steps are `dt_max` (no `dt_plateau`).
+- **The far field of a triangle: six points, exact within two edges** (the default since 0.101.0, DECISIONS D42).
+  Results of 3D sheet models computed up to 0.100.1 differ by up to about 1e-3 (a strip's loss in a field ramp:
+  8.3e-4), because their operator was that far from the exact one. `Model3D(..., far_points=1)` is the old operator,
+  for reproducing such a number; `near_factor=1.0` keeps a tenth of the old near pairs where memory is the limit.
 - `Model3D(mesh, law, compress={})` for more than a few thousand triangles. The far field's tolerance is 1e-5
   since 0.69.0 (D37; `compress=dict(tol=1e-7)` for the operator of earlier versions: results differ by 2e-6 or less).
 - **Long straight tapes: elements stretched along the tape.** The current changes along a straight tape only

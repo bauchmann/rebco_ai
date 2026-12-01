@@ -237,7 +237,7 @@ def main():
         if tgz == "auto":
             import glob
 
-            res = opt.get("box", "/eos/user/r/rebcoai/rebco_ai_jobs") + "/results"
+            res = (opt.get("box") or os.environ["REBCO_JOB_BOX"]) + "/results"
             while True:
                 ok = [d for d in sorted(glob.glob(res + "/*_rat_build_*")) if os.path.exists(d + "/rat_build.tgz") and _exit0(d)]
                 if ok or time.time() > deadline:

@@ -1,6 +1,6 @@
 """Profile the old sc2d on a reference case. usage: prof2d.py psi|hts14 [key=value ...]"""
 import sys, os, time, json, cProfile, pstats, io, resource, platform
-ROOT = "/Users/auchmann/Documents/rebco_ai"
+ROOT = os.environ["REBCO_RESEARCH_CODE"]  # the checkout of the research code (not public)
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "striation"))
 import numpy as np
 case = sys.argv[1]; p = dict(a.split("=", 1) for a in sys.argv[2:])

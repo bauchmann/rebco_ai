@@ -100,7 +100,7 @@ not public.
 | `striation/meshes.py` | 28 | small mesh builders for validation | merge into tests | |
 | `striation/ratjson.py` | 970 | coil geometry from Rat JSON | port | |
 | `striation/pancake3d_geom.py` | 110 | FiQuS Pancake3D spiral windings | **ported 0.40.0**: `em3d/windings.py` (`spiral_winding`, `cylinder`); the benchmark's geometry in `benchmarks/pancake3d.py`. `spiral_coarse` (a coarse space the research code no longer used) is not | `tests/unit/test_em3d_windings.py` |
-| `striation/rs1_geom.py`, `rs1_mesh3d.py`, `rocco_mesh3d.py`, `drt3d_geom.py`, `esc3d_geom.py`, `rs2_*`, `cct_*`, `tools/ffq_*` | | magnet-specific geometry and winding design | no: applications (D7) | |
+| `striation/rs1_geom.py`, `rs1_mesh3d.py`, `rocco_mesh3d.py`, `drt3d_geom.py`, `esc3d_geom.py`, `cct_*`, others, `tools/ffq_*` | | magnet-specific geometry and winding design | no: applications (D7) | |
 
 ## 2D electromagnetics (`rebco_ai.em2d`, Phase 2)
 
@@ -108,8 +108,8 @@ not public.
 |---|---|---|---|---|
 | `sc2d/model.py` | 1262 | `Model2D`: sheets, groups, circuits, implicit Euler, Newton, harmonics, energy, axisymmetric branch | port, split into model / solver / post | `tests/test_sheets.py`, `test_sc2d_axi.py`, `test_rs1_port.py`, E1–E3, D4–D7 |
 | `sc2d/iron.py` | 652 | P1 FEM + collocation BEM iron, nonlinear | **ported 0.12.0** (`em2d/iron.py`, `materials/bh.py`; without the magnet-specific yoke meshes) | `tests/test_iron.py`, `test_iron_axi.py`, D1, D2, D7 |
-| `sc2d/circuit.py` | 100 | circuit networks (`step_net`) | **ported 0.10.0** (`em2d/circuit.py`; `Model2D.step_net`, `step_circ`, and a new `run_circuit`) | `tests/test_narsil.py`, `test_rs1_esc.py`, the two decay tests of `test_sc2d_axi.py`: ported to `tests/unit/test_em2d_circuit.py` |
-| `striation/mdi_block.py`, `tile_correct.py`, `mdi_plateau_block.py` | 245 + 95 | screening currents in the 8278-turn FCC-ee MDI solenoid by overlapping blocks (core + halo), with the transport-current field imposed externally as a ring sum | no: application, goes to the MDI session | the idea (split the long-range transport field from the short-range magnetisation coupling) may return as a generic feature if H-matrices/GPU are not enough |
+| `sc2d/circuit.py` | 100 | circuit networks (`step_net`) | **ported 0.10.0** (`em2d/circuit.py`; `Model2D.step_net`, `step_circ`, and a new `run_circuit`) | the test of a no-insulation racetrack's discharge, `test_rs1_esc.py`, the two decay tests of `test_sc2d_axi.py`: ported to `tests/unit/test_em2d_circuit.py` |
+| the block drivers of a many-turn screening solenoid (three files) | 245 + 95 | screening currents in a solenoid of several thousand turns by overlapping blocks (core + halo), with the transport-current field imposed externally as a ring sum | no: application, goes to that study's session | the idea (split the long-range transport field from the short-range magnetisation coupling) may return as a generic feature if H-matrices/GPU are not enough |
 | `striation/thinfilm.py`, `fastfilm.py`, `decay.py` | 356 + 495 | in-plane thin-film codes: current in the plane of ONE flat tape (stream function), striated or meandered, in a perpendicular field; `fastfilm` uses an FFT block-Toeplitz kernel along a long tape | no (decided 2026-11-24); `fastfilm`'s converged B1 result kept as reference data | B1 (`val_surfT`, `val_strip2d`) |
 | `striation/norris_1d.py` | | Norris transport loss | merge into tests | analytic reference |
 | `striation/rs1_2d.py`, `esc_2d.py` | | superseded by sc2d (reproduced to all digits) | no | |
@@ -177,7 +177,7 @@ switch the network, geometric or error-driven steps, energy books and the run re
 research code, all in `KNOWN_ISSUES.md` 0.10.0: the Newton systems are solved iteratively to 1e-10 (at the
 1e-6 of the prescribed-current solver Newton stalls on micro-ohm contacts); the line search treats the linear
 constraints as closed at the solver's accuracy, not at 1e-9 of the current scale; `TurnLadder(mult=1)` by
-default. Not ported: the magnet models that used circuits (`sc2d/models/narsil.py`, `rs1_esc.py`, `hts14.py`
+default. Not ported: the magnet models that used circuits (a no-insulation racetrack, `rs1_esc.py`, `hts14.py`
 MI abort: applications, D7); the generic content of their tests is carried (lumped length with the return leg as
 an image, ladder against rows, diode slope).
 
@@ -265,15 +265,15 @@ Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the entha
   examples.
 - **Validation scripts** (`striation/val_*`, `test_*` in `striation/`): turned into tests where they are listed
   above, otherwise left.
-- **Project tools** (`tools/*`: ROCCO, HTS14, FFQ, RACC, CCT, serpentine, iron3d_check): these are studies, not
+- **Project tools** (`tools/*`: ROCCO, HTS14, FFQ, CCT, serpentine, iron3d_check and others): these are studies, not
   library. Their results live in `../docs/projects/`.
 - `striation/design_data.py` (generated), `ncable_tier1/2.py` (a study).
 
 ## Answers (2026-11-24, B. Auchmann)
 
-1. **Applications are out of scope** (D7). RS2, CCT/FFQ, RACC, ROCCO, HTS14, RS1, NARSIL, MDI and the other
+1. **Applications are out of scope** (D7). CCT/FFQ, ROCCO, HTS14, RS1 and the other
    magnet studies live in their own sessions, versioned elsewhere if needed, and use this package. Their
-   geometry and design code (`rs2_*`, `cct_*`, `tools/ffq_*`, ~4000 lines) is not ported here. Benchmarks
+   geometry and design code (`cct_*`, `tools/ffq_*` and others, ~4000 lines) is not ported here. Benchmarks
    with confirmed results (HTS14, PSI stack, FiQuS Pancake3D, TEAM 7) stay as reference tests.
 2. **Thin-film codes:** not ported (findings below). Their B1 result stays as reference data.
 3. **RRI data** is the Robinson Research Institute database (`../23536374`); the fits are the Senatore
@@ -282,8 +282,8 @@ Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the entha
    missed it. It needs 2D tests, not a new implementation.
 5. **Bulk eddy currents:** the T formulation of `volT` is enough for most applications.
 6. **"5-turn coils"** was the PSI 5-tape benchmark, which is a straight stack. It stays a reference test (E1–E3).
-7. **`mdi_block`** is application code for the FCC-ee MDI screening solenoid (not a quench study): it goes to
-   the MDI session.
+7. **The block drivers of the screening solenoid** are application code (not a quench study): they go to
+   that study's session.
 8. **Cluster:** a new EOS-based job flow replaces the ssh bridge (Phase 1).
 
 ## Findings on the thin-film codes (decided: not ported)

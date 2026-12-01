@@ -29,8 +29,8 @@ KEEP_DAYS=30                                          # finished jobs lose their
 # failure without a login; a pass with nothing to do says nothing. setup/LAST_PASS is rewritten every half hour:
 # while it is fresh, the scheduled job is alive.
 # mkdir -p for a path in the box. The box is a folder SHARED with the account that runs this: that account may not
-# even look at the folder above it (/eos/user/r/rebcoai), and "mkdir -p" walks down from the top and stops there
-# ("cannot create directory '/eos/user/r/rebcoai': Permission denied", the second run on lxplus). This one walks up
+# even look at the folder above it (/eos/user/x/owner), and "mkdir -p" walks down from the top and stops there
+# ("cannot create directory '/eos/user/x/owner': Permission denied", the second run on lxplus). This one walks up
 # from the path and stops at the first directory that exists.
 mkdirs() { [ -d "$1" ] || { mkdirs "$(dirname "$1")" && mkdir "$1"; }; }
 # Started by hand (on a terminal) a pass is never silent: it says what it saw, also when there was nothing to do.
