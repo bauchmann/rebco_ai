@@ -172,7 +172,7 @@ masters. In 2D this was the origin, a single node; in 3D it is a line of nodes a
 3. Acceptance: (a) a ring of iron in an n-pole source field, one sector against the whole ring, linear and
    saturated, with matching and with non-matching face meshes: reaction field and potential to 1e-10 and 1e-3;
    (b) one sector of sheets with the sector's iron against the whole, loss to 1e-6, as for the mirrors.
-   Is a magnet's yoke with its real cut (ROCCO or another) wanted as a reference case in this repository, or only in
+   Is a magnet's yoke with its real cut wanted as a reference case in this repository, or only in
    the magnet's project (D7)?
 
 **Cost.** Two days: the face-to-face product (half a day, with tests of its own: the mass of the face, a linear

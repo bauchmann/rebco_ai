@@ -4,7 +4,7 @@ Each law provides
     kc(Bt, Bn, T)      critical sheet current density per element (A/m), see ``critical_current``
     E(K, kc, aux=None) (E, dE/dK) per element
 
-Ported from ``sc2d/materials.py`` and ``striation/mdi_jcn.py``; reproduces them to round-off
+Ported from ``sc2d/materials.py`` and the variable-n module of ``striation/``; reproduces them to round-off
 (``tests/unit/test_materials_ic.py``).
 """
 

@@ -4,6 +4,13 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.101.1 (no magnet study is named any more; nothing computed changes)
+
+- **Documentation only** (DECISIONS D44). The names of magnet studies that were left in the notes, in two
+  docstrings and in the file names quoted from the research code are replaced by neutral descriptions. The shipped
+  benchmarks keep their names. `tests/unit/data/make_materials_reference.py` now takes the research module's name
+  as its second argument; the reference JSON it made is unchanged.
+
 ## 0.101.0 (six far points per triangle are the default of the 3D sheets: every 3D sheet result moves, towards the exact one)
 
 **Read this if you compare a 3D number with one computed up to 0.100.1.** Decided by the owner (DECISIONS D42).
@@ -2376,7 +2383,7 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   not have converged to `couple_tol`: `model.stats["thermal_unconverged"]` counts those steps (3 of 69 on the
   quench above). `dT_max` is the only step control from the thermal side.
 - (Seams: done in 0.46.0.) **Not tested:** the thermal coupling with Kc(B) in the self field, with coils as sources, with holes.
-- **Not ported:** the research code's magnet drivers (`esc3d_heat`, `pancake3d_heat`: applications, D7). The
+- **Not ported:** the research code's magnet drivers (applications, D7). The
   FiQuS Pancake3D benchmark needs, besides what is here, the spiral winding mesh (`pancake3d_geom`), the
   SuperPower fit (to be published with that benchmark only) and a supply circuit or terminals for 130 A.
 
@@ -3277,7 +3284,7 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
 - **`harmonics` refuses a model with an applied field**, and a mirror symmetry forces some harmonics to zero.
   The research code's notes state the forced zeros of `quarter_odd` "about the magnet axis" as b2, b4, b6, a3,
   a5. Tested here, that set belongs to `half_odd_x`; with `quarter_odd` and the aperture at the centre only
-  a2, a4, a6 survive. Whoever compares harmonics of ROCCO, HTS14 or RS1 should check which symmetry and
+  a2, a4, a6 survive. Whoever compares harmonics of a magnet model should check which symmetry and
   aperture position those models use.
 
 ## 0.6.0

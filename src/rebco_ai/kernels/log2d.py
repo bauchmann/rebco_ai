@@ -250,7 +250,7 @@ class Images:
 
     @classmethod
     def quarter_odd(cls):
-        """A odd in x and in y (current reverses under both mirrors): common-coil RS1, HTS14 quarter"""
+        """A odd in x and in y (current reverses under both mirrors): a common coil, the HTS14 quarter"""
         return cls(((1, 1, 1.0), (-1, 1, -1.0), (1, -1, -1.0), (-1, -1, 1.0)))
 
     @classmethod

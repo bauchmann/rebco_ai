@@ -3,7 +3,7 @@
 Fast, tested solvers for screening currents, coupling currents, AC loss and heat transport in REBCO
 tapes, cables and magnets.
 
-> **Status (0.101.0):** 2D (Cartesian, axisymmetric) and 3D solvers with iron, circuits, heat and quench, tested
+> **Status (0.101.1):** 2D (Cartesian, axisymmetric) and 3D solvers with iron, circuits, heat and quench, tested
 > against the research code they were ported from and against published benchmarks. `docs/user/CAPABILITIES.md`
 > lists what there is, with the test behind each entry; `docs/dev/ROADMAP.md` what is being built.
 
@@ -12,7 +12,7 @@ written, a map from task to documentation page, and the rules a user cannot affo
 cables) live in their own repositories and install this package at a named version.
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.101.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.101.1"
 ```
 
 The repository is public: no CERN account is needed to install it, run the examples and the unit tests. The

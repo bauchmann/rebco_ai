@@ -56,8 +56,7 @@ Reimplementing a published formulation or material fit from the paper is always 
 what the licence governs.
 
 ## D7 — Tool, not applications (2026-11-24, B. Auchmann)
-This repository is the numerical tool. Applications (a magnet, a design study, a measurement campaign:
-CCT/FFQ, ROCCO, HTS14 rebuilds, RS1, …) live in their own
+This repository is the numerical tool. Applications (a magnet, a design study, a measurement campaign) live in their own
 Claude Code sessions, versioned elsewhere if needed, and use this package through its public API and
 `docs/user/`. Application-specific geometry, drivers and post-processing are not ported here.
 Benchmarks with confirmed results stay here as reference tests.
@@ -276,7 +275,7 @@ there; what the cable work finds missing or wrong in the tool is changed here, w
 ## D25. The 3D iron in a sector: scope and master face agreed; magnet yokes stay in their projects (2026-11-28)
 
 The owner, on the proposal in `SECTOR_SYMMETRY.md`: "agreed with 3d iron sector scope and master proposal", and
-"the ROCCO and [a second magnet's] yokes do not belong in the rebco_ai gitlab. they are project files. unless you want to use
+"the [two magnets'] yokes do not belong in the rebco_ai gitlab. they are project files. unless you want to use
 them for a unit test."
 - Scope: rotation about z, combined with mirrors (`combine_images`). No helical or screw symmetry.
 - The master of the two cut faces is the one with the coarser trace.
@@ -744,3 +743,10 @@ outside CERN is planned; the cable project is to become public too):
 - **CLAUDE.md** opens with the split "using the package: AGENTS.md; changing it: this file" (his "Yes, edit
   CLAUDE.md as proposed", given in the solver session).
 - New commits carry his CERN address; the old commit identities are left.
+
+## D44. No magnet study is named, published or not (2026-12-02, B. Auchmann)
+On the names D43 had left in the head (five more studies and the research module called after one): "remove them
+all, yes, this is the solver, people don't need to care what I simulated with it". They are described neutrally
+now, also where they were file names of the research code in `MIGRATION_MAP.md`; the script that made the
+materials reference takes the name of the research module on its command line. The shipped benchmarks keep their
+names (HTS14, the PSI stack, Pancake3D, SCSC, TEAM 7: D13). The history is not rewritten.

@@ -14,7 +14,7 @@ Sample SOX021 (manufacturer #477-R), 4 mm tape patterned to a 1 mm × 5 mm bridg
 Files: `All data.xlsx` and `Description.txt`, downloaded from figshare on 2026-11-24; MD5 matched the
 values figshare publishes. The per-condition tables, plots and IV-curve archive are not included.
 
-This is the general-purpose dataset of the old code (`striation/jc_fit.py`, RS1, cable studies).
+This is the general-purpose dataset of the old code (`striation/jc_fit.py`, magnet and cable studies).
 
 ## `rri/23536374/` — Faraday Factory Japan YBCO 2G tape
 

@@ -21,7 +21,7 @@ by more than 2 ``dT_max``. With implicit Euler the loss books of a step (Q, Qc, 
 of the same step, so the two energy balances chain; with ``scheme="bdf2"`` the source is the trapezoid of the
 powers at the two ends of the step, which belongs to the trapezoid books.
 
-Ported from the scheme of ``striation/esc3d_heat.py`` and ``pancake3d_heat.py`` (docs/THERMAL3D.md, section 7,
+Ported from the scheme of the research code's 3D heat drivers (among them ``pancake3d_heat.py``) (docs/THERMAL3D.md, section 7,
 in the research repository).
 """
 

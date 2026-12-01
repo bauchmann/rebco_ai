@@ -52,13 +52,13 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | `sc2d/materials.py` | 145 | power law, Kc models (const, Kim, Fleiter, table), Cu in parallel, ohmic | port | Fleiter low-field fix: B_eff = √(B² + 0.6²) T, Jc ≤ Jc,ab |
 | `striation/jc_fit.py` + `fit_n.py` + `fit_pert.py` + `robinson.py` | 76 + 26 + 117 + 33 | smooth Jc(B,T,θ) and n of the Robinson dataset (SuperOx/FFJ) | port the evaluation; **data** for coefficients | Robinson raw data is private (`rebco_ai_private_data`) |
 | `striation/fit_global*.py`, `fit_mem.py`, `fit_pert2.py` | | fitting scripts | data / no | keep the results, archive the scripts in the old repo |
-| `striation/rs1_jc.py` | 57 | RS1 conductor Jc(B,θ) from Robinson tables | merge into the Robinson module | |
+| the Jc-table module of one magnet study | 57 | one conductor's Jc(B,θ) from Robinson tables | merge into the Robinson module | |
 | `sc2d/sst.py`, `striation/sst_lift.py`, `striation/sst_angular.py` | 262 + 47 + 91 | Shanghai SC tape Ic(B,θ,T): Babouche et al.; Peixoto lift factors | **not ported** (D11: no coherent dataset) | |
-| `striation/mdi_jcn.py` | 140 | Kc and n per sheet element from the Robinson fit | merge | |
+| the variable-n module of `striation/` | 140 | Kc and n per sheet element from the Robinson fit | merge | |
 | `striation/jc_superpower.py` | 57 | STEAM library's SuperPower fit, re-implemented | **ported 0.40.0 into `benchmarks/pancake3d.py` only** (decision D17; listed in `THIRD_PARTY.md`); equal to the research function on 2000 random points | `tests/unit/test_benchmark_pancake3d.py` |
 | `striation/cu_props.py` | 31 | ρ_Cu(T, RRR, B), cv (NIST/CUDI) | port | |
 | `striation/heatmat.py` | 220 | k(T,B), cv(T), enthalpy h(T) for the heat solver | port | |
-| `striation/rebco_thermal.py` | 72 | heat capacity of the RS1 soldered stack, Jc(T) scaling | merge into the above | |
+| `striation/rebco_thermal.py` | 72 | heat capacity of one magnet's soldered stack, Jc(T) scaling | merge into the above | |
 | `striation/thermal_transport.py` | 83 | k, diffusivity, NZPV | merge | **`k_cu` is Wiedemann-Franz, up to 1.8× too high at 30-80 K**: use the NIST fit only |
 | Robinson Research Institute (RRI) HTS-database datasets | | figshare 13708690 (SuperOx YBCO, the general-purpose fit) and 23536374 (Faraday Factory Japan "best ever" tape, 0.5 mm bridge, 20–85 K, ≤ 8 T, n included; the HTS14 Fleiter fit was made to it at 20 K) | **data, in the repository** (D9) | both CC BY 4.0: the "All data" tables (~1 MB each) and our fitted coefficients go in with attribution; plots and IV-curve archives do not |
 | `striation/fit_mem.py`, `fit_sst_mem.py`, `plot_mem_fit.py` | 62 + … | Senatore maximum-entropy decomposition: Ic(θ) = two Lorentzians (ab plane) + one Gaussian (c axis), fitted per (T, B); used on the RRI data and on the SST data from the Senatore presentation | port the fitter as a library function; fitted tables as **data** | the "Gaussian/Lorentzian fit" used across applications |
@@ -70,17 +70,17 @@ definition: becomes an example plus reference test, not library code), **no** (n
 | New module | From | Not carried over |
 |---|---|---|
 | `materials/critical_current.py` | `sc2d/materials.py` (KcConst, KcKim, KcFleiter, KcTable) | — |
-| `materials/sheet.py` | `sc2d/materials.py` (PowerLaw, PowerLawCu, Ohmic), `mdi_jcn.py` (variable-n law, now `PowerLawFitN`) | `mdi_jcn`'s path hacks |
-| `materials/senatore.py` | `jc_fit.py`, `fit_pert.py` (model only), `fit_n.py` (model only), `mdi_jcn.calibrate_sT` | module globals `GR`, `C_KIND`; the silent hold of Ic above 85 K (replaced by D10: power law to zero at Tc) |
+| `materials/sheet.py` | `sc2d/materials.py` (PowerLaw, PowerLawCu, Ohmic), the variable-n module (its law is now `PowerLawFitN`) | that module's path hacks |
+| `materials/senatore.py` | `jc_fit.py`, `fit_pert.py` (model only), `fit_n.py` (model only), the variable-n module's `calibrate_sT` | module globals `GR`, `C_KIND`; the silent hold of Ic above 85 K (replaced by D10: power law to zero at Tc) |
 | `materials/copper.py` | `cu_props.py`, `heatmat.k_cu_nist` | `thermal_transport.k_cu` (Wiedemann-Franz, up to 1.8x high) |
-| `materials/thermal.py` | `heatmat.py`, `rebco_thermal.cv_hast` | `rebco_thermal.cv_stack`, `JcTScale` (RS1-specific: applications) |
+| `materials/thermal.py` | `heatmat.py`, `rebco_thermal.cv_hast` | `rebco_thermal.cv_stack`, `JcTScale` (specific to one magnet: applications) |
 
 **Second stage, 2026-11-25:** `materials/rri.py` (loader, identical to the old `robinson_all.npy`) and
 `materials/fitting.py` (`fit_pert`, `fit_pert2`, `fit_n`; regenerates the shipped SuperOx fit to 7e-6 in Ic), and a
 new fit to dataset 23536374 (`senatore.ffj`). The Senatore-anchor option of `fit_pert2` was not ported: it used
 non-public data and the shipped fit never used it.
 
-NOT ported: `sc2d/sst.py` (ported as 0.3.0, withdrawn in 0.3.2: no coherent SST dataset, DECISIONS D11). Still to port: `rs1_jc.JcModel` (tables straight
+NOT ported: `sc2d/sst.py` (ported as 0.3.0, withdrawn in 0.3.2: no coherent SST dataset, DECISIONS D11). Still to port: the `JcModel` of the Jc-table module (tables straight
 from the dataset); `thermal_transport` (NZPV, contact conductance). Blocked: `jc_superpower.py` was transcribed
 from the STEAM material library, which has no licence (D6); `sst_lift.py` and `sst_angular.py` use data that is
 not public.
@@ -100,19 +100,19 @@ not public.
 | `striation/meshes.py` | 28 | small mesh builders for validation | merge into tests | |
 | `striation/ratjson.py` | 970 | coil geometry from Rat JSON | port | |
 | `striation/pancake3d_geom.py` | 110 | FiQuS Pancake3D spiral windings | **ported 0.40.0**: `em3d/windings.py` (`spiral_winding`, `cylinder`); the benchmark's geometry in `benchmarks/pancake3d.py`. `spiral_coarse` (a coarse space the research code no longer used) is not | `tests/unit/test_em3d_windings.py` |
-| `striation/rs1_geom.py`, `rs1_mesh3d.py`, `rocco_mesh3d.py`, `drt3d_geom.py`, `esc3d_geom.py`, `cct_*`, others, `tools/ffq_*` | | magnet-specific geometry and winding design | no: applications (D7) | |
+| the geometry, mesh and winding-design files of individual magnets in `striation/` and `tools/` | | magnet-specific geometry and winding design | no: applications (D7) | |
 
 ## 2D electromagnetics (`rebco_ai.em2d`, Phase 2)
 
 | Old module | Lines | Purpose | Status | Reference test |
 |---|---|---|---|---|
-| `sc2d/model.py` | 1262 | `Model2D`: sheets, groups, circuits, implicit Euler, Newton, harmonics, energy, axisymmetric branch | port, split into model / solver / post | `tests/test_sheets.py`, `test_sc2d_axi.py`, `test_rs1_port.py`, E1–E3, D4–D7 |
+| `sc2d/model.py` | 1262 | `Model2D`: sheets, groups, circuits, implicit Euler, Newton, harmonics, energy, axisymmetric branch | port, split into model / solver / post | `tests/test_sheets.py`, `test_sc2d_axi.py`, the test of one magnet's port to sc2d, E1–E3, D4–D7 |
 | `sc2d/iron.py` | 652 | P1 FEM + collocation BEM iron, nonlinear | **ported 0.12.0** (`em2d/iron.py`, `materials/bh.py`; without the magnet-specific yoke meshes) | `tests/test_iron.py`, `test_iron_axi.py`, D1, D2, D7 |
-| `sc2d/circuit.py` | 100 | circuit networks (`step_net`) | **ported 0.10.0** (`em2d/circuit.py`; `Model2D.step_net`, `step_circ`, and a new `run_circuit`) | the test of a no-insulation racetrack's discharge, `test_rs1_esc.py`, the two decay tests of `test_sc2d_axi.py`: ported to `tests/unit/test_em2d_circuit.py` |
+| `sc2d/circuit.py` | 100 | circuit networks (`step_net`) | **ported 0.10.0** (`em2d/circuit.py`; `Model2D.step_net`, `step_circ`, and a new `run_circuit`) | the test of a no-insulation racetrack's discharge, the test of a magnet's energy-extraction model, the two decay tests of `test_sc2d_axi.py`: ported to `tests/unit/test_em2d_circuit.py` |
 | the block drivers of a many-turn screening solenoid (three files) | 245 + 95 | screening currents in a solenoid of several thousand turns by overlapping blocks (core + halo), with the transport-current field imposed externally as a ring sum | no: application, goes to that study's session | the idea (split the long-range transport field from the short-range magnetisation coupling) may return as a generic feature if H-matrices/GPU are not enough |
 | `striation/thinfilm.py`, `fastfilm.py`, `decay.py` | 356 + 495 | in-plane thin-film codes: current in the plane of ONE flat tape (stream function), striated or meandered, in a perpendicular field; `fastfilm` uses an FFT block-Toeplitz kernel along a long tape | no (decided 2026-11-24); `fastfilm`'s converged B1 result kept as reference data | B1 (`val_surfT`, `val_strip2d`) |
 | `striation/norris_1d.py` | | Norris transport loss | merge into tests | analytic reference |
-| `striation/rs1_2d.py`, `esc_2d.py` | | superseded by sc2d (reproduced to all digits) | no | |
+| two 2D drivers of one magnet in `striation/` | | superseded by sc2d (reproduced to all digits) | no | |
 
 Traps to carry: per-unit-length 2D cannot represent a finite ρ_c (lumped turn length can); `Model2D.M` is per
 unit length; `Images.quarter_odd()` forces terms to zero, differently on and off axis; `iron.solve()["A"]` is
@@ -150,16 +150,16 @@ What was wrong before, in the old code:
 What was wrong in this port on the way: my first tuned reference case had the conductor's corner inside the
 iron shell (the inductance came out grossly asymmetric: that is how it was noticed); my first tolerance text
 for the axisymmetric comparison assumed 1e-4 differences that were in fact 1e-8.
-Not ported: `hts14_yoke_mesh`, `rect_yoke_mesh`, `rocco_yoke_mesh` (magnet-specific, need gmsh), the unused
+Not ported: `hts14_yoke_mesh`, `rect_yoke_mesh`, a second magnet's yoke mesh (magnet-specific, need gmsh), the unused
 free-constant branch of the solve. New: `disc_mesh` (structured, no gmsh), `Iron.B_iron`, `Model2D.iron_state`,
 the iron in `bz_axis` / `field_at` / `psi_at`, the iron's share of `Dnum`, the run report's iron section.
 
 **Quench, 0.13.0 (2026-11-26).** New as a solver: `em2d/quench.py` (`Adiabatic`, `Conduction`) hooked into
 `Model2D.run` and `run_circuit`, with the fixed-point step of the research code's coupled 3D drivers
 (`docs/THERMAL3D.md` 7.2). What the research code had in 2D was the adiabatic heating inside
-`sc2d/models/rs1_esc.py` (`T += dt q / (A cv(T))`, the lagged update that does not conserve energy) with its
-RS1-specific laws; ported from it as generic laws: `sheet.Stabilised` (its `RebcoStack`) and `sheet.OhmicT`
-(its `CuWire`). Not ported: `rebco_thermal.JcTScale` and `cv_stack` (RS1 data); `KcOfT` takes any models.
+a magnet's energy-extraction model in `sc2d/models/` (`T += dt q / (A cv(T))`, the lagged update that does not conserve energy) with its
+magnet-specific laws; ported from it as generic laws: `sheet.Stabilised` (its `RebcoStack`) and `sheet.OhmicT`
+(its `CuWire`). Not ported: `rebco_thermal.JcTScale` and `cv_stack` (one magnet's data); `KcOfT` takes any models.
 **`cu_props.rho_cu` was wrong at low field** (see `KNOWN_ISSUES.md` 0.13.0) and `materials/copper.py`, a
 faithful port since 0.1.0, with it; the old-code comparison of `rho_cu` now holds only where the Kohler fit is
 inside its range, which the test states.
@@ -177,7 +177,7 @@ switch the network, geometric or error-driven steps, energy books and the run re
 research code, all in `KNOWN_ISSUES.md` 0.10.0: the Newton systems are solved iteratively to 1e-10 (at the
 1e-6 of the prescribed-current solver Newton stalls on micro-ohm contacts); the line search treats the linear
 constraints as closed at the solver's accuracy, not at 1e-9 of the current scale; `TurnLadder(mult=1)` by
-default. Not ported: the magnet models that used circuits (a no-insulation racetrack, `rs1_esc.py`, `hts14.py`
+default. Not ported: the magnet models that used circuits (a no-insulation racetrack, the energy-extraction model, `hts14.py`
 MI abort: applications, D7); the generic content of their tests is carried (lumped length with the return leg as
 an image, ladder against rows, diode slope).
 
@@ -203,7 +203,7 @@ timings on the same node and a written comparison were not found. **To do before
 same cases on a comparable node, then choose between porting volT and building on rat-dynamic.
 | `striation/ec3d_op.py`, `ec3d_couple.py`, `ec3d_contact.py` | 315 + 270 + 421 | one operator for sheets + volumes + circuits; current transfer (NI/MI) | `ec3d_op` ported 0.33.0 (`em3d/mixed.py`, used by `Model3D(volume=)`; research operator to 3e-10). `ec3d_couple` (circuits, copper in parallel with the tape, adiabatic heating) and `ec3d_contact` (curved contacts, electrodes) not yet | `val_contact_flat.py`, `val_ec3d_*` |
 | `striation/ac_tools.py` | 68 | linear frequency response, coupling time constants | ported 0.35.0 (`em3d/ac.py`; also with contacts and a volume in the model) | `tests/unit/test_em3d_ac.py` |
-| `striation/drt3d_law.py`, `esc3d_law.py` | | magnet-specific sheet laws | case | |
+| two magnet-specific law files of `striation/` | | magnet-specific sheet laws | case | |
 | `striation/surfT_contact_v1_lumped.py`, `cable_pc_dbg.py`, `cable_angle.py` | | marked obsolete | no | |
 
 Traps to carry: `IRON_OP_BYTES` cliff; `ec3d_couple`/`ec3d_contact` still pass `atol=0`; M_near indefinite but
@@ -245,8 +245,8 @@ The old tests on 3D shells and tetrahedra (`val_heatfem.py`: sphere, cube, face-
 annulus with Kirchhoff transform, Wilson front, edge-edge overlap and equilibration, layer capacity, resolved
 layer), plus all seven axisymmetric tests.
 
-| `*_heat.py` (pancake3d, drt3d, esc3d) | | magnet-specific heat models | `pancake3d_heat` and `pancake3d_run` **ported 0.40.0** as `benchmarks/pancake3d.py` (`build`, `heat`) with `docs/dev/profile_3d/pancake3d.py`; the research run on the same mesh reproduced (voltage to four digits, temperatures to 1 mK), 30 to 35 times faster on another machine. The terminals of `ec3d_contact` (an electrode over triangles through a layer) are `Model3D(electrodes=[dict(sheet_triangles=, rho=)])`. drt3d, esc3d: applications | FiQuS Pancake3D: `tests/unit/test_benchmark_pancake3d.py` (six turns); the whole case is a profile run |
-| the coupling scheme of `esc3d_heat.py`, `pancake3d_heat.py`; `val_nzpv_tape.py` | 153 | currents and heat stepped together in 3D (fixed point per step); a normal zone along a tape against 1D | **ported 0.37.0** as `em3d/quench.py` (`Conduction`), `Model3D.run(thermal=)`; the research case reproduced (front at 3 ms 17.84 against 17.83 mm) | `tests/unit/test_em3d_quench.py` |
+| `*_heat.py` (pancake3d and two magnets) | | magnet-specific heat models | `pancake3d_heat` and `pancake3d_run` **ported 0.40.0** as `benchmarks/pancake3d.py` (`build`, `heat`) with `docs/dev/profile_3d/pancake3d.py`; the research run on the same mesh reproduced (voltage to four digits, temperatures to 1 mK), 30 to 35 times faster on another machine. The terminals of `ec3d_contact` (an electrode over triangles through a layer) are `Model3D(electrodes=[dict(sheet_triangles=, rho=)])`. The two magnets' heat models: applications | FiQuS Pancake3D: `tests/unit/test_benchmark_pancake3d.py` (six turns); the whole case is a profile run |
+| the coupling scheme of a magnet's heat driver and of `pancake3d_heat.py`; `val_nzpv_tape.py` | 153 | currents and heat stepped together in 3D (fixed point per step); a normal zone along a tape against 1D | **ported 0.37.0** as `em3d/quench.py` (`Conduction`), `Model3D.run(thermal=)`; the research case reproduced (front at 3 ms 17.84 against 17.83 mm) | `tests/unit/test_em3d_quench.py` |
 
 Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the enthalpy, never Σ cv ΔT.
 
@@ -265,15 +265,15 @@ Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the entha
   examples.
 - **Validation scripts** (`striation/val_*`, `test_*` in `striation/`): turned into tests where they are listed
   above, otherwise left.
-- **Project tools** (`tools/*`: ROCCO, HTS14, FFQ, CCT, serpentine, iron3d_check and others): these are studies, not
+- **Project tools** (`tools/*`: magnet studies, iron3d_check and others): these are studies, not
   library. Their results live in `../docs/projects/`.
 - `striation/design_data.py` (generated), `ncable_tier1/2.py` (a study).
 
 ## Answers (2026-11-24, B. Auchmann)
 
-1. **Applications are out of scope** (D7). CCT/FFQ, ROCCO, HTS14, RS1 and the other
+1. **Applications are out of scope** (D7). The
    magnet studies live in their own sessions, versioned elsewhere if needed, and use this package. Their
-   geometry and design code (`cct_*`, `tools/ffq_*` and others, ~4000 lines) is not ported here. Benchmarks
+   geometry and design code (~4000 lines) is not ported here. Benchmarks
    with confirmed results (HTS14, PSI stack, FiQuS Pancake3D, TEAM 7) stay as reference tests.
 2. **Thin-film codes:** not ported (findings below). Their B1 result stays as reference data.
 3. **RRI data** is the Robinson Research Institute database (`../23536374`); the fits are the Senatore
@@ -289,7 +289,7 @@ Traps to carry: exact lumped-capacity shares in axisymmetry; integrate the entha
 ## Findings on the thin-film codes (decided: not ported)
 
 There is no switch in the code that marks a module as retired. Two modules carry a `SUPERSEDED` docstring
-(`rs1_2d`, `esc_2d`, both replaced by sc2d with tests that reproduce them). For the rest, usage has to be
+(two 2D drivers of one magnet, both replaced by sc2d with tests that reproduce them). For the rest, usage has to be
 read off the import graph and the job records:
 
 - `thinfilm.py` and `fastfilm.py` have not changed since the 2026-10-08 baseline. Their only users are

@@ -1,10 +1,13 @@
 """Regenerate materials_reference.json from the OLD code (github.com/bauchmann/rebco_ai).
 
-    python make_materials_reference.py /path/to/old/rebco_ai
+    python make_materials_reference.py /path/to/old/rebco_ai NAME
+
+NAME is the old code's module with the law of variable n (Kc and n per sheet element from the Robinson fit).
 
 The JSON holds inputs and the old code's outputs, so the tests need neither the old code nor this script.
 It was generated at old-code commit 291f50c on 2026-11-25 (macOS arm64, numpy 2.5, scipy 1.18).
 """
+import importlib
 import json
 import os
 import sys
@@ -18,9 +21,10 @@ sys.path.insert(0, os.path.join(OLD, "striation"))
 import cu_props
 import heatmat
 import jc_fit
-import mdi_jcn
 import rebco_thermal
 from sc2d import materials as M
+
+jcn = importlib.import_module(sys.argv[2])
 
 L = lambda a: np.asarray(a, float).tolist()
 ref = {}
@@ -76,14 +80,14 @@ nrm = np.tile([0.0, 1.0, 0.0], (20, 1))
 wid = np.tile([1.0, 0.0, 0.0], (20, 1))
 ref["robinson_signed"] = dict(Bv=L(Bv), out=L(jc_fit.JcFit(T=30.0).sigma_c_signed(Bv, nrm, wid)))
 
-fit = mdi_jcn.make_fit(T=40.0, s_T=0.9, n_layers=2)
-law = mdi_jcn.PowerLawJcN(fit)
+fit = jcn.make_fit(T=40.0, s_T=0.9, n_layers=2)
+law = jcn.PowerLawJcN(fit)
 kcv = law.kc(Bt, Bn)
 Kv = kcv * np.linspace(-3.5, 3.5, len(kcv))
 E, dE = law.E(Kv, kcv)
 ref["PowerLawJcN"] = dict(kc=L(kcv), n=L(law._n), K=L(Kv), E=L(E), dE=L(dE), n_clipped=law.n_clipped,
-                          KcJcFit=L(mdi_jcn.KcJcFit(fit)(Bt, Bn)))
-ref["calibrate_sT"] = L(mdi_jcn.calibrate_sT(fit, 1163.0, 12e-3, 2.8, 20.0))
+                          KcJcFit=L(jcn.KcJcFit(fit)(Bt, Bn)))
+ref["calibrate_sT"] = L(jcn.calibrate_sT(fit, 1163.0, 12e-3, 2.8, 20.0))
 
 # ---------------------------------------------------------------- copper and thermal laws
 T = np.array([1.0, 2.5, 4.0, 4.5, 10.0, 17.0, 20.0, 30.0, 50.0, 77.0, 120.0, 300.0, 350.0])

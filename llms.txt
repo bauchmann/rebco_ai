@@ -2,7 +2,7 @@
 
 > Solvers for screening currents, coupling currents, AC loss, field quality and heat transport in REBCO tapes,
 > cables and magnets, in 2D and 3D. Python with compiled kernels; GPL-3.0-or-later, Copyright CERN. Public repository.
-> Current version (0.101.0): `pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.101.0"`.
+> Current version (0.101.1): `pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.101.1"`.
 
 Start with AGENTS.md: it has the install, two examples that run as written, a task-to-page map and the rules a
 user cannot afford to miss.
