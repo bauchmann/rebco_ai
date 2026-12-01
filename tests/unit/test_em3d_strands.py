@@ -124,7 +124,7 @@ def test_joined_tapes_of_a_cable_match_the_research_code(name):
     n = sum(c["counts"])
     assert (len(mesh.strands), mesh.n_shared, mesh.n_terminals) == (n, n - 1, 1) and [lay["helicity"] for lay in info["layers"]] == [1, -1][: len(c["counts"])]
     laws = {0: PowerLaw(KcConst(1.0), n=REF["n"], Ec=MU0), 1: Ohmic(MU0 * REF["rho_g"])}
-    m = Model3D(mesh, laws, images=periodic_images(info["period"], REF["K"], axis=2), self_term=4)
+    m = Model3D(mesh, laws, images=periodic_images(info["period"], REF["K"], axis=2), self_term=4, far_points=1)  # the research code's operator
     rec = np.array(c["rec"])
     got = []
     r = m.run(lambda t: np.array([MU0 * REF["Hm"] * np.sin(2 * np.pi * t), 0.0, 0.0]), 1.0, record=[1.0], dt_max=1.0 / REF["steps"], scheme="euler", dt_corner=False,

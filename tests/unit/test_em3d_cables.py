@@ -77,7 +77,7 @@ def test_endless_cable_in_a_transverse_field_matches_the_research_code(name, pat
     dof = np.concatenate([k * Ns * Nu + (np.arange(Ns + 1)[:, None] % Ns) * Nu + np.arange(Nu)[None, :] for k in range(GEO["ntape"])], axis=None)
     T, rec = np.array(c["T"])[dof], np.array(c["rec"])
     laws = {0: PowerLaw(KcConst(1.0), n=REF["n"], Ec=MU0), 1: Ohmic(MU0 * REF["rho_g"])}
-    m = Model3D(mesh, laws, images=periodic_images(info["period"], REF["K"], axis=2), self_term=4, **({} if path == "dense" else dict(compress=dict(tol=1e-9))))
+    m = Model3D(mesh, laws, images=periodic_images(info["period"], REF["K"], axis=2), self_term=4, far_points=1, **({} if path == "dense" else dict(compress=dict(tol=1e-9))))
     r = m.run(lambda t: np.array([MU0 * REF["Hm"] * np.sin(2 * np.pi * t), 0.0, 0.0]), 1.0, record=[1.0], dt_max=1.0 / REF["steps"], scheme="euler")[-1]
     assert np.max(np.abs(r["T"] - T)) < 1e-7 * np.abs(T).max()
     assert r["Qtr"] / MU0 == pytest.approx(rec[-1, 1], rel=1e-7)  # the research code books the trapezoid

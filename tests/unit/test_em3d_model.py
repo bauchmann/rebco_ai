@@ -79,7 +79,7 @@ def test_field_ramp_matches_the_research_code(name):
     mesh = rect_mesh(r["xe"], r["ye"], transform=BEND if name == "bent" else None, region=col)
     laws = {1: NORMALISED, 0: Ohmic(50.0 * MU0)} if 0 in col else NORMALISED  # the research code's rho_n = 50
     old = dict(self_term=4, sub_factor=0.0)  # its diagonal: the outer triangle cut 4 x 4; no subdivision of close pairs
-    m = Model3D(mesh, laws, **old)
+    m = Model3D(mesh, laws, far_points=1, **old)  # and its far field: one point per triangle, exact within 4 edges
     P = operators.laplace_dense(mesh, **old)
     np.testing.assert_allclose(P[0][:3, :12], r["P_sample"], rtol=2e-9)
     np.testing.assert_allclose(np.diag(operators.inductance_dense(mesh, P)) / MU0, r["M_diag"], rtol=3e-9)
@@ -88,7 +88,7 @@ def test_field_ramp_matches_the_research_code(name):
     assert m.nsteps == len(r["H"]) and m.nrej == 0
     np.testing.assert_allclose(out["T"], T_old, rtol=0, atol=2e-9 * np.abs(T_old).max())
     exact = Model3D(mesh, laws).run(lambda t: np.array([0.0, 0.0, MU0 * t]), 0.6, record=[0.6], dt_max=0.04, scheme="euler")[-1]
-    assert 1e-6 < np.max(np.abs(exact["T"] - T_old)) / np.abs(T_old).max() < 2e-3  # the exact diagonal moves the answer a little
+    assert 1e-6 < np.max(np.abs(exact["T"] - T_old)) / np.abs(T_old).max() < 2e-3  # the exact diagonal and the six far points (D42) move the answer a little
 
 
 def test_brandt_indenbom_strip():
@@ -325,3 +325,28 @@ def test_interface_for_stepping_a_model_yourself():
         assert info["ok"] and info["newton"] >= 1 and info["s"].shape == (m.mesh.Ne,) and info["E"].shape == (m.mesh.Ne,)
     ref = Model3D(mesh(), law).run(B, 4 * dt, dt_max=dt, dt_corner=False, scheme="euler", record=[4 * dt])[-1]
     assert np.abs(x - ref["x"]).max() < 1e-6 * np.abs(ref["x"]).max()
+
+
+def test_six_far_points_are_the_default_and_far_points_1_is_the_old_operator():
+    """DECISIONS D42. A model without options takes a triangle beyond 2 longest edges as 6 quadrature points; with
+    ``far_points=1`` it is one point beyond 4 edges, the operator of every version up to 0.100.1. Against the
+    inductance with EVERY pair integrated, a product: the default to 2e-6 (measured 4e-7 to 6e-7; the compressed
+    one to 1e-5, its tolerance), the old operator between 1e-4 and 1e-3 (measured 4.3e-4). The loss of a field
+    ramp up and down: 1e-6 (measured 4e-8) against 2e-4 to 2e-3 (measured 8.3e-4). The field for Kc(B) follows
+    the model; each part can still be set on its own."""
+    mesh = rect_mesh(np.linspace(-2e-3, 2e-3, 13), np.linspace(-6e-3, 6e-3, 37))
+    law = PowerLaw(KcConst(1e5), 30.0)
+    exact = Model3D(mesh, law, near_factor=1e3)
+    new, old, comp = Model3D(mesh, law), Model3D(mesh, law, far_points=1), Model3D(mesh, law, compress={})
+    assert [m.settings["far_points"] for m in (new, old, comp)] == [6, 1, 6] and [m.settings["near_factor"] for m in (new, old, comp)] == [2.0, 4.0, 2.0]
+    assert comp.cop.far_points == 6 and Model3D(mesh, law, compress=dict(far_points=1)).settings["near_factor"] == 4.0
+    assert Model3D(mesh, law, near_factor=1.0).settings == dict(new.settings, near_factor=1.0)
+    x = np.random.default_rng(0).normal(size=exact.N)
+    err = lambda m: np.linalg.norm(m.Mv(x) - exact.Mv(x)) / np.linalg.norm(exact.Mv(x))
+    assert err(new) < 2e-6 and err(comp) < 1e-5 and 1e-4 < err(old) < 1e-3
+    field = lambda t: np.array([0.0, 0.0, 0.05 * (1.0 - abs(t - 1.0))])
+    Q = [m.run(field, 2.0, breakpoints=[1.0], record=[2.0], dt_max=0.1)[-1]["Qtr"] for m in (exact, new, old)]
+    assert abs(Q[1] / Q[0] - 1.0) < 1e-6 and 2e-4 < abs(Q[2] / Q[0] - 1.0) < 2e-3
+    fo = new.field.info()
+    assert fo["far_points"] == 6 and fo["near_factor"] == 2.0 and old.field.info()["far_points"] == 1 and old.field.info()["near_factor"] == 4.0
+    assert Model3D(mesh, law, field=dict(far_points=1)).field.info()["near_factor"] == 4.0  # one point keeps its four edges

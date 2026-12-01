@@ -364,8 +364,9 @@ def test_far_points_with_needles_and_in_a_model():
     assert np.abs(f.at_centroids(K) - ref).max() < 1e-3 * np.abs(ref).max()
     strip = rect_mesh(np.sin(0.5 * np.pi * np.linspace(-1, 1, 9)) * 2e-3, np.linspace(0.0, 8e-3, 9))
     out = []
-    for field in (None, dict(far_points=6, near_factor=1.0)):
+    for field in (dict(far_points=1, near_factor=4.0), dict(far_points=6, near_factor=1.0), None):
         m = Model3D(strip, PowerLaw(KcKim(Jc0=1e10, B0=20e-3, alpha=0.7, k=0.3, delta=2e-6), n=25.0), images=periodic_images(8e-3, 3, axis=1), field=field)
         out.append(m.run(lambda t: np.array([0.0, 0.0, 0.03 * t]), 1.0, dt_max=0.1, record=[1.0])[-1]["Qtr"])
-        assert m.field.info()["far_points"] == (6 if field else 1)
-    assert out[1] == pytest.approx(out[0], rel=1e-3)
+        assert m.field.info()["far_points"] == (field["far_points"] if field else 6)  # the default since D42: 6 points, 2 edges
+        assert m.field.info()["near_factor"] == (field["near_factor"] if field else 2.0)
+    assert out[1] == pytest.approx(out[0], rel=1e-3) and out[2] == pytest.approx(out[0], rel=1e-3)

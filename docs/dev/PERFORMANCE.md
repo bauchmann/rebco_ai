@@ -1488,6 +1488,27 @@ The 2D derivative paths, same job: `segments_field` (Cartesian, closed forms) sc
 serial is hot.** Note that order 0 of `segments_field` costs 144 core-ns per pair on x86 against 66 for the
 field sum: for the field alone, `field_at` is the cheaper call.
 
+## Six far points per triangle as the default of the 3D sheets (0.101.0, 2026-12-01, D42)
+
+Old default (`far_points=1`, exact within 4 edges) against the new one (6 points, 2 edges); Mac.
+
+| Case | | old | new |
+|---|---|---|---|
+| dense operator, 864 / 4608 triangles | build | 0.03 / 0.39 s | 0.01 / 0.18 s |
+| | error of a product against all pairs exact | 4.3e-4 / 4.4e-4 | 6.1e-7 / 3.9e-7 |
+| strip 4 x 12 mm, field ramp up and down, 576 triangles | loss against all pairs exact, dense | +8.3e-4 | +3.7e-8 |
+| | the same, compressed (tol 1e-5) | +8.3e-4 | -1.2e-6 |
+| stack of 4 tapes, 20 480 triangles, Kim Kc(B), compressed, ramp in 10 steps | set-up | 6.8 s | 2.3 s |
+| | run | 39.2 s | 36.4 s |
+| | operator / field near part | 247 / 262 MB | 142 / 68 MB |
+| | near pairs per triangle | 637 | 146 |
+| | GMRES iterations | 1255 | 1207 |
+| | peak memory of the process | 2253 MB | 2159 MB |
+
+The far part costs more per pair (36 point pairs instead of one, compiled) and there are far fewer exact pairs,
+which are what a set-up spends its time on. The peak memory is the preconditioner's factorisation, not the
+operator, and does not move.
+
 ## The 2D iron's set-up for a source-only model (0.100.0, 2026-12-01)
 
 `Iron.attach` on a mock of a solenoid in its yoke (axisymmetric, 16 layers of 528 elements = 8448 sheet elements,
@@ -1502,7 +1523,7 @@ barrel and two end plates with 596 interface edges; Mac, the script's profile):
 
 The two builds a source never uses are skipped for it (built if `B_sheets` or `Ar_sheets` is asked). The iron's
 state and every field are the same bit for bit (`tests/unit/test_em2d_source_only.py`). A model that solves for
-its sheet currents pays what it paid. The ALLEGRO session's model on 0.98.0: 81 s of set-up, all attach.
+its sheet currents pays what it paid. The model of the session that asked, on 0.98.0: 81 s of set-up, all attach.
 
 ## The 3D iron compressed (`Iron3D(bem="hmat")`, 2026-11-29, D32)
 

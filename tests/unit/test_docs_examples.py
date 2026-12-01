@@ -27,7 +27,7 @@ def _body(path):
     return path.read_text().split('"""', 2)[2].strip()
 
 
-@pytest.mark.parametrize("name, key, value", [("quickstart_2d", "Q", 1.3516e-2), ("quickstart_3d", "end", 3.9288e-5)])
+@pytest.mark.parametrize("name, key, value", [("quickstart_2d", "Q", 1.3516e-2), ("quickstart_3d", "end", 3.9237e-5)])
 def test_quick_start_examples_run_and_agents_md_shows_them(name, key, value, tmp_path, monkeypatch, capsys):
     path = ROOT / "examples" / f"{name}.py"
     monkeypatch.chdir(tmp_path)

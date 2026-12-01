@@ -211,7 +211,9 @@ def test_far_field_that_knows_the_needle():
     needle = Model3D(mesh, law, pair_rule="extruded", compress=dict(tol=1e-8, needle_far=8))
     assert np.linalg.norm(point.Mv(x) - Mx) < 2e-6 * np.linalg.norm(Mx)
     assert np.linalg.norm(needle.Mv(x) - Mx) < 5e-6 * np.linalg.norm(Mx)
-    assert needle.cop.n_near < 0.5 * point.cop.n_near and needle.cop.megabytes() < 0.7 * point.cop.megabytes()
+    # against the default far field, which since D42 is six points per triangle and exact within 2 edges (it was one
+    # point and 4 edges, with three times the needle far field's pairs): 0.54 of its pairs now
+    assert needle.cop.n_near < 0.6 * point.cop.n_near and needle.cop.megabytes() < 0.8 * point.cop.megabytes()
     re, rn = (m.run(field, 1.0, dt_max=0.1, record=[1.0])[-1] for m in (exact, needle))
     assert rn["Qtr"] == pytest.approx(re["Qtr"], rel=5e-6) and needle.stats["gmres_failures"] == 0  # measured 1.2e-6
     assert np.abs(needle.Mn - needle.Mn.T).max() < 1e-12 * np.abs(needle.Mn).max()

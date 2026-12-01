@@ -69,7 +69,14 @@ class Model3D:
     / ``sector_images`` (rotations about an axis: one sector of a multipole; sheets and iron, no volume conductor), joined by
     ``combine_images`` (default: none). The mesh is then the fundamental domain; energies, losses and moments
     are of that domain. A uniform applied field must have the symmetry of rotated images (``run`` checks it).
-    near_factor, self_term, sub_factor: see ``operators.laplace_dense``.
+    far_points, near_factor: the far field of a triangle (DECISIONS D42). Default: 6 quadrature points per triangle
+    and the exact pair integrals within 2 longest edges, in the inductance (dense and compressed) and in the field
+    for Kc(B): 4e-7 to 7e-7 from the inductance with every pair integrated. ``far_points=1``: one point at the
+    centroid and exact within 4 edges, the operator of every version up to 0.100.1 (2.4e-4 to 4.4e-4), for
+    reproducing a number computed with it. ``near_factor`` alone moves the exact part (1.0 with six points:
+    5e-5 to 1.2e-4 for a tenth of the old default's near pairs, where memory is the limit). With ``volume=`` one
+    point. ``compress=dict(far_points=)`` and ``field=dict(far_points=, near_factor=)`` set one part only.
+    self_term, sub_factor: see ``operators.laplace_dense``.
     compress: None (dense matrices: a few thousand triangles) or a dict of options for the compressed operator
     (``compressed.CompressedInductance``: tol, pc_factor, shift, threads, leaf, eta; {} for the defaults). The
     Newton systems are then solved by GMRES, preconditioned by a sparse factorisation of the near field.
@@ -102,10 +109,21 @@ class Model3D:
     field at the centroids runs on the GPU as well (``field=dict(device="gpu")``, above ``field.FIELD_GPU_MIN`` triangles
     or the field's own ``gpu_min``); ``field=dict(device=None)`` keeps it on the CPU."""
 
-    def __init__(self, mesh, law, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
+    def __init__(self, mesh, law, images=None, near_factor=None, self_term="exact", sub_factor=0.5, compress=None, verbose=False,
                  self_field=None, field=None, contacts=None, sources=None, volume=None, electrodes=None, lumped_inductance=None, iron=None,
-                 tape_direction=None, angle_plane="tangent", pair_rule="classic"):  # fmt: skip
+                 tape_direction=None, angle_plane="tangent", pair_rule="classic", far_points=None):  # fmt: skip
         tw = time.time()
+        # the far field of a triangle (DECISIONS D42): 6 quadrature points and the exact pair integrals within 2
+        # longest edges, in the inductance (dense or compressed) and in the field for Kc(B); far_points=1 is the
+        # operator of every version up to 0.100.1 (one point at the centroid, exact within 4 edges), 2.4e-4 to
+        # 3.5e-4 from the exact inductance. With a volume conductor the mixed operators keep one point.
+        if far_points is None:
+            far_points = 1 if volume is not None else int((compress or {}).get("far_points", 6))
+        if volume is not None and far_points != 1:
+            raise NotImplementedError("far_points is for sheets (not with volume=)")
+        if near_factor is None:
+            near_factor = 4.0 if far_points == 1 else 2.0
+        self.far_points = int(far_points)
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
         if isinstance(law, dict):
@@ -132,7 +150,7 @@ class Model3D:
         if pair_rule not in ("classic", "extruded"):
             raise ValueError("pair_rule is \"classic\" or \"extruded\"")
         extruded = pair_rule == "extruded"
-        self.settings = dict(near_factor=near_factor, self_term=self_term, sub_factor=sub_factor, pair_rule=pair_rule)
+        self.settings = dict(near_factor=near_factor, far_points=self.far_points, self_term=self_term, sub_factor=sub_factor, pair_rule=pair_rule)
         self.images = operators.Images(images)
         if iron is not None:
             # iron and conductors share one symmetry (D23): the iron was set up with its images, the model's
@@ -243,6 +261,7 @@ class Model3D:
             needles_far = bool(opt.get("needle_far")) and extruded
             self.pc_factor, self.pc_shift = float(opt.pop("pc_factor", 1.0 if needles_far else 2.0)), bool(opt.pop("shift", True))
             if volume is None:
+                opt.setdefault("far_points", self.far_points)
                 # the pairs kept for the preconditioner are those it uses, no more (in a wound stack the pairs within
                 # 2 sizes are all of the near field: 24 bytes each for a preconditioner of half a size)
                 self.cop = CompressedInductance(mesh, self.images, near_factor, self_term, sub_factor, pc_store=self.pc_factor, verbose=verbose, extruded=extruded, **opt)
@@ -262,7 +281,7 @@ class Model3D:
                 self.cop.rss["near matrix for the preconditioner"] = peak_rss_mb()
             self.Mall = self.M = self.P = None
         elif volume is None:
-            self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor, extruded=extruded)
+            self.P = operators.laplace_dense(mesh, self.images, near_factor, self_term, sub_factor, extruded=extruded, far_points=self.far_points)
             Mall = operators.inductance_dense(mesh, self.P, S=self.Sx)  # on unknowns and terminals, symmetric
             self.Mall = 0.5 * (Mall + Mall.T)
             self.M = self.Mall[: self.N, : self.N]
@@ -360,6 +379,9 @@ class Model3D:
             # a raw fit with the self field on counts it twice, a corrected fit without it misses it (D26)
             _sheet.warn_self_field(lw, self.self_field)
         self.field_options = dict(field or {})
+        # the field takes the operator's far points and reach unless it is told otherwise
+        if self.far_points != 1 and self.field_options.setdefault("far_points", self.far_points) != 1:
+            self.field_options.setdefault("near_factor", near_factor)
         if compress is not None and compress.get("device") == "gpu":
             # the field for Kc(B) on the GPU too (``field_gpu``, its own size gate); field=dict(device=None) keeps it on the CPU
             self.field_options.setdefault("device", "gpu")

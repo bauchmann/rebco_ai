@@ -19,6 +19,7 @@ Ported from ``striation/surfT.py`` (``laplace_P``, ``build``) and the near-field
 ``striation/surfT_img.py`` (``ImgFastM``). The compressed operator shares ``near_field``.
 """
 
+import numba as nb
 import numpy as np
 from scipy.spatial import cKDTree
 
@@ -244,14 +245,33 @@ class NearField:
         return out
 
 
-def near_field(mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4, chunk=4000, extruded=False):
+@nb.njit(parallel=True, cache=True)
+def _dense_points(ptr, Y, W, Yj, skip_diagonal):
+    """sum_a sum_b W_a W_b / |Y_a - Yj_b| for EVERY pair of triangles (the far field of ``far_points``, dense)."""
+    n = len(ptr) - 1
+    P = np.zeros((n, n))
+    for i in nb.prange(n):
+        for j in range(n):
+            if skip_diagonal and i == j:
+                continue
+            acc = 0.0
+            for a in range(ptr[i], ptr[i + 1]):
+                for b in range(ptr[j], ptr[j + 1]):
+                    dx, dy, dz = Y[a, 0] - Yj[b, 0], Y[a, 1] - Yj[b, 1], Y[a, 2] - Yj[b, 2]
+                    acc += W[a] * W[b] / np.sqrt(dx * dx + dy * dy + dz * dz)
+            P[i, j] = acc
+    return P
+
+
+def near_field(mesh, images=None, near_factor=4.0, sub_factor=0.5, sub_ns=4, chunk=4000, extruded=False, far_points=1, with_object=False):
     """The pairs of a triangle i and the image m of a triangle j that are closer than near_factor x the larger
     of their sizes (centroid distance), with their exact integral and their point value. Returns per image m:
     (I, J, exact, point, distance); the identity image without i = j. All triangles at once (``NearField.rows``
     for a range of them)."""
-    nf = NearField(mesh, images, near_factor, sub_factor, sub_ns, extruded=extruded)
+    nf = NearField(mesh, images, near_factor, sub_factor, sub_ns, extruded=extruded, far_points=far_points)
     parts = [nf.rows(a, min(mesh.Ne, a + chunk)) for a in range(0, mesh.Ne, chunk)]
-    return [tuple(np.concatenate([p[m][k] for p in parts]) for k in range(5)) for m in range(nf.img.n)]
+    out = [tuple(np.concatenate([p[m][k] for p in parts]) for k in range(5)) for m in range(nf.img.n)]
+    return (out, nf) if with_object else out
 
 
 def self_terms(mesh, self_term="exact"):
@@ -260,12 +280,15 @@ def self_terms(mesh, self_term="exact"):
     return tri3d.self_integral_exact(mesh.p, mesh.t) if self_term == "exact" else tri3d.self_integrals(mesh.p, mesh.t, int(self_term), mesh.area)
 
 
-def laplace_dense(mesh, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, sub_ns=4, chunk=2000, extruded=False):
+def laplace_dense(mesh, images=None, near_factor=4.0, self_term="exact", sub_factor=0.5, sub_ns=4, chunk=2000, extruded=False, far_points=1):
     """{c: P^c (Ne, Ne)} for the active components, symmetrised; components with equal weights share one array.
-    With rotated images also {(c, d): P^cd} for the pairs they couple (not symmetric: P^dc is its transpose)."""
+    With rotated images also {(c, d): P^cd} for the pairs they couple (not symmetric: P^dc is its transpose).
+    far_points = 3 or 6: beyond near_factor sizes a triangle is that many quadrature points (``tri3d.FAR_RULES``)
+    instead of one at its centroid; at 6 points and near_factor 2 the operator is 6e-7 from the one with every
+    pair integrated, where one point at near_factor 4 is 2.4e-4 to 3.5e-4 (DECISIONS D42)."""
     img = images if isinstance(images, Images) else Images(images)
     Ne, c, A = mesh.Ne, mesh.cent, mesh.area
-    nf = near_field(mesh, img, near_factor, sub_factor, sub_ns, extruded=extruded)
+    nf, nfo = near_field(mesh, img, near_factor, sub_factor, sub_ns, extruded=extruded, far_points=far_points, with_object=True)
     sv = self_terms(mesh, self_term)
     out, cache = {}, {}
     comps = active_components(mesh)
@@ -275,13 +298,20 @@ def laplace_dense(mesh, images=None, near_factor=4.0, self_term="exact", sub_fac
         for m in range(img.n):
             if w[m] == 0.0:
                 continue
-            Y = c @ img.R[m].T + img.t[m]
-            for i0 in range(0, Ne, chunk):
-                i1 = min(Ne, i0 + chunk)
-                d = np.linalg.norm(c[i0:i1, None, :] - Y[None, :, :], axis=2)
-                if m == img.idm:
-                    d[np.arange(i0, i1) - i0, np.arange(i0, i1)] = np.inf
-                P[i0:i1] += w[m] * A[i0:i1, None] * A[None, :] / d
+            if nfo.sub is not None:  # several points per triangle
+                ptr, Ys, Ws = nfo.sub
+                Pm = _dense_points(np.asarray(ptr, np.int64), np.ascontiguousarray(Ys), np.ascontiguousarray(Ws), np.ascontiguousarray(Ys @ img.R[m].T + img.t[m]), m == img.idm)
+                Pm *= w[m] * A[:, None]
+                Pm *= A[None, :]
+                P += Pm
+            else:
+                Y = c @ img.R[m].T + img.t[m]
+                for i0 in range(0, Ne, chunk):
+                    i1 = min(Ne, i0 + chunk)
+                    d = np.linalg.norm(c[i0:i1, None, :] - Y[None, :, :], axis=2)
+                    if m == img.idm:
+                        d[np.arange(i0, i1) - i0, np.arange(i0, i1)] = np.inf
+                    P[i0:i1] += w[m] * A[i0:i1, None] * A[None, :] / d
             I, J, ex, pt, _ = nf[m]
             np.add.at(P, (I, J), w[m] * (ex - pt))
         e = np.arange(Ne)

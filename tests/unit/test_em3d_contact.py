@@ -37,7 +37,7 @@ def build(rc, contacts=True, **kw):
     fil = [rect_mesh(np.array(xe), np.array(REF["ye_f"]), transform=lift) for xe in REF["xe_f"]]
     laws = {0: Ohmic(MU0 * REF["rho_cu"]), 1: SC, 2: SC}
     con = [(0, 1, MU0 * rc), (0, 2, MU0 * rc)] if contacts else None
-    return Model3D(union([cu, *fil]), laws, contacts=con, self_term=4, **kw)
+    return Model3D(union([cu, *fil]), laws, contacts=con, self_term=4, far_points=1, **kw)  # far_points=1: the research code's operator
 
 
 @pytest.mark.parametrize("name", list(REF["cases"]))
