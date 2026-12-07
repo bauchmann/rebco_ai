@@ -749,4 +749,5 @@ On the names D43 had left in the head (five more studies and the research module
 all, yes, this is the solver, people don't need to care what I simulated with it". They are described neutrally
 now, also where they were file names of the research code in `MIGRATION_MAP.md`; the script that made the
 materials reference takes the name of the research module on its command line. The shipped benchmarks keep their
-names (HTS14, the PSI stack, Pancake3D, SCSC, TEAM 7: D13). The history is not rewritten.
+names (HTS14, the PSI stack, Pancake3D, SCSC, TEAM 7: D13). The history is not rewritten. On the history, asked
+2026-12-07 whether the names should go from it too: "Leave history".

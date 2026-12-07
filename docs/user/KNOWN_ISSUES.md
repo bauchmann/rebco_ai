@@ -361,6 +361,11 @@ inductance products 12 %.
   judging the sheet against it.
 - Still weak: transport current with no field (a tiny loss, 1.7 times the resolved one's; 8 to 25 % high on a
   straight endless tape). `ANISOTROPIC_SHEET.md` sections 16 and 18.
+- **Over a whole cycle (added 2026-12-07, runs of the cable project):** three layers with transport current in
+  a field to 13.44 T, two ramps up and down: the sheet is within 1.0 % of the resolved model with eight elements
+  per filament on every ramp and on the settled cycle. Against TWO per filament it looks 9 to 10 % high on the
+  later ramps: that reference is 8.5 to 9.5 % low there. On the plateaus (0.6 % of the cycle's loss) the sheet is
+  11 to 27 % high. `ANISOTROPIC_SHEET.md` section 21.
 
 ## 0.85.0 (trees for `at_points`, the volume conductor's field and the iron's field operator; small accuracy changes)
 

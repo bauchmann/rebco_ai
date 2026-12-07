@@ -528,3 +528,28 @@ The run asked for in section 19, the cable project's numbers: the resolved model
   geometric extrapolation gives about 2.28, so the sheet lies between eight elements and that limit.
 - With transport current the sheet is +1.0 % in the total; without, +0.55 %. Case D asked 5 %.
 
+
+## 21. The same case over the whole cycle: the sheet holds it to about 1 % (cable project, 2026-12-07)
+
+Reported by the cable project (its commit 8564d6a, `docs/TOOLKIT_REQUESTS.md`); the runs are its own and were
+not repeated here. The case of section 20 (three layers, transport current on, uniform field to 13.44 T), now
+over the benchmark cycle of two ramps up and down. Resolved at 8 elements per filament: 24 785 unknowns, 571
+steps, toolkit 0.95.0. Sheet: 5 columns, 2321 unknowns, toolkit 0.91.0.
+
+| J/m | resolved, 2 per filament | 8 | sheet |
+|---|---|---|---|
+| ramp 1 up | 12.52 | 12.66 | 12.78 (+1.0 % against 8) |
+| ramp 1 down | 7.94 | 8.69 | 8.74 (+0.6 %) |
+| ramp 2 up | 7.82 | 8.49 | 8.52 (+0.4 %) |
+| ramp 2 down | 7.94 | 8.69 | 8.74 (+0.6 %) |
+| cycle 2 | 16.98 | 17.95 | 18.14 (+1.0 %) |
+
+- **The sheet is within 1 % on every ramp and on the settled cycle.** An earlier comparison had it +9 to 10 % on
+  the later ramps and +6.8 % on cycle 2: that was against two elements per filament, and the error was the
+  reference's. Two per filament are 1 % low on the first ramp but 8.5 to 9.5 % low on every later one, where the
+  transport current redistributes between the layers. The warning of section 20 (check the reference's
+  resolution) is stronger over a cycle than on a first ramp.
+- **Still open:** on the plateaus the sheet is +11 to 13 % (flat tops) and +27 % (injection) against 8 per
+  filament; they are 0.6 % of the cycle's loss. Eight per filament are not converged in the transport part
+  either (section 20). Five layers have no refined reference (+8.7 % in cycle 2 against two per filament, with
+  the same pattern per phase as three layers had).
