@@ -950,6 +950,27 @@ class FieldDerivatives:
         """dB_a / dx_j, (n, 3, 3)."""
         return self.tensor(1)
 
+    def rotated(self, Q):
+        """The same field and derivatives in another frame: a ``FieldDerivatives`` whose components AND derivative
+        axes are along the rows of Q ((3, 3) orthonormal for all points, or (n, 3, 3), one per point; a proper
+        rotation or one with a mirror). ``B``, ``cartesian()``, ``derivative()``, ``tensor()``, ``taylor(h)`` (h in
+        the new frame) and ``residuals()`` of the result are in that frame; its ``x`` are the points' coordinates
+        in it, Q x. Exact: a rotation mixes the 2 k + 1 numbers of order k among themselves
+        (``solid.rotate_real``), so no order is truncated and the refusals (``valid``, NaN), ``dmin``, ``near``
+        are carried over as they are. ``error_bound`` and ``sum_abs`` are carried over too: both are per order,
+        relative to that order's largest number, which a rotation changes by a factor of order one.
+
+        A point at azimuth phi about z, computed at (r, 0, z) in its meridian plane, in the frame (x, y, z):
+        Q = [[cos phi, -sin phi, 0], [sin phi, cos phi, 0], [0, 0, 1]]. A frame turned by th about y (a beam
+        at a crossing angle): Q = [[cos th, 0, -sin th], [0, 1, 0], [sin th, 0, cos th]]."""
+        Q = np.asarray(Q, float)
+        c = solid.rotate_real(self.coef, Q)
+        one = Q.ndim == 2
+        coef = np.einsum("ab,nbk->nak", Q, c) if one else np.einsum("nab,nbk->nak", Q, c)
+        x = self.x @ Q.T if one else np.einsum("nab,nb->na", Q, self.x)
+        return FieldDerivatives(x, self.order, coef, self.valid.copy(), self.dmin.copy(), self.near.copy(), dict(self.info, rotated=True),
+                                None if self.sum_abs is None else self.sum_abs.copy(), None if self.error_bound is None else self.error_bound.copy())  # fmt: skip
+
     def taylor(self, h, order=None):
         """The expansion evaluated at x + h (h (n, 3) or (3,)): B there up to the truncation, (n, 3)."""
         order = self.order if order is None else order

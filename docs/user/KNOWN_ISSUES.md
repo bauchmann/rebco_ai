@@ -4,6 +4,20 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.102.0 (field derivatives in another frame, and of an axisymmetric model at points anywhere in space)
+
+- **New: `FieldDerivatives.rotated(Q)`.** The same field and derivatives with components and derivative axes
+  along the rows of Q, one Q for all points or one per point. Exact (each order's 2 k + 1 numbers are mixed among
+  themselves); against the kernels at the turned point 7e-16 (order 0) to 4e-14 (order 8). `error_bound` and
+  `sum_abs` are carried over unchanged: they are per order and relative, and a rotation changes them by a factor
+  of order one, not computed.
+- **New: `Model2D.field_derivatives_3d(x, X, origin=, axis=)`** for the axisymmetric metric: points (n, 3) off the
+  meridian plane, about any axis, in the frame of the points. This was already possible with
+  `axisymmetric_sources` and `em3d.derivatives.field_derivatives` (USAGE); the method adds the iron's state and
+  the uniform applied field, which the recipe left to the caller.
+- **Not available:** `rotated` for the Cartesian `FieldDerivatives2D` (its multipoles turn by a phase; not asked
+  for). An applied potential `aext` has no derivatives, as before.
+
 ## 0.101.1 (no magnet study is named any more; nothing computed changes)
 
 - **Documentation only** (DECISIONS D44). The names of magnet studies that were left in the notes, in two

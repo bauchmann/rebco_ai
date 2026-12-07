@@ -1578,3 +1578,22 @@ space would attack.
 What the preconditioner changes bought, same case at 4560 unknowns (GMRES per Newton system; run time):
 the research code's near field 135 (56 s); near field as a truncation of M 53 (22 s); with the far field of
 the sheet currents 14 (7.0 s).
+
+## Field derivatives in another frame, and of an axisymmetric model at 3D points (2026-12-07, 0.102.0)
+
+Mac (ARM), 6 numba threads, order 8.
+
+| what | time |
+|---|---|
+| `FieldDerivatives.rotated(Q)`, 10 000 points, one Q | 0.02 s |
+| the same, one Q per point | 0.5 s |
+| 2000 bands, 2000 points within 0.3 of the radius (axis expansion): in the meridian plane | 0.8 s |
+| the same points at random azimuths, evaluated there | 1.4 s |
+| the first, then `rotated` per point | 0.8 + 0.1 to 0.5 s |
+| 2000 bands, 200 points at 0.5 to 0.9 of the radius (band by band): in the plane / at random azimuths | 27 s / 27 s |
+
+There is no old code to compare with: the rotation is new. Two routes to the same numbers (rotate the result of
+the meridian plane; evaluate at the point) agree to 3e-14 near the axis; near the winding they agree within the
+error bound each reports (orders 4 to 8 are not reached there at tol = 1e-8, and both say so). The slow line is
+the known cost of a band off the axis (about 0.1 ms per band and point, D39); a request to bring it down for
+models with iron is open (2026-12-07).

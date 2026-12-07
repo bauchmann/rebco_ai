@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.101.1"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.102.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -828,6 +828,22 @@ r = field_derivatives(src, X, order=8, tol=1e-8)        # X (n, 3) anywhere in t
 ```
 or directly `Sources().add_bands(zr1, zr2, K=..., origin=, axis=)` for a winding given as segments (z, r) of the
 meridian plane with a sheet current density.
+
+The model itself at points anywhere in space, and any result in another frame:
+
+```python
+r = model2d.field_derivatives_3d(x, X, order=8)          # X (n, 3); the model's axis is z through the origin
+r = model2d.field_derivatives_3d(x, X, order=8, origin=(0, 0, 0.5), axis=(0.015, 0, 1), t=t)   # another axis; Bext along it
+th = 0.015                                               # a frame turned by th about y: a beam at a crossing angle
+Q = [[np.cos(th), 0, -np.sin(th)], [0, 1, 0], [np.sin(th), 0, np.cos(th)]]   # rows: the new axes in the old frame
+b = r.rotated(Q)                                         # components AND derivative axes along the rows of Q
+b.B, b.derivative(2, 0, 1), b.tensor(3), b.cartesian()   # all in the new frame; b.x = Q x
+```
+`rotated` works on every 3D `FieldDerivatives` (3D models too), with one Q for all points or one per point
+((n, 3, 3)). It is exact: a rotation mixes the 2 k + 1 numbers of order k among themselves, nothing is truncated,
+and the refusals travel with the points. 10 000 points at order 8: 0.02 s with one Q, 0.5 s with one per point.
+`field_derivatives_3d` evaluates at the points themselves and turns nothing; it costs what the same number of
+points in the meridian plane costs.
 
 - **Near a band's surface only the low orders can be had** (KNOWN_ISSUES): from one band length away every order
   is reached; closer, with the guard off, the high orders are reported as not reached. B itself is exact at any

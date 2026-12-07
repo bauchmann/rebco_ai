@@ -23,6 +23,7 @@ Cartesian derivatives of that order, which Laplace's equation ties together.
     primitive(gx, gy, gz)   the coefficients (degree >= 1) of the function whose gradient has the given ones
     cartesian(L, P)         all d^a / dx^a at x0, |a| <= P, from the coefficients (``multi_indices``)
     from_cartesian(D, P)    the reverse, exact for derivatives of a harmonic function
+    rotate_real(c, Q)       the real coefficients of the same function in a rotated frame
     real / complex forms    ``to_real`` gives (P + 1)^2 real numbers c with f(x0 + h) = sum_k c_k b_k(h),
                             ``real_basis`` evaluates the b_k
 
@@ -40,7 +41,7 @@ import numba as nb
 import numpy as np
 
 __all__ = ["cartesian", "curl", "dx", "dy", "dz", "from_cartesian", "from_real", "grad", "irregular", "multi_indices", "ncx", "primitive", "real_basis",
-           "regular", "to_real"]  # fmt: skip
+           "regular", "rotate_real", "to_real"]  # fmt: skip
 
 
 def ncx(P):
@@ -235,6 +236,57 @@ def real_basis(h, P):
     out = to_real(Y)
     for n in range(1, P + 1):
         out[..., n * n + 1 : (n + 1) ** 2] *= 2.0
+    return out
+
+
+@cache
+def _rotation_samples(P):
+    """Directions on the unit sphere and, per degree n, the matrix that takes the values of a harmonic polynomial
+    of degree n at them to its 2 n + 1 real coefficients (least squares on 4 P + 6 points; the columns of the
+    basis differ by factorials, so they are scaled before the inverse is taken)."""
+    S = 4 * P + 6
+    k = np.arange(S) + 0.5
+    ct, ph = 1.0 - 2.0 * k / S, np.pi * (1.0 + 5.0**0.5) * k
+    st = np.sqrt(1.0 - ct * ct)
+    H = np.column_stack([st * np.cos(ph), st * np.sin(ph), ct])
+    b = real_basis(H, P)
+    inv = []
+    for n in range(P + 1):
+        bn = b[:, n * n : (n + 1) ** 2]
+        sc = np.linalg.norm(bn, axis=0)
+        inv.append(np.linalg.pinv(bn / sc) / sc[:, None])
+    return H, tuple(inv)
+
+
+def rotate_real(c, Q, chunk=2048):
+    """The real coefficients (n, ..., (P + 1)^2) of the same functions in the frame whose axes are the rows of Q
+    ((3, 3) orthonormal, or (n, 3, 3): one per point): c' with f(x0 + h) = sum_k c'_k b_k(Q h), so that the
+    Cartesian derivatives that follow from c' are those along the new axes. A rotation maps the harmonic
+    polynomials of a degree onto themselves, so each degree's 2 n + 1 numbers are transformed by themselves and
+    nothing is truncated: the matrix of a degree is found from the basis at rotated directions (round-off, about
+    1e-14 at degree 8; ``tests/unit/test_kernels_solid.py``). Real or complex c."""
+    c = np.asarray(c)
+    P = round(float(np.sqrt(c.shape[-1]))) - 1
+    Q = np.asarray(Q, float)
+    if Q.shape[-2:] != (3, 3) or Q.ndim not in (2, 3) or (Q.ndim == 3 and len(Q) != len(c)):
+        raise ValueError(f"Q must be (3, 3) or ({len(c)}, 3, 3), not {Q.shape}")
+    if np.abs(Q @ np.swapaxes(Q, -1, -2) - np.eye(3)).max() > 1e-10:
+        raise ValueError("Q is not orthonormal (its rows are the new axes in the old frame)")
+    H, inv = _rotation_samples(P)
+    out = np.empty_like(c)
+    if Q.ndim == 2:  # f'(h') = f(Q^T h'): the old basis at the directions Q^T h_s, fitted by the new one
+        b = real_basis(H @ Q, P)
+        for n in range(P + 1):
+            sl = slice(n * n, (n + 1) ** 2)
+            out[..., sl] = c[..., sl] @ (b[:, sl].T @ inv[n].T)
+        return out
+    for i in range(0, len(c), chunk):
+        b = real_basis(np.einsum("sj,nji->nsi", H, Q[i : i + chunk]), P)
+        ci = c[i : i + chunk].reshape(len(b), -1, c.shape[-1])
+        for n in range(P + 1):
+            sl = slice(n * n, (n + 1) ** 2)
+            R = np.einsum("nsk,js->nkj", b[:, :, sl], inv[n])
+            out[i : i + chunk, ..., sl] = np.einsum("nak,nkj->naj", ci[:, :, sl], R).reshape(c[i : i + chunk, ..., sl].shape)
     return out
 
 

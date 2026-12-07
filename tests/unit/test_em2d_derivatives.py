@@ -506,3 +506,81 @@ def test_models_leave_a_sheet_of_one_element_unguarded():
             r = m.field_derivatives(x, pz, pr, order=ORDER, **kw)
         assert r.valid[0].all(), metric
         assert r.valid[1, :3].all() and not r.valid[1, 3:].any(), metric
+
+
+# ------------------------------------------------------------------------------------------ frames
+def _turn_y(th):
+    return np.array([[np.cos(th), 0.0, -np.sin(th)], [0.0, 1.0, 0.0], [np.sin(th), 0.0, np.cos(th)]])
+
+
+def test_rotated_frame_and_points_off_the_meridian_plane():
+    """``FieldDerivatives.rotated`` and ``Model2D.field_derivatives_3d`` on an axisymmetric model of two sheets
+    with a mirror, orders 0 to 8, tol = 1e-10, guard off (the points are a band length or more away).
+
+    * A point at azimuth phi: the result at (r, 0, z) turned per point by phi, against the bands evaluated at the
+      3D point itself (two routes: the rotation of the 2 k + 1 numbers per order, and the kernels at another
+      point). Per order within 1e-11 of the order's largest derivative (measured 7e-16 at order 0 to 4e-14 at
+      order 8); phi = 0 is the identity to round-off (1e-13).
+    * A frame turned about y (a beam at a crossing angle): d/dx' of order k - 1 by fourth-order differences of the
+      rotated results at points displaced along the new x axis (step 0.2 mm), against order k of the rotated
+      result, orders 1 to 8: 1e-6 of the order's largest derivative (measured 2e-10 at order 1 to 9e-8 at
+      order 8: the differences).
+    * Maxwell's equations hold in the new frame to round-off, the tensor is the turned tensor, and the refusals
+      are carried over."""
+    m = axi_model()
+    x = m.Uinc @ np.array([1000.0, 600.0])
+    rng = np.random.default_rng(5)
+    n = 12
+    r_, z_, phi = rng.uniform(0.0, 0.07, n), rng.uniform(-0.04, 0.04, n), rng.uniform(-np.pi, np.pi, n)
+    r_[0], phi[1] = 0.0, 0.0  # one point on the axis, one in the plane y = 0
+    loc = m.field_derivatives(x, z_, r_, order=ORDER, tol=1e-10, guard=0.0)
+    c, s = np.cos(phi), np.sin(phi)
+    Q = np.stack([np.stack([c, -s, 0 * c], axis=1), np.stack([s, c, 0 * c], axis=1), np.tile([0.0, 0.0, 1.0], (n, 1))], axis=1)
+    X = np.column_stack([r_ * c, r_ * s, z_])
+    rot = loc.rotated(Q)
+    ref = m.field_derivatives_3d(x, X, order=ORDER, tol=1e-10, guard=0.0)
+    np.testing.assert_allclose(rot.x, X, rtol=0, atol=1e-15)
+    assert_orders(rot.cartesian(), ref.cartesian(), 1e-11)
+    assert np.abs(rot.coef[1] - loc.coef[1]).max() < 1e-13 * np.abs(loc.coef[1]).max()
+    res = rot.residuals()
+    assert max(res["div"].max(), res["curl"].max()) < 1e-9
+    # another frame for all points, and the derivative along its first axis by differences
+    F, h = _turn_y(0.015), 2.0e-4
+    beam = ref.rotated(F)
+    np.testing.assert_allclose(beam.B, ref.B @ F.T, rtol=0, atol=1e-15)
+    np.testing.assert_allclose(beam.tensor(2), np.einsum("ab,nbcd,ic,jd->naij", F, ref.tensor(2), F, F), rtol=0, atol=1e-11 * np.abs(ref.tensor(2)).max())
+    at = lambda d: m.field_derivatives_3d(x, X + d * F[0], order=ORDER - 1, tol=1e-10, guard=0.0).rotated(F).cartesian()
+    diff = (8.0 * (at(h) - at(-h)) - (at(2 * h) - at(-2 * h))) / (12.0 * h)
+    D, al = beam.cartesian(), beam.indices
+    pos = {tuple(a): j for j, a in enumerate(al)}
+    for k in range(1, ORDER + 1):
+        low = [a for a in al if a.sum() == k - 1]
+        fd = np.stack([diff[:, :, pos[tuple(a)]] for a in low], axis=2)
+        ex = np.stack([D[:, :, pos[(a[0] + 1, a[1], a[2])]] for a in low], axis=2)
+        assert np.abs(fd - ex).max() < 1e-6 * np.abs(D[:, :, al.sum(axis=1) == k]).max(), k
+    # refusals travel with the points
+    with pytest.warns(UserWarning, match="refused"):
+        near = m.field_derivatives_3d(x, [[0.0995, 0.0, 0.02], [0.0, 0.03, 0.0]], order=4)
+    t = near.rotated(F)
+    assert np.array_equal(t.valid, near.valid) and not near.valid[0, 4] and np.isnan(t.coef[0, :, 16:]).all() and np.isfinite(t.coef[1]).all()
+    with pytest.raises(ValueError, match="orthonormal"):
+        near.rotated(2.0 * F)
+    with pytest.raises(ValueError, match="axisymmetric"):
+        cart_model(log2d.Images.half_odd_x()).field_derivatives_3d(np.zeros(1), np.zeros((1, 3)))
+
+
+def test_field_derivatives_3d_about_another_axis_with_the_applied_field():
+    """The model about a tilted axis through another origin is the model about z, turned: all orders at the turned
+    points, 1e-10 per order after ``rotated`` back into the model's frame (measured 4e-16 to 2e-13). The uniform applied
+    field lies along the axis."""
+    m = axi_model()
+    m.Bext = lambda t: (0.3 * t, 0.0)
+    x = m.Uinc @ np.array([1000.0, 600.0])
+    ax, org = np.array([0.02, -0.01, 1.0]), np.array([0.3, -0.1, 0.2])
+    F = np.column_stack(local3d.axis_frame(ax))  # columns: the model's axes in the frame of the points
+    Xo = np.array([[0.02, 0.01, 0.03], [0.0, 0.0, 0.01], [-0.03, 0.05, -0.02]])
+    r0 = m.field_derivatives_3d(x, Xo, order=ORDER, tol=1e-10, guard=0.0, t=2.0)
+    rt = m.field_derivatives_3d(x, Xo @ F.T + org, order=ORDER, tol=1e-10, guard=0.0, t=2.0, origin=org, axis=ax)
+    assert_orders(rt.rotated(F.T).cartesian(), r0.cartesian(), 1e-10)
+    b0 = m.field_derivatives_3d(x, Xo, order=0, origin=(0, 0, 0)).B
+    np.testing.assert_allclose(r0.B - b0, np.tile([0.0, 0.0, 0.6], (3, 1)), rtol=0, atol=1e-12)

@@ -2273,6 +2273,14 @@ class Model2D:
 
         return field_derivatives(self, x, px, py, order=order, t=t, iron_state=iron_state, **kw)
 
+    def field_derivatives_3d(self, x, X, order=8, t=None, iron_state=None, origin=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0), **kw):
+        """Axisymmetric only: B and its derivatives at points X (n, 3) anywhere in space, in the frame of X, in
+        which the model's axis is ``axis`` through ``origin`` (default z). A 3D ``FieldDerivatives``; its
+        ``rotated(Q)`` gives another frame. See ``em2d.derivatives.field_derivatives_3d``."""
+        from .derivatives import field_derivatives_3d
+
+        return field_derivatives_3d(self, x, X, order=order, t=t, iron_state=iron_state, origin=origin, axis=axis, **kw)
+
     def bz_axis(self, x, z, t=None, iron_state=None):
         """B_z (T) on the axis: what a Hall probe in the bore of a solenoid reads."""
         self._require_axi("bz_axis")

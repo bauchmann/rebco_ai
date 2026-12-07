@@ -178,3 +178,27 @@ def test_gauss_plan():
     _, _, off, rho = local3d.gauss_plan(9, 1e-10)
     assert list(np.diff(off)) == list(local3d.GAUSS_POINTS) and np.all(np.diff(rho) < 0) and rho[-1] < 4.5
     assert np.isinf(local3d.gauss_plan(9, 1e-10, cancel=2)[3][0])
+
+
+def test_rotation_of_the_real_coefficients():
+    """``rotate_real``: f(x0 + h) = sum c_k b_k(h) = sum c'_k b_k(Q h) for random coefficients to degree 10, one
+    rotation for all and one per point, a proper one and one with a mirror: 1e-13 of the value (measured 3e-15).
+    The identity returns the coefficients and Q^T undoes Q, both to 1e-11 of each degree's largest (the
+    coefficients of one degree differ by factorials; measured 2e-13)."""
+    rng = np.random.default_rng(3)
+    deg, n = 10, 6
+    c = rng.standard_normal((n, 2, (deg + 1) ** 2)) + 1j * rng.standard_normal((n, 2, (deg + 1) ** 2))
+    Qs = np.linalg.qr(rng.standard_normal((n, 3, 3)))[0]
+    h = rng.standard_normal((n, 3))
+    for Q in (Qs[0], Qs, np.eye(3)):
+        c2 = solid.rotate_real(c, Q)
+        f, f2 = (np.einsum("nak,nk->na", a, solid.real_basis(b, deg)) for a, b in ((c, h), (c2, h @ Q.T if Q.ndim == 2 else np.einsum("nab,nb->na", Q, h))))
+        assert np.abs(f - f2).max() < 1e-13 * np.abs(f).max()
+        back = solid.rotate_real(c2, np.swapaxes(Q, -1, -2))
+        assert np.abs(back - c).max() < 1e-11 * np.abs(c).max()
+    assert np.abs(solid.rotate_real(c, np.eye(3)) - c).max() < 1e-11 * np.abs(c).max()
+    assert not np.iscomplexobj(solid.rotate_real(c.real, Qs))
+    with pytest.raises(ValueError, match="orthonormal"):
+        solid.rotate_real(c, 1.1 * np.eye(3))
+    with pytest.raises(ValueError, match="Q must be"):
+        solid.rotate_real(c, Qs[:3])

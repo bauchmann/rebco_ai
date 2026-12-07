@@ -279,3 +279,28 @@ def field_derivatives(model, x, px, py, order=8, t=None, iron_state=None, guard=
     if info["refused"][-1]:
         warnings.warn(res.refusal_text(), stacklevel=2)
     return res
+
+
+def field_derivatives_3d(model, x, X, order=8, t=None, iron_state=None, origin=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0), **kw):
+    """B and all its derivatives to ``order`` of an AXISYMMETRIC ``Model2D`` at points X (n, 3) anywhere in space,
+    components and derivative axes in the frame X is given in: the model's axis is ``axis`` through ``origin`` in
+    that frame (default: z through the origin), its first coordinate runs along the axis. A 3D
+    ``em3d.derivatives.FieldDerivatives`` (for another frame: its ``rotated``). The sheets and the iron's
+    reaction are bands about the axis (``em3d.derivatives.axisymmetric_sources``), evaluated at the points
+    themselves, so nothing is turned afterwards and a point on the axis is an ordinary point. t, iron_state,
+    guard and ``kw`` as in ``field_derivatives``; the uniform ``Bext`` (along the axis) enters order 0 when t is
+    given."""
+    if not model.metric.axisym:
+        raise ValueError("field_derivatives_3d is for the axisymmetric metric: a Cartesian cross-section has no third direction")
+    if model.aext is not None and t is not None:
+        raise NotImplementedError("an applied potential (aext) has no derivatives here: evaluate its field separately")
+    if model.iron is not None and iron_state is None:
+        iron_state = model._iron_for_post(x, t, None)
+    from ..em3d.derivatives import axisymmetric_sources
+    from ..em3d.derivatives import field_derivatives as fd3
+    from ..kernels import local3d
+
+    src = axisymmetric_sources(model, x, iron_state, origin=origin, axis=axis)
+    if t is not None and model.Bext is not None:
+        src.add_uniform(model.Bext(t)[0] * local3d.axis_frame(axis)[2])
+    return fd3(src, np.asarray(X, float).reshape(-1, 3), order=order, **kw)
