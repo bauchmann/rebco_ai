@@ -5,9 +5,10 @@
 built, what was found and what is still missing. Sections 1 to 9 are the proposal as it was agreed, with two
 corrections marked where they apply.
 
-**What it is validated for (2026-12-08, section 22): the loss of a ramp, and nothing else yet.** Not the loss on a
-plateau, not the drift of the field on a plateau, not field quality. Do not take a field error or a decay from
-this model until section 22 says the plateau behaviour has been shown.
+**What it is validated for (2026-12-08, sections 22 to 24): the loss of a ramp; and, on one cable, the transverse
+moment on the plateaus and its drift** (1 to 4 % and 1 % against the resolved model, within that reference's own
+error). **Not: the loss on a plateau (+11 to 27 %), the first minute of a relaxation (9 % slow), the field
+harmonics beyond the moment, the amount of coupling loss between filaments (10 to 16 % low).**
 
 Background: section R2 of `homogenisation_corc_proposal_main.md` (shared notes of the coordinating session) and
 `rebco_cable/docs/HOMOGENISATION.md`. Cable definitions and cable studies stay in `rebco_cable` (D24); what is
@@ -578,7 +579,8 @@ that plateau error more seriously?" Yes.
   grooves (the coupling time constant), and the creep of the filaments' own currents with the macro field at
   rest. The first is section 23 (the time constant is right to 4 %; the amount of coupling loss is 10 to 16 %
   low). The second is being compared by the cable project (magnetisation and its drift
-  on the plateaus, sheet against eight per filament); its result will be recorded here.
+  on the plateaus, sheet against eight per filament): section 24, received the same day. The moment and its drift
+  agree to 1 to 4 %; the loss on the plateaus stays 11 to 27 % high.
 
 ## 23. Case C, the coupling time constant: right to 4 %, with 10 to 16 % too little coupling loss (0.103.1)
 
@@ -615,3 +617,33 @@ calibrated, and 3.4e-5 m^2).
   the macro field at rest (the cell), or in how the two couple at large amplitude: that is what the cable
   project's comparison of the magnetisation and its drift will show. Until then section 22 stands.
 - Cost: 32 s per frequency (two and a quarter cycles, 360 steps) on the dense macro model of 576 unknowns.
+
+## 24. The moment on the plateaus and its drift: the sheet follows the resolved cable (cable project, 2026-12-08)
+
+Reported by the cable project (its commit 79836c0, `docs/TOOLKIT_REQUESTS.md`, "The field on the plateaus"); the
+runs are its own and were not repeated here. The case of sections 20 and 21 (three layers, transport current),
+against eight elements per filament. The quantity is the transverse moment per length, which sets the field in
+the aperture: `Model3D.moment_periodic(axis=2)` against `StriatedSheet.moment(periodic_axis=2)`.
+
+| m_y | sheet against 8 per filament |
+|---|---|
+| injection plateau, at its start | +1.8 % (-1.416 against -1.391 A m) |
+| its drift over 7200 s | +1.2 % (+0.396 against +0.392 A m): 28.0 % of the start against 28.1 % |
+| in the first minute | the sheet relaxes up to 9 % more slowly, and has caught up by 1000 s |
+| flat tops, at their start | +3 to +4 % |
+| their drift | within 1 % |
+
+- **The plateau loss error does not carry over to the moment or to its drift.** +11 to 27 % in loss, 1 to 4 % in
+  the moment and 1 % in how far it drifts. This answers the owner's question of section 22 for this case and
+  this quantity.
+- **The reference is the limit of the comparison:** its static moment with transport current is not converged
+  (0.091 / 0.134 / 0.147 at 2 / 4 / 8 elements per filament, limit about 0.154), so the sheet's +3 to 4 % is
+  within the reference's own error. The RELATIVE relaxation is converged (79 % against 78 % over 600 s at 2
+  against 8).
+- **What it does not show.** One cable, one cycle. The moment is the dipole part of the cable's field: the higher
+  harmonics, which are field quality in the narrow sense, were not compared. The first minute of a plateau is
+  9 % slow. And the plateau loss itself is still 11 to 27 % high and unexplained (section 23 rules out the
+  coupling time constant).
+- The cable project notes that the record "m" of a run and `moment()` without the axis still invite the
+  half-count on a periodic model (43 to 46 % apparent error): a warning, or the periodic moment in the trace of a
+  model with periodic images, is a request to the toolkit and is not built.

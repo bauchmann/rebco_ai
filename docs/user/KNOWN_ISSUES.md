@@ -4,21 +4,30 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.103.1 (`em3d.striated` is validated for the loss of a ramp only; its coupling loss is 10 to 16 % low; nothing computed changes)
+## 0.103.1 (`em3d.striated`: what it is validated for, and what not; its coupling loss is 10 to 16 % low; nothing computed changes)
 
-**Read this before you take a field, a field error or a decay from a `StriatedSheet`.** Said by the owner on
-2026-12-08, after the cable project's cycle (0.86.0 below).
+**Read this before you take a field, a field error or a decay from a `StriatedSheet`.** Asked by the owner on
+2026-12-08, after the cable project's cycle (0.86.0 below): a plateau loss that is 11 to 27 % off is a statement
+about the relaxation, and the plateaus are where field quality matters.
 
 - **Validated:** the loss of a ramp. +0.4 to 1.0 % against the resolved model with eight elements per filament on
   three layers with transport current in a field to 13.44 T; -2.6 % on the SCSC cable at 50 mT.
-- **NOT validated: the loss on a plateau, the drift of the magnetisation and of the field on a plateau, and field
-  quality.** On the plateaus of that cycle the sheet's loss is +11 to 13 % (flat tops) and +27 % (injection)
-  against the resolved model. That loss is what the currents dissipate while they relax, so the relaxation
-  itself is off by that order, and the field of those currents is the field error.
+- **NOT validated: the loss on a plateau.** On the plateaus of that cycle the sheet's loss is +11 to 13 % (flat
+  tops) and +27 % (injection) against the resolved model. Not explained.
+- **The transverse moment on those plateaus and its drift DO agree with the resolved model** (cable project,
+  2026-12-08, its runs; one cable): +1.8 % at the start of the injection plateau and +1.2 % in the drift over
+  7200 s (28.0 % of the start against 28.1 %); +3 to 4 % at the start of the flat tops, their drift within 1 %.
+  That is within the reference's own error (its static moment is not converged at eight elements per filament).
+  So the loss error does not carry over to the moment. Take `StriatedSheet.moment(periodic_axis=...)` and
+  compare it with the resolved model's `moment_periodic`, never with its record "m" (half of an endless
+  filament's moment: 43 to 46 % apparent error).
+- **Still NOT shown:** the first minute of a relaxation (the sheet is up to 9 % slow there and has caught up by
+  1000 s); the field harmonics beyond the moment (not compared); any other cable.
 - **"0.6 % of the cycle" is a loss weighting and no reassurance for field quality.** The plateaus carry 0.6 % of
   the cycle's loss; for the field they are where the magnet is used.
-- How to recognise that you are outside what is validated: anything read at constant applied field and constant
-  transport current (a decay, a drift, a harmonic on a flat top or at injection).
+- How to recognise that you are outside what is validated: a loss read at constant applied field and constant
+  transport current; a harmonic there; a decay within its first minute; a moment or a drift on a cable other
+  than three layers of that design, until it has been compared too.
 - Workaround: the resolved model (every filament and groove meshed), with eight elements per filament when there
   is transport current.
 - **The coupling currents between filaments, measured on the SCSC cable at 0.15 mT (new):** their time constant
@@ -28,10 +37,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   explained. Where the coupling loss between filaments is what you are after (small amplitudes, high
   frequencies), use the resolved model and `em3d.ac.frequency_response`. At 50 mT and 65 Hz, where the
   filaments' own loss dominates, the sheet is -2.6 %. `tests/reference/test_striated_scsc.py`.
-- This does not explain the plateau error: a time constant that is right to 4 % and too LITTLE coupling current
-  cannot make the plateau loss 11 to 27 % too high. That error is in the filaments' own relaxation or in the
-  coupling at large amplitude; the cable project is comparing magnetisation and its drift on the plateaus
-  against the resolved model. `ANISOTROPIC_SHEET.md` sections 22 and 23.
+- This does not explain the plateau loss: a time constant that is right to 4 % and too LITTLE coupling current
+  cannot make it 11 to 27 % too high. `ANISOTROPIC_SHEET.md` sections 22 to 24.
 - The references to the old research code now name its archive (github.com/bauchmann/rebco_ai_archived, private);
   github.com/bauchmann/rebco_ai is a one-way mirror of this repository (AGENTS.md).
 
