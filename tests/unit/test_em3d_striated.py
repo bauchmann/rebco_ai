@@ -267,6 +267,40 @@ def test_helical_tapes_report_where_a_triangle_sits_across_its_tape():
     assert np.abs(best - info["across"]).max() < (W / 5) / 6 * 1.05
 
 
+def test_columns_graded_towards_the_edges_of_a_tape():
+    """``striated.edge_columns``: columns from an eighth of a period at each edge, doubling, until the equal
+    interior ones are narrower than the next; symmetric, increasing, from edge to edge. ``helical_tapes(columns=)``
+    makes the macro mesh with them (one material only) and reports each triangle's column, which ``cells_across``
+    turns into cells: the outermost column lies in the edge filament alone (mix 0.5)."""
+    from rebco_ai.em3d.cables import helical_layers, helical_tapes
+    from rebco_ai.em3d.striated import cells_across, edge_columns
+
+    wf, g = 184e-6, 17.23e-6
+    a, W = wf + g, 10 * wf + 9 * g
+    c = edge_columns(W, a, 3)
+    w = np.diff(c)
+    assert len(c) == 12 and c[0] == -W / 2 and c[-1] == W / 2 and np.all(w > 0) and np.allclose(w, w[::-1])
+    np.testing.assert_allclose(w[:4] / a, [0.125, 0.25, 0.5, 1.0])
+    assert np.allclose(w[4:7], w[4]) and w[4] > w[3]
+    assert len(edge_columns(W, a, 5)) == 14 and len(edge_columns(W, a, 100)) == 101  # interior columns narrower than a / 8: no rim column
+    assert len(edge_columns(W, a, 5, first=0.25, ratio=3.0)) == 5 + 2 * 2 + 1
+    with pytest.raises(ValueError):
+        edge_columns(W, a, 0)
+    mesh, info = helical_tapes(R=1.5e-3, pitch=9.48e-3, ntape=3, nfil=1, wf=W, wg=0.0, ns=16, columns=c)
+    assert mesh.Ne == 3 * 16 * 2 * 11 and info["nodes_across"] == 12
+    np.testing.assert_allclose(np.unique(np.round(info["across_width"], 12)), np.unique(np.round(w, 12)))
+    assert info["across"].min() == pytest.approx(-W / 2 + 0.0625 * a) and info["across"].max() == pytest.approx(W / 2 - 0.0625 * a)
+    cells, index = cells_across(info["across"], info["across_width"], W, wf, g)
+    assert cells[0].mix == 0.5 and cells[-1].mix == 1.0 and np.all(np.asarray([cells[i].mix for i in index])[np.abs(info["across"]) > W / 2 - a] < 1.0)
+    for bad in (c[1:], c[::-1], np.concatenate([c[:3], c[2:]])):
+        with pytest.raises(ValueError, match="columns"):
+            helical_tapes(R=1.5e-3, pitch=9.48e-3, ntape=3, nfil=1, wf=W, wg=0.0, ns=16, columns=bad)
+    with pytest.raises(ValueError, match="columns"):
+        helical_tapes(R=1.5e-3, pitch=9.48e-3, ntape=3, nfil=2, wf=W / 2, wg=0.0, ns=16, columns=c)
+    m2, i2 = helical_layers(1.5e-3, 20e-3, [3, 3], 1, W, 0.0, dr=5e-5, parallel="all", ns=16, columns=c)
+    assert m2.Ne == 2 * mesh.Ne and i2["across"].shape == (m2.Ne,)
+
+
 def test_helical_layers_report_across_as_helical_tapes_does():
     """Several layers in one cell, joined at the ends (the cable project's case D): ``across`` and
     ``across_width`` per triangle in the order of the mesh's triangles, which ``joined`` does not change."""

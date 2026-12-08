@@ -4,6 +4,37 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.104.0 (`em3d.striated`: columns graded towards the tape's edges; the low coupling loss of 0.103.1 explained)
+
+- **New: `striated.edge_columns(tape_width, a, interior)` and `helical_tapes(columns=...)`** (also through
+  `helical_layers`): a macro mesh whose columns are a / 8, a / 4, a / 2, a wide at each edge of a tape (a: the
+  filaments' period) with `interior` equal ones between.
+  ```python
+  cols = edge_columns(W, wf + g, 3)
+  mesh, info = helical_tapes(R, pitch, ntape, 1, W, 0.0, ns=48, columns=cols)
+  cells, index = cells_across(info["across"], info["across_width"], W, wf, g)
+  ```
+- **Why you want it: with EQUAL columns the sheet's coupling loss between filaments converges only to first
+  order,** 14 % low with 5 columns across a tape of ten filaments, 7 % with 10, 4 % with 20 (SCSC cable, 0.15 mT).
+  With 11 graded columns it is 2.8 % low, with 13 graded 2.1 %, for half the unknowns of 20 equal ones. The time
+  constant is right to 1.5 % either way. The cause is the tape's edge: the current crossing the grooves and the
+  field of the filaments' magnetisation both change over a filament or two there.
+- **How to recognise that a result has this error:** a `StriatedSheet` on a mesh with equal columns
+  (`helical_tapes(cf=...)` without `columns=`), read where coupling currents between filaments matter: small
+  amplitudes, high frequencies, short twist pitches. Results where the filaments' own loss dominates are hardly
+  touched (the SCSC cable at 50 mT: -2.6 % with five equal columns).
+- **Corrected from 0.103.1:** "the coupling loss is 16 % low with five columns and 10 % with ten, not explained."
+  Part of that was the reference: the resolved model with four elements per filament is not converged. With 4,
+  8, 16 per filament its geometry factor is 3.548e-5, 3.514e-5, 3.493e-5 m^2 and its time constant 13.81, 13.54,
+  13.40 us (limit about 3.46e-5 and 13.3 us). The numbers above are against 16 per filament.
+- **The SCSC benchmark's groove resistance is calibrated on a mesh that is not converged.**
+  `scsc.GROOVE_SHEET_RESISTANCE` gives the measured 14 us with four elements per filament (0.35.0) and 13.3 us
+  on a converged mesh: 5 % mesh-dependence of a calibrated constant. It is NOT changed (that would move every
+  number of the benchmark); say which mesh a time constant of this benchmark was computed on.
+- **Whether the same edge error is behind the plateau loss of 0.103.1 (+11 to 27 %) is not shown.** The cable
+  project's sheet has one equal column per filament. The test is its cycle with `columns=edge_columns(...)`.
+  `docs/dev/ANISOTROPIC_SHEET.md` section 25.
+
 ## 0.103.1 (`em3d.striated`: what it is validated for, and what not; its coupling loss is 10 to 16 % low; nothing computed changes)
 
 **Read this before you take a field, a field error or a decay from a `StriatedSheet`.** Asked by the owner on
@@ -33,8 +64,8 @@ about the relaxation, and the plateaus are where field quality matters.
 - **The coupling currents between filaments, measured on the SCSC cable at 0.15 mT (new):** their time constant
   is right, 13.4 us with five macro columns across a tape against 14.0 us of the resolved model (-4 %; -2.5 % with
   one column per filament). **The coupling loss itself is 16 % low with five columns and 10 % low with ten**, at
-  every frequency (one Debye curve to 0.3 %). Not the time step, the amplitude or the mesh along the tape; not
-  explained. Where the coupling loss between filaments is what you are after (small amplitudes, high
+  every frequency (one Debye curve to 0.3 %). Not the time step, the amplitude or the mesh along the tape.
+  **Explained in 0.104.0** (equal columns at the tape's edges, and a reference that was not converged). Where the coupling loss between filaments is what you are after (small amplitudes, high
   frequencies), use the resolved model and `em3d.ac.frequency_response`. At 50 mT and 65 Hz, where the
   filaments' own loss dominates, the sheet is -2.6 %. `tests/reference/test_striated_scsc.py`.
 - This does not explain the plateau loss: a time constant that is right to 4 % and too LITTLE coupling current

@@ -11,6 +11,7 @@ Its place is the verification of the formulation (cases A and B of that note), n
                      current along the filament, the current across it and the change of the macro normal field
     StriatedSheet    the macro problem on a ``Model3D``'s operators, with one cell per macro triangle
     cells_across     the cells of a macro mesh whose columns do not follow the filaments
+    edge_columns     columns across a tape that are narrow at its edges, where the macro mesh needs them
     filament_direction   the filaments' direction per triangle as the mesh has it (its lines along the tape)
 
 Coordinates per macro triangle: s along the filaments, n the mesh normal, y = n x s across. The model writes the
@@ -329,6 +330,30 @@ def cells_across(across, width, tape_width, wf, g, n=16):
     mix = np.round(1.0 - 0.5 * share, 6)
     mixes = np.unique(mix)
     return [FilamentCell(wf, g, n=n, mix=float(v)) for v in mixes], np.searchsorted(mixes, mix)
+
+
+def edge_columns(tape_width, a, interior, first=0.125, ratio=2.0):
+    """Boundaries of the columns of a macro mesh across a tape, from -tape_width / 2 to tape_width / 2, graded
+    towards its two edges: a column of ``first`` periods a at each edge, the next ones wider by ``ratio`` until
+    one would be wider than the ``interior`` equal columns that fill the middle.
+
+    Why: near a tape's edge the currents that cross from filament to filament and the field of the filaments'
+    magnetisation (for the macro field a current along the edge, falling like 1 / distance from it) both change
+    over a filament or two. Equal columns converge there to first order only: on the SCSC cable the coupling loss
+    between filaments is 14 % low with 5 equal columns, 7 % with 10 and 4 % with 20, against the resolved model
+    with 16 elements per filament; 11 graded columns (interior=3) are 2.8 % low and 13 (interior=5) 2.1 %
+    (docs/dev/ANISOTROPIC_SHEET.md, section 25). Give the result to ``cables.helical_tapes(columns=...)`` or
+    ``helical_layers``."""
+    W, w, rim = float(tape_width), float(first) * float(a), []
+    if interior < 1 or not (first > 0.0 and ratio > 1.0):
+        raise ValueError("edge_columns: at least one interior column, first > 0 and ratio > 1")
+    while 2.0 * (sum(rim) + w) < W and w < (W - 2.0 * (sum(rim) + w)) / interior:
+        rim.append(w)
+        w *= ratio
+    if not rim:  # the interior columns are already narrower than the first rim column
+        return np.linspace(-0.5 * W, 0.5 * W, interior + 1)
+    left = -0.5 * W + np.cumsum(rim)
+    return np.concatenate([[-0.5 * W], left[:-1], np.linspace(left[-1], -left[-1], interior + 1), -left[:-1][::-1], [0.5 * W]])
 
 
 class StriatedSheet:

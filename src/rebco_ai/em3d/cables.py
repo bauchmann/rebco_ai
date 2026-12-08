@@ -72,7 +72,7 @@ def _sgrid(S, ns, extra=(), snap=0.3):
     return np.array(keep)
 
 
-def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, bridges=None, phase0=0.0, flat=0.0, helicity=1, regions="material"):
+def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, bridges=None, phase0=0.0, flat=0.0, helicity=1, regions="material", columns=None):
     """ntape tapes on a core of radius R (lengths in metres), one turn per ``pitch`` along z. Each tape: nfil
     filaments of width wf separated by grooves of width wg, cf and cg elements across each; ns elements along
     the tape per pitch. bridges: None, or per tape a list of (s_start, length) along the tape. helicity -1:
@@ -83,7 +83,10 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
     Returns the mesh (regions 0: filaments and bridges, 1: grooves) and info: period (along z), tape_of_tri,
     direction (unit vector along the tape per triangle), alpha_deg, tape_width, strand_length (per pitch), and per
     triangle where it sits across its tape: across (the middle of its column, from -W / 2 to W / 2) and
-    across_width (the column's width)."""
+    across_width (the column's width).
+    columns: for a tape of ONE material (nfil=1, the macro mesh of ``em3d.striated``), the boundaries of its
+    columns across, increasing from -wf / 2 to wf / 2, in place of cf equal ones: for columns that are narrow at
+    the tape's edges (``striated.edge_columns``)."""
     Pm = 2 * np.pi * R + 2 * flat
     Sp = float(np.hypot(pitch, Pm))
     sa, ca = Pm / Sp, pitch / Sp
@@ -98,6 +101,11 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
             mats += [1] * cg
             u0 += wg
     un, colmat = np.concatenate([*us, [W / 2]]), np.array(mats)
+    if columns is not None:
+        un = np.asarray(columns, float)
+        if nfil != 1 or un.ndim != 1 or len(un) < 2 or np.any(np.diff(un) <= 0.0) or abs(un[0] + W / 2) > 1e-9 * W or abs(un[-1] - W / 2) > 1e-9 * W:
+            raise ValueError("helical_tapes: columns= needs nfil=1 and increasing boundaries from -wf / 2 to wf / 2")
+        colmat = np.zeros(len(un) - 1, int)
     Nu, S = len(un), npitch * Sp
     nodes, tris, region, tape_of_tri, xis, merge = [], [], [], [], [], []
     across, across_width = [], []
@@ -156,7 +164,7 @@ def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternat
     helicity changes sign from layer to layer. phase: the angle (rad) by which each layer is turned against
     the one below. The layers interact through the full inductance of the model (no shell approximation).
     parallel: as ``SurfaceMesh`` ("all": every tape joined to every other at the cable's ends; or groups of
-    tape numbers). kw: cf, cg, ns, npitch, flat as ``helical_tapes``.
+    tape numbers). kw: cf, cg, ns, npitch, flat, columns as ``helical_tapes``.
     regions: "material" (0 filaments, 1 grooves everywhere), "layer" (layer i: 2 i and 2 i + 1) or "tape" (tape k,
     numbered through the layers: 2 k and 2 k + 1), for contacts between layers or between tapes.
     Returns the mesh and info: period, tape_of_tri (tapes numbered layer by layer, inside out), layer_of_tri,

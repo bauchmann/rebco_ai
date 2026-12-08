@@ -8,7 +8,8 @@ corrections marked where they apply.
 **What it is validated for (2026-12-08, sections 22 to 24): the loss of a ramp; and, on one cable, the transverse
 moment on the plateaus and its drift** (1 to 4 % and 1 % against the resolved model, within that reference's own
 error). **Not: the loss on a plateau (+11 to 27 %), the first minute of a relaxation (9 % slow), the field
-harmonics beyond the moment, the amount of coupling loss between filaments (10 to 16 % low).**
+harmonics beyond the moment.** The coupling loss between filaments, 10 to 16 % low in section 23, is a matter of
+the macro mesh at the tape's edges and of the reference's own mesh (section 25): use `striated.edge_columns`.
 
 Background: section R2 of `homogenisation_corc_proposal_main.md` (shared notes of the coordinating session) and
 `rebco_cable/docs/HOMOGENISATION.md`. Cable definitions and cable studies stay in `rebco_cable` (D24); what is
@@ -606,7 +607,8 @@ calibrated, and 3.4e-5 m^2).
   the amplitude (0.3 mT: 13.44 us, 3.02e-5, so the loss goes as B^2 and the filaments' own loss plays no part),
   not the mesh along the tape (96 in place of 48: 13.45 us, 3.03e-5), and the second cycle is settled (the third
   differs by less than 1e-4 at the peak; the first by 0.3 %).
-- **Not explained.** Candidates, none tested: the cell of an edge filament (the blend of the periodic and the
+- **Not explained here; explained in section 25** (equal columns are first order at the edges, and the
+  reference was not converged). The candidates named at the time, none of them tested then: the cell of an edge filament (the blend of the periodic and the
   isolated kernel, section 14), which is where the coupling currents of a tape turn; the macro sheet's current
   across the filaments being constant per macro triangle; and the reference's own mesh (four elements per
   filament; its geometry factor is 6 % above the measured one, its time constant is calibrated).
@@ -647,3 +649,63 @@ the aperture: `Model3D.moment_periodic(axis=2)` against `StriatedSheet.moment(pe
 - The cable project notes that the record "m" of a run and `moment()` without the axis still invite the
   half-count on a periodic model (43 to 46 % apparent error): a warning, or the periodic moment in the trace of a
   model with periodic images, is a request to the toolkit and is not built.
+
+## 25. The low coupling loss explained: equal columns are first order at the tape's edges, and the reference was not converged (0.104.0)
+
+Section 23 left the sheet's coupling loss 10 to 16 % low against the resolved model and unexplained. Two causes,
+both measured; neither is the cell of the edge filament.
+
+**The reference.** The resolved model's small-signal response was quoted with four elements per filament. It
+falls as the filaments are refined (same three frequencies as the sheet, 24 elements along a tape per pitch):
+
+| Elements per filament | triangles | tau | geometry factor |
+|---|---|---|---|
+| 4 | 7056 | 13.81 us | 3.548e-5 m^2 |
+| 8 | 12 816 | 13.54 us | 3.514e-5 |
+| 16 | 24 336 | 13.40 us | 3.493e-5 |
+
+The steps shrink by about 0.6, so the limit is near 13.3 us and 3.46e-5 m^2. (With 48 along: 13.90 us and 3.575e-5
+at 4, 13.64 us and 3.539e-5 at 8. The 14.0 us and 3.61e-5 of section 23 are the fit over 13 frequencies at 4 per
+filament.) So the groove resistance of the benchmark, calibrated to give the measured 14 us on the mesh with
+four per filament, gives 13.3 us on a converged one: the calibration is 5 % mesh-dependent. It is NOT changed
+here; that would move every published number of the benchmark and is the owner's call.
+
+**The sheet.** Against the reference at 16 per filament (13.40 us, 3.493e-5):
+
+| Macro columns across a tape of 10 filaments | unknowns | tau | geometry factor |
+|---|---|---|---|
+| 5 equal | 288 | 13.40 us (0.0 %) | 3.000e-5 (-14.1 %) |
+| 10 equal | 648 | 13.61 us (+1.5 %) | 3.238e-5 (-7.3 %) |
+| 20 equal | 1368 | 13.60 us (+1.5 %) | 3.357e-5 (-3.9 %) |
+| 5 equal and one of a / 4 at each edge | 432 | 13.42 us | 3.301e-5 (-5.5 %) |
+| 11 graded: a / 8, a / 4, a / 2, a at each edge, 3 between (`edge_columns(interior=3)`) | 720 | 13.56 us (+1.2 %) | 3.395e-5 (-2.8 %) |
+| 13 graded (`interior=5`) | 864 | 13.54 us (+1.0 %) | 3.418e-5 (-2.1 %) |
+
+- **The error of equal columns halves when the columns double: first order in the column width**, 14 % x 5 /
+  columns, and the limit is the reference's own (-2 to -3 % against 16 per filament, -1 to -2 % against its
+  extrapolation). The time constant is right to 1.5 % at every mesh.
+- **Where the first order comes from.** Two things change over a filament or two at a tape's edge, and equal
+  columns of two filaments' width cannot follow them. Without the feedback of the filaments' magnetisation on
+  the macro field the sheet OVERSHOOTS and keeps rising with the mesh (3.55e-5, 3.79e-5, 3.91e-5 at 5, 10, 20
+  columns: the current that crosses the grooves is steepest at the edges). The feedback takes about 12 % off:
+  the filaments' screening currents are, for the macro field, a current along each edge of the tape, whose field
+  falls like 1 / distance and shields the outer filaments, where the coupling EMF is largest (a hand estimate
+  gives 10 to 14 %). With the nodal projection of section 3 that edge current is spread over the edge column and
+  sits closer to the interior than it is. Both are edge layers; both converge with columns that are narrow
+  there. One thin column per edge alone is not enough (-5.5 %, whatever its width from a / 8 to a / 2): the
+  layer is a few filaments deep.
+- **What is built:** `striated.edge_columns(tape_width, a, interior)` gives the graded boundaries, and
+  `helical_tapes(columns=...)` (and `helical_layers`) make the macro mesh with them. 11 graded columns do better
+  than 20 equal ones with half the unknowns. No formulation changed.
+- *Considered and not built:* the edge filament's magnetisation as a true line current on the rim, which the
+  note's section 3 describes and the build never had (the rim is not an unknown of `Model3D`; it needs the
+  inductance and the field of a line current against the sheet's functions). With graded columns the smeared
+  current is within a / 8 of the rim, and what is left is the reference's own uncertainty; it is not worth a new
+  operator now.
+- **Does this explain the plateau loss of section 21 (+11 to 27 %)? Not shown, and the sign does not say.** The
+  cable project's sheet has five equal columns on five filaments: one column per filament, the coarsest case
+  at the edges (two of five filaments are edge filaments). Its ramps are right to 1 %, so whatever is wrong is
+  specific to relaxation at constant field, where the currents near the edges of the tapes decay first. Too
+  strong a shielding of the edges and too little crossing current are both edge errors of this mesh, but which
+  way they move a relaxation loss was not derived and not run here. The test is cheap for the cable project:
+  the same cycle with `columns=edge_columns(W, a, 3)`. Until that is run this is a candidate, not a finding.

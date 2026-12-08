@@ -13,7 +13,7 @@ import pytest
 from rebco_ai.benchmarks import scsc
 from rebco_ai.em3d import Model3D
 from rebco_ai.em3d.cables import helical_tapes
-from rebco_ai.em3d.striated import StriatedSheet, cells_across
+from rebco_ai.em3d.striated import StriatedSheet, cells_across, edge_columns
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import PowerLaw
@@ -44,27 +44,18 @@ def test_scsc_cable_loss_with_filament_cells():
     assert (ss.Q - q0) / info["period"] == pytest.approx(RESOLVED, rel=0.03)
 
 
-@pytest.mark.reference
-def test_scsc_coupling_time_constant_with_filament_cells():
-    """The coupling currents between the filaments of the sheet, in the linear regime: the SCSC cable with five
-    macro columns in Bx = 0.15 mT sin(2 pi f t) at half, once and twice the frequency of the resolved model's
-    peak, BDF2 at 160 steps per cycle, the loss of the second cycle after a quarter period, fitted to a Debye
-    curve. The sheet has no frequency-domain form, so this is a time-domain run (96 s on an M3 Max).
-
-    The reference is NOT recomputed: the resolved model's small-signal response (``em3d.ac``; KNOWN_ISSUES 0.35.0)
-    has tau = 14.0 us and the geometry factor 4 mu0 Q_peak / B^2 = 3.61e-5 m^2.
-    The time constant was asked to 10 %: measured 13.44 us, -4 %. The geometry factor is 16 % LOW (3.03e-5), which
-    is a finding and not a tolerance met: it is asserted within 20 % so that the test says what the sheet does,
-    and both numbers are held to 2 % of what was measured so that a change of either is seen. With 8 and 10
-    columns: 13.64 and 13.65 us, 3.20e-5 and 3.26e-5 (ANISOTROPIC_SHEET.md section 23). The points of seven
-    frequencies lie on one Debye curve to 0.3 %; the three here determine its two numbers."""
+def _coupling_curve(columns=None, cf=5, ns=24):
+    """tau (s) and the geometry factor 4 mu0 Q_peak / B^2 (m^2) of the sheet model of the SCSC cable: Bx = 0.15 mT
+    sin(2 pi f t) at half, once and twice 11.37 kHz, BDF2 at 160 steps per cycle, the loss of the second cycle
+    after a quarter period, fitted to a Debye curve."""
     from rebco_ai.em3d import MU0
     from rebco_ai.em3d.ac import debye_fit
 
     s = scsc.SAMPLES[None]
     wf, wg = s["wf"], s["wg"]
     W = scsc.N_FILAMENTS * wf + (scsc.N_FILAMENTS - 1) * wg
-    mesh, info = helical_tapes(R=scsc.RADIUS, pitch=scsc.PITCH, ntape=scsc.N_TAPES, nfil=1, wf=W, wg=0.0, cf=5, cg=1, ns=48)
+    mesh, info = helical_tapes(R=scsc.RADIUS, pitch=scsc.PITCH, ntape=scsc.N_TAPES, nfil=1, wf=W, wg=0.0, cf=cf, cg=1, ns=ns,
+                               columns=None if columns is None else edge_columns(W, wf + wg, columns))  # fmt: skip
     model = Model3D(mesh, PowerLaw(KcConst(scsc.kc()), n=scsc.N_VALUE, Ec=scsc.EC), images=periodic_images(info["period"], 3, axis=2))
     cells, index = cells_across(info["across"], info["across_width"], W, wf, wg)
     B, freqs, Q = 0.15e-3, [5684.0, 11368.0, 22736.0], []
@@ -77,9 +68,30 @@ def test_scsc_coupling_time_constant_with_filament_cells():
         assert ss.stats["cell_fail"] == 0
         Q.append((ss.Q - q0) / info["period"])
     Qp, tau = debye_fit(freqs, Q)
-    A = 4.0 * MU0 * Qp / B**2
-    assert tau == pytest.approx(14.0e-6, rel=0.10) and tau == pytest.approx(13.44e-6, rel=0.02)
-    assert A == pytest.approx(3.61e-5, rel=0.20) and A == pytest.approx(3.03e-5, rel=0.02)
+    return tau, 4.0 * MU0 * Qp / B**2
+
+
+@pytest.mark.reference
+def test_scsc_coupling_time_constant_with_filament_cells():
+    """The coupling currents between the filaments of the sheet, in the linear regime (the sheet has no
+    frequency-domain form, so this is a time-domain run; 24 elements along a tape per pitch, which changes nothing:
+    48 gives the same to 0.7 %).
+
+    The reference is NOT recomputed: the resolved model's small-signal response (``em3d.ac``) at the same three
+    frequencies and the same 24 elements along, with 16 elements per filament (24 336 triangles, 228 s):
+    tau = 13.40 us, geometry factor 3.493e-5 m^2. That reference is itself still falling with its mesh (4, 8, 16
+    per filament: 13.81, 13.54, 13.40 us and 3.548e-5, 3.514e-5, 3.493e-5), towards about 13.3 us and 3.46e-5.
+
+    Columns graded towards the tape's edges (``edge_columns(interior=3)``, 11 columns): measured 13.56 us (+1.2 %)
+    and 3.395e-5 (-2.8 %); asked 3 % and 5 %. Five EQUAL columns: 13.40 us and 3.000e-5, 14 % low in the coupling
+    loss, which is the first-order error of equal columns at the edges (10 columns 7 %, 20 columns 4 %;
+    ANISOTROPIC_SHEET.md section 25) and is asserted as such so that the test says what a coarse mesh does.
+    Both are held to 2 % of what was measured. 196 s on an M3 Max."""
+    tau, A = _coupling_curve(columns=3)
+    assert tau == pytest.approx(13.40e-6, rel=0.03) and tau == pytest.approx(13.56e-6, rel=0.02)
+    assert A == pytest.approx(3.493e-5, rel=0.05) and A == pytest.approx(3.395e-5, rel=0.02)
+    tau5, A5 = _coupling_curve(cf=5)
+    assert tau5 == pytest.approx(13.40e-6, rel=0.03) and A5 == pytest.approx(3.000e-5, rel=0.02) and A5 < 0.9 * 3.493e-5
 
 
 @pytest.mark.reference

@@ -788,3 +788,26 @@ Measured (Mac, 6 threads, order 8, 4572 bands of a winding with iron, tol = 1e-8
 points on a line through the bore 7.1 s (band by band 19.4 s per 100 points), 2000 scattered points 42 s; against
 the bands one by one 2e-12 of an order's size where both reach it, and the orders 6 to 8 reached at 99 % of the
 points in place of 76 to 86 %.
+
+## D46. Solver development goes ahead without a stop for agreement at each formulation step (2026-12-08, B. Auchmann)
+His words, first through the coordinating session: "as far as I am concerned, no need to stop for confirmation on
+solver development. please "plough ahead" until you really need my input on this", and then in this session:
+"plough ahead". This lifts, for solver development, the rule "halt before a hard formulation step and agree it".
+What replaces it:
+- A formulation step is still WRITTEN before it is built: the proposal goes into `docs/dev` and a decision here,
+  with what was chosen, what was rejected and why. The record is the same; the wait is gone.
+- He is asked only where the choice is his: a change of a published result or of a default that a user would
+  notice; a capability dropped; something that cannot be undone; two routes that differ in what the tool is FOR
+  and not in how it is built.
+- Unchanged: reference tests are the contract and every change lands with its test; the push procedure; speed
+  recorded; no private data, no unpublished study names, nothing application-specific; no blocking on a long
+  computation; critical-current fits are still asked (D26).
+The programme this was said about, in his order (2026-12-08): decoupled thermal and electromagnetic meshes;
+quadrilateral sheet elements with efficient integration ("I still think that's better than triangles which
+would anyways also be flat"); adaptivity in the thermal mesh along the tape only, with a constant element count
+across ("that's how the quench front progresses anyways"); higher-order elements last. Before them, as the
+yardstick (proposed by the coordinating session, not objected to): a generic racetrack coil with turn-to-turn
+contact resistance, open circuit, a local quench started in the peak-field zone.
+First use of the freedom, the same day: the SCSC benchmark's groove resistance is calibrated on a mesh that is
+not converged (ANISOTROPIC_SHEET.md section 25). Changing it changes published numbers, so it is left and put
+to him.

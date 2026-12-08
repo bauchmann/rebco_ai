@@ -1626,3 +1626,19 @@ and a quarter cycles per frequency: 32 s per frequency on the Mac (6 threads); 8
 columns about 7 times that. The resolved model's whole sweep of 13 frequencies in the frequency domain
 (`em3d.ac`, 14 112 triangles, compressed) is the reference and is not recomputed. There is no old code to
 compare with. Numbers: ANISOTROPIC_SHEET.md section 23.
+
+## Columns graded towards a tape's edges (2026-12-08, 0.104.0)
+
+Same case, three frequencies, 24 elements along a tape per pitch, dense, Mac (6 threads); error of the coupling
+loss against the resolved model with 16 elements per filament (24 336 triangles, 228 s in the frequency domain).
+
+| Macro columns | unknowns | three frequencies | error |
+|---|---|---|---|
+| 5 equal | 288 | 13 s | -14.1 % |
+| 10 equal | 648 | 104 s | -7.3 % |
+| 20 equal | 1368 | 719 s | -3.9 % |
+| 11 graded (`edge_columns(interior=3)`) | 720 | 134 s | -2.8 % |
+| 13 graded (`interior=5`) | 864 | 205 s | -2.1 % |
+
+The dense macro model costs about the cube of its unknowns per step (its Newton matrix is factorised at every
+iteration); graded columns buy the accuracy of 20 equal ones at a fifth of the time.
