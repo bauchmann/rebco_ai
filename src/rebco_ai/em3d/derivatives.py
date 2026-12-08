@@ -48,6 +48,7 @@ together as multipoles. Another far field (an MLFMM for point sources): ``far=``
 
 import time
 import warnings
+from functools import cache
 from math import comb
 
 import numba as nb
@@ -55,6 +56,7 @@ import numpy as np
 
 from ..kernels import local3d, solid
 from ..kernels.local3d import (
+    MAX_DEPTH,
     ON_SOURCE,
     _add_abs,
     _band,
@@ -381,7 +383,7 @@ def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_gh, tri_w, eta_tri, tet_v, te
 def _bands(X, P, band_g, band_f, band_w, band_gd, band_ax, taken, gx, gw, goff, rho, dmax, mt0, clog, L, sabs, dmin, ratio, nev):
     """ADDS the bands' part to L and sabs, and takes their distances into dmin and ratio (the distance of a point
     from a band is that from its segment in the meridian plane; its size is the segment's length). A band whose
-    axis band_ax[j] is ``taken`` for the point (``_bands_axis``) gives its distance only."""
+    axis band_ax[j] is ``taken`` for the point (``_Evaluator._expansions``) gives its distance only."""
     nc = (P + 1) * (P + 2) // 2
     for i in nb.prange(len(X)):
         x0 = X[i]
@@ -503,101 +505,475 @@ def _band_series(zt, z1, r1, z2, r2, K, q, g1, g2, N, gx, gw, goff, rho, T, G, G
     return count
 
 
-AXIS_DEGREE = 64  # the highest degree of the expansion about an axis point
-
-
-@nb.njit(cache=True, inline="always")
-def _pm(c, n, m):
-    """Coefficient (n, m) for any m from the stored m >= 0: X_n^-m = (-1)^m conj(X_n^m)."""
-    if m >= 0:
-        return c[n * (n + 1) // 2 + m]
-    v = np.conj(c[n * (n + 1) // 2 - m])
-    return v if (-m) % 2 == 0 else -v
+AXIS_DEGREE = 200  # the highest degree of the expansion about an axis point
+AXIS_SPAN = 0.1  # points share an axis centre over this fraction of its distance from the nearest ring
+AXIS_REACH = 0.9  # an axis centre is tried to this fraction of its distance (the tolerance decides; about 0.7 is reached)
 
 
 @nb.njit(parallel=True, cache=True)
-def _bands_axis(X, P, tol, ax_ptr, ax_f, ax_T, band_g, band_w, gx, gw, goff, rho_tab, binom, L, sabs, taken, nev):
-    """The bands of each axis as ONE expansion about the point of the axis nearest to X[i], shifted to X[i]: adds
-    to L[i, 3] (the scalar channel: B = mu0 / 4 pi grad s) and to sabs, and sets taken[i, a] where it applied.
+def _axis_centres(cz, j0, j1, band_g, band_w, gx, gw, goff, rho, cD, G, Ga, nev):
+    """The bands j0 ... j1 - 1 of one axis as ONE series about each point cz of the axis, lengths in units of
+    cD[c] (set: the distance of the axis point from the nearest ring).
 
     On the axis d s / d z = G(z) = 2 pi sum_rings [I a^2 - g zeta] (a^2 + zeta^2)^(-3/2) (I: the ring's current, g
-    its charge per unit of azimuth, zeta = z - z_ring), with Taylor coefficients about z_t from the Gegenbauer
-    recurrence, (a^2 + (zeta0 + t)^2)^(-3/2) = rho0^-3 sum_n C_n^(3/2)(-zeta0 / rho0) (t / rho0)^n; a band is a
-    Gauss rule of rings along its segment, by the Bernstein plan for the degree. An axisymmetric harmonic function
-    is its values on the axis continued: s(c + h) = sum_n (G_(n-1) / n) |h|^n P_n(h^ . e3), which in the solid
-    harmonics of the fixed frame is L^c_n^m = (G_(n-1) / n) T_n^m(e3) (the addition theorem), valid within the
-    distance D of the nearest ring from c. The shift to x0 = c + t is exact,
-    L_k^l = sum_(n >= k) sum_m L^c_n^m conj(Y_(n-k)^(m-l)(t)), and what is left out beyond n = k + p is bounded by
-    sum_(j > p) C(k + j, k) (|t| / D)^j relative to degree k: p from tol, and the expansion is used where k + p
-    stays within AXIS_DEGREE. ax_ptr: the bands of axis a are ax_ptr[a] ... ax_ptr[a + 1] - 1; ax_f: its frame;
-    ax_T: T_n^m(e3) to AXIS_DEGREE."""
+    its charge per unit of azimuth, zeta = z - z_ring), with Taylor coefficients G[c, n] about the centre from the
+    Gegenbauer recurrence, (a^2 + (zeta0 + t)^2)^(-3/2) = rho0^-3 sum_n C_n^(3/2)(-zeta0 / rho0) (t / rho0)^n; a
+    band is a Gauss rule of rings along its segment, by the Bernstein plan for the degree (``_band_series``).
+    Ga: the same with every term in absolute value."""
     NM = AXIS_DEGREE
-    for i in nb.prange(len(X)):
-        x0 = X[i]
-        G = np.empty(NM + 1)
-        Ga = np.empty(NM + 1)
+    for c in nb.prange(len(cz)):
+        D = np.inf
+        for j in range(j0, j1):
+            D = min(D, np.sqrt(_seg_dist2(cz[c], 0.0, 0.0, band_g[j, 0], band_g[j, 1], 0.0, band_g[j, 2], band_g[j, 3], 0.0)))
+        cD[c] = D
+        if not (D > 0.0 and D < np.inf):
+            cD[c] = 0.0
+            continue
         T = np.empty(NM + 2)
-        Lc = np.empty((NM + 1) * (NM + 2) // 2, np.complex128)
-        Y = np.empty((NM + 1) * (NM + 2) // 2, np.complex128)
         s0 = np.empty(66)
         s1 = np.empty(66)
         count = 0
-        for a in range(len(ax_ptr) - 1):
-            org, e3 = ax_f[a, 0:3], ax_f[a, 9:12]
-            vx, vy, vz = x0[0] - org[0], x0[1] - org[1], x0[2] - org[2]
-            zt = vx * e3[0] + vy * e3[1] + vz * e3[2]
-            tx, ty, tz = vx - zt * e3[0], vy - zt * e3[1], vz - zt * e3[2]  # from the axis point to x0
-            rt = np.sqrt(tx * tx + ty * ty + tz * tz)
-            D = np.inf
-            for j in range(ax_ptr[a], ax_ptr[a + 1]):
-                D = min(D, np.sqrt(_seg_dist2(zt, 0.0, 0.0, band_g[j, 0], band_g[j, 1], 0.0, band_g[j, 2], band_g[j, 3], 0.0)))
-            if not D > 0.0:
-                continue
-            th = rt / D
-            # the degrees beyond P that the shift needs: sum_(j > p) C(P + j, P) th^j <= tol
-            p = -1
-            thn = th
-            for pp in range(NM - P + 1):
-                r = th * (pp + 1 + P) / (pp + 1)
-                if th == 0.0 or (r < 1.0 and binom[pp + 1 + P, P] * thn / (1.0 - r) <= tol):
-                    p = pp
+        for j in range(j0, j1):
+            count += _band_series(0.0, (band_g[j, 0] - cz[c]) / D, band_g[j, 1] / D, (band_g[j, 2] - cz[c]) / D, band_g[j, 3] / D, band_w[j, 0] * D * D, band_w[j, 1] * D,
+                                  band_w[j, 2], band_w[j, 3], NM, gx, gw, goff, rho, T, G[c], Ga[c], s0, s1)  # fmt: skip
+        nev[c] = count
+
+
+@nb.njit(parallel=True, cache=True)
+def _axis_points(pz, pr, pphi, pcl, P, tol, cz, cD, G, Ga, binom, Ls, sab, took):
+    """The axis centres' series shifted to their points, in the axis' frame (the scalar channel: B = mu0 / 4 pi
+    grad s): Ls[i], sab[i, k], took[i].
+
+    An axisymmetric harmonic function is its values on the axis continued: s(c + h) = sum_n (G_(n-1) / n) |h|^n
+    P_n(h^ . e3), which in the solid harmonics of the axis' frame has the order 0 only, L^c_n^0 = (G_(n-1) / n) n!.
+    The shift to the point at t = (r, 0, z - z_c) is exact, L_k^l = (-1)^l sum_(n >= k) L^c_n^0 Y_(n-k)^l(t), and
+    what is left out beyond n = k + p is bounded by sum_(j > p) C(k + j, k) (|t| / D)^j relative to degree k: p from
+    tol, and the centre is used where k + p stays within AXIS_DEGREE. The factorials are taken together (j! Y_j^l by
+    its own recurrence, n! / (n - k)! as a product), so that degree 200 neither overflows nor underflows; the
+    azimuth of the point is a phase."""
+    NM = AXIS_DEGREE
+    for i in nb.prange(len(pz)):
+        c = pcl[i]
+        if c < 0:
+            continue
+        D = cD[c]
+        if not D > 0.0:
+            continue
+        tx, tz = pr[i] / D, (pz[i] - cz[c]) / D
+        r2 = tx * tx + tz * tz
+        th = np.sqrt(r2)
+        p = -1
+        thn = th
+        for pp in range(NM - P + 1):
+            r = th * (pp + 1 + P) / (pp + 1)
+            if th == 0.0 or (r < 1.0 and binom[pp + 1 + P, P] * thn / (1.0 - r) <= tol):
+                p = pp
+                break
+            thn *= th
+        if p < 0:
+            continue
+        N = P + p
+        Yh = np.zeros((N + 1, P + 1))  # j! Y_j^mu(t)
+        Yh[0, 0] = 1.0
+        for j in range(1, N + 1):
+            for mu in range(min(j, P) + 1):
+                if mu == j:
+                    Yh[j, mu] = 0.5 * tx * Yh[j - 1, j - 1]
+                elif mu == j - 1:
+                    Yh[j, mu] = j * tz * Yh[j - 1, mu]
+                else:
+                    Yh[j, mu] = ((2 * j - 1) * j * tz * Yh[j - 1, mu] - j * (j - 1) * r2 * Yh[j - 2, mu]) / (j * j - mu * mu)
+        g, ga = G[c], Ga[c]
+        sc = 1.0 / D
+        fk = 1.0
+        for k in range(1, P + 1):
+            b = k * (k + 1) // 2
+            sc /= D
+            fk *= k
+            mx = 0.0
+            for ll in range(k + 1):
+                s, sa = 0.0, 0.0
+                ff = fk  # n! / (n - k)!
+                for n in range(k, N + 1):
+                    if n - k >= ll:
+                        s += g[n - 1] / n * ff * Yh[n - k, ll]
+                        sa += ga[n - 1] / n * ff * abs(Yh[n - k, ll])
+                    ff *= (n + 1.0) / (n + 1.0 - k)
+                s *= sc if ll % 2 == 0 else -sc
+                Ls[i, b + ll] = s * complex(np.cos(ll * pphi[i]), np.sin(ll * pphi[i]))
+                mx = max(mx, sa * sc)  # the size of the terms: the rings' and the shift's, in absolute value
+            sab[i, k] = mx
+        took[i] = True
+
+
+def _plan_axis(z, Da, ok):
+    """Centres on the axis for the points ``ok``, along z: a centre serves the points over AXIS_SPAN of the first
+    one's distance Da. Returns the centres' z and each point's centre (-1)."""
+    cl = np.full(len(z), -1, np.int64)
+    cz = []
+    zend = -np.inf
+    for i in np.argsort(z, kind="stable"):
+        if not ok[i]:
+            continue
+        if z[i] > zend:
+            zend = z[i] + AXIS_SPAN * Da[i]
+            cz.append(z[i] + 0.5 * AXIS_SPAN * Da[i])
+        cl[i] = len(cz) - 1
+    return np.asarray(cz, float), cl
+
+
+CLUSTER_DEGREE = 48  # the highest degree of the expansion about the centre of a cluster of points
+CLUSTER_MIN_POINTS = 6  # fewer points than this are not worth a centre (one costs about as much as 4 points)
+CLUSTER_GROWTH = 1.2  # an error of the degree below is taken into a degree with this factor over the centre's radius (measured 0.9 to 1.16)
+SEED_FLOOR = 1e-14  # no tolerance of the seeds' quadrature below this
+SEED_TRAPEZOID_MAX = 640  # more points than this round a band: Gauss panels refined towards the centre's azimuth
+
+
+@nb.njit(cache=True, inline="always")
+def _irregular01(x, y, z, N, t0, t1):
+    """t0[n] = T_n^0 (real) and t1[n] = T_n^1 for n <= N: the two lowest orders of ``_irregular`` by themselves."""
+    ir2 = 1.0 / (x * x + y * y + z * z)
+    zr = z * ir2
+    t0[0] = np.sqrt(ir2)
+    t1[0] = 0.0
+    if N >= 1:
+        t0[1] = zr * t0[0]
+        t1[1] = complex(x, y) * ir2 * t0[0]
+    for n in range(2, N + 1):
+        t0[n] = (2 * n - 1) * zr * t0[n - 1] - (n - 1) * (n - 1) * ir2 * t0[n - 2]
+        t1[n] = (2 * n - 1) * zr * t1[n - 1] - ((n - 1) * (n - 1) - 1) * ir2 * t1[n - 2]
+
+
+@nb.njit(cache=True)
+def _band_seeds(rc, zc, z1, r1, z2, r2, K, q, g1, g2, N, gx, gw, goff, rho, dmax, mt0, clog, b0, b1, a0, a1, t0, t1):
+    """One band's part of the two SEEDS per degree of the scalar potential s (B = mu0 / 4 pi grad s) about the
+    point (rc, 0, zc) of the band's own frame (set, not added):
+
+        b0[n] = s_n^0 = int int [K r (cos phi Re T_n^1 + sin phi Im T_n^1) + q T_n^0] dphi ds   (+ the end circles)
+        b1[n] = s_n^1 = int int [-K r cos phi T_n^0 + q Re T_n^1] dphi ds
+
+    (from a = K int int r phi^ T: s_n^0 = [curl a]_z = Re (a_y)_n^1 - Im (a_x)_n^1 and s_n^1 = [curl a]_x =
+    -(a_y)_n^0 one degree down). The quadrature is that of ``local3d._band``, for the degree N: the trapezoid rule
+    round the axis or Gauss panels towards the centre's azimuth, Gauss along the generator; the integrand is even
+    in phi, so half the circle is taken. a0, a1: the sizes of the terms (the band's own with the trapezoid rule,
+    every node's with the panels, as in ``_band``). Returns the kernel evaluations."""
+    for n in range(N + 1):
+        b0[n] = 0.0
+        b1[n] = 0.0
+        a0[n] = 0.0
+        a1[n] = 0.0
+    dz, dr = z2 - z1, r2 - r1
+    L2 = dz * dz + dr * dr
+    Lb = np.sqrt(L2)
+    u = ((zc - z1) * dz + (rc - r1) * dr) / L2 if L2 > 0.0 else 0.0
+    u = min(1.0, max(0.0, u))
+    zn, rn = z1 + u * dz, r1 + u * dr
+    d2 = (zc - zn) ** 2 + (rc - rn) ** 2
+    beta = np.arccosh(1.0 + d2 / (2.0 * rn * rc)) if rn * rc > 0.0 else 1e30
+    xb = clog + N * beta
+    for _ in range(4):
+        xb = clog + N * beta + (N + 0.5) * np.log(np.e * max(xb, N + 0.5) / (N + 0.5))
+    mt = mt0 + xb / beta
+    trap = mt <= SEED_TRAPEZOID_MAX
+    M = int(np.ceil(mt)) if trap else 0
+    nrule = len(rho)
+    q0 = np.empty(MAX_DEPTH + 6)
+    q1 = np.empty(MAX_DEPTH + 6)
+    dep = np.empty(MAX_DEPTH + 6, np.int64)
+    s0 = np.empty(MAX_DEPTH + 2)
+    s1 = np.empty(MAX_DEPTH + 2)
+    sd = np.empty(MAX_DEPTH + 2, np.int64)
+    sp = 0
+    if not trap:
+        q0[0], q1[0], dep[0] = 0.0, 0.5 * np.pi, 0
+        q0[1], q1[1], dep[1] = 0.5 * np.pi, np.pi, 0
+        sp = 2
+    lines = (K != 0.0 or q != 0.0) and Lb > 0.0
+    count = 0
+    g = 0
+    n_ang, k_rule, pc, ph = 0, 0, 0.0, 0.0
+    done = False
+    while not done:
+        if trap:
+            n_ang = M // 2 + 1
+            done = True
+        else:
+            sp -= 1
+            p0, p1, d = q0[sp], q1[sp], dep[sp]
+            ph = 0.5 * (p1 - p0)
+            pc = 0.5 * (p0 + p1)
+            rb = np.sqrt(p0 * p0 + beta * beta) / ph
+            rh = rb + np.sqrt(rb * rb + 1.0)
+            k_rule = -1
+            for qq in range(nrule):
+                if rh >= rho[qq] and ph <= dmax[qq]:
+                    k_rule = qq
                     break
-                thn *= th
-            if p < 0:
-                continue
-            N = P + p
-            rho = rho_tab[N]
-            for n in range(N + 1):
-                G[n] = 0.0
-                Ga[n] = 0.0
-            for j in range(ax_ptr[a], ax_ptr[a + 1]):
-                count += _band_series(zt, band_g[j, 0], band_g[j, 1], band_g[j, 2], band_g[j, 3], band_w[j, 0], band_w[j, 1], band_w[j, 2], band_w[j, 3],
-                                      N, gx, gw, goff, rho, T, G, Ga, s0, s1)  # fmt: skip
-            # the expansion about the axis point in the fixed frame, and its shift to x0
-            Lc[0] = 0.0
-            for n in range(1, N + 1):
-                b = n * (n + 1) // 2
-                f = G[n - 1] / n
-                for m in range(n + 1):
-                    Lc[b + m] = f * ax_T[a, b + m]
-            _regular(tx, ty, tz, N - 1, Y)
-            for k in range(1, P + 1):
-                b = k * (k + 1) // 2
-                mx = 0.0
-                for ll in range(k + 1):
-                    s = 0.0j
-                    for n in range(k, N + 1):
-                        nk = n - k
-                        for m in range(max(-n, ll - nk), min(n, ll + nk) + 1):
-                            s += _pm(Lc, n, m) * np.conj(_pm(Y, nk, m - ll))
-                    L[i, 3, b + ll] += s
-                    mx = max(mx, abs(s.real) + abs(s.imag))
-                # the size of the bands' contributions to this degree: the degree's own, times how much the
-                # rings cancel in the derivative on the axis that leads it
-                canc = Ga[k - 1] / abs(G[k - 1]) if G[k - 1] != 0.0 else np.inf
-                sabs[i, k] += mx * canc if mx > 0.0 else 0.0
-            taken[i, a] = True
-        nev[i] += count
+            if k_rule < 0:
+                if d < MAX_DEPTH:
+                    q0[sp], q1[sp], dep[sp] = p0, pc, d + 1
+                    q0[sp + 1], q1[sp + 1], dep[sp + 1] = pc, p1, d + 1
+                    sp += 2
+                    continue
+                k_rule = nrule - 1
+            n_ang = goff[k_rule + 1] - goff[k_rule]
+            done = sp == 0
+        for g in range(n_ang):
+            if trap:
+                psi = 2.0 * np.pi * g / M
+                wq = 2.0 * np.pi / M if (g == 0 or 2 * g == M) else 4.0 * np.pi / M
+            else:
+                psi = pc + gx[goff[k_rule] + g] * ph
+                wq = 2.0 * gw[goff[k_rule] + g] * ph
+            cp, sn = np.cos(psi), np.sin(psi)
+            if lines:
+                s0[0], s1[0], sd[0] = 0.0, 1.0, 0
+                tp = 1
+                while tp > 0:
+                    tp -= 1
+                    u0, u1, dd = s0[tp], s1[tp], sd[tp]
+                    ra, rb2 = r1 + u0 * dr, r1 + u1 * dr
+                    half = 0.5 * (u1 - u0) * Lb
+                    rr = np.sqrt(_seg_dist2(rc, 0.0, zc, ra * cp, ra * sn, z1 + u0 * dz, rb2 * cp, rb2 * sn, z1 + u1 * dz)) / half
+                    rh = rr + np.sqrt(rr * rr + 1.0)
+                    kr = -1
+                    for qq in range(nrule):
+                        if rh >= rho[qq]:
+                            kr = qq
+                            break
+                    if kr < 0:
+                        if dd < MAX_DEPTH:
+                            um = 0.5 * (u0 + u1)
+                            s0[tp], s1[tp], sd[tp] = u0, um, dd + 1
+                            s0[tp + 1], s1[tp + 1], sd[tp + 1] = um, u1, dd + 1
+                            tp += 2
+                            continue
+                        kr = nrule - 1
+                    uc, uh = 0.5 * (u0 + u1), 0.5 * (u1 - u0)
+                    for gg in range(goff[kr], goff[kr + 1]):
+                        uu = uc + gx[gg] * uh
+                        ry = r1 + uu * dr
+                        _irregular01(ry * cp - rc, ry * sn, z1 + uu * dz - zc, N, t0, t1)
+                        w = wq * gw[gg] * half
+                        f, wqq = w * K * ry, w * q
+                        for n in range(N + 1):
+                            v0 = f * (cp * t1[n].real + sn * t1[n].imag) + wqq * t0[n]
+                            v1 = -f * cp * t0[n] + wqq * t1[n].real
+                            b0[n] += v0
+                            b1[n] += v1
+                            if not trap:
+                                a0[n] += abs(v0)
+                                a1[n] += abs(v1)
+                    count += goff[kr + 1] - goff[kr]
+            for e in range(2):
+                ge, re, ze = (g1, r1, z1) if e == 0 else (g2, r2, z2)
+                if ge != 0.0 and re > 0.0:
+                    _irregular01(re * cp - rc, re * sn, ze - zc, N, t0, t1)
+                    for n in range(N + 1):
+                        v0, v1 = wq * ge * t0[n], wq * ge * t1[n].real
+                        b0[n] += v0
+                        b1[n] += v1
+                        if not trap:
+                            a0[n] += abs(v0)
+                            a1[n] += abs(v1)
+                    count += 1
+    if trap:
+        for n in range(N + 1):
+            a0[n] = abs(b0[n])
+            a1[n] = abs(b1[n])
+    return count
+
+
+@nb.njit(parallel=True, cache=True)
+def _cluster_centres(cz, cr, cD, tolq, tol, P, j0, j1, band_g, band_w, gx, gw, goff, rho, dmax, mt0, clog, wmax, Lc, Nok, Asz, nev):
+    """The expansion of the bands j0 ... j1 - 1 (one axis) about each centre (cz, cr) of its meridian plane, in the
+    axis' own frame with the centre at the azimuth 0, lengths in units of cD (the centre's distance from the
+    nearest band): Lc[c, n (n + 1) / 2 + m], real, for the scalar potential.
+
+    Two seeds per degree come from the quadrature (``_band_seeds``); the others follow from the axial symmetry,
+    (x d/dy - y d/dx) s = 0, which in the coefficients about a point at the radius r_c is
+
+        s_(n+1)^(m+1) = -s_(n+1)^(m-1) - (2 m / r_c) s_n^m,      m = 1 ... n.
+
+    The recurrence takes an error of degree n into degree n + 1 with the factor CLUSTER_GROWTH / r_c, while the
+    coefficients themselves grow by 1 / D: it is stable where D < r_c / 1.25 and loses (1.25 D / r_c) per degree
+    otherwise. Nok[c]: the highest degree to which the error (the seeds' tolerance tolq, carried through) stays
+    below tol / 2 of the terms' size; Asz[c, n]: the terms' size (the largest value on the unit sphere)."""
+    NM = CLUSTER_DEGREE
+    for c in nb.prange(len(cz)):
+        D = cD[c]
+        rc, zc = cr[c] / D, cz[c] / D
+        S0, S1, A0, A1 = np.zeros(NM + 1), np.zeros(NM + 1), np.zeros(NM + 1), np.zeros(NM + 1)
+        b0, b1, a0, a1 = np.empty(NM + 1), np.empty(NM + 1), np.empty(NM + 1), np.empty(NM + 1)
+        t0, t1 = np.empty(NM + 1), np.empty(NM + 1, np.complex128)
+        count = 0
+        for j in range(j0, j1):
+            count += _band_seeds(rc, zc, band_g[j, 0] / D, band_g[j, 1] / D, band_g[j, 2] / D, band_g[j, 3] / D, band_w[j, 0] * D * D, band_w[j, 1] * D,
+                                 band_w[j, 2], band_w[j, 3], NM, gx, gw, goff, rho, dmax, mt0, clog, b0, b1, a0, a1, t0, t1)  # fmt: skip
+            for n in range(NM + 1):
+                S0[n] += b0[n]
+                S1[n] += b1[n]
+                A0[n] += a0[n]
+                A1[n] += a1[n]
+        L = Lc[c]
+        L[0] = 0.0
+        for n in range(1, NM + 1):
+            b = n * (n + 1) // 2
+            L[b] = S0[n]
+            L[b + 1] = S1[n]
+        for n in range(1, NM):
+            b = n * (n + 1) // 2
+            u = (n + 1) * (n + 2) // 2
+            for m in range(1, n + 1):
+                L[u + m + 1] = -L[u + m - 1] - (2.0 * m / rc) * L[b + m]
+        E = 0.0
+        ok = 0
+        for n in range(1, NM + 1):
+            b = n * (n + 1) // 2
+            S = 0.0
+            for m in range(n + 1):
+                S = max(S, abs(L[b + m]) * wmax[n, m])
+            A = max(S, A0[n] * wmax[n, 0] + A1[n] * wmax[n, 1])
+            E = tolq * A + CLUSTER_GROWTH / rc * E
+            if not E <= 0.5 * tol * A:
+                break
+            ok = n
+            Asz[c, n] = A
+        Nok[c] = ok
+        nev[c] = count
+
+
+@nb.njit(parallel=True, cache=True)
+def _cluster_points(pz, pr, pphi, pcl, P, tol, cz, cr, cD, Nok, Lc, Asz, wmax, binom, Ls, sab, took):
+    """The centres' expansions shifted to their points (exact; truncated as in ``_axis_points``, with half the
+    tolerance) and turned to the points' azimuths: Ls[i] (the scalar channel, in the axis' frame), sab[i, k] (the
+    terms' size at the point) and took[i] where the centre's degree Nok sufficed."""
+    NM = CLUSTER_DEGREE
+    for i in nb.prange(len(pz)):
+        c = pcl[i]
+        if c < 0:
+            continue
+        D = cD[c]
+        tx, tz = (pr[i] - cr[c]) / D, (pz[i] - cz[c]) / D
+        th = np.sqrt(tx * tx + tz * tz)
+        p = -1
+        thn = th
+        for pp in range(Nok[c] - P + 1):
+            r = th * (pp + 1 + P) / (pp + 1)
+            if th == 0.0 or (r < 1.0 and binom[pp + 1 + P, P] * thn / (1.0 - r) <= 0.5 * tol):
+                p = pp
+                break
+            thn *= th
+        if p < 0:
+            continue
+        N = P + p
+        Y = np.empty((NM + 1) * (NM + 2) // 2, np.complex128)
+        _regular(tx, 0.0, tz, N - 1, Y)
+        L = Lc[c]
+        sc = 1.0 / D
+        for k in range(1, P + 1):
+            b = k * (k + 1) // 2
+            sc /= D
+            mx, sz = 0.0, 0.0
+            for ll in range(k + 1):
+                s = 0.0
+                for n in range(k, N + 1):
+                    nk = n - k
+                    for m in range(max(-n, ll - nk), min(n, ll + nk) + 1):
+                        am, aj = abs(m), abs(m - ll)
+                        v = L[n * (n + 1) // 2 + am] * Y[nk * (nk + 1) // 2 + aj].real
+                        if (m < 0 and am % 2 == 1) != (m - ll < 0 and aj % 2 == 1):
+                            v = -v
+                        s += v
+                sz = max(sz, abs(s) * wmax[k, ll])
+                s *= sc
+                Ls[i, b + ll] = s * complex(np.cos(ll * pphi[i]), np.sin(ll * pphi[i]))
+                mx = max(mx, abs(s))
+            # the terms' size at the point, from the centre's per degree, over the sum's: what cancels
+            sa = 0.0
+            tj = 1.0
+            for n in range(k, N + 1):
+                sa += Asz[c, n] * binom[n, k] * tj
+                tj *= th
+            sab[i, k] = mx * max(1.0, sa / sz) if sz > 0.0 else 0.0
+        took[i] = True
+
+
+@nb.njit(parallel=True, cache=True)
+def _axis_coordinates(X, org, e1, e2, e3, j0, j1, band_g, zt, rt, pt, Dd, Da):
+    """Height, radius and azimuth of the points in an axis' frame, their distance Dd from its nearest band and that
+    of their axis point, Da."""
+    for i in nb.prange(len(X)):
+        vx, vy, vz = X[i, 0] - org[0], X[i, 1] - org[1], X[i, 2] - org[2]
+        z = vx * e3[0] + vy * e3[1] + vz * e3[2]
+        x = vx * e1[0] + vy * e1[1] + vz * e1[2]
+        y = vx * e2[0] + vy * e2[1] + vz * e2[2]
+        r = np.sqrt(x * x + y * y)
+        d2, da = np.inf, np.inf
+        for j in range(j0, j1):
+            d2 = min(d2, _seg_dist2(z, r, 0.0, band_g[j, 0], band_g[j, 1], 0.0, band_g[j, 2], band_g[j, 3], 0.0))
+            da = min(da, _seg_dist2(z, 0.0, 0.0, band_g[j, 0], band_g[j, 1], 0.0, band_g[j, 2], band_g[j, 3], 0.0))
+        zt[i], rt[i], pt[i], Dd[i], Da[i] = z, r, np.arctan2(y, x) if r > 0.0 else 0.0, np.sqrt(d2), np.sqrt(da)
+
+
+@cache
+def _basis_sizes(N):
+    """wmax[n, m]: the largest value on the unit sphere of the real basis function (n, m) of ``solid.real_basis``,
+    so that |coefficient| wmax is the size of its term."""
+    ct = np.cos(np.linspace(0.0, np.pi, 4 * N + 9))
+    Y = np.abs(solid.regular(np.column_stack([np.sqrt(1.0 - ct * ct), 0.0 * ct, ct]), N)).max(axis=0)
+    w = np.zeros((N + 1, N + 1))
+    for n in range(N + 1):
+        w[n, : n + 1] = Y[n * (n + 1) // 2 : n * (n + 1) // 2 + n + 1] * np.where(np.arange(n + 1) == 0, 1.0, 2.0)
+    return w
+
+
+def _shift_radius(P, N, tol):
+    """The largest |t| / D for which the shift of an expansion of degree N meets tol at degree P
+    (``_cluster_points``); 0 if N leaves nothing beyond P."""
+    p = N - P
+    if p < 1:
+        return 0.0
+    lo, hi = 0.0, (p + 1.0) / (p + 1.0 + P)
+    for _ in range(50):
+        th = 0.5 * (lo + hi)
+        r = th * (p + 1 + P) / (p + 1)
+        if comb(p + 1 + P, P) * th ** (p + 1) / (1.0 - r) <= tol:
+            lo = th
+        else:
+            hi = th
+    return lo
+
+
+def _plan_clusters(z, r, D, P, tol, tolq):
+    """Clusters of points in a meridian plane, greedily from the largest: a point is the centre of the points
+    within the radius its own expansion reaches (from the degree the recurrence allows at its D / r), if there are
+    CLUSTER_MIN_POINTS of them that no centre has yet. Returns the centres' indices and each point's cluster (-1)."""
+    from scipy.spatial import cKDTree
+
+    kap = CLUSTER_GROWTH * D / np.maximum(r, 1e-300)
+    budget = 0.5 * tol / tolq
+    with np.errstate(divide="ignore", invalid="ignore"):
+        npred = np.where(kap < 0.99, CLUSTER_DEGREE, np.floor(np.log(np.maximum(budget * np.maximum(kap - 1.0, 0.01) / kap, 1.0)) / np.log(np.maximum(kap, 1.0001))))
+    npred = np.clip(np.where(np.isfinite(npred), npred, 0), 0, CLUSTER_DEGREE).astype(int)
+    radius = np.array([_shift_radius(P, n, 0.5 * tol) for n in range(CLUSTER_DEGREE + 1)])[npred] * D
+    radius[~(np.isfinite(D) & (D > 0.0) & (r > 0.0))] = 0.0
+    pts = np.column_stack([z, r])
+    tree = cKDTree(pts)
+    cluster = np.full(len(z), -1, np.int64)
+    centres = []
+    for i in np.argsort(-radius, kind="stable"):
+        if radius[i] <= 0.0:
+            break
+        if cluster[i] >= 0:
+            continue
+        nb_ = np.asarray(tree.query_ball_point(pts[i], radius[i]), np.int64)
+        nb_ = nb_[cluster[nb_] < 0]
+        if len(nb_) < CLUSTER_MIN_POINTS:
+            continue
+        cluster[nb_] = len(centres)
+        centres.append(i)
+    return np.asarray(centres, np.int64), cluster
 
 
 def _eta(c_rule, m, P, tol):
@@ -626,7 +1002,7 @@ def _arrays(src, imag=False):
 
 def _band_arrays(src, part):
     """The bands sorted by their axis: band_ax[j] is the axis of band j, the bands of axis a are
-    ax_ptr[a] ... ax_ptr[a + 1] - 1, ax_f its frame and ax_T the irregular solid harmonics of its direction."""
+    ax_ptr[a] ... ax_ptr[a + 1] - 1 and ax_f its frame."""
     f = np.ascontiguousarray(src.band_f)
     if len(f):
         ax_f, inv = np.unique(f, axis=0, return_inverse=True)
@@ -636,7 +1012,7 @@ def _band_arrays(src, part):
     o = np.argsort(inv, kind="stable")
     return dict(band_g=np.ascontiguousarray(src.band_g[o]), band_gd=np.ascontiguousarray(src.band_gd[o]), band_f=np.ascontiguousarray(f[o]), band_w=np.ascontiguousarray(part(src.band_w[o]).astype(float)),
                 band_ax=inv[o].astype(np.int64), ax_ptr=np.concatenate([[0], np.cumsum(np.bincount(inv, minlength=len(ax_f)))]).astype(np.int64),
-                ax_f=np.ascontiguousarray(ax_f), ax_T=np.ascontiguousarray(solid.irregular(ax_f[:, 9:12], AXIS_DEGREE).reshape(len(ax_f), solid.ncx(AXIS_DEGREE))))  # fmt: skip
+                ax_f=np.ascontiguousarray(ax_f))  # fmt: skip
 
 
 def point_sources(src, imag=False):
@@ -693,6 +1069,7 @@ def point_sum(Y, W, X, P):
     return L
 
 
+PASSES = 6  # of a relative tolerance: a point that changes its route between passes meets another cancellation
 TOL_FLOOR = 1e-13  # no working tolerance below this: the closed forms' accuracy, and round-off in a sum that cancels
 
 
@@ -700,8 +1077,8 @@ class _Evaluator:
     """The local expansions of the four potentials of one real part of the sources, at working tolerances that
     may differ from point to point: the direct sum, the tree, or a far field of point sources with the correction."""
 
-    def __init__(self, src, P, method, far, tree, imag, axis=True):
-        self.src, self.P, self.method, self.far, self.imag, self.axis = src, P, method, far, imag, axis
+    def __init__(self, src, P, method, far, tree, imag, axis=True, cluster=True):
+        self.src, self.P, self.method, self.far, self.imag, self.axis, self.cluster = src, P, method, far, imag, axis, cluster
         self.a = _arrays(src, imag)
         self.info = dict(kernel_evaluations=0, passes=0, point_evaluations=0)
         self.tree = None
@@ -715,6 +1092,54 @@ class _Evaluator:
 
     def distances(self, X):
         return self.tree.nearest(X)
+
+    def _expansions(self, Xb, tol, taken, Lb, sb, nev):
+        """The bands of each axis at many points at once, in the scalar channel: near the axis by a series about
+        centres on it (``_axis_centres``, ``_axis_points``), further out by one expansion per cluster of points in
+        the meridian plane (``_cluster_centres``, ``_cluster_points``). Adds to Lb[:, 3] and sb and sets taken;
+        what neither reaches is left to the bands one by one."""
+        P, a, NM, n = self.P, self.a, CLUSTER_DEGREE, len(Xb)
+        gxa, gwa, goa, _ = local3d.gauss_plan(P, tol, 0)
+        rho_a = np.array([(comb(2 * N + AXIS_DEGREE, AXIS_DEGREE) / tol) ** (1.0 / (2 * N)) for N in local3d.GAUSS_POINTS])
+        binom = np.array([[float(comb(i, j)) if j <= i else 0.0 for j in range(P + 1)] for i in range(AXIS_DEGREE + 3)])
+        tolq = max(1e-6 * tol, SEED_FLOOR)
+        zt, rt, pt, Dd, Da = (np.empty(n) for _ in range(5))
+        for ia, f in enumerate(a["ax_f"]):
+            j0, j1 = a["ax_ptr"][ia], a["ax_ptr"][ia + 1]
+            _axis_coordinates(Xb, f[0:3], f[3:6], f[6:9], f[9:12], j0, j1, a["band_g"], zt, rt, pt, Dd, Da)
+            Ls, sab, took = np.zeros((n, solid.ncx(P)), np.complex128), np.zeros((n, P + 1)), np.zeros(n, np.bool_)
+            cz, cl = _plan_axis(zt, Da, np.isfinite(Da) & (rt < AXIS_REACH * Da))
+            if len(cz):
+                cD, cnt = np.zeros(len(cz)), np.zeros(len(cz), np.int64)
+                G, Ga = np.zeros((len(cz), AXIS_DEGREE + 1)), np.zeros((len(cz), AXIS_DEGREE + 1))
+                _axis_centres(cz, j0, j1, a["band_g"], a["band_w"], gxa, gwa, goa, rho_a, cD, G, Ga, cnt)
+                _axis_points(zt, rt, pt, cl, P, tol, cz, cD, G, Ga, binom, Ls, sab, took)
+                nev[0] += int(cnt.sum())
+                self.info["points_by_axis_expansion"] = self.info.get("points_by_axis_expansion", 0) + int(took.sum())
+                self.info["axis_expansions"] = self.info.get("axis_expansions", 0) + len(cz)
+            idx = np.nonzero(~took)[0]
+            if self.cluster and len(idx) >= CLUSTER_MIN_POINTS:
+                z, r = np.ascontiguousarray(zt[idx]), np.ascontiguousarray(rt[idx])
+                centres, cl = _plan_clusters(z, r, Dd[idx], P, tol, tolq)
+                if len(centres):
+                    gx, gw, goff, rho = local3d.gauss_plan(NM, tolq, 0)
+                    dmax, mt0, clog = local3d.band_plan(NM, tolq)
+                    cz, cr, cD = z[centres], r[centres], Dd[idx][centres]
+                    Lc, Nok = np.zeros((len(centres), solid.ncx(NM))), np.zeros(len(centres), np.int64)
+                    Asz, cnt = np.zeros((len(centres), NM + 1)), np.zeros(len(centres), np.int64)
+                    _cluster_centres(cz, cr, cD, tolq, tol, P, j0, j1, a["band_g"], a["band_w"], gx, gw, goff, rho, dmax, mt0, clog, _basis_sizes(NM), Lc, Nok, Asz, cnt)
+                    Lk, sk, tk = np.zeros((len(idx), solid.ncx(P)), np.complex128), np.zeros((len(idx), P + 1)), np.zeros(len(idx), np.bool_)
+                    _cluster_points(z, r, np.ascontiguousarray(pt[idx]), cl, P, tol, cz, cr, cD, Nok, Lc, Asz, _basis_sizes(NM), binom, Lk, sk, tk)
+                    Ls[idx], sab[idx], took[idx] = Lk, sk, tk
+                    nev[0] += int(cnt.sum())
+                    self.info["points_by_cluster_expansion"] = self.info.get("points_by_cluster_expansion", 0) + int(tk.sum())
+                    self.info["cluster_expansions"] = self.info.get("cluster_expansions", 0) + len(centres)
+            E = f[3:12].reshape(3, 3)
+            if np.abs(E - np.eye(3)).max() > 0.0:  # from the axis' frame to the fixed one
+                Ls = solid.from_real(solid.rotate_real(solid.to_real(Ls), E.T))
+            Lb[:, 3] += Ls
+            sb += sab
+            taken[:, ia] = took
 
     def run(self, X, tolw):
         """L (n, 4, ncx(P)), sabs (n, P + 1), dmin, ratio at the points X with the tolerances tolw (n, P + 1) per
@@ -750,12 +1175,8 @@ class _Evaluator:
                         a["B64"], a["W64"], a["B27"], a["W27"], a["seg_v"], a["seg_i"], *plans[0], *plans[1], *plans[2], Lb, sb, db, rb, nev)  # fmt: skip
             if len(a["band_g"]):
                 taken = np.zeros((len(sel), len(a["ax_f"])), np.bool_)
-                if self.axis:  # near an axis all its bands at once
-                    gxa, gwa, goa, _ = plans[2]
-                    rho_tab = np.array([[(comb(2 * N + n, n) / tol) ** (1.0 / (2 * N)) for N in local3d.GAUSS_POINTS] for n in range(AXIS_DEGREE + 1)])
-                    binom = np.array([[float(comb(i, j)) if j <= i else 0.0 for j in range(P + 1)] for i in range(AXIS_DEGREE + 3)])
-                    _bands_axis(Xb, P, tol, a["ax_ptr"], a["ax_f"], a["ax_T"], a["band_g"], a["band_w"], gxa, gwa, goa, rho_tab, binom, Lb, sb, taken, nev)
-                    self.info["points_by_axis_expansion"] = self.info.get("points_by_axis_expansion", 0) + int(taken.sum())
+                if self.axis:  # many points at once: near an axis, and in clusters off it
+                    self._expansions(Xb, tol, taken, Lb, sb, nev)
                 _bands(Xb, P, a["band_g"], a["band_f"], a["band_w"], a["band_gd"], a["band_ax"], taken, *plans[2], *local3d.band_plan(P, tol), Lb, sb, db, rb, nev)
             self.info["kernel_evaluations"] += int(nev.sum())
             L[sel], sabs[sel], dmin[sel], ratio[sel] = Lb, sb, db, rb
@@ -774,11 +1195,11 @@ def _order_size(c, order):
     return np.stack([np.abs(c[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) for k in range(order + 1)], axis=1)
 
 
-def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=True):
+def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=True, cluster=True):
     """The coefficients of B for one real part of the densities, with the tolerance relative to each order's own
     size if ``relative`` (module text): coef, sum_abs, error bound, dmin, ratio, info."""
     P, n = order + 1, len(X)
-    ev = _Evaluator(src, P, method, far, tree, imag, axis)
+    ev = _Evaluator(src, P, method, far, tree, imag, axis, cluster)
     relative = relative and far is None
     # degree 0 of the potentials is not in B: nothing is asked of it. The first pass of a relative tolerance only
     # has to find the size of each order, so it need not be tighter than 1e-5.
@@ -788,7 +1209,7 @@ def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=Tru
     dmin, ratio = ev.distances(X) if ev.tree is not None else (None, None)
     todo = np.arange(n)
     bound = np.full((n, order + 1), np.nan)
-    for it in range(4):
+    for it in range(PASSES):
         Lt, st, dt, rt = ev.run(np.ascontiguousarray(X[todo]), tolw[todo])
         L[todo], sabs[todo] = Lt, st
         if dmin is None:
@@ -803,7 +1224,7 @@ def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=Tru
             est = 2.0 * tolw[todo][:, 1:] * canc  # the error over the order's size, if the size is right
             safe = est < 0.5
             bound[todo] = np.where(safe, est / (1.0 - est), np.inf)
-        if not relative or it == 3:
+        if not relative or it == PASSES - 1:
             break
         asked = (ratio[todo, None] >= g[None, :]) & (ratio[todo, None] > 0.0)  # an order that is refused anyway asks nothing
         short = asked & ~(bound[todo] <= tol)
@@ -822,7 +1243,7 @@ def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=Tru
     return _field_coefficients(L), MU0 / (4.0 * np.pi) * sabs[:, 1:], bound, dmin, ratio, info
 
 
-def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct", far=None, tree=None, relative_to="value", axis_expansion=True):
+def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct", far=None, tree=None, relative_to="value", axis_expansion=True, cluster_expansion=True):
     """B and its derivatives to ``order`` at the points X (n, 3) for a ``Sources``: a ``FieldDerivatives``.
 
     tol, relative_to: with "value" (default) the error of every order at every point is asked to be below tol
@@ -844,9 +1265,12 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
     corrected here by exact minus their point rule, so that the sum is the same as method="direct" to the
     tolerance, whatever computes the point sums (the seam for an MLFMM: docs/dev/MLFMM_FARFIELD.md). One pass, tol
     relative to the sum.
-    axis_expansion: bands (``Sources.add_bands``) near their axis are taken all at once, as the expansion about
-    the axis point shifted to the point (``_bands_axis``), where that meets the tolerance within degree 64; False
-    takes every band by itself everywhere (the reference, and 10 to 100 times the cost near an axis)."""
+    axis_expansion: bands (``Sources.add_bands``) are taken all at once for many points: near their axis as a
+    series about centres on it, shifted to the points (``_axis_centres``; to about 0.7 of the axis point's distance
+    from the nearest ring at order 8), and further out, with ``cluster_expansion``, as one expansion per cluster
+    of points in the meridian plane (``_cluster_centres``; a cluster needs CLUSTER_MIN_POINTS points within the
+    reach of its centre). False takes every band by itself everywhere (the reference, and 10 to 100 times the
+    cost); ``cluster_expansion=False`` leaves out the clusters only. ``info`` counts what each took."""
     if method not in ("direct", "tree"):
         raise ValueError(f"method must be 'direct' or 'tree', not {method!r}")
     if relative_to not in ("value", "sum"):
@@ -862,9 +1286,9 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
     g = np.maximum.accumulate(g)
     t0 = time.time()
     rel = relative_to == "value"
-    coef, sum_abs, bound, dmin, ratio, info = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, False, axis_expansion)
+    coef, sum_abs, bound, dmin, ratio, info = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, False, axis_expansion, cluster_expansion and axis_expansion)
     if sources.is_complex:
-        ci, si, bi, _, _, info_i = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, True, axis_expansion)
+        ci, si, bi, _, _, info_i = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, True, axis_expansion, cluster_expansion and axis_expansion)
         coef, sum_abs, bound = coef + 1j * ci, sum_abs + si, np.fmax(bound, bi)
         for k in ("kernel_evaluations", "passes", "point_evaluations"):
             info[k] += info_i[k]

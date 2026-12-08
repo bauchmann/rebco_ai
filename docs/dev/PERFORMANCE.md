@@ -1597,3 +1597,24 @@ the meridian plane; evaluate at the point) agree to 3e-14 near the axis; near th
 error bound each reports (orders 4 to 8 are not reached there at tol = 1e-8, and both say so). The slow line is
 the known cost of a band off the axis (about 0.1 ms per band and point, D39); a request to bring it down for
 models with iron is open (2026-12-07).
+
+## Field derivatives of bands off the axis: points in clusters, the axis series to degree 200 (2026-12-08, 0.103.0, D45)
+
+Mac (ARM), 6 numba threads, order 8. "Before" is 0.102.0, where every band is integrated round the axis for every
+point beyond 0.35 to 0.4 of the axis point's distance.
+
+| case | before | 0.103.0 |
+|---|---|---|
+| winding with iron, 4572 bands; 2000 points on a line from 0.05 to 0.9 of the radius; tol = 1e-8 relative to each order | 19.4 s per 100 points | 7.1 s (32 centres on the axis and 17 clusters, over all passes) |
+| the same, 2000 points scattered over that region | the same rate | 42 s |
+| 800 bands about a tilted axis, 20 000 points at random azimuths to 0.93 of the radius; one pass, tol = 1e-8 of the sum | 117 s | 3.5 s |
+| 4000 bands, 3000 points at 0.67 to 0.93 of the radius; one pass, tol = 1e-10 of the sum | 128 s | 16 s |
+
+Where the time goes now: the points that neither route takes (fewer than 6 neighbours within a centre's reach,
+which is what "scattered, close to the winding" means) still cost 0.1 ms per band and point, more in a later pass
+at a tight tolerance. A centre of a cluster costs about as much as 4 such points (two seeds per degree to degree
+48 for every band), a shift 30 microseconds. A centre on the axis costs the series of all rings to degree 200
+(about 10 ms for 4572 bands) and serves every point within a tenth of its distance along the axis.
+Accuracy against the bands one by one: 2e-12 of an order's size where both reach the tolerance (first case),
+8e-11 of the sum of the terms at order 8 in the unit test; the orders 6 to 8 are reached at 99 % of the line's
+points, 76 to 86 % before.

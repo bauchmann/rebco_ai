@@ -4,6 +4,38 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.103.0 (field derivatives of axisymmetric models off the axis: points in clusters; the axis expansion to degree 200; D45)
+
+Asked for by a field-model session: 2283 points at order 8 on a solenoid with iron took 209 s, all of it in the
+azimuthal quadrature of every band at every point.
+
+- **Results change within the tolerance only.** Against every band by itself the expansions differ by at most
+  2e-12 of an order's size on a winding with iron (4572 bands, orders 0 to 8, tol = 1e-8), and by 8e-11 of the sum
+  of the terms in the unit test. `axis_expansion=False` is still the reference, and now switches off both routes.
+- **More orders are reported as reached than before**, because the expansions work in the scalar potential, whose
+  terms cancel less than those of the vector potential that the bands one by one use: on the same winding the
+  orders 6 to 8 were reached at 76 to 86 % of the points of a line through the bore, and are at 99 %. The error
+  bound is as honest as before: it is the working tolerance times (terms' size over the sum's), with the terms'
+  size now taken at the point itself (the rings' and the shift's in absolute value). An order that vanishes by
+  symmetry still has an infinite bound.
+- **What the clusters do not take.** (1) A point with fewer than 6 neighbours within the reach of a centre: about
+  0.36 of the centre's distance from the nearest band at tol = 1e-8, less at a tighter tolerance. Scattered
+  points close to a winding go band by band, at the old cost. (2) Points where the nearest band is further away
+  than about 0.8 of the point's radius AND the axis series does not reach (beyond about 0.7 of the axis point's
+  distance): there the recurrence that makes the expansion from its two seeds per degree loses a factor
+  1.2 D / r per degree, and the degree it may use shrinks with it. Inside a single winding there is no such band
+  of radii (the axis series reaches 0.7 of the radius, the clusters start at 0.54 of it, at 0.62 at the tightest
+  tolerance); between an inner and an outer winding there can be. `info["points_by_cluster_expansion"]` and `["points_by_axis_expansion"]` count point-axis pairs, so
+  what is missing from points x axes went band by band.
+- **`info["points_by_axis_expansion"]` counts more than before** (degree 200 in place of 64: to about 0.7 of the
+  axis point's distance at order 8, was 0.35 to 0.4), and `info["axis_expansions"]` is the number of centres on
+  the axis: points share one over a tenth of its distance from the nearest ring. Scripts that asserted the old
+  count need the new one.
+- **Up to 6 passes** of a relative tolerance in place of 4: a point that goes to another route in a later pass
+  meets another cancellation factor and may need one more. `info["passes"]` says how many were used.
+- **Not changed:** the guard and the refusals (distances are those of the bands one by one, tested equal);
+  triangles, tetrahedra and segments; the tree; `far=`; the Cartesian 2D derivatives.
+
 ## 0.102.0 (field derivatives in another frame, and of an axisymmetric model at points anywhere in space)
 
 - **New: `FieldDerivatives.rotated(Q)`.** The same field and derivatives with components and derivative axes
@@ -651,7 +683,8 @@ memory of building it, is what a run does not fit in (cable project, request 11d
 
 ## 0.71.0 (bands near their axis as one expansion about the axis point; D39)
 
-- **Where it applies is decided per point and per axis**: where the shift from the axis point meets the working
+- **Where it applies is decided per point and per axis** (degree 200 and about 0.7 of the distance since
+  0.103.0; the numbers of this entry are those of 0.71.0): where the shift from the axis point meets the working
   tolerance within degree 64, which is up to about 0.35 to 0.4 of the distance from the axis to the nearest ring
   of that axis at order 8 and 0.6 at order 0 (C(9 + j, 9) theta^j has to fall below the working tolerance by j = 55). `info["points_by_axis_expansion"]` counts the point-axis
   pairs it took; the others go band by band at 100 times the cost. A map that straddles that distance has both

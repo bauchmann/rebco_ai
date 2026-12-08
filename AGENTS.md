@@ -9,7 +9,7 @@ map. It is checked by a test (`tests/unit/test_docs_examples.py`): the two examp
 
 ## What it is, and what it is not
 
-`rebco_ai` (0.102.0) computes screening currents, coupling currents, AC loss, field quality and heat transport in
+`rebco_ai` (0.103.0) computes screening currents, coupling currents, AC loss, field quality and heat transport in
 REBCO tapes, cables and magnets. Tapes are thin sheets (a stream function on a line in 2D, on a triangulated
 surface in 3D); the air is never meshed. Python, with compiled kernels (numba). SI units throughout.
 
@@ -25,7 +25,7 @@ The repository is public; no CERN account, no Kerberos and no VPN are needed.
 (A mirror outside CERN is planned; until its address is written here, the address below is the only one.)
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.102.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.103.0"
 ```
 
 To read the documentation and run the examples, clone it instead:
@@ -168,7 +168,7 @@ says whether something exists at all, with the test behind each entry.
 | field quality (harmonics b_n) of a magnet cross-section | A 2D screening-current model; Iron | `Model2D(aperture=dict(...))`, record `"C"`, `model.harmonics(x)` |
 | a yoke, permanent magnets (2D) | Iron; Permanent magnets | `em2d.iron.Iron`, `IronMesh`, `materials.bh.BHCurve`; a driver: `examples/pancake_in_iron_report.py` |
 | the field of a coil with prescribed currents, with iron | A coil as a source | `Model2D(source_only=True)`, `uniform_state`, `field_at` |
-| the field and its derivatives at points | The field and its derivatives to order 8 | `field_at`, `field_derivatives`; an axisymmetric model at 3D points: `field_derivatives_3d`; another frame: `.rotated(Q)` |
+| the field and its derivatives at points | The field and its derivatives to order 8 | `field_at`, `field_derivatives` (many points of an axisymmetric model are taken in clusters: fast on lines and grids); an axisymmetric model at 3D points: `field_derivatives_3d`; another frame: `.rotated(Q)` |
 | a discharge, a no-insulation winding, a circuit | Circuits with free currents | `Model2D.run_circuit`, `em2d.circuit` |
 | a finite tape, a plate, a coil end in 3D | 3D: thin sheets | `em3d.Model3D`, `rect_mesh`, `SurfaceMesh` |
 | a cable (stack, Roebel, CORC-like, striated) | 3D: thin sheets (cables) | `em3d.cables` |

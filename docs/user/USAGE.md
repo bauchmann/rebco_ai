@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.102.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.103.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -848,10 +848,16 @@ points in the meridian plane costs.
 - **Near a band's surface only the low orders can be had** (KNOWN_ISSUES): from one band length away every order
   is reached; closer, with the guard off, the high orders are reported as not reached. B itself is exact at any
   distance.
-- **Near the axis a map is cheap.** Up to about 0.35 of the way from the axis to the nearest winding at order 8
-  (0.6 at order 0) all bands of an axis are taken at once (an expansion about the axis point, DECISIONS D39): 0.4 ms per point for 2000 bands at
-  order 8. Further out every band is taken by itself, about 0.1 ms per band and point at order 8 on one core.
-  The switch is automatic; `axis_expansion=False` forces the second everywhere (the reference).
+- **Many points are cheap, on the axis and off it** (0.103.0, DECISIONS D39 and D45). Up to about 0.7 of the way
+  from the axis to the nearest winding, all bands of an axis are one series about a centre on the axis that
+  nearby points share. Further out the points are taken in clusters of the meridian plane: one expansion of all
+  bands about a cluster's centre, shifted to each point. A cluster needs 6 points within about a third of the
+  centre's distance from the nearest band, so a line or a grid of points is taken and a lone point near a winding
+  is not: that one goes band by band, about 0.1 ms per band and point at order 8 on one core. With 4572 bands
+  (a winding with iron) at order 8: 2000 points on a line through the bore in 7 s, 2000 scattered points in 42 s,
+  where band by band took 380 s. `info` counts what each route took (`points_by_axis_expansion`,
+  `points_by_cluster_expansion`). The switch is automatic; `cluster_expansion=False` leaves out the clusters,
+  `axis_expansion=False` both (every band by itself: the reference).
 - Threads: numba's (`NUMBA_NUM_THREADS`).
 
 ## Large models: compressed operators

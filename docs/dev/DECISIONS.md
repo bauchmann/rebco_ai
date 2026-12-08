@@ -751,3 +751,40 @@ now, also where they were file names of the research code in `MIGRATION_MAP.md`;
 materials reference takes the name of the research module on its command line. The shipped benchmarks keep their
 names (HTS14, the PSI stack, Pancake3D, SCSC, TEAM 7: D13). The history is not rewritten. On the history, asked
 2026-12-07 whether the names should go from it too: "Leave history".
+
+## D45. Bands off their axis: one expansion per cluster of points; the axis series to degree 200 (2026-12-08, B. Auchmann: "Yes, do it")
+A field-model session reported 209 s for 2283 points at order 8 on a solenoid with iron: beyond the reach of D39
+every band was integrated round the axis for every point. Proposed and agreed: one local expansion of all bands of
+an axis about the centre of a cluster of points, shifted exactly to each point, truncation bounded as in the
+tree. Built (`em3d.derivatives._band_seeds`, `_cluster_centres`, `_cluster_points`):
+1. **Clusters live in the meridian plane.** The field is axisymmetric, so a point is its (z, r) and an azimuth;
+   the centre's expansion is shifted in the plane and turned to the point's azimuth by a phase per order (and to
+   the fixed frame by one rotation per axis, 0.102.0). Points on a cylinder are a line of clusters.
+2. **Two seeds per degree, not a full tensor.** An expansion to degree 48 has 1225 coefficients, and the
+   azimuthal quadrature of each band for all of them would cost a centre as much as 40 points. The axial symmetry,
+   (x d/dy - y d/dx) s = 0, ties them together: about a point at the radius r_c,
+   s_(n+1)^(m+1) = -s_(n+1)^(m-1) - (2 m / r_c) s_n^m. Only s_n^0 and s_n^1 (the z-derivatives of B_z and B_r) are
+   integrated, by the quadrature of D35 with the two lowest orders of the kernel's recurrence; a centre costs
+   about 4 points. As in D39 the currents need no vector potential: everything is in the scalar channel.
+3. **The recurrence is not stable everywhere, and that is measured, not assumed.** It carries an error of degree n
+   into degree n + 1 with the factor 0.9 to 1.16 over r_c while the coefficients grow by 1 / D (D: the centre's
+   distance from the nearest band): no loss to degree 48 where D < 0.85 r_c, a factor 1.2 D / r_c per degree
+   beyond. The other direction (from m = n downwards) is worse where this one is good and no better where it is
+   bad. So each centre carries its error through the degrees (the seeds' tolerance, 1e-6 of the working one and no
+   less than 1e-14, times that growth) and uses the degree to which it stays below half the tolerance; points it
+   cannot serve stay with the bands one by one.
+4. **The band of radii this leaves is closed from the axis' side.** D39's series is now made in units of the
+   centre's distance, with the factorials of the shift taken together, to degree 200 in place of 64 (which
+   overflowed beyond 170): it reaches about 0.7 of the axis point's distance at order 8 in place of 0.35 to 0.4,
+   where D / r is 0.43. Its centres are shared along the axis (a tenth of the distance), so the series of all
+   rings is made once for many points.
+5. **The terms' size is taken at the point.** With shared centres an order that vanishes by symmetry at a point
+   does not vanish at its centre, so the size that the error bound is relative to is the shift of the terms in
+   absolute value to the point (D39 took the centre's ratio).
+6. *Rejected:* the full tensor at the centre by quadrature (40 points per centre: no gain for a line of points);
+   a z-line of seeds with interpolation in r (an interpolation error to control); extending the cluster's degree
+   beyond 48 (the cost of a centre and of a shift grow with its square, the reach only from 0.36 to 0.46).
+Measured (Mac, 6 threads, order 8, 4572 bands of a winding with iron, tol = 1e-8 relative to each order): 2000
+points on a line through the bore 7.1 s (band by band 19.4 s per 100 points), 2000 scattered points 42 s; against
+the bands one by one 2e-12 of an order's size where both reach it, and the orders 6 to 8 reached at 99 % of the
+points in place of 76 to 86 %.

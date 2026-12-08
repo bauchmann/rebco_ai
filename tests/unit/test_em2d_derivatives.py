@@ -396,9 +396,9 @@ def test_axis_expansion_against_every_band_by_itself():
     boundary data are), one of 2 m radius about a tilted axis through another origin. 60 points within 3 cm of
     the first axis, tol = 1e-8, orders 0 to 8: against every band by itself (``axis_expansion=False``, tol = 1e-11)
     the orders that both report as reached, 81 % of all, are within tol (measured 2e-11). A point at 0.1 m,
-    two thirds of the way to the inner winding, is beyond the expansion's degree and goes to the bands of that
-    axis one by one while the outer winding's axis still takes it: the result is the same. The expansion costs
-    about 6 rings per band and point (a recurrence each), where a band by itself takes some 70 kernel evaluations."""
+    two thirds of the way to the inner winding, was beyond the expansion while its degree stopped at 64; to
+    degree 200 it is within it (0.103.0). The points share centres on the axis, so the expansion costs less than
+    10 rings per band and point (a recurrence each), where a band by itself takes some 70 kernel evaluations."""
     nb_ = 200
     z1, z2 = np.linspace(-0.5, 0.5, nb_ + 1), np.linspace(-2.0, 2.0, nb_ + 1)
     k = np.arange(nb_)
@@ -415,9 +415,75 @@ def test_axis_expansion_against_every_band_by_itself():
     assert err < 1e-8 and n > 0.75 * r.valid.size
     assert reached_error(dv.field_derivatives(src, X[:2], order=ORDER, tol=1e-8, guard=0.0), ref_subset(ref, 2), 1e-8)[0] < 1e-8
     one = dv.field_derivatives(src, X, order=ORDER, tol=1e-8, guard=0.0, relative_to="sum")
-    assert one.info["points_by_axis_expansion"] == 2 * len(X) - 1 and one.info["kernel_evaluations"] < 10 * 2 * nb_ * len(X)
+    assert one.info["points_by_axis_expansion"] == 2 * len(X) and one.info["kernel_evaluations"] < 10 * 2 * nb_ * len(X)
     np.testing.assert_allclose(r.dmin, ref.dmin, rtol=1e-12)
     np.testing.assert_allclose(r.near, ref.near, rtol=1e-12)
+
+
+def test_band_seeds_against_the_band_expansion():
+    """The two seeds per degree of the scalar potential about an off-axis point (``_band_seeds``), for a conical
+    band with a current, a charge and charges on its end circles, against the full expansion of the same band
+    (``local3d.band_local``): s_n^0 = Re (a_y)_n^1 - Im (a_x)_n^1 + q terms, s_n^1 = -(a_y)_n^0 + q terms. Degrees 1
+    to 20 at tol = 1e-12, within 1e-10 of the terms' size (measured 2e-14): with the trapezoid rule round the axis,
+    where that size is the band's own, and for a centre at a tenth of the band's length with the Gauss panels,
+    where the terms of degree 20 cancel by 7e9 and the size says so."""
+    N, K, q, g1, g2 = 20, 2.0, 0.7, 0.3, -0.4
+    for rc, zc in ((0.8, 0.1), (1.0, 0.42)):
+        Wc, Wq, Wn = local3d.band_local(np.array([rc, 0.0, zc]), 0.3, 1.0, 0.5, 1.05, N, tol=1e-13)
+        i0, i1 = np.arange(N + 1) * (np.arange(N + 1) + 1) // 2, np.arange(N + 1) * (np.arange(N + 1) + 1) // 2 + 1
+        i1[0] = 0
+        s0 = K * (Wc[1][i1].real - Wc[0][i1].imag) + q * Wq[i0].real + g1 * Wn[0][i0].real + g2 * Wn[1][i0].real
+        s1 = -K * Wc[1][i0].real + q * Wq[i1].real + g1 * Wn[0][i1].real + g2 * Wn[1][i1].real
+        gx, gw, goff, rho = local3d.gauss_plan(N, 1e-12, 0)
+        b0, b1, a0, a1, t0 = (np.zeros(N + 1) for _ in range(5))
+        t1 = np.zeros(N + 1, complex)
+        n = dv._band_seeds(rc, zc, 0.3, 1.0, 0.5, 1.05, K, q, g1, g2, N, gx, gw, goff, rho, *local3d.band_plan(N, 1e-12), b0, b1, a0, a1, t0, t1)
+        assert n > 0 and np.all(a0[1:] >= np.abs(b0[1:]) * (1 - 1e-12))
+        assert np.all(np.abs(b0[1:] - s0[1:]) <= 1e-10 * a0[1:]) and np.all(np.abs(b1[1:] - s1[1:]) <= 1e-10 * a1[1:])
+        assert (a0[N] / abs(b0[N]) > 1e8) == (rc == 1.0)
+
+
+def test_cluster_expansion_against_every_band_by_itself():
+    """Off the axis the points are taken in clusters of their meridian plane: one expansion of all the bands of an
+    axis about the centre of a cluster (two seeds per degree by quadrature, the others by the recurrence of the
+    axial symmetry), shifted exactly to each point and turned to its azimuth. Two windings, 120 bands each: one
+    about z with a current that varies along it, a conical one about a tilted axis through another origin with a
+    charge on every band and on its end circles. 240 points at 0.77 to 0.93 of the inner winding's radius, at any
+    azimuth, orders 0 to 8.
+
+    One pass (tol = 1e-8 relative to the sum of the terms): against every band by itself at 1e-12 the error is
+    below tol of that sum in every order (measured 8e-14 at order 0 to 8e-11 at order 8). The outer winding's axis
+    takes every point, clusters take more than 100 of the 240 for the inner winding (the others have too few
+    neighbours this close to it and go to its bands one by one), and the kernel evaluations are a fifth. With the
+    tolerance relative to each order's value: the orders both report as reached are within tol, and the
+    expansions reach at least as many as the bands one by one (their terms are those of the scalar potential,
+    which cancel less than the vector potential's). Distances and the refusal are those of the bands one by one."""
+    nb_, n = 120, 240
+    z1 = np.linspace(-0.5, 0.5, nb_ + 1)
+    src = dv.Sources().add_bands(np.column_stack([z1[:-1], np.full(nb_, 0.3)]), np.column_stack([z1[1:], np.full(nb_, 0.3)]), K=1e5 * (1 + 0.3 * np.cos(7 * z1[:-1])))
+    src = src + dv.Sources().add_bands(np.column_stack([z1[:-1], np.full(nb_, 0.45)]), np.column_stack([z1[1:], np.full(nb_, 0.47)]), K=2e4, charge=3e3 * np.sin(5 * z1[:-1]),
+                                       rings=10.0 * np.column_stack([z1[:-1], -z1[:-1]]), origin=(0.01, 0.0, 0.02), axis=(0.02, -0.01, 1.0))  # fmt: skip
+    rng = np.random.default_rng(0)
+    r, z, ph = rng.uniform(0.23, 0.28, n), rng.uniform(-0.3, 0.3, n), rng.uniform(0.0, 2.0 * np.pi, n)
+    X = np.column_stack([r * np.cos(ph), r * np.sin(ph), z])
+    ref = dv.field_derivatives(src, X, order=ORDER, tol=1e-12, guard=0.0, relative_to="sum", axis_expansion=False)
+    one = dv.field_derivatives(src, X, order=ORDER, tol=1e-8, guard=0.0, relative_to="sum")
+    for k in range(ORDER + 1):
+        err = np.abs(one.coef[:, :, k * k : (k + 1) ** 2] - ref.coef[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) / ref.sum_abs[:, k]
+        assert err.max() < 1e-8, (k, err.max())
+    assert one.info["points_by_cluster_expansion"] > 100 and one.info["points_by_axis_expansion"] == n
+    assert one.info["kernel_evaluations"] < 0.3 * ref.info["kernel_evaluations"]
+    assert "points_by_cluster_expansion" not in dv.field_derivatives(src, X[:20], order=2, tol=1e-6, guard=0.0, relative_to="sum", cluster_expansion=False).info
+    np.testing.assert_allclose(one.dmin, ref.dmin, rtol=1e-12)
+    np.testing.assert_allclose(one.near, ref.near, rtol=1e-12)
+    refv = dv.field_derivatives(src, X[:80], order=ORDER, tol=1e-11, guard=0.0, axis_expansion=False)
+    rv = dv.field_derivatives(src, X[:80], order=ORDER, tol=1e-8, guard=0.0)
+    err, m = reached_error(rv, refv, 1e-8)
+    assert err < 1e-8 and m > 0.25 * rv.valid.size
+    assert (rv.error_bound <= 1e-8).sum() >= (dv.field_derivatives(src, X[:80], order=ORDER, tol=1e-8, guard=0.0, axis_expansion=False).error_bound <= 1e-8).sum()
+    g = dv.field_derivatives(src, X, order=ORDER, tol=1e-8, relative_to="sum")  # with the guard: refused where the bands one by one refuse
+    gr = dv.field_derivatives(src, X, order=ORDER, tol=1e-8, relative_to="sum", axis_expansion=False)
+    assert np.array_equal(g.valid, gr.valid) and not g.valid.all()
 
 
 def ref_subset(r, n):
