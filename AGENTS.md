@@ -9,7 +9,7 @@ map. It is checked by a test (`tests/unit/test_docs_examples.py`): the two examp
 
 ## What it is, and what it is not
 
-`rebco_ai` (0.103.0) computes screening currents, coupling currents, AC loss, field quality and heat transport in
+`rebco_ai` (0.103.1) computes screening currents, coupling currents, AC loss, field quality and heat transport in
 REBCO tapes, cables and magnets. Tapes are thin sheets (a stream function on a line in 2D, on a triangulated
 surface in 3D); the air is never meshed. Python, with compiled kernels (numba). SI units throughout.
 
@@ -22,11 +22,19 @@ surface in 3D); the air is never meshed. Python, with compiled kernels (numba). 
 ## Install
 
 The repository is public; no CERN account, no Kerberos and no VPN are needed.
-(A mirror outside CERN is planned; until its address is written here, the address below is the only one.)
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.103.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.103.1"
 ```
+
+The same code, with the same tags, is mirrored at https://github.com/bauchmann/rebco_ai for use outside CERN:
+
+```bash
+pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.103.1"
+```
+
+The mirror is one-way: nothing is committed there and no pipeline runs there. Issues and merge requests go to
+gitlab.cern.ch/auchmann/rebco_ai.
 
 To read the documentation and run the examples, clone it instead:
 

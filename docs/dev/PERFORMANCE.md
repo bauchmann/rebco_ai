@@ -1618,3 +1618,11 @@ at a tight tolerance. A centre of a cluster costs about as much as 4 such points
 Accuracy against the bands one by one: 2e-12 of an order's size where both reach the tolerance (first case),
 8e-11 of the sum of the terms at order 8 in the unit test; the orders 6 to 8 are reached at 99 % of the line's
 points, 76 to 86 % before.
+
+## The striated sheet's coupling time constant in the time domain (2026-12-08, 0.103.1)
+
+SCSC cable, five macro columns (1440 triangles, 576 unknowns, dense), 0.15 mT, BDF2 at 160 steps per cycle, two
+and a quarter cycles per frequency: 32 s per frequency on the Mac (6 threads); 8 columns about 4 times, 10
+columns about 7 times that. The resolved model's whole sweep of 13 frequencies in the frequency domain
+(`em3d.ac`, 14 112 triangles, compressed) is the reference and is not recomputed. There is no old code to
+compare with. Numbers: ANISOTROPIC_SHEET.md section 23.

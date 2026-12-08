@@ -1,4 +1,4 @@
-"""Regenerate em2d_iron_reference.json from the OLD code (github.com/bauchmann/rebco_ai, sc2d/iron.py and
+"""Regenerate em2d_iron_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private, sc2d/iron.py and
 Model2D with iron=): FEM-BEM iron in both metrics, static solves and time-dependent runs.
 
     python make_em2d_iron_reference.py /path/to/old/rebco_ai

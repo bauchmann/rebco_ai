@@ -1,4 +1,4 @@
-"""Regenerate em3d_contact_reference.json from the OLD code (github.com/bauchmann/rebco_ai,
+"""Regenerate em3d_contact_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private,
 striation/surfT_contact.py: MultiSheet + ramp_multi, exact mortar): a copper strip under two superconducting
 filaments, in resistive contact with both, on non-matching meshes, in a perpendicular field ramp.
 

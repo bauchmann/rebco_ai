@@ -1,4 +1,4 @@
-"""Regenerate thermal_reference.json from the OLD code (github.com/bauchmann/rebco_ai, striation/heatfem.py,
+"""Regenerate thermal_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private, striation/heatfem.py,
 heat_iface.py, heatmat.py): 2D heat conduction, Cartesian and axisymmetric, with every ingredient at once.
 
     python make_thermal_reference.py /path/to/old/rebco_ai

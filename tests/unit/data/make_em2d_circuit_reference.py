@@ -1,4 +1,4 @@
-"""Regenerate em2d_circuit_reference.json from the OLD code (github.com/bauchmann/rebco_ai, sc2d): steps with
+"""Regenerate em2d_circuit_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private, sc2d): steps with
 free circuit currents (``step_circ``, ``step_net``) in both metrics.
 
     python make_em2d_circuit_reference.py /path/to/old/rebco_ai

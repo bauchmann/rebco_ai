@@ -1,4 +1,4 @@
-"""Regenerate em3d_meander_reference.json from the OLD code (github.com/bauchmann/rebco_ai): the meshes of
+"""Regenerate em3d_meander_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private): the meshes of
 meander-striated tapes (``striation/meander_mesh.py``: ``meander_tape``), three filaments and one, nodes,
 triangles and the filament flag per triangle.
 

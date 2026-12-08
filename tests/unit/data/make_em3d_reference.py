@@ -1,4 +1,4 @@
-"""Regenerate em3d_reference.json from the OLD code (github.com/bauchmann/rebco_ai, striation/surfT.py): the
+"""Regenerate em3d_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private, striation/surfT.py): the
 dense 3D stream-function solver on a small flat strip in a perpendicular field ramp, and a bent one.
 
     python make_em3d_reference.py /path/to/old/rebco_ai

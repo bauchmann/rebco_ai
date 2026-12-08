@@ -1,4 +1,4 @@
-"""Regenerate em3d_mixed_reference.json from the OLD code (github.com/bauchmann/rebco_ai, striation/ec3d_op.py:
+"""Regenerate em3d_mixed_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private, striation/ec3d_op.py:
 MixedOp): the inductance of a sheet and a volume conductor together, with and without a mirror image.
 
     python make_em3d_mixed_reference.py /path/to/old/rebco_ai /path/to/new/rebco_ai/src

@@ -1,4 +1,4 @@
-"""Regenerate kernels_tri3d_reference.json from the OLD code (github.com/bauchmann/rebco_ai, striation):
+"""Regenerate kernels_tri3d_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private, striation):
 the near-field Galerkin integrals of ``nearfield_nb`` on a small random mesh.
 
     python make_kernels_tri3d_reference.py /path/to/old/rebco_ai

@@ -1,4 +1,4 @@
-"""Regenerate em3d_strand_reference.json from the OLD code (github.com/bauchmann/rebco_ai): endless cables whose
+"""Regenerate em3d_strand_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private): endless cables whose
 tapes are joined at the cable's ends (``surfT_pc.StrandProblem(connection="parallel")`` with ``run_strands``),
 in a transverse AC field and with a transport current at once. One layer of three striated tapes, and two
 layers of two tapes with opposite helicity (``corcN.corc_layer_mesh``, assembled as ``cable_layers.build_layers``

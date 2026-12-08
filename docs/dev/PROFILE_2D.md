@@ -6,7 +6,7 @@ which already includes a measured comparison with Rat's MLFMM. Rat has no 2D cod
 
 ## Setup
 
-- Old code at github.com/bauchmann/rebco_ai commit 291f50c, unmodified, run by `profile_2d/prof2d.py` under
+- Old code at github.com/bauchmann/rebco_ai_archived (private) commit 291f50c, unmodified, run by `profile_2d/prof2d.py` under
   cProfile. Raw output in `profile_2d/`.
 - MacBook Pro, Apple M5 Pro (6 performance + 12 efficiency cores), 24 GB. Python 3.15, numpy 2.5 on Apple
   Accelerate, scipy 1.18. Thread counts left at their defaults.

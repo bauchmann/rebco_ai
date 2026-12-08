@@ -1,4 +1,4 @@
-"""Regenerate em3d_volume_reference.json from the OLD code (github.com/bauchmann/rebco_ai, striation/volT.py): the
+"""Regenerate em3d_volume_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private, striation/volT.py): the
 volume eddy-current operators on a small plate with a hole, meshed in a structured way (the same nodes and
 tetrahedra are built by ``em3d.volume.box_tets``), and their modal response to a field step.
 

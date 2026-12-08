@@ -5,6 +5,10 @@
 built, what was found and what is still missing. Sections 1 to 9 are the proposal as it was agreed, with two
 corrections marked where they apply.
 
+**What it is validated for (2026-12-08, section 22): the loss of a ramp, and nothing else yet.** Not the loss on a
+plateau, not the drift of the field on a plateau, not field quality. Do not take a field error or a decay from
+this model until section 22 says the plateau behaviour has been shown.
+
 Background: section R2 of `homogenisation_corc_proposal_main.md` (shared notes of the coordinating session) and
 `rebco_cable/docs/HOMOGENISATION.md`. Cable definitions and cable studies stay in `rebco_cable` (D24); what is
 described here is a sheet law and a region type of `Model3D`, usable for any striated tape.
@@ -314,9 +318,9 @@ and `tests/reference/test_striated_scsc.py`. The resolved benchmark: 14 112 tria
 
 Within the 3 % asked for with BDF2 at every mesh; Euler's own book of the loss is 3.1 % low at 160 steps (the
 resolved number is a trapezoid sum). The loss rises towards the resolved one with the columns across.
-**Not done of case C: the coupling time constant** (asked to 10 %). It needs the small-signal frequency response
-(`em3d.ac`), which the macro model does not have; a time-domain run at 0.15 mT over a sweep of frequencies would
-give it and has not been made.
+**The coupling time constant of case C** (asked to 10 %) was not done in 0.77.0: the macro model has no
+small-signal frequency response (`em3d.ac`). Done in the time domain in 0.103.1: section 23 (-4 %, with 16 % too
+little coupling loss).
 
 The dense macro model at 1296 unknowns takes 227 s: its Newton matrix on (unknowns + triangles) is factorised
 densely at every iteration. That, not the cells, is the cost; the compressed path of section 12 is the remedy
@@ -549,7 +553,65 @@ steps, toolkit 0.95.0. Sheet: 5 columns, 2321 unknowns, toolkit 0.91.0.
   reference's. Two per filament are 1 % low on the first ramp but 8.5 to 9.5 % low on every later one, where the
   transport current redistributes between the layers. The warning of section 20 (check the reference's
   resolution) is stronger over a cycle than on a first ramp.
-- **Still open:** on the plateaus the sheet is +11 to 13 % (flat tops) and +27 % (injection) against 8 per
-  filament; they are 0.6 % of the cycle's loss. Eight per filament are not converged in the transport part
+- **Still open, and not small in what it means (section 22):** on the plateaus the sheet is +11 to 13 % (flat
+  tops) and +27 % (injection) against 8 per filament. They are 0.6 % of the cycle's loss, which is a statement
+  about the loss and about nothing else. Eight per filament are not converged in the transport part
   either (section 20). Five layers have no refined reference (+8.7 % in cycle 2 against two per filament, with
   the same pattern per phase as three layers had).
+
+
+## 22. What the sheet is validated for, and what it is not (owner, 2026-12-08)
+
+The owner on the plateau numbers of section 21: "if plateau losses are relatively high, that means field errors
+and field drifts are also not accurately described, and those really matter on the plateau, so should we take
+that plateau error more seriously?" Yes.
+
+- **Validated: the loss of a ramp.** +0.4 to 1.0 % against eight elements per filament on the cable project's case
+  (three layers, transport current, uniform field to 13.44 T), -2.6 % on the SCSC cable at 50 mT.
+- **Not validated: the loss on a plateau** (+11 to 13 % on the flat tops, +27 % at injection), **the drift of the
+  magnetisation and of the field on a plateau, and field quality.** The loss on a plateau is what the currents
+  dissipate while they relax, so an error of 11 to 27 % in it is an error of that order in how fast or how far
+  they relax, and the field of those currents is the field error. "0.6 % of the cycle" weighs the plateaus by
+  their share of the LOSS. For field quality the plateaus are where the magnet is used, and they weigh
+  everything.
+- What a plateau tests and a ramp does not: the decay of the coupling currents between filaments through the
+  grooves (the coupling time constant), and the creep of the filaments' own currents with the macro field at
+  rest. The first is section 23 (the time constant is right to 4 %; the amount of coupling loss is 10 to 16 %
+  low). The second is being compared by the cable project (magnetisation and its drift
+  on the plateaus, sheet against eight per filament); its result will be recorded here.
+
+## 23. Case C, the coupling time constant: right to 4 %, with 10 to 16 % too little coupling loss (0.103.1)
+
+The item of section 14 that was left open. The sheet has no frequency-domain form, so it is run in the time
+domain: the SCSC cable in Bx = 0.15 mT sin(2 pi f t) at seven frequencies from 1.4 to 91 kHz, BDF2 at 160 steps
+per cycle, the loss of the second cycle after a quarter period, fitted to a Debye curve
+(`docs/dev/profile_3d/striated_scsc_tau.py`; `tests/reference/test_striated_scsc.py`). The reference is the
+resolved model's small-signal response (`em3d.ac`, superconductors as perfect conductors): 14.0 us and a
+geometry factor 4 mu0 Q_peak / B^2 of 3.61e-5 m^2 (the measurement: 14 us, on which the grooves' resistance is
+calibrated, and 3.4e-5 m^2).
+
+| Macro columns across a tape of 10 filaments | tau | against resolved | geometry factor | against resolved |
+|---|---|---|---|---|
+| 5 (7 frequencies) | 13.44 us | -4.0 % | 3.03e-5 m^2 | -16 % |
+| 8 (3 frequencies about the peak) | 13.64 us | -2.6 % | 3.20e-5 m^2 | -11 % |
+| 10, one per filament (3 frequencies) | 13.65 us | -2.5 % | 3.26e-5 m^2 | -10 % |
+
+- **The time constant is within the 10 % asked, at every mesh.** The seven points lie on one Debye curve to
+  0.3 %: the sheet has one coupling mode with the right decay rate.
+- **The amount of coupling loss is 10 to 16 % low**, and it comes up only slowly with the columns across (the
+  increments are 0.17e-5 from 5 to 8 columns and 0.06e-5 from 8 to 10): one column per filament is still 10 %
+  low, so this is not only the macro mesh. It is not the time step (320 steps per cycle: 13.43 us, 3.02e-5), not
+  the amplitude (0.3 mT: 13.44 us, 3.02e-5, so the loss goes as B^2 and the filaments' own loss plays no part),
+  not the mesh along the tape (96 in place of 48: 13.45 us, 3.03e-5), and the second cycle is settled (the third
+  differs by less than 1e-4 at the peak; the first by 0.3 %).
+- **Not explained.** Candidates, none tested: the cell of an edge filament (the blend of the periodic and the
+  isolated kernel, section 14), which is where the coupling currents of a tape turn; the macro sheet's current
+  across the filaments being constant per macro triangle; and the reference's own mesh (four elements per
+  filament; its geometry factor is 6 % above the measured one, its time constant is calibrated).
+- **What this says about the plateaus (section 22), and what it does not.** The linear decay of the coupling
+  currents between filaments is right to 4 %, so the +11 to 27 % of plateau loss on the cable project's cycle is
+  not a wrong coupling time constant. Too little coupling current by 10 to 16 % has the opposite sign of that
+  plateau error and does not explain it either. The plateau error is then in the filaments' own relaxation with
+  the macro field at rest (the cell), or in how the two couple at large amplitude: that is what the cable
+  project's comparison of the magnetisation and its drift will show. Until then section 22 stands.
+- Cost: 32 s per frequency (two and a quarter cycles, 360 steps) on the dense macro model of 576 unknowns.

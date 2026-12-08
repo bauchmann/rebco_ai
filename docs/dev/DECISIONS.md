@@ -4,7 +4,7 @@ Each entry: what was decided, by whom, when, and why. Do not delete superseded e
 
 ## D1 — Repository (2026-11-24, B. Auchmann)
 The refactored code is its own repository, gitlab.cern.ch/auchmann/rebco_ai, checked out at
-`~/Documents/rebco_ai/code`, inside the old research repository (github.com/bauchmann/rebco_ai), which
+`~/Documents/rebco_ai/code`, inside the old research repository (github.com/bauchmann/rebco_ai_archived since 2026-12-08: private and archived; the name bauchmann/rebco_ai is to be a mirror of THIS repository), which
 ignores `code/`. Development happens on the Mac. lxplus/HTCondor is for production runs and GPU work.
 The old code stays where it is, read-only, as the reference.
 

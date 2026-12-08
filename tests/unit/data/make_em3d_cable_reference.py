@@ -1,4 +1,4 @@
-"""Regenerate em3d_cable_reference.json from the OLD code (github.com/bauchmann/rebco_ai): a small helical cable
+"""Regenerate em3d_cable_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private): a small helical cable
 of striated tapes (``striation/cable_mesh.scsc_cable``) on ``surfT_img.Problem`` with periodic images, one
 period of a transverse AC field with ``run_waveform``.
 

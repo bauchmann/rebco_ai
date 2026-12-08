@@ -1,4 +1,4 @@
-"""Regenerate em2d_reference.json from the OLD code (github.com/bauchmann/rebco_ai, sc2d).
+"""Regenerate em2d_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private, sc2d).
 
     python make_em2d_reference.py /path/to/old/rebco_ai
 

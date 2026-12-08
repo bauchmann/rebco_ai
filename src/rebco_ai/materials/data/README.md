@@ -30,7 +30,7 @@ as above; MD5 matched figshare.
 ## `fits/` — our fits to dataset 13708690
 
 Derived from the SuperOx dataset above (CC BY 4.0, attribution as above). Produced by the old code at
-commit 6a8a4fa (github.com/bauchmann/rebco_ai, 2026-10-08):
+commit 6a8a4fa (github.com/bauchmann/rebco_ai_archived, private, 2026-10-08):
 
 | File | Produced by | Content |
 |---|---|---|

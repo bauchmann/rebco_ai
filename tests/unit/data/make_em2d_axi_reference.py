@@ -1,4 +1,4 @@
-"""Regenerate em2d_axi_reference.json from the OLD code (github.com/bauchmann/rebco_ai, sc2d): the ring kernels
+"""Regenerate em2d_axi_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private, sc2d): the ring kernels
 (without the double layer, which is ported with the iron) and the axisymmetric branch of Model2D.
 
     python make_em2d_axi_reference.py /path/to/old/rebco_ai

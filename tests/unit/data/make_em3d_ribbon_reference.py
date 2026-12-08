@@ -1,4 +1,4 @@
-"""Regenerate em3d_ribbon_reference.json from the OLD code (github.com/bauchmann/rebco_ai): the meshes of a
+"""Regenerate em3d_ribbon_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private): the meshes of a
 stack and of Roebel cables of 3 and 4 strands (``striation/roebel_mesh.py``: ``stack_cable``, ``roebel_paths``,
 ``ribbon_strands``, ``ribbon_tdir``), nodes, triangles and strand directions.
 

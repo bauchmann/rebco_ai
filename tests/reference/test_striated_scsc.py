@@ -45,6 +45,44 @@ def test_scsc_cable_loss_with_filament_cells():
 
 
 @pytest.mark.reference
+def test_scsc_coupling_time_constant_with_filament_cells():
+    """The coupling currents between the filaments of the sheet, in the linear regime: the SCSC cable with five
+    macro columns in Bx = 0.15 mT sin(2 pi f t) at half, once and twice the frequency of the resolved model's
+    peak, BDF2 at 160 steps per cycle, the loss of the second cycle after a quarter period, fitted to a Debye
+    curve. The sheet has no frequency-domain form, so this is a time-domain run (96 s on an M3 Max).
+
+    The reference is NOT recomputed: the resolved model's small-signal response (``em3d.ac``; KNOWN_ISSUES 0.35.0)
+    has tau = 14.0 us and the geometry factor 4 mu0 Q_peak / B^2 = 3.61e-5 m^2.
+    The time constant was asked to 10 %: measured 13.44 us, -4 %. The geometry factor is 16 % LOW (3.03e-5), which
+    is a finding and not a tolerance met: it is asserted within 20 % so that the test says what the sheet does,
+    and both numbers are held to 2 % of what was measured so that a change of either is seen. With 8 and 10
+    columns: 13.64 and 13.65 us, 3.20e-5 and 3.26e-5 (ANISOTROPIC_SHEET.md section 23). The points of seven
+    frequencies lie on one Debye curve to 0.3 %; the three here determine its two numbers."""
+    from rebco_ai.em3d import MU0
+    from rebco_ai.em3d.ac import debye_fit
+
+    s = scsc.SAMPLES[None]
+    wf, wg = s["wf"], s["wg"]
+    W = scsc.N_FILAMENTS * wf + (scsc.N_FILAMENTS - 1) * wg
+    mesh, info = helical_tapes(R=scsc.RADIUS, pitch=scsc.PITCH, ntape=scsc.N_TAPES, nfil=1, wf=W, wg=0.0, cf=5, cg=1, ns=48)
+    model = Model3D(mesh, PowerLaw(KcConst(scsc.kc()), n=scsc.N_VALUE, Ec=scsc.EC), images=periodic_images(info["period"], 3, axis=2))
+    cells, index = cells_across(info["across"], info["across_width"], W, wf, wg)
+    B, freqs, Q = 0.15e-3, [5684.0, 11368.0, 22736.0], []
+    for f in freqs:
+        ss = StriatedSheet(model, cells, info["direction"], scsc.kc(), n=scsc.N_VALUE, Ec=scsc.EC, R_groove=scsc.GROOVE_SHEET_RESISTANCE, index=index, scheme="bdf2")
+        Bf = lambda t, f=f: np.array([B * np.sin(2 * np.pi * f * t), 0.0, 0.0])
+        ss.run(Bf, 1.25 / f, 1.0 / (160 * f))
+        q0 = ss.Q
+        ss.run(Bf, 2.25 / f, 1.0 / (160 * f))
+        assert ss.stats["cell_fail"] == 0
+        Q.append((ss.Q - q0) / info["period"])
+    Qp, tau = debye_fit(freqs, Q)
+    A = 4.0 * MU0 * Qp / B**2
+    assert tau == pytest.approx(14.0e-6, rel=0.10) and tau == pytest.approx(13.44e-6, rel=0.02)
+    assert A == pytest.approx(3.61e-5, rel=0.20) and A == pytest.approx(3.03e-5, rel=0.02)
+
+
+@pytest.mark.reference
 def test_two_helical_layers_with_transport_current():
     """Two layers of three striated tapes each (five filaments of 0.392 mm, grooves of 10 um and 2.6e-4 ohm, pitch
     20 mm, alternating helicity, all tapes joined at the ends), a transverse field ramped to 5 mu0 Kc and the

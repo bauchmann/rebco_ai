@@ -1,4 +1,4 @@
-"""Regenerate materials_reference.json from the OLD code (github.com/bauchmann/rebco_ai).
+"""Regenerate materials_reference.json from the OLD code (github.com/bauchmann/rebco_ai_archived, private).
 
     python make_materials_reference.py /path/to/old/rebco_ai NAME
 
