@@ -15,7 +15,7 @@ import numpy as np
 
 from .mesh import rect_mesh
 
-__all__ = ["cylinder", "spiral_winding", "turn_coordinate"]
+__all__ = ["cylinder", "racetrack_winding", "spiral_winding", "turn_coordinate"]
 
 
 def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, theta0=0.0, region=None):
@@ -44,6 +44,75 @@ def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, thet
     mesh = rect_mesh(z, th, transform=wind, region=reg)
     s = turn_coordinate(mesh.p, r_in, pitch)
     return mesh, dict(s=s, s_tri=s[mesh.t].mean(axis=1), pitch=pitch, turns=turns, r_in=r_in, z0=z0, height=height, ccw=ccw)
+
+
+def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z, z0=0.0, ccw=True, region=None):
+    """A spiral racetrack pancake as a ``SurfaceMesh``: per turn two straights of length ``straight`` along x and
+    two half circles about (-+ straight / 2, 0), wound outwards from the radius r_in + pitch / 2 by ``pitch`` per
+    turn. The distance from the path's centre line grows linearly along the turn (each stretch by its share of
+    the turn's length at the winding's mean radius), so that a turn lies one pitch from the next all the way
+    round and the sheet's contact with itself is that of ``spiral_winding``. n_arc elements per half circle,
+    n_straight per straight, n_z across the tape's height; the count of elements along the tape is
+    round(turns x (2 n_arc + 2 n_straight)).
+    ccw, region, z0: as ``spiral_winding`` (the first turn starts at (straight / 2, r, z) and runs towards -x).
+    With straight = 0 and n_straight = 0 it is ``spiral_winding(theta0=pi / 2)`` with n_az = 2 n_arc.
+    Returns the mesh and a dict: the turn coordinate of every node (``s``) and triangle (``s_tri``), the length
+    along the tape from its inner end at every triangle (``length_tri``, m), the stretch of the turn a triangle
+    is on (``stretch_tri``: 0 and 2 the straights at +y and -y, 1 and 3 the half circles at -x and +x), and the
+    winding's numbers."""
+    if straight < 0.0 or n_arc < 1 or (straight > 0.0) != (n_straight > 0):
+        raise ValueError("racetrack_winding: n_arc >= 1, and n_straight > 0 exactly when straight > 0")
+    r_mean = r_in + 0.5 * pitch * (turns + 1.0)
+    per = 2.0 * straight + 2.0 * np.pi * r_mean
+    # one turn: the nodes' share of the turn (u, 0 .. 1) and what they are on
+    seg_n = [n_straight, n_arc, n_straight, n_arc]
+    seg_u = np.array([straight, np.pi * r_mean, straight, np.pi * r_mean]) / per
+    u1, st1 = [], []
+    u0 = 0.0
+    for k in range(4):
+        u1 += list(u0 + seg_u[k] * np.arange(seg_n[k]) / max(seg_n[k], 1))
+        st1 += [k] * seg_n[k]
+        u0 += seg_u[k]
+    n_turn = len(u1)
+    nth = round(turns * n_turn)
+    idx = np.arange(nth + 1)
+    q = idx // n_turn + np.array(u1)[idx % n_turn]  # the turn coordinate of the nodes along the tape
+    stretch = np.array(st1)[idx[:-1] % n_turn]
+    ub = np.concatenate([[0.0], np.cumsum(seg_u)])
+    z = np.linspace(z0, z0 + height, n_z + 1)
+    sgn = 1.0 if ccw else -1.0
+
+    def centre_line(qq):
+        rho = r_in + 0.5 * pitch + pitch * qq
+        u = qq - np.floor(qq + 1e-12)
+        k = np.clip(np.searchsorted(ub, u + 1e-12, side="right") - 1, 0, 3)
+        w = (u - ub[k]) / np.where(seg_u[k] > 0.0, seg_u[k], 1.0)  # 0 .. 1 along the stretch
+        x = np.where(k == 0, 0.5 * straight - w * straight, np.where(k == 2, -0.5 * straight + w * straight, 0.0))
+        ang = np.where(k == 1, 0.5 * np.pi + w * np.pi, np.where(k == 3, -0.5 * np.pi + w * np.pi, 0.0))
+        cx = np.where(k == 1, -0.5 * straight, 0.5 * straight)
+        arc = (k == 1) | (k == 3)
+        X = np.where(arc, cx + rho * np.cos(ang), x)
+        Y = np.where(arc, rho * np.sin(ang), np.where(k == 0, rho, -rho))
+        return X, sgn * Y
+
+    def wind(pq):
+        X, Y = centre_line(pq[:, 1])
+        return np.column_stack([X, Y, pq[:, 0]])
+
+    reg = None
+    if region is not None:
+        sc = 0.5 * (q[:-1] + q[1:])
+        zc = (0.5 * (z[:-1] + z[1:]) - z0) / height
+        reg = np.array([[int(region(s_, u_)) for u_ in zc] for s_ in sc])
+    mesh = rect_mesh(z, q, transform=wind, region=reg)
+    s = np.repeat(q, n_z + 1)
+    # length along the tape at the nodes' stations, from the polyline of the centre line
+    X, Y = centre_line(q)
+    L = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(X), np.diff(Y)))])
+    Ln = np.repeat(L, n_z + 1)
+    cell = np.repeat(np.arange(nth), 2 * n_z)  # rect_mesh: the triangles row by row along the tape
+    return mesh, dict(s=s, s_tri=s[mesh.t].mean(axis=1), length_tri=Ln[mesh.t].mean(axis=1), stretch_tri=stretch[cell], pitch=pitch, turns=turns, r_in=r_in,
+                      straight=straight, z0=z0, height=height, ccw=ccw, length=float(L[-1]), elements_per_turn=n_turn)  # fmt: skip
 
 
 def turn_coordinate(p, r_in, pitch):

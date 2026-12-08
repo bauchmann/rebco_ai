@@ -1,0 +1,129 @@
+"""A racetrack coil with turn-to-turn contact and a local heat pulse: the yardstick for meshes and elements of
+the quench models.
+
+Not a magnet and not a conductor: a generic case, made to be cheap and to have every piece of a quench in a
+winding with turn-to-turn contact in it (DECISIONS D46, docs/dev/QUENCH_YARDSTICK.md).
+
+  * one spiral racetrack pancake (``em3d.windings.racetrack_winding``): inner radius 20 mm, straights of 60 mm,
+    12 turns of a tape 4 mm x 100 um, 10 um between the wraps; 3 m of tape, a winding 1.3 mm thick;
+  * the tape: 10 um of copper (RRR 50) and 90 um of Hastelloy share the heat; a power law (n = 25) in parallel
+    with the copper (``materials.sheet.Stabilised``); the critical current a Kim law in the field of the coil
+    itself, linear in temperature from 4.2 K to zero at 85 K. The Kim law's numbers are chosen for this case
+    (1000 A in zero field, halved at 0.2 T; the coil's own critical current is then about 410 A): a law with the
+    right shape, NOT a fit of any tape;
+  * turn-to-turn contact through the 10 um, thermally stainless steel; no cooling (adiabatic to the outside);
+  * terminals: electrodes that touch the whole outer turn ('in') and the whole inner turn ('out', grounded)
+    through a soldered layer (1e-10 ohm m^2);
+  * protocol: the current is ramped in ``T_RAMP`` and held to ``T_OPEN``, slowly enough for the radial currents of
+    the charge to die out without warming the coil much (it is at 12 K then at 320 A); at ``T_OPEN`` a heater puts
+    its energy within ``T_HEATER`` into ``HEATER_LENGTH`` of the inner turn in the middle of the half circle at
+    -x, where the field is highest.
+
+Three variants (``VARIANTS``), because no single case shows everything, and none has a front that travels far
+(QUENCH_YARDSTICK.md has the runs and why):
+
+  "open"       the case as it was asked for: turn-to-turn contact of 1e-8 ohm m^2, 320 A, 1 J, and at ``T_OPEN``
+               the supply is taken to zero within ``T_SWITCH`` (open circuit: the current can only close through
+               the contacts). The coil discharges in 0.3 s and the current steps round the warm patch through
+               the neighbouring turns: the patch stays at 44 K. Converged on 3840 triangles.
+  "held"       contact of 1e-6 ohm m^2 and the supply stays at 320 A: once the patch is normal the current leaves
+               the spiral and crosses the winding through its contacts, every turn warms, and a hot spot of
+               250 K stands at the heater after 0.2 s. The variant that is sensitive to the mesh along the tape.
+  "insulated"  contact of 1e-4 ohm m^2, the supply stays at 200 A (half the coil's critical current), 5 J: the
+               classical hot spot, a wedge through all turns, 350 K after 60 ms.
+
+What is looked at (``observables``): the hottest temperature, the voltage between the terminals, the field at
+the centre (the current that still flows along the tape), and the two ends of the stretch of the inner turn
+that is above ``T_FRONT``.
+"""
+
+import numpy as np
+
+from ..em3d import Model3D
+from ..em3d.quench import Conduction
+from ..em3d.windings import racetrack_winding
+from ..materials import thermal as HM
+from ..materials.critical_current import KcKim, KcLinearT
+from ..materials.sheet import Stabilised
+
+GEOMETRY = dict(r_in=20e-3, straight=60e-3, t_tape=100e-6, t_contact=10e-6, height=4e-3, turns=12)
+T_CU, T_HASTELLOY, RRR = 10e-6, 90e-6, 50.0
+T_START, T_CRITICAL, N_VALUE = 4.2, 85.0, 25.0
+IC_ZERO_FIELD, B_HALF = 1000.0, 0.2  # A at 20 K without field; the field (T) at which the Kim law has halved it
+# turn-to-turn contact (ohm m^2), whether the supply stays on after T_OPEN, the current (A) and the heater's energy (J)
+VARIANTS = dict(open=dict(rho_contact=1e-8, held=False, I=320.0, energy=1.0), held=dict(rho_contact=1e-6, held=True, I=320.0, energy=1.0),
+                insulated=dict(rho_contact=1e-4, held=True, I=200.0, energy=5.0))
+RHO_CONTACT = VARIANTS["open"]["rho_contact"]
+T_FRONT = 0.5 * (4.2 + 85.0)  # K: above it a triangle counts as normal (half-way from the start to the critical temperature)
+RHO_TERMINAL = 1e-10  # ohm m^2, under the terminals (soldered: they are not to heat the coil while it is charged)
+I0 = 320.0  # A
+T_RAMP, T_OPEN, T_SWITCH = 3.0, 4.0, 1e-3
+T_HEATER, HEATER_ENERGY, HEATER_LENGTH = 5e-3, 1.0, 30e-3  # s, J, m of tape
+
+
+def kc_model():
+    """The critical sheet current density (A/m): Kim in the field, linear in the temperature (module text)."""
+    kim = KcKim(Jc0=IC_ZERO_FIELD / GEOMETRY["height"] * (1.0 + 2e-3 / B_HALF), B0=B_HALF, alpha=1.0, k=0.3, delta=1.0, Beps=2e-3, layers=1.0)
+    return KcLinearT(kim, T_START, T_CRITICAL)
+
+
+def supply(t, I=I0, held=False):
+    """The supply current (A). held: the supply stays on after ``T_OPEN`` (the variant with a front)."""
+    return float(np.interp(t, [0.0, T_RAMP, T_OPEN, T_OPEN + T_SWITCH], [0.0, I, I, I if held else 0.0]))
+
+
+def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rho_terminal=RHO_TERMINAL, **kw):
+    """The current model: n_arc elements per half circle, n_straight per straight, n_z across the tape. Further
+    arguments go to ``Model3D`` (``compress={}`` beyond a few thousand triangles). Returns the model and a dict
+    with the winding's coordinates per triangle (``racetrack_winding``), the heater's triangles, the centre."""
+    G = GEOMETRY
+    turns = G["turns"] if turns is None else turns
+    pitch = G["t_tape"] + G["t_contact"]
+    mesh, info = racetrack_winding(G["r_in"], G["straight"], pitch, turns, G["height"], n_arc, n_straight, n_z)
+    law = Stabilised(kc_model(), N_VALUE, T_CU, RRR, T_START)
+    s = info["s_tri"]
+    model = Model3D(mesh, {0: law}, contacts=[dict(regions=(0, 0), rho=rho_contact, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)],
+                    electrodes=[dict(name="in", sheet_triangles=np.nonzero(s > turns - 1)[0], rho=rho_terminal),
+                                dict(name="out", sheet_triangles=np.nonzero(s < 1)[0], rho=rho_terminal, ground=True)], **kw)  # fmt: skip
+    # the heater: HEATER_LENGTH of the inner turn about the middle of the half circle at -x
+    inner = s < 1
+    mid = float(np.mean(info["length_tri"][inner & (info["stretch_tri"] == 1)]))
+    heater = np.nonzero(inner & (np.abs(info["length_tri"] - mid) < 0.5 * HEATER_LENGTH))[0]
+    info.update(heater=heater, heater_at=mid, centre=np.array([[0.0, 0.0, 0.5 * G["height"]]]), law=law, n=(n_arc, n_straight, n_z))
+    return model, info
+
+
+def heat(model, info, energy=HEATER_ENERGY, **kw):
+    """The heat model on the current model's mesh (``em3d.quench.Conduction.on_model``): the tape as a shell of
+    copper and Hastelloy, the layer between the wraps as 10 um of stainless steel, nothing cooled; the heater as
+    a nodal load on the heater's triangles from ``T_OPEN`` for ``T_HEATER``. Further arguments go to
+    ``Conduction`` (``dT_max``, ``T_stop``)."""
+    G = GEOMETRY
+    tape = HM.Layup([(T_CU, HM.Copper(RRR)), (T_HASTELLOY, HM.Hastelloy())])
+    th = Conduction.on_model(model, {0: (tape, G["t_tape"])}, T0=T_START, contacts={0: dict(layer=(G["t_contact"], HM.SS316()), name="turn to turn")}, **kw)
+    m = model.mesh
+    load = np.zeros(th.heat.N)
+    a = m.area[info["heater"]]
+    np.add.at(load, th.node_of[m.t[info["heater"]]].ravel(), np.repeat(a / (3.0 * a.sum()), 3))
+
+    def heater(t0, t1):
+        on = max(0.0, min(t1, T_OPEN + T_HEATER) - max(t0, T_OPEN))  # the part of the step in which it is on
+        return load * (energy / T_HEATER) * on / max(t1 - t0, 1e-300)
+
+    th.F_extra = heater
+    return th
+
+
+def observables(model, info, x, th=None):
+    """From a state: the voltage between the terminals (V), B_z at the centre (T), the magnetic energy (J), and
+    with the heat model the hottest temperature (K) and, along the inner turn, the two ends of the stretch that
+    is above ``T_FRONT`` (``front_lo``, ``front_hi``: length along the tape from the heater's middle, m; nan
+    while nothing is)."""
+    out = dict(V=float(x[model.driven[0]["index"]]) if model.driven else 0.0, Bz0=float(model.field_at(x, info["centre"])[0, 2]), W=float(model.energy(x)))
+    if th is not None:
+        T = th.T_elem[: model.mesh.Ne]
+        inner = info["s_tri"] < 1
+        hot = inner & (T > T_FRONT)
+        d = info["length_tri"] - info["heater_at"]
+        out.update(Tmax=float(T.max()), front_lo=float(d[hot].min()) if hot.any() else np.nan, front_hi=float(d[hot].max()) if hot.any() else np.nan)
+    return out

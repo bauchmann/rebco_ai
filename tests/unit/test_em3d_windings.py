@@ -37,6 +37,42 @@ def test_spiral_winding_geometry():
     assert np.all(np.einsum("ij,ij->i", nrm[:, :2], p[t].mean(axis=1)[:, :2]) > 0)
 
 
+def test_racetrack_winding_geometry():
+    """The spiral racetrack: without straights it is the spiral pancake node for node; with them the turns lie one
+    pitch apart all the way round (the contact of the sheet with itself has the area of the surface half-way
+    between two turns: tape length of all turns but one, times the height; -3e-3 from the facets of the arcs),
+    the straights are straight and along x, and the triangles keep one orientation."""
+    from rebco_ai.em3d.windings import racetrack_winding
+
+    r_in, pitch, turns, h = 5e-3, 130e-6, 4, 4e-3
+    sp, _ = spiral_winding(r_in, pitch, turns, h, 24, 3, z0=1e-3, theta0=0.5 * np.pi)
+    m0, i0 = racetrack_winding(r_in, 0.0, pitch, turns, h, 12, 0, 3, z0=1e-3)
+    np.testing.assert_allclose(m0.p, sp.p, atol=1e-15)
+    assert np.array_equal(m0.t, sp.t) and np.all(i0["stretch_tri"] % 2 == 1)
+    Ls = 30e-3
+    m, info = racetrack_winding(r_in, Ls, pitch, turns, h, 12, 8, 3, region=lambda s, u: 1 if 1.0 <= s <= 1.2 else 0)
+    n_turn = 2 * 12 + 2 * 8
+    assert info["elements_per_turn"] == n_turn and m.Ne == 2 * n_turn * turns * 3 and m.N == (n_turn * turns + 1) * 4
+    assert info["s"].min() == 0.0 and info["s"].max() == pytest.approx(turns) and np.bincount(m.region)[1] > 0
+    on = info["stretch_tri"]
+    assert np.all(np.abs(m.n[(on == 0) | (on == 2), 0]) < 2e-3) and np.all(np.abs(m.n[:, 2]) < 1e-12)  # the straights creep by a pitch per turn, no more
+    assert np.all(m.cent[on == 0, 1] > 0) and np.all(m.cent[on == 2, 1] < 0) and np.all(m.cent[on == 1, 0] < -0.5 * Ls) and np.all(m.cent[on == 3, 0] > 0.5 * Ls)
+    # one orientation: the normal points to the inside of the racetrack (as the spiral's, for ccw)
+    c = m.cent[:, :2].copy()
+    c[:, 0] -= np.clip(c[:, 0], -0.5 * Ls, 0.5 * Ls)
+    assert np.all(np.einsum("ij,ij->i", m.n[:, :2], c / np.linalg.norm(c, axis=1)[:, None]) < -0.99)
+    length = sum(2 * Ls + 2 * np.pi * (r_in + pitch * (k + 1.0)) for k in range(turns))  # centre lines of the turns, to pitch^2
+    assert info["length"] == pytest.approx(length, rel=4e-3) and info["length_tri"].max() < info["length"]
+    assert np.all(np.diff(info["length_tri"][:: 2 * 3]) > 0)
+    q = mortar.face_overlap_matrices(m.p, m.t, m.t, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)[3]
+    between = sum(2 * Ls + 2 * np.pi * (r_in + pitch * (k + 1.5)) for k in range(turns - 1))
+    assert q["w"].sum() == pytest.approx(between * h, rel=6e-3)
+    cw, _ = racetrack_winding(r_in, Ls, pitch, turns, h, 12, 8, 3, ccw=False)
+    assert np.allclose(cw.p[:, 0], m.p[:, 0]) and np.allclose(cw.p[:, 1], -m.p[:, 1])
+    with pytest.raises(ValueError):
+        racetrack_winding(r_in, Ls, pitch, turns, h, 12, 0, 3)
+
+
 @pytest.mark.parametrize("ny", [40, 80])
 def test_strip_fed_through_layered_electrodes_against_the_line_model(ny):
     """An ohmic strip fed over its first 10 mm and grounded over its last 10 mm, each through a layer of

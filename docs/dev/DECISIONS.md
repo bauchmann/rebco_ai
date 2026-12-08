@@ -843,3 +843,19 @@ did not converge (the cable project's, with the graded columns of 0.104.0 under 
   one cell state per group (saves cell time that is not the cost).
 - Opt-in, not automatic: `StriatedSheet` does not know the mesh's stations. A graded mesh without groups is
   wrong under transport current and is not refused; KNOWN_ISSUES 0.106.0 says so in bold.
+
+## D49. The quench yardstick: a generic racetrack coil in three variants (2026-12-08; built under D46)
+The measure for the programme of D46 (`docs/dev/QUENCH_YARDSTICK.md`, `benchmarks.racetrack_quench`). The owner's
+description was: a racetrack coil with a number of turns, partial insulation between the turns, open circuit, a
+local quench started by an excess temperature in the peak-field zone, left to progress.
+- Built as described ("open"), it has no propagating quench at a size that is cheap: the coil protects itself.
+  Two variants were added by me, with the supply held: "held" (the winding is bypassed through its contacts and a
+  hot spot stands at the heater) and "insulated" (the classical hot spot). None has a front that travels far;
+  the note says why (a thinly stabilised tape at 4 K burns out first) and what would be needed.
+- The conductor's critical current is a Kim law with numbers chosen for the case, linear in temperature: a
+  shape, not a fit, so D26 (raw or self-field corrected) does not arise. The case is named after nothing.
+- What is compared is fixed in the note's section 5 (hot spot and voltage of "held" at 0.1 s to 2 %; time to
+  300 K of "insulated" to 1 %; "open" as the control), on today's elements first.
+- *To put to the owner when he next looks:* whether a variant with a travelling front is wanted (more
+  stabiliser and a stronger heater, or a much larger coil). Until then the programme is measured on a hot spot
+  that hardly moves.

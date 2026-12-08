@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.107.0 (a racetrack winding, and the quench yardstick `benchmarks.racetrack_quench`; nothing computed changes)
+
+- **New: `em3d.windings.racetrack_winding`**, a spiral racetrack pancake as a sheet (two straights and two half
+  circles per turn, the turns one pitch apart all the way round, so the sheet's contact with itself works as for
+  `spiral_winding`). Without straights it is `spiral_winding` node for node.
+- **New: `benchmarks.racetrack_quench`**, a generic coil (no magnet, no conductor of anyone's: its critical
+  current is a Kim law with made-up numbers) that is charged, hit by a local heater and left alone, in three
+  variants. It is the yardstick for the solver programme (meshes, elements), NOT a validated quench prediction:
+  there is no measurement and no other code behind it. `docs/dev/QUENCH_YARDSTICK.md`.
+- **What its runs say about meshes for quench today (first-order triangles, temperature on the same mesh):**
+  a hot spot needs about nine elements along its length. With five the hot spot of the supply-held variant is
+  15 % low after 0.1 s, with two 35 % low, and the terminal voltage follows (7 % and 14 %). The elements across
+  the tape matter little (0 to 6 %). A uniform mesh that is fine enough everywhere costs half an hour on 15 360
+  triangles for 3 m of tape.
+- **None of the three variants has a normal zone that travels far.** With turn-to-turn contact the current steps
+  round a warm patch or leaves the spiral for the contacts; with nearly insulated turns the thinly stabilised
+  tape reaches 350 K in 60 ms, before its edges have moved a few centimetres. Do not take a quench velocity from
+  this case.
+- The run (`docs/dev/profile_3d/racetrack_quench.py`) has no run report yet (DOCUMENTATION_STANDARD): it writes
+  a CSV per step and the temperature along the tape at four times.
+
 ## 0.106.0 (`em3d.striated`: columns narrower than a filament are driven as one filament; graded columns work with transport current)
 
 - **Fixed: `striated.edge_columns` with transport current** (0.105.0 below; reported by the cable project). A

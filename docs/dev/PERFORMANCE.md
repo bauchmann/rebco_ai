@@ -1642,3 +1642,10 @@ loss against the resolved model with 16 elements per filament (24 336 triangles,
 
 The dense macro model costs about the cube of its unknowns per step (its Newton matrix is factorised at every
 iteration); graded columns buy the accuracy of 20 equal ones at a fifth of the time.
+
+## The quench yardstick on today's elements (2026-12-08, 0.107.0)
+
+`benchmarks.racetrack_quench`, 12 turns, 3 m of tape; the tables of error against wall time for its three
+variants are in `QUENCH_YARDSTICK.md` section 4 (24 s to 5541 s on 1344 to 15 360 triangles; the first mesh
+that has the supply-held variant's hot spot right takes 1727 s). There is no old code to compare with. These
+are the numbers every item of the solver programme (D46) is to be set against.

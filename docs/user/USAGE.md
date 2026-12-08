@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.106.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.107.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -621,6 +621,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   for joints, contacts and volumes.
 - A terminal that touches a winding over a whole turn through a contact layer:
   `electrodes=[dict(name="in", sheet_triangles=mask_or_indices, rho=1.12e-9), ...]`.
+- Spiral racetracks: `em3d.windings.racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z)`,
+  as the spiral pancake below with two straights per turn; `info` also has the length along the tape and the
+  stretch of the turn per triangle. `benchmarks.racetrack_quench` is a case built on it (charge, heater, quench).
 - Spiral pancakes: `mesh, info = em3d.windings.spiral_winding(r_in, pitch, turns, height, n_az, n_z)`, the
   turn-to-turn contact `contacts=[dict(regions=(0, 0), rho=, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)]`.
   In a wound stack set `near_factor=2` (and `field=dict(near_factor=2)`), `compress=dict(pc_factor=0.5)` and
