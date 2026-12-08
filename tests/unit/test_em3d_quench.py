@@ -105,6 +105,75 @@ def test_normal_zone_along_a_tape_against_the_same_laws_in_one_dimension(tmp_pat
     assert "[thermal] highest temperature reached" in names and "thermal coupling" in rep.rec["inputs"]
 
 
+def test_transfer_between_the_electromagnetic_mesh_and_a_heat_mesh_of_its_own():
+    """``mesh_transfer``: the mean of the heat mesh's nodal functions over each electromagnetic triangle. Two
+    triangulations of one rectangle that do not match (7 x 5 against 13 x 4 cells): the rows of W and Wn sum to
+    one, so a load is conserved to round-off; a temperature that is linear on the surface is carried to the
+    triangles' centroids exactly; the field's mean over a heat element of a constant is the constant; and a
+    heat mesh that covers only part of the surface is refused."""
+    from rebco_ai.em3d.quench import mesh_transfer
+
+    em = rect_mesh(np.linspace(0, 1e-2, 6), np.linspace(0, 3e-2, 8))
+    he = rect_mesh(np.linspace(0, 1e-2, 5), np.linspace(0, 3e-2, 14))
+    tr = mesh_transfer(em.p[:, :2], em.t, he.p[:, :2], he.t)
+    W, Wn, Wb = tr["W"], tr["Wn"], tr["Wb"]
+    assert W.shape == (em.Ne, he.N) and Wn.shape == (em.N, he.N) and Wb.shape == (he.Ne, em.Ne)
+    for A in (W, Wn, Wb):
+        np.testing.assert_allclose(np.asarray(A.sum(axis=1)).ravel(), 1.0, rtol=1e-12)
+    P = np.random.default_rng(0).random(em.Ne)
+    assert (W.T @ P).sum() == pytest.approx(P.sum(), rel=1e-13)
+    lin = lambda q: 3.0 + 200.0 * q[:, 0] - 70.0 * q[:, 1]
+    np.testing.assert_allclose(W @ lin(he.p), lin(em.cent), rtol=1e-12)
+    with pytest.raises(ValueError, match="covers"):
+        mesh_transfer(em.p[:, :2], em.t, he.p[:, :2], he.t[: he.Ne // 2])
+
+
+def test_normal_zone_with_a_heat_mesh_of_its_own():
+    """The normal zone of the test above with the tape's heat on a triangulation of its own
+    (``Conduction.on_model(heat_mesh=)``, docs/dev/DECOUPLED_MESHES.md).
+
+    The SAME triangulation as a separate mesh: the coupled run is the element-for-element one (front and peak
+    temperature to 1e-9 relative; the transfer of a matching mesh is the triangles' own mean). Then the currents
+    on HALF the elements along (60) with the heat on twice as many (240): the front is that of the one-dimensional
+    reference on 240, speed to 1e-4 (measured 3e-6), position to 1.6 um, peak temperature to 0.5 mK. The current
+    is uniform here whatever its mesh, so this tests the transfer and the heat mesh, not what a coarse
+    electromagnetic mesh costs where the current redistributes (QUENCH_YARDSTICK.md has that). The sheet's loss
+    book is the heat's source to rounding and what the heat model receives it stores."""
+    dt, nsteps, I = 2e-5, 150, F_I * IC0
+
+    def run(nx_em, nx_heat, own=True):
+        sh = rect_mesh(np.linspace(-L / 2, L / 2, nx_em + 1), np.linspace(0, W, 3))
+        he = rect_mesh(np.linspace(-L / 2, L / 2, nx_heat + 1), np.linspace(0, W, 3))
+        m = Model3D(sh, LAW, electrodes=[dict(name="in", sheet_nodes=lambda p: p[:, 0] < -L / 2 + 1e-9),
+                                         dict(name="out", sheet_nodes=lambda p: p[:, 0] > L / 2 - 1e-9, ground=True)])  # fmt: skip
+        if own:
+            th = Conduction.on_model(m, {0: (TAPE, T_CU + T_HA)}, T0=hot_spot(he.p[:, 0]), dT_max=1e9,
+                                     heat_mesh={0: dict(p=he.p, t=he.t, chart=he.p[:, :2], chart_em=sh.p[:, :2])})  # fmt: skip
+        else:
+            th = Conduction.on_model(m, {0: (TAPE, T_CU + T_HA)}, T0=hot_spot(sh.p[:, 0]), dT_max=1e9)
+        psi = I / W * sh.p[:, 0]
+        x0 = spla.lsqr(m.Ppsi, psi - psi[np.argmin(np.abs(m.Ppsi).sum(axis=1))], atol=1e-14, btol=1e-14)[0]
+        mid = np.abs(he.p[:, 1] - W / 2) < 1e-12
+        got = []
+        r = m.run(None, nsteps * dt, dt_max=dt, x0=x0, electrode_currents=lambda t: np.array([I]), thermal=th, record=[nsteps * dt],
+                  callback=lambda model, x, t: got.append((front(he.p[mid, 0], model.thermal.Tn[mid]), model.thermal.Tn.max())), scheme="euler")[-1]  # fmt: skip
+        return np.array(got), th, r
+
+    a, th_a, _ = run(120, 120, own=False)
+    b, th_b, r_b = run(120, 120)
+    assert th_b.heat.N == th_a.heat.N and 0 in th_b.transfer
+    np.testing.assert_allclose(b, a, rtol=1e-9)
+    assert th_b.energy["source"] == pytest.approx(r_b["Q"], rel=1e-12)
+    c, th_c, r_c = run(60, 240)
+    ref = normal_zone_1d(240, dt, nsteps)
+    t = dt * np.arange(1, nsteps + 1)
+    sel = (ref[:, 0] > 9e-3) & (ref[:, 0] < 0.45 * L)
+    v_ref, v = np.polyfit(t[sel], ref[sel, 0], 1)[0], np.polyfit(t[sel], c[sel, 0], 1)[0]
+    assert v == pytest.approx(v_ref, rel=1e-4) and np.max(np.abs(c[:, 0] - ref[:, 0])) < 1e-5 and np.max(np.abs(c[:, 1] - ref[:, 1])) < 0.01
+    assert th_c.energy["source"] == pytest.approx(r_c["Q"], rel=1e-12) and th_c.energy["stored"] == pytest.approx(th_c.energy["source"], rel=1e-9)
+    assert th_c.energy["unheated"] == 0.0 and r_c["temperature"].shape == (2 * 60 * 2,)
+
+
 # ------------------------------------------------------------------------------------------- the books
 GAP, A_, LO, B_, HB = 50e-6, 10e-3, 20e-3, 10e-3, 1e-3
 

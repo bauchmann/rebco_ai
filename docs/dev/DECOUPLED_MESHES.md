@@ -1,7 +1,7 @@
 # A thermal mesh of its own on the conductor: the proposal
 
-Item (2) of the solver programme (DECISIONS D46). Written before it is built, as D46 asks; not built yet.
-Measured against `QUENCH_YARDSTICK.md`.
+Item (2) of the solver programme (DECISIONS D46). Written before it was built, as D46 asks; **built in 0.108.0**
+(sections 2, 4 and 5; section 3's limitation stands and was measured: `QUENCH_YARDSTICK.md` section 7).
 
 ## 1. What is fixed today, and what it costs
 
@@ -52,7 +52,9 @@ of the nodal temperature from one heat mesh to the next (an enthalpy-conserving 
 
 ## 4. Interfaces
 
-- `Conduction.on_model(model, shells, ..., heat_mesh={region: (nodes, triangles)})`: a region with an entry gets
+- `Conduction.on_model(model, shells, ..., heat_mesh={region: dict(p=, t=, chart=, chart_em=)})` (as built: the
+  overlap is taken in a chart that both meshes share, not in space, because on a winding the next turn is closer
+  than the facets of two different triangulations are to each other): a region with an entry gets
   its shell on those triangles; without, as today. `Conduction` holds W per region and uses it in the two
   places where it now indexes element for element; with W the identity-like matrix of a matching mesh the
   numbers are today's.

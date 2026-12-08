@@ -4,6 +4,31 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.108.0 (quench in 3D: the heat of a sheet on a mesh of its own)
+
+- **New: `Conduction.on_model(..., heat_mesh={region: dict(p=, t=, chart=, chart_em=)})`**: the region's thermal
+  shell is a second triangulation of the same surface, with its own nodes, instead of the region's own
+  triangles. `chart` and `chart_em` are two coordinates per node of the heat mesh and of the model's mesh in
+  which both meshes are flat and lie on each other (on a winding: height and length along the tape).
+  Temperatures, dissipation, the contacts' heat and the field cross through `em3d.quench.mesh_transfer`.
+  `benchmarks.racetrack_quench.heat(model, info, heat_n=(n_arc, n_straight, n_z))` is the worked case.
+- **Without `heat_mesh` nothing changes.** With a heat mesh that IS the region's triangulation the run is the
+  element-for-element one (tested to 1e-9), except that the contacts' heat is spread over the heat nodes under
+  an electromagnetic node's functions instead of going to one node (on the yardstick's coarsest mesh: 0.1 % in
+  the hot spot's temperature, 1.5 % in the early voltage).
+- **What it buys, and what it does not** (the yardstick's supply-held variant): the run costs what the current
+  mesh costs, and a heat mesh four times finer along the tape takes a third to a half off the hot spot's error.
+  **It does not make a coarse current mesh right:** the laws see ONE temperature per current triangle, the mean
+  over it, so a hot spot narrower than a few current elements is still too cold where it decides the current's
+  path (155 K in place of 170 K with five current elements along it). Refine the current mesh at the hot spot
+  too. `docs/dev/QUENCH_YARDSTICK.md` section 7, `docs/dev/DECOUPLED_MESHES.md`.
+- **The numbering of heat nodes:** a heat mesh of its own is numbered after all other nodes, the extra ones
+  included; the model's own nodes of that region have no heat node (`node_of` is -1 there). A heater given on
+  heat NODES of the model's mesh does not work for such a region: give it per triangle and use
+  `Conduction.triangle_load(p_tri)` (new), which works for both.
+- Not built: a heat mesh that changes during a run (adaptivity), and the law at several temperatures inside a
+  current triangle.
+
 ## 0.107.0 (a racetrack winding, and the quench yardstick `benchmarks.racetrack_quench`; nothing computed changes)
 
 - **New: `em3d.windings.racetrack_winding`**, a spiral racetrack pancake as a sheet (two straights and two half

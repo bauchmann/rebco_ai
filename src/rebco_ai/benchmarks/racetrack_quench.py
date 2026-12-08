@@ -93,18 +93,26 @@ def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rh
     return model, info
 
 
-def heat(model, info, energy=HEATER_ENERGY, **kw):
-    """The heat model on the current model's mesh (``em3d.quench.Conduction.on_model``): the tape as a shell of
-    copper and Hastelloy, the layer between the wraps as 10 um of stainless steel, nothing cooled; the heater as
-    a nodal load on the heater's triangles from ``T_OPEN`` for ``T_HEATER``. Further arguments go to
-    ``Conduction`` (``dT_max``, ``T_stop``)."""
+def heat(model, info, energy=HEATER_ENERGY, heat_n=None, **kw):
+    """The heat model (``em3d.quench.Conduction.on_model``): the tape as a shell of copper and Hastelloy, the layer
+    between the wraps as 10 um of stainless steel, nothing cooled; the heater as a load spread uniformly over the
+    heater's triangles from ``T_OPEN`` for ``T_HEATER``.
+    heat_n: None, the heat on the current model's own triangles; or (n_arc, n_straight, n_z), a heat mesh of
+    its own on the same winding with these element counts (docs/dev/DECOUPLED_MESHES.md).
+    Further arguments go to ``Conduction`` (``dT_max``, ``T_stop``)."""
     G = GEOMETRY
     tape = HM.Layup([(T_CU, HM.Copper(RRR)), (T_HASTELLOY, HM.Hastelloy())])
-    th = Conduction.on_model(model, {0: (tape, G["t_tape"])}, T0=T_START, contacts={0: dict(layer=(G["t_contact"], HM.SS316()), name="turn to turn")}, **kw)
     m = model.mesh
-    load = np.zeros(th.heat.N)
-    a = m.area[info["heater"]]
-    np.add.at(load, th.node_of[m.t[info["heater"]]].ravel(), np.repeat(a / (3.0 * a.sum()), 3))
+    own = None
+    if heat_n is not None:
+        pitch = G["t_tape"] + G["t_contact"]
+        hm, hi = racetrack_winding(G["r_in"], G["straight"], pitch, info["turns"], G["height"], *heat_n)
+        per = info["length"] / info["turns"]  # a length per turn: the chart is (height, turn coordinate x that)
+        own = {0: dict(p=hm.p, t=hm.t, chart=np.column_stack([hm.p[:, 2], hi["s"] * per]), chart_em=np.column_stack([m.p[:, 2], info["s"] * per]))}
+    th = Conduction.on_model(model, {0: (tape, G["t_tape"])}, T0=T_START, contacts={0: dict(layer=(G["t_contact"], HM.SS316()), name="turn to turn")}, heat_mesh=own, **kw)
+    p_heater = np.zeros(m.Ne)
+    p_heater[info["heater"]] = m.area[info["heater"]] / m.area[info["heater"]].sum()
+    load = th.triangle_load(p_heater)
 
     def heater(t0, t1):
         on = max(0.0, min(t1, T_OPEN + T_HEATER) - max(t0, T_OPEN))  # the part of the step in which it is on

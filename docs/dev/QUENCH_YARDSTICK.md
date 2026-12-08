@@ -194,3 +194,27 @@ resistance): 34, 108, 343, 1085 mm for 1e-8 to 1e-5 ohm m^2 at 20 K.
   picture the programme started with.
 - A racetrack variant with this tape (twice the sheets of the yardstick's coil, and the question of how the
   turn-to-turn contact combines with the interface) is not built; whether it is worth a fourth variant is open.
+
+## 7. Item (2) on the yardstick: a heat mesh of its own (0.108.0)
+
+`Conduction.on_model(heat_mesh=)`, `em3d.quench.mesh_transfer` (`DECOUPLED_MESHES.md`). The "held" variant with
+the heat on 48 x 32 x 4 and the currents on coarser meshes; the target is the uniform 48 x 32 x 4 (170.1 K and
+2.16 V at 4.1 s, 250 K at 4.2 s, 1727 s; 96 per half circle: 170.5 K, 2.17 V, 252 K).
+
+| Currents on | heat on | run | hottest at 4.1 s | at 4.2 s | V at 4.1 s | the same currents with the heat on their own mesh |
+|---|---|---|---|---|---|---|
+| 8 x 6 x 2 | 48 x 32 x 4 | 90 s | 135 K | 185 K | 2.27 V | 97 K, 160 K, 1.95 V (93 s) |
+| 12 x 8 x 4 | 48 x 32 x 4 | 318 s | 138 K | 225 K | 1.98 V | 111 K, 190 K, 1.74 V (333 s) |
+| 24 x 16 x 4 | 48 x 32 x 4 | 586 s | 155 K | 246 K | 2.00 V | 145 K, 228 K, 2.01 V (1052 s) |
+
+- **The heat mesh of its own costs nothing and gains a third to a half of the error:** the run time is that of
+  the current mesh (the heat solve on 9605 nodes does not show; with 24 per half circle the run is even
+  shorter, fewer steps are redone), and the hot spot at 0.1 s moves from 97 / 111 / 145 K to 135 / 138 / 155 K of
+  170 K. At 0.2 s the 24-mesh is within 2 % (246 of 250 K) in a third of the uniform mesh's time.
+- **It does not close the gap, and the reason is the one the proposal named:** the law sees ONE temperature per
+  current triangle, the mean over it. With five current elements along the heated 30 mm the hot spot's peak
+  is averaged away where it decides how much current leaves the tape. The current mesh is the limit now.
+- What follows, in the order of cost: (a) a current mesh that is graded along the tape at the hot spot (the
+  generators take any stations; this is a mesh, not a formulation), with the heat mesh finer still; (b) the law
+  evaluated at the heat mesh's temperatures inside a current triangle (the consistent weak form,
+  `DECOUPLED_MESHES.md` section 3). (a) first, because it is nearly free and tells how much (b) is worth.

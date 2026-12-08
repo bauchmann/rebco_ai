@@ -1649,3 +1649,8 @@ iteration); graded columns buy the accuracy of 20 equal ones at a fifth of the t
 variants are in `QUENCH_YARDSTICK.md` section 4 (24 s to 5541 s on 1344 to 15 360 triangles; the first mesh
 that has the supply-held variant's hot spot right takes 1727 s). There is no old code to compare with. These
 are the numbers every item of the solver programme (D46) is to be set against.
+
+**With a heat mesh of its own (0.108.0):** the supply-held variant with the currents on 24 per half circle and
+the heat on 48 takes 586 s (1052 s with the heat on the current mesh, where more steps are redone; 1727 s for
+the uniform 48) and has the hot spot at 155 K and 246 K at 0.1 and 0.2 s (145 and 228 K; 170 and 250 K). The
+heat solve on 9605 nodes does not show in the run time. `QUENCH_YARDSTICK.md` section 7.

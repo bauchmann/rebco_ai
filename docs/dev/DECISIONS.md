@@ -859,3 +859,19 @@ local quench started by an excess temperature in the peak-field zone, left to pr
 - *To put to the owner when he next looks:* whether a variant with a travelling front is wanted (more
   stabiliser and a stronger heater, or a much larger coil). Until then the programme is measured on a hot spot
   that hardly moves.
+- His answer the same day: yes, and the way to get one with REBCO is a partially insulating layer of tunable
+  resistivity between the REBCO (with its silver and a few microns of copper) and the stabiliser, whose transfer
+  heating accelerates the propagation. Tried on a straight tape (`QUENCH_YARDSTICK.md` section 6): it works on
+  today's elements, 1.5 to 30 m/s for 1e-7 to 1e-5 ohm m^2, and the front is as wide as the transfer length.
+
+## D50. A heat mesh of its own on a sheet: one transfer matrix, taken in a shared chart (2026-12-08; built under D46)
+Item (2) of the programme. `docs/dev/DECOUPLED_MESHES.md` was written first.
+- W[e, j] = the mean over the electromagnetic triangle e of the heat mesh's nodal function j. T_e = W T,
+  F = W^T P: the pair is adjoint and conserves the energy; the contacts' nodal heat crosses with the normalised
+  overlap of the two meshes' nodal functions.
+- The overlap is taken in a CHART that both meshes share (height and length along a winding), not in space: on
+  a winding the next turn is 0.11 mm away and the facets of two triangulations of a 20 mm arc differ by more.
+- The law still sees one temperature per electromagnetic triangle. Measured on the yardstick: that is now the
+  limit (QUENCH_YARDSTICK.md section 7). Not changed here, because it touches every law's interface.
+- *Rejected:* interpolating nodal temperatures at the triangles' centroids (not conservative with any load
+  transfer, and blind to a hot spot between two centroids); the overlap in space with a gap tolerance (above).

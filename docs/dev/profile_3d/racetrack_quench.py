@@ -2,7 +2,7 @@
 circuit with a local heater, and the quench left to progress.
 
     python racetrack_quench.py [variant=open|held|insulated] [n_arc=12] [n_straight=8] [n_z=4] [turns=12] [I=320] [t_end=4.3]
-                               [dt=0.02] [dT=2] [energy=1] [rho=...] [held=0|1] [compress=0|1] [T_stop=300] [out=racetrack_quench.csv]
+                               [dt=0.02] [dT=2] [energy=1] [rho=...] [held=0|1] [compress=0|1] [T_stop=300] [heat=n_arc,n_straight,n_z] [out=racetrack_quench.csv]
 
 Every step is appended to ``out``: t, supply current, terminal voltage, B_z at the centre, magnetic energy,
 hottest temperature, the two fronts of the normal zone along the inner turn. At 0.05, 0.1, 0.2 and 0.3 s after
@@ -24,7 +24,8 @@ turns, I0 = int(opt.get("turns", RQ.GEOMETRY["turns"])), float(opt.get("I", var[
 t_end, dt, held = float(opt.get("t_end", 4.3)), float(opt.get("dt", 0.02)), bool(int(opt.get("held", var["held"])))
 t0 = time.perf_counter()
 model, info = RQ.build(*n, turns=turns, rho_contact=float(opt.get("rho", var["rho_contact"])), **({"compress": {}} if int(opt.get("compress", 0)) else {}))
-th = RQ.heat(model, info, energy=float(opt.get("energy", var["energy"])), dT_max=float(opt.get("dT", 2.0)), T_stop=float(opt.get("T_stop", 300.0)))
+heat_n = tuple(int(v) for v in opt["heat"].split(",")) if "heat" in opt else None  # a heat mesh of its own on the same winding
+th = RQ.heat(model, info, energy=float(opt.get("energy", var["energy"])), heat_n=heat_n, dT_max=float(opt.get("dT", 2.0)), T_stop=float(opt.get("T_stop", 300.0)))
 print(f"{model.mesh.Ne} triangles, {model.N} unknowns ({model.nT} T, {model.npsi} psi, {model.nV} V), {th.heat.N} heat nodes, heater on {len(info['heater'])} triangles; "
       f"tape {info['length']:.3f} m; set-up {time.perf_counter() - t0:.1f} s", flush=True)  # fmt: skip
 csv = open(opt.get("out", os.path.join(os.environ.get("REBCO_OUT", "."), "racetrack_quench.csv")), "w")  # noqa: SIM115
