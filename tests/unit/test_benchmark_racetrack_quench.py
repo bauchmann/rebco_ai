@@ -39,4 +39,7 @@ def test_the_case_and_its_variants():
     o = RQ.observables(model, info, out[-1]["x"], th)
     assert o["Bz0"] < 0.0 and o["W"] > 0.0 and RQ.T_START <= o["Tmax"] < RQ.T_START + 5.0 and np.isnan(o["front_hi"])
     book = th.energy
-    assert abs(book["residual"]) < 1e-9 * max(book["source"], 1e-30) and book["stored"] == pytest.approx(book["source"], rel=1e-9)
+    # the book closes to round-off. The source of these 20 ms is 8e-8 J, so a purely relative test asks for less
+    # than the rounding of the enthalpy sums (1e-16 J on x86, which failed 1e-9 relative in the first pipeline):
+    # 1e-13 J absolute, a millionth of the source, with the relative test for larger sources.
+    assert abs(book["residual"]) < 1e-9 * book["source"] + 1e-13 and book["stored"] == pytest.approx(book["source"], rel=1e-6, abs=1e-13)

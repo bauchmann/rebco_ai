@@ -48,8 +48,11 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   columns (-1.9 % / +1.8 % against -0.0 % / +2.1 %, within the reference's own 2 %).
 - New in the mesh info of `helical_tapes` and `helical_layers`: `station`, a number per tape and row of cells
   along it.
-- Not shown yet: the cable project's cycle with graded columns and groups (the plateau question of 0.103.1).
-  `docs/dev/ANISOTROPIC_SHEET.md` section 26.
+- **The plateau loss of 0.103.1 is NOT this edge error** (added 2026-12-08, the cable project's cycle on 0.106.0,
+  its runs): with graded columns and groups the flat tops are +13 / +10 % and injection +34 % against the
+  resolved model, as before (+11 to 13 %, +27 %), while the ramps improve to +0.1 to 0.2 %. The reference's own
+  flat-top loss moves by 40 % between two and eight elements per filament, so it may be part of the difference.
+  `docs/dev/ANISOTROPIC_SHEET.md` sections 26 and 27.
 
 ## 0.105.0 (the SCSC benchmark's groove resistance recalibrated on a converged mesh: every number of that benchmark moves)
 

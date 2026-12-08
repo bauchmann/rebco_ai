@@ -757,3 +757,30 @@ a mesh with one column per filament nothing changes, to the last digit.
   cells are not the cost.
 - Open: the cable project's cycle with graded columns and groups, which is the test of whether the edge error of
   section 25 is behind the plateau loss.
+
+## 27. The plateau loss is NOT the edge error (cable project, 2026-12-08; its runs)
+
+The test left open in sections 25 and 26, run by the cable project on 0.106.0 (its commit a62336a; not repeated
+here): its cable of three layers over the whole cycle with transport current, 9 and 11 graded columns with
+filament groups, against eight elements per filament.
+
+| | 5 equal columns (0.91.0) | graded with groups (0.106.0) |
+|---|---|---|
+| flat-top loss | +11 to 13 % | +13 / +10 % |
+| injection plateau loss | +27 % | +34 % |
+| later ramps | +0.4 to 0.6 % | +0.1 to 0.2 % |
+| cycle 2 | +1.0 % | +0.7 to 0.8 % |
+
+- The groups work on a real cable: the full cycle converges in as many Newton iterations as equal columns (4886
+  and 4902 against 4702).
+- **The candidate of section 25 is ruled out:** resolving the tape's edges improves the ramps a little and
+  leaves the plateaus where they were (injection is worse). The plateau loss error is something else.
+- The moment and its drift move by a few per cent between 5, 9 and 11 columns (drift at injection +1.2, +2.5,
+  -0.7 %), which is the size of the agreement of section 24.
+- What is known about the error now: it is in the relaxation after a ramp, with transport current; the sheet
+  relaxes up to 9 % more slowly in the first minute, has caught up by 1000 s, and yet dissipates 10 to 35 % more
+  over the plateau. The reference's own flat-top loss moves by -40 % from two to eight elements per filament,
+  so the reference may be part of it: a relaxation loss is the integral of a small, decaying power, and it has
+  not been shown converged at eight.
+- Not looked at here yet. The next thing to try is not on the sheet's side: the reference at sixteen per
+  filament on one plateau, to know what the sheet is being compared with.

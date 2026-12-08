@@ -107,7 +107,7 @@ variant will show little gain.
 | 24 x 16 x 4 | 7680 | 1052 s | 2.01 V | -41.4 mT | 145 K | 228 K |
 | 24 x 16 x 8 | 15 360 | 5541 s | 2.15 V | -36.6 mT | 154 K | 227 K |
 | 48 x 32 x 4 | 15 360 | 1727 s | 2.16 V | -35.8 mT | 170.1 K | 250 K |
-| 96 x 64 x 4 | 30 720 | (still running at 4.19 s) | 2.17 V | -35.3 mT | 170.5 K | |
+| 96 x 64 x 4 | 30 720 | 6143 s | 2.17 V | -35.3 mT | 170.5 K | 252 K |
 
 - **The hot spot is what converges slowly, and with the elements ALONG the tape:** 97, 111, 145, 170, 170.5 K at
   0.1 s on 8, 12, 24, 48, 96 elements per half circle. It is settled at 48, where the heated 30 mm are nine
@@ -146,3 +146,51 @@ What the numbers above already say about the programme's items, before any of th
   is supported.
 - **Quadrilaterals and higher order** have to be judged on the same two numbers at equal wall time; nothing
   here says yet which way that goes.
+
+## 6. A front that travels: a tape whose stabiliser sits behind a resistive layer (2026-12-08)
+
+The owner's answer to section 2: "we can have a fast front with rebco: place a partial-insulation layer (tunable
+resistivity) between the rebco layer and the stabilizer. the heating of the transition from rebco to stabilizer
+accelerates the quench propagation. an adequate value would need to be found. the silver layer and few microns
+of copper stay with the rebco." Tried first on the cheapest case, one straight tape
+(`docs/dev/profile_3d/two_sheet_tape.py`).
+
+**Today's elements carry it with nothing new:** two sheets one above the other in one `Model3D` (the REBCO with
+3 um of metal as a power law in parallel with it, carrying the Hastelloy thermally; 40 um of copper as a
+temperature-dependent ohmic sheet), a contact between the two regions with a resistance in ohm m^2, the loss of
+that contact as heat at the interface, the same interface as the only thermal link (1 um of steel), both sheets
+fed at their ends through soldered terminals. Not represented: anything through a layer's thickness.
+
+The case: 4 mm wide, 0.8 m long, 20 K, 300 A of 400 A, a heater of 0.3 J on 10 mm of the REBCO sheet in the
+middle, the supply held, run to 300 K. The transfer length is sqrt(interface resistance / the copper's sheet
+resistance): 34, 108, 343, 1085 mm for 1e-8 to 1e-5 ohm m^2 at 20 K.
+
+| Interface (ohm m^2) | 300 K after the heater's start | normal zone then (half length) | front between 30 and 200 mm | loss in the interface / in the sheets |
+|---|---|---|---|---|
+| 1e-12, 1e-11, 1e-10 (0.2 m tape) | 52 ms | 12.7 mm | does not get there | 0.03 to 0.08 J / 2.9 J |
+| 1e-9 (0.2 m) | 52 ms | 16.3 mm | does not get there | 0.16 / 3.3 J |
+| 1e-8 | 52 ms | 31 mm | (one point; 0.5 m/s on the 0.2 m tape) | 0.39 / 4.4 J |
+| 1e-7 | 47 ms | 68 mm | 1.52 m/s | 0.94 / 5.3 J |
+| 1e-6 | 36 ms | 122 mm | 6.2 m/s | 1.0 / 5.2 J |
+| 1e-5 | 31 ms | 165 mm | about 30 m/s (9 points) | 0.29 / 6.1 J |
+
+- **The mechanism works as he says:** the normal zone at the moment the hot spot reaches 300 K is ten times
+  longer at 1e-6 ohm m^2 than with a good interface, and the front runs at metres per second instead of not
+  leaving the heater. The price is a hot spot that is itself faster (52 to 31 ms), because more of the current
+  stays in the 3 um of metal on the REBCO side for longer.
+- **"An adequate value"** by these runs lies between 1e-7 and 1e-6 ohm m^2 for this tape: the zone grows three
+  to six times faster than the hot spot's time shrinks; at 1e-5 the interface's own loss falls again (the current
+  no longer reaches the copper within the tape's length: the transfer length is longer than the tape) and the
+  tape behaves as the REBCO sheet alone. A value has to be judged with the coil it protects; this is one tape.
+- **Mesh:** with 200, 800, 1600 elements along (4, 1, 0.5 mm) at 1e-7: front 1.538, 1.525, 1.521 m/s, zone 74.7,
+  68.3, 68.2 mm, 300 K after 52.5, 47.2, 47.2 ms; at 1e-6: 5.66, 6.24, 6.22 m/s and 155, 122, 122 mm. Converged at
+  1 mm. With 4 mm elements the front's speed is right to 1 to 9 % but the hot spot (a heater of 10 mm on 2.5
+  elements) is 10 % late and the zone 9 to 26 % long.
+- **What this gives item (4), adaptivity along the tape:** a front that moves at metres per second, but it is
+  not sharp. Its width is the transfer length, 0.1 to 1 m here, hundreds of elements; a mesh follows it without
+  being refined. The sharp feature is again the hot spot, which stays where the heater was. So even with a
+  travelling front the thermal mesh has to be fine at a FIXED place and may be coarse where the front runs;
+  a mesh that follows the front is not what these runs ask for. Said plainly because it differs from the
+  picture the programme started with.
+- A racetrack variant with this tape (twice the sheets of the yardstick's coil, and the question of how the
+  turn-to-turn contact combines with the interface) is not built; whether it is worth a fourth variant is open.
