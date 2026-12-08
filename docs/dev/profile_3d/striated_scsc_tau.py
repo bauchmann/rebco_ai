@@ -1,7 +1,8 @@
 """Case C of docs/dev/ANISOTROPIC_SHEET.md, the coupling time constant: the SCSC cable as three unstriated helical
 sheets with a filament cell per triangle (``em3d.striated``), in a field of 0.15 mT at a sweep of frequencies, in
 the time domain (the sheet has no frequency-domain form), fitted to a Debye curve as the resolved model's
-small-signal response is (``scsc.py tau``: 14.0 us, geometry factor 3.61e-5 m^2).
+small-signal response is (``scsc.py tau``: 14.6 us and 3.61e-5 m^2 at 4 elements per filament, 14.0 us and
+3.51e-5 extrapolated; ANISOTROPIC_SHEET.md section 25).
 
     python striated_scsc_tau.py [nc=5] [ns=48] [steps=160] [cycles=2] [scheme=bdf2] [rg=...] [f=f1,f2,...] [B=0.15e-3]
 
@@ -59,5 +60,5 @@ if __name__ == "__main__":
     if len(f) >= 3:
         Qp, tau = debye_fit(f, Q)
         fit = Qp * 2 * (2 * np.pi * f * tau) / (1 + (2 * np.pi * f * tau) ** 2)
-        print(f"tau = {tau * 1e6:.3f} us (resolved 14.0, measured {scsc.TAU[None] * 1e6:g}); geometry factor 4 mu0 Qp / B^2 = {4 * MU0 * Qp / B0**2:.3e} m^2 "
-              f"(resolved 3.61e-5, measured {scsc.GEOMETRY_FACTOR[None]:.2e}); largest deviation from the Debye curve {np.max(np.abs(Q / fit - 1)):.1%}")  # fmt: skip
+        print(f"tau = {tau * 1e6:.3f} us (resolved, converged: 14.0; measured {scsc.TAU[None] * 1e6:g}); geometry factor 4 mu0 Qp / B^2 = {4 * MU0 * Qp / B0**2:.3e} m^2 "
+              f"(resolved, converged: 3.51e-5; measured {scsc.GEOMETRY_FACTOR[None]:.2e}); largest deviation from the Debye curve {np.max(np.abs(Q / fit - 1)):.1%}")  # fmt: skip

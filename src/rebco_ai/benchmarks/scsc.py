@@ -27,7 +27,7 @@ What is a number on a slide and what is a reading of a plot is said with each it
 Not from the source, assumptions of the model: the radius of the tapes' surface (1.5 mm: the slides give
 beta = 1.41, the tape length per pitch length, which with the pitch of 9.48 mm is a diameter of 3.0 mm); the
 sheet resistance of the grooves, which stands for the copper bridging two filaments and its interface
-resistances and is calibrated on the measured time constant; the n value (15).
+resistances and is calibrated on the measured time constant, on a converged mesh (0.105.0); the n value (15).
 """
 
 
@@ -62,9 +62,13 @@ LOSS = {
     5e-3: [(13.38, 8.1e-6), (26.62, 9.4e-6), (65.44, 1.2e-5), (112.5, 1.6e-5), (200.0, 2.4e-5)],
 }
 READING_UNCERTAINTY = 0.10
-# sheet resistance of the grooves (ohm) that gives the measured 14 us with ``build``'s default mesh: a
-# calibration, see ``docs/user/KNOWN_ISSUES.md`` (0.35.0) for how it was found and what it depends on
-GROOVE_SHEET_RESISTANCE = 2.585e-3
+# sheet resistance of the grooves (ohm) that gives the measured 14 us on a CONVERGED mesh: a calibration. The
+# small-signal time constant goes as its inverse (to four digits) and falls with the elements per filament: with
+# this value 14.63, 14.34, 14.18 us at 4, 8, 16 per filament (48 along a tape per pitch, 13 frequencies), which
+# extrapolates to 14.00 us. ``build``'s default mesh (4 per filament) therefore gives 14.6 us, 4.5 % above the
+# measurement. Until 0.104.0 the value was 2.585e-3, calibrated on that default mesh (DECISIONS D47,
+# ``docs/user/KNOWN_ISSUES.md`` 0.105.0 and 0.35.0).
+GROOVE_SHEET_RESISTANCE = 2.475e-3
 
 
 def measured_loss(B, f):

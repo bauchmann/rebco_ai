@@ -668,7 +668,11 @@ The steps shrink by about 0.6, so the limit is near 13.3 us and 3.46e-5 m^2. (Wi
 at 4, 13.64 us and 3.539e-5 at 8. The 14.0 us and 3.61e-5 of section 23 are the fit over 13 frequencies at 4 per
 filament.) So the groove resistance of the benchmark, calibrated to give the measured 14 us on the mesh with
 four per filament, gives 13.3 us on a converged one: the calibration is 5 % mesh-dependent. It is NOT changed
-here; that would move every published number of the benchmark and is the owner's call.
+here; that would move every published number of the benchmark and is the owner's call. (He decided the same day:
+recalibrated in 0.105.0 to 2.475e-3 ohm, DECISIONS D47. The time constants of this section and of sections 14
+and 23 are with the old 2.585e-3 and are 4.4 % lower than they are now; the geometry factors and every ratio of
+sheet to resolved model are unchanged. With the canonical 13 frequencies and 48 along, the extrapolation is
+13.40 us and 3.51e-5 m^2.)
 
 **The sheet.** Against the reference at 16 per filament (13.40 us, 3.493e-5):
 

@@ -811,3 +811,17 @@ contact resistance, open circuit, a local quench started in the peak-field zone.
 First use of the freedom, the same day: the SCSC benchmark's groove resistance is calibrated on a mesh that is
 not converged (ANISOTROPIC_SHEET.md section 25). Changing it changes published numbers, so it is left and put
 to him.
+
+## D47. The SCSC benchmark's groove resistance is calibrated on a converged mesh (2026-12-08, B. Auchmann)
+Put to him by the coordinating session with the recommendation to recalibrate ("a benchmark against a
+measurement whose calibration only holds on a coarse mesh will confuse the first outside user who refines it");
+his words: "ok, recalibrate then, I follow your recommendation."
+- `benchmarks.scsc.GROOVE_SHEET_RESISTANCE` = 2.475e-3 ohm (was 2.585e-3): the value at which the small-signal
+  time constant of the resolved model, extrapolated from 4, 8 and 16 elements per filament (48 along a tape per
+  pitch, 13 frequencies from 0.3 to 316 kHz, Debye fit), is the measured 14.0 us. The extrapolation is
+  Richardson's with the measured ratio of the two steps (0.54), and its own uncertainty is about 0.05 us (0.4 %).
+- The default mesh of the benchmark (4 per filament) is then 4.5 % above the measurement, and the docs say so.
+- Every number of the benchmark was recomputed or, where it scales exactly, scaled; what was neither is named
+  (KNOWN_ISSUES 0.105.0). The cable project, whose SCSC definitions use the constant, was told.
+- *Rejected:* keeping the constant and documenting the mesh it belongs to (what 0.104.0 did for a day): the
+  number a user compares with a measurement should not depend on a mesh he is free to change.

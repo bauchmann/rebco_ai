@@ -1,10 +1,11 @@
 """Case C of docs/dev/ANISOTROPIC_SHEET.md: the SCSC cable as three unstriated helical sheets with a filament
 cell per triangle (``em3d.striated``), against the resolved benchmark.
 
-The reference number is NOT recomputed here: 1.3765e-3 J/m per cycle at 50 mT and 65.44 Hz is the loss of
+The reference number is NOT recomputed here: 1.3871e-3 J/m per cycle at 50 mT and 65.44 Hz is the loss of
 ``docs/dev/profile_3d/scsc.py ac B=0.05`` (every filament and groove meshed, 14 112 triangles, implicit Euler at
-160 steps per cycle, trapezoid book), run on lxplus on 2026-11-29 at four far-field tolerances and on a GPU with
-the same five digits (PERFORMANCE.md, "The far field's tolerance for sheets"); 617 to 683 s on four cores there.
+160 steps per cycle, trapezoid book) with the groove resistance of 0.105.0 (2.475e-3 ohm), run on an M3 Max on
+2026-12-08 in 69 s. With the resistance up to 0.104.0 (2.585e-3) it was 1.3765e-3, on lxplus at four far-field
+tolerances and on a GPU with the same five digits (PERFORMANCE.md, "The far field's tolerance for sheets").
 """
 
 import numpy as np
@@ -18,15 +19,16 @@ from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import PowerLaw
 
-RESOLVED = 1.3765e-3  # J/m per cycle
+RESOLVED = 1.3871e-3  # J/m per cycle
 
 
 @pytest.mark.reference
 def test_scsc_cable_loss_with_filament_cells():
     """Five macro columns across a tape of ten filaments: 1440 triangles and 576 unknowns against 14 112
-    triangles. BDF2 at 160 steps per cycle. Measured 1.3401e-3, -2.6 % (asked 3 %, the note's threshold for the
-    hysteresis loss). With 8 and 10 columns -1.5 % and -1.2 %; 96 elements along instead of 48: -2.5 %; 320 steps
-    per cycle: -2.7 %. 33 s on an M3 Max. Tolerance: the comparison is between two models, not between
+    triangles. BDF2 at 160 steps per cycle. Measured 1.3502e-3, -2.7 % (asked 3 %, the note's threshold for the
+    hysteresis loss); both numbers moved by +0.8 % with the groove resistance of 0.105.0, their ratio by nothing.
+    With the resistance before: 8 and 10 columns -1.5 % and -1.2 %; 96 elements along instead of 48: -2.5 %; 320
+    steps per cycle: -2.7 %. 33 s on an M3 Max. Tolerance: the comparison is between two models, not between
     platforms; the macro run itself is deterministic to rounding."""
     s = scsc.SAMPLES[None]
     wf, wg = s["wf"], s["wg"]
@@ -78,20 +80,22 @@ def test_scsc_coupling_time_constant_with_filament_cells():
     48 gives the same to 0.7 %).
 
     The reference is NOT recomputed: the resolved model's small-signal response (``em3d.ac``) at the same three
-    frequencies and the same 24 elements along, with 16 elements per filament (24 336 triangles, 228 s):
-    tau = 13.40 us, geometry factor 3.493e-5 m^2. That reference is itself still falling with its mesh (4, 8, 16
-    per filament: 13.81, 13.54, 13.40 us and 3.548e-5, 3.514e-5, 3.493e-5), towards about 13.3 us and 3.46e-5.
+    frequencies and the same 24 elements along, with 16 elements per filament (24 336 triangles, 279 s):
+    tau = 13.99 us, geometry factor 3.493e-5 m^2 (groove resistance of 0.105.0; with the one before, 13.40 us and
+    the same factor: the time constant goes as the inverse of the resistance and the factor does not depend on
+    it). That reference is itself still falling with its mesh (4, 8, 16 per filament: 3.548e-5, 3.514e-5,
+    3.493e-5, and the time constant by 1.9 and 1.0 %), towards about 3.46e-5.
 
-    Columns graded towards the tape's edges (``edge_columns(interior=3)``, 11 columns): measured 13.56 us (+1.2 %)
-    and 3.395e-5 (-2.8 %); asked 3 % and 5 %. Five EQUAL columns: 13.40 us and 3.000e-5, 14 % low in the coupling
+    Columns graded towards the tape's edges (``edge_columns(interior=3)``, 11 columns): measured 14.15 us (+1.2 %)
+    and 3.395e-5 (-2.8 %); asked 3 % and 5 %. Five EQUAL columns: 13.99 us and 3.000e-5, 14 % low in the coupling
     loss, which is the first-order error of equal columns at the edges (10 columns 7 %, 20 columns 4 %;
     ANISOTROPIC_SHEET.md section 25) and is asserted as such so that the test says what a coarse mesh does.
     Both are held to 2 % of what was measured. 196 s on an M3 Max."""
     tau, A = _coupling_curve(columns=3)
-    assert tau == pytest.approx(13.40e-6, rel=0.03) and tau == pytest.approx(13.56e-6, rel=0.02)
+    assert tau == pytest.approx(13.99e-6, rel=0.03) and tau == pytest.approx(14.15e-6, rel=0.02)
     assert A == pytest.approx(3.493e-5, rel=0.05) and A == pytest.approx(3.395e-5, rel=0.02)
     tau5, A5 = _coupling_curve(cf=5)
-    assert tau5 == pytest.approx(13.40e-6, rel=0.03) and A5 == pytest.approx(3.000e-5, rel=0.02) and A5 < 0.9 * 3.493e-5
+    assert tau5 == pytest.approx(13.99e-6, rel=0.03) and A5 == pytest.approx(3.000e-5, rel=0.02) and A5 < 0.9 * 3.493e-5
 
 
 @pytest.mark.reference

@@ -60,9 +60,11 @@ def test_small_signal_resistance_and_debye_fit():
 def test_scsc_data_and_coarse_model():
     """The benchmark's numbers are those of the source, and its model on a coarse mesh (2 elements per filament,
     16 along a tape per pitch: 2784 triangles) behaves like the cable: a Debye curve (points within 1.1 % of it)
-    with a time constant of 14.2 us (the groove resistance was calibrated to the measured 14 us on the working
-    mesh, where it gives 13.9 to 14.0) and a geometry factor of 3.58e-5 m^2, which was not calibrated, against
-    the measured 3.4e-5."""
+    with a time constant of 14.82 us and a geometry factor of 3.57e-5 m^2, which was not calibrated, against the
+    measured 3.4e-5. The groove resistance is calibrated to the measured 14 us on a CONVERGED mesh since 0.105.0
+    (14.63, 14.34, 14.18 us at 4, 8, 16 elements per filament, extrapolating to 14.00): this coarse mesh is 5.9 %
+    above the measurement, and the test holds it to 2 % of that. Until 0.104.0 the constant was calibrated on the
+    mesh with 4 per filament and this mesh gave 14.2 us."""
     assert scsc.kc() == pytest.approx(67.2 / (10 * 184e-6)) and scsc.TAU[None] == 14e-6 and scsc.GEOMETRY_FACTOR[None] == 3.4e-5
     assert scsc.measured_loss(50e-3, 65.44) == 1.29e-3 and len(scsc.LOSS) == 5 and "HiTAT-2" in scsc.SOURCE
     s = scsc.SAMPLES[None]
@@ -79,7 +81,7 @@ def test_scsc_data_and_coarse_model():
     Qp, tau = debye_fit(f, Q)
     fit = Qp * 2 * (2 * np.pi * f * tau) / (1 + (2 * np.pi * f * tau) ** 2)
     assert np.max(np.abs(Q / fit - 1.0)) < 0.03
-    assert tau == pytest.approx(scsc.TAU[None], rel=0.04)
+    assert tau == pytest.approx(14.82e-6, rel=0.02) and tau == pytest.approx(scsc.TAU[None], rel=0.08)
     assert 4 * MU0 * Qp / 0.15e-3**2 == pytest.approx(scsc.GEOMETRY_FACTOR[None], rel=0.08)
 
 

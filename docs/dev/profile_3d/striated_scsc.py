@@ -1,6 +1,6 @@
 """Case C of docs/dev/ANISOTROPIC_SHEET.md: the SCSC cable (one layer of three striated tapes on a round core)
 as three UNSTRIATED helical sheets with a filament cell per triangle (``em3d.striated``), against the resolved
-benchmark (``scsc.py ac``: every filament and groove meshed, 14 112 triangles, 1.3765e-3 J/m per cycle at 50 mT).
+benchmark (``scsc.py ac``: every filament and groove meshed, 14 112 triangles, 1.3871e-3 J/m per cycle at 50 mT; 1.3765e-3 with the groove resistance up to 0.104.0).
 
     python striated_scsc.py [B=0.05] [f=65.44] [steps=160] [nc=5] [ns=48] [scheme=euler|bdf2] [compress=0|1] [rg=...] [n=...]
 

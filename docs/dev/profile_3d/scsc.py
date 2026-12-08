@@ -1,7 +1,7 @@
 """The SCSC cable benchmark (``benchmarks.scsc``): coupling time constant and magnetisation loss of the cable
 without bridges, against the values of the source.
 
-    python scsc.py tau [cf=4] [ns=48] [rg=2.6e-3] [bridges=31] small-signal sweep at 0.15 mT, Debye fit
+    python scsc.py tau [cf=4] [ns=48] [rg=2.475e-3] [bridges=31] small-signal sweep at 0.15 mT, Debye fit
     python scsc.py ac B=0.05 [f=65.44] [cf=4] [ns=48] [rg=...] [steps=160] [newton=primal] [n=15] [device=gpu]
                                                                 1.25 periods, loss of the last full period
                                        [resident=0|1] [gpu_min=...] [kernel=fused|batched]   with device=gpu: the vectors on the GPU (0.93.0) or only the far field; the GPU product kernel

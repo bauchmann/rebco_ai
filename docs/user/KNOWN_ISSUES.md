@@ -4,6 +4,50 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.105.0 (the SCSC benchmark's groove resistance recalibrated on a converged mesh: every number of that benchmark moves)
+
+**Read this if you compare an SCSC number with one computed up to 0.104.0.** Decided by the owner (DECISIONS D47).
+
+- **What changed:** `benchmarks.scsc.GROOVE_SHEET_RESISTANCE` is 2.475e-3 ohm, was 2.585e-3 (-4.3 %). Nothing else.
+- **Why:** it is the one calibrated number of the benchmark, set so that the model has the measured coupling time
+  constant of 14 us. Up to 0.104.0 it was set on the mesh with 4 elements per filament, which is not converged:
+  the time constant falls with the mesh (14.01, 13.73, 13.58 us at 4, 8, 16 per filament; 13.40 us extrapolated),
+  so a user who refined the mesh moved away from the measurement. Now the EXTRAPOLATED time constant is 14.00 us
+  (14.63, 14.34, 14.18 us at 4, 8, 16 per filament; the time constant goes as the inverse of the resistance, to
+  four digits).
+- **The default mesh of `scsc.build()` (4 per filament) is now 4.5 % ABOVE the measured time constant**, by
+  construction. Say which mesh a time constant of this benchmark was computed on.
+- **What moved, on the default mesh (14 112 triangles), old -> new:**
+
+  | | up to 0.104.0 | 0.105.0 | source |
+  |---|---|---|---|
+  | coupling time constant, 4 per filament | 14.0 us | 14.63 us | 14 us |
+  | the same, extrapolated from 4, 8, 16 | 13.40 us | 14.00 us (**calibrated**) | 14 us |
+  | geometry factor, 4 per filament / extrapolated | 3.61e-5 / 3.51e-5 m^2 | the same (it does not depend on the resistance) | 3.4e-5 (+3 % extrapolated; not calibrated) |
+  | loss at 65.44 Hz, 100 / 50 / 20 mT | 4.05 / 1.38 / 0.241 mJ/m | 4.09 / 1.387 / 0.243 | 4.1 / 1.29 / 0.26 (-0.2 %, +7.5 %, -6.5 %) |
+  | loss at 65.44 Hz, 10 / 5 mT | 0.033 / 0.0021 mJ/m | 0.0333 / 0.00218 | 0.060 / 0.012 (-45 %, -82 %) |
+  | loss at 50 mT, 13.4 / 26.6 / 112.5 / 200 Hz | 1.13 / 1.21 / 1.56 / 1.89 mJ/m | 1.135 / 1.210 / 1.582 / 1.927 | 1.08 / 1.14 / 1.49 / 1.87 (+5, +6, +6, +3 %) |
+  | reference of `tests/reference/test_striated_scsc.py`, 50 mT | 1.3765e-3 J/m | 1.3871e-3 (+0.8 %) | |
+  | the sheet on that case (5 columns, BDF2) | 1.3401e-3 (-2.6 %) | 1.3502e-3 (-2.7 %) | |
+
+  The losses move by +0.2 to +2 %: the coupling part of the loss goes as the inverse of the resistance, and it
+  is the smaller part at these amplitudes. All of the above were recomputed (Mac, 2026-12-08).
+- **NOT recomputed, scaled:** the time constants of the samples with bridges (0.45.0, 2 elements per filament)
+  go as the inverse of the resistance too: 17.5 / 15.6 / 20.4 us become 18.3 / 16.3 / 21.3 us for bridges every
+  31 / 21 / 11 mm (measured 19 us each). Their geometry factors do not change.
+- **NOT recomputed, and stated with the old value where they stand:** the run times and accuracies of the
+  far-field studies on this cable (`PERFORMANCE.md`, `MLFMM_FARFIELD.md`: they compare solvers on the same
+  model, which the constant does not touch), and the tables of `ANISOTROPIC_SHEET.md` sections 14, 23 and 25
+  (ratios of sheet to resolved model: unchanged; time constants there are 4.4 % lower than they are now).
+- **`striated.edge_columns` with transport current: use `first=0.5` or wider** (found by the cable project on
+  0.104.0, its runs). With columns of a quarter or an eighth of the filaments' period at a tape's edge and the
+  cable at its transport current, Newton degrades over the first steps of a ramp and stops ("no convergence in
+  80 iterations"); without transport, and with `first=0.5`, it converges as with equal columns. Probable cause,
+  not yet reproduced here: a column narrower than a filament drives a whole-filament cell with its own local
+  current density, which at the edge under transport is several times the filament's average. The graded
+  columns of 0.104.0 were validated in the small-signal regime only, where nothing saturates. To be fixed by one
+  cell state per filament, driven by the filament's average.
+
 ## 0.104.0 (`em3d.striated`: columns graded towards the tape's edges; the low coupling loss of 0.103.1 explained)
 
 - **New: `striated.edge_columns(tape_width, a, interior)` and `helical_tapes(columns=...)`** (also through
@@ -2125,7 +2169,7 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
 
   | bridges every | triangles | tau here | measured | research code | geometry factor here / measured | points off one Debye curve by up to |
   |---|---|---|---|---|---|---|
-  | 31 mm (31.2) | 58 638 | 17.5 us | 19 us | 17.0 us | 3.76e-5 / 3.5e-5 m^2 | 19 % |
+  | 31 mm (31.2) | 58 638 | 17.5 us (18.3 with the resistance of 0.105.0; the others 16.3 and 21.3) | 19 us | 17.0 us | 3.76e-5 / 3.5e-5 m^2 | 19 % |
   | 21 mm (20.1) | 25 404 | 15.6 us | 19 us | 14.7 us | 3.56e-5 / 3.5e-5 | 7 % |
   | 11 mm (11.1) | 42 456 | 20.4 us | 19 us | 18.2 us | 3.70e-5 / 3.5e-5 | 28 % |
 
@@ -2559,7 +2603,7 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
 
   | | model | source |
   |---|---|---|
-  | coupling time constant | 14.0 us | 14 us: **calibrated** (groove sheet resistance 2.585 mOhm) |
+  | coupling time constant | 14.0 us | 14 us: **calibrated** (groove sheet resistance 2.585 mOhm; **2.475 mOhm since 0.105.0, calibrated on a converged mesh: the numbers of this table are the old ones, the new ones are in 0.105.0**) |
   | geometry factor of the coupling loss | 3.61e-5 m^2 | 3.4e-5 m^2 (+6 %; not calibrated) |
   | loss at 65.44 Hz, 100 / 50 / 20 mT | 4.05 / 1.38 / 0.241 mJ/m | 4.1 / 1.29 / 0.26 (-1 %, +7 %, -7 %) |
   | loss at 65.44 Hz, 10 / 5 mT | 0.033 / 0.0021 mJ/m | 0.060 / 0.012 (**-45 %, -83 %**) |
