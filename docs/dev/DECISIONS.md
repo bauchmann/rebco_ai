@@ -825,3 +825,21 @@ his words: "ok, recalibrate then, I follow your recommendation."
   (KNOWN_ISSUES 0.105.0). The cable project, whose SCSC definitions use the constant, was told.
 - *Rejected:* keeping the constant and documenting the mesh it belongs to (what 0.104.0 did for a day): the
   number a user compares with a measurement should not depend on a mesh he is free to change.
+
+## D48. The striated sheet: triangles narrower than a filament are driven as one filament (2026-12-08; built under D46, not put to the owner)
+A change of the macro-cell coupling of D38, made without a stop because it changes no published result and
+no default (a mesh with one column per filament gives the same numbers to the last digit) and repairs a run that
+did not converge (the cable project's, with the graded columns of 0.104.0 under transport current).
+- The cell of D38 stands for a filament, and its drive is the filament's net current per period. A macro
+  triangle narrower than a filament does not have that quantity: its own dTm / dy is a local current density.
+  So the triangles of one station whose columns are narrower than 0.75 of the period and lie in one filament
+  form a group, and their cells are driven by the group's area-weighted mean (current along, current across,
+  change of the normal field, Kc profile). `striated.filament_groups`, `StriatedSheet(groups=)`.
+- The weak form keeps each triangle's own test function; the mean is self-adjoint in the area weight, so the
+  energy book is unchanged in form.
+- *Rejected:* forbidding columns narrower than a filament (it gives up the gain of 0.104.0 in the coupling
+  loss); grouping also the two triangles of a column of one filament's width (it changes every existing
+  result by up to 4 % on a coarse case and is no closer to the resolved model: ANISOTROPIC_SHEET.md section 26);
+  one cell state per group (saves cell time that is not the cost).
+- Opt-in, not automatic: `StriatedSheet` does not know the mesh's stations. A graded mesh without groups is
+  wrong under transport current and is not refused; KNOWN_ISSUES 0.106.0 says so in bold.

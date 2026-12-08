@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.105.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.106.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs

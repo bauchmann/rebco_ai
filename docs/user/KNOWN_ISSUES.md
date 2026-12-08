@@ -4,6 +4,32 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.106.0 (`em3d.striated`: columns narrower than a filament are driven as one filament; graded columns work with transport current)
+
+- **Fixed: `striated.edge_columns` with transport current** (0.105.0 below; reported by the cable project). A
+  column narrower than a filament drove a whole-filament cell with its own local current density. Give
+  `StriatedSheet` the groups:
+  ```python
+  cols = edge_columns(W, wf + g, 3)
+  mesh, info = helical_layers(R, pitch, counts, 1, W, 0.0, ns=24, columns=cols, parallel="all")
+  cells, index = cells_across(info["across"], info["across_width"], W, wf, g)
+  groups = filament_groups(info["across"], info["across_width"], W, wf, g, info["station"])
+  ss = StriatedSheet(model, cells, info["direction"], Kc, index=index, groups=groups)
+  ```
+  The cells of the triangles that stand for one filament then take the filament's mean macro current, crossing
+  current, normal field and Kc profile. Two tapes at 0.8 Ic with nine graded columns: without groups the first
+  step fails; with them the run converges like equal columns and its loss is within 2.4 % of theirs.
+- **`edge_columns` WITHOUT `groups=` is still wrong under transport current** and nothing stops you: the run
+  fails to converge after some steps (not always at once: a short probe can pass). Always pass the groups with
+  a graded mesh. With one equal column per filament the groups change nothing, to the last digit.
+- **What graded columns buy, and what not:** the coupling loss between filaments (0.104.0: 3 % in place of 14 %
+  on ten filaments). On a ramp with transport current against the resolved model they are no better than equal
+  columns (-1.9 % / +1.8 % against -0.0 % / +2.1 %, within the reference's own 2 %).
+- New in the mesh info of `helical_tapes` and `helical_layers`: `station`, a number per tape and row of cells
+  along it.
+- Not shown yet: the cable project's cycle with graded columns and groups (the plateau question of 0.103.1).
+  `docs/dev/ANISOTROPIC_SHEET.md` section 26.
+
 ## 0.105.0 (the SCSC benchmark's groove resistance recalibrated on a converged mesh: every number of that benchmark moves)
 
 **Read this if you compare an SCSC number with one computed up to 0.104.0.** Decided by the owner (DECISIONS D47).
@@ -48,9 +74,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   Probable cause, not yet reproduced here: a column narrower than a filament drives a whole-filament cell with
   its own local current density, which at the edge under transport is several times the filament's average.
   The graded columns of 0.104.0 were validated in the small-signal regime only, where nothing saturates.
-  **Until it is fixed (one cell state per filament, driven by the filament's average): `edge_columns` for
-  small-signal coupling loss only; with transport current or near saturation, columns no narrower than a
-  filament.**
+  **Fixed in 0.106.0 (`groups=filament_groups(...)`).** On 0.104.0 and 0.105.0: `edge_columns` for small-signal
+  coupling loss only; with transport current or near saturation, columns no narrower than a filament.
 
 ## 0.104.0 (`em3d.striated`: columns graded towards the tape's edges; the low coupling loss of 0.103.1 explained)
 

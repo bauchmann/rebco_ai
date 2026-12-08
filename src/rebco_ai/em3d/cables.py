@@ -82,8 +82,9 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
     (``contacts=[dict(regions=(2 * i + a, 2 * j + b), ...) for a in (0, 1) for b in (0, 1)]``), and every region its law.
     Returns the mesh (regions 0: filaments and bridges, 1: grooves) and info: period (along z), tape_of_tri,
     direction (unit vector along the tape per triangle), alpha_deg, tape_width, strand_length (per pitch), and per
-    triangle where it sits across its tape: across (the middle of its column, from -W / 2 to W / 2) and
-    across_width (the column's width).
+    triangle where it sits across its tape: across (the middle of its column, from -W / 2 to W / 2),
+    across_width (the column's width) and station (a number per tape and row of cells along it: the triangles
+    with one station lie side by side across one tape).
     columns: for a tape of ONE material (nfil=1, the macro mesh of ``em3d.striated``), the boundaries of its
     columns across, increasing from -wf / 2 to wf / 2, in place of cf equal ones: for columns that are narrow at
     the tape's edges (``striated.edge_columns``)."""
@@ -108,8 +109,8 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
         colmat = np.zeros(len(un) - 1, int)
     Nu, S = len(un), npitch * Sp
     nodes, tris, region, tape_of_tri, xis, merge = [], [], [], [], [], []
-    across, across_width = [], []
-    ng = 0
+    across, across_width, station = [], [], []
+    ng, nst = 0, 0
     for k in range(ntape):
         br = [] if bridges is None else bridges[k]
         se = _sgrid(S, ns * npitch, [e for s0, ln in br for e in (s0, s0 + ln)])
@@ -139,6 +140,8 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
         merge += [[idx(i, Ns), idx(i, 0)] for i in range(Nu)]
         across.append(np.tile(np.repeat(0.5 * (un[1:] + un[:-1]), 2), Ns))
         across_width.append(np.tile(np.repeat(np.diff(un), 2), Ns))
+        station.append(nst + np.repeat(np.arange(Ns), 2 * (Nu - 1)))
+        nst += Ns
         ng += (Ns + 1) * Nu
     nodes, tris = np.vstack(nodes), np.array(tris)
     _, tp = stadium(np.concatenate(xis)[tris].mean(axis=1), R, flat)
@@ -153,7 +156,7 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
     mesh = SurfaceMesh(nodes, tris, region, merge=np.array(merge))
     info = dict(period=npitch * pitch, tape_of_tri=np.array(tape_of_tri), direction=direction, helicity=1 if helicity >= 0 else -1,
                 alpha_deg=float(np.degrees(np.arctan2(sa, ca))), tape_width=W, strand_length=Sp, perimeter=Pm, nodes_across=Nu,
-                across=np.concatenate(across), across_width=np.concatenate(across_width))  # fmt: skip
+                across=np.concatenate(across), across_width=np.concatenate(across_width), station=np.concatenate(station))  # fmt: skip
     return mesh, info
 
 
@@ -173,8 +176,8 @@ def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternat
     The research code's ``cable_layers.build_layers`` without its cable's dimensions."""
     if regions not in ("material", "layer", "tape"):
         raise ValueError("helical_layers: regions is \"material\", \"layer\" or \"tape\"")
-    parts, tape, layer, direction, layers, across, across_width = [], [], [], [], [], [], []
-    ntape = 0
+    parts, tape, layer, direction, layers, across, across_width, station = [], [], [], [], [], [], [], []
+    ntape, nst = 0, 0
     for i, n in enumerate(counts):
         h = -1 if alternate and i % 2 else 1
         m, inf = helical_tapes(R + i * dr, pitch, int(n), nfil, wf, wg, phase0=phase * i, helicity=h, **kw)
@@ -186,6 +189,8 @@ def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternat
         direction.append(inf["direction"])
         across.append(inf["across"])
         across_width.append(inf["across_width"])
+        station.append(inf["station"] + nst)
+        nst += int(inf["station"].max()) + 1
         layers.append(dict(R=R + i * dr, tapes=int(n), helicity=h, alpha_deg=inf["alpha_deg"], triangles=m.Ne))
         ntape += int(n)
     mesh = join_meshes(parts)
@@ -193,7 +198,7 @@ def helical_layers(R, pitch, counts, nfil, wf, wg, dr=1e-4, phase=0.37, alternat
         mesh = mesh.joined(parallel)
     return mesh, dict(period=inf["period"], tape_of_tri=np.concatenate(tape), layer_of_tri=np.concatenate(layer), direction=np.vstack(direction),
                       layers=layers, tape_width=inf["tape_width"], nodes_across=inf["nodes_across"], across=np.concatenate(across),
-                      across_width=np.concatenate(across_width))  # fmt: skip
+                      across_width=np.concatenate(across_width), station=np.concatenate(station))  # fmt: skip
 
 
 # ------------------------------------------------------------------------------------------- flat strands

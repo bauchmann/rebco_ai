@@ -713,3 +713,47 @@ sheet to resolved model are unchanged. With the canonical 13 frequencies and 48 
   strong a shielding of the edges and too little crossing current are both edge errors of this mesh, but which
   way they move a relaxation loss was not derived and not run here. The test is cheap for the cable project:
   the same cycle with `columns=edge_columns(W, a, 3)`. Until that is run this is a candidate, not a finding.
+
+## 26. Columns narrower than a filament: one filament, one drive (0.106.0)
+
+**The defect, found by the cable project on 0.104.0.** With the graded columns of section 25 and the cable at
+its transport current, Newton degrades along a ramp and stops: edge columns of a / 8 at 241 s of its first ramp,
+a / 4 at 686 s, a / 2 at 1275 s; without transport current, and with one equal column per filament, it
+converges. Reproduced here on two helical tapes of five filaments (field to 5 mu0 Kc and transport to 0.8 Ic in
+20 steps): the first step fails.
+
+**The cause.** Every macro triangle has a filament cell, and the cell is driven by the macro current density
+of its own triangle, Km = dTm / dy there. That is the filament's net current over the period only if the
+triangle is as wide as a filament. A column of an eighth of a period at a tape's edge has, under transport
+current, a slope of Tm several times the filament's average: its cell is asked to carry more than Kc wf and
+sits deep in the power law, with a Jacobian that Newton cannot follow. In the small-signal runs that validated
+the graded columns nothing saturates, so it did not show.
+
+**Built** (written first, as DECISIONS D46 asks; decision D48). The triangles of one station along a tape
+whose columns are narrower than three quarters of a period and have their middle in the same filament are a
+GROUP (`striated.filament_groups`; `helical_tapes` reports the station). Their cells take the group's
+area-weighted mean of the macro current along the filaments, of the crossing current and of the change of the
+normal field, and the group's mean Kc profile; the macro problem keeps every triangle's own test function. The
+mean is self-adjoint in the area weight, so the power is still the sum over triangles of area x E0 x Km and
+the Jacobian is that of the residual (dense and matrix-free). Triangles of wider columns are groups of one: for
+a mesh with one column per filament nothing changes, to the last digit.
+
+**Measured.**
+
+| Case | each triangle by itself | groups |
+|---|---|---|
+| two tapes, 0.8 Ic, 9 graded columns | fails at the first step | 1.7363e-5 J; equal columns 1.7797e-5 (-2.4 %) |
+| two layers of three tapes, 0.6 Ic, against 8 elements per filament resolved (half / end of the ramp) | equal columns: -0.02 % / +2.10 % | 11 graded columns: -1.87 % / +1.82 % |
+| the same, equal columns with the two triangles of a column driven together (`narrower_than=1.01`) | | -0.66 % / +1.72 % |
+| SCSC cable, small signal, 11 graded columns: tau, geometry factor against 16 per filament | +1.2 %, -2.8 % | +1.2 %, -3.2 % |
+
+- With groups the graded mesh converges in as many Newton iterations as equal columns.
+- On the transport case with a resolved reference no variant is closer than another within that reference's
+  own 2 % (section 20): the graded mesh buys nothing there, as expected (its gain is the coupling loss between
+  filaments, section 25). So grouping is asked for only where a column is narrower than a filament, and the
+  default for one column per filament stays as it was.
+- *Not built:* a per-filament cell STATE (one cell computed per group instead of one per triangle with equal
+  drives). It would save the cells' time on graded meshes (three or four identical cells per edge filament); the
+  cells are not the cost.
+- Open: the cable project's cycle with graded columns and groups, which is the test of whether the edge error of
+  section 25 is behind the plateau loss.

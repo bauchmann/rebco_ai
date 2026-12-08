@@ -14,7 +14,7 @@ import pytest
 from rebco_ai.benchmarks import scsc
 from rebco_ai.em3d import Model3D
 from rebco_ai.em3d.cables import helical_tapes
-from rebco_ai.em3d.striated import StriatedSheet, cells_across, edge_columns
+from rebco_ai.em3d.striated import StriatedSheet, cells_across, edge_columns, filament_groups
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import PowerLaw
@@ -60,9 +60,11 @@ def _coupling_curve(columns=None, cf=5, ns=24):
                                columns=None if columns is None else edge_columns(W, wf + wg, columns))  # fmt: skip
     model = Model3D(mesh, PowerLaw(KcConst(scsc.kc()), n=scsc.N_VALUE, Ec=scsc.EC), images=periodic_images(info["period"], 3, axis=2))
     cells, index = cells_across(info["across"], info["across_width"], W, wf, wg)
+    groups = filament_groups(info["across"], info["across_width"], W, wf, wg, info["station"])  # nothing to group with equal columns
     B, freqs, Q = 0.15e-3, [5684.0, 11368.0, 22736.0], []
     for f in freqs:
-        ss = StriatedSheet(model, cells, info["direction"], scsc.kc(), n=scsc.N_VALUE, Ec=scsc.EC, R_groove=scsc.GROOVE_SHEET_RESISTANCE, index=index, scheme="bdf2")
+        ss = StriatedSheet(model, cells, info["direction"], scsc.kc(), n=scsc.N_VALUE, Ec=scsc.EC, R_groove=scsc.GROOVE_SHEET_RESISTANCE, index=index, scheme="bdf2",
+                           groups=groups)  # fmt: skip
         Bf = lambda t, f=f: np.array([B * np.sin(2 * np.pi * f * t), 0.0, 0.0])
         ss.run(Bf, 1.25 / f, 1.0 / (160 * f))
         q0 = ss.Q
@@ -86,14 +88,15 @@ def test_scsc_coupling_time_constant_with_filament_cells():
     it). That reference is itself still falling with its mesh (4, 8, 16 per filament: 3.548e-5, 3.514e-5,
     3.493e-5, and the time constant by 1.9 and 1.0 %), towards about 3.46e-5.
 
-    Columns graded towards the tape's edges (``edge_columns(interior=3)``, 11 columns): measured 14.15 us (+1.2 %)
-    and 3.395e-5 (-2.8 %); asked 3 % and 5 %. Five EQUAL columns: 13.99 us and 3.000e-5, 14 % low in the coupling
+    Columns graded towards the tape's edges (``edge_columns(interior=3)``, 11 columns, their cells driven per
+    filament: ``filament_groups``): measured 14.16 us (+1.2 %) and 3.380e-5 (-3.2 %); asked 3 % and 5 %. (Each
+    column's cell by itself, as in 0.104.0: 14.15 us and 3.395e-5.) Five EQUAL columns: 13.99 us and 3.000e-5, 14 % low in the coupling
     loss, which is the first-order error of equal columns at the edges (10 columns 7 %, 20 columns 4 %;
     ANISOTROPIC_SHEET.md section 25) and is asserted as such so that the test says what a coarse mesh does.
     Both are held to 2 % of what was measured. 196 s on an M3 Max."""
     tau, A = _coupling_curve(columns=3)
-    assert tau == pytest.approx(13.99e-6, rel=0.03) and tau == pytest.approx(14.15e-6, rel=0.02)
-    assert A == pytest.approx(3.493e-5, rel=0.05) and A == pytest.approx(3.395e-5, rel=0.02)
+    assert tau == pytest.approx(13.99e-6, rel=0.03) and tau == pytest.approx(14.16e-6, rel=0.02)
+    assert A == pytest.approx(3.493e-5, rel=0.05) and A == pytest.approx(3.380e-5, rel=0.02)
     tau5, A5 = _coupling_curve(cf=5)
     assert tau5 == pytest.approx(13.99e-6, rel=0.03) and A5 == pytest.approx(3.000e-5, rel=0.02) and A5 < 0.9 * 3.493e-5
 

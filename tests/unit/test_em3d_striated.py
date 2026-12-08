@@ -288,6 +288,7 @@ def test_columns_graded_towards_the_edges_of_a_tape():
         edge_columns(W, a, 0)
     mesh, info = helical_tapes(R=1.5e-3, pitch=9.48e-3, ntape=3, nfil=1, wf=W, wg=0.0, ns=16, columns=c)
     assert mesh.Ne == 3 * 16 * 2 * 11 and info["nodes_across"] == 12
+    assert info["station"].shape == (mesh.Ne,) and np.all(np.bincount(info["station"]) == 2 * 11) and info["station"].max() == 3 * 16 - 1
     np.testing.assert_allclose(np.unique(np.round(info["across_width"], 12)), np.unique(np.round(w, 12)))
     assert info["across"].min() == pytest.approx(-W / 2 + 0.0625 * a) and info["across"].max() == pytest.approx(W / 2 - 0.0625 * a)
     cells, index = cells_across(info["across"], info["across_width"], W, wf, g)
@@ -298,7 +299,56 @@ def test_columns_graded_towards_the_edges_of_a_tape():
     with pytest.raises(ValueError, match="columns"):
         helical_tapes(R=1.5e-3, pitch=9.48e-3, ntape=3, nfil=2, wf=W / 2, wg=0.0, ns=16, columns=c)
     m2, i2 = helical_layers(1.5e-3, 20e-3, [3, 3], 1, W, 0.0, dr=5e-5, parallel="all", ns=16, columns=c)
-    assert m2.Ne == 2 * mesh.Ne and i2["across"].shape == (m2.Ne,)
+    assert m2.Ne == 2 * mesh.Ne and i2["across"].shape == (m2.Ne,) and len(np.unique(i2["station"])) == 2 * 3 * 16
+
+
+def test_columns_narrower_than_a_filament_are_driven_as_one_filament():
+    """A column narrower than a filament must not drive a whole-filament cell with its own current density: at a
+    tape's edge under transport current that is several times the filament's average, and Newton does not
+    converge (found by the cable project on 0.104.0). With ``groups=filament_groups(...)`` the cells of the
+    triangles that stand for one filament take the group's mean current and field.
+
+    Two helical tapes of five filaments, joined, field to 5 mu0 Kc and transport current to 0.8 Ic in 20 steps:
+    with five equal columns 1.7797e-5 J; with nine columns graded towards the edges and NO groups the first step
+    fails; with groups 1.7363e-5 J (-2.4 %), in about as many Newton iterations as the equal columns. For equal
+    columns of one filament each the groups change nothing: every triangle is its own (driving the two triangles
+    of such a column together, ``narrower_than=1.01``, gives 1.7052e-5 J, -4.2 %: on a case with a resolved
+    reference neither is closer, ANISOTROPIC_SHEET.md section 26)."""
+    from rebco_ai.em3d.cables import helical_layers
+    from rebco_ai.em3d.striated import cells_across, edge_columns, filament_groups
+
+    nfil, wf, wg, kc, n = 5, 0.392e-3, 10e-6, 2e4, 25.0
+    W = nfil * wf + (nfil - 1) * wg
+    Bf = lambda t: np.array([5.0 * MU0 * kc * t / 100.0, 0.0, 0.0])
+    cur = lambda t: np.array([0.8 * 2 * nfil * wf * kc * t / 100.0])
+
+    def ramp(columns, grouped, steps=20):
+        kw = dict(cf=nfil) if columns is None else dict(columns=columns)
+        mesh, info = helical_layers(1.5e-3, 20e-3, [2], 1, W, 0.0, parallel="all", cg=1, ns=8, **kw)
+        model = Model3D(mesh, PowerLaw(KcConst(kc), n=n), images=periodic_images(info["period"], 3, axis=2))
+        cells, index = cells_across(info["across"], info["across_width"], W, wf, wg)
+        groups = filament_groups(info["across"], info["across_width"], W, wf, wg, info["station"])
+        ss = StriatedSheet(model, cells, info["direction"], kc, n=n, R_groove=2.6e-4, index=index, groups=groups if grouped else None)
+        x = np.zeros(ss.Nd)
+        for k in range(steps):
+            x = ss.step(x, Bf(k * 5.0), Bf((k + 1) * 5.0), 5.0, I_new=cur((k + 1) * 5.0), maxit=30)
+        return ss, groups, info
+
+    eq, g_eq, _ = ramp(None, True)
+    assert eq.Avg is None and len(np.unique(g_eq)) == len(g_eq)
+    assert eq.Q == pytest.approx(1.7797e-5, rel=1e-3) and eq.stats["cell_fail"] == 0
+    cols = edge_columns(W, wf + wg, 3)
+    with pytest.raises(RuntimeError, match="no convergence"):
+        ramp(cols, False, steps=1)
+    gr, g, info = ramp(cols, True)
+    # per station: the three thin columns at each edge are one group, the three columns between are by themselves
+    st0 = info["station"] == 0
+    sizes = np.sort(np.bincount(np.unique(g[st0], return_inverse=True)[1]))
+    assert sizes.tolist() == [1] * 6 + [6, 6]
+    assert gr.Q == pytest.approx(1.7363e-5, rel=1e-3) and gr.Q == pytest.approx(eq.Q, rel=0.03)
+    assert gr.stats["cell_fail"] == 0 and gr.stats["newton"] < 1.3 * eq.stats["newton"]
+    with pytest.raises(ValueError, match="groups"):
+        StriatedSheet(gr.model, [FilamentCell(wf, wg)], info["direction"], kc, groups=g[:-1])
 
 
 def test_helical_layers_report_across_as_helical_tapes_does():
