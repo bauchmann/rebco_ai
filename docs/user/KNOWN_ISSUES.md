@@ -39,14 +39,18 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   far-field studies on this cable (`PERFORMANCE.md`, `MLFMM_FARFIELD.md`: they compare solvers on the same
   model, which the constant does not touch), and the tables of `ANISOTROPIC_SHEET.md` sections 14, 23 and 25
   (ratios of sheet to resolved model: unchanged; time constants there are 4.4 % lower than they are now).
-- **`striated.edge_columns` with transport current: use `first=0.5` or wider** (found by the cable project on
-  0.104.0, its runs). With columns of a quarter or an eighth of the filaments' period at a tape's edge and the
-  cable at its transport current, Newton degrades over the first steps of a ramp and stops ("no convergence in
-  80 iterations"); without transport, and with `first=0.5`, it converges as with equal columns. Probable cause,
-  not yet reproduced here: a column narrower than a filament drives a whole-filament cell with its own local
-  current density, which at the edge under transport is several times the filament's average. The graded
-  columns of 0.104.0 were validated in the small-signal regime only, where nothing saturates. To be fixed by one
-  cell state per filament, driven by the filament's average.
+- **`striated.edge_columns` does NOT work with transport current: any column narrower than a filament fails**
+  (found by the cable project on 0.104.0, its runs; three layers, five filaments of 0.4 mm period, 13.44 T).
+  With the cable at its transport current Newton degrades step by step along a ramp and stops ("no convergence
+  in 80 iterations"): with edge columns of a / 8 at 241 s, of a / 4 at 686 s, and of a / 2 (0.20 mm, half a
+  filament) at 1275 s, near the top of the first ramp. A short probe passes and proves nothing. Without transport
+  current it converges; equal columns of one filament each converge through the whole cycle.
+  Probable cause, not yet reproduced here: a column narrower than a filament drives a whole-filament cell with
+  its own local current density, which at the edge under transport is several times the filament's average.
+  The graded columns of 0.104.0 were validated in the small-signal regime only, where nothing saturates.
+  **Until it is fixed (one cell state per filament, driven by the filament's average): `edge_columns` for
+  small-signal coupling loss only; with transport current or near saturation, columns no narrower than a
+  filament.**
 
 ## 0.104.0 (`em3d.striated`: columns graded towards the tape's edges; the low coupling loss of 0.103.1 explained)
 
