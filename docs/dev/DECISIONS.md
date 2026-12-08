@@ -875,3 +875,21 @@ Item (2) of the programme. `docs/dev/DECOUPLED_MESHES.md` was written first.
   limit (QUENCH_YARDSTICK.md section 7). Not changed here, because it touches every law's interface.
 - *Rejected:* interpolating nodal temperatures at the triangles' centroids (not conservative with any load
   transfer, and blind to a hot spot between two centroids); the overlap in space with a gap tolerance (above).
+
+## D51. Where the programme stands after the yardstick, and what its order should be (2026-12-08; for the owner)
+Measured on `benchmarks.racetrack_quench` ("held") and the two-sheet tape; nothing here is decided by me beyond
+what was built.
+- The sharp feature of a quench in these conductors is a HOT SPOT that stays where it started, in every turn of
+  a thin winding at once. A front that travels (with a resistive layer under the stabiliser: 1.5 to 30 m/s) is
+  as wide as the transfer length, 0.1 to 1 m, and needs no refinement.
+- A window that is fine along the tape at the hot spot, with a constant count across, gives the uniform fine
+  mesh's answer at a third of its cost (0.109.0). The owner's "constant element count across the tape, but
+  adaptivity along the tape" is confirmed in its static form; "that's how the quench front progresses" is not
+  what needs it.
+- A heat mesh of its own (0.108.0) helps by a third to a half and is free, but the current mesh must be fine
+  in the window too: the laws see one temperature per current triangle.
+- So for item (4) the adaptive step that is worth building is: find the hot spots early (in all turns), refine
+  BOTH meshes there, once or a few times in a run, with a conservative transfer of the state. A mesh that
+  follows a front is not asked for by any case so far.
+- Items (3) quadrilaterals and (5) higher order have not been touched. The yardstick now gives them a number to
+  beat: 622 s for 0.3 %.

@@ -46,7 +46,7 @@ def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, thet
     return mesh, dict(s=s, s_tri=s[mesh.t].mean(axis=1), pitch=pitch, turns=turns, r_in=r_in, z0=z0, height=height, ccw=ccw)
 
 
-def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z, z0=0.0, ccw=True, region=None):
+def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z, z0=0.0, ccw=True, region=None, refine=None):
     """A spiral racetrack pancake as a ``SurfaceMesh``: per turn two straights of length ``straight`` along x and
     two half circles about (-+ straight / 2, 0), wound outwards from the radius r_in + pitch / 2 by ``pitch`` per
     turn. The distance from the path's centre line grows linearly along the turn (each stretch by its share of
@@ -56,6 +56,10 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
     round(turns x (2 n_arc + 2 n_straight)).
     ccw, region, z0: as ``spiral_winding`` (the first turn starts at (straight / 2, r, z) and runs towards -x).
     With straight = 0 and n_straight = 0 it is ``spiral_winding(theta0=pi / 2)`` with n_az = 2 n_arc.
+    refine: (u0, u1, k): the elements whose middle lies between the shares u0 and u1 of a turn (0 at the start of
+    the first straight, 1 at the end of the second half circle; ``info["u_stretch"]`` gives the stretches' ends)
+    are cut into k along the tape, in EVERY turn: a mesh that is fine along the tape at one place round the coil
+    (a hot spot goes through all turns of a thin winding) and coarse elsewhere.
     Returns the mesh and a dict: the turn coordinate of every node (``s``) and triangle (``s_tri``), the length
     along the tape from its inner end at every triangle (``length_tri``, m), the stretch of the turn a triangle
     is on (``stretch_tri``: 0 and 2 the straights at +y and -y, 1 and 3 the half circles at -x and +x), and the
@@ -77,8 +81,17 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
     nth = round(turns * n_turn)
     idx = np.arange(nth + 1)
     q = idx // n_turn + np.array(u1)[idx % n_turn]  # the turn coordinate of the nodes along the tape
-    stretch = np.array(st1)[idx[:-1] % n_turn]
     ub = np.concatenate([[0.0], np.cumsum(seg_u)])
+    if refine is not None:
+        u0, u1r, k = float(refine[0]), float(refine[1]), int(refine[2])
+        if not (0.0 <= u0 < u1r <= 1.0 and k >= 1):
+            raise ValueError("racetrack_winding: refine=(u0, u1, k) with 0 <= u0 < u1 <= 1 and k >= 1")
+        mid = 0.5 * (q[:-1] + q[1:])
+        cut = np.where((mid - np.floor(mid) >= u0) & (mid - np.floor(mid) <= u1r), k, 1)
+        q = np.concatenate([np.concatenate([q[i] + (q[i + 1] - q[i]) * np.arange(c) / c for i, c in enumerate(cut)]), q[-1:]])
+        nth = len(q) - 1
+    um = 0.5 * (q[:-1] + q[1:])
+    stretch = np.clip(np.searchsorted(ub, um - np.floor(um), side="right") - 1, 0, 3)
     z = np.linspace(z0, z0 + height, n_z + 1)
     sgn = 1.0 if ccw else -1.0
 
@@ -112,7 +125,7 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
     Ln = np.repeat(L, n_z + 1)
     cell = np.repeat(np.arange(nth), 2 * n_z)  # rect_mesh: the triangles row by row along the tape
     return mesh, dict(s=s, s_tri=s[mesh.t].mean(axis=1), length_tri=Ln[mesh.t].mean(axis=1), stretch_tri=stretch[cell], pitch=pitch, turns=turns, r_in=r_in,
-                      straight=straight, z0=z0, height=height, ccw=ccw, length=float(L[-1]), elements_per_turn=n_turn)  # fmt: skip
+                      straight=straight, z0=z0, height=height, ccw=ccw, length=float(L[-1]), elements_per_turn=n_turn, u_stretch=ub, elements_along=nth)  # fmt: skip
 
 
 def turn_coordinate(p, r_in, pitch):

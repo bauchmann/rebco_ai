@@ -72,14 +72,16 @@ def supply(t, I=I0, held=False):
     return float(np.interp(t, [0.0, T_RAMP, T_OPEN, T_OPEN + T_SWITCH], [0.0, I, I, I if held else 0.0]))
 
 
-def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rho_terminal=RHO_TERMINAL, **kw):
+def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rho_terminal=RHO_TERMINAL, refine=None, **kw):
     """The current model: n_arc elements per half circle, n_straight per straight, n_z across the tape. Further
-    arguments go to ``Model3D`` (``compress={}`` beyond a few thousand triangles). Returns the model and a dict
+    arguments go to ``Model3D`` (``compress={}`` beyond a few thousand triangles). refine: (half width in m, k):
+    the elements within that length of the heater's middle along the tape, in every turn, are cut into k
+    (``racetrack_winding(refine=)``). Returns the model and a dict
     with the winding's coordinates per triangle (``racetrack_winding``), the heater's triangles, the centre."""
     G = GEOMETRY
     turns = G["turns"] if turns is None else turns
     pitch = G["t_tape"] + G["t_contact"]
-    mesh, info = racetrack_winding(G["r_in"], G["straight"], pitch, turns, G["height"], n_arc, n_straight, n_z)
+    mesh, info = racetrack_winding(G["r_in"], G["straight"], pitch, turns, G["height"], n_arc, n_straight, n_z, refine=heater_window(refine, turns))
     law = Stabilised(kc_model(), N_VALUE, T_CU, RRR, T_START)
     s = info["s_tri"]
     model = Model3D(mesh, {0: law}, contacts=[dict(regions=(0, 0), rho=rho_contact, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)],
@@ -93,12 +95,26 @@ def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rh
     return model, info
 
 
-def heat(model, info, energy=HEATER_ENERGY, heat_n=None, **kw):
+def heater_window(refine, turns=None):
+    """``racetrack_winding``'s refine=(u0, u1, k) for (half width in m, k) about the heater's azimuth (the middle of
+    the half circle at -x), or None."""
+    if refine is None:
+        return None
+    G = GEOMETRY
+    turns = G["turns"] if turns is None else turns
+    r_mean = G["r_in"] + 0.5 * (G["t_tape"] + G["t_contact"]) * (turns + 1.0)
+    per = 2.0 * G["straight"] + 2.0 * np.pi * r_mean
+    mid = (G["straight"] + 0.5 * np.pi * r_mean) / per
+    return max(0.0, mid - float(refine[0]) / per), min(1.0, mid + float(refine[0]) / per), int(refine[1])
+
+
+def heat(model, info, energy=HEATER_ENERGY, heat_n=None, heat_refine=None, **kw):
     """The heat model (``em3d.quench.Conduction.on_model``): the tape as a shell of copper and Hastelloy, the layer
     between the wraps as 10 um of stainless steel, nothing cooled; the heater as a load spread uniformly over the
     heater's triangles from ``T_OPEN`` for ``T_HEATER``.
     heat_n: None, the heat on the current model's own triangles; or (n_arc, n_straight, n_z), a heat mesh of
-    its own on the same winding with these element counts (docs/dev/DECOUPLED_MESHES.md).
+    its own on the same winding with these element counts (docs/dev/DECOUPLED_MESHES.md), with heat_refine
+    (half width in m, k) as ``build``'s refine.
     Further arguments go to ``Conduction`` (``dT_max``, ``T_stop``)."""
     G = GEOMETRY
     tape = HM.Layup([(T_CU, HM.Copper(RRR)), (T_HASTELLOY, HM.Hastelloy())])
@@ -106,7 +122,7 @@ def heat(model, info, energy=HEATER_ENERGY, heat_n=None, **kw):
     own = None
     if heat_n is not None:
         pitch = G["t_tape"] + G["t_contact"]
-        hm, hi = racetrack_winding(G["r_in"], G["straight"], pitch, info["turns"], G["height"], *heat_n)
+        hm, hi = racetrack_winding(G["r_in"], G["straight"], pitch, info["turns"], G["height"], *heat_n, refine=heater_window(heat_refine, info["turns"]))
         per = info["length"] / info["turns"]  # a length per turn: the chart is (height, turn coordinate x that)
         own = {0: dict(p=hm.p, t=hm.t, chart=np.column_stack([hm.p[:, 2], hi["s"] * per]), chart_em=np.column_stack([m.p[:, 2], info["s"] * per]))}
     th = Conduction.on_model(model, {0: (tape, G["t_tape"])}, T0=T_START, contacts={0: dict(layer=(G["t_contact"], HM.SS316()), name="turn to turn")}, heat_mesh=own, **kw)

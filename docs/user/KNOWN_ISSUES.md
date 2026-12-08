@@ -4,6 +4,21 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.109.0 (a racetrack winding that is fine along the tape at one place; the yardstick's hot spot at a third of the cost)
+
+- **New: `racetrack_winding(..., refine=(u0, u1, k))`**: the elements whose middle lies between the shares u0
+  and u1 of a turn are cut into k along the tape, in every turn (`info["u_stretch"]` has the stretches' ends,
+  `info["elements_along"]` the count). `benchmarks.racetrack_quench.build(refine=(half width in m, k))` puts
+  the window at the heater.
+- **What it is for:** a hot spot needs about nine elements along its length (0.107.0), and in a thin winding
+  it goes through all turns at one place round the coil. On the yardstick's supply-held variant a mesh of 12
+  elements per half circle that is four times finer within 30 mm of the heater has the hot spot and the voltage
+  of the uniform fine mesh to 0.3 %, on 7296 triangles in 622 s against 15 360 and 1727 s.
+- **You have to know where the hot spot will be.** The window is placed by hand; nothing refines by itself yet.
+- A mesh that is coarse everywhere else is not free: with 8 elements per half circle and two across the tape
+  the voltage is 5 % high (the winding's bypass through its contacts is a property of the whole coil).
+  `docs/dev/QUENCH_YARDSTICK.md` section 8.
+
 ## 0.108.0 (quench in 3D: the heat of a sheet on a mesh of its own)
 
 - **New: `Conduction.on_model(..., heat_mesh={region: dict(p=, t=, chart=, chart_em=)})`**: the region's thermal

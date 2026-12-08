@@ -218,3 +218,32 @@ the heat on 48 x 32 x 4 and the currents on coarser meshes; the target is the un
   generators take any stations; this is a mesh, not a formulation), with the heat mesh finer still; (b) the law
   evaluated at the heat mesh's temperatures inside a current triangle (the consistent weak form,
   `DECOUPLED_MESHES.md` section 3). (a) first, because it is nearly free and tells how much (b) is worth.
+
+## 8. A mesh that is fine along the tape only at the hot spot (0.109.0)
+
+`racetrack_winding(refine=(u0, u1, k))`, `racetrack_quench.build(refine=(half width, k))`: the elements within a
+window about the heater's azimuth are cut into k along the tape, in EVERY turn (the hot spot is a wedge through
+the 1.3 mm of winding), currents and heat on the same mesh. The "held" variant:
+
+| Mesh | triangles | run | hottest at 4.1 s | at 4.2 s | V at 4.1 s |
+|---|---|---|---|---|---|
+| uniform 48 x 32 x 4 | 15 360 | 1727 s | 170.1 K | 250 K | 2.16 V |
+| uniform 96 x 64 x 4 | 30 720 | 6143 s | 170.5 K | 252 K | 2.17 V |
+| 12 x 8 x 4, four times finer within 30 mm of the heater | 7296 | 622 s | 169.7 K | 249.4 K | 2.163 V |
+| 12 x 8 x 4, eight times finer there | 11 904 | 2098 s | 171.2 K | 252.1 K | 2.178 V |
+| 8 x 6 x 2, six times finer within 40 mm | 3744 | 174 s | 166.6 K | 232 K | 2.28 V |
+
+- **The local refinement gives the uniform mesh's answer at a third of its cost:** four times finer in the
+  window is the uniform 48 to 0.3 % in 622 s against 1727 s; eight times finer is the uniform 96 to 0.4 % in
+  2098 s against 6143 s. That is the target the yardstick set in section 5 (2 % of 170.5 K and 2.17 V), reached
+  in 622 s.
+- **A coarse mesh everywhere else is not free:** with 8 per half circle and two elements across, the hot spot
+  at 0.1 s is right to 2 % but the voltage is 5 % high and the hot spot at 0.2 s 7 % low: the bypass of the
+  winding through its contacts is a property of the whole coil.
+- **Compared with a heat mesh of its own (section 7):** refining BOTH meshes in the window is what works;
+  refining the heat alone left the 12-mesh at 138 K. The two belong together: a coarse current mesh with a
+  window, and in the window a heat mesh that may be finer still. That combination has not been run yet.
+- **What this is, and is not:** the window was put where the heater is, by hand. It is the static form of
+  item (4). An adaptive version has to find the place (the temperature's second difference along the tape, or
+  the heat source's concentration, would both point at it within the first milliseconds) and has to do so in
+  every turn at once. Nothing here says the window must move: on this coil it does not.

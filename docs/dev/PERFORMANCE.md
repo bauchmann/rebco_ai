@@ -1654,3 +1654,8 @@ are the numbers every item of the solver programme (D46) is to be set against.
 the heat on 48 takes 586 s (1052 s with the heat on the current mesh, where more steps are redone; 1727 s for
 the uniform 48) and has the hot spot at 155 K and 246 K at 0.1 and 0.2 s (145 and 228 K; 170 and 250 K). The
 heat solve on 9605 nodes does not show in the run time. `QUENCH_YARDSTICK.md` section 7.
+
+**With the mesh fine along the tape only at the hot spot (0.109.0):** 12 per half circle, four times finer
+within 30 mm of the heater in every turn: 7296 triangles, 622 s, the uniform 48's hot spot and voltage to 0.3 %
+(1727 s): a factor 2.8. Eight times finer: 2098 s against the uniform 96's 6143 s, to 0.4 %: a factor 2.9.
+`QUENCH_YARDSTICK.md` section 8.

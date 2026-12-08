@@ -71,6 +71,16 @@ def test_racetrack_winding_geometry():
     assert np.allclose(cw.p[:, 0], m.p[:, 0]) and np.allclose(cw.p[:, 1], -m.p[:, 1])
     with pytest.raises(ValueError):
         racetrack_winding(r_in, Ls, pitch, turns, h, 12, 0, 3)
+    # finer along the tape in the middle half of the first half circle, in every turn: the same surface
+    ub = info["u_stretch"]
+    u0, u1 = ub[1] + 0.25 * (ub[2] - ub[1]), ub[1] + 0.75 * (ub[2] - ub[1])
+    f, fi = racetrack_winding(r_in, Ls, pitch, turns, h, 12, 8, 3, refine=(u0, u1, 4))
+    assert fi["elements_along"] == turns * (n_turn + 3 * 6) and f.Ne == 2 * 3 * fi["elements_along"]
+    assert fi["length"] == pytest.approx(info["length"], rel=1e-3)  # +2.4e-4: the finer polygon of the half circle is longer
+    assert np.bincount(fi["stretch_tri"])[1] == 2 * 3 * turns * (12 + 3 * 6) and np.bincount(fi["stretch_tri"])[3] == 2 * 3 * turns * 12
+    assert np.all(np.isin(np.round(info["s"], 12), np.round(fi["s"], 12)))  # the coarse stations are all there
+    with pytest.raises(ValueError, match="refine"):
+        racetrack_winding(r_in, Ls, pitch, turns, h, 12, 8, 3, refine=(0.5, 0.2, 2))
 
 
 @pytest.mark.parametrize("ny", [40, 80])
