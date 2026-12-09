@@ -906,3 +906,15 @@ where the temperature jumps along the tape, in every turn, with the state carrie
   adaptivity. Item (3) is next.
 - Not built, and not asked for by the yardstick: a mesh that is coarsened again or follows a front; the
   relative indicator; meshes that nest across a cut (the transfer's 2 mV transient).
+
+## D53. Quadrilateral sheets: measured before built, and not worth building as measured (2026-12-09; OPEN, the owner's call)
+The owner asked for quadrilateral sheet elements with efficient integration (D46). Before building them:
+docs/dev/QUAD_SHEETS.md. A quadrilateral mesh has the nodes, so the unknowns and the factorisations, of the
+triangle mesh it replaces; a gain has to come from accuracy per unknown. Measured on a square plate with a
+stand-in that has the bilinear function space on the existing integrals: 30 % less error than triangles where
+the current is smooth (ohmic), 6 to 8 times MORE in the critical state, same order of convergence.
+- Recommendation: do not build item (3); go to what lowers the cost of the fine window (the compressed path
+  on windings, then item (5)).
+- Nothing is dropped from the package by this; nothing was built. The stand-in's script stays in
+  docs/dev/profile_3d. If the owner wants the true element regardless (e.g. for curved cells, which this test
+  does not have), the closed forms of QUAD_SHEETS.md section 3 are the route.
