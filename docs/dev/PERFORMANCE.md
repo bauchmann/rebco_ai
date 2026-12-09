@@ -1665,3 +1665,14 @@ transfer of the state 6 s, then the quench on 7872 triangles. In all 1.33 times 
 (7328 s against 5500 s on a machine that was swapping that day; the window by hand is 622 s on a free one). The
 heat on a mesh of its own, eight times finer in the window, with the currents four times finer: 5483 s, the
 same as without. `QUENCH_YARDSTICK.md` section 9.
+
+**Where the yardstick's time goes (2026-12-09), and a single-precision preconditioner that was tried and is not
+in the code.** Supply-held variant to 4.08 s on a window mesh (4992 triangles, 8119 unknowns of which 1869 are
+the stream function, 3124 psi and 3126 the potential): dense 748 s, of which 292 s in 179 LU factorisations and
+287 s in 8102 triangular solves (35 ms each) inside GMRES; compressed (`compress={}`) 467 s with the same
+voltage, field and temperatures, with 13 factorisations (193 s with the explicit inverse) and 9591 products with
+the inverse (12 ms each). The window runs of `QUENCH_YARDSTICK.md` sections 8 and 9 were dense. Tried: the dense
+factors of `linalg.factor` in single precision behind a switch. The run was a hundred times slower AND wrong
+(17.6 K and 11.8 mV at 1.2 s of the charge, where the double-precision run has 6.3 K and 2.07 mV): GMRES no
+longer converged with it, and not every dense factor on this path is a preconditioner behind a residual test.
+Reverted; a single-precision factor would have to be introduced at one call site with its own failure handling.

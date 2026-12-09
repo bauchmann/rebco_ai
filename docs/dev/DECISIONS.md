@@ -918,3 +918,10 @@ the current is smooth (ohmic), 6 to 8 times MORE in the critical state, same ord
 - Nothing is dropped from the package by this; nothing was built. The stand-in's script stays in
   docs/dev/profile_3d. If the owner wants the true element regardless (e.g. for curved cells, which this test
   does not have), the closed forms of QUAD_SHEETS.md section 3 are the route.
+
+**D53 decided (2026-12-09, the owner, through the coordinating session):** "I still want quadrilaterals as an
+option." They are built as an option beside triangles; triangles stay the default and nothing existing changes.
+Where they are worse (currents that turn sharply inside a cell: the saturated plate's diagonals) is to be
+documented plainly, so that the choice is made knowingly. A long strip in the critical state is part of the
+validation (the coordinating session's remark: the intended use is tape-aligned cells on long tapes and
+windings).
