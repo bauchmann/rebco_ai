@@ -107,3 +107,32 @@ critical state loses. This is a stand-in, not the element itself: the true eleme
 current exactly where the stand-in samples it on four pieces, a second-order difference that would not turn a
 factor 6. By the rule of section 5 the work stops here, and since quadrilaterals were asked for by the owner,
 that is the owner's call (DECISIONS D53).
+
+## 7. Decided: built as an option (D53), and how (2026-12-09)
+
+The owner: "I still want quadrilaterals as an option." Triangles stay the default. What is built, and why this
+way:
+
+- **The cell**: four nodes, the stream function (and psi and the electric potential, where the model has them)
+  bilinear. For the integrals the cell is four flat triangles about its centre, the centre's value tied to the
+  mean of the four corners: the cell's current is integrated as constant on each of the four pieces, with the
+  exact pair integrals that triangles have (`kernels.tri3d`: closed-form inner integral, near field exact).
+  Any four corners make a cell this way, planar or twisted (a tape on a helix).
+- **Why not fewer pieces.** Tried: the bilinear gradient at the centroids of rect_mesh's two triangles per cell,
+  which would cost exactly what triangles cost. On the square plate it converges at FIRST order in the critical
+  state (-1.55 %, -0.94 %, -0.44 % at 8, 16, 32 cells per side, where four pieces give -2.5 %, -0.61 %, -0.13 %
+  and triangles -0.37 %, -0.10 %, -0.017 %), and its loss is 2.4 % high at 8 cells on the ohmic plate: two
+  sample points do not control the cell's twist mode.
+- **Why not the closed forms of section 3 now.** They would serve planar parallelograms only, need nine moment
+  integrals per pair of cells where four pieces need sixteen of the existing ones, and every consumer of the
+  mesh (contacts and their mortar overlaps, heat shells, field evaluation, electrodes, the compressed
+  operators) knows triangles. With four pieces all of them work unchanged. The cost that rules a run is the
+  factorisation (PERFORMANCE.md, 2026-12-09), which depends on the unknowns, and those are the corners'.
+- **Cost against triangles on the same nodes**: the same unknowns in the stream function, psi and V; four
+  times the element pairs in the assembly and twice the elements for the laws and the field; the heat model
+  gets the centres as nodes of its own (sparse).
+- **Interfaces**: `rect_mesh(..., cells="quad")`, and with it the windings and cables built on it;
+  `SurfaceMesh(nodes, tris, tied={centre: (a, b, c, d)})` underneath.
+- **Validation that lands with it**: the square plate (worse than triangles in the critical state: documented in
+  KNOWN_ISSUES), the ohmic plate (better), a long strip in the critical state against its closed form at equal
+  unknowns (expected: the same as triangles, since the current is uniform along the tape), and the yardstick.
