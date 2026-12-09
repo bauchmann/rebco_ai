@@ -3,6 +3,7 @@ circuit with a local heater, and the quench left to progress.
 
     python racetrack_quench.py [variant=open|held|insulated] [n_arc=12] [n_straight=8] [n_z=4] [turns=12] [I=320] [t_end=4.3]
                                [dt=0.02] [dT=2] [energy=1] [rho=...] [held=0|1] [compress=0|1] [T_stop=300] [heat=n_arc,n_straight,n_z] [refine=half_width_m,k] [heat_refine=half_width_m,k]
+                               [adapt=T_switch,jump_K,margin_m,k[,heat_k]]
                                [out=racetrack_quench.csv]
 
 Every step is appended to ``out``: t, supply current, terminal voltage, B_z at the centre, magnetic energy,
@@ -48,7 +49,25 @@ def follow(m, x, t):
 
 bp = [t for t in (RQ.T_RAMP, RQ.T_OPEN, RQ.T_OPEN + RQ.T_SWITCH, RQ.T_OPEN + RQ.T_HEATER) if t < t_end]
 times = [t for t in (RQ.T_OPEN + 0.05, RQ.T_OPEN + 0.1, RQ.T_OPEN + 0.2, RQ.T_OPEN + 0.3) if t <= t_end + 1e-9]
-recs = model.run(None, t_end, breakpoints=bp, record=times, dt_max=dt, electrode_currents=lambda t: np.array([RQ.supply(t, I0, held)]), thermal=th, callback=follow)
+supply = lambda t: np.array([RQ.supply(t, I0, held)])
+if "adapt" in opt:  # coarse until an element reaches T_switch, then fine where the temperature jumps along the tape
+    ad = [float(v) for v in opt["adapt"].split(",")]
+    T_end_stop, th.T_stop = th.T_stop, ad[0]
+    recs = model.run(None, t_end, breakpoints=bp, record=times, dt_max=dt, electrode_currents=supply, thermal=th, callback=follow)
+    if model.stopped is not None:
+        ts, t2 = model.stopped["t"], time.perf_counter()
+        steps0 = (model.nsteps, model.nrej, model.stats["newton"])
+        new, ninfo, nth, y, windows = RQ.refine_at_hot_spots(model, info, th, recs[-1]["x"], jump=ad[1], margin=ad[2], k=int(ad[3]), heat_k=int(ad[4]) if len(ad) > 4 else None)
+        print(f"switch at t = {ts:.5f} s after {time.perf_counter() - t1:.0f} s ({steps0[0]} steps, {steps0[1]} redone, {steps0[2]} Newton): windows {[(round(a, 4), round(b, 4)) for a, b in windows]} of a turn", flush=True)
+        if new is not None:
+            Wold, Told = model.energy(recs[-1]["x"]), float(th.T_elem.max())
+            recs, model, info, th = recs[:-1], new, ninfo, nth
+            th.T_stop = T_end_stop
+            print(f"  {model.mesh.Ne} triangles, {model.N} unknowns, {th.heat.N} heat nodes; set-up and transfer {time.perf_counter() - t2:.1f} s; magnetic energy {Wold:.6e} -> {model.energy(y):.6e} J, "
+                  f"hottest {Told:.2f} -> {float(th.T_elem.max()):.2f} K, heat booked to the transfer {th.energy['transfer']:.3e} J", flush=True)  # fmt: skip
+            recs += model.run(None, t_end, t_start=ts, x0=y, breakpoints=[t for t in bp if t > ts], record=[t for t in times if t > ts], dt_max=dt, electrode_currents=supply, thermal=th, callback=follow)
+else:
+    recs = model.run(None, t_end, breakpoints=bp, record=times, dt_max=dt, electrode_currents=supply, thermal=th, callback=follow)
 csv.close()
 # the temperature along the tape at the compared times (mean over the tape's height per station): the fronts' shape
 if recs:

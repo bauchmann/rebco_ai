@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.110.0 (quench in 3D: a run that refines its meshes where the hot spots show)
+
+- **New: `em3d.adapt`**: `state_transfer(model, x, new_model, chart, new_chart)` puts the state of a `Model3D`
+  on a model of the same sheets with another mesh; `heat_transfer(old, new, {region: (chart, new chart)})`
+  does the same for the temperatures of a `quench.Conduction` (by the enthalpy) and carries the heat book;
+  `hot_windows` turns an indicator per element into stretches along the tape; `nodal_projection` is the L2
+  projection underneath. `racetrack_winding(refine=)` takes a list of windows.
+  `benchmarks.racetrack_quench.refine_at_hot_spots` is the worked example: stop a coarse run with `T_stop`,
+  refine where the temperature jumps along the tape, go on with `run(x0=, t_start=)`.
+- **The chart must be the same on both meshes** (coordinates in which both are flat and lie on each other).
+  The length along a polyline is not: it changes with the element count on a curve. `nodal_projection` raises
+  when the meshes do not cover each other.
+- **The transfer is exact only where the new mesh subdivides the old one triangle by triangle.** A winding cut
+  along the tape does not (the cells' diagonals do not nest; the arcs get more corners). On the yardstick the
+  magnetic energy changes by 0.09 %, and the terminal voltage shows a transient of 2 mV after the switch.
+  The heat that the new mesh holds more or less at the same temperatures is in `thermal.energy["transfer"]`.
+- **It does not make the yardstick faster.** The run finds the hot spot (hot spot 0.9 %, voltage 1.5 % from the
+  uniform fine mesh) but takes 1.3 times the time of a mesh with the window put by hand: the charge that it
+  does on the coarse mesh is a tenth of the run, and the window it marks is wider. Use it where the place is
+  not known or the history before the quench is long. `docs/dev/QUENCH_YARDSTICK.md` section 9.
+- Sheets only (no volume conductor); the two models need the same terminals and electrode names. The step
+  controller's history is not carried: the run restarts with a short step.
+
 ## 0.109.0 (a racetrack winding that is fine along the tape at one place; the yardstick's hot spot at a third of the cost)
 
 - **New: `racetrack_winding(..., refine=(u0, u1, k))`**: the elements whose middle lies between the shares u0

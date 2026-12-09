@@ -893,3 +893,16 @@ what was built.
   follows a front is not asked for by any case so far.
 - Items (3) quadrilaterals and (5) higher order have not been touched. The yardstick now gives them a number to
   beat: 622 s for 0.3 %.
+
+## D52. The adaptive step is built in its simplest form; what it showed (2026-12-09; for the owner)
+Built under D46 (docs/dev/ADAPTIVE_HOT_SPOT.md, 0.110.0): one switch from a coarse mesh to one that is fine
+where the temperature jumps along the tape, in every turn, with the state carried over.
+- It finds the place and is inside the yardstick's 2 %. It is NOT faster than a window put by hand on this
+  case (1.33 times its run): the history before the quench is cheap here, and the quench itself needs the fine
+  mesh all the way.
+- So the time of a quench run is now set by the fine window itself: 7296 triangles, dense, about a hundred
+  steps of the event. What would lower it is fewer unknowns for the same resolution in the window (items (3)
+  quadrilaterals and (5) higher order) or a cheaper step on them (the compressed path on windings), not more
+  adaptivity. Item (3) is next.
+- Not built, and not asked for by the yardstick: a mesh that is coarsened again or follows a front; the
+  relative indicator; meshes that nest across a cut (the transfer's 2 mV transient).

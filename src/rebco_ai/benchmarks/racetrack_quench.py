@@ -91,15 +91,21 @@ def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rh
     inner = s < 1
     mid = float(np.mean(info["length_tri"][inner & (info["stretch_tri"] == 1)]))
     heater = np.nonzero(inner & (np.abs(info["length_tri"] - mid) < 0.5 * HEATER_LENGTH))[0]
-    info.update(heater=heater, heater_at=mid, centre=np.array([[0.0, 0.0, 0.5 * G["height"]]]), law=law, n=(n_arc, n_straight, n_z))
+    # the chart is (height, turn coordinate x a length per turn); the same on every mesh of the winding, which the
+    # polyline's own length is not
+    per = 2.0 * G["straight"] + 2.0 * np.pi * (G["r_in"] + 0.5 * pitch * (turns + 1.0))
+    info.update(heater=heater, heater_at=mid, centre=np.array([[0.0, 0.0, 0.5 * G["height"]]]), law=law, n=(n_arc, n_straight, n_z),
+                chart=np.column_stack([mesh.p[:, 2], info["s"] * per]), build=dict(turns=turns, rho_contact=rho_contact, rho_terminal=rho_terminal, **kw))  # fmt: skip
     return model, info
 
 
 def heater_window(refine, turns=None):
     """``racetrack_winding``'s refine=(u0, u1, k) for (half width in m, k) about the heater's azimuth (the middle of
-    the half circle at -x), or None."""
+    the half circle at -x), or None. A list of windows (u0, u1, k) is passed on as it is."""
     if refine is None:
         return None
+    if np.ndim(refine[0]) > 0:
+        return [tuple(w) for w in refine]
     G = GEOMETRY
     turns = G["turns"] if turns is None else turns
     r_mean = G["r_in"] + 0.5 * (G["t_tape"] + G["t_contact"]) * (turns + 1.0)
@@ -123,8 +129,8 @@ def heat(model, info, energy=HEATER_ENERGY, heat_n=None, heat_refine=None, **kw)
     if heat_n is not None:
         pitch = G["t_tape"] + G["t_contact"]
         hm, hi = racetrack_winding(G["r_in"], G["straight"], pitch, info["turns"], G["height"], *heat_n, refine=heater_window(heat_refine, info["turns"]))
-        per = info["length"] / info["turns"]  # a length per turn: the chart is (height, turn coordinate x that)
-        own = {0: dict(p=hm.p, t=hm.t, chart=np.column_stack([hm.p[:, 2], hi["s"] * per]), chart_em=np.column_stack([m.p[:, 2], info["s"] * per]))}
+        per = 2.0 * G["straight"] + 2.0 * np.pi * (G["r_in"] + 0.5 * pitch * (info["turns"] + 1.0))
+        own = {0: dict(p=hm.p, t=hm.t, chart=np.column_stack([hm.p[:, 2], hi["s"] * per]), chart_em=info["chart"])}
     th = Conduction.on_model(model, {0: (tape, G["t_tape"])}, T0=T_START, contacts={0: dict(layer=(G["t_contact"], HM.SS316()), name="turn to turn")}, heat_mesh=own, **kw)
     p_heater = np.zeros(m.Ne)
     p_heater[info["heater"]] = m.area[info["heater"]] / m.area[info["heater"]].sum()
@@ -135,7 +141,36 @@ def heat(model, info, energy=HEATER_ENERGY, heat_n=None, heat_refine=None, **kw)
         return load * (energy / T_HEATER) * on / max(t1 - t0, 1e-300)
 
     th.F_extra = heater
+    th.chart = info["chart"] if own is None else own[0]["chart"]  # of the heat nodes: for a transfer to another mesh
+    th.options = dict(energy=energy, heat_n=heat_n, **kw)
     return th
+
+
+def refine_at_hot_spots(model, info, th, x, jump=1.0, margin=15e-3, k=4, heat_k=None):
+    """The adaptive step (docs/dev/ADAPTIVE_HOT_SPOT.md): the stations along the tape whose temperature differs
+    from the next station's by more than ``jump`` (K) are marked, in every turn; their shares of a turn, widened
+    by ``margin`` (m) to either side, are the windows in which a new current mesh is cut into k along the tape
+    (and the heat mesh, where it is one of its own, into heat_k, default k). The state x and the temperatures
+    go over (``em3d.adapt``). Returns the new model, info, heat model and state, and the windows (shares of a
+    turn); None for all but the windows when nothing is marked."""
+    from ..em3d import adapt
+
+    nz, turns = info["n"][2], info["turns"]
+    order = np.argsort(info["length_tri"], kind="stable")
+    T = th.T_elem[: model.mesh.Ne][order].reshape(-1, 2 * nz).mean(axis=1)  # per station along the tape
+    u = info["s_tri"][order].reshape(-1, 2 * nz).mean(axis=1)
+    d = np.abs(np.diff(T))
+    mark = np.concatenate([[0.0], d]) + np.concatenate([d, [0.0]])  # a station next to a jump, on either side
+    per = 2.0 * GEOMETRY["straight"] + 2.0 * np.pi * (GEOMETRY["r_in"] + 0.5 * (GEOMETRY["t_tape"] + GEOMETRY["t_contact"]) * (turns + 1.0))
+    windows = adapt.hot_windows(u, mark, jump, margin=margin / per, merge=margin / per, period=1.0)
+    if not windows:
+        return None, None, None, None, windows
+    opt = dict(th.options)
+    new, ninfo = build(*info["n"], refine=[(a, b, k) for a, b in windows], **info["build"])
+    nth = heat(new, ninfo, heat_refine=None if opt.get("heat_n") is None else [(a, b, k if heat_k is None else heat_k) for a, b in windows], **opt)
+    y = adapt.state_transfer(model, x, new, info["chart"], ninfo["chart"])
+    adapt.heat_transfer(th, nth, {0: (th.chart, nth.chart)})
+    return new, ninfo, nth, y, windows
 
 
 def observables(model, info, x, th=None):

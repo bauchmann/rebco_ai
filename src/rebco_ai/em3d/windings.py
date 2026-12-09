@@ -59,7 +59,8 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
     refine: (u0, u1, k): the elements whose middle lies between the shares u0 and u1 of a turn (0 at the start of
     the first straight, 1 at the end of the second half circle; ``info["u_stretch"]`` gives the stretches' ends)
     are cut into k along the tape, in EVERY turn: a mesh that is fine along the tape at one place round the coil
-    (a hot spot goes through all turns of a thin winding) and coarse elsewhere.
+    (a hot spot goes through all turns of a thin winding) and coarse elsewhere. A list of such windows: each
+    element is cut by the largest k of the windows it is in.
     Returns the mesh and a dict: the turn coordinate of every node (``s``) and triangle (``s_tri``), the length
     along the tape from its inner end at every triangle (``length_tri``, m), the stretch of the turn a triangle
     is on (``stretch_tri``: 0 and 2 the straights at +y and -y, 1 and 3 the half circles at -x and +x), and the
@@ -83,11 +84,14 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
     q = idx // n_turn + np.array(u1)[idx % n_turn]  # the turn coordinate of the nodes along the tape
     ub = np.concatenate([[0.0], np.cumsum(seg_u)])
     if refine is not None:
-        u0, u1r, k = float(refine[0]), float(refine[1]), int(refine[2])
-        if not (0.0 <= u0 < u1r <= 1.0 and k >= 1):
-            raise ValueError("racetrack_winding: refine=(u0, u1, k) with 0 <= u0 < u1 <= 1 and k >= 1")
+        windows = [refine] if np.ndim(refine[0]) == 0 else list(refine)
         mid = 0.5 * (q[:-1] + q[1:])
-        cut = np.where((mid - np.floor(mid) >= u0) & (mid - np.floor(mid) <= u1r), k, 1)
+        cut = np.ones(len(mid), np.int64)
+        for u0, u1r, k in windows:
+            u0, u1r, k = float(u0), float(u1r), int(k)
+            if not (0.0 <= u0 < u1r <= 1.0 and k >= 1):
+                raise ValueError("racetrack_winding: refine=(u0, u1, k) with 0 <= u0 < u1 <= 1 and k >= 1")
+            cut = np.maximum(cut, np.where((mid - np.floor(mid) >= u0) & (mid - np.floor(mid) <= u1r), k, 1))
         q = np.concatenate([np.concatenate([q[i] + (q[i + 1] - q[i]) * np.arange(c) / c for i, c in enumerate(cut)]), q[-1:]])
         nth = len(q) - 1
     um = 0.5 * (q[:-1] + q[1:])

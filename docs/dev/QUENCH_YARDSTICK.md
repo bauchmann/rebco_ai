@@ -242,8 +242,47 @@ the 1.3 mm of winding), currents and heat on the same mesh. The "held" variant:
   winding through its contacts is a property of the whole coil.
 - **Compared with a heat mesh of its own (section 7):** refining BOTH meshes in the window is what works;
   refining the heat alone left the 12-mesh at 138 K. The two belong together: a coarse current mesh with a
-  window, and in the window a heat mesh that may be finer still. That combination has not been run yet.
+  window, and in the window a heat mesh that may be finer still. That combination: section 9.
 - **What this is, and is not:** the window was put where the heater is, by hand. It is the static form of
   item (4). An adaptive version has to find the place (the temperature's second difference along the tape, or
   the heat source's concentration, would both point at it within the first milliseconds) and has to do so in
-  every turn at once. Nothing here says the window must move: on this coil it does not.
+  every turn at once. Nothing here says the window must move: on this coil it does not. Built: section 9.
+
+## 9. The window found by the run itself, and the two meshes combined (0.110.0)
+
+`em3d.adapt` and `racetrack_quench.refine_at_hot_spots` (docs/dev/ADAPTIVE_HOT_SPOT.md): the run starts on
+12 x 8 x 4, stops when an element reaches 30 K, marks the stations whose temperature differs from the next
+one's by more than 1 K, widens them by 15 mm, cuts both meshes into 4 there in every turn, carries the state
+over and goes on. And the combination section 8 left open: the window by hand, currents cut into 2 or 4, the
+heat on a mesh of its own cut into 8. The "held" variant:
+
+| Mesh | triangles | hottest at 4.1 s | at 4.2 s | V at 4.1 s | run, relative to the window by hand |
+|---|---|---|---|---|---|
+| uniform 48 x 32 x 4 (section 8) | 15 360 | 170.1 K | 250 K | 2.16 V | 2.8 |
+| window by hand, four times finer (section 8, run again) | 7296 | 169.7 K | 249.4 K | 2.163 V | 1 |
+| window by hand: currents x 2, heat x 8 | 4992 | 159.8 K | 253.9 K | 2.005 V | not timed alone |
+| window by hand: currents x 4, heat x 8 | 7296 | 171.3 K | 254.0 K | 2.158 V | 1.00 |
+| window found by the run, four times finer | 3840, then 7872 | 168.6 K | 251.8 K | 2.128 V | 1.33 |
+
+The times are relative because the machine was not the one of section 8 that day: the window by hand, run
+again as a control, gave the same numbers to all digits in 5500 s instead of 622 s (the machine was swapping).
+The combination took 5483 s and the adaptive run 7328 s on the same day, one at a time.
+
+- **The run finds the place.** It stops 0.33 ms into the heater's pulse, after 94 s on the coarse mesh, and
+  marks 0.21 to 0.53 of a turn; the window by hand is 0.27 to 0.51. Hot spot and voltage at 0.1 s are 0.9 % and
+  1.5 % from the uniform mesh, inside the 2 % the yardstick asks for, and a little worse than the window by hand
+  (0.3 %).
+- **It does not save time here.** After the switch it takes as many steps as the mesh that was fine from the
+  start (101 against 105). What it saves is the charge on the coarse mesh, and the charge is a tenth of this run
+  (496 of 5483 s). The window it marks is wider (7872 against 7296 triangles), which costs more than that. On
+  a case with a long history before the quench, or with a place that is not known, the balance is different;
+  on this one the gain of the adaptive step is that nobody has to say where the heater is.
+- **The transfer shows.** The cells' diagonals do not nest and the arcs become longer polygons: the magnetic
+  energy changes by -0.09 %, the hottest triangle by +0.2 K, 0.34 mJ of 106 J of heat is booked to the
+  transfer, and the terminal voltage jumps to 1.9 mV at the switch, where it is still below 0.3 mV on the fine
+  mesh, and relaxes. Small beside the 2 V that follow, but it is the price of switching DURING the event; a
+  switch earlier (a lower temperature) or meshes that nest would lower it.
+- **A heat mesh finer than the currents' in the window:** with the currents cut into 2 it does not help (160 K:
+  the current mesh is the limit, as in section 7). With the currents cut into 4 it moves the hot spot from
+  169.7 to 171.3 K at no cost in time. Both are within 0.5 % of the two uniform meshes (170.1 and 170.5 K),
+  which is the scatter of the references: no gain that this yardstick can show.

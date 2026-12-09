@@ -1659,3 +1659,9 @@ heat solve on 9605 nodes does not show in the run time. `QUENCH_YARDSTICK.md` se
 within 30 mm of the heater in every turn: 7296 triangles, 622 s, the uniform 48's hot spot and voltage to 0.3 %
 (1727 s): a factor 2.8. Eight times finer: 2098 s against the uniform 96's 6143 s, to 0.4 %: a factor 2.9.
 `QUENCH_YARDSTICK.md` section 8.
+
+**With the window found by the run (0.110.0):** coarse to the switch in 94 s, set-up of the fine model and the
+transfer of the state 6 s, then the quench on 7872 triangles. In all 1.33 times the run with the window by hand
+(7328 s against 5500 s on a machine that was swapping that day; the window by hand is 622 s on a free one). The
+heat on a mesh of its own, eight times finer in the window, with the currents four times finer: 5483 s, the
+same as without. `QUENCH_YARDSTICK.md` section 9.

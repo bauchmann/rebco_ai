@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.109.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.110.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -624,6 +624,12 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - Spiral racetracks: `em3d.windings.racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z)`,
   as the spiral pancake below with two straights per turn; `info` also has the length along the tape and the
   stretch of the turn per triangle. `benchmarks.racetrack_quench` is a case built on it (charge, heater, quench).
+- Going on on another mesh (finer where the hot spots are): build the new model and its heat model, then
+  `y = em3d.adapt.state_transfer(model, x, new_model, chart, new_chart)`,
+  `em3d.adapt.heat_transfer(thermal, new_thermal, {region: (chart_heat, new_chart_heat)})` and
+  `new_model.run(..., t_start=t, x0=y, thermal=new_thermal)`. The charts are (nodes, 2) coordinates in which
+  both meshes are flat and lie on each other, the SAME function of position on both.
+  `benchmarks.racetrack_quench.refine_at_hot_spots` is the worked case (`KNOWN_ISSUES.md`, 0.110.0).
 - Spiral pancakes: `mesh, info = em3d.windings.spiral_winding(r_in, pitch, turns, height, n_az, n_z)`, the
   turn-to-turn contact `contacts=[dict(regions=(0, 0), rho=, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)]`.
   In a wound stack set `near_factor=2` (and `field=dict(near_factor=2)`), `compress=dict(pc_factor=0.5)` and
