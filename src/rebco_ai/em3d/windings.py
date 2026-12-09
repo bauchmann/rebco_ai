@@ -18,7 +18,7 @@ from .mesh import rect_mesh
 __all__ = ["cylinder", "racetrack_winding", "spiral_winding", "turn_coordinate"]
 
 
-def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, theta0=0.0, region=None):
+def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, theta0=0.0, region=None, cells="tri"):
     """A spiral pancake as a ``SurfaceMesh``: n_az elements per turn along the tape, n_z across its height.
     ccw: the sense in which the radius grows (successive pancakes of a double pancake wind in opposite senses,
     so that the current turns the same way in both when they are joined at the inner turn).
@@ -41,12 +41,12 @@ def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, thet
         sc = 0.5 * (th[:-1] + th[1:]) / (2.0 * np.pi)
         zc = (0.5 * (z[:-1] + z[1:]) - z0) / height
         reg = np.array([[int(region(s_, u_)) for u_ in zc] for s_ in sc])
-    mesh = rect_mesh(z, th, transform=wind, region=reg)
+    mesh = rect_mesh(z, th, transform=wind, region=reg, cells=cells)  # cells="quad": ``rect_mesh``
     s = turn_coordinate(mesh.p, r_in, pitch)
     return mesh, dict(s=s, s_tri=s[mesh.t].mean(axis=1), pitch=pitch, turns=turns, r_in=r_in, z0=z0, height=height, ccw=ccw)
 
 
-def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z, z0=0.0, ccw=True, region=None, refine=None):
+def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z, z0=0.0, ccw=True, region=None, refine=None, cells="tri"):
     """A spiral racetrack pancake as a ``SurfaceMesh``: per turn two straights of length ``straight`` along x and
     two half circles about (-+ straight / 2, 0), wound outwards from the radius r_in + pitch / 2 by ``pitch`` per
     turn. The distance from the path's centre line grows linearly along the turn (each stretch by its share of
@@ -56,6 +56,7 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
     round(turns x (2 n_arc + 2 n_straight)).
     ccw, region, z0: as ``spiral_winding`` (the first turn starts at (straight / 2, r, z) and runs towards -x).
     With straight = 0 and n_straight = 0 it is ``spiral_winding(theta0=pi / 2)`` with n_az = 2 n_arc.
+    cells: "tri" or "quad" (``rect_mesh``).
     refine: (u0, u1, k): the elements whose middle lies between the shares u0 and u1 of a turn (0 at the start of
     the first straight, 1 at the end of the second half circle; ``info["u_stretch"]`` gives the stretches' ends)
     are cut into k along the tape, in EVERY turn: a mesh that is fine along the tape at one place round the coil
@@ -121,14 +122,17 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
         sc = 0.5 * (q[:-1] + q[1:])
         zc = (0.5 * (z[:-1] + z[1:]) - z0) / height
         reg = np.array([[int(region(s_, u_)) for u_ in zc] for s_ in sc])
-    mesh = rect_mesh(z, q, transform=wind, region=reg)
+    mesh = rect_mesh(z, q, transform=wind, region=reg, cells=cells)
     s = np.repeat(q, n_z + 1)
+    per_cell = 4 if cells == "quad" else 2  # triangles per cell (``rect_mesh``); a cell's centre node has its corners' mean
+    centre = lambda v: np.concatenate([v, v[mesh.tied_corners].mean(axis=1)])
     # length along the tape at the nodes' stations, from the polyline of the centre line
     X, Y = centre_line(q)
     L = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(X), np.diff(Y)))])
-    Ln = np.repeat(L, n_z + 1)
-    cell = np.repeat(np.arange(nth), 2 * n_z)  # rect_mesh: the triangles row by row along the tape
-    return mesh, dict(s=s, s_tri=s[mesh.t].mean(axis=1), length_tri=Ln[mesh.t].mean(axis=1), stretch_tri=stretch[cell], pitch=pitch, turns=turns, r_in=r_in,
+    Ln = centre(np.repeat(L, n_z + 1))
+    s = centre(s)
+    cell = np.repeat(np.arange(nth), per_cell * n_z)  # rect_mesh: the triangles row by row along the tape
+    return mesh, dict(s=s, s_tri=s[mesh.t].mean(axis=1), length_tri=Ln[mesh.t].mean(axis=1), stretch_tri=stretch[cell], tri_per_cell=per_cell, pitch=pitch, turns=turns, r_in=r_in,
                       straight=straight, z0=z0, height=height, ccw=ccw, length=float(L[-1]), elements_per_turn=n_turn, u_stretch=ub, elements_along=nth)  # fmt: skip
 
 

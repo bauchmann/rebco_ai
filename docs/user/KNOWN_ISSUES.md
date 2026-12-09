@@ -4,6 +4,45 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.111.0 (quadrilateral cells as an option beside triangles)
+
+- **New: `rect_mesh(..., cells="quad")`**, passed on by `spiral_winding(cells=)`, `racetrack_winding(cells=)` and
+  `benchmarks.racetrack_quench.build(cells=)`. The stream function (and psi and the potential of a contact
+  model) is bilinear on a cell of four nodes. For the integrals a cell is four flat triangles about its centre,
+  and the centre's value is tied to the mean of the corners (`SurfaceMesh(tied=)`, `mesh.tied`,
+  `mesh.tied_corners`). The unknowns are exactly those of the triangle mesh on the same nodes. **Triangles
+  remain the default; nothing that exists changes.**
+- **Where quadrilaterals are WORSE: a saturated current that turns across the cells.** On a square plate in the
+  critical state (the current turns on the diagonals) the magnetic moment is 6 to 8 times further from the
+  converged value than with triangles on the same nodes: -0.61 % against -0.10 % at 16 cells per side, -0.13 %
+  against -0.017 % at 32. Use triangles for plates, wide tapes in a perpendicular field seen end-on, and any
+  sheet whose critical-state current does not run along the cells' edges.
+- **Where they are better: smooth currents.** The same plate with an ohmic law: -0.74 % against -1.07 % at 16
+  cells per side (about 30 % less error).
+- **Where they are the same: a long tape with cells along it.** A strip in the critical state, the coordinator's
+  and the intended case: cells and triangles agree to 0.20 % at equal unknowns and both are within 2 % of the
+  closed form at 16 across. The current is uniform along the tape there, and the two discretisations then span
+  the same profiles across the width.
+- **On the racetrack quench yardstick the gain is in the hot spot only.** "Held" variant, at equal unknowns
+  (converged: 170.5 K, 2.17 V, -35.3 mT at 4.1 s, 252 K at 4.2 s):
+
+  | 12 x 8 x 4 | hottest at 4.1 s | at 4.2 s | V at 4.1 s | B_z at 4.1 s | run |
+  |---|---|---|---|---|---|
+  | triangles | 111 K | 190 K | 1.74 V | -49.6 mT | 1.00 |
+  | quadrilaterals | 155 K | 209 K | 2.34 V | -29.2 mT | 1.28 |
+
+  At 24 x 16 x 4: 165 K, 225 K, 2.32 V, -29.7 mT (triangles: 145 K, 228 K, 2.01 V, -41.4 mT). The hot spot at
+  4.1 s is much closer; the voltage and the field are as far off as with triangles, on the other side (+7 %
+  and +16 % where triangles have -7 % and -17 %); at 4.2 s there is no gain. Part of the hot spot's gain is the
+  heat model's, which gets the cells' centres as nodes of its own. A mesh that is fine along the tape at the
+  hot spot (0.109.0) remains the way to the converged quench; quadrilaterals do not replace it.
+- **Cost**: the same factorisations (same unknowns), four times the element pairs in the assembly, twice the
+  elements for the laws and the field. Measured on the yardstick at 12 x 8 x 4: 1.28 times the triangles' run.
+- **Not built on cells**: the cable meshes (`em3d.cables`: `helical_tapes`, `roebel_cable`, `meander_tape` and the others) and
+  striated tapes take triangles only. An attribute per triangle (region, law, heater) has four entries per
+  cell; `info["tri_per_cell"]` of the windings says which. A heater or a region chosen by the triangles'
+  centroids can cut a cell: choose whole cells (as `racetrack_quench.build` does).
+
 ## 0.110.0 (quench in 3D: a run that refines its meshes where the hot spots show)
 
 - **New: `em3d.adapt`**: `state_transfer(model, x, new_model, chart, new_chart)` puts the state of a `Model3D`

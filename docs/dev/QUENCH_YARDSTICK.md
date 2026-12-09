@@ -286,3 +286,13 @@ The combination took 5483 s and the adaptive run 7328 s on the same day, one at 
   the current mesh is the limit, as in section 7). With the currents cut into 4 it moves the hot spot from
   169.7 to 171.3 K at no cost in time. Both are within 0.5 % of the two uniform meshes (170.1 and 170.5 K),
   which is the scatter of the references: no gain that this yardstick can show.
+
+## 10. Quadrilateral cells on the yardstick (0.111.0)
+
+`cells=quad` in the driver. "Held", at the triangles' unknowns (docs/dev/QUAD_SHEETS.md section 8 has the
+table): 12 x 8 x 4 gives 155 K, 2.34 V, -29.2 mT at 4.1 s and 209 K at 4.2 s where triangles give 111 K, 1.74 V,
+-49.6 mT and 190 K; 24 x 16 x 4 gives 165 K, 2.32 V, -29.7 mT, 225 K where triangles give 145 K, 2.01 V,
+-41.4 mT, 228 K. Converged: 170.5 K, 2.17 V, -35.3 mT, 252 K. So the hot spot at 4.1 s gains a refinement level,
+and the voltage and the field change the sign of their error without losing it. Run at 12: 1.28 times the
+triangles'. The window of section 8 stays the cheaper way to the converged values.
+

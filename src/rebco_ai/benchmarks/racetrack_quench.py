@@ -72,16 +72,16 @@ def supply(t, I=I0, held=False):
     return float(np.interp(t, [0.0, T_RAMP, T_OPEN, T_OPEN + T_SWITCH], [0.0, I, I, I if held else 0.0]))
 
 
-def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rho_terminal=RHO_TERMINAL, refine=None, **kw):
+def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rho_terminal=RHO_TERMINAL, refine=None, cells="tri", **kw):
     """The current model: n_arc elements per half circle, n_straight per straight, n_z across the tape. Further
     arguments go to ``Model3D`` (``compress={}`` beyond a few thousand triangles). refine: (half width in m, k):
     the elements within that length of the heater's middle along the tape, in every turn, are cut into k
-    (``racetrack_winding(refine=)``). Returns the model and a dict
+    (``racetrack_winding(refine=)``). cells: "tri" or "quad" (``em3d.rect_mesh``). Returns the model and a dict
     with the winding's coordinates per triangle (``racetrack_winding``), the heater's triangles, the centre."""
     G = GEOMETRY
     turns = G["turns"] if turns is None else turns
     pitch = G["t_tape"] + G["t_contact"]
-    mesh, info = racetrack_winding(G["r_in"], G["straight"], pitch, turns, G["height"], n_arc, n_straight, n_z, refine=heater_window(refine, turns))
+    mesh, info = racetrack_winding(G["r_in"], G["straight"], pitch, turns, G["height"], n_arc, n_straight, n_z, refine=heater_window(refine, turns), cells=cells)
     law = Stabilised(kc_model(), N_VALUE, T_CU, RRR, T_START)
     s = info["s_tri"]
     model = Model3D(mesh, {0: law}, contacts=[dict(regions=(0, 0), rho=rho_contact, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)],
@@ -90,12 +90,15 @@ def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rh
     # the heater: HEATER_LENGTH of the inner turn about the middle of the half circle at -x
     inner = s < 1
     mid = float(np.mean(info["length_tri"][inner & (info["stretch_tri"] == 1)]))
-    heater = np.nonzero(inner & (np.abs(info["length_tri"] - mid) < 0.5 * HEATER_LENGTH))[0]
+    along = info["length_tri"]
+    if cells == "quad":  # whole cells: the four pieces of a cell lie at different lengths along the tape
+        along = np.repeat(along.reshape(-1, 4).mean(axis=1), 4)
+    heater = np.nonzero(inner & (np.abs(along - mid) < 0.5 * HEATER_LENGTH))[0]
     # the chart is (height, turn coordinate x a length per turn); the same on every mesh of the winding, which the
     # polyline's own length is not
     per = 2.0 * G["straight"] + 2.0 * np.pi * (G["r_in"] + 0.5 * pitch * (turns + 1.0))
     info.update(heater=heater, heater_at=mid, centre=np.array([[0.0, 0.0, 0.5 * G["height"]]]), law=law, n=(n_arc, n_straight, n_z),
-                chart=np.column_stack([mesh.p[:, 2], info["s"] * per]), build=dict(turns=turns, rho_contact=rho_contact, rho_terminal=rho_terminal, **kw))  # fmt: skip
+                chart=np.column_stack([mesh.p[:, 2], info["s"] * per]), build=dict(turns=turns, rho_contact=rho_contact, rho_terminal=rho_terminal, cells=cells, **kw))  # fmt: skip
     return model, info
 
 
@@ -157,8 +160,8 @@ def refine_at_hot_spots(model, info, th, x, jump=1.0, margin=15e-3, k=4, heat_k=
 
     nz, turns = info["n"][2], info["turns"]
     order = np.argsort(info["length_tri"], kind="stable")
-    T = th.T_elem[: model.mesh.Ne][order].reshape(-1, 2 * nz).mean(axis=1)  # per station along the tape
-    u = info["s_tri"][order].reshape(-1, 2 * nz).mean(axis=1)
+    T = th.T_elem[: model.mesh.Ne][order].reshape(-1, info["tri_per_cell"] * nz).mean(axis=1)  # per station along the tape
+    u = info["s_tri"][order].reshape(-1, info["tri_per_cell"] * nz).mean(axis=1)
     d = np.abs(np.diff(T))
     mark = np.concatenate([[0.0], d]) + np.concatenate([d, [0.0]])  # a station next to a jump, on either side
     per = 2.0 * GEOMETRY["straight"] + 2.0 * np.pi * (GEOMETRY["r_in"] + 0.5 * (GEOMETRY["t_tape"] + GEOMETRY["t_contact"]) * (turns + 1.0))

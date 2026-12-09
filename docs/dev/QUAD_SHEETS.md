@@ -131,8 +131,37 @@ way:
 - **Cost against triangles on the same nodes**: the same unknowns in the stream function, psi and V; four
   times the element pairs in the assembly and twice the elements for the laws and the field; the heat model
   gets the centres as nodes of its own (sparse).
-- **Interfaces**: `rect_mesh(..., cells="quad")`, and with it the windings and cables built on it;
+- **Interfaces**: `rect_mesh(..., cells="quad")`, and with it the windings built on it (the cable meshes are not);
   `SurfaceMesh(nodes, tris, tied={centre: (a, b, c, d)})` underneath.
 - **Validation that lands with it**: the square plate (worse than triangles in the critical state: documented in
   KNOWN_ISSUES), the ohmic plate (better), a long strip in the critical state against its closed form at equal
   unknowns (expected: the same as triangles, since the current is uniform along the tape), and the yardstick.
+
+## 8. As built (0.111.0), and what the yardstick says
+
+`tests/unit/test_em3d_quad.py` holds the validation: the unknown counts and the tie, the long strip, the square
+plate with both laws (the numbers of section 7, pinned), a two-turn coil with contacts and heat against
+triangles (energy, voltage, centre field to 0.07 %; heat book closed), the compressed operators (1e-7 of the
+dense run) and the adaptive transfer of 0.110.0 on cells.
+
+- **Long strip in the critical state, equal unknowns:** cells and triangles agree to 0.20 %, both within 2 % of
+  the closed form at 16 across. No difference is to be had there: the current is uniform along the tape.
+- **Racetrack quench yardstick, "held", equal unknowns** (converged 170.5 K, 2.17 V, -35.3 mT at 4.1 s; 252 K at
+  4.2 s):
+
+  | Mesh | unknowns | hottest at 4.1 s | at 4.2 s | V at 4.1 s | B_z at 4.1 s |
+  |---|---|---|---|---|---|
+  | 12 x 8 x 4 triangles | 6247 | 111 K | 190 K | 1.74 V | -49.6 mT |
+  | 12 x 8 x 4 cells | 6247 | 155 K | 209 K | 2.34 V | -29.2 mT |
+  | 24 x 16 x 4 triangles | 12 487 | 145 K | 228 K | 2.01 V | -41.4 mT |
+  | 24 x 16 x 4 cells | 12 487 | 165 K | 225 K | 2.32 V | -29.7 mT |
+
+  The hot spot at 4.1 s is closer by a refinement level; voltage and field are as far off as the triangles', with
+  the other sign; at 4.2 s nothing is gained. The heat model has the centres as nodes of its own (4325 against
+  2405 at 12), which is part of the hot spot's gain and has not been separated from the cells' own. Run time at
+  12: 858 s against 668 s back to back (1.28). The run at 24 took 7487 s on a machine that other jobs were using;
+  no triangle run was made beside it, so that number is not a comparison.
+- **Conclusion.** The option does what was decided and costs little, but it is not the route to the converged
+  quench: the window that is fine along the tape (section 8 of QUENCH_YARDSTICK.md) gives 169.7 K and 2.163 V
+  for less time than cells at 12. Cells and that window combine (`racetrack_winding(refine=, cells="quad")`);
+  that combination has not been run on the yardstick.

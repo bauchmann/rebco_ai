@@ -3,7 +3,7 @@ circuit with a local heater, and the quench left to progress.
 
     python racetrack_quench.py [variant=open|held|insulated] [n_arc=12] [n_straight=8] [n_z=4] [turns=12] [I=320] [t_end=4.3]
                                [dt=0.02] [dT=2] [energy=1] [rho=...] [held=0|1] [compress=0|1] [T_stop=300] [heat=n_arc,n_straight,n_z] [refine=half_width_m,k] [heat_refine=half_width_m,k]
-                               [adapt=T_switch,jump_K,margin_m,k[,heat_k]]
+                               [adapt=T_switch,jump_K,margin_m,k[,heat_k]] [cells=tri|quad]
                                [out=racetrack_quench.csv]
 
 Every step is appended to ``out``: t, supply current, terminal voltage, B_z at the centre, magnetic energy,
@@ -26,7 +26,7 @@ turns, I0 = int(opt.get("turns", RQ.GEOMETRY["turns"])), float(opt.get("I", var[
 t_end, dt, held = float(opt.get("t_end", 4.3)), float(opt.get("dt", 0.02)), bool(int(opt.get("held", var["held"])))
 t0 = time.perf_counter()
 pair = lambda key: (float(opt[key].split(",")[0]), int(opt[key].split(",")[1])) if key in opt else None  # finer along the tape about the heater
-model, info = RQ.build(*n, turns=turns, refine=pair("refine"), rho_contact=float(opt.get("rho", var["rho_contact"])), **({"compress": {}} if int(opt.get("compress", 0)) else {}))
+model, info = RQ.build(*n, turns=turns, refine=pair("refine"), cells=opt.get("cells", "tri"), rho_contact=float(opt.get("rho", var["rho_contact"])), **({"compress": {}} if int(opt.get("compress", 0)) else {}))
 heat_n = tuple(int(v) for v in opt["heat"].split(",")) if "heat" in opt else None  # a heat mesh of its own on the same winding
 th = RQ.heat(model, info, energy=float(opt.get("energy", var["energy"])), heat_n=heat_n, heat_refine=pair("heat_refine"), dT_max=float(opt.get("dT", 2.0)), T_stop=float(opt.get("T_stop", 300.0)))
 print(f"{model.mesh.Ne} triangles, {model.N} unknowns ({model.nT} T, {model.npsi} psi, {model.nV} V), {th.heat.N} heat nodes, heater on {len(info['heater'])} triangles; "
@@ -72,7 +72,7 @@ csv.close()
 # the temperature along the tape at the compared times (mean over the tape's height per station): the fronts' shape
 if recs:
     order = np.argsort(info["length_tri"])
-    cells = info["length_tri"][order].reshape(-1, 2 * n[2])  # (with refine= too: the triangles are in rows along the tape)
-    np.savez(csv.name.replace(".csv", "_profiles.npz"), t=np.array([r["t"] for r in recs]), length=cells.mean(axis=1), turn=info["s_tri"][order].reshape(-1, 2 * n[2]).mean(axis=1),
-             T=np.array([r["temperature"][order].reshape(-1, 2 * n[2]).mean(axis=1) for r in recs]), heater_at=info["heater_at"])  # fmt: skip
+    cells = info["length_tri"][order].reshape(-1, info["tri_per_cell"] * n[2])  # (with refine= too: the triangles are in rows along the tape)
+    np.savez(csv.name.replace(".csv", "_profiles.npz"), t=np.array([r["t"] for r in recs]), length=cells.mean(axis=1), turn=info["s_tri"][order].reshape(-1, info["tri_per_cell"] * n[2]).mean(axis=1),
+             T=np.array([r["temperature"][order].reshape(-1, info["tri_per_cell"] * n[2]).mean(axis=1) for r in recs]), heater_at=info["heater_at"])  # fmt: skip
 print(f"run {time.perf_counter() - t1:.0f} s: {model.nsteps} steps, {model.nrej} redone, {model.stats['newton']} Newton; stopped: {getattr(model, 'stopped', None)}; heat book {th.energy}")

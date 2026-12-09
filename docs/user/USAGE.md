@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.110.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.111.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -630,6 +630,11 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `new_model.run(..., t_start=t, x0=y, thermal=new_thermal)`. The charts are (nodes, 2) coordinates in which
   both meshes are flat and lie on each other, the SAME function of position on both.
   `benchmarks.racetrack_quench.refine_at_hot_spots` is the worked case (`KNOWN_ISSUES.md`, 0.110.0).
+- **Quadrilateral cells instead of triangles** (0.111.0): `em3d.rect_mesh(..., cells="quad")`, and the same
+  argument in `spiral_winding`, `racetrack_winding` and `benchmarks.racetrack_quench.build`. The unknowns are
+  those of the triangle mesh on the same nodes; everything else (contacts, heat, field, compressed operators,
+  `em3d.adapt`) is used as before. Triangles are the default and the better choice wherever the saturated current
+  turns across the cells; read `KNOWN_ISSUES.md`, 0.111.0, before choosing.
 - Spiral pancakes: `mesh, info = em3d.windings.spiral_winding(r_in, pitch, turns, height, n_az, n_z)`, the
   turn-to-turn contact `contacts=[dict(regions=(0, 0), rho=, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)]`.
   In a wound stack set `near_factor=2` (and `field=dict(near_factor=2)`), `compress=dict(pc_factor=0.5)` and

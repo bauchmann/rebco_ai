@@ -925,3 +925,9 @@ Where they are worse (currents that turn sharply inside a cell: the saturated pl
 documented plainly, so that the choice is made knowingly. A long strip in the critical state is part of the
 validation (the coordinating session's remark: the intended use is tape-aligned cells on long tapes and
 windings).
+
+**D53 as built (0.111.0):** `rect_mesh(cells="quad")` and the windings; four flat pieces about a tied centre, the
+triangles' unknowns. On a long strip in the critical state the same as triangles (0.20 %); on the yardstick the
+hot spot at 0.1 s gains a refinement level, voltage and field do not, the run costs 1.28 times. Where cells are
+worse (a saturated current turning across them) is the first thing the user documentation says about them
+(`KNOWN_ISSUES.md`, 0.111.0). `docs/dev/QUAD_SHEETS.md` section 8.

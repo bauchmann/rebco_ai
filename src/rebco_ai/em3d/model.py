@@ -598,6 +598,7 @@ class Model3D:
         Lc = (R.T @ Lc @ R).tocsr()
         cond_of = np.concatenate([sheet, np.full(Nv, VOL)])
         nodes = np.unique(rep_all[np.nonzero(involved[cond_of])[0]])
+        nodes = nodes[~np.isin(nodes, m.tied)]  # a quadrilateral cell's centre carries no unknown: the mean of its corners
         # psi is defined up to a constant per conductor
         first = {int(cd): int(nodes[cond_of[nodes] == cd][0]) for cd in np.unique(cond_of[nodes])}
         psi_nodes = np.array([n for n in nodes if n not in set(first.values())], int)
@@ -632,7 +633,7 @@ class Model3D:
         pcol[psi_nodes] = np.arange(len(psi_nodes))
         hp = pcol[rep_all] >= 0
         psi_map = sp.csr_matrix((np.ones(int(hp.sum())), (np.nonzero(hp)[0], pcol[rep_all][hp])), shape=(Na, len(psi_nodes)))
-        return psi_map, V_map, Lc
+        return m.tie_rows(psi_map), m.tie_rows(V_map), Lc
 
     def g(self, x):
         """Per triangle the vector g = Gx x, (Ne, 3): the sheet current turned by a quarter about the normal,

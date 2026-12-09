@@ -41,8 +41,16 @@ class SurfaceMesh:
     triangles of one sheet should be oriented alike (the generators here do that), or the sign of T means
     different things on the two sides of an edge."""
 
-    def __init__(self, nodes, tris, region=None, merge=None, open_ends=None, parallel=None):
+    def __init__(self, nodes, tris, region=None, merge=None, open_ends=None, parallel=None, tied=None):
         self.parallel = parallel
+        # quadrilateral cells (docs/dev/QUAD_SHEETS.md): tied = (centres (k,), corners (k, 4)): node centres[i] is
+        # no unknown, its value is the mean of its four corners' (the bilinear function's value at the cell's centre)
+        if tied is None:
+            self.tied, self.tied_corners = np.zeros(0, int), np.zeros((0, 4), int)
+        else:
+            self.tied, self.tied_corners = np.asarray(tied[0], int).reshape(-1), np.asarray(tied[1], int).reshape(-1, 4)
+            if len(self.tied) != len(self.tied_corners) or np.isin(self.tied_corners, self.tied).any():
+                raise ValueError("tied: one row of four corners per centre, and no centre among the corners")
         self.p = np.asarray(nodes, float)
         self.t = np.asarray(tris, int)
         self.merge = np.zeros((0, 2), int) if merge is None else np.asarray(merge, int).reshape(-1, 2)
@@ -182,6 +190,10 @@ class SurfaceMesh:
                 (self.terminals if open_loop[k] else self.holes).append(loops[k])
         self.open_nodes = freed  # boundary nodes whose T is an unknown
         interior = np.union1d(np.setdiff1d(np.unique(rep), np.unique(bedges)), freed)
+        if len(self.tied):
+            if np.isin(self.tied, np.unique(bedges)).any() or np.any(rep[self.tied] != self.tied):
+                raise ValueError("tied: a cell's centre lies on the boundary or on a seam")
+            interior = np.setdiff1d(interior, self.tied)
         self.interior = interior
         # strands: every loop that carries a net current. Joined ones (``parallel``) share a voltage: the current
         # of each but the last of a group is an unknown, the last one's loop is the group's terminal
@@ -208,8 +220,19 @@ class SurfaceMesh:
         for j, lp in enumerate(self.terminals):
             rr, cc, vv = [*rr, lp], [*cc, np.full(len(lp), self.nfree + j)], [*vv, np.ones(len(lp))]
         Qrep = sp.csr_matrix((np.concatenate(vv), (np.concatenate(rr).astype(int), np.concatenate(cc).astype(int))), shape=(self.N, self.ndof))
-        self.Q = Qrep[rep].tocsr()  # T_nodes = Q x
+        self.Q = self.tie_rows(Qrep[rep].tocsr())  # T_nodes = Q x
         self.Qstrand = Qrep[[int(lp[0]) for lp in self.strands]].tocsr() if self.strands else sp.csr_matrix((0, self.ndof))  # strand currents = Qstrand x
+
+    def tie_rows(self, A):
+        """A map from unknowns to nodal values (rows: the mesh's nodes first) with the rows of the tied centres
+        replaced by the mean of their corners' rows."""
+        if not len(self.tied):
+            return A
+        k, N = len(self.tied), A.shape[0]
+        S = sp.csr_matrix((np.full(4 * k, 0.25), (np.repeat(self.tied, 4), self.tied_corners.ravel())), shape=(N, N))
+        keep = np.ones(N)
+        keep[self.tied] = 0.0
+        return (sp.diags(keep) @ A + S @ A).tocsr()
 
     def _parallel_groups(self, n):
         par = self.parallel
@@ -242,7 +265,7 @@ class SurfaceMesh:
                     edge_min_m=float(np.min(self.diam)), edge_max_m=float(np.max(self.diam)), regions=[int(r) for r in np.unique(self.region)])  # fmt: skip
 
 
-def rect_mesh(xe, ye, transform=None, region=None, periodic=False, open_ends=False):
+def rect_mesh(xe, ye, transform=None, region=None, periodic=False, open_ends=False, cells="tri"):
     """Structured triangulation of the rectangle with node coordinates xe (across) and ye (along) in the plane
     z = 0, diagonals alternating so that the mesh has no preferred direction. ``region``: per x-column (len(xe)-1)
     or per cell (len(ye)-1, len(xe)-1). ``transform``: a function (N, 3) -> (N, 3) applied to the nodes (bending
@@ -252,22 +275,39 @@ def rect_mesh(xe, ye, transform=None, region=None, periodic=False, open_ends=Fal
     whose value is the transport current. The number of cells along y must be even (the diagonals alternate).
     open_ends=True: a strip fed from end to end. The edges at the first and the last y let the current through
     (T is free there and each is an equipotential); x = xe[0] is the rim and x = xe[-1] the terminal, as on the
-    endless strip, with no psi and no V needed: a third of the unknowns of two electrodes."""
+    endless strip, with no psi and no V needed: a third of the unknowns of two electrodes.
+    cells="quad": quadrilateral cells (docs/dev/QUAD_SHEETS.md): the stream function is bilinear on each cell.
+    For the integrals a cell is four triangles about its centre (the centres are nodes after all others, no
+    unknowns: ``SurfaceMesh(tied=)``), so the mesh has four triangles per cell, in the cells' order. Same
+    unknowns as "tri". Better where the current is smooth, worse where it turns sharply inside a cell
+    (KNOWN_ISSUES 0.111.0)."""
+    if cells not in ("tri", "quad"):
+        raise ValueError('rect_mesh: cells is "tri" or "quad"')
     xe, ye = np.asarray(xe, float), np.asarray(ye, float)
     Nx, Ny = len(xe) - 1, len(ye) - 1
     X, Y = np.meshgrid(xe, ye)
     nodes = np.column_stack([X.ravel(), Y.ravel(), np.zeros(X.size)])
     idx = lambda i, j: j * (Nx + 1) + i
     reg = None if region is None else np.asarray(region, int)
-    tris, mat = [], []
+    tris, mat, centres, corners = [], [], [], []
     for j in range(Ny):
         for i in range(Nx):
             a, b, c, d = idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)
-            tris += [(a, b, c), (a, c, d)] if (i + j) % 2 == 0 else [(a, b, d), (b, c, d)]
+            if cells == "quad":
+                m_ = len(nodes) + len(centres)
+                centres.append(m_)
+                corners.append((a, b, c, d))
+                tris += [(a, b, m_), (b, c, m_), (c, d, m_), (d, a, m_)]
+            else:
+                tris += [(a, b, c), (a, c, d)] if (i + j) % 2 == 0 else [(a, b, d), (b, c, d)]
             if reg is not None:
-                mat += [reg[j, i] if reg.ndim == 2 else reg[i]] * 2
+                mat += [reg[j, i] if reg.ndim == 2 else reg[i]] * (4 if cells == "quad" else 2)
     if transform is not None:
         nodes = transform(nodes)
+    tied = None
+    if cells == "quad":  # the centres after the transform: the mean of the corners in space
+        tied = (np.array(centres), np.array(corners))
+        nodes = np.vstack([nodes, nodes[tied[1]].mean(axis=1)])
     merge = None
     if periodic:
         if Ny % 2:
@@ -279,7 +319,9 @@ def rect_mesh(xe, ye, transform=None, region=None, periodic=False, open_ends=Fal
             raise ValueError("a strip is periodic or has open ends, not both")
         ends = np.zeros(len(nodes), bool)
         ends[[idx(i, j) for j in (0, Ny) for i in range(Nx + 1)]] = True
-    return SurfaceMesh(nodes, np.array(tris), None if reg is None else np.array(mat), merge=merge, open_ends=ends)
+    if ends is not None and cells == "quad":
+        ends = np.concatenate([ends, np.zeros(len(centres), bool)])
+    return SurfaceMesh(nodes, np.array(tris), None if reg is None else np.array(mat), merge=merge, open_ends=ends, tied=tied)
 
 
 def graded_nodes(length, h_end, ratio=1.6, h_max=None):
@@ -316,8 +358,11 @@ def join_meshes(parts, regions=None):
         reg = np.concatenate([np.full(m.Ne, int(r)) for m, r in zip(parts, ids, strict=True)])
     merge = [m.merge + o for m, o in zip(parts, off, strict=False) if len(m.merge)]
     ends = np.concatenate([np.zeros(m.N, bool) if m.open_ends is None else m.open_ends for m in parts]) if any(m.open_ends is not None for m in parts) else None
+    tied = None
+    if any(len(m.tied) for m in parts):
+        tied = (np.concatenate([m.tied + o for m, o in zip(parts, off, strict=False)]), np.vstack([m.tied_corners + o for m, o in zip(parts, off, strict=False)]))
     return SurfaceMesh(np.vstack([m.p for m in parts]), np.vstack([m.t + o for m, o in zip(parts, off, strict=False)]), reg,
-                       merge=np.vstack(merge) if merge else None, open_ends=ends)  # fmt: skip
+                       merge=np.vstack(merge) if merge else None, open_ends=ends, tied=tied)  # fmt: skip
 
 
 def annulus_mesh(r_in, r_out, nr=8, nt=48, grade=0.0):

@@ -1676,3 +1676,11 @@ factors of `linalg.factor` in single precision behind a switch. The run was a hu
 (17.6 K and 11.8 mV at 1.2 s of the charge, where the double-precision run has 6.3 K and 2.07 mV): GMRES no
 longer converged with it, and not every dense factor on this path is a preconditioner behind a residual test.
 Reverted; a single-precision factor would have to be introduced at one call site with its own failure handling.
+
+**Quadrilateral cells (0.111.0).** The same unknowns as triangles on the same nodes, so the same factorisations;
+four times the element pairs in the assembly and twice the elements for the laws and the field. Yardstick,
+"held" to 4.2 s, 12 x 8 x 4 (6247 unknowns), back to back on the same machine: 858 s on cells (7680 pieces,
+set-up 4.8 s, 308 steps, 1690 Newton) against 668 s on triangles (3840, set-up 1.8 s, 301 steps, 1516 Newton):
+1.28. (The triangles' 333 s in `QUENCH_YARDSTICK.md` section 4 was on a free machine.) 24 x 16 x 4 on cells:
+7487 s with other jobs on the machine and no triangle run beside it; not a comparison. `QUAD_SHEETS.md`
+section 8.
