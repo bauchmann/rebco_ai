@@ -254,6 +254,12 @@ out[-1]["Qtr"], out[-1]["I"], model.moment(out[-1]["x"])
   `dt_plateau[1]` from there (`dt_plateau[0]` is the first step of the RUN only: without `dt_corner` a plateau
   continues with the ramp's step). With uniform steps the loss of the first second after a ramp was 20 %
   off in every scheme. Quote a cycle loss from a settled cycle, never from the first.
+- **And steps that grow slowly, if the plateau's loss is what you quote.** With a power law the power at a
+  step's end is n times as sensitive as the state. Measured on a cable's flat-top (the cable project, resolved
+  model, 2026-12-10): with a growth of 1.3 the trapezoid book `Qtr` is 2 % low and the rectangle book 10 %
+  low; with 1.1, 0.2 % and 4 %; with 1.05 both are within 2.5 % of each other. The balance
+  `Wsrctr - (W - W_start)` lies between the two books and is the check. The striated sheet's counterpart is
+  `StriatedSheet.relax(per_doubling=16)` (`KNOWN_ISSUES.md`, 0.112.1).
 - **Tapes that face each other.** A measured tape is not mirror symmetric in the field angle. With every tape
   a sheet, give neighbours opposite `face` and a signed law:
   `law = PowerLaw(KcFromFit(senatore.superox(T), signed=True), n)`, `Sheet(p1, p2, law, group, face=+1)` and
