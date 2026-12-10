@@ -96,3 +96,10 @@ and in the benchmark `racetrack_quench.run_adaptive(...)` as the worked example 
   `energy["transfer"]`.
 - **The chart must be the same on both meshes.** The polyline's own length is not (it grows with the count on
   the arcs): the yardstick's chart is the turn coordinate times the turn's length at the mean radius.
+
+## 8. Superseded in scope (D54, 2026-12-10)
+
+One switch, a kelvin level and a benchmark's own function were the simplest form. The owner asked for the
+feature proper: repeated refinement and coarsening that follows a front, an indicator with a scale, the
+magnetic energy booked at a switch, and order per element beside it. `HP_ADAPTIVE.md` is that design; what
+is written above stays valid as the description of the transfer.

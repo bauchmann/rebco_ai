@@ -865,6 +865,8 @@ local quench started by an excess temperature in the peak-field zone, left to pr
   today's elements, 1.5 to 30 m/s for 1e-7 to 1e-5 ohm m^2, and the front is as wide as the transfer length.
 
 ## D50. A heat mesh of its own on a sheet: one transfer matrix, taken in a shared chart (2026-12-08; built under D46)
+(D54, 2026-12-10: what the yardstick showed of its gain, "a third to a half" and "no gain this yardstick can
+show" in the notes, is that case's number. The feature is kept and developed as a first-class one.)
 Item (2) of the programme. `docs/dev/DECOUPLED_MESHES.md` was written first.
 - W[e, j] = the mean over the electromagnetic triangle e of the heat mesh's nodal function j. T_e = W T,
   F = W^T P: the pair is adjoint and conserves the energy; the contacts' nodal heat crosses with the normalised
@@ -876,25 +878,31 @@ Item (2) of the programme. `docs/dev/DECOUPLED_MESHES.md` was written first.
 - *Rejected:* interpolating nodal temperatures at the triangles' centroids (not conservative with any load
   transfer, and blind to a hot spot between two centroids); the overlap in space with a gap tolerance (above).
 
-## D51. Where the programme stands after the yardstick, and what its order should be (2026-12-08; for the owner)
+## D51. Where the programme stands after the yardstick, and what its order should be (2026-12-08; for the owner; its general conclusions withdrawn by D54)
+**Read with D54 (2026-12-10).** Every statement below is a finding on ONE case, the racetrack yardstick with a
+stationary hot spot. Where it reads as a conclusion about the features ("needs no refinement", "not what
+needs it", "not asked for"), it was premature: the owner corrected it.
 Measured on `benchmarks.racetrack_quench` ("held") and the two-sheet tape; nothing here is decided by me beyond
 what was built.
-- The sharp feature of a quench in these conductors is a HOT SPOT that stays where it started, in every turn of
+- The sharp feature of a quench ON THIS YARDSTICK is a HOT SPOT that stays where it started, in every turn of
   a thin winding at once. A front that travels (with a resistive layer under the stabiliser: 1.5 to 30 m/s) is
-  as wide as the transfer length, 0.1 to 1 m, and needs no refinement.
+  as wide as the transfer length, 0.1 to 1 m, with the interface resistances tried, and needed no refinement
+  there. A lower interface resistance or another conductor (LTS) gives a sharp, fast front that does.
 - A window that is fine along the tape at the hot spot, with a constant count across, gives the uniform fine
   mesh's answer at a third of its cost (0.109.0). The owner's "constant element count across the tape, but
   adaptivity along the tape" is confirmed in its static form; "that's how the quench front progresses" is not
-  what needs it.
+  what needs it on this yardstick.
 - A heat mesh of its own (0.108.0) helps by a third to a half and is free, but the current mesh must be fine
   in the window too: the laws see one temperature per current triangle.
 - So for item (4) the adaptive step that is worth building is: find the hot spots early (in all turns), refine
   BOTH meshes there, once or a few times in a run, with a conservative transfer of the state. A mesh that
-  follows a front is not asked for by any case so far.
+  follows a front was not asked for by the cases run so far; that says the cases were too few (D54).
 - Items (3) quadrilaterals and (5) higher order have not been touched. The yardstick now gives them a number to
   beat: 622 s for 0.3 %.
 
-## D52. The adaptive step is built in its simplest form; what it showed (2026-12-09; for the owner)
+## D52. The adaptive step is built in its simplest form; what it showed (2026-12-09; for the owner; its general conclusion withdrawn by D54)
+**Read with D54 (2026-12-10).** "Not more adaptivity" below is a finding on the yardstick (cheap history, a
+hot spot that does not move), not on adaptivity.
 Built under D46 (docs/dev/ADAPTIVE_HOT_SPOT.md, 0.110.0): one switch from a coarse mesh to one that is fine
 where the temperature jumps along the tape, in every turn, with the state carried over.
 - It finds the place and is inside the yardstick's 2 %. It is NOT faster than a window put by hand on this
@@ -902,9 +910,9 @@ where the temperature jumps along the tape, in every turn, with the state carrie
   mesh all the way.
 - So the time of a quench run is now set by the fine window itself: 7296 triangles, dense, about a hundred
   steps of the event. What would lower it is fewer unknowns for the same resolution in the window (items (3)
-  quadrilaterals and (5) higher order) or a cheaper step on them (the compressed path on windings), not more
-  adaptivity. Item (3) is next.
-- Not built, and not asked for by the yardstick: a mesh that is coarsened again or follows a front; the
+  quadrilaterals and (5) higher order) or a cheaper step on them (the compressed path on windings); on this
+  case, not more adaptivity. Item (3) is next.
+- Not built, because the yardstick did not ask for it (now asked for by the owner, D54): a mesh that is coarsened again or follows a front; the
   relative indicator; meshes that nest across a cut (the transfer's 2 mV transient).
 
 ## D53. Quadrilateral sheets: measured before built, and not worth building as measured (2026-12-09; OPEN, the owner's call)
@@ -931,3 +939,23 @@ triangles' unknowns. On a long strip in the critical state the same as triangles
 hot spot at 0.1 s gains a refinement level, voltage and field do not, the run costs 1.28 times. Where cells are
 worse (a saturated current turning across them) is the first thing the user documentation says about them
 (`KNOWN_ISSUES.md`, 0.111.0). `docs/dev/QUAD_SHEETS.md` section 8.
+
+## D54. Adaptivity, the heat's own mesh and higher order are features to develop, not findings of one case (2026-12-10, the owner, through the coordinating session)
+The owner, on D50 to D52: "I think your conclusions on automatic adaptivity and also on heat on its own mesh are
+premature and related to the particular test case. fast moving quench fronts will need them. I would not
+exclude that we will also at some point simulate LTS magnets (even though the software is called rebco_ai), so
+it's good to have these parts as properly developed and unit-tested features. higher-order could also be used
+in an h-p adaptive scheme, so nothing that does not need refinement is refined, higher-orders are used where
+they pay off, and same for mesh refinement."
+- **What was wrong.** D51 and D52 and the notes drew from one case (a racetrack with a hot spot that does not
+  move and a cheap history) that a mesh following a front "is not asked for", that the adaptive step is "not
+  faster" and that the heat's own mesh shows "no gain". Those are that case's numbers. They are reworded as
+  such where they stand; the measurements themselves are unchanged.
+- **Decided.** (1) The decoupled heat mesh and `em3d.adapt` are first-class features: documented, unit-tested,
+  developed further. (2) Refinement is repeated and undone: a mesh that follows a front, with the state
+  transfer and its energy books tested. (3) A case that needs it is part of the work: a fast, sharp front.
+  (4) Nothing in the machinery is specific to REBCO; LTS-like fronts (tens of m/s, sharp) are in scope.
+  (5) Higher order enters as part of an h-p scheme, order and refinement chosen per place by an indicator, not
+  as a global switch.
+- The design is `docs/dev/HP_ADAPTIVE.md`, written before the build (D46). (2) to (4) are the coordinator's
+  reading of the owner's words, which the note follows.

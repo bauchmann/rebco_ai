@@ -59,7 +59,9 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   along the tape does not (the cells' diagonals do not nest; the arcs get more corners). On the yardstick the
   magnetic energy changes by 0.09 %, and the terminal voltage shows a transient of 2 mV after the switch.
   The heat that the new mesh holds more or less at the same temperatures is in `thermal.energy["transfer"]`.
-- **It does not make the yardstick faster.** The run finds the hot spot (hot spot 0.9 %, voltage 1.5 % from the
+- **On the racetrack yardstick it is not faster; that is this case, not the feature** (a hot spot that does not
+  move, a cheap history). A front that travels needs a mesh that follows it: in work, `docs/dev/HP_ADAPTIVE.md`.
+  The run finds the hot spot (hot spot 0.9 %, voltage 1.5 % from the
   uniform fine mesh) but takes 1.3 times the time of a mesh with the window put by hand: the charge that it
   does on the coarse mesh is a tenth of the run, and the window it marks is wider. Use it where the place is
   not known or the history before the quench is long. `docs/dev/QUENCH_YARDSTICK.md` section 9.
@@ -93,7 +95,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   element-for-element one (tested to 1e-9), except that the contacts' heat is spread over the heat nodes under
   an electromagnetic node's functions instead of going to one node (on the yardstick's coarsest mesh: 0.1 % in
   the hot spot's temperature, 1.5 % in the early voltage).
-- **What it buys, and what it does not** (the yardstick's supply-held variant): the run costs what the current
+- **What it buys, and what it does not, on the yardstick's supply-held variant** (one case, with a hot spot that
+  stays; not a verdict on the feature): the run costs what the current
   mesh costs, and a heat mesh four times finer along the tape takes a third to a half off the hot spot's error.
   **It does not make a coarse current mesh right:** the laws see ONE temperature per current triangle, the mean
   over it, so a hot spot narrower than a few current elements is still too cold where it decides the current's

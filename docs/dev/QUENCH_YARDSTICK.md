@@ -287,6 +287,11 @@ The combination took 5483 s and the adaptive run 7328 s on the same day, one at 
   169.7 to 171.3 K at no cost in time. Both are within 0.5 % of the two uniform meshes (170.1 and 170.5 K),
   which is the scatter of the references: no gain that this yardstick can show.
 
+**What sections 7 to 9 are not (D54, 2026-12-10).** They measure one coil whose hot spot stays where the heater
+is. That the adaptive run is not faster and that the heat's own mesh gains little are numbers of this case. A
+front that travels fast and is sharp needs both; the scheme for it is `HP_ADAPTIVE.md`, and its case is a tape
+with a travelling front, not this coil.
+
 ## 10. Quadrilateral cells on the yardstick (0.111.0)
 
 `cells=quad` in the driver. "Held", at the triangles' unknowns (docs/dev/QUAD_SHEETS.md section 8 has the
