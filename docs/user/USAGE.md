@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.113.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.114.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -574,6 +574,10 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
 - **A flat sheet answers only to the normal component of a uniform field.** Steps are `dt_max` (no `dt_plateau`).
   On a plateau use `StriatedSheet.relax(B, t_end, dt0, per_doubling=8)`: steps that double more often than every
   8 steps book too much loss (+13 % at every 2; `KNOWN_ISSUES.md`, 0.112.1).
+- On a compressed model the striated sheet takes the cells' normal field from an H-matrix operator
+  (`em3d.normal_field.NormalField`, 0.114.0), built at the first step: `ss.normal_field = dict(tol=1e-5, leaf=32)`
+  before the first step changes its options, `ss.normal_field = None` gives the field tree back. The build
+  takes minutes on a cable of many layers and is paid once (`ss.stats["normal_field_s"]`, `["normal_field_mb"]`).
 - **A striated sheet with transport current** (`StriatedSheet.step(..., I_new=)`, `run(currents=)`) starts each
   step from the old state's tangent answer to the new currents (0.113.0; before, steps failed with "no
   convergence" as the tapes filled). `ss.stats` counts Newton iterations, predictor solves and GMRES iterations;

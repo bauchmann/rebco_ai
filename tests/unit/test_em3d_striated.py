@@ -199,6 +199,7 @@ def test_compressed_model_gives_the_dense_result():
     out = []
     for comp in (None, dict(tol=1e-8)):
         ss = StriatedSheet(Model3D(macro, LAW, compress=comp), [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
+        ss.normal_field = None  # the field tree, as until 0.113.0; the H-matrix operator below
         ss.run(Bf, 0.5, 0.01)
         out.append(ss)
     dense, comp = out
@@ -211,6 +212,7 @@ def test_compressed_model_gives_the_dense_result():
     # (theta None) the result is the same to 1e-8, with fewer Newton iterations (measured 94 against 102)
     ss = StriatedSheet(Model3D(macro, LAW, compress=dict(tol=1e-8)), [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
     ss.krylov["theta"] = None
+    ss.normal_field = None
     ss.run(Bf, 0.5, 0.01)
     assert comp.krylov["theta"] == 0.4 and ss.Q == pytest.approx(comp.Q, rel=1e-8) and ss.stats["newton"] <= st["newton"]
     assert st["factor_kind"] in ("DenseFactor", "CholmodFactor", "SuperLU")
@@ -218,9 +220,26 @@ def test_compressed_model_gives_the_dense_result():
     # every correction solved to 1e-7 (forcing 0, as until 0.112.1) the loss is the same to 1e-6 for more GMRES
     fx = StriatedSheet(Model3D(macro, LAW, compress=dict(tol=1e-8)), [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
     fx.krylov["forcing"] = 0.0
+    fx.normal_field = None
     fx.run(Bf, 0.5, 0.01)
     # (measured: 395 GMRES iterations against 724 for the same 110 Newton iterations, the loss to 5e-9)
     assert fx.Q == pytest.approx(comp.Q, rel=1e-6) and st["gmres"] < 0.8 * fx.stats["gmres"]
+    # 0.114.0: the cells' normal field as an H-matrix operator on the nodal stream function (the default,
+    # tol 1e-5), in the residual and in the Krylov products. Against the dense path only to 1e-4: the dense path's
+    # field matrix is made with the field tree at an opening of 0.1, which is 1e-4 off the direct sum
+    # (test_em3d_normal_field.py), the operator 6e-8. Measured: the loss 1.7e-5 from the dense path's at either
+    # tolerance, the two operators' losses 2e-9 apart; no more Newton iterations than with the tree.
+    hq = []
+    for tol in (1e-5, 1e-8):
+        hs = StriatedSheet(Model3D(macro, LAW, compress=dict(tol=1e-8)), [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
+        assert hs.normal_field == dict(tol=1e-5, leaf=32)
+        hs.normal_field["tol"] = tol
+        hs.run(Bf, 0.5, 0.01)
+        assert hs._nf and hs.stats["normal_field_mb"] > 0.0 and hs.stats["gmres_failures"] == 0
+        assert hs.Q == pytest.approx(dense.Q, rel=1e-4) and hs.moment()[2] == pytest.approx(dense.moment()[2], rel=1e-4)
+        assert hs.stats["newton"] <= st["newton"]
+        hq.append(hs.Q)
+    assert hq[0] == pytest.approx(hq[1], rel=1e-6)
 
 
 def test_bdf2_is_second_order_where_euler_is_first():

@@ -846,3 +846,37 @@ Newton iterations, 1.8 to 2.1 times fewer GMRES iterations, the loss to 5e-9.
 **What is left.** The acceptance test itself is as it was; a start that is far over the critical current for
 another reason would meet it again. The cost of one linear solve on many stacked layers is the next step:
 the cells' normal field is preconditioned by the identity, and GMRES takes 18 iterations on 3 layers and 42 on 21.
+
+## The cells' normal field as an operator (0.114.0, 2026-12-10)
+
+**The step.** The residual's second block and every Krylov product need n . B at the centroids of the state
+x + P mc. Until 0.113.0 this was the model's sheet field (`SheetField.at_centroids`, a tree walked per target,
+all three components) with the normal taken afterwards. Written as an operator on the nodal stream function
+T = Q x it is
+
+    Bn = sum over the images m of H_m T + n . C K(x)
+
+    H_m[e, j] = mu0 / (4 pi) sum over the point sources s of the triangles around node j of
+                (T_m c_s) . (q x n_e) / |q|^3,    q = x_e - (R_m y_s + t_m),   c_s = w_s A_f K_f(T_j = 1)
+
+with C the sheet field's exact-minus-point correction of the near pairs, unchanged. The point sources are the
+sheet field's own (one, three or six per triangle; a needle's along its median), so that C still corrects what
+H holds. Each H_m is a rectangular H-matrix (rows: centroids; columns: nodes at the image's positions) by cross
+approximation (`linalg.hmat.KernelHMatrix`).
+
+**Why one H-matrix per image.** With periodic images a block that is far by its own positions can have an
+adjacent image; a single partition judged on the identity image would hand such a block to the cross
+approximation as smooth. Per image the admissibility is right, and the far images cost next to nothing (nine
+layers, 7 images, tol 1e-5: 3, 5, 40, 310, 42, 4, 3 MB).
+
+**Why the columns are nodes.** A node's stream function is a current loop: its far field falls off one power
+faster than a triangle's current and one scalar matrix serves, where triangle currents would need three and
+twice the columns. The terminals' basis functions, which are not local, enter through Q.
+
+**What it changes.** The operator is the direct sum to the cross approximation's tolerance; the tree at 0.1 was
+1e-4 off it. The residual and the Jacobian's action now use the same operator, so the Newton corrections are
+those of the equations solved (215 Newton iterations against 240 on the three-layer run). Numbers: KNOWN_ISSUES
+0.114.0, PERFORMANCE.md.
+
+**Not done.** A compiled kernel for the build; float32 for the stored near blocks; the same operator for all
+three components (the Kc passes); a preconditioner for the cells' field block.

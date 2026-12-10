@@ -4,6 +4,42 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.114.0 (the striated sheet on many layers: the normal field as a compressed operator)
+
+**What was slow.** On the compressed path the cells' normal field came from the model's field tree: once per
+residual at the model's opening (0.1) and once per Krylov product at a coarser one (0.4). On a cable of stacked
+helical layers, thin against its length, an opening of 0.1 leaves nearly every pair to the direct sum: 0.93 s per
+evaluation on nine layers (17280 triangles, 7 periodic images), quadratic in the number of triangles, and 1.0e-4
+off the direct sum all the same. The coarse tree of the products took 0.033 s and was 9.9e-3 off, which costs
+Newton iterations.
+
+**Now.** `StriatedSheet` builds an H-matrix operator for the normal field at the centroids per nodal stream
+function (`em3d.normal_field.NormalField`; options in `ss.normal_field = dict(tol=1e-5, leaf=32)`, set before the
+first step; `None` gives the tree back) and uses it in the residual and in the products alike. It sums the sheet
+field's own point sources and keeps its exact near correction, one H-matrix per image. On the nine layers:
+1.9e-6 off the direct sum in 0.009 s per product, 406 MB, built in 82 to 101 s. `ss.stats["normal_field_s"]` and
+`["normal_field_mb"]` record the build.
+
+**Results move by the tree's error, towards the direct sum.** Three layers of a striated cable, 60 ramp steps:
+the loss 8.03483 against 8.03486 J/m (4e-6), 215 Newton iterations against 240 and 2000 GMRES iterations against
+2174. The finite test tape: the loss 1.7e-5 from the dense path's, whose field matrix is made with the tree; the
+operator at 1e-5 and at 1e-8 agree to 2e-9.
+
+**Cost.** Nine layers, three ramp steps, profiled on 4 threads: 3.9 s a step after the build, against 8.7 s
+before. What a step now consists of: the Krylov products 2.0 s (22 GMRES iterations per Newton correction), the
+residuals 0.8 s, the filament cells 1.0 s, the two Kc passes' field (all three components, still the tree) 0.7 s.
+The full 21-layer cable was not run here; its field evaluations grow with the square of the triangles on the
+tree and nearly linearly on the operator, so the gain there should be larger than on nine layers.
+
+**Limits.**
+- The build calls a numpy kernel for every row and column of the cross approximation: about 100 s on nine
+  layers, growing a little faster than the triangles. It is paid once per model; a compiled kernel is the remedy.
+- The inadmissible blocks are stored densely in float64: three quarters of the memory (310 of 406 MB).
+- Models with a second potential (psi) or a volume conductor keep the tree (`normal_field.applicable`).
+- The dense path (no `compress=`) still makes its field matrix with the tree at 0.1: 1e-4 off.
+- GMRES iterations per Newton correction still grow with the number of layers (the cells' field is
+  preconditioned by the identity); that is now the largest single item.
+
 ## 0.113.0 (the striated sheet with transport current: the step that did not converge)
 
 - **`StriatedSheet.step: no convergence in 80 iterations` with transport current (0.79.0 to 0.112.1) was the start

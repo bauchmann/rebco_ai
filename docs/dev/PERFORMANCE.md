@@ -1706,3 +1706,22 @@ With the linear solves only as exact as Newton can use (`krylov["forcing"]`, sam
 2174 GMRES iterations for the same 240 Newton iterations and the same loss, 82 s on 4 threads: on three layers
 the cells and the set-up of a step dominate, so the time does not follow; on 21 layers a GMRES iteration costs
 seconds and it should, which is not measured here.
+
+**The striated sheet's normal field as an H-matrix operator (0.114.0).** Nine helical layers of a striated cable
+(17280 triangles, 6965 unknowns, 7 periodic images, six far points per triangle), one evaluation of the normal
+field at the centroids on 4 threads of the Mac, error against the tree opened to 0.03:
+
+| | time | error |
+|---|---|---|
+| tree, opening 0.1 (the residual until 0.113.0) | 0.93 s | 1.0e-4 |
+| tree, opening 0.4 (the Krylov products until 0.113.0) | 0.033 s | 9.9e-3 |
+| operator, tol 1e-4 (293 MB, built in 59 s) | 0.008 s | 8.8e-6 |
+| operator, tol 1e-5 (406 MB, built in 82 s; the default) | 0.009 s | 1.9e-6 |
+| operator, tol 1e-6 (501 MB, built in 102 s) | 0.012 s | 1.8e-6 |
+
+Three ramp steps of that cable, profiled: 3.9 s a step after the build against 8.7 s on 0.113.0 (products 2.0 s,
+residuals 0.8 s, cells 1.0 s, the Kc passes' field 0.7 s). Three layers, 60 steps: 59 s after a build of 36 s
+against 82 s, 215 Newton and 2000 GMRES iterations against 240 and 2174, the loss 8.03483 against 8.03486 J/m.
+Wall times on this machine vary with what else runs on it: one unprofiled nine-layer run took 10.7 s a step.
+The build is slow for a stated reason: the cross approximation calls a numpy kernel per row and column (1.0e6
+calls of 90 microseconds on nine layers).

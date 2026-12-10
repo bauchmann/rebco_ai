@@ -494,6 +494,12 @@ class StriatedSheet:
         # GMRES iteration: 38 % of a step on the cable project's full cable (0.95.0).
         self.krylov = dict(eta=1e-7, m=200, theta=0.4, forcing=0.3, eta_max=1e-2)
         self._field_fast = None
+        # normal_field: on the compressed path the cells' normal field is an H-matrix operator on the nodal stream
+        # function (``normal_field.NormalField``, built at the first step with these options), for the residual
+        # and for the Krylov products alike; None: the model's field tree, with ``krylov["theta"]`` in the products
+        # (as until 0.113.0, and wherever the model has a second potential or a volume conductor)
+        self.normal_field = dict(tol=1e-5, leaf=32)
+        self._nf = None
         self._lu = None
         self.x_eff = np.zeros(self.Nd)
         self.Bn = np.zeros(m.Ne)
@@ -526,6 +532,14 @@ class StriatedSheet:
         if self.dense:
             return self.Sn @ v
         model = self.model
+        if self.normal_field is not None and self._nf is None:
+            from . import normal_field
+
+            self._nf = normal_field.NormalField(model, **self.normal_field) if normal_field.applicable(model) else False
+            if self._nf:
+                self.stats["normal_field_s"], self.stats["normal_field_mb"] = self._nf.t_setup, self._nf.megabytes()
+        if self.normal_field is not None and self._nf:
+            return self._nf(v)
         if not fast or not self.krylov.get("theta"):
             return np.sum(model.self_field_at_centroids(v) * model.mesh.n, axis=1)
         if self._field_fast is None or self._field_fast.theta != self.krylov["theta"]:
