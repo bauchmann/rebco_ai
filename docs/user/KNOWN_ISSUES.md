@@ -31,9 +31,13 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   scale; from a start far above the critical current (a jump of the currents larger than the tangent can follow)
   it can still refuse steps that would converge. `StriatedSheet.trace = []` records every iteration (time,
   residual before and after, fraction of the correction taken, GMRES count) to see it.
-- **Cost of the full cable: only the iteration count is addressed here.** The cost of one linear solve on 21
-  layers (the field at the centroids in every GMRES product, the preconditioner's solve, about 40 GMRES
-  iterations per solve) is as it was.
+- **The linear solves inside Newton are only as exact as the iteration can use** (compressed models;
+  `ss.krylov["forcing"] = 0.3`, `eta_max = 1e-2`; forcing 0 is the old rule, every correction to 1e-7). On the
+  three layers above 2174 GMRES iterations where 4613 were needed with the tangent start alone and 8109 before,
+  with the same 240 Newton iterations and the same loss; on a finite tape 395 against 724, the loss to 5e-9.
+- **Cost of the full cable: only the iteration counts are addressed here** (on three layers 3.7 times fewer
+  GMRES iterations per step). The cost of one GMRES iteration on 21 layers (the field at the centroids in every
+  product, the preconditioner's solve) and the number of iterations per solve there are as they were.
 
 ## 0.112.1 (the striated sheet's loss on a plateau: it was the steps)
 

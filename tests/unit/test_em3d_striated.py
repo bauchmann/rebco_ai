@@ -214,6 +214,13 @@ def test_compressed_model_gives_the_dense_result():
     ss.run(Bf, 0.5, 0.01)
     assert comp.krylov["theta"] == 0.4 and ss.Q == pytest.approx(comp.Q, rel=1e-8) and ss.stats["newton"] <= st["newton"]
     assert st["factor_kind"] in ("DenseFactor", "CholmodFactor", "SuperLU")
+    # 0.113.0: a Newton correction is solved only as far as that iteration can use it (krylov["forcing"]); with
+    # every correction solved to 1e-7 (forcing 0, as until 0.112.1) the loss is the same to 1e-6 for more GMRES
+    fx = StriatedSheet(Model3D(macro, LAW, compress=dict(tol=1e-8)), [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge)
+    fx.krylov["forcing"] = 0.0
+    fx.run(Bf, 0.5, 0.01)
+    # (measured: 395 GMRES iterations against 724 for the same 110 Newton iterations, the loss to 5e-9)
+    assert fx.Q == pytest.approx(comp.Q, rel=1e-6) and st["gmres"] < 0.8 * fx.stats["gmres"]
 
 
 def test_bdf2_is_second_order_where_euler_is_first():

@@ -838,6 +838,11 @@ for its products too. One linear solve per step; where the predicted residual is
 taken. On the small case: 2 to 5 iterations a step through 1.2 Ic, no step halved, the loss of the first five
 steps 4.2112e-6 J as before. A later Kc pass starts from the state of the pass before it.
 
+**The linear solves.** Every Newton correction was solved to 1e-7 by GMRES, where Newton's own error after the
+iteration is 1e-2 to 1e-3 of the residual before it. Now the tolerance of a solve is 0.3 tol / f0 (the residual
+it starts from), between 1e-7 and 1e-2 (`krylov["forcing"]`, `eta_max`); the predictor's solve to 1e-3. Same
+Newton iterations, 1.8 to 2.1 times fewer GMRES iterations, the loss to 5e-9.
+
 **What is left.** The acceptance test itself is as it was; a start that is far over the critical current for
 another reason would meet it again. The cost of one linear solve on many stacked layers is the next step:
 the cells' normal field is preconditioned by the identity, and GMRES takes 18 iterations on 3 layers and 42 on 21.

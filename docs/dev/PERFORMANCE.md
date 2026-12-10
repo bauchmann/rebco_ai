@@ -1702,3 +1702,7 @@ before (the iterations per step rising from 8 to 18); **81 s, 240 Newton (4 a st
 with the tangent start and the second Kc pass started from the first, 60 predictor solves included; the loss
 8.0349 J/m both. Two helical layers of two tapes, dense, 20 steps to 1.2 Ic: 140 iterations and a failed step at
 0.36 Ic before; 51 iterations for all 20 steps now. The full cable of 21 layers was not timed.
+With the linear solves only as exact as Newton can use (`krylov["forcing"]`, same release) the three layers take
+2174 GMRES iterations for the same 240 Newton iterations and the same loss, 82 s on 4 threads: on three layers
+the cells and the set-up of a step dominate, so the time does not follow; on 21 layers a GMRES iteration costs
+seconds and it should, which is not measured here.

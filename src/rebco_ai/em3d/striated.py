@@ -492,7 +492,7 @@ class StriatedSheet:
         # enough; the residual keeps the model's own (0.1). On a mock of a cable's sheet model the field at the
         # centroids takes 3.5 s at 0.1, 0.71 s at 0.2 (1e-3 off) and 0.21 s at 0.4 (9e-3), and one is needed per
         # GMRES iteration: 38 % of a step on the cable project's full cable (0.95.0).
-        self.krylov = dict(eta=1e-7, m=200, theta=0.4)
+        self.krylov = dict(eta=1e-7, m=200, theta=0.4, forcing=0.3, eta_max=1e-2)
         self._field_fast = None
         self._lu = None
         self.x_eff = np.zeros(self.Nd)
@@ -652,7 +652,7 @@ class StriatedSheet:
             if self.dense:
                 d = np.linalg.solve(self._jacobian(dt, sens, rho_y, Ky, Gy, Gs, Gyc, Gsc), -np.concatenate([r1 + c1, r2 + c2]))
             else:
-                d = self._krylov_step(dt, r1 + c1, r2 + c2, s1, s2, sens, rho_y, Ky)
+                d = self._krylov_step(dt, r1 + c1, r2 + c2, s1, s2, sens, rho_y, Ky, eta=min(1e-3, self.krylov.get("eta_max", 1e-3)))
             self.stats["predictor"] = self.stats.get("predictor", 0) + 1
             xp, Bp = x + v, Bn + d[N:]
             xp[:N] += d[:N]
@@ -673,7 +673,12 @@ class StriatedSheet:
             if self.dense:
                 d = np.linalg.solve(self._jacobian(dt, sens, rho_y, Ky, Gy, Gs, Gyc, Gsc), -np.concatenate([r1, r2]))
             else:
-                d = self._krylov_step(dt, r1, r2, s1, s2, sens, rho_y, Ky)
+                # the linear solve only as exact as this Newton iteration can use: to bring the residual f0 to
+                # ``forcing`` times the tolerance, between eta and eta_max. Solving every correction to eta = 1e-7
+                # (until 0.113.0) spent about half of the GMRES iterations on digits Newton's own error covers.
+                fo = self.krylov.get("forcing", 0.0)
+                eta = min(max(fo * tol / f0, self.krylov["eta"]), self.krylov.get("eta_max", self.krylov["eta"])) if fo else None
+                d = self._krylov_step(dt, r1, r2, s1, s2, sens, rho_y, Ky, eta=eta)
             self.stats["newton"] += 1
             lam = 1.0
             while True:
@@ -737,7 +742,7 @@ class StriatedSheet:
         top = model.Mv(dxe)[:N] / dt + self.Gy[:, :N].T @ (A * dE0) + self.Gs[:, :N].T @ (A * (rho_y * gs - Ky * dRy))
         return top, db - self._field_n(dxe, fast=fast)
 
-    def _krylov_step(self, dt, r1, r2, s1, s2, sens, rho_y, Ky):
+    def _krylov_step(self, dt, r1, r2, s1, s2, sens, rho_y, Ky, eta=None):
         """The Newton correction (dx, dBn) by flexible GMRES on the products: the rows scaled by the residuals'
         own scales, preconditioned from the right by a sparse LU of M_near / dt + the law's tangent on the macro
         unknowns and by the identity on the cells' field. The LU is kept while GMRES needs fewer than 60
@@ -772,19 +777,20 @@ class StriatedSheet:
         if self._lu is None or abs(self._lu[1] / dt - 1.0) > 0.2:
             factor()
         rhs = -np.concatenate([r1 / s1, r2 / s2])
+        eta = self.krylov["eta"] if eta is None else float(eta)
         pre = lambda v: np.concatenate([self._lu[0].solve(s1 * v[:N]), s2 * v[N:]])
-        y, its, ok, _ = fgmres(op, pre, rhs, self.krylov["eta"], self.krylov["m"], atol=1e-13 * np.linalg.norm(rhs) + 1e-300)
+        y, its, ok, _ = fgmres(op, pre, rhs, eta, self.krylov["m"], atol=1e-13 * np.linalg.norm(rhs) + 1e-300)
         self.stats["gmres"] += its
         if not ok or its > 60:
             factor()
             if not ok:
-                y, its, ok, _ = fgmres(op, pre, rhs, self.krylov["eta"], self.krylov["m"], atol=1e-13 * np.linalg.norm(rhs) + 1e-300)
+                y, its, ok, _ = fgmres(op, pre, rhs, eta, self.krylov["m"], atol=1e-13 * np.linalg.norm(rhs) + 1e-300)
                 self.stats["gmres"] += its
         if not ok:
             self.stats["gmres_failures"] += 1
             import warnings
 
-            warnings.warn(f"StriatedSheet: GMRES did not reach {self.krylov['eta']:g} in {self.krylov['m']} iterations; the Newton correction is inexact.", stacklevel=3)
+            warnings.warn(f"StriatedSheet: GMRES did not reach {eta:g} in {self.krylov['m']} iterations; the Newton correction is inexact.", stacklevel=3)
         return y
 
     def run(self, B, t_end, dt, currents=None):
