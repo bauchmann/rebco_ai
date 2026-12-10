@@ -1691,3 +1691,6 @@ triangles, against 596 s and 334 steps on the 8000 triangles of the mesh cut eve
 front's speed (3.431 against 3.43 m/s) and the time of 400 K (0.061997 s both) the same. The 16 switches are
 inside the 52 s. `HP_ADAPTIVE.md` section 8.
 
+**`StriatedSheet.relax` (0.112.1).** A plateau with 8 equal steps per doubling takes about three times the steps
+of 2 per doubling (57 against 18 over 1022 s from 1 s) for a loss that is 0.8 % instead of 12.9 % off.
+

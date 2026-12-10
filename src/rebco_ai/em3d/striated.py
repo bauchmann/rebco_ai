@@ -718,6 +718,30 @@ class StriatedSheet:
         self.x = x
         return x
 
+    def relax(self, B, t_end, dt0, per_doubling=8, currents=None, tol=1e-8):
+        """From the present state to t_end on a plateau (or any stretch on which the state relaxes): steps that
+        start at dt0 and double after every ``per_doubling`` equal steps. Returns the last x.
+
+        Why not fewer: with a power law the dissipation is E K ~ K^(n + 1), so a state that lags by a fraction of
+        a percent, as it does when the step doubles every second step, has n times that in the power at the
+        step's end, and the loss book is made of those. Measured (six filaments, n = 30, a plateau of 1022 s from
+        steps of 1 s, bdf2; against 32 per doubling): 2 per doubling +12.9 % in the loss with the moment's drift
+        2.9 % low; 4: +3.4 %; 8: +0.8 %; 16: +0.16 %. The rectangle book of implicit Euler is 16 % LOW at 2."""
+        if per_doubling < 1:
+            raise ValueError("relax: per_doubling is at least 1")
+        x = getattr(self, "x", np.zeros(self.Nd))
+        dt = float(dt0)
+        while self.t < t_end - 1e-12 * max(abs(t_end), 1.0):
+            for _ in range(int(per_doubling)):
+                h = min(dt, t_end - self.t)
+                if h <= 1e-12 * max(abs(t_end), 1.0):
+                    break
+                t0 = self.t
+                x = self.step(x, B(t0), B(t0 + h), h, None if currents is None else currents(t0 + h), tol=tol)
+            dt *= 2.0
+        self.x = x
+        return x
+
     def moment(self, periodic_axis=None):
         """The magnetic moment (A m^2): that of the macro currents, plus the filaments' magnetisation, which is the
         cells' moment density times the area along the normal. (Not ``model.moment(x_eff)``: the nodal form of Mc

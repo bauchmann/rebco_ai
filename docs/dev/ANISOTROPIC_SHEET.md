@@ -7,7 +7,8 @@ corrections marked where they apply.
 
 **What it is validated for (2026-12-08, sections 22 to 24): the loss of a ramp; and, on one cable, the transverse
 moment on the plateaus and its drift** (1 to 4 % and 1 % against the resolved model, within that reference's own
-error). **Not: the loss on a plateau (+11 to 27 %), the first minute of a relaxation (9 % slow), the field
+error). **Not (as written before 0.112.1; since found to be the plateau's step pattern, see the last section):
+the loss on a plateau (+11 to 27 %), the first minute of a relaxation (9 % slow), the field
 harmonics beyond the moment.** The coupling loss between filaments, 10 to 16 % low in section 23, is a matter of
 the macro mesh at the tape's edges and of the reference's own mesh (section 25): use `striated.edge_columns`.
 
@@ -784,3 +785,24 @@ filament groups, against eight elements per filament.
   not been shown converged at eight.
 - Not looked at here yet. The next thing to try is not on the sheet's side: the reference at sixteen per
   filament on one plateau, to know what the sheet is being compared with.
+
+## The plateau loss explained: steps that double every second step (0.112.1, 2026-12-10)
+
+The cable project showed that its resolved reference is converged on the first flat-top (1.5009, 1.5108, 1.5116
+J/m at 2, 4, 8 per filament) and that the sheet has the reference's stored energy, moment, drift and time course
+with 13 % more loss, all of it in the cells' book. Reproduced here on the six-filament endless tape (n = 30,
+field ramp, a plateau of 1022 s from steps of 1 s, bdf2), with m equal steps before each doubling, against m = 32:
+
+| m | plateau loss | moment's drift | power at the last step's end |
+|---|---|---|---|
+| 2 (the cable project's pattern) | +12.9 % | -2.9 % | +12.6 % |
+| 4 | +3.4 % | -0.7 % | +3.1 % |
+| 8 | +0.8 % | -0.16 % | +0.65 % |
+| 16 | +0.16 % | -0.02 % | +0.10 % |
+
+The state lags a little when the step doubles so often, and E K ~ K^(n + 1) turns that into n times as much in
+the power, of which the trapezoid book is made. The rectangle book at m = 2 is 16 % low. So sections 21 and 22
+measured the stepping of the sheet's plateau against a reference stepped with a growth of 1.3, not the sheet.
+`StriatedSheet.relax` steps a plateau with m = 8. To be confirmed by the cable project's rerun on its own cycle;
+the injection plateaus (+27 to +35 %) are expected to come down the same way and have not been rerun.
+

@@ -438,3 +438,32 @@ def test_filament_direction_follows_the_mesh_lines_on_a_helix():
     assert np.all(np.sum(snapped * analytic, axis=1) > 0.9999)  # the same sense, half a degree apart
     flat = rect_mesh(np.linspace(-1e-3, 1e-3, 5), np.linspace(0.0, 4e-3, 9))
     assert np.allclose(filament_direction(flat, (0.0, 1.0, 0.0)), np.array([0.0, 1.0, 0.0]), atol=1e-14)
+
+
+def test_the_loss_on_a_plateau_needs_steps_that_grow_slowly():
+    """``StriatedSheet.relax``: the endless tape of six filaments after a field ramp to 2 mu0 Kc in 20 steps,
+    held for 254 s from steps of 1 s, bdf2. With the power law the power at a step's end is n + 1 times as
+    sensitive as the state, so steps that double every second step book too much: against 16 equal steps per
+    doubling the plateau's loss is 11.9 % high with 2 per doubling (asked: more than 6 %) and 0.6 % with 8
+    (asked 1.5 %), while the moment's drift moves by -1.6 % and -0.06 % (asked 5 % and 0.5 %)."""
+    nf, wf, g, L = 6, 0.3e-3, 0.02e-3, 0.6e-3
+    ye, img = np.linspace(0.0, L, 5), periodic_images(L, 10, axis=1)
+    macro, edge = _tape(nf, wf, g, ye, True, 1e-4)[2:]
+    mm = Model3D(macro, LAW, images=img)
+    Bf = lambda t: np.array([0.0, 0.0, 2.0 * MU0 * KC * min(t / 100.0, 1.0)])
+
+    def plateau(m):
+        ss = StriatedSheet(mm, [FilamentCell(wf, g), FilamentCell(wf, g, mix=0.5)], (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=edge, scheme="bdf2")
+        ss.run(Bf, 100.0, 5.0)
+        Q0, m0 = ss.Q, ss.moment(periodic_axis=1)[2]
+        ss.relax(Bf, 354.0, 1.0, per_doubling=m)
+        assert ss.t == pytest.approx(354.0) and ss.stats["cell_fail"] == 0
+        return ss.Q - Q0, ss.moment(periodic_axis=1)[2] - m0
+
+    ref, two, eight = plateau(16), plateau(2), plateau(8)
+    assert two[0] > 1.06 * ref[0]
+    assert eight[0] == pytest.approx(ref[0], rel=1.5e-2)
+    assert two[1] == pytest.approx(ref[1], rel=5e-2) and eight[1] == pytest.approx(ref[1], rel=5e-3)
+    with pytest.raises(ValueError, match="per_doubling"):
+        StriatedSheet(mm, FilamentCell(wf, g), (0.0, 1.0, 0.0), KC).relax(Bf, 1.0, 0.1, per_doubling=0)
+

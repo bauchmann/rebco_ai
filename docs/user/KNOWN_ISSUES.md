@@ -4,6 +4,26 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.112.1 (the striated sheet's loss on a plateau: it was the steps)
+
+- **The +11 to +35 % plateau loss of the striated sheet (0.86.0, 0.103.1, below) is the step pattern of the
+  plateau, not the model.** With steps that double after every second step, the state lags by a fraction of a
+  percent, and the power law makes n times that of it in the power at a step's end, which is what the loss book
+  sums. Reproduced on a six-filament endless tape (n = 30, a plateau of 1022 s from steps of 1 s, bdf2; against
+  32 equal steps per doubling): 2 per doubling **+12.9 %** in the loss with the moment's drift 2.9 % low and
+  the power at the step ends 12.6 % high; 4: +3.4 %; 8: +0.8 %; 16: +0.16 %. The cable project's sheet runs
+  used 2 per doubling and were 13 % high with the right currents; its resolved reference (growth 1.3) has the
+  same effect at 1.7 %.
+- **New: `StriatedSheet.relax(B, t_end, dt0, per_doubling=8)`**: the plateau's steps with that pattern. Use it,
+  or at least 8 equal steps per doubling, for any loss quoted from a plateau; 16 for 0.2 %.
+- **Do not take the rectangle book instead**: implicit Euler's end-of-step power times the step is 16 % LOW at 2
+  per doubling. The same holds for `Model3D.run` on a plateau: quote `Qtr`, with a growth of 1.3 or less.
+- Not yet confirmed on the cable project's own cycle (its rerun is asked). Not built: a work book of the supply
+  and the applied field for `StriatedSheet`, from which the loss of a step would follow by the energy balance
+  and be far less sensitive to the state than the power is.
+- Seen in passing, not fixed: on the small test tape a plateau step beyond about 2000 s stops with "no
+  convergence" at a residual of 1e-6 (the residual's floor); `tol=1e-5` on those steps gets through.
+
 ## 0.112.0 (a mesh that follows a front)
 
 - **New: `em3d.adapt.run_following(build, t_end, run, ...)`**: a run in segments on meshes that are cut along
@@ -297,7 +317,8 @@ about the relaxation, and the plateaus are where field quality matters.
   2, 4, 8 elements per filament), the sheet gives 1.705 to 1.708 J/m on three meshes. On the same plateau the
   sheet's moment at the start, its drift over 2 h (0.3 %) and the drift's time course from 1 to 1000 s agree
   with the resolved model. So the currents and their relaxation are right and the DISSIPATION booked is high.
-  Not explained. First to be checked: whether the sheet's own energy balance closes on the plateau (the work of
+  **Explained in 0.112.1: the plateau's step pattern (see there).** Written before that: first to be checked
+  is whether the sheet's own energy balance closes on the plateau (the work of
   the supply minus the change of the magnetic energy against the loss booked, macro currents and cells
   separately); if it does not, the error is in the cells' loss book and not in the model.
 - **"0.6 % of the cycle" is a loss weighting and no reassurance for field quality.** The plateaus carry 0.6 % of

@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.112.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.112.1"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -566,6 +566,8 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `xe = graded_nodes(w, w / 64, 1.4) - w / 2` (`rebco_ai.em3d.mesh`): 12 uniform cells across were 25 % low and 24
   cells 7 % low on a 4 mm tape at 21 mT, where 16 to 20 graded cells are within 1 to 3 %.
 - **A flat sheet answers only to the normal component of a uniform field.** Steps are `dt_max` (no `dt_plateau`).
+  On a plateau use `StriatedSheet.relax(B, t_end, dt0, per_doubling=8)`: steps that double more often than every
+  8 steps book too much loss (+13 % at every 2; `KNOWN_ISSUES.md`, 0.112.1).
 - **The far field of a triangle: six points, exact within two edges** (the default since 0.101.0, DECISIONS D42).
   Results of 3D sheet models computed up to 0.100.1 differ by up to about 1e-3 (a strip's loss in a field ramp:
   8.3e-4), because their operator was that far from the exact one. `Model3D(..., far_points=1)` is the old operator,
