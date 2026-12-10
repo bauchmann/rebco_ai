@@ -808,3 +808,36 @@ measured the stepping of the sheet's plateau against a reference stepped with a 
 at about 1.54 with a growth of 1.05. The sheet is then about +1.5 % on that plateau. The injection plateaus
 (+27 to +35 %) are expected to come down the same way and have not been rerun.
 
+
+## The step with new terminal currents: a tangent start (0.113.0, 2026-12-10)
+
+**What went wrong.** The cable project's full cable (132 tapes in 21 layers, one terminal) stopped on the first
+ramp with "no convergence in 80 iterations", the iterations per step rising over tens of steps before it. A small
+case shows the same: two helical layers of two tapes with five filaments, all joined, n = 30, field to
+5 mu0 Kc and current to 1.2 Ic in 20 steps (dense, 131 unknowns): 16, 17, 21, 31, 55 Newton iterations in the
+first five steps, none that converges in the sixth.
+
+**What it was not.** The Jacobian: against central differences of the residual it is right to 1e-9 in both blocks
+at the failing state. Nor the answers of the cells to the crossing current, which the Jacobian did not have:
+with them in (nine sensitivities per cell where there were four) the iteration counts are the same to the digit.
+
+**What it was.** `_solve` started from the old macro state with the new terminal currents. The terminal's basis
+function then carries the whole increment by itself, and the cells along it are driven to 1.5 times
+Kc wf / a. From there Newton on a power law takes the first residual down by (1 - 1/n)^n = 1/e per iteration (18
+iterations from 1.5 to below 1 at n = 30, measured 0.36 per iteration), and while it does, the second residual
+(the cells' normal field) goes up and down by factors of 2 to 5. The acceptance test adds the two, each divided
+by its own scale; once the first is small in that measure, the second's excursions refuse the full step, the step
+is halved down to 1/64, and nothing moves. With the first residual alone as the test the same Newton converges in
+22 iterations. With more tapes on one terminal the overshoot of the start grows with the increment, which is why
+the full cable failed where three layers ran.
+
+**The start now.** With sens, rho_y, Ky of the old state (old currents, new field) and v the change of the
+terminal currents, solve J d = -(r + J_v v) and start from x_old + v + d: the old state's tangent answer to the
+new currents. `_lin` is the Jacobian's action on a state that includes the terminals; the Krylov path uses it
+for its products too. One linear solve per step; where the predicted residual is not finite the old start is
+taken. On the small case: 2 to 5 iterations a step through 1.2 Ic, no step halved, the loss of the first five
+steps 4.2112e-6 J as before. A later Kc pass starts from the state of the pass before it.
+
+**What is left.** The acceptance test itself is as it was; a start that is far over the critical current for
+another reason would meet it again. The cost of one linear solve on many stacked layers is the next step:
+the cells' normal field is preconditioned by the identity, and GMRES takes 18 iterations on 3 layers and 42 on 21.

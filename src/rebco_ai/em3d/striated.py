@@ -101,7 +101,9 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
     """One cell, one implicit Euler step. th (n + 1,): theta, in and out (its ends are set here to -+ a Km / 2).
     A_old (n,): the cell's vector potential at the start of the step, in and out. out: E0, Mc, the dissipation per
     area, the filament's resistance to a crossing current (E_y,fil / Ky), Newton iterations (negative: not
-    converged). sens: dE0/dKm, dMc/dKm, dE0/dBn, dMc/dBn. Kc (n,): per element of the filament."""
+    converged). sens (9,): dE0/dKm, dMc/dKm, dE0/dBn, dMc/dBn, then with respect to the crossing current dE0/dKy,
+    dMc/dKy, and of the filament's resistance to it dRy/dKm, dRy/dBn, dRy/dKy. Kc (n,): per element of the
+    filament."""
     n = len(h)
     Kcm = Kc.max()
     th0 = th.copy()
@@ -181,6 +183,7 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
             th[i] += lam * step[i - 1]
         its += 1
     # outputs and sensitivities at the converged state
+    pk, py = np.empty(n), np.empty(n)
     wsum, E0, Mc, P, Ry = 0.0, 0.0, 0.0, 0.0, 0.0
     for e in range(n):
         k[e] = (th[e + 1] - th[e]) / h[e]
@@ -191,6 +194,8 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
             A += Mff[e, f] * k[f]
         p = Ec / Kc[e] * (s / Kc[e]) ** (nexp - 1.0) if s > 0.0 else 0.0
         dE[e] = p * (1.0 + (nexp - 1.0) * k[e] * k[e] / (s * s)) if s > 0.0 else 0.0
+        pk[e] = p * (nexp - 1.0) * k[e] / (s * s) if s > 0.0 else 0.0  # dp / dk and dp / dKy
+        py[e] = p * (nexp - 1.0) * Ky / (s * s) if s > 0.0 else 0.0
         q[e] = p * k[e] + (A - A_old[e]) / dt - dBn / dt * ym[e]
         E0 += h[e] * q[e]
         wsum += h[e]
@@ -213,10 +218,15 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
         for j in range(1, n):
             J[i - 1, j - 1] = Qt[i - 1, j] - Qt[i, j]
     Ji = np.linalg.inv(J)
-    for which in range(2):  # 0: Km, 1: Bn at the end of the step
+    for which in range(3):  # 0: Km, 1: Bn at the end of the step, 2: the crossing current Ky
         dq = np.empty(n)
         for e in range(n):
-            dq[e] = (0.5 * a * (Qt[e, n] - Qt[e, 0]) + cvec[e] / dt) if which == 0 else -ym[e] / dt
+            if which == 0:
+                dq[e] = 0.5 * a * (Qt[e, n] - Qt[e, 0]) + cvec[e] / dt
+            elif which == 1:
+                dq[e] = -ym[e] / dt
+            else:
+                dq[e] = k[e] * py[e]
         dth = np.zeros(n + 1)
         if which == 0:
             dth[0], dth[n] = -0.5 * a, 0.5 * a
@@ -225,14 +235,15 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
             for j in range(1, n):
                 v -= Ji[i - 1, j - 1] * (dq[j - 1] - dq[j])
             dth[i] = v
-        dE0, dMc = 0.0, 0.0
+        dE0, dMc, dRy = 0.0, 0.0, 0.0
         for e in range(n):
             v = dq[e]
             for j in range(1, n):
                 v += Qt[e, j] * dth[j]
             dE0 += h[e] * v
             dMc += h[e] * 0.5 * (dth[e] + dth[e + 1])
-        sens[2 * which], sens[2 * which + 1] = dE0 / wsum, dMc / a
+            dRy += pk[e] * (dth[e + 1] - dth[e]) + (h[e] * py[e] if which == 2 else 0.0)
+        sens[2 * which], sens[2 * which + 1], sens[6 + which] = dE0 / wsum, dMc / a, dRy / a
 
 
 @nb.njit(parallel=True, cache=True)
@@ -261,12 +272,13 @@ class CellStates:
 
     def step(self, Km, Ky, dBn, dt, Kc, Ec, nexp, commit=False):
         """One implicit step of every cell from the stored state. Returns out (ne, 5): E0, Mc, dissipation per
-        area, the filament's resistance to a crossing current, iterations; sens (ne, 4): dE0/dKm, dMc/dKm,
-        dE0/dBn, dMc/dBn. Kc: a number, (ne,) or (ne, n) per element of every filament. commit=True stores the new
+        area, the filament's resistance to a crossing current, iterations; sens (ne, 9): dE0/dKm, dMc/dKm,
+        dE0/dBn, dMc/dBn, dE0/dKy, dMc/dKy, dRy/dKm, dRy/dBn, dRy/dKy (Ry: the resistance to a crossing current).
+        Kc: a number, (ne,) or (ne, n) per element of every filament. commit=True stores the new
         state."""
         c = self.c0
         th, A = self.theta.copy(), self.A.copy()
-        out, sens = np.zeros((self.ne, 5)), np.zeros((self.ne, 4))
+        out, sens = np.zeros((self.ne, 5)), np.zeros((self.ne, 9))
         f = lambda v: np.ascontiguousarray(np.broadcast_to(np.asarray(v, float), (self.ne,)))
         Kc = np.asarray(Kc, float)
         Kc2 = np.ascontiguousarray(np.broadcast_to(Kc if Kc.ndim == 2 else Kc.reshape(-1, 1), (self.ne, c.n)))
@@ -432,6 +444,15 @@ class StriatedSheet:
             self.Avg = (S.T @ sp.diags(1.0 / ag) @ S @ sp.diags(m.area)).tocsr()
             if self.Avg.nnz == m.Ne:  # every triangle by itself
                 self.Avg = None
+        else:
+            # without groups a column narrower than a filament drives a whole filament's cell with its own current
+            # density. Until 0.112.1 such a model stopped in Newton under transport current; with the tangent
+            # start (0.113.0) it converges, to a loss several times too high (6.6 times on two helical tapes).
+            ext = np.ptp(np.einsum("ekc,ec->ek", m.p[m.t], self.y), axis=1)
+            if float(ext.min()) < 0.75 * c.wf:
+                import warnings
+
+                warnings.warn(f"StriatedSheet: macro columns narrower than a filament ({ext.min():.3g} m against {c.wf:.3g} m) without groups=: each drives a whole filament's cell by itself, and the loss with transport current is several times too high. Pass groups=filament_groups(...).", stacklevel=2)
         # Kc=None: the model's own law, Kc(B, angle) at every element of every filament, in the macro field (the
         # applied one and that of x_eff) plus the cell's own normal field; n and Ec are then the law's. Kc is held
         # during a step and the step repeated kc_passes times with Kc at its end state (or until it moves by
@@ -479,6 +500,9 @@ class StriatedSheet:
         self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0)
         self._kc_ready = False
         self._smax = (0.0, 0.0)
+        # trace: set it to a list and every Newton iteration appends (t, residual before, residual after, the
+        # fraction of the correction taken, GMRES iterations so far): what a slow or failed step is read from
+        self.trace = None
         # scheme: "euler" (implicit Euler; the loss booked as dt x the power at the end of the step) or "bdf2"
         # (second order at a fixed step, the first step Euler; the loss by the trapezoid rule). A BDF2 step is an
         # implicit Euler step of 2 dt / 3 from the state (4 old - older) / 3 of everything that is differentiated:
@@ -571,9 +595,10 @@ class StriatedSheet:
             h = self._hist
             self.x_eff, self.Bn, self.cs.A = (4.0 * now[0] - h[0]) / 3.0, (4.0 * now[1] - h[1]) / 3.0, (4.0 * now[2] - h[2]) / 3.0
             B_old, dt = (4.0 * now[3] - h[3]) / 3.0, 2.0 * dt / 3.0
-        Kc_new = None
+        Kc_new, start = None, None
         for p in range(self.kc_passes if self.kc_law else 1):
-            x, Bn = self._solve(x_old, B_old, B_new, dt, I_new, tol, maxit)
+            # a later pass starts from the state the pass before it found (until 0.112.1 from the old state again)
+            x, Bn = start = self._solve(x_old, B_old, B_new, dt, I_new, tol, maxit, start)
             if not self.kc_law:
                 break
             Km, Ky, Kyc = self._drive(x)
@@ -601,20 +626,43 @@ class StriatedSheet:
         self.stats["steps"] += 1
         return x
 
-    def _solve(self, x_old, B_old, B_new, dt, I_new, tol, maxit):
-        """The macro unknowns and the cells' normal field at the end of the step, Kc as it stands; nothing stored."""
-        model, m, N, Ne = self.model, self.model.mesh, self.N, self.Ne
+    def _solve(self, x_old, B_old, B_new, dt, I_new, tol, maxit, start=None):
+        """The macro unknowns and the cells' normal field at the end of the step, Kc as it stands; nothing stored.
+        start: (x, Bn) to start Newton from, in place of the old state and its tangent prediction."""
+        model, m, N = self.model, self.model.mesh, self.N
         x = np.array(x_old, float)
-        if I_new is not None:
-            x[N:] = I_new
         rhs0 = model.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
         Bn_a = m.n @ np.asarray(B_new, float)
         Bn = Bn_a + self._field_n(x + self.x_eff - np.asarray(x_old, float))
         Gy, Gs = self.Gy[:, :N], self.Gs[:, :N]
         Gyc = Gy if self.Avg is None else (self.Avg @ Gy).tocsr()  # what the cells are driven by
-        if self.dense:
-            Sn, PmN = self.Sn[:, :N], self.Pm[:N]
-        r1, r2, s1, s2, _, sens, rho_y, _ = self._residual(x, Bn, dt, rhs0, Bn_a)
+        Gsc = Gs if self.Avg is None else (self.Avg @ Gs).tocsr()  # (the crossing current is -Gsc x)
+        if start is not None:
+            x, Bn = np.array(start[0], float), np.array(start[1], float)
+        r1, r2, s1, s2, _, sens, rho_y, Ky = self._residual(x, Bn, dt, rhs0, Bn_a)
+        if start is None and I_new is not None and np.any(np.asarray(I_new, float) != x[N:]):
+            # the start with the new terminal currents: the old state plus its TANGENT answer to their change.
+            # Setting them alone (until 0.112.1) puts the whole change on the terminals' own paths, far above
+            # the critical current there, and Newton with a power law comes down from an overshoot by 1/e per
+            # iteration: 9 to 18 iterations a step on two helical layers, more than the 80 allowed on a cable
+            # of 132 tapes with one terminal.
+            v = np.zeros(self.Nd)
+            v[N:] = np.asarray(I_new, float) - x[N:]
+            c1, c2 = self._lin(v, np.zeros(self.Ne), dt, sens, rho_y, Ky)
+            if self.dense:
+                d = np.linalg.solve(self._jacobian(dt, sens, rho_y, Ky, Gy, Gs, Gyc, Gsc), -np.concatenate([r1 + c1, r2 + c2]))
+            else:
+                d = self._krylov_step(dt, r1 + c1, r2 + c2, s1, s2, sens, rho_y, Ky)
+            self.stats["predictor"] = self.stats.get("predictor", 0) + 1
+            xp, Bp = x + v, Bn + d[N:]
+            xp[:N] += d[:N]
+            x[N:] = I_new
+            got = self._residual(xp, Bp, dt, rhs0, Bn_a)
+            if np.all(np.isfinite(got[0])) and np.all(np.isfinite(got[1])):
+                x, Bn = xp, Bp
+                r1, r2, s1, s2, _, sens, rho_y, Ky = got
+            else:
+                r1, r2, s1, s2, _, sens, rho_y, Ky = self._residual(x, Bn, dt, rhs0, Bn_a)
         merit = lambda a, b, sa, sb: math.hypot(np.linalg.norm(a) / sa, np.linalg.norm(b) / sb)
         f0, ok, slow = merit(r1, r2, s1, s2), False, 0
         tol = tol if self.dense else max(tol, 30.0 * self.krylov["eta"])  # the inexact corrections' own floor
@@ -623,28 +671,23 @@ class StriatedSheet:
                 ok = True
                 break
             if self.dense:
-                dMc_x, dE0_x = Gyc.multiply(sens[:, 1][:, None]).toarray(), Gyc.multiply(sens[:, 0][:, None]).toarray()
-                # the cells' answers to the normal field, which they take as their group's mean
-                dMc_b = np.diag(sens[:, 3]) if self.Avg is None else self.Avg.multiply(sens[:, 3][:, None]).toarray()
-                dE0_b = np.diag(sens[:, 2]) if self.Avg is None else self.Avg.multiply(sens[:, 2][:, None]).toarray()
-                J = np.zeros((N + Ne, N + Ne))
-                J[:N, :N] = model.M @ (np.eye(N) + PmN @ dMc_x) / dt + Gy.T @ (m.area[:, None] * dE0_x) + (Gs.T @ Gs.multiply((m.area * rho_y)[:, None])).toarray()
-                J[:N, N:] = model.M @ (PmN @ dMc_b) / dt + Gy.T @ (m.area[:, None] * dE0_b)
-                J[N:, :N] = -Sn - Sn @ PmN @ dMc_x
-                J[N:, N:] = np.eye(Ne) - Sn @ PmN @ dMc_b
-                d = np.linalg.solve(J, -np.concatenate([r1, r2]))
+                d = np.linalg.solve(self._jacobian(dt, sens, rho_y, Ky, Gy, Gs, Gyc, Gsc), -np.concatenate([r1, r2]))
             else:
-                d = self._krylov_step(dt, r1, r2, s1, s2, sens, rho_y, Gy, Gs, Gyc)
+                d = self._krylov_step(dt, r1, r2, s1, s2, sens, rho_y, Ky)
             self.stats["newton"] += 1
             lam = 1.0
             while True:
                 xt, Bt = x.copy(), Bn + lam * d[N:]
                 xt[:N] += lam * d[:N]
-                t1, t2, u1, u2, _, sens_t, rho_t, _ = self._residual(xt, Bt, dt, rhs0, Bn_a)
-                ft = merit(t1, t2, u1, u2)
-                if (np.isfinite(ft) and ft < f0) or lam < 1e-4:
+                t1, t2, u1, u2, _, sens_t, rho_t, Ky_t = self._residual(xt, Bt, dt, rhs0, Bn_a)
+                # the trial against the iterate with the ITERATE's scales: the residuals' own scales move with
+                # the state (the law's term as K^n), and a ratio of two moving numbers is no measure of descent
+                ft, fc = merit(t1, t2, u1, u2), merit(t1, t2, s1, s2)
+                if (np.isfinite(fc) and fc < f0) or lam < 1e-4:
                     break
                 lam *= 0.5
+            if self.trace is not None:
+                self.trace.append((self.t + dt, f0, ft, lam, self.stats["gmres"]))
             slow = slow + 1 if (f0 < 1e-6 and (lam < 1e-4 or ft > 0.7 * f0)) else 0
             if slow >= 2:
                 # the residual is small and no longer falls: what is left is the rounding of the cells' own solves
@@ -653,12 +696,48 @@ class StriatedSheet:
                 x, Bn, ok = xt, Bt, True
                 self.stats["stalled"] = self.stats.get("stalled", 0) + 1
                 break
-            x, Bn, r1, r2, s1, s2, sens, rho_y, f0 = xt, Bt, t1, t2, u1, u2, sens_t, rho_t, ft
+            x, Bn, r1, r2, s1, s2, sens, rho_y, Ky, f0 = xt, Bt, t1, t2, u1, u2, sens_t, rho_t, Ky_t, ft
         if not ok:
             raise RuntimeError(f"StriatedSheet.step: no convergence in {maxit} iterations at t = {self.t + dt:g} (residual {f0:.1e})")
         return x, Bn
 
-    def _krylov_step(self, dt, r1, r2, s1, s2, sens, rho_y, Gy, Gs, Gyc):
+    def _jacobian(self, dt, sens, rho_y, Ky, Gy, Gs, Gyc, Gsc):
+        """The Jacobian of the two residuals (dense model), from the cells' nine sensitivities. The cells answer to
+        the macro current along the filaments (Gyc x), to the crossing current (-Gsc x) and to the normal field,
+        with E0, their moment Mc and their resistance Ry to the crossing current, which the residual multiplies
+        by the triangle's own Ky. Until 0.112.1 the answers to the crossing current and those of Ry were left
+        out: with transport current towards saturation Newton then converged linearly and, from about a third of
+        Ic on two helical layers, not at all."""
+        model, m, N, Ne = self.model, self.model.mesh, self.N, self.Ne
+        Sn, PmN, A = self.Sn[:, :N], self.Pm[:N], m.area
+        col = lambda a, b: (Gyc.multiply(sens[:, a][:, None]) - Gsc.multiply(sens[:, b][:, None])).toarray()
+        dE0_x, dMc_x, dRy_x = col(0, 4), col(1, 5), col(6, 8)
+        # the cells' answers to the normal field, which they take as their group's mean
+        blk = lambda a: np.diag(sens[:, a]) if self.Avg is None else self.Avg.multiply(sens[:, a][:, None]).toarray()
+        dE0_b, dMc_b, dRy_b = blk(2), blk(3), blk(7)
+        AK = (A * Ky)[:, None]
+        J = np.zeros((N + Ne, N + Ne))
+        J[:N, :N] = model.M @ (np.eye(N) + PmN @ dMc_x) / dt + Gy.T @ (A[:, None] * dE0_x) + (Gs.T @ Gs.multiply((A * rho_y)[:, None])).toarray() - Gs.T @ (AK * dRy_x)
+        J[:N, N:] = model.M @ (PmN @ dMc_b) / dt + Gy.T @ (A[:, None] * dE0_b) - Gs.T @ (AK * dRy_b)
+        J[N:, :N] = -Sn - Sn @ PmN @ dMc_x
+        J[N:, N:] = np.eye(Ne) - Sn @ PmN @ dMc_b
+        return J
+
+    def _lin(self, v, db, dt, sens, rho_y, Ky, fast=False):
+        """The two residuals' tangent answer to a change v (Nd,) of the state, terminal currents included, and db
+        of the cells' normal field: the Jacobian's action, and what the start of a step with new terminal
+        currents is predicted with."""
+        model, N, A = self.model, self.N, self._area
+        gs = self.Gs @ v
+        gy, ky, dbc = self._mean(self.Gy @ v), -self._mean(gs), self._mean(db)
+        dE0 = sens[:, 0] * gy + sens[:, 2] * dbc + sens[:, 4] * ky
+        dMc = sens[:, 1] * gy + sens[:, 3] * dbc + sens[:, 5] * ky
+        dRy = sens[:, 6] * gy + sens[:, 7] * dbc + sens[:, 8] * ky
+        dxe = v + self._P(dMc)
+        top = model.Mv(dxe)[:N] / dt + self.Gy[:, :N].T @ (A * dE0) + self.Gs[:, :N].T @ (A * (rho_y * gs - Ky * dRy))
+        return top, db - self._field_n(dxe, fast=fast)
+
+    def _krylov_step(self, dt, r1, r2, s1, s2, sens, rho_y, Ky):
         """The Newton correction (dx, dBn) by flexible GMRES on the products: the rows scaled by the residuals'
         own scales, preconditioned from the right by a sparse LU of M_near / dt + the law's tangent on the macro
         unknowns and by the identity on the cells' field. The LU is kept while GMRES needs fewer than 60
@@ -670,18 +749,18 @@ class StriatedSheet:
 
         model, N, A = self.model, self.N, self._area
         pad = np.zeros(self.Nd)
+        Gy, Gs = self.Gy[:, :N], self.Gs[:, :N]
+        Gyc, Gsc = (Gy, Gs) if self.Avg is None else ((self.Avg @ Gy).tocsr(), (self.Avg @ Gs).tocsr())
 
         def op(v):
-            dx, db = v[:N], v[N:]
-            gy, dbc = Gyc @ dx, self._mean(db)
-            dMc, dE0 = sens[:, 1] * gy + sens[:, 3] * dbc, sens[:, 0] * gy + sens[:, 2] * dbc
-            pad[:N] = dx
-            dxe = pad + self._P(dMc)
-            top = model.Mv(dxe)[:N] / dt + Gy.T @ (A * dE0) + Gs.T @ (A * rho_y * (Gs @ dx))
-            return np.concatenate([top / s1, (db - self._field_n(dxe, fast=True)) / s2])
+            pad[:N] = v[:N]
+            top, bot = self._lin(pad, v[N:], dt, sens, rho_y, Ky, fast=True)
+            return np.concatenate([top / s1, bot / s2])
 
         def factor():
-            Jl = (Gy.T @ sp.diags(A * sens[:, 0]) @ Gyc + Gs.T @ sp.diags(A * rho_y) @ Gs).tocsc()
+            # the symmetric part of the law's tangent: the cross terms between the two current directions are
+            # left to GMRES, the crossing current's own (Ky dRy/dKy >= 0) is in
+            Jl = (Gy.T @ sp.diags(A * sens[:, 0]) @ Gyc + Gs.T @ sp.diags(A * rho_y) @ Gs + Gs.T @ sp.diags(A * Ky * sens[:, 8]) @ Gsc).tocsc()
             A_ = (model.Mn / dt + Jl).tocsc()
             # dense LAPACK where the near field is dense enough; on the sparse route CHOLMOD where it is installed and
             # the matrix is symmetric positive definite (the near inductance over dt plus the law's tangent is

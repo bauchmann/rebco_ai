@@ -1694,3 +1694,11 @@ inside the 52 s. `HP_ADAPTIVE.md` section 8.
 **`StriatedSheet.relax` (0.112.1).** A plateau with 8 equal steps per doubling takes about three times the steps
 of 2 per doubling (57 against 18 over 1022 s from 1 s) for a loss that is 0.8 % instead of 12.9 % off.
 
+
+**The striated sheet's step with transport current (0.113.0).** Three layers of a striated cable (5760 triangles,
+2321 unknowns, compressed, Kc(B) in two passes, bdf2), 60 steps of a ramp of field and transport current to the
+layers' nominal share at twice the rate, 6 threads on the laptop: 124 s, 527 Newton and 8109 GMRES iterations
+before (the iterations per step rising from 8 to 18); **81 s, 240 Newton (4 a step throughout) and 4613 GMRES**
+with the tangent start and the second Kc pass started from the first, 60 predictor solves included; the loss
+8.0349 J/m both. Two helical layers of two tapes, dense, 20 steps to 1.2 Ic: 140 iterations and a failed step at
+0.36 Ic before; 51 iterations for all 20 steps now. The full cable of 21 layers was not timed.

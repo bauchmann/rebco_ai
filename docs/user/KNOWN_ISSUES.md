@@ -4,6 +4,37 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.113.0 (the striated sheet with transport current: the step that did not converge)
+
+- **`StriatedSheet.step: no convergence in 80 iterations` with transport current (0.79.0 to 0.112.1) was the start
+  of the step, and is fixed.** A step set the new terminal currents on the old state. That puts the whole change
+  of the current on the terminals' own paths, above the critical current there (1.5 times on four tapes; far more
+  on a cable of 132 tapes with one terminal), and Newton with a power law comes down from an overshoot by 1/e per
+  iteration, while the test on the two residuals together refused those steps. Reproduced on two helical layers
+  of two tapes (n = 30, to 1.2 Ic in 20 steps): 16, 17, 21, 31, 55 iterations in the first five steps and none
+  that converged in the sixth, at 0.36 Ic. This is the stall the cable project met on its full cable at 263 to
+  863 s of the first ramp.
+- **Now** the step starts from the old state plus its tangent answer to the change of the terminal currents (one
+  linear solve, `stats["predictor"]`): 2 to 5 iterations a step through saturation on that case, the losses
+  unchanged. On three layers of a cable (5760 triangles, compressed, Kc(B) in two passes, 60 steps to the
+  nominal current at twice the rate): 240 Newton iterations where 527 were needed, 4 a step throughout where
+  they had risen to 18; 4613 GMRES iterations against 8109; the loss the same to 5 digits. The second Kc pass
+  starts from the first pass's state. **Not run here: the full cable** (it needs the cluster).
+- **The Jacobian now has the cells' answers to the crossing current** (dE0/dKy, dMc/dKy) **and those of the
+  filament's resistance to it** (dRy/dKm, dRy/dBn, dRy/dKy). They were left out; on the cases above they are
+  small and were not the cause.
+- **Columns narrower than a filament without `groups=` now converge, to a wrong loss, and the sheet warns.**
+  Until 0.112.1 such a model stopped in Newton under transport current, which hid the error; with the tangent
+  start it runs and gives 6.6 times the loss of the grouped mesh (two helical tapes). `StriatedSheet` warns when
+  a triangle is narrower across than 0.75 filament widths and no groups are given.
+- **Still open:** the test that accepts a Newton step compares the two residuals together, each on its own
+  scale; from a start far above the critical current (a jump of the currents larger than the tangent can follow)
+  it can still refuse steps that would converge. `StriatedSheet.trace = []` records every iteration (time,
+  residual before and after, fraction of the correction taken, GMRES count) to see it.
+- **Cost of the full cable: only the iteration count is addressed here.** The cost of one linear solve on 21
+  layers (the field at the centroids in every GMRES product, the preconditioner's solve, about 40 GMRES
+  iterations per solve) is as it was.
+
 ## 0.112.1 (the striated sheet's loss on a plateau: it was the steps)
 
 - **The +11 to +35 % plateau loss of the striated sheet (0.86.0, 0.103.1, below) is the step pattern of the

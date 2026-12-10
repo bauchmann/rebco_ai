@@ -69,6 +69,23 @@ def test_cell_sensitivities_are_the_derivatives():
     assert sens[0, 2] * dt == pytest.approx(sens[0, 1], rel=1e-9)  # reciprocity: dE0/dBn dt = dMc/dKm
 
 
+def test_cell_sensitivities_with_a_crossing_current():
+    """The nine sensitivities with a crossing current Ky in the cell (0.113.0): E0, the moment Mc and the
+    filament's resistance Ry to the crossing current, with respect to Km, Bn and Ky, against central differences
+    (asked 1e-5; measured 1e-9 to 2e-7). Until 0.112.1 the Jacobian had neither the answers to Ky nor those of Ry."""
+    cell = FilamentCell(0.3e-3, 0.02e-3)
+    cs = CellStates(cell, 1)
+    cs.step(0.3 * KC, 0.1 * KC, 4e-3, 0.01, KC, 1e-4, NEXP, commit=True)
+    Km, Ky, dB, dt = 0.7 * KC, 0.4 * KC, 2e-3, 0.01
+    sens = cs.step(Km, Ky, dB, dt, KC, 1e-4, NEXP)[1][0]
+    where = {0: (0, 1, 6), 1: (2, 3, 7), 2: (4, 5, 8)}  # the columns of dE0, dMc, dRy per input
+    for col, (dK, dBn, dKy) in enumerate([(1e-4 * KC, 0.0, 0.0), (0.0, 1e-7, 0.0), (0.0, 0.0, 1e-4 * KC)]):
+        up = cs.step(Km + dK, Ky + dKy, dB + dBn, dt, KC, 1e-4, NEXP)[0][0]
+        dn = cs.step(Km - dK, Ky - dKy, dB - dBn, dt, KC, 1e-4, NEXP)[0][0]
+        fd = (up[[0, 1, 3]] - dn[[0, 1, 3]]) / (2 * (dK + dBn + dKy))
+        assert sens[list(where[col])] == pytest.approx(fd, rel=1e-5)
+
+
 def _tape(nf, wf, g, ye, periodic, Rg, ne=8):
     """The resolved mesh of a tape of nf filaments (ne graded elements across each, one across a groove) with its
     laws, and the macro mesh with one column per filament and the edge columns marked."""
@@ -304,13 +321,14 @@ def test_columns_graded_towards_the_edges_of_a_tape():
 
 def test_columns_narrower_than_a_filament_are_driven_as_one_filament():
     """A column narrower than a filament must not drive a whole-filament cell with its own current density: at a
-    tape's edge under transport current that is several times the filament's average, and Newton does not
-    converge (found by the cable project on 0.104.0). With ``groups=filament_groups(...)`` the cells of the
+    tape's edge under transport current that is several times the filament's average. Until 0.112.1 Newton then
+    did not converge (found by the cable project on 0.104.0); with the tangent start of 0.113.0 it does, to a loss
+    6.6 times too high, and the sheet warns. With ``groups=filament_groups(...)`` the cells of the
     triangles that stand for one filament take the group's mean current and field.
 
     Two helical tapes of five filaments, joined, field to 5 mu0 Kc and transport current to 0.8 Ic in 20 steps:
-    with five equal columns 1.7797e-5 J; with nine columns graded towards the edges and NO groups the first step
-    fails; with groups 1.7363e-5 J (-2.4 %), in about as many Newton iterations as the equal columns. For equal
+    with five equal columns 1.7797e-5 J; with nine columns graded towards the edges and NO groups 1.179e-4 J and
+    a warning; with groups 1.7363e-5 J (-2.4 %), in about as many Newton iterations as the equal columns. For equal
     columns of one filament each the groups change nothing: every triangle is its own (driving the two triangles
     of such a column together, ``narrower_than=1.01``, gives 1.7052e-5 J, -4.2 %: on a case with a resolved
     reference neither is closer, ANISOTROPIC_SHEET.md section 26)."""
@@ -338,8 +356,9 @@ def test_columns_narrower_than_a_filament_are_driven_as_one_filament():
     assert eq.Avg is None and len(np.unique(g_eq)) == len(g_eq)
     assert eq.Q == pytest.approx(1.7797e-5, rel=1e-3) and eq.stats["cell_fail"] == 0
     cols = edge_columns(W, wf + wg, 3)
-    with pytest.raises(RuntimeError, match="no convergence"):
-        ramp(cols, False, steps=1)
+    with pytest.warns(UserWarning, match="narrower than a filament"):
+        bad, _, _ = ramp(cols, False)
+    assert bad.Q > 5.0 * eq.Q  # measured 1.179e-4 J: 6.6 times the equal columns'
     gr, g, info = ramp(cols, True)
     # per station: the three thin columns at each edge are one group, the three columns between are by themselves
     st0 = info["station"] == 0
@@ -467,3 +486,38 @@ def test_the_loss_on_a_plateau_needs_steps_that_grow_slowly():
     with pytest.raises(ValueError, match="per_doubling"):
         StriatedSheet(mm, FilamentCell(wf, g), (0.0, 1.0, 0.0), KC).relax(Bf, 1.0, 0.1, per_doubling=0)
 
+
+
+def test_transport_current_up_to_saturation_starts_from_the_tangent_prediction():
+    """A step with new terminal currents starts from the old state plus its tangent answer to their change
+    (0.113.0). Until 0.112.1 the new currents were set alone, which puts the whole change on the terminals' own
+    paths (here 1.5 times the filaments' critical current), and Newton with a power law comes down from an
+    overshoot by 1/e per iteration while the combined residual test refuses its steps: on this case (two helical
+    layers of two tapes with five filaments, all joined, n = 30, the field to 5 mu0 Kc and the current to 1.2 Ic in
+    20 steps) 16, 17, 21, 31 and 55 iterations in the first five steps and none that converged in the sixth, at
+    0.36 Ic. This is the stall the cable project met on a cable of 132 tapes (0.95.0 to 0.112.1). Now 2 to 5
+    iterations a step and one linear solve for the prediction, through saturation; the loss of the first five
+    steps is the old one (4.2112e-6 J)."""
+    from rebco_ai.em3d.cables import helical_layers
+    from rebco_ai.em3d.striated import cells_across
+
+    nfil, wf, wg, kc, n = 5, 0.392e-3, 10e-6, 2e4, 30.0
+    W = nfil * wf + (nfil - 1) * wg
+    Bf = lambda t: np.array([5.0 * MU0 * kc * t / 100.0, 0.0, 0.0])
+    cur = lambda t: np.array([1.2 * 4 * nfil * wf * kc * t / 100.0])
+    mesh, info = helical_layers(1.5e-3, 20e-3, [2, 2], 1, W, 0.0, dr=5e-5, alternate=True, parallel="all", cf=nfil, cg=1, ns=8)
+    model = Model3D(mesh, PowerLaw(KcConst(kc), n=n), images=periodic_images(info["period"], 3, axis=2))
+    cells, index = cells_across(info["across"], info["across_width"], W, wf, wg)
+    ss = StriatedSheet(model, cells, info["direction"], kc, n=n, R_groove=2.6e-4, index=index, scheme="bdf2")
+    ss.trace = []
+    x, Q5 = np.zeros(ss.Nd), None
+    for k in range(20):
+        before = ss.stats["newton"]
+        x = ss.step(x, Bf(k * 5.0), Bf((k + 1) * 5.0), 5.0, I_new=cur((k + 1) * 5.0), maxit=12)
+        assert ss.stats["newton"] - before <= 6
+        if k == 4:
+            Q5 = ss.Q
+    assert Q5 == pytest.approx(4.2112e-6, rel=1e-4)
+    assert ss.stats["newton"] <= 60 and ss.stats["predictor"] == 20 and ss.stats["cell_fail"] == 0  # measured: 51
+    assert len(ss.trace) == ss.stats["newton"] and all(lam == 1.0 for *_, lam, _ in ss.trace)  # no step halved
+    assert model.strand_currents(x).sum() == pytest.approx(cur(100.0)[0], rel=1e-9)
