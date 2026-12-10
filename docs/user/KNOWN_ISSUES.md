@@ -292,6 +292,14 @@ about the relaxation, and the plateaus are where field quality matters.
   filament's moment: 43 to 46 % apparent error).
 - **Still NOT shown:** the first minute of a relaxation (the sheet is up to 9 % slow there and has caught up by
   1000 s); the field harmonics beyond the moment (not compared); any other cable.
+- **The +13 % on the first flat-top is the sheet's own error, not the reference's** (cable project, 2026-12-10,
+  its runs): the resolved model's loss on that plateau is converged in its mesh (1.5009, 1.5108, 1.5116 J/m at
+  2, 4, 8 elements per filament), the sheet gives 1.705 to 1.708 J/m on three meshes. On the same plateau the
+  sheet's moment at the start, its drift over 2 h (0.3 %) and the drift's time course from 1 to 1000 s agree
+  with the resolved model. So the currents and their relaxation are right and the DISSIPATION booked is high.
+  Not explained. First to be checked: whether the sheet's own energy balance closes on the plateau (the work of
+  the supply minus the change of the magnetic energy against the loss booked, macro currents and cells
+  separately); if it does not, the error is in the cells' loss book and not in the model.
 - **"0.6 % of the cycle" is a loss weighting and no reassurance for field quality.** The plateaus carry 0.6 % of
   the cycle's loss; for the field they are where the magnet is used.
 - How to recognise that you are outside what is validated: a loss read at constant applied field and constant
