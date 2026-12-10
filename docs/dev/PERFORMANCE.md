@@ -1684,3 +1684,10 @@ set-up 4.8 s, 308 steps, 1690 Newton) against 668 s on triangles (3840, set-up 1
 1.28. (The triangles' 333 s in `QUENCH_YARDSTICK.md` section 4 was on a free machine.) 24 x 16 x 4 on cells:
 7487 s with other jobs on the machine and no triangle run beside it; not a comparison. `QUAD_SHEETS.md`
 section 8.
+
+**A mesh that follows a front (0.112.0).** `benchmarks.travelling_front`, 1 m of tape, 250 base cells cut into 8
+in the windows, to 400 K (62 ms of the event, one thread): 52 s in 17 segments and 336 steps on 1000 to 2848
+triangles, against 596 s and 334 steps on the 8000 triangles of the mesh cut everywhere: a factor 11, with the
+front's speed (3.431 against 3.43 m/s) and the time of 400 K (0.061997 s both) the same. The 16 switches are
+inside the 52 s. `HP_ADAPTIVE.md` section 8.
+

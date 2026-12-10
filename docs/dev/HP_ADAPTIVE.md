@@ -25,16 +25,22 @@ scope: nothing in the machinery may assume a REBCO hot spot.
 end or until the *monitor* asks for a new mesh; then the windows are recomputed, both meshes rebuilt, the state
 carried, and the run goes on (`run(x0=, t_start=)`). The generic driver knows nothing about windings:
 
-    adapt.run_following(build, t_end, indicator, refine=, coarsen=, margin=, guard=, k=, ...)
+    adapt.run_following(build, t_end, run, k=, value=, scale=, kind=, refine=, coarsen=, margin=, guard=, ...)
 
 - `build(windows) -> Stage`: the user's (or a benchmark's) function from a list of windows (u0, u1, k) along the
   tape coordinate u to the model, its heat model, the charts of both, and the coordinate u of every element.
   This is the only place where geometry enters. `racetrack_quench` supplies one; the two-sheet tape another.
-- `indicator(stage, x) -> value per station`: any number per station along the tape. Shipped: the jump of the
-  temperature between neighbouring stations divided by a scale (a number or a function of the station: the
-  margin to current sharing for a superconductor, so that 1 means "the margin changes within one element").
-  A kelvin level, as in 0.110.0, is the special case scale = 1 K. Also shipped: the same on the sheet current
-  density's component along the tape (a front of the current, before any heat shows).
+- The indicator: a number per station along the tape, the same on every mesh. As first written here it was the
+  jump of the temperature between neighbouring stations over a scale. Two things were wrong with that, found
+  on the first runs. A jump between stations falls when the mesh is refined, so what was refined would be
+  coarsened for being fine: derivatives are taken instead, per BASE cell. And the slope marks everything behind
+  a front, where the temperature keeps rising towards the place the quench started: the windows only grew.
+  What first-order elements cannot represent is the BEND, h_base^2 |f''|; a front has it, a steady slope has
+  not. Taken between fine stations the second difference multiplies the temperatures' scatter by the square of
+  the cut, and the windows flickered; taken between the means of the base cells it is quiet. So: the bend over
+  a base cell, between base cells, over a scale (a number or per station: the margin to current sharing for a
+  superconductor; 1 K is the plain case). `adapt.change_per_cell`; the slope is kept as `kind="slope"`. The
+  quantity watched is the temperature by default and anything per element on request (the current density).
 - **Refine** where the indicator exceeds `refine`, widened by `margin` on both sides. **Coarsen** where it is
   below `coarsen` (< refine: hysteresis) and the stretch is outside every margin. Windows are merged and snapped
   to the base cells, so that meshes of different segments differ by whole base cells only.
@@ -149,3 +155,31 @@ stand-in of section 3 shows that second-order CURRENTS do not pay at equal unkno
 h-p scheme would enrich the heat and the potentials and leave the stream function at first order, refined by h
 only. Building second-order currents regardless is then a choice between two routes for the tool, and goes to
 the owner with the measured numbers, as D53 did.
+
+## 8. Stage A as built (0.112.0)
+
+- `em3d.adapt.change_per_cell`, `new_windows` (the monitor, a pure function of the stations' indicator and the
+  present windows) and `run_following`; `Model3D.run(stop=, dt_start=)` and `last["dt"]` underneath, so that a
+  segment ends where the monitor says and the next begins with the step the last one had.
+- `benchmarks.travelling_front`: the case. One stabilised sheet at 20 K with a margin of 10 K (4.2 K was tried
+  first and is not a case without cooling: the ramp's own loss warms a tape of bare copper by kelvins, its heat
+  capacity is a hundredth of that at 20 K). 300 A of 400 A, heater in the middle: two fronts at 3.5 m/s, a few
+  millimetres wide. The base mesh (4 mm) has them at 3.9 m/s.
+- **Measured, 0.2 m of tape, cut into 4 where the temperature bends by more than 2 K per base cell:** front
+  speed 3.477 m/s against 3.46 on the mesh cut everywhere and 3.89 on the base mesh; eight segments, in the end
+  three windows (the two fronts and the bump the heater left) with coarse cells between and outside.
+- **On 1 m of tape, cut into 8, to 400 K:** 52 s against 596 s on the mesh cut everywhere (2848 triangles at
+  most against 8000), front speed 3.431 against 3.43 m/s, 400 K at 0.061997 s in both; the base mesh has
+  3.82 m/s. 17 segments: a switch every 2 to 3 ms, 10 to 30 steps apart. The window at the heater grows as the
+  zone heats towards 400 K (its temperature profile bends); the two at the fronts keep their width.
+- **Switching does not accumulate** (`test_a_state_carried_back_and_forth_does_not_drift`): on a two-turn
+  winding, four trips to a mesh cut into 3 and back change the magnetic energy by 6e-7, 1.1e-6, 1.5e-6, 1.9e-6
+  on triangles (each trip less than the one before), and by 1e-13 on quadrilateral cells, which give the state
+  back exactly. The heat's change is in the book to round-off. On a flat strip the meshes nest and the heat
+  booked to the transfers is zero to round-off.
+- The magnetic energy that a switch changes is returned (`energy["magnetic_transfer"]`, and per segment), not
+  yet entered in the model's own book: the books of `Model3D.run` start at zero in every segment, and the
+  segments' books are returned as they are.
+- Not yet: a stage builder for the racetrack winding (its windows are shared by all turns; `refine_at_hot_spots`
+  remains the one-switch form there); the relative scale from a law (the user gives it); keeping the pair
+  integrals of unchanged elements across a switch.

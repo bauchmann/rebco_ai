@@ -1671,7 +1671,7 @@ class Model3D:
     # ------------------------------------------------------------------------------------------- time loop
     def run(self, B, t_end, t_start=0.0, breakpoints=(), record=None, record_all=False, dt_max=1.0, dt_min=1e-12, dt_corner=None, growth=1.3,
             x0=None, scheme="bdf2", on_record=None, callback=None, report=None, verbose=False, currents=None, source_currents=None,
-            electrode_currents=None, thermal=None, network=None, network_state=None, lte=None):  # fmt: skip
+            electrode_currents=None, thermal=None, network=None, network_state=None, lte=None, stop=None, dt_start=None):  # fmt: skip
         """B: t -> applied field (3,) in tesla, uniform in space (None: no field). currents: t -> the transport
         current of every terminal (A), default zero. source_currents: t -> the current (A) of every source
         given to the model (``sources=``: coils), default zero. electrode_currents: t -> the current (A) into
@@ -1719,6 +1719,10 @@ class Model3D:
         the laws. Records then carry ``temperature`` (per triangle), ``temperature_volume`` (per tetrahedron)
         and ``temperature_nodes`` (the heat model's); ``self.thermal.energy`` is the heat book. With
         ``T_stop`` set the run ends when an element reaches it (``self.stopped``).
+        stop: (model, x, t) -> None or a reason (str), asked after every accepted step: with a reason the run
+        ends there (``self.stopped`` = dict(t, reason); ``self.last`` holds the state), as ``T_stop`` does.
+        dt_start: the first step is no longer than this (a run that goes on from another's state takes the
+        other's last step, ``last["dt"]``, instead of starting over with dt_max or the controller's restart).
         Returns the list of records."""
         if scheme not in ("euler", "bdf2"):
             raise ValueError("scheme must be 'euler' or 'bdf2'")
@@ -1848,6 +1852,8 @@ class Model3D:
             ctl.start(state_of(x, Ic, None if thermal is None else thermal.Tn))
             dt = restart(t, bps[1])
             self.stats["lte_rejected"] = self.stats.get("lte_rejected", 0)
+        if dt_start is not None:
+            dt = min(dt, float(dt_start))
         x_prev = B_prev = S_prev = dt_prev = None
         hist_ok = False
         nsteps = nrej = 0
@@ -2048,6 +2054,10 @@ class Model3D:
             if hot:
                 self.stopped = dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
                 break
+            why = stop(self, x, t) if stop is not None else None
+            if why:
+                self.stopped = dict(t=t, reason=str(why))
+                break
             if report is not None and time.time() - t_ckpt > 120.0:
                 t_ckpt = time.time()
                 self.report_results(report, trace, x, nsteps, nrej, partial=True)
@@ -2055,7 +2065,7 @@ class Model3D:
         self.nsteps, self.nrej = nsteps, nrej
         self.stats["steps"] += nsteps
         self.stats["rejected"] += nrej
-        self.last = dict(x=x, t=t, **books())
+        self.last = dict(x=x, t=t, dt=dt, **books())
         if net is not None:
             self.last.update(I=Ic.copy(), z=zc.copy(), V=Vc.copy())
         self.trace = {k: np.array(v) for k, v in trace.items()}

@@ -4,6 +4,42 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.112.0 (a mesh that follows a front)
+
+- **New: `em3d.adapt.run_following(build, t_end, run, ...)`**: a run in segments on meshes that are cut along
+  the tape where a quantity bends and joined again behind it, with the state and the heat carried at every
+  switch. With it `change_per_cell` (the indicator), `new_windows` (the monitor) and, in `Model3D.run`,
+  `stop=` (a function that ends the run with a reason) and `dt_start=` (the first step), with `last["dt"]`.
+  `benchmarks.travelling_front` is the case and the template: a stabilised tape at 20 K with a margin of 10 K
+  on which two normal fronts run at 3.4 m/s.
+- **What it gives on that case** (1 m of tape, base cells of 4 mm cut into 8, to 400 K): the front's speed
+  3.431 m/s against 3.43 on the mesh cut everywhere, 400 K at the same time to five digits, in 52 s against
+  596 s (8000 triangles; the following run never holds more than 2848). The base mesh alone has the front at
+  3.82 m/s. On the racetrack yardstick of 0.110.0 the adaptive step gained nothing because nothing moves
+  there; this is the case that needs it.
+- **The indicator is the BEND of the temperature over a base cell** (h^2 |T''|, in units of `scale`, default
+  1 K), taken between base cells. Give `cell` in the stage (the base cell of every station) whenever cells are
+  cut: without it the second difference is taken between fine stations and multiplies their scatter by the
+  square of the cut, and the windows flicker. `kind="slope"` marks every stretch in which the quantity varies
+  and never coarsens behind a front that leaves a gradient.
+- **`refine`, `coarsen`, `margin` are yours to set and are not universal.** 2 K and 1 K per 4 mm cell with a
+  margin of two cells suit a front of 10 K; for a conductor with a margin of 1 K give `scale` (a number or a
+  function of the stage returning one per station). A margin smaller than the distance the front travels in
+  `min_steps` steps lets it leave the window before the monitor is asked.
+- **`build(windows)` is the user's.** It must return the same chart on every mesh, the stations and their
+  coordinate, and cut whole base cells; `benchmarks.travelling_front.stage_builder` shows one for a straight
+  tape. There is none yet for the racetrack winding (`refine_at_hot_spots` remains its one-switch form).
+- **Books.** The heat book is carried and closes over the switches, with the transfers' heat in
+  `thermal.energy["transfer"]`. The books of `Model3D.run` (losses, works) start at zero in every segment and
+  are returned per segment (`segments[i]["last"]`); the magnetic energy that the switches change is returned
+  as `energy["magnetic_transfer"]`. A record's `x` belongs to its segment's mesh (`record["segment"]`).
+- **Switching does not accumulate.** Four trips to a finer mesh and back on a winding change the magnetic
+  energy by 1.9e-6 on triangles (each trip less than the one before) and by 1e-13 on quadrilateral cells.
+- A switch builds the whole model again (dense: seconds at several thousand triangles); with `compress={}`
+  the compressed operator too. Sheets only. Windows along the tape with a constant count across.
+- 4.2 K is not a case for this benchmark as it stands: with nothing cooled, the ramp's own loss warms bare
+  copper by kelvins there.
+
 ## 0.111.0 (quadrilateral cells as an option beside triangles)
 
 - **New: `rect_mesh(..., cells="quad")`**, passed on by `spiral_winding(cells=)`, `racetrack_winding(cells=)` and

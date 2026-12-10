@@ -192,6 +192,9 @@ resistance): 34, 108, 343, 1085 mm for 1e-8 to 1e-5 ohm m^2 at 20 K.
   travelling front the thermal mesh has to be fine at a FIXED place and may be coarse where the front runs;
   a mesh that follows the front is not what these runs ask for. Said plainly because it differs from the
   picture the programme started with.
+  (D54, 2026-12-10: true of THESE runs, whose fronts are as wide as the transfer length. A front made sharp, by
+  a conductor with a small margin and a good stabiliser contact as in LTS, needs the mesh to follow it:
+  `HP_ADAPTIVE.md`.)
 - A racetrack variant with this tape (twice the sheets of the yardstick's coil, and the question of how the
   turn-to-turn contact combines with the interface) is not built; whether it is worth a fourth variant is open.
 

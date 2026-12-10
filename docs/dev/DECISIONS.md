@@ -959,3 +959,8 @@ they pay off, and same for mesh refinement."
   as a global switch.
 - The design is `docs/dev/HP_ADAPTIVE.md`, written before the build (D46). (2) to (4) are the coordinator's
   reading of the owner's words, which the note follows.
+- **Stage A built (0.112.0):** `em3d.adapt.run_following` with refinement and coarsening along the tape, and a
+  case that needs it (`benchmarks.travelling_front`: a factor 11 at the uniform mesh's answer). The indicator
+  is the bend over a base cell, not the jump first written: the jump falls with refinement and the slope never
+  lets go behind a front.
+

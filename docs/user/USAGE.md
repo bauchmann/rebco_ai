@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.111.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.112.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -630,6 +630,14 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `new_model.run(..., t_start=t, x0=y, thermal=new_thermal)`. The charts are (nodes, 2) coordinates in which
   both meshes are flat and lie on each other, the SAME function of position on both.
   `benchmarks.racetrack_quench.refine_at_hot_spots` is the worked case (`KNOWN_ISSUES.md`, 0.110.0).
+- **A mesh that follows a front** (0.112.0): `em3d.adapt.run_following(build, t_end, run, k=4, refine=2.0,
+  coarsen=1.0, margin=8e-3)`. `build(windows)` is yours: from a list of stretches `(u0, u1, k)` along the tape
+  it returns the model, its heat model, their charts and the stations (rows of elements across the tape); `run`
+  holds the arguments of `Model3D.run`. The run goes in segments: where the temperature BENDS by more than
+  `refine` (in units of `scale`, default 1 K) over a cell of the base mesh, the cells are cut into k, `margin`
+  ahead; where it has fallen below `coarsen` they are joined again; the state and the heat are carried at
+  every switch. `benchmarks.travelling_front.stage_builder` is the worked case and the template for `build`.
+  `Model3D.run(stop=, dt_start=)` are the two hooks underneath. `KNOWN_ISSUES.md`, 0.112.0.
 - **Quadrilateral cells instead of triangles** (0.111.0): `em3d.rect_mesh(..., cells="quad")`, and the same
   argument in `spiral_winding`, `racetrack_winding` and `benchmarks.racetrack_quench.build`. The unknowns are
   those of the triangle mesh on the same nodes; everything else (contacts, heat, field, compressed operators,
