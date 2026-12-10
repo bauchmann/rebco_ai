@@ -18,7 +18,17 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   or at least 8 equal steps per doubling, for any loss quoted from a plateau; 16 for 0.2 %.
 - **Do not take the rectangle book instead**: implicit Euler's end-of-step power times the step is 16 % LOW at 2
   per doubling. The same holds for `Model3D.run` on a plateau: quote `Qtr`, with a growth of 1.3 or less.
-- Not yet confirmed on the cable project's own cycle (its rerun is asked). Not built: a work book of the supply
+- **Confirmed on the cable project's cycle (2026-12-10, its runs; one cable, first flat-top):** the sheet with
+  2, 4, 8, 16 equal steps per doubling gives 1.7047, 1.6093, 1.5779, 1.5689 J/m, heading for about 1.565. The
+  resolved reference had a step error of its own, the other way: with a growth of 1.3, 1.1, 1.05 its trapezoid
+  book is 1.5108, 1.5403, 1.5433 J/m (rectangle 1.3555, 1.4754, 1.5056; the balance 1.4852, 1.5283, 1.5328),
+  converged at about 1.54. Step-converged on both sides the sheet is about +1.5 %, where +13 % stood.
+- **So 8 per doubling is not always 1 %, and `Model3D.run`'s plateau steps carry the same error.** On that cable
+  8 per doubling is still 2.5 % above the sheet's own limit (0.8 % on the small tape here); take 16 where the
+  plateau's loss matters and check by doubling it. A `Model3D` plateau stepped with the default growth of 1.3
+  is about 2 % LOW in the trapezoid book `Qtr` and 10 % low in the rectangle book; a growth of 1.1 brings `Qtr`
+  to 0.2 %. The line above that recommended "a growth of 1.3 or less" was too lax.
+- Not built: a work book of the supply
   and the applied field for `StriatedSheet`, from which the loss of a step would follow by the energy balance
   and be far less sensitive to the state than the power is.
 - Seen in passing, not fixed: on the small test tape a plateau step beyond about 2000 s stops with "no

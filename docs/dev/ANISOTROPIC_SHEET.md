@@ -803,6 +803,8 @@ field ramp, a plateau of 1022 s from steps of 1 s, bdf2), with m equal steps bef
 The state lags a little when the step doubles so often, and E K ~ K^(n + 1) turns that into n times as much in
 the power, of which the trapezoid book is made. The rectangle book at m = 2 is 16 % low. So sections 21 and 22
 measured the stepping of the sheet's plateau against a reference stepped with a growth of 1.3, not the sheet.
-`StriatedSheet.relax` steps a plateau with m = 8. To be confirmed by the cable project's rerun on its own cycle;
-the injection plateaus (+27 to +35 %) are expected to come down the same way and have not been rerun.
+`StriatedSheet.relax` steps a plateau with m = 8. Confirmed by the cable project on its own cycle the same day: the sheet at 2, 4, 8, 16 per doubling gives 1.7047,
+1.6093, 1.5779, 1.5689 J/m (limit about 1.565), and the reference, whose growth of 1.3 was about 2 % low, converges
+at about 1.54 with a growth of 1.05. The sheet is then about +1.5 % on that plateau. The injection plateaus
+(+27 to +35 %) are expected to come down the same way and have not been rerun.
 
