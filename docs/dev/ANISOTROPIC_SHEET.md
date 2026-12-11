@@ -880,3 +880,42 @@ those of the equations solved (215 Newton iterations against 240 on the three-la
 
 **Not done** (the first two done in 0.114.1). A compiled kernel for the build; float32 for the stored near blocks; the same operator for all
 three components (the Kc passes); a preconditioner for the cells' field block.
+
+## A group of columns is one filament: its macro current is held uniform (0.114.2, 2026-12-11)
+
+**What I had wrong.** `groups=` (0.106.0) drove the cells of a group by the group's mean current and field and
+gave every column of the group the same E0. I took that to be all a group needs. It leaves the macro unknowns
+inside the group free: the differences of the stream function between the columns of one filament see M d/dt
+and no resistance, because a uniform E0 has no curl across the group. The macro model therefore carried, inside
+every filament, the current distribution of a perfect conductor on top of the cell's own, and that screened the
+filament: the deviation from the group's mean was 57 to 69 % of the largest macro current on two helical
+tapes, and the loss 7 to 35 % low on a straight tape (KNOWN_ISSUES 0.114.2 has the table).
+
+**The step.** The cell is the filament's current distribution; the macro current of a group is one number. So
+the macro equation gets, with groups,
+
+    E_along = E0(group) + rho_w D Km,      D = 1 - r (r^T A r)^-1 r^T A   per group,      rho_w = within mu0 a / dt
+
+with Km the triangles' macro current along the filaments, A their areas, and r = Gy u the current of the
+stream function u that is the nodes' coordinate across the tape (least squares: grad u = y on every triangle).
+D is the area-orthogonal projector onto what is not the group's uniform current, so the term is symmetric
+positive semi-definite, takes nothing from a uniform current, and enters the Jacobian, its action and the
+preconditioner as Gy^T A rho_w D Gy. On flat tapes r = 1 and D = 1 - Avg. `within` = 1e3 is a constraint in
+effect: the loss is the same to 1e-4 from 20 to 2e5, and the term's own dissipation (rho_w |D Km|^2, falling as
+1 / within) is not booked.
+
+**Why r and not 1.** On a helix the two triangles of a column are not coplanar and the same stream function
+gives them currents that differ by the faceting. Holding them to one number resists the transport current
+itself.
+
+**A second cause in the same test.** On a helix of 8 elements per turn with columns of an eighth of a filament
+the triangles are 50 times longer than wide, their diagonal is 1.1 degrees from their long edge, and the given
+direction (the analytic tangent) is 3 degrees off the chord: `filament_direction` took the diagonal on 32 of 288
+triangles. Unheld, the group's free currents hid it; held, the loss was 20 times too high. The function warns
+now, and the test uses 16 per turn. It also explains the "6.6 times too high" of ungrouped narrow columns in
+0.113.0, which is withdrawn.
+
+**What this does not touch.** Transport current in a field that does not saturate the filaments (sections 15
+and 16): equal columns +3 to +20 %, held groups -22 to +25 %, no groups +27 to +71 % on the straight tape with
+no field. Section 16's experiments E1 and E2 stand and are the next formulation step; with groups the macro
+field's profile across a filament is available from the group's own columns, which is E1's input.

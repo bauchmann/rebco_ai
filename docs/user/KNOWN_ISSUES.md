@@ -4,6 +4,48 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.114.2 (the striated sheet with `groups=`: the loss was 7 to 35 % low; and what is still off with transport current at low field)
+
+**Found by the cable project** on a cable at 0.87 T with transport current: the sheet with graded columns and
+`groups=` 17 % below the resolved model where five equal columns were 7 % below.
+
+**The defect.** With `groups=` the cells of the columns that stand for one filament are driven by the group's
+mean current and answer with one electric field for all of them. The macro current's distribution among those
+columns then met no resistance at all: inside every filament the macro model carried a second current
+distribution, that of a perfect conductor, which screened the filament. Reproduced on an endless straight tape
+of five filaments (eleven graded columns, against the resolved tape with 16 elements per filament):
+
+| | five equal columns | graded, groups, until 0.114.1 | graded, groups, 0.114.2 | graded, no groups |
+|---|---|---|---|---|
+| field to 5 mu0 Kc, no transport current (up / down / up) | -0.9 / -0.6 / -0.6 % | -7.2 / -7.5 / -7.5 % | -0.3 / -0.4 / -0.4 % | -0.2 / -0.3 / -0.3 % |
+| the same with transport current to 0.6 Ic | -1.2 / -0.2 / -1.1 % | -10.8 / -8.2 / -11.7 % | -2.6 / -0.6 / -3.1 % | -0.2 / -0.2 / -0.1 % |
+| field to 0.3 mu0 Kc, transport to 0.6 Ic | -0.2 / +6.5 / +15.0 % | -5.5 / -18.1 / -19.8 % | 0.0 / +14.3 / +19.0 % | +0.3 / +13.9 / +17.8 % |
+| no field, transport to 0.6 Ic | +19.6 / +3.4 / +9.7 % | -34.6 / -35.5 / -36.3 % | +24.6 / -16.8 / -22.0 % | +26.8 / +45.4 / +70.9 % |
+
+**The fix.** A group's macro current along the filaments is held to the group's uniform current
+(`ss.within = 1e3`, in units of mu0 a / dt, as a sheet resistance against the deviation; the loss is the same to
+1e-4 from 20 to 2e5; `0` gives the old behaviour). "Uniform" is what the mesh can carry as such (the gradient of
+the nodes' coordinate across the tape), so that a faceted helix is not held to something it cannot represent.
+**Every result obtained with `groups=` until 0.114.1 is affected**, by 7 to 11 % in a field that saturates the
+filaments and more at low field. On two helical tapes in 5 mu0 Kc with transport to 0.8 Ic the effect is small
+(1.7741e-5 J before, 1.7760e-5 J now, equal columns 1.7858e-5 J).
+
+**What is NOT fixed: transport current at low field.** The last two rows: where the filaments are not saturated
+by the field and carry transport current, every variant of the sheet is 3 to 70 % off on this tape, in either
+direction. This is the weakness measured in 0.79.0 (ANISOTROPIC_SHEET.md, sections 15 and 16: the cell takes one
+number for the macro field across a filament and assumes its neighbours are in its own state) and it is not
+touched here. In a field of 5 mu0 Kc the same transport current is within 3 %. **Do not quote sheet losses for
+conductors that carry transport current in a field that does not saturate their filaments.**
+
+**Two statements of 0.113.0 that were wrong.**
+- "Columns narrower than a filament without `groups=` converge to a loss 6.6 times too high": that factor was a
+  helix of 8 elements per turn on which the filament direction had snapped to the diagonal of 32 thin triangles.
+  At 16 per turn the same columns are 0.2 % from the equal ones. Without groups such columns are right in a
+  saturating field and 27 to 71 % high with transport current and no field (last column above); the warning
+  says so now.
+- `filament_direction` warns when two edges of a triangle lie about as near to the given direction (a long,
+  thin triangle's diagonal is within width / length of its long edge). Use more elements along the tape.
+
 ## 0.114.1 (the striated sheet on 21 layers: 0.114.0 did not make it faster; a step now reports where its time goes)
 
 **What was wrong in the 0.114.0 notes.** They expected the gain of the normal-field operator to be larger on a

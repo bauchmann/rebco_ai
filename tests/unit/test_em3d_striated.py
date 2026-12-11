@@ -353,15 +353,22 @@ def test_columns_narrower_than_a_filament_are_driven_as_one_filament():
     """A column narrower than a filament must not drive a whole-filament cell with its own current density: at a
     tape's edge under transport current that is several times the filament's average. Until 0.112.1 Newton then
     did not converge (found by the cable project on 0.104.0); with the tangent start of 0.113.0 it does, to a loss
-    6.6 times too high, and the sheet warns. With ``groups=filament_groups(...)`` the cells of the
+    that is right in a field and wrong at low field (below), and the sheet warns. With ``groups=filament_groups(...)`` the cells of the
     triangles that stand for one filament take the group's mean current and field.
 
-    Two helical tapes of five filaments, joined, field to 5 mu0 Kc and transport current to 0.8 Ic in 20 steps:
-    with five equal columns 1.7797e-5 J; with nine columns graded towards the edges and NO groups 1.179e-4 J and
-    a warning; with groups 1.7363e-5 J (-2.4 %), in about as many Newton iterations as the equal columns. For equal
-    columns of one filament each the groups change nothing: every triangle is its own (driving the two triangles
-    of such a column together, ``narrower_than=1.01``, gives 1.7052e-5 J, -4.2 %: on a case with a resolved
-    reference neither is closer, ANISOTROPIC_SHEET.md section 26)."""
+    Two helical tapes of five filaments, joined, 16 elements per turn, field to 5 mu0 Kc and transport current to
+    0.8 Ic in 20 steps: with five equal columns 1.7858e-5 J; with nine columns graded towards the edges and NO
+    groups a warning and, in this field, 1.7826e-5 J (it is with transport current in a low field that such
+    columns are 27 to 71 % high, on a straight tape; the "6.6 times" of 0.113.0 was the snapped diagonal below);
+    with groups 1.7760e-5 J (-0.5 %), in about as many Newton iterations as the equal columns. For equal columns of one filament each the groups change nothing: every triangle is its
+    own.
+
+    0.114.2: a group's macro current is held uniform (``within``). Without that (``within = 0``, as until
+    0.114.1) the columns inside a filament carry a current distribution of their own that nothing resists: here
+    the deviation from the group's mean is 69 % of the largest current and the loss 1.7741e-5 J; on a straight
+    tape in a field the loss is 7 % low (the next test). Until 0.114.1 this test had 8 elements per turn: there
+    the filament direction snapped to the diagonal on 32 of the 288 thin triangles, which the sheet now warns
+    of, and which made the held current 20 times too lossy."""
     from rebco_ai.em3d.cables import helical_layers
     from rebco_ai.em3d.striated import cells_across, edge_columns, filament_groups
 
@@ -370,34 +377,81 @@ def test_columns_narrower_than_a_filament_are_driven_as_one_filament():
     Bf = lambda t: np.array([5.0 * MU0 * kc * t / 100.0, 0.0, 0.0])
     cur = lambda t: np.array([0.8 * 2 * nfil * wf * kc * t / 100.0])
 
-    def ramp(columns, grouped, steps=20):
+    def ramp(columns, grouped, steps=20, within=None):
         kw = dict(cf=nfil) if columns is None else dict(columns=columns)
-        mesh, info = helical_layers(1.5e-3, 20e-3, [2], 1, W, 0.0, parallel="all", cg=1, ns=8, **kw)
+        mesh, info = helical_layers(1.5e-3, 20e-3, [2], 1, W, 0.0, parallel="all", cg=1, ns=16, **kw)
         model = Model3D(mesh, PowerLaw(KcConst(kc), n=n), images=periodic_images(info["period"], 3, axis=2))
         cells, index = cells_across(info["across"], info["across_width"], W, wf, wg)
         groups = filament_groups(info["across"], info["across_width"], W, wf, wg, info["station"])
         ss = StriatedSheet(model, cells, info["direction"], kc, n=n, R_groove=2.6e-4, index=index, groups=groups if grouped else None)
+        assert ss.within == 1e3
+        if within is not None:
+            ss.within = within
         x = np.zeros(ss.Nd)
         for k in range(steps):
             x = ss.step(x, Bf(k * 5.0), Bf((k + 1) * 5.0), 5.0, I_new=cur((k + 1) * 5.0), maxit=30)
+        gy = np.sum(model.g(x) * ss.y, axis=1)
+        ss.dev = np.abs(ss.Dev @ gy).max() / np.abs(gy).max() if ss.Avg is not None else 0.0
         return ss, groups, info
 
     eq, g_eq, _ = ramp(None, True)
     assert eq.Avg is None and len(np.unique(g_eq)) == len(g_eq)
-    assert eq.Q == pytest.approx(1.7797e-5, rel=1e-3) and eq.stats["cell_fail"] == 0
+    assert eq.Q == pytest.approx(1.7858e-5, rel=1e-3) and eq.stats["cell_fail"] == 0
     cols = edge_columns(W, wf + wg, 3)
     with pytest.warns(UserWarning, match="narrower than a filament"):
         bad, _, _ = ramp(cols, False)
-    assert bad.Q > 5.0 * eq.Q  # measured 1.179e-4 J: 6.6 times the equal columns'
+    assert bad.Q == pytest.approx(eq.Q, rel=0.01)  # measured -0.2 %: in a field of 5 mu0 Kc this is not where it is off
     gr, g, info = ramp(cols, True)
     # per station: the three thin columns at each edge are one group, the three columns between are by themselves
     st0 = info["station"] == 0
     sizes = np.sort(np.bincount(np.unique(g[st0], return_inverse=True)[1]))
     assert sizes.tolist() == [1] * 6 + [6, 6]
-    assert gr.Q == pytest.approx(1.7363e-5, rel=1e-3) and gr.Q == pytest.approx(eq.Q, rel=0.03)
+    assert gr.Q == pytest.approx(1.7760e-5, rel=1e-3) and gr.Q == pytest.approx(eq.Q, rel=0.01) and gr.dev < 1e-3
+    free = ramp(cols, True, within=0.0)[0]
+    assert free.Q == pytest.approx(1.7741e-5, rel=1e-3) and free.dev > 0.5
+    # a helix of 8 elements per turn with these columns: the nearest edge is a diagonal on some triangles
+    from rebco_ai.em3d.striated import filament_direction
+
+    coarse, ci = helical_layers(1.5e-3, 20e-3, [2], 1, W, 0.0, parallel="all", cg=1, ns=8, columns=cols)
+    with pytest.warns(UserWarning, match="two edges lie about as near"):
+        filament_direction(coarse, ci["direction"])
     assert gr.stats["cell_fail"] == 0 and gr.stats["newton"] < 1.3 * eq.stats["newton"]
     with pytest.raises(ValueError, match="groups"):
         StriatedSheet(gr.model, [FilamentCell(wf, wg)], info["direction"], kc, groups=g[:-1])
+
+
+def test_a_group_of_columns_carries_one_filaments_current():
+    """0.114.2, found by the cable project at low field (graded columns with groups 17 % low where equal columns
+    were 7 % low). An endless straight tape of five filaments in a normal field ramped to 5 mu0 Kc, no transport
+    current, against the resolved tape (8 elements per filament). Eleven columns graded towards the edges, with
+    groups. Held to the group's uniform current (``within``, the default) the loss is 0.3 % low (asked 1.5 %);
+    with ``within = 0``, as until 0.114.1, 7.2 % low (asked: more than 5 %): the columns inside a filament
+    screened it as a perfect conductor would. Five equal columns: 0.9 % low. The value of ``within`` does not
+    matter over four decades (20 to 2e5: the same to 1e-4)."""
+    from rebco_ai.em3d.striated import cells_across, edge_columns, filament_groups
+
+    nf, wf, g, L = 5, 0.39e-3, 0.01e-3, 0.6e-3
+    W = nf * wf + (nf - 1) * g
+    ye, img = np.linspace(0.0, L, 5), periodic_images(L, 10, axis=1)
+    Bf = lambda t: np.array([0.0, 0.0, 5.0 * MU0 * KC * t])
+    mesh, laws, _, _ = _tape(nf, wf, g, ye, True, 1e-4)
+    ref = Model3D(mesh, laws, images=img).run(Bf, 1.0, record=[1.0], dt_max=0.02, scheme="euler")[-1]["Q"]
+    c = edge_columns(W, wf + g, 5)
+    macro = rect_mesh(c, ye, periodic=True)
+    k = np.clip(np.searchsorted(c, macro.cent[:, 0]) - 1, 0, len(c) - 2)
+    across, width = 0.5 * (c[k] + c[k + 1]), np.diff(c)[k]
+    station = np.clip(np.searchsorted(ye, macro.cent[:, 1]) - 1, 0, len(ye) - 2)
+    cells, index = cells_across(across, width, W, wf, g)
+    groups = filament_groups(across, width, W, wf, g, station)
+    q = {}
+    for within in (1e3, 0.0, 20.0):
+        ss = StriatedSheet(Model3D(macro, LAW, images=img), cells, (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=index, groups=groups)
+        ss.within = within
+        ss.run(Bf, 1.0, 0.02)
+        q[within] = ss.Q
+    print({k_: v / ref - 1 for k_, v in q.items()})
+    assert abs(q[1e3] / ref - 1.0) < 0.015 and q[0.0] / ref - 1.0 < -0.05
+    assert q[20.0] == pytest.approx(q[1e3], rel=1e-3)
 
 
 def test_helical_layers_report_across_as_helical_tapes_does():

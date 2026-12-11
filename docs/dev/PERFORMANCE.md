@@ -1734,3 +1734,8 @@ inductance's 0.077 s, both bound by the memory they read; the build 578 s, of wh
 and steps 3 and 4 of the ramp 12 to 14 s each: field 3.6 s, inductance 3.5 s, preconditioner solves 2.8 s, Kc
 passes 1.3 s, cells 1.2 s (`ss.stats["seconds"]`). Nine layers: build 11 to 18 s against 82 to 101 s, 327 MB
 against 406 MB. The factor of seven to the batch node is not explained by these numbers.
+
+**Holding a group's macro current uniform (0.114.2).** One more sparse product per residual and per Jacobian
+action (the projector on the triangles' currents). Two helical tapes, nine graded columns with groups, 20 steps,
+dense: 52 Newton iterations against 57 without it (the free currents inside the groups cost iterations), the
+test's wall time unchanged within its scatter.

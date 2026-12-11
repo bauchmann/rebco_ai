@@ -322,13 +322,28 @@ def filament_direction(mesh, direction, max_angle=0.3):
     if max_angle <= 0.0:  # no snapping
         return d
     best, cosb = d.copy(), np.full(mesh.Ne, math.cos(max_angle))
+    call = np.zeros((mesh.Ne, 3))
     for k in range(3):
         e = P[:, (k + 1) % 3] - P[:, k]
         e = e / np.linalg.norm(e, axis=1)[:, None]
         c = np.sum(e * d, axis=1)
+        call[:, k] = np.abs(c)
         take = np.abs(c) > cosb
         best[take] = np.sign(c[take])[:, None] * e[take]
         cosb[take] = np.abs(c[take])
+    # A long, thin triangle has its diagonal within its width / length of the edge along the tape. Where the given
+    # direction is off the mesh line by as much (a helix of few elements per turn: 3 degrees at 8 per turn), the
+    # nearest edge can be the diagonal: 32 of 288 triangles on two helical tapes with columns of an eighth of a
+    # filament, and the sheet's loss with transport current was 20 times too high (0.114.2).
+    ang = np.sort(np.arccos(np.clip(call, 0.0, 1.0)), axis=1)
+    close = (ang[:, 1] < max_angle) & (ang[:, 1] < 2.0 * ang[:, 0]) & (ang[:, 0] > 1e-3)
+    if close.any():
+        import warnings
+
+        k = int(np.argmax(close))
+        warnings.warn(f"filament_direction: on {int(close.sum())} of {mesh.Ne} triangles two edges lie about as near to the given direction "
+                      f"({np.degrees(ang[k, 0]):.2g} and {np.degrees(ang[k, 1]):.2g} degrees on triangle {k}): the filaments may be taken along a "
+                      "diagonal. Use more elements along the tape (shorter triangles) or give the mesh lines' own direction.", stacklevel=2)  # fmt: skip
     return best
 
 
@@ -445,15 +460,34 @@ class StriatedSheet:
             self.Avg = (S.T @ sp.diags(1.0 / ag) @ S @ sp.diags(m.area)).tocsr()
             if self.Avg.nnz == m.Ne:  # every triangle by itself
                 self.Avg = None
+            else:
+                # Dev: what of a triangle's macro current along the filaments is NOT its group's uniform current
+                # (``within``). "Uniform" as the mesh can carry it: r = Gy u with u the nodes' coordinate across
+                # the tape (least squares: grad u = y on every triangle). On flat tapes r = 1 and Dev = 1 - Avg;
+                # on a helix of few elements per turn the two triangles of a column differ by percents, and
+                # holding them to one number would resist the transport current itself (8 per turn: the loss 20
+                # times too high). Dev is a projector, orthogonal in the area weight.
+                import scipy.sparse.linalg as spla
+
+                gyn = sum(sp.diags(self.y[:, k]) @ m.Gc[k] for k in range(3)).tocsr()
+                gsn = sum(sp.diags(self.s[:, k]) @ m.Gc[k] for k in range(3)).tocsr()
+                Am = sp.diags(m.area)
+                H = (gyn.T @ Am @ gyn + gsn.T @ Am @ gsn).tocsc()
+                u = spla.splu((H + 1e-10 * H.diagonal().max() * sp.eye(m.N)).tocsc()).solve(gyn.T @ m.area)
+                r = gyn @ u
+                self.Dev = (sp.eye(m.Ne) - sp.diags(r) @ S.T @ sp.diags(1.0 / (S @ (m.area * r * r))) @ S @ sp.diags(m.area * r)).tocsr()
         else:
             # without groups a column narrower than a filament drives a whole filament's cell with its own current
             # density. Until 0.112.1 such a model stopped in Newton under transport current; with the tangent
-            # start (0.113.0) it converges, to a loss several times too high (6.6 times on two helical tapes).
+            # start (0.113.0) it converges. On a straight tape of five filaments the loss is then within 0.3 %
+            # in a field of 5 mu0 Kc, with or without transport current, and 27 to 71 % high with transport
+            # current and no field. (The "6.6 times too high" of 0.113.0 was a helix of 8 elements per turn on
+            # which the filament direction had snapped to a diagonal: ``filament_direction``.)
             ext = np.ptp(np.einsum("ekc,ec->ek", m.p[m.t], self.y), axis=1)
             if float(ext.min()) < 0.75 * c.wf:
                 import warnings
 
-                warnings.warn(f"StriatedSheet: macro columns narrower than a filament ({ext.min():.3g} m against {c.wf:.3g} m) without groups=: each drives a whole filament's cell by itself, and the loss with transport current is several times too high. Pass groups=filament_groups(...).", stacklevel=2)
+                warnings.warn(f"StriatedSheet: macro columns narrower than a filament ({ext.min():.3g} m against {c.wf:.3g} m) without groups=: each drives a whole filament's cell with its own current density: with transport current in a low field the loss is 27 to 71 % high on a straight tape. Pass groups=filament_groups(...).", stacklevel=2)
         # Kc=None: the model's own law, Kc(B, angle) at every element of every filament, in the macro field (the
         # applied one and that of x_eff) plus the cell's own normal field; n and Ec are then the law's. Kc is held
         # during a step and the step repeated kc_passes times with Kc at its end state (or until it moves by
@@ -495,6 +529,13 @@ class StriatedSheet:
         # GMRES iteration: 38 % of a step on the cable project's full cable (0.95.0).
         self.krylov = dict(eta=1e-7, m=200, theta=0.4, forcing=0.3, eta_max=1e-2)
         self._field_fast = None
+        # within: with groups, the macro current along the filaments is held to its group's mean by a sheet
+        # resistance of this many mu0 a / dt against its deviation from it (a the filaments' period). A group
+        # stands for one filament, whose current distribution is the cell's; without this the macro columns
+        # inside a filament carry a second one, which nothing resists (the cells answer the group's mean with one
+        # E for all its columns): the filament is then screened by a perfect conductor and the loss is 7 to
+        # 35 % low (0.114.2). 1e3 is far enough: the loss is the same to 1e-5 from 20 to 2e5. 0: as until 0.114.1.
+        self.within = 1e3
         # normal_field: on the compressed path the cells' normal field is an H-matrix operator on the nodal stream
         # function (``normal_field.NormalField``, built at the first step with these options), for the residual
         # and for the Krylov products alike; None: the model's field tree, with ``krylov["theta"]`` in the products
@@ -563,6 +604,9 @@ class StriatedSheet:
             self._field_fast.theta = float(self.krylov["theta"])
         return np.sum(self._field_fast.at_centroids(model.K(v)) * model.mesh.n, axis=1)
 
+    def _rho_within(self, dt):
+        return self.within * MU0 * self.cs.c0.a / dt
+
     def _mean(self, v):
         """v per triangle as the cells take it: the mean over the triangle's group (``groups=``), or v."""
         return v if self.Avg is None else self.Avg @ v
@@ -585,7 +629,11 @@ class StriatedSheet:
         model, N = self.model, self.N
         _, Ky, out, sens = self._eval(x, Bn - self.Bn, dt)
         rho_y = self.rho_groove + out[:, 3]
-        Eg = out[:, 0][:, None] * self.y - (rho_y * Ky)[:, None] * self.s
+        E0 = out[:, 0]
+        if self.Avg is not None and self.within:
+            gy = np.sum(model.g(x) * self.y, axis=1)
+            E0 = E0 + self._rho_within(dt) * (self.Dev @ gy)
+        Eg = E0[:, None] * self.y - (rho_y * Ky)[:, None] * self.s
         xe = x + self._P(out[:, 1])
         Mx, F = self._timed("inductance", model.Mv, xe - self.x_eff)[:N] / dt, model._F(Eg)[:N]
         r1 = Mx + F + rhs0[:N]
@@ -745,6 +793,8 @@ class StriatedSheet:
         Sn, PmN, A = self.Sn[:, :N], self.Pm[:N], m.area
         col = lambda a, b: (Gyc.multiply(sens[:, a][:, None]) - Gsc.multiply(sens[:, b][:, None])).toarray()
         dE0_x, dMc_x, dRy_x = col(0, 4), col(1, 5), col(6, 8)
+        if self.Avg is not None and self.within:
+            dE0_x = dE0_x + self._rho_within(dt) * (self.Dev @ Gy).toarray()
         # the cells' answers to the normal field, which they take as their group's mean
         blk = lambda a: np.diag(sens[:, a]) if self.Avg is None else self.Avg.multiply(sens[:, a][:, None]).toarray()
         dE0_b, dMc_b, dRy_b = blk(2), blk(3), blk(7)
@@ -762,8 +812,11 @@ class StriatedSheet:
         currents is predicted with."""
         model, N, A = self.model, self.N, self._area
         gs = self.Gs @ v
-        gy, ky, dbc = self._mean(self.Gy @ v), -self._mean(gs), self._mean(db)
+        gyr = self.Gy @ v
+        gy, ky, dbc = self._mean(gyr), -self._mean(gs), self._mean(db)
         dE0 = sens[:, 0] * gy + sens[:, 2] * dbc + sens[:, 4] * ky
+        if self.Avg is not None and self.within:
+            dE0 = dE0 + self._rho_within(dt) * (self.Dev @ gyr)
         dMc = sens[:, 1] * gy + sens[:, 3] * dbc + sens[:, 5] * ky
         dRy = sens[:, 6] * gy + sens[:, 7] * dbc + sens[:, 8] * ky
         dxe = v + self._P(dMc)
@@ -794,6 +847,8 @@ class StriatedSheet:
             # the symmetric part of the law's tangent: the cross terms between the two current directions are
             # left to GMRES, the crossing current's own (Ky dRy/dKy >= 0) is in
             Jl = (Gy.T @ sp.diags(A * sens[:, 0]) @ Gyc + Gs.T @ sp.diags(A * rho_y) @ Gs + Gs.T @ sp.diags(A * Ky * sens[:, 8]) @ Gsc).tocsc()
+            if self.Avg is not None and self.within:
+                Jl = (Jl + Gy.T @ sp.diags(A * self._rho_within(dt)) @ self.Dev @ Gy).tocsc()
             A_ = (model.Mn / dt + Jl).tocsc()
             # dense LAPACK where the near field is dense enough; on the sparse route CHOLMOD where it is installed and
             # the matrix is symmetric positive definite (the near inductance over dt plus the law's tangent is
