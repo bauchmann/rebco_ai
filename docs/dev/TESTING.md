@@ -40,6 +40,12 @@ The unit job hit GitLab's one-hour limit on 2026-11-30 (pipeline 16562402) witho
 suite had grown from about 750 tests in a day. Since then the job runs as two halves side by side (every other
 test file each), with a limit of 90 minutes, and prints its 25 slowest tests.
 
+**A stalled runner, not a failing test (2026-12-11, pipeline 16711773, commit 946c8b7).** One half of the unit
+job ran 3301 s where the other took 1483 s, and `test_em3d_mixed::test_thin_copper_plate_as_a_volume_and_as_a_sheet`
+was stopped by pytest-timeout after 600 s inside LAPACK's LU of a 790 x 790 matrix, a call of milliseconds. The
+commit touched nothing that test uses, and it passes on the Mac and in the clean clone. A release still waits
+for a green pipeline: this note's commit is what ran it again.
+
 That is a stopgap. A unit test is meant to take seconds. On one thread these took the longest (s):
 `test_em3d_volume::test_settings_of_the_compressed_time_integration` 57,
 `test_em2d_bdf2::test_with_the_yoke_and_field_dependent_critical_current` 44,
