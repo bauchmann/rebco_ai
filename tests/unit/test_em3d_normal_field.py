@@ -33,6 +33,7 @@ def test_operator_is_the_sheet_fields_direct_sum(images, field):
     scale = np.abs(ref).max()
     for tol, asked in ((1e-5, 1e-6), (1e-8, 1e-9)):
         op = NormalField(model, tol=tol, leaf=16)
+        assert op.near_dtype == ("float32" if tol == 1e-5 else "float64")  # 0.114.1: the near blocks follow the tolerance
         assert len(op.H) == (1 if images is None else 5) and sum(h.nlr for h in op.H) > 0  # something is low rank
         assert np.abs(op(x) - ref).max() < asked * scale
     tree = np.sum(model.self_field_at_centroids(x) * macro.n, axis=1)

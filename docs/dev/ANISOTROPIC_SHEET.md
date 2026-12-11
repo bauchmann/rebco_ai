@@ -878,5 +878,5 @@ twice the columns. The terminals' basis functions, which are not local, enter th
 those of the equations solved (215 Newton iterations against 240 on the three-layer run). Numbers: KNOWN_ISSUES
 0.114.0, PERFORMANCE.md.
 
-**Not done.** A compiled kernel for the build; float32 for the stored near blocks; the same operator for all
+**Not done** (the first two done in 0.114.1). A compiled kernel for the build; float32 for the stored near blocks; the same operator for all
 three components (the Kc passes); a preconditioner for the cells' field block.

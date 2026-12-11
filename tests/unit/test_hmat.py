@@ -131,6 +131,21 @@ def test_cartesian_kernel_against_the_dense_matrix(sym):
     assert np.linalg.norm(h.to_dense() - P) < 1e-6 * np.linalg.norm(P)
 
 
+@pytest.mark.parametrize("sym", [False, True])
+def test_near_blocks_in_single_precision(sym):
+    """``near_dtype="float32"`` (0.114.1): the stored blocks at half the memory, summed in float64. Against the
+    same operator in float64: the product differs by the rounding of the entries (6e-8 each; asked 1e-6 of the
+    largest row of the product), and the stored blocks take half the bytes."""
+    E = tape_stack()
+    h64 = KernelHMatrix(centres(E), kern_cart(E), leaf=64, tol=1e-7, sym=sym)
+    h32 = KernelHMatrix(centres(E), kern_cart(E), leaf=64, tol=1e-7, sym=sym, near_dtype="float32")
+    assert h32.Df.dtype == np.float32 and h32.Df.nbytes * 2 == h64.Df.nbytes and h32.dense_entries == h64.dense_entries
+    q = np.random.default_rng(3).standard_normal(h64.Nc)
+    assert 0.0 < np.abs(h32.apply(q) - h64.apply(q)).max() < 1e-6 * np.abs(h64.apply(q)).max()
+    with pytest.raises(ValueError, match="near_dtype"):
+        KernelHMatrix(centres(E), kern_cart(E), leaf=64, tol=1e-7, near_dtype="float16")
+
+
 @pytest.mark.parametrize("flavour", ["plain", "sym"])
 def test_ring_kernel_against_the_dense_matrix(w8, flavour):
     h, P = w8[flavour], w8["P"]

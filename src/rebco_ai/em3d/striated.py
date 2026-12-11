@@ -26,6 +26,7 @@ included with -Km) and Bn the macro normal field, which enters as A = -Bn y.
 """
 
 import math
+import time
 
 import numba as nb
 import numpy as np
@@ -503,7 +504,7 @@ class StriatedSheet:
         self._lu = None
         self.x_eff = np.zeros(self.Nd)
         self.Bn = np.zeros(m.Ne)
-        self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0)
+        self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0, seconds=dict(field=0.0, inductance=0.0, cells=0.0, kc=0.0, precond=0.0, factor=0.0))
         self._kc_ready = False
         self._smax = (0.0, 0.0)
         # trace: set it to a list and every Newton iteration appends (t, residual before, residual after, the
@@ -525,7 +526,20 @@ class StriatedSheet:
         out[: self.model.nT] = self._QtQ.solve(self._QtA @ mc)
         return out
 
+    def _timed(self, key, f, *a, **k):
+        """f(*a, **k), its wall time added to ``stats["seconds"][key]``: field (the cells' normal field),
+        inductance (the model's M v), cells (the filament cells), kc (the Kc passes with their field), precond
+        (the preconditioner's solves) and factor (its factorisations). What is left of a step is sparse products
+        and GMRES's own vectors."""
+        t0 = time.perf_counter()
+        out = f(*a, **k)
+        self.stats["seconds"][key] += time.perf_counter() - t0
+        return out
+
     def _field_n(self, v, fast=False):
+        return self._timed("field", self._field_n_raw, v, fast)
+
+    def _field_n_raw(self, v, fast=False):
         """The normal flux density at the centroids of the state v (Nd,). fast: with the coarser tree of
         ``krylov["theta"]``, for the Jacobian's action (the same near part: a shallow copy of the model's field
         evaluation with another opening)."""
@@ -562,7 +576,7 @@ class StriatedSheet:
 
     def _eval(self, x, dBn, dt):
         Km, Ky, Kyc = self._drive(x)
-        out, sens = self.cs.step(Km, Kyc, self._mean(dBn), dt, self.Kc, self.Ec, self.nexp)
+        out, sens = self._timed("cells", self.cs.step, Km, Kyc, self._mean(dBn), dt, self.Kc, self.Ec, self.nexp)
         return Km, Ky, out, sens
 
     def _residual(self, x, Bn, dt, rhs0, Bn_a):
@@ -573,7 +587,7 @@ class StriatedSheet:
         rho_y = self.rho_groove + out[:, 3]
         Eg = out[:, 0][:, None] * self.y - (rho_y * Ky)[:, None] * self.s
         xe = x + self._P(out[:, 1])
-        Mx, F = model.Mv(xe - self.x_eff)[:N] / dt, model._F(Eg)[:N]
+        Mx, F = self._timed("inductance", model.Mv, xe - self.x_eff)[:N] / dt, model._F(Eg)[:N]
         r1 = Mx + F + rhs0[:N]
         r2 = Bn - Bn_a - self._field_n(xe)
         # the residuals' scales, with a floor: on a plateau every term of them goes to zero and a purely relative
@@ -600,7 +614,7 @@ class StriatedSheet:
         With the model's law for Kc: Kc is held through the solve and the solve repeated with Kc at the state it
         found (``kc_passes``)."""
         if self.kc_law and not self._kc_ready:
-            self.Kc = self._kc_at(np.asarray(B_old, float), self.x_eff, self.cs.own_field())
+            self.Kc = self._timed("kc", self._kc_at, np.asarray(B_old, float), self.x_eff, self.cs.own_field())
             self._kc_ready = True
         dt_full, B_old = dt, np.asarray(B_old, float)
         now = (self.x_eff.copy(), self.Bn.copy(), self.cs.A.copy(), B_old.copy(), dt)
@@ -617,8 +631,8 @@ class StriatedSheet:
                 break
             Km, Ky, Kyc = self._drive(x)
             keep = self.cs.theta, self.cs.A
-            out, _ = self.cs.step(Km, Kyc, self._mean(Bn - self.Bn), dt, self.Kc, self.Ec, self.nexp, commit=True)
-            Kc_new = self._kc_at(np.asarray(B_new, float), x + self._P(out[:, 1]), self.cs.own_field())
+            out, _ = self._timed("cells", self.cs.step, Km, Kyc, self._mean(Bn - self.Bn), dt, self.Kc, self.Ec, self.nexp, commit=True)
+            Kc_new = self._timed("kc", self._kc_at, np.asarray(B_new, float), x + self._P(out[:, 1]), self.cs.own_field())
             self.cs.theta, self.cs.A = keep
             self.stats["kc_passes"] += 1
             # the last pass stands with the Kc it was solved with; so does one whose Kc hardly moves
@@ -627,7 +641,7 @@ class StriatedSheet:
             self.Kc = Kc_new
         m = self.model.mesh
         Km, Ky, Kyc = self._drive(x)
-        out, _ = self.cs.step(Km, Kyc, self._mean(Bn - self.Bn), dt, self.Kc, self.Ec, self.nexp, commit=True)
+        out, _ = self._timed("cells", self.cs.step, Km, Kyc, self._mean(Bn - self.Bn), dt, self.Kc, self.Ec, self.nexp, commit=True)
         self.stats["cell_fail"] += int(np.sum(out[:, 4] < 0))
         self.P_cell, self.Mc = out[:, 2], out[:, 1]
         power = float(np.sum(m.area * (out[:, 2] + self.rho_groove * Ky * Ky)))
@@ -753,7 +767,7 @@ class StriatedSheet:
         dMc = sens[:, 1] * gy + sens[:, 3] * dbc + sens[:, 5] * ky
         dRy = sens[:, 6] * gy + sens[:, 7] * dbc + sens[:, 8] * ky
         dxe = v + self._P(dMc)
-        top = model.Mv(dxe)[:N] / dt + self.Gy[:, :N].T @ (A * dE0) + self.Gs[:, :N].T @ (A * (rho_y * gs - Ky * dRy))
+        top = self._timed("inductance", model.Mv, dxe)[:N] / dt + self.Gy[:, :N].T @ (A * dE0) + self.Gs[:, :N].T @ (A * (rho_y * gs - Ky * dRy))
         return top, db - self._field_n(dxe, fast=fast)
 
     def _krylov_step(self, dt, r1, r2, s1, s2, sens, rho_y, Ky, eta=None):
@@ -784,7 +798,7 @@ class StriatedSheet:
             # dense LAPACK where the near field is dense enough; on the sparse route CHOLMOD where it is installed and
             # the matrix is symmetric positive definite (the near inductance over dt plus the law's tangent is
             # symmetric; where it is not definite, SuperLU as before). 0.95.0.
-            self._lu = (factorize(A_, lambda: spla.splu(A_), spd=True, cholmod=True), dt)
+            self._lu = (self._timed("factor", factorize, A_, lambda: spla.splu(A_), spd=True, cholmod=True), dt)
             self.stats["factor_kind"] = type(self._lu[0]).__name__
             self.stats["factorisations"] += 1
 
@@ -792,7 +806,7 @@ class StriatedSheet:
             factor()
         rhs = -np.concatenate([r1 / s1, r2 / s2])
         eta = self.krylov["eta"] if eta is None else float(eta)
-        pre = lambda v: np.concatenate([self._lu[0].solve(s1 * v[:N]), s2 * v[N:]])
+        pre = lambda v: np.concatenate([self._timed("precond", self._lu[0].solve, s1 * v[:N]), s2 * v[N:]])
         y, its, ok, _ = fgmres(op, pre, rhs, eta, self.krylov["m"], atol=1e-13 * np.linalg.norm(rhs) + 1e-300)
         self.stats["gmres"] += its
         if not ok or its > 60:

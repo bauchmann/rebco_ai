@@ -573,10 +573,12 @@ class KernelHMatrix:
                  ``PAR_MIN_ENTRIES`` the product is serial whatever this says; see the module text)
     far_dtype    "float64" (default) or "float32": storage of the low-rank factors, summed in float64. float32
                  rounds each factor entry to 6e-8: worth it only where ``tol`` is well above that (D40)
+    near_dtype   the same for the stored (inadmissible) blocks (0.114.1): they are most of the memory where the
+                 clusters are thin sheets, and a product is as fast as its memory is read
     """
 
     def __init__(self, X, kernel, kernel_near=None, Y=None, leaf=64, eta=1.5, tol=1e-7, kmax=96, sym=False, dense_max=None,
-                 threads=None, far_dtype="float64", verbose=False):  # fmt: skip
+                 threads=None, far_dtype="float64", verbose=False, near_dtype="float64"):  # fmt: skip
         t0 = time.time()
         dense_max = 16 * leaf * leaf if dense_max is None else int(dense_max)
         kernel_near = kernel if kernel_near is None else kernel_near
@@ -649,7 +651,9 @@ class KernelHMatrix:
         dmeta = np.array(dmeta, dtype=np.int64).reshape(-1, 6)
         self.dn = [np.ascontiguousarray(dmeta[:, i]) for i in range(5)]
         self.dn_tr = np.ascontiguousarray(dmeta[:, 5].astype(np.bool_))
-        self.Df = np.concatenate(Dl) if Dl else np.zeros(0)
+        if np.dtype(near_dtype) not in (np.float64, np.float32):
+            raise ValueError(f"near_dtype is 'float64' or 'float32', not {near_dtype!r}")
+        self.Df = (np.concatenate(Dl) if Dl else np.zeros(0)).astype(near_dtype, copy=False)
         self.threads = _resolve_threads(threads)
         self.nlr, self.ndn = len(meta), len(dmeta)
         self.ranks = meta[:, 4] if len(meta) else np.zeros(0, np.int64)

@@ -1725,3 +1725,12 @@ against 82 s, 215 Newton and 2000 GMRES iterations against 240 and 2174, the los
 Wall times on this machine vary with what else runs on it: one unprofiled nine-layer run took 10.7 s a step.
 The build is slow for a stated reason: the cross approximation calls a numpy kernel per row and column (1.0e6
 calls of 90 microseconds on nine layers).
+
+**The same operator on the full 21 layers, and its build compiled (0.114.1).** 42240 triangles, 17027 unknowns.
+The cable project's batch run (8 cores) on 0.114.0: 93.6 s a step against 94.2 s on 0.113.0, the build 1783 s,
+1.56 GB: no gain. On the Mac (6 threads, SuperLU), profiled on 0.114.0: the operator's product 0.081 s and the
+inductance's 0.077 s, both bound by the memory they read; the build 578 s, of which 537 s in the numpy kernel
+(3.2e6 calls of 170 microseconds). With 0.114.1 (compiled kernel, near blocks in float32): build 60 s, 1.25 GB,
+and steps 3 and 4 of the ramp 12 to 14 s each: field 3.6 s, inductance 3.5 s, preconditioner solves 2.8 s, Kc
+passes 1.3 s, cells 1.2 s (`ss.stats["seconds"]`). Nine layers: build 11 to 18 s against 82 to 101 s, 327 MB
+against 406 MB. The factor of seven to the batch node is not explained by these numbers.

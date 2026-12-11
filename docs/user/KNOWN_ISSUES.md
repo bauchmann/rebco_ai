@@ -4,6 +4,36 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.114.1 (the striated sheet on 21 layers: 0.114.0 did not make it faster; a step now reports where its time goes)
+
+**What was wrong in the 0.114.0 notes.** They expected the gain of the normal-field operator to be larger on a
+full 21-layer cable than on nine layers, and its build to take several minutes. The cable project ran it
+(42240 triangles, 17027 unknowns, 8 batch cores): a step took 93.6 s against 94.2 s on 0.113.0, and the build
+1783 s and 1.56 GB. Both expectations were wrong.
+
+**Why the products did not get cheaper there.** A product of the operator reads all it stores, and so does the
+inductance's: at 1.56 GB the normal field took 0.081 s per product on the Mac (0.009 s on nine layers at
+406 MB, ten times the time for 2.4 times the triangles), the inductance 0.077 s. They are bound by memory
+throughput, which a batch node shares with other jobs.
+
+**Changed.**
+- The operator's build is compiled (`normal_field._block`): 60 s against 578 s on the 21 layers on the Mac, 11 to
+  18 s against 82 to 101 s on nine.
+- Its inadmissible blocks are stored in float32 where the tolerance is 1e-6 or looser (`near_dtype=`;
+  `linalg.hmat.KernelHMatrix(near_dtype=)`): 1.25 GB against 1.56 GB on 21 layers, the same error (1.9e-6 on nine).
+- `ss.stats["seconds"]`: the wall time of a run by part: `field` (the cells' normal field, with the operator's
+  build), `inductance` (M v), `cells`, `kc` (the Kc passes with their tree field), `precond` (the
+  preconditioner's solves), `factor` (its factorisations). A batch run now says itself where its step goes.
+
+**Measured on the Mac** (6 threads, SuperLU as on the cluster, steps 3 and 4 of the ramp, 28 GMRES iterations
+per Newton correction): 12 to 14 s a step: field 3.6 s, inductance 3.5 s, preconditioner solves 2.8 s, Kc
+passes 1.3 s, cells 1.2 s. The same step takes 94 s on 8 batch cores: a factor of seven between the machines
+that these numbers do not explain. The timers are there to find it on the batch node.
+
+**Still open.** GMRES iterations per correction (23 to 28 on 21 layers); the memory the two operators read per
+product; whether the batch node's time is the products (memory throughput), SuperLU where CHOLMOD is not
+installed, or the thread count.
+
 ## 0.114.0 (the striated sheet on many layers: the normal field as a compressed operator)
 
 **What was slow.** On the compressed path the cells' normal field came from the model's field tree: once per

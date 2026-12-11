@@ -238,6 +238,10 @@ def test_compressed_model_gives_the_dense_result():
         assert hs._nf and hs.stats["normal_field_mb"] > 0.0 and hs.stats["gmres_failures"] == 0
         assert hs.Q == pytest.approx(dense.Q, rel=1e-4) and hs.moment()[2] == pytest.approx(dense.moment()[2], rel=1e-4)
         assert hs.stats["newton"] <= st["newton"]
+        # 0.114.1: where a step's time goes, by part (wall seconds; the cells' field includes the operator's build)
+        sec = hs.stats["seconds"]
+        assert set(sec) == {"field", "inductance", "cells", "kc", "precond", "factor"} and all(v > 0.0 for k, v in sec.items() if k != "kc")
+        assert sec["field"] >= hs.stats["normal_field_s"]
         hq.append(hs.Q)
     assert hq[0] == pytest.approx(hq[1], rel=1e-6)
 
