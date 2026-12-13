@@ -558,10 +558,13 @@ def iron_axi_field(fe, st, pz, pr, near_fac=2.5, order=8):
 
 # ------------------------------------------------------------------- the iron's reaction potential, axisymmetric (0.115.1)
 @nb.njit(parallel=True, cache=True, error_model="numpy")
-def _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, near_fac, order, GX, GW, CS, Psi, nnear):
+def _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, near_fac, order, GX, GW, CS, GS, Psi, nnear):
     """The double layer's potential psi at the points from every edge that is FAR (``_iron_axi_far``'s rule):
-    Gauss along the edge of the two shape functions times (1 / r_y) d/dn_y of m_ring / 2 pi, the normal
-    derivative as a four-point central difference. The representation carries -A_k D_k."""
+    Gauss along the edge of the two shape functions times (1 / r_y) d/dn_y of G = m_ring / 2 pi. G is symmetric
+    in its two rings, so its gradient with respect to the SOURCE ring is the field at the source of a ring at
+    the field point: (1 / r_y) dG/dr_y = B_z, (1 / r_y) dG/dz_y = -B_r, hence the kernel n_r B_z - n_z B_r with
+    one evaluation of the ring's field per Gauss point (0.115.1 differenced m_ring at four points instead).
+    The representation carries -A_k D_k."""
     n, nm, ne = len(pz), S.shape[0], S.shape[1]
     for i in nb.prange(n):
         ps = 0.0
@@ -575,14 +578,12 @@ def _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, near_fac, order, GX, GW, CS, Psi
                     cnt += 1
                     continue
                 nz, nr = N[m, j, 0], N[m, j, 1]
-                h = 2e-3 * min(d, L)
                 s1 = s2 = 0.0
                 for g in range(order):
                     t = GX[order, g]
                     zy, ry = z1 + t * (z2 - z1), r1 + t * (r2 - r1)
-                    dm = (8.0 * (_m_ring(ry + h * nr, pr[i], pz[i] - (zy + h * nz), CS) - _m_ring(ry - h * nr, pr[i], pz[i] - (zy - h * nz), CS))
-                          - (_m_ring(ry + 2.0 * h * nr, pr[i], pz[i] - (zy + 2.0 * h * nz), CS) - _m_ring(ry - 2.0 * h * nr, pr[i], pz[i] - (zy - 2.0 * h * nz), CS)))  # fmt: skip
-                    w = GW[order, g] * L / (ry * 12.0 * h * TWO_PI) * dm
+                    bz, br = _ring_b(pr[i], pz[i], ry, zy, CS, GS)  # the ring AT THE POINT, seen from the edge
+                    w = GW[order, g] * L * (nr * bz - nz * br)
                     s1 += (1.0 - t) * w
                     s2 += t * w
                 ps -= sg[m] * (A1[j] * s1 + A2[j] * s2)
@@ -611,7 +612,7 @@ def iron_axi_psi(fe, st, pz, pr, near_fac=2.5, order=8):
         Psi += sg[k] * axi_field(pz, pr, S[k], q, order=8, graded=False, near_fac=2.0, field=False, psi=True, psi_order=8)[2]
     GX, GW = _gauss_tables(int(order))
     nnear = np.zeros(len(pz), np.int64)
-    _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, float(near_fac), int(order), GX, GW, _CS, Psi, nnear)
+    _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, float(near_fac), int(order), GX, GW, _CS, _GS, Psi, nnear)
     I, M, J = _iron_axi_near_pairs(pz, pr, S, float(near_fac), nnear)
     for c in range(0, len(I), _NEAR_CHUNK):
         i, k, j = I[c : c + _NEAR_CHUNK], M[c : c + _NEAR_CHUNK], J[c : c + _NEAR_CHUNK]
