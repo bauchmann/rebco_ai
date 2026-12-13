@@ -630,3 +630,39 @@ def test_iron_meshes_of_several_pieces_are_merged():
         IronMesh.merge([IronMesh(a.p, a.tri, a.iface, cut=([0], [1]))])
     with pytest.raises(ValueError):
         IronMesh.merge([])
+
+
+def test_iron_pieces_that_touch_are_refused_or_welded():
+    """Two pieces of iron side by side, their common face given as boundary of both (what ``IronMesh.merge`` made
+    of touching pieces until 0.115.2, without a word): the field outside a barrel cut in two at r = 2 m was 3 %
+    off with mu_r = 1000 in both halves, 43 % low with 1000 inside and 50 outside, and 6.7 times too high with
+    two different stacks of plates. Now: refused, by ``merge`` and by any ``IronMesh`` with an interface edge on
+    another; ``merge(weld=True)`` joins the pieces (shared nodes, the common edges dropped), and the result is
+    that of the barrel meshed as one with two regions, to rounding (1e-12; mu_r = 1000 against 50). Pieces whose
+    nodes do not match along the face are refused also with weld=True."""
+    from rebco_ai.em2d import Model2D, Sheet
+    from rebco_ai.em2d.iron import Iron, IronMesh, axi_torus_mesh
+    from rebco_ai.materials.bh import BHCurve
+
+    a, b = axi_torus_mesh(1.5, 2.0, -1.5, 1.5, nr=3, nz=12), axi_torus_mesh(2.0, 2.5, -1.5, 1.5, nr=3, nz=12)
+    with pytest.raises(ValueError, match="pieces of iron that touch are one body"):
+        IronMesh.merge([a, b], regions="piece")
+    with pytest.raises(ValueError, match="weld=True"):
+        IronMesh(np.vstack([a.p, b.p]), np.vstack([a.tri, b.tri + len(a.p)]), np.vstack([a.iface, b.iface + len(a.p)]))
+    with pytest.raises(ValueError, match="lie on other interface edges"):
+        IronMesh.merge([a, axi_torus_mesh(2.0, 2.5, -1.5, 1.5, nr=3, nz=9)], weld=True)
+    two = IronMesh.merge([a, b], regions="piece", weld=True)
+    one = axi_torus_mesh(1.5, 2.5, -1.5, 1.5, nr=6, nz=12)
+    one.region = (one.p[one.tri, 1].mean(axis=1) > 2.0).astype(int)
+    assert len(two.p) == len(one.p) and len(two.tri) == len(one.tri) and len(two.iface) == len(one.iface)
+    laws = {0: BHCurve.linear(1000.0), 1: BHCurve.linear(50.0)}
+    out = []
+    for mesh in (one, two):
+        m = Model2D([Sheet((-1.0, 1.0), (1.0, 1.0), None, group=0, ne=20)], [dict(circuit=0, weight=1.0)], metric="axi", iron=Iron(mesh, laws, metric="axi"), source_only=True)
+        x = m.uniform_state([1e6])
+        out.append(np.concatenate(m.field_at(x, np.array([0.0, 1.0, 2.0]), np.array([3.0, 0.5, 3.0]))))
+    np.testing.assert_allclose(out[1], out[0], rtol=1e-10, atol=1e-12 * np.abs(out[0]).max())
+    # pieces that do not touch are welded to what they were
+    c = axi_torus_mesh(3.0, 3.5, -1.5, 1.5, nr=3, nz=12)
+    apart, plain = IronMesh.merge([a, c], weld=True), IronMesh.merge([a, c])
+    assert np.array_equal(apart.p, plain.p) and np.array_equal(apart.tri, plain.tri) and np.array_equal(apart.iface, plain.iface)

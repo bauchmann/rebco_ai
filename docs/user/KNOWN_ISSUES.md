@@ -4,6 +4,43 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.115.3 (iron pieces that touch gave a wrong field, silently: now refused, or welded)
+
+**Found by a project that models a detector yoke** (0.115.0): two homogenised blocks side by side, each from
+`axi_torus_mesh`, joined with `IronMesh.merge`. The stray field at 15 m was 114 G instead of 30 G and the
+current for the central field 4 % high. No error, no warning; Newton converged.
+
+**What was wrong.** `merge` documented that pieces must not touch and did not check. Touching pieces kept the
+face they share as boundary of BOTH, two sets of boundary elements on top of each other. Each edge is then
+collocated exactly on its twin, where the twin's double layer jumps, and the boundary equations of the two
+faces are wrong. **It is not a matter of nonlinear iron**: measured on a barrel cut in two at r = 2 m (field
+outside, against the barrel meshed as one with two regions):
+
+| iron in the two halves | touching pieces against one body |
+|---|---|
+| mu_r = 1000 in both | 3 % low |
+| mu_r = 1000 inside, 50 outside | 43 % low |
+| one saturating curve in both, saturated | 13 % high |
+| two different stacks of plates (`LaminatedBH`, f = 0.7 and 0.93) | 6.7 times too high |
+
+The error grows with the difference between the two sides' reluctivity; with the same linear iron on both it
+nearly cancels, which is why a linear check looked right. The same holds for nonlinear iron of one curve: the
+two sides differ once they saturate differently.
+
+**Affected:** any 2D result from `IronMesh.merge` (0.92.0 to 0.115.2), or from a hand-built `IronMesh`, in which
+two pieces share a face; and any `Iron3D` whose mesh has two bodies touching with separate nodes. Pieces that do
+not touch (the documented use) are unaffected.
+
+**Now.**
+- `IronMesh` refuses a mesh in which an interface edge lies on another, and says where. So does `merge`.
+- `IronMesh.merge(pieces, weld=True)` joins touching pieces into one body: coinciding nodes become one, the
+  common edges are dropped. The pieces need the same nodes along the shared face; otherwise it is refused.
+  Welded, the barrel above equals the barrel meshed as one to rounding. `regions="piece"` still gives a
+  material per piece.
+- `Iron3D` refuses a mesh with two boundary triangles on top of each other (bodies that touch must be one
+  conforming mesh with a region per material; there is no weld in 3D).
+- Not detected in 3D: touching faces whose triangles do NOT match (the check is on coinciding centroids).
+
 ## 0.115.2 (a fine field map with axisymmetric iron ran a 16 GB machine out of memory)
 
 **Reported by a project that builds field maps with the package** (0.115.0): `FieldMap` on an axisymmetric model

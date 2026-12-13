@@ -168,13 +168,19 @@ class IronMesh:
     ``Iron`` maps to a material: different steels, permanent magnets with their own magnetisation."""
 
     @classmethod
-    def merge(cls, meshes, regions=None):
-        """One mesh of several pieces that do not touch (the plates and barrels of a yoke, each from
-        ``axi_torus_mesh`` or a generator of one's own): nodes, triangles, interface edges and held nodes joined,
-        the indices shifted. regions: None keeps each piece's own region numbers; "piece" numbers the triangles of
-        piece k with k, for a material per piece. Pieces with a ``cut`` (a sector of iron that goes all the way
-        round) are refused: their two faces belong to one piece, and joining says nothing about them.
-        The pieces must not share nodes or edges: an edge between two pieces would be an interface edge of both."""
+    def merge(cls, meshes, regions=None, weld=False):
+        """One mesh of several pieces (the plates and barrels of a yoke, each from ``axi_torus_mesh`` or a
+        generator of one's own): nodes, triangles, interface edges and held nodes joined, the indices shifted.
+        regions: None keeps each piece's own region numbers; "piece" numbers the triangles of piece k with k,
+        for a material per piece. Pieces with a ``cut`` (a sector of iron that goes all the way round) are
+        refused: their two faces belong to one piece, and joining says nothing about them.
+
+        Pieces that TOUCH (two blocks of different material side by side) are one body of iron: the face they
+        share is not a boundary. weld=True joins them there: nodes of different pieces that coincide become
+        one, and the interface edges that the two pieces both have are dropped; the pieces must have the same
+        nodes along the shared face. Without it touching pieces are refused (``IronMesh`` checks): left as two
+        boundaries on top of each other they gave a wrong field without any sign of it (until 0.115.2:
+        KNOWN_ISSUES 0.115.3)."""
         meshes = list(meshes)
         if not meshes:
             raise ValueError("IronMesh.merge: no mesh given")
@@ -183,10 +189,24 @@ class IronMesh:
         if regions not in (None, "piece"):
             raise ValueError("IronMesh.merge: regions is None or 'piece'")
         off = np.concatenate([[0], np.cumsum([len(m.p) for m in meshes])])
-        return cls(np.vstack([m.p for m in meshes]), np.vstack([m.tri + off[k] for k, m in enumerate(meshes)]),
-                   np.vstack([m.iface + off[k] for k, m in enumerate(meshes)]),
-                   dir_nodes=np.concatenate([m.dir_nodes + off[k] for k, m in enumerate(meshes)]).astype(int),
-                   region=np.concatenate([np.full(len(m.tri), k) if regions == "piece" else m.region for k, m in enumerate(meshes)]))  # fmt: skip
+        p, tri = np.vstack([m.p for m in meshes]), np.vstack([m.tri + off[k] for k, m in enumerate(meshes)])
+        iface = np.vstack([m.iface + off[k] for k, m in enumerate(meshes)])
+        dirn = np.concatenate([m.dir_nodes + off[k] for k, m in enumerate(meshes)]).astype(int)
+        region = np.concatenate([np.full(len(m.tri), k) if regions == "piece" else m.region for k, m in enumerate(meshes)])
+        if weld and len(meshes) > 1:
+            from scipy.spatial import cKDTree
+
+            rep = np.arange(len(p))
+            for i, j in sorted(cKDTree(p).query_pairs(1e-9 * float(np.ptp(p, axis=0).max()))):  # i < j: the lowest index stands for all
+                rep[j] = rep[i]
+            tri, iface, dirn = rep[tri], rep[iface], rep[dirn]
+            _, inv, cnt = np.unique(np.sort(iface, axis=1), axis=0, return_inverse=True, return_counts=True)
+            iface = iface[cnt[inv.ravel()] == 1]  # an edge that two pieces have is inside the iron
+            used = np.unique(tri)
+            new = -np.ones(len(p), int)
+            new[used] = np.arange(len(used))
+            p, tri, iface, dirn = p[used], new[tri], new[iface], new[dirn]
+        return cls(p, tri, iface, dir_nodes=dirn, region=region)
 
     def __init__(self, p, tri, iface, dir_nodes=(), region=None, cut=None):
         self.p = np.asarray(p, float)
@@ -216,6 +236,22 @@ class IronMesh:
         side = np.einsum("ij,ij->i", self.p[third] - 0.5 * (P1 + P2), n)
         n[side < 0] *= -1.0
         self.n, self.L = n, L
+        # No interface edge may lie on another: that is two pieces of iron touching, with their common face
+        # given as boundary of both. The boundary elements then collocate each edge ON the other, where its
+        # double layer jumps, and the field comes out wrong without a sign (measured: 3 % with equal linear iron
+        # on both sides, 43 % with mu_r = 1000 against 50, a factor 6.7 with two different stacks of plates).
+        mid, tol = 0.5 * (P1 + P2), 1e-9 * float(np.ptp(self.p, axis=0).max()) if len(self.p) else 0.0
+        for i0 in range(0, len(mid), 2048):
+            d = mid[i0 : i0 + 2048, None, :] - P1[None, :, :]
+            s = np.einsum("ijk,jk->ij", d, t)
+            off = np.abs(d[..., 0] * t[None, :, 1] - d[..., 1] * t[None, :, 0])
+            on = (off < tol) & (s > tol) & (s < L[None, :] - tol)
+            on[np.arange(len(d)), i0 + np.arange(len(d))] = False
+            if on.any():
+                i, j = np.argwhere(on)[0]
+                raise ValueError(f"at least {int(on.any(axis=1).sum())} interface edges lie on other interface edges (one at ({mid[i0 + i, 0]:.6g}, {mid[i0 + i, 1]:.6g}), "
+                                 f"edges {i0 + i} and {j}): pieces of iron that touch are one body, and the face they share is not a boundary. Join them with "
+                                 "IronMesh.merge(pieces, weld=True) (the same nodes along the shared face), or mesh the body as one with a region per material")  # fmt: skip
 
     @classmethod
     def from_gmsh(cls, iron_tag, iface_tags, dir_tags):

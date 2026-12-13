@@ -281,3 +281,15 @@ def test_a_linear_solve_that_misses_its_tolerance_by_rounding_is_not_redone_dens
     st = fe.solve(Hs)
     assert st.converged and fe.stats["gmres_fallbacks"] == st.it
     assert np.abs(fe.field_at(st, Xp) - ref).max() < 1e-9 * np.abs(ref).max()
+
+
+def test_bodies_that_touch_with_nodes_of_their_own_are_refused():
+    """Two boxes side by side, each with its own nodes: their common face would be boundary of both, with every
+    boundary element collocated on its twin (the 2D solver's case gave a wrong field without a sign). Refused;
+    the same two boxes as one conforming mesh are one body."""
+    p1, t1 = box_tets(np.linspace(0.0, 0.1, 3), np.linspace(0.0, 0.1, 3), np.linspace(0.0, 0.1, 3))
+    p2, t2 = box_tets(np.linspace(0.1, 0.2, 3), np.linspace(0.0, 0.1, 3), np.linspace(0.0, 0.1, 3))
+    with pytest.raises(ValueError, match="bodies that touch are"):
+        Iron3D(np.vstack([p1, p2]), np.vstack([t1, t2 + len(p1)]), BHCurve.linear(100.0))
+    p, t = box_tets(np.linspace(0.0, 0.2, 5), np.linspace(0.0, 0.1, 3), np.linspace(0.0, 0.1, 3))
+    assert Iron3D(p, t, BHCurve.linear(100.0)).n_bodies == 1

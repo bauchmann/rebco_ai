@@ -460,6 +460,14 @@ class Iron3D:
         self.area = 0.5 * np.linalg.norm(nv, axis=1)
         self.n = nv / (2.0 * self.area[:, None])
         self.cen = (a + b + c) / 3.0
+        # Two boundary triangles on top of each other: two bodies that touch, meshed with nodes of their own, so
+        # that their common face is boundary of both. The boundary elements then collocate each triangle ON the
+        # other (the 2D solver's case: a wrong field without a sign, KNOWN_ISSUES 0.115.3).
+        twin = cKDTree(self.cen).query_pairs(1e-9 * scale)
+        if twin:
+            i = next(iter(twin))[0]
+            raise ValueError(f"{len(twin)} pairs of boundary triangles of the iron lie on each other (one at {np.round(self.cen[i], 6).tolist()}): bodies that touch are "
+                             "one body and must share the nodes of their common face (one conforming mesh, a region per material)")  # fmt: skip
         self.V = np.ascontiguousarray(self.p[tri])
         self.bnodes = np.unique(tri)
         self.nb, self.nt = len(self.bnodes), len(tri)

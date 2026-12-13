@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.115.2"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.115.3"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -440,7 +440,7 @@ d = model.field_derivatives(x, z_axis, 0 * z_axis, order=8, iron_state=st)
 ```
 
 The numbers are those of the full model. `run` and `step` raise on it. What the set-up still costs is the iron's
-(KNOWN_ISSUES 0.97.0). Several yoke pieces that do not touch: `IronMesh.merge` (0.92.0).
+(KNOWN_ISSUES 0.97.0). Several yoke pieces: `IronMesh.merge` (0.92.0); pieces that TOUCH are one body and need `merge(..., weld=True)` (0.115.3; without it they are refused, and before that they gave a wrong field silently).
 
 ## Iron (nonlinear, both metrics)
 
@@ -480,7 +480,7 @@ nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_I
   there); `axi_ball_mesh` does it for you. `bz_axis`, `field_at` and `psi_at` include the iron.
 - **Meshes without a mesh generator:** `disc_mesh` (CARTESIAN: a disc or a ring in the x-y plane), `axi_torus_mesh`
   (AXISYMMETRIC: a ring of rectangular section, entirely at r > 0), `axi_ball_mesh` (axisymmetric: a ball on the
-  axis); several pieces: `IronMesh.merge`. Anything else: build it with gmsh and call `IronMesh.from_gmsh(surface_tag,
+  axis); several pieces: `IronMesh.merge` (touching pieces of different material: `weld=True`, the same nodes along the shared face). Anything else: build it with gmsh and call `IronMesh.from_gmsh(surface_tag,
   interface_curve_tags, held_curve_tags)`, or pass arrays: `IronMesh(p, tri, iface, dir_nodes)` with the nodes `p`
   (N, 2), in the axisymmetric metric as (z, r); the triangles `tri` (Nt, 3); the boundary edges towards the air
   `iface` (Nb, 2) as node pairs in any orientation; the held nodes `dir_nodes`.
@@ -490,7 +490,7 @@ nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_I
 - **The B-H curve is yours.** None is shipped. `BHCurve(B, H, source=...)`, `BHCurve.from_file(...)`,
   `BHCurve.linear(mu_r)`. `pack` folds a lamination packing factor into the curve. Give the table up to the
   fields of the run: above its last point the curve is not on the slope of free space (KNOWN_ISSUES 0.115.0).
-- **Iron in plates or rods, with the flux not along them** (0.115.2): the packing factor is right only ALONG
+- **Iron in plates or rods, with the flux not along them** (0.115.3): the packing factor is right only ALONG
   the iron. Use a homogenised law, in `Iron` and in `Iron3D` alike:
 
   ```python
