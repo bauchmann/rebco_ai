@@ -63,7 +63,8 @@ of the largest field and 2e-11 of the largest potential.
 - **Cost is per frame now.** The matrices made further frames cheap; the sum costs the same for each. About
   1.5e6 pairs per second on 4 threads, field and potential together.
 - Not changed: the search for the triangle that holds each grid point (grid points x triangles, in pieces of
-  256 points).
+  256 points). On the reporting project's case (151 200 points, 21 860 triangles, 876 edges; measured by that
+  project on 0.115.3 with 18 threads) it is now the larger part: set-up 25.6 s, one frame 14.7 s, peak 1.80 GB.
 
 ## 0.115.1 (a run report rewrote the letters "NaN" and "Infinity" in text and data; `psi_at` with iron was slow)
 

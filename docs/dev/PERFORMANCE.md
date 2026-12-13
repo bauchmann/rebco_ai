@@ -92,8 +92,13 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 45 000 points (42 074 in air) | 1.2 GB of matrices held, as much again while building | build 1.6 s, frame 16.8 s, peak 1.06 GB for the whole process |
 
 Rates: field 3.2e6 pairs/s, potential 4.8e6 pairs/s (far pairs, 4 threads); with the near pairs, 1.5e6 pairs/s
-for both together on the fine map. The reporting project's case (107 553 air points, 876 edges; 14 GB and swap
-before) was not rerun here.
+for both together on the fine map.
+
+**The reporting project's case, measured by that project on 0.115.3** (M3 Max, 18 threads; 151 200 grid points,
+107 553 in air, 876 interface edges, 21 860 iron triangles): set-up of the map 25.6 s, one frame 14.7 s, peak
+1.80 GB for the whole process and unchanged by the map (the Newton solve before it peaks there), the same
+largest |B| as before. On 0.115.0 the same call reached 14 GB with swap full. The set-up is now the larger
+part: it is the search for the triangle that holds each grid point, grid points x triangles in numpy.
 
 ## The iron's reaction potential at points, compiled (2026-12-13, 0.115.1)
 
