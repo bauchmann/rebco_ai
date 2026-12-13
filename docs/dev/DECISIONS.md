@@ -965,7 +965,7 @@ they pay off, and same for mesh refinement."
   lets go behind a front.
 
 
-## D55. Anisotropic, homogenised iron; and the B-H curve's continuation above its table (2026-12-13; the first approved by the owner through the field-model project's session, the second OPEN)
+## D55. Anisotropic, homogenised iron; and the B-H curve's continuation above its table (2026-12-13; the first approved by the owner through the field-model project's session, the second decided by the owner: left as it is)
 The detector field-model project asked for a B-H law for iron in plates (calorimeter tiles stacked along the
 beam) and in rods (towers of tubes that point at the interaction point), in the 2D and the 3D iron, with the
 owner's approval as relayed by that project's session, and with the request that the law be the gradient of an
@@ -976,10 +976,13 @@ matrix was not, and had to rewrite a solver's preconditioner for it).
   measured 11 to 30 % off against plates meshed one by one wherever the iron saturates under oblique flux, and
   the exact law costs one scalar equation per element and is as symmetric. Plates default to the exact law.
 - **Kept out of this repository (D7, D43):** any detector. The request's geometries are the asking project's.
-- **OPEN, the owner's call:** a `BHCurve` above its last point (`ANISOTROPIC_IRON.md` section 7, `KNOWN_ISSUES.md`
+- **Was open, the owner's call (decided below):** a `BHCurve` above its last point (`ANISOTROPIC_IRON.md` section 7, `KNOWN_ISSUES.md`
   0.115.0). The continuation through points at 10 and 50 T, interpolated in nu(B^2), is softer than free space
   just above the table (dB/dH up to 4.4 mu0) and stiffer further up (0.64 mu0 above 8 T). Options: (a) leave it
   and say so (done); (b) continue on the slope of free space exactly (H = H_last + (B - B_last) / mu0), which
   changes every result with iron above its table, among them reference results ported from the research code.
   Recommended: (b) as the default with (a) kept as an option for reproducing old numbers, after a look at
   which reference tests move.
+- **Decided (the owner, 2026-12-13): "Leave as is".** The continuation stays the research code's, no option is
+  added, and no result changes. The behaviour is documented (`KNOWN_ISSUES.md` 0.115.0, `USAGE.md`): a table
+  must reach the fields of its run. Do not reopen without a new reason.

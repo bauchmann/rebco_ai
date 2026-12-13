@@ -147,7 +147,8 @@ packed curve is continued from its own last point, so it is not the mixture of t
   iron" plot).
 - Workaround: give the table up to the fields of the run (extend it yourself on the slope of free space with
   a few points per tesla).
-- Not changed: it would change published numbers. **Open, the owner's call** (D55).
+- Not changed, and it stays: the owner decided on 2026-12-13 to leave the continuation as it is (D55). The
+  table must reach the fields of the run.
 
 **Fixed: the B-H curve's figure was never in a 2D run report.** The model added it to the results and then
 cleared them. It is now in the material's entry (2D and 3D; an anisotropic law shows both its curves).

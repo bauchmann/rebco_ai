@@ -163,8 +163,8 @@ does not go round the loop's cross-section, so the 3D formulation needs no cut h
   2.6 and 4.4 mu0 from 2.2 to 3 T, and 0.64 mu0 above 8 T. It is the research code's (and GetDP's) convention
   and it is in every result that takes iron above its table; a packed curve is continued from ITS last point,
   so `parallel(curve, f)` and the plates of that curve differ above the table by more than any law here (13 %
-  on the block at 2.5 T along the plates). Changing it changes published numbers: the owner's call
-  (`KNOWN_ISSUES.md` 0.115.0). Until then give tables that reach the fields of the run.
+  on the block at 2.5 T along the plates). Changing it would change published numbers; the owner decided to
+  leave it (D55, `KNOWN_ISSUES.md` 0.115.0). Give tables that reach the fields of the run.
 - **The B-H figure was never in a 2D run report**: the model added it to the results, which it then cleared.
   It is now part of the material's entry, in 2D and 3D.
 
