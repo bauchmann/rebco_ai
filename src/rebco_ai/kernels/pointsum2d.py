@@ -31,6 +31,7 @@ import numpy as np
 from . import log2d, ring
 
 TWO_PI = 2.0 * np.pi
+_NEAR_CHUNK = 100_000  # near pairs of the axisymmetric iron's double layer evaluated at a time
 FOUR_PI = 4.0 * np.pi
 __all__ = ["axi_field", "cart_field", "ellip_ke", "iron_axi_field", "iron_axi_psi", "iron_cart_field"]
 
@@ -546,10 +547,11 @@ def iron_axi_field(fe, st, pz, pr, near_fac=2.5, order=8):
     nnear = np.zeros(len(pz), np.int64)
     _iron_axi_far(pz, pr, S, N, sg, A1, A2, float(near_fac), int(order), GX, GW, _CS, _GS, Bz, Br, nnear)
     I, M, J = _iron_axi_near_pairs(pz, pr, S, float(near_fac), nnear)
-    if len(I):
-        (B1z, B1r), (B2z, B2r) = ring.dl_linear_axi(pz[I], pr[I], S[M, J], N[M, J, 0], N[M, J, 1], order=fe.metric.order)[1]
-        Bz -= np.bincount(I, weights=sg[M] * (A1[J] * B1z + A2[J] * B2z), minlength=len(pz))
-        Br -= np.bincount(I, weights=sg[M] * (A1[J] * B1r + A2[J] * B2r), minlength=len(pz))
+    for c in range(0, len(I), _NEAR_CHUNK):  # in pieces: a fine map has a million near pairs, and the routine's work arrays are per pair
+        i, k, j = I[c : c + _NEAR_CHUNK], M[c : c + _NEAR_CHUNK], J[c : c + _NEAR_CHUNK]
+        (B1z, B1r), (B2z, B2r) = ring.dl_linear_axi(pz[i], pr[i], S[k, j], N[k, j, 0], N[k, j, 1], order=fe.metric.order)[1]
+        Bz -= np.bincount(i, weights=sg[k] * (A1[j] * B1z + A2[j] * B2z), minlength=len(pz))
+        Br -= np.bincount(i, weights=sg[k] * (A1[j] * B1r + A2[j] * B2r), minlength=len(pz))
     return Bz, Br
 
 
@@ -611,7 +613,8 @@ def iron_axi_psi(fe, st, pz, pr, near_fac=2.5, order=8):
     nnear = np.zeros(len(pz), np.int64)
     _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, float(near_fac), int(order), GX, GW, _CS, Psi, nnear)
     I, M, J = _iron_axi_near_pairs(pz, pr, S, float(near_fac), nnear)
-    if len(I):
-        D1, D2 = ring.dl_linear_axi(pz[I], pr[I], S[M, J], N[M, J, 0], N[M, J, 1], order=fe.metric.order, want_grad=False)[0]
-        Psi -= np.bincount(I, weights=sg[M] * (A1[J] * D1 + A2[J] * D2), minlength=len(pz))
+    for c in range(0, len(I), _NEAR_CHUNK):
+        i, k, j = I[c : c + _NEAR_CHUNK], M[c : c + _NEAR_CHUNK], J[c : c + _NEAR_CHUNK]
+        D1, D2 = ring.dl_linear_axi(pz[i], pr[i], S[k, j], N[k, j, 0], N[k, j, 1], order=fe.metric.order, want_grad=False)[0]
+        Psi -= np.bincount(i, weights=sg[k] * (A1[j] * D1 + A2[j] * D2), minlength=len(pz))
     return Psi

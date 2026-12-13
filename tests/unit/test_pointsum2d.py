@@ -217,8 +217,10 @@ def test_cartesian_field_at_with_iron_images_and_applied_field():
         m.bz_axis(x, [0.0])
 
 
-def test_axisymmetric_map_with_iron_unchanged():
-    """The axisymmetric iron stays on its matrices; the sheets' part of the map equals the old matrices."""
+def test_axisymmetric_map_with_iron_against_the_matrices():
+    """The map with axisymmetric iron against the matrices it was built from until 0.115.1 (the sheets': to
+    rounding; the iron's: ``Iron._rep_matrices_grad``, from which the compiled sum is 1e-11 of the largest
+    field here, asserted at 1e-8, the matrices' own differenced remainder moving by 9e-10 with its step)."""
     m = Model2D([Sheet((-0.02, 0.05), (0.02, 0.05), Ohmic(1e-12), group=0, ne=16)], [dict(circuit=0, weight=1.0)], metric="axi",
                 iron=Iron(axi_torus_mesh(0.07, 0.09, -0.03, 0.03, nr=3, nz=8), BHCurve.linear(200.0), metric="axi"))  # fmt: skip
     x = m.Uinc @ np.array([500.0])
@@ -231,7 +233,7 @@ def test_axisymmetric_map_with_iron_unchanged():
     (Gqx, _), (GAx, _) = m.iron._rep_matrices_grad(fm.px[fm.air], fm.py[fm.air])
     wz[fm.air] += Gqx @ st["q"] + GAx @ st["A"][m.iron.gnodes]
     air = (fm.tri < 0).reshape(fm.ny, fm.nx)
-    np.testing.assert_allclose(f["Bx"][air], wz.reshape(fm.ny, fm.nx)[air], rtol=0, atol=1e-12 * np.abs(wz).max())
+    np.testing.assert_allclose(f["Bx"][air], wz.reshape(fm.ny, fm.nx)[air], rtol=0, atol=1e-8 * np.abs(wz).max())
 
 
 def test_a_point_on_a_gauss_node_is_nan_not_zero():

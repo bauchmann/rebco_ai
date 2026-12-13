@@ -73,15 +73,21 @@ def test_axisymmetric_map_agrees_with_point_evaluation_and_includes_iron_and_app
     f = fm.evaluate(x, t=2.0)
     air = fm.tri < 0
     bz, br = m.field_at(x, fm.px[air], fm.py[air], t=2.0)
-    # 1e-8 of the largest field since 0.98.0 (1e-9 of each value before): the map evaluates the iron's double layer by its matrices
-    # (``ring.dl_linear_axi``, whose differenced remainder moves by 9e-10 with its own step), field_at by the
-    # compiled sum of ``pointsum2d.iron_axi_field``: two evaluations of one quantity, measured 1.4e-9 apart
-    # (of the largest field: where a component is small the two differ by the same absolute amount, 5e-12 T here)
+    # Since 0.115.2 the map and field_at evaluate the iron's reaction by the same compiled sum
+    # (``pointsum2d.iron_axi_field``); from 0.98.0 to 0.115.1 the map used the matrices of ``ring.dl_linear_axi``
+    # and the two were 1.4e-9 of the largest field apart, hence the tolerance. The map holds no matrix of
+    # points x edges any more (asserted below).
     big = max(np.abs(bz).max(), np.abs(br).max())
     np.testing.assert_allclose(f["Bx"].ravel()[air], bz, rtol=0, atol=1e-8 * big)
     np.testing.assert_allclose(f["By"].ravel()[air], br, rtol=0, atol=1e-8 * big)
     psi = m.psi_at(x, fm.px[air], fm.py[air], iron_state=m.iron_state(x, 2.0)) + 0.5 * 0.02 * fm.py[air] ** 2
     np.testing.assert_allclose(f["A"].ravel()[air], psi, rtol=1e-9, atol=1e-15)
+    assert not hasattr(fm, "G") and not hasattr(fm, "R")
+    st = m.iron_state(x, 2.0)  # against the matrices (the reference): the iron's part of the field and of the potential
+    gz, gr = m.iron.B_points(st, fm.px[air], fm.py[air])
+    bare = Model2D(sheets, [dict(circuit=0, weight=1.0)], metric="axi").field_at(x, fm.px[air], fm.py[air])
+    np.testing.assert_allclose(f["Bx"].ravel()[air] - bare[0] - 0.02, gz, rtol=0, atol=1e-7 * np.abs(gz).max())
+    np.testing.assert_allclose(f["By"].ravel()[air] - bare[1], gr, rtol=0, atol=1e-7 * np.abs(gz).max())
     two = fm.evaluate_frames([(0.0, x), (2.0, x)])
     np.testing.assert_allclose(two[1]["absB"], f["absB"], rtol=1e-12)
     # the applied 20 mT arrive, changed by the iron's response: less inside the ring, which shunts the flux, more at its ends

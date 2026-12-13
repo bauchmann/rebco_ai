@@ -11,8 +11,9 @@ to it the full jump.
 
 The sheets' field and potential, and the Cartesian iron's reaction, are compiled parallel direct sums over the
 elements (``kernels.pointsum2d``): nothing of size points x elements is formed, and the cost is spread over
-numba's threads. The axisymmetric iron's reaction is still a pair of (air points x boundary) matrices built once
-per map (its double layer is not compiled), hence its own, smaller budget.
+numba's threads. The axisymmetric iron's reaction is such a sum too since 0.115.2 (``iron_axi_field``,
+``iron_axi_psi``), per frame. Before, the map kept six matrices of (air points x interface edges) and formed as
+many again while building them: 107 553 points and 876 edges took a 16 GB machine into swap.
 """
 
 import numba as nb
@@ -24,14 +25,15 @@ MU0 = 4e-7 * np.pi
 
 
 class FieldMap:
-    def __init__(self, model, bounds=None, n_max=150, margin=0.2, budget=None, budget_axi_iron=3.0e5):
+    def __init__(self, model, bounds=None, n_max=150, margin=0.2, budget=None, budget_axi_iron=None):
         """bounds: (x0, x1, y0, y1) of the map; default the box around sheets and iron (fundamental domain)
         with a margin. The grid has square cells, at most ``n_max`` along the longer side, and fewer if the
         kernel evaluations (grid points x sheet elements x images) would exceed ``budget``. Its default is a few
         seconds of wall time: 3e8 per numba thread in the Cartesian metric, 3e7 per thread in the axisymmetric
         one, whose kernels cost about ten times more (until 0.83.0: 2e8 and 5e6 in all, because the map formed
         the points x elements matrices with numpy on one thread). ``budget_axi_iron`` caps grid points x iron
-        boundary edges in axisymmetry, where the iron's reaction is still a matrix.
+        boundary edges (times images) in axisymmetry: default 5e5 per thread, about a second per frame (3e5 in all until
+        0.115.1, when the reaction was a matrix; its cost is now time only, no memory that grows with it).
         All frames are evaluated in one pass (``evaluate_frames``)."""
         m = self.model = model
         fe = m.iron
@@ -54,7 +56,7 @@ class FieldMap:
             budget = (3.0e7 if m.metric.axisym else 3.0e8) * nb.get_num_threads() / len(m.images)
         ng = min(n_max * n_max, budget / max(m.Ne, 1))
         if fe is not None and m.metric.axisym:
-            ng = min(ng, budget_axi_iron / max(fe.Nb, 1))  # the ring double layer is expensive per pair
+            ng = min(ng, (5.0e5 * nb.get_num_threads() if budget_axi_iron is None else budget_axi_iron) / max(fe.Nb * len(fe._maps), 1))
         cell = max(np.sqrt((x1 - x0) * (y1 - y0) / ng), max(x1 - x0, y1 - y0) / n_max)
         self.nx, self.ny = max(round((x1 - x0) / cell), 2), max(round((y1 - y0) / cell), 2)
         self.x = x0 + (np.arange(self.nx) + 0.5) * (x1 - x0) / self.nx
@@ -82,9 +84,6 @@ class FieldMap:
                 self.tri[i0 + rows] = k[rows]
                 self.bary[i0 + rows] = np.column_stack([1.0 - u[rows, k[rows]] - v[rows, k[rows]], u[rows, k[rows]], v[rows, k[rows]]])
             self.air = np.nonzero(self.tri < 0)[0]
-            if m.metric.axisym:
-                self.G = fe._rep_matrices_grad(px[self.air], py[self.air])
-                self.R = fe._rep_values(px[self.air], py[self.air])
 
     def evaluate(self, x, t=None, iron_state=None):
         """Bx, By, |B| (T) and the potential (A_z in T m, or psi in T m^2), each (ny, nx), at time t (for the
@@ -116,11 +115,10 @@ class FieldMap:
             if fe is not None:
                 st = sts[k]
                 if m.metric.axisym:
-                    Ag = st["A"][fe.gnodes]
-                    (Gqx, Gqy), (GAx, GAy) = self.G
-                    fx[self.air] += Gqx @ st["q"] + GAx @ Ag
-                    fy[self.air] += Gqy @ st["q"] + GAy @ Ag
-                    fa[self.air] += self.R[0] @ st["q"] + self.R[1] @ Ag
+                    gz, gr = pointsum2d.iron_axi_field(fe, st, px[self.air], py[self.air])
+                    fx[self.air] += gz
+                    fy[self.air] += gr
+                    fa[self.air] += pointsum2d.iron_axi_psi(fe, st, px[self.air], py[self.air])
                 else:
                     fx[self.air] += ix[:, k]
                     fy[self.air] += iy[:, k]

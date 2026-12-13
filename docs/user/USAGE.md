@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.115.1"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.115.2"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -490,7 +490,7 @@ nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_I
 - **The B-H curve is yours.** None is shipped. `BHCurve(B, H, source=...)`, `BHCurve.from_file(...)`,
   `BHCurve.linear(mu_r)`. `pack` folds a lamination packing factor into the curve. Give the table up to the
   fields of the run: above its last point the curve is not on the slope of free space (KNOWN_ISSUES 0.115.0).
-- **Iron in plates or rods, with the flux not along them** (0.115.1): the packing factor is right only ALONG
+- **Iron in plates or rods, with the flux not along them** (0.115.2): the packing factor is right only ALONG
   the iron. Use a homogenised law, in `Iron` and in `Iron3D` alike:
 
   ```python

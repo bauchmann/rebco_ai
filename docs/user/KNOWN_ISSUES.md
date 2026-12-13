@@ -4,6 +4,30 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.115.2 (a fine field map with axisymmetric iron ran a 16 GB machine out of memory)
+
+**Reported by a project that builds field maps with the package** (0.115.0): `FieldMap` on an axisymmetric model
+with iron, 151 200 grid points (107 553 in air) and 876 interface edges, with `budget_axi_iron` lifted. The
+process reached 14 GB with swap full and was stopped.
+
+**What was wrong.** For axisymmetric iron the map kept six matrices of (air points x interface edges) for the
+iron's reaction (0.75 GB each on that case), and formed as many again as temporaries while building them. The
+cap `budget_axi_iron` (3e5 pairs) was the only protection, and with it a map of that model had some 340 points.
+
+**Now** the iron's reaction on the map is the compiled sum that `field_at` and `psi_at` use
+(`pointsum2d.iron_axi_field`, `iron_axi_psi`), per frame; nothing of size points x edges is held, and the near
+pairs of the double layer go through their routine 100 000 at a time. Measured: 45 000 points on 596 edges,
+build 1.6 s, one frame 17 s on 4 threads, peak memory 1.06 GB; the values are those of the matrices to 6e-10
+of the largest field and 2e-11 of the largest potential.
+
+- **The default grid of a map with axisymmetric iron is finer**: `budget_axi_iron` is now a time budget, 5e5
+  pairs (points x edges x images) per thread, about a second per frame; pass `budget_axi_iron=3e5` for the old
+  grid. A report's field map changes resolution accordingly, not values.
+- **Cost is per frame now.** The matrices made further frames cheap; the sum costs the same for each. About
+  1.5e6 pairs per second on 4 threads, field and potential together.
+- Not changed: the search for the triangle that holds each grid point (grid points x triangles, in pieces of
+  256 points).
+
 ## 0.115.1 (a run report rewrote the letters "NaN" and "Infinity" in text and data; `psi_at` with iron was slow)
 
 **Both reported by a project that builds field maps with the package** (found on 0.102.0).

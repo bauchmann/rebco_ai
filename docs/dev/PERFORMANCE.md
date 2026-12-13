@@ -82,6 +82,19 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-28 | 2D compressed path, 14 T block coil with yoke, the width of the near field the preconditioner factorises (H-matrix leaf 64 / 128 / 256), 4 threads, machine idle (`docs/dev/profile_2d/time_compress.py lines=5|15 ne=40 leaf=...`) | Mac (ARM) | not applicable | 15 200 unknowns, 10 steps: 83 / 196 / 98 s (44.5 / 24.8 / 20.8 GMRES per Newton system). 45 600 unknowns, 2 steps: 260 / 218 / 392 s (209 / 128 / 85) | at best 1.19 (45 600, leaf 128); 0.4 to 0.85 elsewhere | fewer iterations, dearer factorisations and solves: the default stays. KNOWN_ISSUES 0.48.0 |
 
 
+## A field map with axisymmetric iron without its matrices (2026-12-13, 0.115.2)
+
+`FieldMap` on a coil in a barrel with two end plates, 596 interface edges, MacBook Pro M5 Pro, 4 threads.
+
+| grid | before (six matrices of air points x edges, as many temporaries) | now (compiled sums per frame) |
+|---|---|---|
+| 1800 points | not timed | build 0.07 s, frame 0.48 s |
+| 45 000 points (42 074 in air) | 1.2 GB of matrices held, as much again while building | build 1.6 s, frame 16.8 s, peak 1.06 GB for the whole process |
+
+Rates: field 3.2e6 pairs/s, potential 4.8e6 pairs/s (far pairs, 4 threads); with the near pairs, 1.5e6 pairs/s
+for both together on the fine map. The reporting project's case (107 553 air points, 876 edges; 14 GB and swap
+before) was not rerun here.
+
 ## The iron's reaction potential at points, compiled (2026-12-13, 0.115.1)
 
 `Model2D.psi_at` with axisymmetric iron, the iron's part only. MacBook Pro M5 Pro, 4 threads; a barrel with two
