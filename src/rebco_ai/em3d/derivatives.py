@@ -1444,7 +1444,8 @@ class FieldDerivatives:
             return "no point was refused"
         parts = ", ".join(f"order {k}: {c}" for k, c in enumerate(r) if c)
         return (f"field derivatives: of {n} points, refused (NaN) because too near a source element for the order ({parts}); "
-                f"{self.info['on_a_source']} on an element. Least distance {np.nanmin(self.dmin):.3g} m, {np.nanmin(self.near):.3g} element sizes; "
+                f"{self.info['on_a_source']} on an element. Nearest element of any kind: {np.nanmin(self.dmin):.3g} m. Least distance in its own sizes "
+                f"among the GUARDED elements, which set the refusal and need not be the nearest: {np.nanmin(self.near):.3g} sizes; "
                 f"an order k needs {self.info['guard'][1] if self.order else 0:g} k sizes by default (guard=).")  # fmt: skip
 
     def _map(self, f):

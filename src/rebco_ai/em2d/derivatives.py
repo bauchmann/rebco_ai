@@ -225,7 +225,8 @@ class FieldDerivatives2D:
             return "no point was refused"
         parts = ", ".join(f"order {k}: {c}" for k, c in enumerate(r) if c)
         return (f"field derivatives: of {len(self.z)} points, refused (NaN) because too near a source element for the order ({parts}); "
-                f"{self.info['on_a_source']} on an element. Least distance {np.min(self.dmin):.3g} m, {np.min(self.near):.3g} element lengths; "
+                f"{self.info['on_a_source']} on an element. Nearest element of any kind: {np.min(self.dmin):.3g} m. Least distance in its own lengths "
+                f"among the GUARDED elements, which set the refusal and need not be the nearest: {np.min(self.near):.3g} lengths; "
                 f"an order k needs {self.info['guard'][1] if self.order else 0:g} k lengths by default (guard=).")  # fmt: skip
 
     def report(self, rep, title="Field and its derivatives at points"):
