@@ -33,6 +33,7 @@ import getpass
 import hashlib
 import html
 import json
+import math
 import os
 import platform
 import re
@@ -191,8 +192,31 @@ def _jsonable(o):
     return repr(o)
 
 
+def _finite(o):
+    """o with every float that is not finite replaced by None, containers and arrays walked, anything else
+    turned into what JSON can hold by ``_jsonable`` and walked in turn. Strings are returned as they are."""
+    if isinstance(o, str) or o is None or isinstance(o, (bool, int)):
+        return o
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple, set)):
+        return [_finite(v) for v in o]
+    if isinstance(o, np.ndarray):
+        if o.dtype.kind == "f" and not np.isfinite(o).all():
+            a = o.astype(object)
+            a[~np.isfinite(o)] = None
+            return a.tolist()
+        return o.tolist() if o.dtype.kind in "fiub" else _finite(o.tolist())
+    return _finite(_jsonable(o))
+
+
 def _dumps(o):
-    return json.dumps(o, default=_jsonable, allow_nan=True).replace("NaN", "null").replace("-Infinity", "null").replace("Infinity", "null")
+    """JSON with null for NaN and the infinities, which JSON does not have. Until 0.115.0 this replaced the
+    LETTERS "NaN" and "Infinity" in the finished text, and with them every note that mentions NaN and any
+    base64 data in which the letters occur by chance (a plotly typed array of a few hundred thousand values)."""
+    return json.dumps(_finite(o), allow_nan=False)
 
 
 # ------------------------------------------------------------------------------------------------ the report

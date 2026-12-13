@@ -82,6 +82,18 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-28 | 2D compressed path, 14 T block coil with yoke, the width of the near field the preconditioner factorises (H-matrix leaf 64 / 128 / 256), 4 threads, machine idle (`docs/dev/profile_2d/time_compress.py lines=5|15 ne=40 leaf=...`) | Mac (ARM) | not applicable | 15 200 unknowns, 10 steps: 83 / 196 / 98 s (44.5 / 24.8 / 20.8 GMRES per Newton system). 45 600 unknowns, 2 steps: 260 / 218 / 392 s (209 / 128 / 85) | at best 1.19 (45 600, leaf 128); 0.4 to 0.85 elsewhere | fewer iterations, dearer factorisations and solves: the default stays. KNOWN_ISSUES 0.48.0 |
 
 
+## The iron's reaction potential at points, compiled (2026-12-13, 0.115.1)
+
+`Model2D.psi_at` with axisymmetric iron, the iron's part only. MacBook Pro M5 Pro, 4 threads; a barrel with two
+end plates, 596 interface edges, 4000 points on a grid from the axis to outside the yoke.
+
+| | time | |
+|---|---|---|
+| `Iron.A_points` (points x edges matrices in Python; what `psi_at` used) | 4.13 s | reference |
+| `pointsum2d.iron_axi_psi` (far pairs compiled in threads, near pairs by `ring.dl_linear_axi`) | 0.54 s | 1.5e-11 of the largest value apart |
+
+The reporting project's case (1500 edges, 42 000 points: 480 s, against 8 s for `field_at`) was not rerun here.
+
 ## Anisotropic iron laws (2026-12-13, 0.115.0)
 
 No old code to compare with: the research code had no such law. What the new laws cost against the isotropic

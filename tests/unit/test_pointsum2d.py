@@ -280,3 +280,31 @@ def test_axisymmetric_iron_reaction_at_points_compiled_against_the_matrices():
     bs = Model2D(sheets, [dict(circuit=0, weight=1.0)], metric="axi", source_only=True).field_at(x, z, r)
     assert np.abs(bz - bs[0] - new[0]).max() < 1e-12 * np.abs(bz).max() and np.abs(br - bs[1] - new[1]).max() < 1e-12 * np.abs(bz).max()
     assert len(iron_axi_field(m.iron, st, np.zeros(0), np.zeros(0))[0]) == 0
+
+
+def test_axisymmetric_iron_reaction_potential_compiled_against_the_matrices():
+    """``iron_axi_psi`` (0.115.1) against ``Iron.A_points`` on the case of the test above: points on the axis,
+    in the bore, a twentieth of an edge from a plate and outside the yoke. Asked: 1e-7 of the largest reaction
+    potential. And ``Model2D.psi_at`` is the sheets' potential plus this."""
+    from rebco_ai.em2d import Model2D, Sheet
+    from rebco_ai.em2d.iron import Iron, IronMesh, axi_torus_mesh
+    from rebco_ai.kernels.pointsum2d import iron_axi_psi
+    from rebco_ai.materials.bh import BHCurve
+
+    mesh = IronMesh.merge([axi_torus_mesh(0.40, 0.46, -0.3, 0.3, nr=3, nz=20), axi_torus_mesh(0.05, 0.46, 0.31, 0.37, nr=14, nz=3),
+                           axi_torus_mesh(0.05, 0.46, -0.37, -0.31, nr=14, nz=3)])  # fmt: skip
+    B = np.array([0.0, 0.5, 1.0, 1.5, 1.8, 2.0, 2.2])
+    H = np.array([0.0, 80.0, 250.0, 1500.0, 9000.0, 3.0e4, 1.6e5])
+    sheets = [Sheet((-0.26, 0.25 + 0.002 * k), (0.26, 0.25 + 0.002 * k), None, group=0, ne=40) for k in range(4)]
+    m = Model2D(sheets, [dict(circuit=0, weight=1.0)], metric="axi", iron=Iron(mesh, BHCurve(B, H), metric="axi"), source_only=True)
+    x = m.uniform_state([8e5])
+    st = m.iron_state(x)
+    rng = np.random.default_rng(4)
+    z = np.concatenate([np.linspace(-0.3, 0.3, 7), rng.uniform(-0.29, 0.29, 60), np.full(4, 0.3085), rng.uniform(-0.6, 0.6, 20)])
+    r = np.concatenate([np.zeros(7), rng.uniform(0.01, 0.38, 60), np.linspace(0.1, 0.4, 4), np.full(20, 0.6)])
+    ref, new = m.iron.A_points(st, z, r), iron_axi_psi(m.iron, st, z, r)
+    assert np.abs(ref).max() > 1e-3 and np.abs(new - ref).max() < 1e-7 * np.abs(ref).max()
+    assert np.all(new[:7] == 0.0)  # psi = r A_theta on the axis
+    bare = Model2D(sheets, [dict(circuit=0, weight=1.0)], metric="axi", source_only=True).psi_at(x, z, r)
+    assert np.abs(m.psi_at(x, z, r, iron_state=st) - bare - new).max() < 1e-12 * np.abs(ref).max()
+    assert len(iron_axi_psi(m.iron, st, np.zeros(0), np.zeros(0))) == 0

@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.115.1 (a run report rewrote the letters "NaN" and "Infinity" in text and data; `psi_at` with iron was slow)
+
+**Both reported by a project that builds field maps with the package** (found on 0.102.0).
+
+**Fixed: the report's JSON writer changed text, not only numbers.** To write NaN and the infinities as `null`
+it replaced those LETTERS in the finished JSON, in every version up to 0.115.0. So
+- a note, an input or a title that mentions "NaN" or "Infinity" came out with "null" in its place
+  ("NaNs where refused" became "nulls where refused");
+- data stored as text was corrupted wherever the letters occur by chance: a plotly typed array
+  (`{"dtype": "f4", "bdata": <base64>}`) of a few hundred thousand values almost surely contains "NaN".
+  Typed arrays are what keeps a large figure small, so this hit exactly the large ones (a 3D isosurface).
+Numbers that are not finite are now replaced by `null` in the data before it is written, in lists, tuples,
+numpy arrays and numpy scalars, and strings are never touched. The package's own figures do not use typed
+arrays, so its own reports were affected only in their text. A work-around in a driver (avoiding the letters
+in the encoded data) can be removed.
+
+**Faster: `Model2D.psi_at` with iron** (axisymmetric; the flux function whose contours are the field lines). The
+iron's part formed the points x interface-edges matrices in Python (`Iron.A_points`); the reporting project
+measured 480 s for 42 000 points with 1500 interface edges, against 8 s for `field_at`, whose iron part has
+been compiled since 0.98.0. It is now the same kind of compiled sum (`kernels.pointsum2d.iron_axi_psi`): 4000
+points on 596 edges in 0.54 s against 4.1 s on 4 threads, the same values to 1.5e-11 of the largest.
+`Iron.A_points` is unchanged and is the reference of the test.
+
 ## 0.115.0 (anisotropic iron: plates and rods, homogenised, in 2D and 3D)
 
 **Asked for by the detector field-model project** (iron calorimeters), approved by the owner. Formulation and

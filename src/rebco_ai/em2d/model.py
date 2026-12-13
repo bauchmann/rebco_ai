@@ -2285,14 +2285,15 @@ class Model2D:
     def psi_at(self, x, pz, pr, iron_state=None):
         """psi = r A_theta (T m^2 per radian) of the sheet currents and of the iron's reaction to them (points
         in the air): its contours are the field lines, and 2 pi psi is the flux through the circle of radius
-        pr at pz. The applied field is not included."""
+        pr at pz. The applied field is not included. The iron's part is a compiled sum (``pointsum2d.iron_axi_psi``,
+        0.115.1; ``Iron.A_points`` forms the points x edges matrices and was 60 times slower on a field-line map)."""
         self._require_axi("psi_at")
         pz, pr = np.broadcast_arrays(np.atleast_1d(np.asarray(pz, float)), np.atleast_1d(np.asarray(pr, float)))
         psi = MU0 * self.metric.B_sum(pz.ravel(), pr.ravel(), self.E, self.images, self.Dx @ x, potential=True)[2]
         if self.iron is not None:
             if iron_state is None and (self.Bext is not None or self.aext is not None):
                 raise ValueError("psi_at with iron and an applied field: give iron_state (model.iron_state(x, t))")
-            psi = psi + self.iron.A_points(iron_state if iron_state is not None else self.iron_state(x), pz.ravel(), pr.ravel())
+            psi = psi + pointsum2d.iron_axi_psi(self.iron, iron_state if iron_state is not None else self.iron_state(x), pz.ravel(), pr.ravel())
         return psi.reshape(pz.shape)
 
     def moment_z(self, x):

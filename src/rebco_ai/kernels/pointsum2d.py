@@ -32,7 +32,7 @@ from . import log2d, ring
 
 TWO_PI = 2.0 * np.pi
 FOUR_PI = 4.0 * np.pi
-__all__ = ["axi_field", "cart_field", "ellip_ke", "iron_axi_field", "iron_cart_field"]
+__all__ = ["axi_field", "cart_field", "ellip_ke", "iron_axi_field", "iron_axi_psi", "iron_cart_field"]
 
 _CS = np.array(ring._C_SERIES)
 _GS = np.array(ring._G_SERIES)
@@ -552,3 +552,66 @@ def iron_axi_field(fe, st, pz, pr, near_fac=2.5, order=8):
         Br -= np.bincount(I, weights=sg[M] * (A1[J] * B1r + A2[J] * B2r), minlength=len(pz))
     return Bz, Br
 
+
+
+# ------------------------------------------------------------------- the iron's reaction potential, axisymmetric (0.115.1)
+@nb.njit(parallel=True, cache=True, error_model="numpy")
+def _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, near_fac, order, GX, GW, CS, Psi, nnear):
+    """The double layer's potential psi at the points from every edge that is FAR (``_iron_axi_far``'s rule):
+    Gauss along the edge of the two shape functions times (1 / r_y) d/dn_y of m_ring / 2 pi, the normal
+    derivative as a four-point central difference. The representation carries -A_k D_k."""
+    n, nm, ne = len(pz), S.shape[0], S.shape[1]
+    for i in nb.prange(n):
+        ps = 0.0
+        cnt = 0
+        for m in range(nm):
+            for j in range(ne):
+                z1, r1, z2, r2 = S[m, j, 0], S[m, j, 1], S[m, j, 2], S[m, j, 3]
+                L = np.hypot(z2 - z1, r2 - r1)
+                d = _seg_dist(pz[i], pr[i], z1, r1, z2, r2)
+                if d <= near_fac * L or pr[i] <= 1e-6 * max(d, 1e-3 * L):
+                    cnt += 1
+                    continue
+                nz, nr = N[m, j, 0], N[m, j, 1]
+                h = 2e-3 * min(d, L)
+                s1 = s2 = 0.0
+                for g in range(order):
+                    t = GX[order, g]
+                    zy, ry = z1 + t * (z2 - z1), r1 + t * (r2 - r1)
+                    dm = (8.0 * (_m_ring(ry + h * nr, pr[i], pz[i] - (zy + h * nz), CS) - _m_ring(ry - h * nr, pr[i], pz[i] - (zy - h * nz), CS))
+                          - (_m_ring(ry + 2.0 * h * nr, pr[i], pz[i] - (zy + 2.0 * h * nz), CS) - _m_ring(ry - 2.0 * h * nr, pr[i], pz[i] - (zy - 2.0 * h * nz), CS)))  # fmt: skip
+                    w = GW[order, g] * L / (ry * 12.0 * h * TWO_PI) * dm
+                    s1 += (1.0 - t) * w
+                    s2 += t * w
+                ps -= sg[m] * (A1[j] * s1 + A2[j] * s2)
+        Psi[i] += ps
+        nnear[i] = cnt
+
+
+def iron_axi_psi(fe, st, pz, pr, near_fac=2.5, order=8):
+    """The axisymmetric iron's reaction potential psi = r A_theta at points in the air, for its state ``st``:
+    what ``Iron.A_points`` gives, without the points x edges matrices and compiled, as ``iron_axi_field`` is for
+    the field (the single layer through ``axi_field``; the double layer compiled and in threads for the far
+    pairs, by ``ring.dl_linear_axi`` for the near ones). Accuracy: tests/unit/test_pointsum2d.py."""
+    m = fe.mesh
+    p, e1, e2 = m.p, m.iface[:, 0], m.iface[:, 1]
+    pz, pr = np.ascontiguousarray(pz, float).ravel(), np.ascontiguousarray(pr, float).ravel()
+    Ag = np.asarray(st["A"], float)[fe.gnodes]
+    A1, A2 = np.ascontiguousarray(Ag[fe.gidx[e1]]), np.ascontiguousarray(Ag[fe.gidx[e2]])
+    q = np.ascontiguousarray(st["q"], float)
+    S = np.ascontiguousarray(np.stack([np.hstack([p[e1] @ Mi.T, p[e2] @ Mi.T]) for Mi, _ in fe._maps]))
+    N = np.ascontiguousarray(np.stack([m.n @ Mi.T for Mi, _ in fe._maps]))
+    sg = np.array([g for _, g in fe._maps], float)
+    Psi = np.zeros(len(pz))
+    if not len(pz):
+        return Psi
+    for k in range(len(sg)):
+        Psi += sg[k] * axi_field(pz, pr, S[k], q, order=8, graded=False, near_fac=2.0, field=False, psi=True, psi_order=8)[2]
+    GX, GW = _gauss_tables(int(order))
+    nnear = np.zeros(len(pz), np.int64)
+    _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, float(near_fac), int(order), GX, GW, _CS, Psi, nnear)
+    I, M, J = _iron_axi_near_pairs(pz, pr, S, float(near_fac), nnear)
+    if len(I):
+        D1, D2 = ring.dl_linear_axi(pz[I], pr[I], S[M, J], N[M, J, 0], N[M, J, 1], order=fe.metric.order, want_grad=False)[0]
+        Psi -= np.bincount(I, weights=sg[M] * (A1[J] * D1 + A2[J] * D2), minlength=len(pz))
+    return Psi

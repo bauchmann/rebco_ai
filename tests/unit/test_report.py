@@ -91,3 +91,21 @@ def test_not_a_report(tmp_path):
     (tmp_path / "x.html").write_text("<html></html>")
     with pytest.raises(ValueError, match="not a rebco_ai run report"):
         report.load(tmp_path / "x.html")
+
+
+def test_json_writer_replaces_numbers_that_are_not_finite_and_leaves_text_alone():
+    """Until 0.115.0 the writer replaced the letters "NaN" and "Infinity" in the finished JSON text: a note
+    that mentions NaN came out as "null", and so did base64 data in which the letters occur by chance (a plotly
+    typed array; reported by a project whose 3D figure was corrupted). Numbers that are not finite become
+    null wherever they sit: in lists, tuples, numpy arrays and numpy scalars."""
+    import json
+
+    import numpy as np
+
+    from rebco_ai.report import _dumps
+
+    src = {"note": "NaNs where refused; Infinity norm", "bdata": "AAxNaN9Q", "v": [1.0, float("nan"), -np.inf], "a": np.array([[1.0, np.nan], [np.inf, 2.0]]),
+           "n": np.float64("nan"), "t": (1, np.int64(2)), "i": np.arange(3), "nested": [{"x": np.float32("inf")}]}  # fmt: skip
+    out = json.loads(_dumps(src))
+    assert out == {"note": "NaNs where refused; Infinity norm", "bdata": "AAxNaN9Q", "v": [1.0, None, None], "a": [[1.0, None], [None, 2.0]],
+                   "n": None, "t": [1, 2], "i": [0, 1, 2], "nested": [{"x": None}]}  # fmt: skip
