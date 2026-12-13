@@ -919,3 +919,21 @@ now, and the test uses 16 per turn. It also explains the "6.6 times too high" of
 and 16): equal columns +3 to +20 %, held groups -22 to +25 %, no groups +27 to +71 % on the straight tape with
 no field. Section 16's experiments E1 and E2 stand and are the next formulation step; with groups the macro
 field's profile across a filament is available from the group's own columns, which is E1's input.
+
+## The hold is per line across the tape, not per group (0.116.1, 2026-12-14)
+
+The hold of the section before projected a triangle's current along the filaments onto its GROUP's uniform
+current. On a column of two triangles the stream function gives the first triangle the current of the line
+across the tape at the column's start and the second that of the line at its end. A group (station x filament)
+has both triangles of every column, so one number per group set the filament's current equal on the two lines,
+and the chain of stations made it constant along the tape: d(filament current)/ds = 0, no current enters or
+leaves a grouped filament through the grooves. On the SCSC cable in the linear regime the coupling loss factor
+was 2.298e-5 m^2 against 3.493e-5 resolved and the time constant 16.55 us against 13.99.
+
+Dev now projects onto the uniform current of each HALF of a group: the triangles whose edge across the tape
+(the edge most nearly along y) lies before their centroid along the filament, and those whose edge lies after
+it. That is the space of one column per filament exactly: the stream function linear across the group on every
+line, free from line to line. Measured: 14.31 us and 3.299e-5 (one column per edge filament, no groups: 14.25 us
+and 3.233e-5). The straight tapes of the section before are unchanged. Unit test:
+`test_a_groups_current_may_change_along_the_tape` (on the operator: a current uniform across and changing along
+is not seen, 6e-9; one number per group sees 12 % of it).

@@ -1796,3 +1796,6 @@ against 406 MB. The factor of seven to the batch node is not explained by these 
 action (the projector on the triangles' currents). Two helical tapes, nine graded columns with groups, 20 steps,
 dense: 52 Newton iterations against 57 without it (the free currents inside the groups cost iterations), the
 test's wall time unchanged within its scatter.
+
+**The group hold per line across the tape (0.116.1).** No change in cost: the SCSC coupling curve with graded
+columns and groups (three frequencies, 360 steps each) 146 s on an M5 Pro, 141 s before.

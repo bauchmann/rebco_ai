@@ -11,6 +11,7 @@ measured value is stated.
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
@@ -452,6 +453,44 @@ def test_a_group_of_columns_carries_one_filaments_current():
     print({k_: v / ref - 1 for k_, v in q.items()})
     assert abs(q[1e3] / ref - 1.0) < 0.015 and q[0.0] / ref - 1.0 < -0.05
     assert q[20.0] == pytest.approx(q[1e3], rel=1e-3)
+
+
+def test_a_groups_current_may_change_along_the_tape():
+    """0.116.1, found by the nightly reference run (the SCSC cable's coupling time constant with groups: 16.55 us
+    and a coupling loss 34 % low since 0.114.2, against 13.99 us; the same filaments meshed as one column each
+    14.25 us and 7 % low). The hold of 0.114.2 took one number per group. A group has both triangles of each of
+    its columns, and those two take their current along the filaments from two different lines across the tape:
+    the filament's current on one line was tied to that on the next, and so along the whole tape, which forbids
+    the coupling current. The straight tapes of the 0.114.2 tests are uniform along and could not show it.
+
+    Here, directly on the operator: a stream function that is linear ACROSS the tape with a slope that changes
+    ALONG it is a filament current that changes along the tape and is uniform across; the hold must not see it
+    (asked 1e-7 of the current: "uniform" is a least-squares fit with a regularisation of 1e-10, measured 6e-9; one number per group sees 12 % of it on this mesh). A stream function curved across the tape
+    inside a group must be seen."""
+    from rebco_ai.em3d.striated import cells_across, edge_columns, filament_groups
+
+    nf, wf, g, L = 5, 0.39e-3, 0.01e-3, 0.6e-3
+    W = nf * wf + (nf - 1) * g
+    ye, img = np.linspace(0.0, L, 5), periodic_images(L, 10, axis=1)
+    c = edge_columns(W, wf + g, 5)
+    macro = rect_mesh(c, ye, periodic=True)
+    k = np.clip(np.searchsorted(c, macro.cent[:, 0]) - 1, 0, len(c) - 2)
+    across, width = 0.5 * (c[k] + c[k + 1]), np.diff(c)[k]
+    station = np.clip(np.searchsorted(ye, macro.cent[:, 1]) - 1, 0, len(ye) - 2)
+    cells, index = cells_across(across, width, W, wf, g)
+    groups = filament_groups(across, width, W, wf, g, station)
+    ss = StriatedSheet(Model3D(macro, LAW, images=img), cells, (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, index=index, groups=groups)
+    x, y = macro.p[:, 0], macro.p[:, 1]
+    gyn = sum(sp.diags(ss.y[:, i]) @ macro.Gc[i] for i in range(3))
+    along = gyn @ (x * (1.0 + 0.3 * np.sin(2 * np.pi * y / L)))
+    assert np.ptp(np.abs(along)) > 0.1 * np.abs(along).max()  # the current does change along the tape
+    assert np.abs(ss.Dev @ along).max() < 1e-7 * np.abs(along).max()
+    S = sp.csr_matrix((np.ones(macro.Ne), (groups, np.arange(macro.Ne))))
+    old = along - S.T @ ((S @ (macro.area * along)) / (S @ macro.area))  # one number per group, as in 0.114.2
+    print(np.abs(old).max() / np.abs(along).max())
+    assert np.abs(old).max() > 0.05 * np.abs(along).max()
+    curved = gyn @ (x * x)
+    assert np.abs(ss.Dev @ curved).max() > 0.05 * np.abs(curved).max()
 
 
 def test_helical_layers_report_across_as_helical_tapes_does():

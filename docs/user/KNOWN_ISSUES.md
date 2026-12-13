@@ -4,6 +4,37 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.116.1 (the striated sheet with `groups=`: from 0.114.2 to 0.116.0 a grouped filament's current could not change along the tape; coupling loss 34 % low)
+
+**Found by the nightly reference run**, which had failed on this for three nights (pipelines 16719640, 16726529,
+16733534) without being read: tags were given on the push pipeline, which runs the unit tests only.
+
+**The defect.** The hold of 0.114.2 (`ss.within`) keeps the macro current of the columns of one filament
+uniform. It took one number per group. A group has both triangles of each of its columns, and the two take their
+current along the filaments from two different lines across the tape. One number for both tied the filament's
+current on one line to its current on the next, and so along the whole tape: a grouped filament could not take
+up or give off current along its length, which is the coupling current. The straight, endless tapes on which
+0.114.2 was tested are uniform along and cannot show it.
+
+| SCSC cable, 0.15 mT, linear regime (resolved: 13.99 us, 3.493e-5 m^2) | time constant | coupling loss factor |
+|---|---|---|
+| graded columns, groups, until 0.114.1 (columns free) | 14.16 us, +1.2 % | 3.380e-5, -3.2 % |
+| graded columns, groups, 0.114.2 to 0.116.0 | 16.55 us, +18 % | 2.298e-5, -34 % |
+| graded columns, groups, 0.116.1 | 14.31 us, +2.3 % | 3.299e-5, -5.6 % |
+| the same filaments as one column each, no groups | 14.25 us, +1.9 % | 3.233e-5, -7.4 % |
+
+**The fix.** The current is held uniform per line across the tape (the two halves of a group separately). The
+losses of the straight tapes of 0.114.2 are unchanged (their tests pass with the same numbers).
+**Every result with `groups=` from 0.114.2 to 0.116.0 on a conductor with coupling or transposition currents
+(any twisted or helical tape in a changing field) is affected** and should be rerun. The number quoted in
+0.114.2 for two helical tapes (1.7760e-5 J) was not re-measured.
+
+**What grouping costs.** A grouped edge filament carries a uniform macro current, so for the coupling current
+graded columns with groups are a mesh of one column per edge filament: 5.6 % low here, where the same columns
+left free were 3.2 % low. The reference test's tolerance on the coupling loss is 7 % now (was 5 %).
+
+**Procedure changed.** The nightly reference pipeline's result is read before a tag is given.
+
 ## 0.116.0 (field post-processing clustered: maps and fields at many points no longer cost points x sources)
 
 **Asked for by the owner** (DECISIONS D56). Formulation, accuracy and timings: `docs/dev/CLUSTERED_POSTPROCESSING.md`.

@@ -475,7 +475,23 @@ class StriatedSheet:
                 H = (gyn.T @ Am @ gyn + gsn.T @ Am @ gsn).tocsc()
                 u = spla.splu((H + 1e-10 * H.diagonal().max() * sp.eye(m.N)).tocsc()).solve(gyn.T @ m.area)
                 r = gyn @ u
-                self.Dev = (sp.eye(m.Ne) - sp.diags(r) @ S.T @ sp.diags(1.0 / (S @ (m.area * r * r))) @ S @ sp.diags(m.area * r)).tocsr()
+                # Held per STATION LINE, not per group (0.116.1). A column's two triangles take their current along
+                # the filaments from different lines across the tape (each from the line its edge across lies on),
+                # and a group holds both triangles of every column: one number for the whole group tied the
+                # filament's current on one line to that on the next, and so along the whole tape. The filament's
+                # current could then not change along its length, which is the coupling current itself (SCSC
+                # cable, linear regime: the coupling loss 34 % low and the time constant 18 % high, where the same
+                # filaments meshed as one column each are 7 % low and 2 % high). The halves of a group are told
+                # apart by the side of the triangle's centroid its edge across the tape lies on.
+                pt = m.p[m.t]
+                ed = pt[:, [1, 2, 0]] - pt
+                mid = 0.5 * (pt[:, [1, 2, 0]] + pt)
+                al = np.abs(np.einsum("ekc,ec->ek", ed, self.y)) / np.maximum(np.linalg.norm(ed, axis=2), 1e-300)
+                k = np.argmax(al, axis=1)
+                side = np.einsum("ec,ec->e", mid[np.arange(m.Ne), k] - pt.mean(axis=1), self.s) > 0.0
+                _, half = np.unique(2 * gr + side, return_inverse=True)
+                Sh = sp.csr_matrix((np.ones(m.Ne), (half, np.arange(m.Ne))), shape=(int(half.max()) + 1, m.Ne))
+                self.Dev = (sp.eye(m.Ne) - sp.diags(r) @ Sh.T @ sp.diags(1.0 / (Sh @ (m.area * r * r))) @ Sh @ sp.diags(m.area * r)).tocsr()
         else:
             # without groups a column narrower than a filament drives a whole filament's cell with its own current
             # density. Until 0.112.1 such a model stopped in Newton under transport current; with the tangent

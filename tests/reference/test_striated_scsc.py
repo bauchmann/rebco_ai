@@ -89,14 +89,19 @@ def test_scsc_coupling_time_constant_with_filament_cells():
     3.493e-5, and the time constant by 1.9 and 1.0 %), towards about 3.46e-5.
 
     Columns graded towards the tape's edges (``edge_columns(interior=3)``, 11 columns, their cells driven per
-    filament: ``filament_groups``): measured 14.16 us (+1.2 %) and 3.380e-5 (-3.2 %); asked 3 % and 5 %. (Each
-    column's cell by itself, as in 0.104.0: 14.15 us and 3.395e-5.) Five EQUAL columns: 13.99 us and 3.000e-5, 14 % low in the coupling
+    filament: ``filament_groups``): measured 14.31 us (+2.3 %) and 3.299e-5 (-5.6 %); asked 3 % and 7 %. The
+    three narrow columns at each edge are one filament and carry its uniform current (the hold of 0.114.2), so
+    this is a mesh of seven columns for the coupling current: meshed as such, without groups, 14.25 us and
+    3.233e-5. (Until 0.114.1, the group's columns free: 14.16 us and 3.380e-5, -3.2 %; that freedom cost 7 to 35 %
+    in the hysteresis loss. From 0.114.2 to 0.116.0 the hold forbade the filament's current to change along the
+    tape: 16.55 us and 2.298e-5, 34 % low, and this test failed in the nightly run for three nights before it
+    was read.) Five EQUAL columns: 13.99 us and 3.000e-5, 14 % low in the coupling
     loss, which is the first-order error of equal columns at the edges (10 columns 7 %, 20 columns 4 %;
     ANISOTROPIC_SHEET.md section 25) and is asserted as such so that the test says what a coarse mesh does.
     Both are held to 2 % of what was measured. 196 s on an M3 Max."""
     tau, A = _coupling_curve(columns=3)
-    assert tau == pytest.approx(13.99e-6, rel=0.03) and tau == pytest.approx(14.16e-6, rel=0.02)
-    assert A == pytest.approx(3.493e-5, rel=0.05) and A == pytest.approx(3.380e-5, rel=0.02)
+    assert tau == pytest.approx(13.99e-6, rel=0.03) and tau == pytest.approx(14.31e-6, rel=0.02)
+    assert A == pytest.approx(3.493e-5, rel=0.07) and A == pytest.approx(3.299e-5, rel=0.02)
     tau5, A5 = _coupling_curve(cf=5)
     assert tau5 == pytest.approx(13.99e-6, rel=0.03) and A5 == pytest.approx(3.000e-5, rel=0.02) and A5 < 0.9 * 3.493e-5
 

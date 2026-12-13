@@ -40,6 +40,13 @@ The unit job hit GitLab's one-hour limit on 2026-11-30 (pipeline 16562402) witho
 suite had grown from about 750 tests in a day. Since then the job runs as two halves side by side (every other
 test file each), with a limit of 90 minutes, and prints its 25 slowest tests.
 
+**The nightly reference run failed for three nights unread (2026-12-11 to 13, pipelines 16719640, 16726529,
+16733534).** A release was tagged on its push pipeline, which runs the unit tests only; the reference tests run
+on the schedule and nothing looked at their result. 0.114.2 broke the SCSC coupling test (KNOWN_ISSUES 0.116.1)
+and four tags went out on top of it. Before a tag: list the scheduled pipelines
+(`/pipelines?source=schedule`) and read the last one's test report; a red nightly is fixed or explained first.
+A change to a module that a reference test covers runs that test locally before the push.
+
 **A stalled runner, not a failing test (2026-12-11, pipeline 16711773, commit 946c8b7).** One half of the unit
 job ran 3301 s where the other took 1483 s, and `test_em3d_mixed::test_thin_copper_plate_as_a_volume_and_as_a_sheet`
 was stopped by pytest-timeout after 600 s inside LAPACK's LU of a 790 x 790 matrix, a call of milliseconds. The
