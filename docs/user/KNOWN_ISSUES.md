@@ -4,6 +4,44 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.116.0 (field post-processing clustered: maps and fields at many points no longer cost points x sources)
+
+**Asked for by the owner** (DECISIONS D56). Formulation, accuracy and timings: `docs/dev/CLUSTERED_POSTPROCESSING.md`.
+
+**What changed.** `Model2D.field_at`, `bz_axis`, `psi_at` and the field map evaluated every source at every
+point. From 20 000 points and 2e7 pairs (points x elements x images) they now cluster the field points: the
+sources far from a box of points are evaluated at a few nodes of the box and interpolated, the near ones are
+summed exactly as before. Both metrics, sheets and iron.
+
+| | direct | clustered |
+|---|---|---|
+| 250 000 points, 20 000 segments (Cartesian) | 30 s | 2.7 s |
+| 250 000 points, 20 000 bands (axisymmetric) | 188 s | 16 s |
+| a 45 000-point map with axisymmetric iron (596 edges), with its set-up | 7.3 s | 2.1 s |
+| 3D iron's reaction at 30 000 points (5414 boundary triangles) | 29 s | 0.2 s |
+
+(4 threads.) Also: the map's search for the triangle holding each grid point is a bucket search (2 ms instead
+of 12 s for 120 000 points and 13 110 triangles; it was the larger part of a fine map), and `Iron3D.field_at`
+goes through the iron's existing tree for many points.
+
+**What to know.**
+
+- **A default changed, at the level of 1e-8.** Above the threshold the results differ from the direct sum by
+  the interpolation error: `model.post_tol` = 1e-8 of the largest value (measured 1e-10 on grids, 3e-9 on
+  points in a line). `model.post_tol = None` gives the direct sum always; it is the reference the tests
+  compare with. Below the threshold nothing changed, bit for bit. Next to a conductor or the iron's surface
+  nothing is lost: near sources are summed by the same kernels as before.
+- **3D: `Iron3D.field_at` differs from before by 2e-7 of the largest field above 2e7 pairs** (the tree's
+  opening angle 0.05; `method="dense"` is the old path, `theta=` tightens it). `Model3D.field_at` uses it.
+- **The sources are not merged.** The cost is linear in the number of sources, about 1.7e4 node evaluations
+  each at 1e-8, whatever the number of points. So the gain is about (points) / 1.7e4: nothing for a few
+  thousand points, and nothing for few points against very many sources.
+- **A lower tolerance is cheaper**: 1e-6 costs about 0.6 of 1e-8.
+- **Not clustered:** `field_derivatives` in 2D (sources one by one), coils of segments in 3D, the 3D field
+  points themselves, and `Iron.B_points` / `A_points` called directly (they form the matrices: the reference).
+- **`FieldMap`'s budgets are unchanged**, so default maps are as fine as before; a map asked to be finer
+  (`budget=`, `budget_axi_iron=`, `n_max=`) is where the clustering shows.
+
 ## 0.115.3 (iron pieces that touch gave a wrong field, silently: now refused, or welded)
 
 **Found by a project that models a detector yoke** (0.115.0): two homogenised blocks side by side, each from

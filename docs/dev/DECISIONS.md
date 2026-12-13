@@ -1005,3 +1005,12 @@ want clustered post-processing".
   pair; on models with a few hundred sources that constant may matter more than the clustering.
 - **Order of work (this session's proposal, for the owner to change):** this first, then the filament cell for
   transport current at low field (`ANISOTROPIC_SHEET.md` section 16), then h-p stages B and C (D54).
+- **The owner (2026-12-13): "go ahead with the clustered post-processing".**
+- **Built (0.116.0, `CLUSTERED_POSTPROCESSING.md`):** in 2D the FIELD POINTS are clustered (boxes of points, far
+  sources interpolated per box, near ones exact), because maps have more points than sources; the sources are
+  not merged, and the note says what that leaves. In 3D the iron's reaction at many points goes through its
+  existing tree. 250 000 points on 20 000 sources: 11 to 12 times faster at 1e-8.
+- **Decided here, for the owner to overrule:** the clustered path is the default from 20 000 points and 2e7
+  pairs, at `post_tol` = 1e-8, so default results above that size change at that level (and the 3D iron's at
+  2e-7). `post_tol = None` and `method="dense"` restore the direct sums. No operator is stored for maps.
+- **Open, if a case needs it:** merging the sources too (a dual scheme), for many sources against few points.

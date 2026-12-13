@@ -82,6 +82,14 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-28 | 2D compressed path, 14 T block coil with yoke, the width of the near field the preconditioner factorises (H-matrix leaf 64 / 128 / 256), 4 threads, machine idle (`docs/dev/profile_2d/time_compress.py lines=5|15 ne=40 leaf=...`) | Mac (ARM) | not applicable | 15 200 unknowns, 10 steps: 83 / 196 / 98 s (44.5 / 24.8 / 20.8 GMRES per Newton system). 45 600 unknowns, 2 steps: 260 / 218 / 392 s (209 / 128 / 85) | at best 1.19 (45 600, leaf 128); 0.4 to 0.85 elsewhere | fewer iterations, dearer factorisations and solves: the default stays. KNOWN_ISSUES 0.48.0 |
 
 
+## Clustered post-processing (2026-12-13, 0.116.0; D56)
+
+The table, the cost per pair and the count of kernel evaluations are in `CLUSTERED_POSTPROCESSING.md` section 6
+(MacBook Pro M5 Pro, 4 threads). In short, direct against clustered at 1e-8: 250 000 points on 20 000 sources
+30.1 s -> 2.7 s (Cartesian) and 188 s -> 16.2 s (axisymmetric); a 45 000-point map with axisymmetric iron 7.3 s
+-> 2.1 s; a map's triangle search 12.1 s -> 0.002 s; the 3D iron at 30 000 points 29.4 s -> 0.2 s. No old code
+to compare with: the research code formed the points x elements matrices.
+
 ## A field map with axisymmetric iron without its matrices (2026-12-13, 0.115.2)
 
 `FieldMap` on a coil in a barrel with two end plates, 596 interface edges, MacBook Pro M5 Pro, 4 threads.

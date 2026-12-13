@@ -368,6 +368,46 @@ def _band_psi(pz, pr, z1, r1, z2, r2, Lf, dist, order, near_fac, GX, GW, CS):
     return out
 
 
+@nb.njit(cache=True, error_model="numpy")
+def _axi_pair(z, r, z1, r1, z2, r2, order, graded, near_fac, want_b, psi_order, GX, GW, CS, GS, OHI, ON):
+    """(Bz, Br, psi) per unit density and mu0 of one band at one point: the near splits within near_fac band
+    lengths, the graded Gauss order beyond."""
+    Lf = np.hypot(z2 - z1, r2 - r1)
+    dist = _seg_dist(z, r, z1, r1, z2, r2)
+    fz = fr = fp = 0.0
+    q = min(dist, r + min(r1, r2)) / Lf  # distance to the band or to its image in the axis, in band lengths
+    far = graded and q > near_fac
+    n = 0
+    if far:
+        n = ON[len(ON) - 1]
+        for t in range(len(OHI)):
+            if q <= OHI[t]:
+                n = ON[t]
+                break
+    if want_b:
+        if not far:
+            fz, fr = _band_field(z, r, z1, r1, z2, r2, Lf, dist, order, near_fac, GX, GW, CS, GS)
+        else:
+            nn = min(order, n)
+            for j in range(nn):
+                vj, wj = GX[nn, j], GW[nn, j]
+                gz, gr = _ring_b(r1 + vj * (r2 - r1), z1 + vj * (z2 - z1), r, z, CS, GS)
+                fz += wj * gz
+                fr += wj * gr
+            fz *= Lf
+            fr *= Lf
+    if psi_order > 0:
+        if not far:
+            fp = _band_psi(z, r, z1, r1, z2, r2, Lf, dist, psi_order, near_fac, GX, GW, CS)
+        else:
+            nn = min(psi_order, n)
+            for j in range(nn):
+                vj, wj = GX[nn, j], GW[nn, j]
+                fp += wj * _m_ring(r1 + vj * (r2 - r1), r, z - (z1 + vj * (z2 - z1)), CS)
+            fp *= Lf / TWO_PI
+    return fz, fr, fp
+
+
 @nb.njit(parallel=True, cache=True, error_model="numpy")
 def _axi_sum(pz, pr, S, sg, K, order, graded, near_fac, want_b, psi_order, GX, GW, CS, GS, OHI, ON, Bz, Br, Psi):
     nim, ne, nf = S.shape[0], S.shape[1], K.shape[1]
@@ -379,40 +419,7 @@ def _axi_sum(pz, pr, S, sg, K, order, graded, near_fac, want_b, psi_order, GX, G
         for m in range(nim):
             s = sg[m]
             for e in range(ne):
-                z1, r1, z2, r2 = S[m, e, 0], S[m, e, 1], S[m, e, 2], S[m, e, 3]
-                Lf = np.hypot(z2 - z1, r2 - r1)
-                dist = _seg_dist(z, r, z1, r1, z2, r2)
-                fz = fr = fp = 0.0
-                q = min(dist, r + min(r1, r2)) / Lf  # distance to the band or to its image in the axis, in band lengths
-                far = graded and q > near_fac
-                n = 0
-                if far:
-                    n = ON[len(ON) - 1]
-                    for t in range(len(OHI)):
-                        if q <= OHI[t]:
-                            n = ON[t]
-                            break
-                if want_b:
-                    if not far:
-                        fz, fr = _band_field(z, r, z1, r1, z2, r2, Lf, dist, order, near_fac, GX, GW, CS, GS)
-                    else:
-                        nn = min(order, n)
-                        for j in range(nn):
-                            vj, wj = GX[nn, j], GW[nn, j]
-                            gz, gr = _ring_b(r1 + vj * (r2 - r1), z1 + vj * (z2 - z1), r, z, CS, GS)
-                            fz += wj * gz
-                            fr += wj * gr
-                        fz *= Lf
-                        fr *= Lf
-                if psi_order > 0:
-                    if not far:
-                        fp = _band_psi(z, r, z1, r1, z2, r2, Lf, dist, psi_order, near_fac, GX, GW, CS)
-                    else:
-                        nn = min(psi_order, n)
-                        for j in range(nn):
-                            vj, wj = GX[nn, j], GW[nn, j]
-                            fp += wj * _m_ring(r1 + vj * (r2 - r1), r, z - (z1 + vj * (z2 - z1)), CS)
-                        fp *= Lf / TWO_PI
+                fz, fr, fp = _axi_pair(z, r, S[m, e, 0], S[m, e, 1], S[m, e, 2], S[m, e, 3], order, graded, near_fac, want_b, psi_order, GX, GW, CS, GS, OHI, ON)
                 for k in range(nf):
                     c = s * K[e, k]
                     bz[k] += c * fz
@@ -449,13 +456,51 @@ def axi_field(pz, pr, F, K, images=None, order=8, graded=True, near_fac=2.0, fie
 
 
 # ------------------------------------------------------------------- the iron's reaction, axisymmetric (0.98.0)
+@nb.njit(cache=True, inline="always", error_model="numpy")
+def _iron_axi_is_near(z, r, z1, r1, z2, r2, near_fac):
+    """Whether the pair goes to ``ring.dl_linear_axi`` (within near_fac edge lengths, or the point on the axis)."""
+    L = np.hypot(z2 - z1, r2 - r1)
+    d = _seg_dist(z, r, z1, r1, z2, r2)
+    return d <= near_fac * L or r <= 1e-6 * max(d, 1e-3 * L)
+
+
+@nb.njit(cache=True, error_model="numpy")
+def _iron_axi_dl_pair(z, r, z1, r1, z2, r2, nz, nr, order, GX, GW, CS, GS, want_b, want_psi):
+    """The far double layer of one edge at one point, for its two shape functions: the field (s1z, s1r, s2z,
+    s2r) and the potential (p1, p2). Field: Gauss along the edge of (1 / r_y) d/dn_y of the ring's field, the
+    normal derivative a four-point central difference with step 2e-3 of the smaller of distance and edge
+    (truncation (h / d)^4 = 2e-11, rounding 1e-13). Potential: n_r B_z - n_z B_r of the ring AT THE POINT, seen
+    from the edge (the kernel's symmetry)."""
+    L = np.hypot(z2 - z1, r2 - r1)
+    d = _seg_dist(z, r, z1, r1, z2, r2)
+    h = 2e-3 * min(d, L)
+    s1z = s1r = s2z = s2r = p1 = p2 = 0.0
+    for g in range(order):
+        t = GX[order, g]
+        zy, ry = z1 + t * (z2 - z1), r1 + t * (r2 - r1)
+        if want_b:
+            pzb, prb = _ring_b(ry + h * nr, zy + h * nz, r, z, CS, GS)
+            mzb, mrb = _ring_b(ry - h * nr, zy - h * nz, r, z, CS, GS)
+            pz2, pr2 = _ring_b(ry + 2.0 * h * nr, zy + 2.0 * h * nz, r, z, CS, GS)
+            mz2, mr2 = _ring_b(ry - 2.0 * h * nr, zy - 2.0 * h * nz, r, z, CS, GS)
+            w = GW[order, g] * L / (ry * 12.0 * h)
+            dz_, dr_ = w * (8.0 * (pzb - mzb) - (pz2 - mz2)), w * (8.0 * (prb - mrb) - (pr2 - mr2))
+            s1z += (1.0 - t) * dz_
+            s1r += (1.0 - t) * dr_
+            s2z += t * dz_
+            s2r += t * dr_
+        if want_psi:
+            bz, br = _ring_b(r, z, ry, zy, CS, GS)
+            w = GW[order, g] * L * (nr * bz - nz * br)
+            p1 += (1.0 - t) * w
+            p2 += t * w
+    return s1z, s1r, s2z, s2r, p1, p2
+
+
 @nb.njit(parallel=True, cache=True, error_model="numpy")
 def _iron_axi_far(pz, pr, S, N, sg, A1, A2, near_fac, order, GX, GW, CS, GS, Bz, Br, nnear):
-    """The double layer's field at the points from every edge that is FAR (further than near_fac edge lengths,
-    the point off the axis by more than 1e-6 of that distance): Gauss along the edge of the two shape functions
-    times (1 / r_y) d/dn_y of the ring's field, the normal derivative taken as a four-point central difference
-    of rings a step apart (the kernel is smooth there). The representation carries -A_k D_k. nnear[i]: how many
-    edge images were left out for point i."""
+    """The double layer's field at the points from every edge that is FAR (``_iron_axi_is_near``); the
+    representation carries -A_k D_k. nnear[i]: how many edge images were left out for point i."""
     n, nm, ne = len(pz), S.shape[0], S.shape[1]
     for i in nb.prange(n):
         bz = 0.0
@@ -464,30 +509,10 @@ def _iron_axi_far(pz, pr, S, N, sg, A1, A2, near_fac, order, GX, GW, CS, GS, Bz,
         for m in range(nm):
             for j in range(ne):
                 z1, r1, z2, r2 = S[m, j, 0], S[m, j, 1], S[m, j, 2], S[m, j, 3]
-                L = np.hypot(z2 - z1, r2 - r1)
-                d = _seg_dist(pz[i], pr[i], z1, r1, z2, r2)
-                if d <= near_fac * L or pr[i] <= 1e-6 * max(d, 1e-3 * L):
+                if _iron_axi_is_near(pz[i], pr[i], z1, r1, z2, r2, near_fac):
                     cnt += 1
                     continue
-                nz, nr = N[m, j, 0], N[m, j, 1]
-                # the normal derivative by the four-point central difference, step 2e-3 of the smaller of the
-                # distance and the edge: truncation (h / d)^4 = 2e-11, rounding 1e-13 (with two points and 1e-4 the
-                # field was 1e-9 off, more than the map and the point evaluation are asked to agree to)
-                h = 2e-3 * min(d, L)
-                s1z = s1r = s2z = s2r = 0.0
-                for g in range(order):
-                    t = GX[order, g]
-                    zy, ry = z1 + t * (z2 - z1), r1 + t * (r2 - r1)
-                    pzb, prb = _ring_b(ry + h * nr, zy + h * nz, pr[i], pz[i], CS, GS)
-                    mzb, mrb = _ring_b(ry - h * nr, zy - h * nz, pr[i], pz[i], CS, GS)
-                    pz2, pr2 = _ring_b(ry + 2.0 * h * nr, zy + 2.0 * h * nz, pr[i], pz[i], CS, GS)
-                    mz2, mr2 = _ring_b(ry - 2.0 * h * nr, zy - 2.0 * h * nz, pr[i], pz[i], CS, GS)
-                    w = GW[order, g] * L / (ry * 12.0 * h)
-                    dz_, dr_ = w * (8.0 * (pzb - mzb) - (pz2 - mz2)), w * (8.0 * (prb - mrb) - (pr2 - mr2))
-                    s1z += (1.0 - t) * dz_
-                    s1r += (1.0 - t) * dr_
-                    s2z += t * dz_
-                    s2r += t * dr_
+                s1z, s1r, s2z, s2r, _, _ = _iron_axi_dl_pair(pz[i], pr[i], z1, r1, z2, r2, N[m, j, 0], N[m, j, 1], order, GX, GW, CS, GS, True, False)
                 bz -= sg[m] * (A1[j] * s1z + A2[j] * s2z)
                 br -= sg[m] * (A1[j] * s1r + A2[j] * s2r)
         Bz[i] += bz
@@ -559,12 +584,7 @@ def iron_axi_field(fe, st, pz, pr, near_fac=2.5, order=8):
 # ------------------------------------------------------------------- the iron's reaction potential, axisymmetric (0.115.1)
 @nb.njit(parallel=True, cache=True, error_model="numpy")
 def _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, near_fac, order, GX, GW, CS, GS, Psi, nnear):
-    """The double layer's potential psi at the points from every edge that is FAR (``_iron_axi_far``'s rule):
-    Gauss along the edge of the two shape functions times (1 / r_y) d/dn_y of G = m_ring / 2 pi. G is symmetric
-    in its two rings, so its gradient with respect to the SOURCE ring is the field at the source of a ring at
-    the field point: (1 / r_y) dG/dr_y = B_z, (1 / r_y) dG/dz_y = -B_r, hence the kernel n_r B_z - n_z B_r with
-    one evaluation of the ring's field per Gauss point (0.115.1 differenced m_ring at four points instead).
-    The representation carries -A_k D_k."""
+    """The double layer's potential psi at the points from every edge that is FAR (``_iron_axi_dl_pair``)."""
     n, nm, ne = len(pz), S.shape[0], S.shape[1]
     for i in nb.prange(n):
         ps = 0.0
@@ -572,21 +592,11 @@ def _iron_axi_far_psi(pz, pr, S, N, sg, A1, A2, near_fac, order, GX, GW, CS, GS,
         for m in range(nm):
             for j in range(ne):
                 z1, r1, z2, r2 = S[m, j, 0], S[m, j, 1], S[m, j, 2], S[m, j, 3]
-                L = np.hypot(z2 - z1, r2 - r1)
-                d = _seg_dist(pz[i], pr[i], z1, r1, z2, r2)
-                if d <= near_fac * L or pr[i] <= 1e-6 * max(d, 1e-3 * L):
+                if _iron_axi_is_near(pz[i], pr[i], z1, r1, z2, r2, near_fac):
                     cnt += 1
                     continue
-                nz, nr = N[m, j, 0], N[m, j, 1]
-                s1 = s2 = 0.0
-                for g in range(order):
-                    t = GX[order, g]
-                    zy, ry = z1 + t * (z2 - z1), r1 + t * (r2 - r1)
-                    bz, br = _ring_b(pr[i], pz[i], ry, zy, CS, GS)  # the ring AT THE POINT, seen from the edge
-                    w = GW[order, g] * L * (nr * bz - nz * br)
-                    s1 += (1.0 - t) * w
-                    s2 += t * w
-                ps -= sg[m] * (A1[j] * s1 + A2[j] * s2)
+                _, _, _, _, p1, p2 = _iron_axi_dl_pair(pz[i], pr[i], z1, r1, z2, r2, N[m, j, 0], N[m, j, 1], order, GX, GW, CS, GS, False, True)
+                ps -= sg[m] * (A1[j] * p1 + A2[j] * p2)
         Psi[i] += ps
         nnear[i] = cnt
 

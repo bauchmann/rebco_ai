@@ -19,9 +19,69 @@ many again while building them: 107 553 points and 876 edges took a 16 GB machin
 import numba as nb
 import numpy as np
 
-from ..kernels import pointsum2d
-
 MU0 = 4e-7 * np.pi
+
+
+@nb.njit(cache=True)
+def _bucket(lo, hi, x0, y0, cw, nx, ny):
+    """Triangles by the cells of a grid that their bounding boxes touch: (ptr, idx), in rising triangle order."""
+    nt = len(lo)
+    cnt = np.zeros(nx * ny + 1, np.int64)
+    for pas in range(2):
+        if pas == 1:
+            for c in range(nx * ny):
+                cnt[c + 1] += cnt[c]
+            idx = np.empty(cnt[nx * ny], np.int64)
+            fill = cnt[:-1].copy()
+        for t in range(nt):
+            i0, i1 = max(int((lo[t, 0] - x0) / cw), 0), min(int((hi[t, 0] - x0) / cw), nx - 1)
+            j0, j1 = max(int((lo[t, 1] - y0) / cw), 0), min(int((hi[t, 1] - y0) / cw), ny - 1)
+            for i in range(i0, i1 + 1):
+                for j in range(j0, j1 + 1):
+                    if pas == 0:
+                        cnt[i * ny + j + 1] += 1
+                    else:
+                        idx[fill[i * ny + j]] = t
+                        fill[i * ny + j] += 1
+    return cnt, idx
+
+
+@nb.njit(parallel=True, cache=True)
+def _locate(px, py, X0, d1, d2, det, ptr, idx, x0, y0, cw, nx, ny, tri, bary):
+    for n in nb.prange(len(px)):
+        i, j = int((px[n] - x0) / cw), int((py[n] - y0) / cw)
+        if i < 0 or j < 0 or i >= nx or j >= ny:
+            continue
+        for q in range(ptr[i * ny + j], ptr[i * ny + j + 1]):
+            t = idx[q]
+            rx, ry = px[n] - X0[t, 0], py[n] - X0[t, 1]
+            u = (rx * d2[t, 1] - ry * d2[t, 0]) / det[t]
+            v = (d1[t, 0] * ry - d1[t, 1] * rx) / det[t]
+            if u >= -1e-9 and v >= -1e-9 and u + v <= 1.0 + 1e-9:
+                tri[n] = t  # the lowest index that holds the point, as the search over all triangles gave
+                bary[n, 0], bary[n, 1], bary[n, 2] = 1.0 - u - v, u, v
+                break
+
+
+def locate(px, py, p, tri):
+    """The triangle that holds each point (-1: none) and the point's barycentric coordinates in it, through a
+    grid of buckets: compiled, in threads, linear in points plus triangles. Until 0.115.3 this was points x
+    triangles in numpy, 25.6 s for 151 200 points and 21 860 triangles, more than the field itself."""
+    px, py = np.ascontiguousarray(px, float), np.ascontiguousarray(py, float)
+    X = np.asarray(p, float)[np.asarray(tri)]
+    d1, d2 = np.ascontiguousarray(X[:, 1] - X[:, 0]), np.ascontiguousarray(X[:, 2] - X[:, 0])
+    det = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+    lo, hi = X.min(axis=1), X.max(axis=1)
+    pad = 1e-6 * float((hi - lo).max())
+    lo, hi = lo - pad, hi + pad
+    x0, y0 = lo.min(axis=0)
+    span = hi.max(axis=0) - lo.min(axis=0)
+    cw = max(float(np.sqrt(span[0] * span[1] / max(len(tri), 1))), 1e-300)  # about one triangle per cell
+    nx, ny = int(span[0] / cw) + 1, int(span[1] / cw) + 1
+    ptr, idx = _bucket(lo, hi, x0, y0, cw, nx, ny)
+    out, bary = np.full(len(px), -1), np.zeros((len(px), 3))
+    _locate(px, py, np.ascontiguousarray(X[:, 0]), d1, d2, det, ptr, idx, x0, y0, cw, nx, ny, out, bary)
+    return out, bary
 
 
 class FieldMap:
@@ -68,21 +128,7 @@ class FieldMap:
         # iron: which triangle holds each grid point (-1: air), and the reaction operators at the air points
         self.tri = np.full(n, -1)
         if fe is not None:
-            p, tri = fe.mesh.p, fe.mesh.tri
-            X0 = p[tri]
-            d1, d2 = X0[:, 1] - X0[:, 0], X0[:, 2] - X0[:, 0]
-            det = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
-            self.bary = np.zeros((n, 3))
-            for i0 in range(0, n, 256):
-                r0 = np.column_stack([px[i0 : i0 + 256], py[i0 : i0 + 256]])[:, None, :] - X0[None, :, 0, :]
-                u = (r0[..., 0] * d2[None, :, 1] - r0[..., 1] * d2[None, :, 0]) / det[None, :]
-                v = (d1[None, :, 0] * r0[..., 1] - d1[None, :, 1] * r0[..., 0]) / det[None, :]
-                inside = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1.0 + 1e-9)
-                hit = inside.any(axis=1)
-                k = inside.argmax(axis=1)
-                rows = np.nonzero(hit)[0]
-                self.tri[i0 + rows] = k[rows]
-                self.bary[i0 + rows] = np.column_stack([1.0 - u[rows, k[rows]] - v[rows, k[rows]], u[rows, k[rows]], v[rows, k[rows]]])
+            self.tri, self.bary = locate(px, py, fe.mesh.p, fe.mesh.tri)
             self.air = np.nonzero(self.tri < 0)[0]
 
     def evaluate(self, x, t=None, iron_state=None):
@@ -95,14 +141,13 @@ class FieldMap:
         m = self.model
         px, py = self.px, self.py
         K = np.column_stack([m.Dx @ x for _, x in states])  # (Ne, frames)
-        bx, by, A = (MU0 * f for f in m.metric.B_sum(px, py, m.E, m.images, K, potential=True))
+        bx, by, A = (MU0 * f for f in m.metric.B_sum(px, py, m.E, m.images, K, potential=True, tol=m.post_tol))
         out = []
         fe = m.iron
         sh = (self.ny, self.nx)
         if fe is not None:
             sts = [iron_states[k] if iron_states is not None and iron_states[k] is not None else m.iron_state(x, 0.0 if t is None else t) for k, (t, x) in enumerate(states)]
-            if not m.metric.axisym:
-                ix, iy, ia = pointsum2d.iron_cart_field(fe, sts, px[self.air], py[self.air], potential=True)
+            ix, iy, ia = m.iron_at_points(sts, px[self.air], py[self.air])  # direct, or clustered on a large map
         for k, (t, x) in enumerate(states):
             tt = 0.0 if t is None else t
             fx, fy, fa = bx[:, k], by[:, k], A[:, k]
@@ -114,15 +159,9 @@ class FieldMap:
                 fa = fa + m.metric.bem_pot(np.asarray(m.aext(tt, px, py), float), py)
             if fe is not None:
                 st = sts[k]
-                if m.metric.axisym:
-                    gz, gr = pointsum2d.iron_axi_field(fe, st, px[self.air], py[self.air])
-                    fx[self.air] += gz
-                    fy[self.air] += gr
-                    fa[self.air] += pointsum2d.iron_axi_psi(fe, st, px[self.air], py[self.air])
-                else:
-                    fx[self.air] += ix[:, k]
-                    fy[self.air] += iy[:, k]
-                    fa[self.air] += ia[:, k]
+                fx[self.air] += ix[:, k]
+                fy[self.air] += iy[:, k]
+                fa[self.air] += ia[:, k]
                 ins = np.nonzero(self.tri >= 0)[0]
                 bix, biy = fe.B_iron(st)
                 fx[ins], fy[ins] = bix[self.tri[ins]], biy[self.tri[ins]]  # total field: replaces, not adds

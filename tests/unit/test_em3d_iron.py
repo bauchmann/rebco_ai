@@ -293,3 +293,24 @@ def test_bodies_that_touch_with_nodes_of_their_own_are_refused():
         Iron3D(np.vstack([p1, p2]), np.vstack([t1, t2 + len(p1)]), BHCurve.linear(100.0))
     p, t = box_tets(np.linspace(0.0, 0.2, 5), np.linspace(0.0, 0.1, 3), np.linspace(0.0, 0.1, 3))
     assert Iron3D(p, t, BHCurve.linear(100.0)).n_bodies == 1
+
+
+def test_field_at_many_points_goes_through_the_tree():
+    """``Iron3D.field_at``: up to 2e7 pairs of points and boundary unknowns the dense operator in chunks, above
+    it the tree (0.116.0; 29 s against 0.2 s for 30 000 points and 5414 boundary triangles). On a sphere with
+    1378 boundary triangles and 12 000 points outside it, the tree is within 1e-6 of the largest field of the
+    dense operator (measured 2e-7 at the default opening angle 0.05), "auto" is the tree there and the dense
+    operator on 100 points."""
+    fe = Iron3D(*delaunay_ball(R, n_shells=7), BHCurve.linear(500.0))
+    st = fe.solve(np.tile([2e3, 0.0, 1e4], (fe.nt, 1)))
+    rng = np.random.default_rng(0)
+    X = rng.standard_normal((12000, 3))
+    X = X / np.linalg.norm(X, axis=1)[:, None] * rng.uniform(1.02 * R, 5 * R, len(X))[:, None]
+    assert len(X) * (fe.nb + fe.nt) > 2e7
+    dense, tree, auto = fe.field_at(st, X[:3000], method="dense"), fe.field_at(st, X, method="tree"), fe.field_at(st, X)
+    big = np.abs(dense).max()
+    assert 0.0 < np.abs(tree[:3000] - dense).max() < 1e-6 * big
+    assert np.array_equal(auto, tree)
+    assert np.array_equal(fe.field_at(st, X[:100]), fe.field_at(st, X[:100], method="dense"))
+    with pytest.raises(ValueError, match="method"):
+        fe.field_at(st, X[:10], method="fast")

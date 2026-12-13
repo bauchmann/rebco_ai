@@ -1017,9 +1017,19 @@ class Iron3D:
         phiG, q = (state.psi[self.bnodes] + state.u).astype(D.dtype), state.q.astype(S_.dtype)
         return np.stack([D[k] @ phiG + S_[k] @ q for k in range(3)], axis=1).astype(float)
 
-    def field_at(self, state, X, chunk=2000):
-        """B (n, 3) in tesla of the iron's reaction at any points X in the air."""
+    def field_at(self, state, X, chunk=2000, method="auto", theta=0.05):
+        """B (n, 3) in tesla of the iron's reaction at any points X in the air.
+
+        method: "dense" is the dense operator, built and applied in chunks of points (the reference; points x
+        boundary in time: 29 s for 30 000 points and 5414 boundary triangles); "tree" is ``IronFieldTree`` with
+        the opening angle theta (0.2 s on that case, 1.8e-7 of the largest field from the dense one at theta =
+        0.05, 7e-6 at 0.1); "auto" (default since 0.116.0) the dense operator up to 2e7 pairs of points and
+        boundary unknowns, the tree above."""
+        if method not in ("auto", "dense", "tree"):
+            raise ValueError(f"method is 'auto', 'dense' or 'tree', not {method!r}")
         X = np.ascontiguousarray(X, float).reshape(-1, 3)
+        if method == "tree" or (method == "auto" and len(X) * (self.nb + self.nt) * len(self.images) > 2e7):
+            return IronFieldTree(self, X, theta=theta).field(state)
         out = np.zeros_like(X)
         for i0 in range(0, len(X), chunk):
             out[i0 : i0 + chunk] = self.field_from(self.field_operator(X[i0 : i0 + chunk], dtype=np.float64), state)

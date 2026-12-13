@@ -45,7 +45,7 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from ..kernels import log2d, pointsum2d, ring
+from ..kernels import cluster2d, log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
 from ..linalg.factor import factorize
 from ..linalg.gmres import fgmres
@@ -84,9 +84,12 @@ class Cartesian:
     def B_block(self, px, py, Fj):
         return log2d.field_matrix(px, py, Fj)
 
-    def B_sum(self, px, py, E, images, K, potential=False):
+    def B_sum(self, px, py, E, images, K, potential=False, tol=None):
         """(Bx, By, A_z) per unit mu0 at points, of the densities K ((Ne,) or (Ne, columns)): ``B(...) @ K``
-        by the compiled parallel direct sum (``kernels.pointsum2d``), without the points x elements matrix."""
+        by the compiled parallel direct sum (``kernels.pointsum2d``), without the points x elements matrix.
+        tol: with a tolerance and enough points, by clustering the points instead (``kernels.cluster2d``)."""
+        if tol is not None and cluster2d.worth(np.size(px), len(E) * len(images)):
+            return cluster2d.cart_field(px, py, E, K, images=images, potential=potential, tol=tol)
         return pointsum2d.cart_field(px, py, E, K, images=images, potential=potential)
 
     def A_uniform(self, B1, B2, xc, yc):
@@ -147,10 +150,13 @@ class Axisymmetric:
     def B_block(self, px, py, Fj):
         return ring.field_matrix_axi(px, py, Fj, order=min(self.order, 8), graded=self.graded)
 
-    def B_sum(self, px, py, E, images, K, potential=False):
+    def B_sum(self, px, py, E, images, K, potential=False, tol=None):
         """(Bz, Br, psi) per unit mu0 at points, of the densities K ((Ne,) or (Ne, columns)): ``B(...) @ K`` and
         ``ring.psi_points_axi(...) @ K`` by the compiled parallel direct sum (``kernels.pointsum2d``), without
-        the points x elements matrices."""
+        the points x elements matrices. tol: with a tolerance and enough points, by clustering the points
+        instead (``kernels.cluster2d``)."""
+        if tol is not None and cluster2d.worth(np.size(px), len(E) * len(ring.axi_terms(images))):
+            return cluster2d.axi_field(px, py, E, K, images=images, order=min(self.order, 8), graded=self.graded, psi=potential, tol=tol)
         return pointsum2d.axi_field(px, py, E, K, images=images, order=min(self.order, 8), graded=self.graded, psi=potential)
 
     def A_uniform(self, B1, B2, xc, yc):
@@ -325,6 +331,7 @@ class Model2D:
         self.Uinc = sp.csr_matrix((uv, (ui, uj)), shape=(self.N, ns))
         # ---------------------------------------------------------------- operators
         self.source_only = bool(source_only)
+        self.post_tol = 1e-8  # tolerance of the clustered post-processing sums (field_at, psi_at, field maps); None: always direct
         if self.source_only:
             field_ops, compress = False, None
         self.compressed = compress is not None
@@ -2219,25 +2226,19 @@ class Model2D:
         allowed (r = 0); there the field of ``aext`` is not added (it is formed as (1/r) d(r A)/dr). Inside the
         iron use ``iron.B_iron``.
 
-        The iron's part is compiled in both metrics (``pointsum2d.iron_cart_field``, ``iron_axi_field``).
-        The sheets' part is a compiled parallel direct sum over the elements (``kernels.pointsum2d``): no
-        matrix of points x elements is formed, and the cost is points x elements x images kernel evaluations
-        spread over numba's threads. For the field's derivatives, ``field_derivatives``."""
+        Sheets and iron are compiled sums (``kernels.pointsum2d``): no matrix of points x elements is formed.
+        Up to some 2e7 pairs (points x elements x images) the sum is direct. Beyond, with at least 20 000
+        points, the points are clustered and the far sources interpolated per box (``kernels.cluster2d``,
+        0.116.0), to the relative tolerance ``self.post_tol`` (1e-8 of the largest value; None: always the
+        direct sum, which is the reference). For the field's derivatives, ``field_derivatives``."""
         pz, pr = np.broadcast_arrays(np.atleast_1d(np.asarray(pz, float)), np.atleast_1d(np.asarray(pr, float)))
         shape = pz.shape
         pz, pr = pz.ravel(), pr.ravel()
-        b1, b2, _ = self.metric.B_sum(pz, pr, self.E, self.images, self.Dx @ x)
+        b1, b2, _ = self.metric.B_sum(pz, pr, self.E, self.images, self.Dx @ x, tol=self.post_tol)
         B1, B2 = MU0 * b1, MU0 * b2
         if self.iron is not None:
-            st = self._iron_for_post(x, t, iron_state)
-            if self.metric.axisym:
-                # compiled since 0.98.0 (the far pairs in threads, the near ones by ring.dl_linear_axi); the points x
-                # edges matrices of ``Iron.B_points`` were 99.9 % of a field map with iron
-                bi1, bi2 = pointsum2d.iron_axi_field(self.iron, st, pz, pr)
-            else:
-                bi1, bi2, _ = pointsum2d.iron_cart_field(self.iron, [st], pz, pr)
-                bi1, bi2 = bi1[:, 0], bi2[:, 0]
-            B1, B2 = B1 + bi1, B2 + bi2
+            bi1, bi2, _ = self.iron_at_points([self._iron_for_post(x, t, iron_state)], pz, pr, potential=False)
+            B1, B2 = B1 + bi1[:, 0], B2 + bi2[:, 0]
         if t is not None:
             if self.Bext is not None:
                 e1, e2 = self.Bext(t)
@@ -2257,6 +2258,25 @@ class Model2D:
                 B1 = B1 + (A(pz, pr + d) - A(pz, pr - d)) / (2 * d)
                 B2 = B2 - (A(pz + d, pr) - A(pz - d, pr)) / (2 * d)
         return B1.reshape(shape), B2.reshape(shape)
+
+    def iron_at_points(self, states, px, py, field=True, potential=True):
+        """The iron's reaction at points in the air for several iron states: (B1, B2, potential), each
+        (points, states); what is not asked for is zero. Direct compiled sums, or clustered beyond some 2e7
+        pairs (``field_at``; ``self.post_tol``)."""
+        fe = self.iron
+        px, py = np.ascontiguousarray(px, float).ravel(), np.ascontiguousarray(py, float).ravel()
+        if self.post_tol is not None and cluster2d.worth(len(px), fe.Nb * len(fe._maps)):
+            f = cluster2d.iron_axi_field if self.metric.axisym else cluster2d.iron_cart_field
+            return f(fe, states, px, py, field, potential, tol=self.post_tol)
+        if not self.metric.axisym:
+            return pointsum2d.iron_cart_field(fe, states, px, py, field=field, potential=potential)
+        out = np.zeros((3, len(px), len(states)))
+        for k, st in enumerate(states):
+            if field:
+                out[0, :, k], out[1, :, k] = pointsum2d.iron_axi_field(fe, st, px, py)
+            if potential:
+                out[2, :, k] = pointsum2d.iron_axi_psi(fe, st, px, py)
+        return out[0], out[1], out[2]
 
     def field_derivatives(self, x, px, py, order=8, t=None, iron_state=None, **kw):
         """B and all its spatial derivatives to ``order`` at the points (px, py) in the air, exact derivatives of
@@ -2289,11 +2309,11 @@ class Model2D:
         0.115.1; ``Iron.A_points`` forms the points x edges matrices and was 60 times slower on a field-line map)."""
         self._require_axi("psi_at")
         pz, pr = np.broadcast_arrays(np.atleast_1d(np.asarray(pz, float)), np.atleast_1d(np.asarray(pr, float)))
-        psi = MU0 * self.metric.B_sum(pz.ravel(), pr.ravel(), self.E, self.images, self.Dx @ x, potential=True)[2]
+        psi = MU0 * self.metric.B_sum(pz.ravel(), pr.ravel(), self.E, self.images, self.Dx @ x, potential=True, tol=self.post_tol)[2]
         if self.iron is not None:
             if iron_state is None and (self.Bext is not None or self.aext is not None):
                 raise ValueError("psi_at with iron and an applied field: give iron_state (model.iron_state(x, t))")
-            psi = psi + pointsum2d.iron_axi_psi(self.iron, iron_state if iron_state is not None else self.iron_state(x), pz.ravel(), pr.ravel())
+            psi = psi + self.iron_at_points([iron_state if iron_state is not None else self.iron_state(x)], pz.ravel(), pr.ravel(), field=False)[2][:, 0]
         return psi.reshape(pz.shape)
 
     def moment_z(self, x):

@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.115.3"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.116.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -490,7 +490,7 @@ nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_I
 - **The B-H curve is yours.** None is shipped. `BHCurve(B, H, source=...)`, `BHCurve.from_file(...)`,
   `BHCurve.linear(mu_r)`. `pack` folds a lamination packing factor into the curve. Give the table up to the
   fields of the run: above its last point the curve is not on the slope of free space (KNOWN_ISSUES 0.115.0).
-- **Iron in plates or rods, with the flux not along them** (0.115.3): the packing factor is right only ALONG
+- **Iron in plates or rods, with the flux not along them** (0.116.0): the packing factor is right only ALONG
   the iron. Use a homogenised law, in `Iron` and in `Iron3D` alike:
 
   ```python
@@ -507,6 +507,9 @@ nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_I
   isotropic in the plane: a plain `BHCurve` with `pack=`. What the laws leave out, and how far the isotropic
   packing factor is off across plates (62 %): KNOWN_ISSUES 0.115.0.
 - **The applied field reaches the iron** (`Bext`, `aext`). With one, `field_at` needs the time `t`.
+- **Many points** (0.116.0): `field_at`, `psi_at` and field maps cluster the points from 20 000 points and 2e7
+  pairs up, to `model.post_tol` = 1e-8 of the largest value; `model.post_tol = None` forces the direct sum,
+  `1e-6` is faster. A finer map than the default: `FieldMap(model, n_max=..., budget=1e15, budget_axi_iron=1e15)`.
 - **No sheet may lie inside the iron**; the model refuses it.
 - **Cost.** The iron is solved to convergence at every residual evaluation of the sheet solver. On the 14 T
   block-coil benchmark (4560 unknowns, 1200 iron nodes) that is included in the timings of `PERFORMANCE.md`.
