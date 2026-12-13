@@ -33,6 +33,14 @@ Things that are expensive to rediscover (from the research code's notes):
     (+-35 % on a test ball while psi was right to 1e-3). Read iron fields a few elements off the axis.
   * A lamination packing factor folds into the B-H curve (``materials.bh.BHCurve.from_file(pack=...)``).
 
+Anisotropic iron (0.115.0, ``docs/dev/ANISOTROPIC_IRON.md``). A region's law may be a
+``materials.bh.AnisotropicBH``: H = h_along(B . e) e + nu_across(B . t) t with a unit axis e per triangle (at
+its centroid) and t at right angles to it in the plane. With b_k = (dN_k/dy, -dN_k/dx) (times 1/rbar in the
+axisymmetric metric) the field of the shape function N_k, the element's residual is w b_k . H(B) and its
+tangent w b_k . (dH/dB) b_l, with w the element's weight; for an isotropic curve that is the expression above.
+The tangent is symmetric. The state's ``nu`` holds the secant reluctivity along the axis on such triangles and
+``nu_across`` the one across it (equal to ``nu`` on all others).
+
 Permanent magnets (not in the research code). A region of the mesh may be a ``materials.bh.PermanentMagnet``:
 H = nu (B - Br) with the remanence vector Br and the recoil reluctivity nu = 1 / (mu0 mu_r). Tangential H is
 continuous across the magnet's surface as across iron's, so the weak form gains one known term,
@@ -58,9 +66,9 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from ..kernels import log2d, ring
-from ..materials.bh import MU0, NU0, BHCurve, PermanentMagnet
+from ..materials.bh import MU0, NU0, AnisotropicBH, BHCurve, PermanentMagnet
 
-__all__ = ["BHCurve", "Iron", "IronAxisymmetric", "IronCartesian", "IronMesh", "PermanentMagnet", "axi_ball_mesh", "axi_torus_mesh", "cut_face_tie", "disc_mesh", "sector_mesh"]
+__all__ = ["AnisotropicBH", "BHCurve", "Iron", "IronAxisymmetric", "IronCartesian", "IronMesh", "PermanentMagnet", "axi_ball_mesh", "axi_torus_mesh", "cut_face_tie", "disc_mesh", "sector_mesh"]
 
 
 def _f4(f1, f2):
@@ -320,7 +328,7 @@ def cut_face_tie(p, master, slave, maps):
 class Iron:
     """FEM-BEM iron coupled to a ``Model2D``: ``Model2D(..., iron=Iron(mesh, bh, metric=...))``.
     mesh: ``IronMesh``; bh: a ``materials.bh.BHCurve``, or {region: law} for a mesh with regions, where a law is
-    a ``BHCurve`` or a ``PermanentMagnet``; images: the images of the iron (default, and what D23 asks for: the
+    a ``BHCurve``, an ``AnisotropicBH`` or a ``PermanentMagnet``; images: the images of the iron (default, and what D23 asks for: the
     model's), mirrors or the rotations of a sector (then iron that reaches the sector's edge needs
     ``IronMesh(cut=...)``: ``cut_face_tie``);
     metric: "cart", "axi" or an instance; tol: Newton tolerance on the potential, relative to the source.
@@ -349,6 +357,7 @@ class Iron:
         self.metric = metric
         self.images = images
         self.state = None
+        self.aniso = []
         self._lin_cache = None
         self._BAf = None
         self.stats = dict(solves=0, newton=0, damped=0, linearizations=0, unconverged=0)
@@ -398,6 +407,13 @@ class Iron:
         for r in self.magnet_regions:
             el = self.rsel[r]
             self.Brem[el] = self.laws[r].remanence(cen[el, 0], cen[el, 1])
+        # anisotropic regions: the unit axis per triangle, and the shape functions' fields b_k (Nt, 3, 2)
+        self.aniso = []
+        for r, law in self.laws.items():
+            if isinstance(law, AnisotropicBH):
+                el = self.rsel[r]
+                s_ = np.sqrt(self.rs2[el])[:, None, None]
+                self.aniso.append((law, el, law.axes(cen[el]), s_ * np.stack([self.grad[el][:, :, 1], -self.grad[el][:, :, 0]], axis=-1)))
         self.fpm = np.zeros(Np)
         if self.magnet_regions:
             nu0, _ = self._nu(np.zeros(len(tri)))
@@ -546,12 +562,17 @@ class Iron:
     # ----------------------------------------------------------------------------- FEM assembly
     def _nu(self, b2):
         """nu and d nu / d(b2) per triangle, each from the law of its region."""
-        if len(self.laws) == 1:
+        if len(self.laws) == 1 and not self.aniso:
             return self.bh.nu_of(b2)
-        nu, dnu = np.empty(len(b2)), np.empty(len(b2))
+        nu, dnu = np.zeros(len(b2)), np.zeros(len(b2))
         for r, law in self.laws.items():
-            nu[self.rsel[r]], dnu[self.rsel[r]] = law.nu_of(b2[self.rsel[r]])
+            if not isinstance(law, AnisotropicBH):  # those triangles are filled in by ``_fem``
+                nu[self.rsel[r]], dnu[self.rsel[r]] = law.nu_of(b2[self.rsel[r]])
         return nu, dnu
+
+    def _B(self, gA):
+        s = np.sqrt(self.rs2)
+        return np.column_stack([gA[:, 1] * s, -gA[:, 0] * s])
 
     def _fem(self, A):
         """Residual contribution and Jacobian (sparse, all nodes), grad A, nu and |B|^2 per triangle. The
@@ -565,6 +586,17 @@ class Iron:
         aw = (self.area * self.fw)[:, None, None]
         Kloc = aw * (nu[:, None, None] * gg)
         Jloc = Kloc + aw * (2.0 * (dnu * self.rs2)[:, None, None] * aN[:, :, None] * aN[:, None, :])
+        self._nu_across = nu
+        if self.aniso:
+            B = self._B(gA)
+            nu, self._nu_across = nu.copy(), nu.copy()
+            for law, el, e, bk in self.aniso:
+                _, S, D = law.H_of_B(B[el], e)
+                w = (self.area[el] * self.fw[el] / self.rs2[el])[:, None, None]
+                Kloc[el] = w * np.einsum("tki,tij,tlj->tkl", bk, S, bk)
+                Jloc[el] = w * np.einsum("tki,tij,tlj->tkl", bk, D, bk)
+                t = np.column_stack([-e[:, 1], e[:, 0]])
+                nu[el], self._nu_across[el] = np.einsum("ti,tij,tj->t", e, S, e), np.einsum("ti,tij,tj->t", t, S, t)
         Np = len(self.mesh.p)
         r = np.zeros(Np)
         np.add.at(r, self.mesh.tri, np.einsum("tkl,tl->tk", Kloc, At))
@@ -614,7 +646,7 @@ class Iron:
 
         def resid(A_, q_):
             r, Jm, _, nu, b2 = self._fem(A_)
-            return reduce(r - fpm + self.Mq @ q_), NU0 * (self.BA @ A_[self.gnodes] - self.V @ q_ - As), Jm, nu, b2
+            return reduce(r - fpm + self.Mq @ q_), NU0 * (self.BA @ A_[self.gnodes] - self.V @ q_ - As), Jm, (nu, self._nu_across), b2
 
         # Plain Newton first, as the research code: it converges in a few iterations except deep in saturation,
         # where the kinks of a B-H curve make full steps overshoot for good. If it has not converged after
@@ -623,7 +655,7 @@ class Iron:
         plain, nit, converged = 12, 0, False
         for damp in (False, True):
             A, q = A0.copy(), q0.copy()
-            r1, r2, Jm, nu, b2 = resid(A, q)
+            r1, r2, Jm, nus, b2 = resid(A, q)
             f0 = np.sqrt(r1 @ r1 + r2 @ r2)
             for it in range(maxit if damp else min(plain, maxit)):
                 nit += 1
@@ -638,7 +670,7 @@ class Iron:
                         At = A.copy()
                         At[fr] += lam * d[:nf]
                     qt = q + lam * d[nf : nf + Nb]
-                    r1, r2, Jm, nu, b2 = resid(At, qt)
+                    r1, r2, Jm, nus, b2 = resid(At, qt)
                     ft = np.sqrt(r1 @ r1 + r2 @ r2)
                     if not damp or ft <= (1.0 - 1e-4 * lam) * f0 or ls == 9:
                         break
@@ -654,7 +686,7 @@ class Iron:
         self.stats["solves"] += 1
         self.stats["newton"] += it + 1
         self.stats["unconverged"] += not converged
-        return dict(A=A, q=q, c=0.0, As=As, nu=nu, b2=b2, lu=lu, its=it + 1, converged=converged, magnet=float(magnet))
+        return dict(A=A, q=q, c=0.0, As=As, nu=nus[0], nu_across=nus[1], b2=b2, lu=lu, its=it + 1, converged=converged, magnet=float(magnet))
 
     # ----------------------------------------------------------------------------- outputs
     def Ar_sheets(self, st):
@@ -688,15 +720,15 @@ class Iron:
     def B_iron(self, st):
         """Total field per iron triangle, (Bx, By) or (Bz, Br), from the P1 potential. In axisymmetry this is
         first order and unreliable on triangles touching the axis (see the module text)."""
-        gA = np.einsum("tk,tki->ti", st["A"][self.mesh.tri], self.grad)
-        s = np.sqrt(self.rs2)
-        return gA[:, 1] * s, -gA[:, 0] * s
+        B = self._B(np.einsum("tk,tki->ti", st["A"][self.mesh.tri], self.grad))
+        return B[:, 0], B[:, 1]
 
     def linearization(self, st, rel_change=0.02):
         """dA_r/dK = U W with W = S (sources at the collocation points) and U = R Z, Z = d[A_Gamma, q]/dA_s.
         Recomputed when nu in the iron has changed by more than ``rel_change`` since the last evaluation."""
         c = self._lin_cache
-        if c is not None and np.max(np.abs(st["nu"] - c[0]) / c[0]) < rel_change:
+        nus = np.concatenate([st["nu"], st["nu_across"]]) if self.aniso else st["nu"]
+        if c is not None and np.max(np.abs(nus - c[0]) / c[0]) < rel_change:
             return c[1], c[2]
         rhs = np.zeros((self.nf + self.Nb, self.Nb))
         rhs[self.nf : self.nf + self.Nb] = NU0 * np.eye(self.Nb)
@@ -709,15 +741,20 @@ class Iron:
             ok = gfree >= 0
             dAg[ok] = Z[gfree[ok]]
         U = self.Rq @ Z[self.nf : self.nf + self.Nb] + self.RA @ dAg
-        self._lin_cache = (st["nu"].copy(), U, self.S)
+        self._lin_cache = (nus.copy(), U, self.S)
         self.stats["linearizations"] += 1
         return U, self.S
 
     def H_iron(self, st):
-        """H per triangle (A/m), (Hx, Hy) or (Hz, Hr): nu B in iron, nu (B - Br) in a magnet."""
+        """H per triangle (A/m), (Hx, Hy) or (Hz, Hr): nu B in iron, nu (B - Br) in a magnet, the law's own H in
+        anisotropic iron."""
         bx, by = self.B_iron(st)
         f = st.get("magnet", 1.0)
-        return st["nu"] * (bx - f * self.Brem[:, 0]), st["nu"] * (by - f * self.Brem[:, 1])
+        hx, hy = st["nu"] * (bx - f * self.Brem[:, 0]), st["nu"] * (by - f * self.Brem[:, 1])
+        for law, el, e, _ in self.aniso:
+            H = law.H_of_B(np.column_stack([bx[el], by[el]]), e)[0]
+            hx[el], hy[el] = H[:, 0], H[:, 1]
+        return hx, hy
 
     def magnet_working_point(self, st):
         """Where each magnet region works: per region the components of B (T) and mu0 H (T) along the local
@@ -748,7 +785,13 @@ class Iron:
         W = 0.0
         for r, law in self.laws.items():
             el = self.rsel[r]
-            W += float(np.sum(self.tvol[el] * (law.w_of(b2[el]) - 0.5 * nu[el] * b2[el])))
+            if not isinstance(law, AnisotropicBH):
+                W += float(np.sum(self.tvol[el] * (law.w_of(b2[el]) - 0.5 * nu[el] * b2[el])))
+        if self.aniso:
+            bx, by = self.B_iron(st)
+            for law, el, e, _ in self.aniso:
+                B = np.column_stack([bx[el], by[el]])
+                W += float(np.sum(self.tvol[el] * (law.w_of(B, e) - 0.5 * np.einsum("ti,ti->t", law.H_of_B(B, e)[0], B))))
         if self.magnet_regions:
             f = st.get("magnet", 1.0)
             hx, hy = self.H_iron(st)

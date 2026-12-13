@@ -2025,13 +2025,8 @@ class Model2D:
                 seen.setdefault(id(law), (law, []))[1].append(r)
             for law, regs in list(seen.values())[:40]:
                 where = "" if len(fe.laws) == 1 else f", region{'s' if len(regs) > 1 else ''} {', '.join(str(r) for r in regs[:12])}"
-                rep.add_material(law, role=("permanent magnet" if regs[0] in fe.magnet_regions else "iron B-H curve") + where)
-                if law.points is not None:
-                    Bp = np.linspace(0.0, max(2.5, 1.1 * law.points[0][-1]), 300)
-                    rep.add_figure(f"Iron B-H curve as interpolated{where}", dict(data=[
-                        dict(type="scatter", mode="lines", x=law.H_of_B(Bp), y=Bp, name="nu(B^2) interpolant"),
-                        dict(type="scatter", mode="markers", x=law.points[1], y=law.points[0], name="given points")],
-                        layout=dict(xaxis=dict(title="H (A/m)", type="log"), yaxis=dict(title="B (T)"), height=420)))  # fmt: skip
+                two = hasattr(law, "along")  # an anisotropic law: one curve along its axis, one across
+                rep.add_material(law, role=("permanent magnet" if regs[0] in fe.magnet_regions else "anisotropic iron law" if two else "iron B-H curve") + where)
         rep.add_solver_settings(dict(
             formulation="thin conical bands revolved about the axis, stream function per band (K = dg/ds), Galerkin ring-kernel integral "
             "equation with the circumference 2 pi r as element weight; totals (V, H, J)" if axi

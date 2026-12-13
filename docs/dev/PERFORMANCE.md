@@ -82,6 +82,25 @@ not comparable (see the parent repo's CLAUDE.md on numba threading).
 | 2026-11-28 | 2D compressed path, 14 T block coil with yoke, the width of the near field the preconditioner factorises (H-matrix leaf 64 / 128 / 256), 4 threads, machine idle (`docs/dev/profile_2d/time_compress.py lines=5|15 ne=40 leaf=...`) | Mac (ARM) | not applicable | 15 200 unknowns, 10 steps: 83 / 196 / 98 s (44.5 / 24.8 / 20.8 GMRES per Newton system). 45 600 unknowns, 2 steps: 260 / 218 / 392 s (209 / 128 / 85) | at best 1.19 (45 600, leaf 128); 0.4 to 0.85 elsewhere | fewer iterations, dearer factorisations and solves: the default stays. KNOWN_ISSUES 0.48.0 |
 
 
+## Anisotropic iron laws (2026-12-13, 0.115.0)
+
+No old code to compare with: the research code had no such law. What the new laws cost against the isotropic
+curve on the same mesh, MacBook Pro M5 Pro, `NUMBA_NUM_THREADS=1`, a saturated body in an oblique field.
+
+| case | law | FEM assembly per Newton iteration | whole solve | Newton iterations |
+|---|---|---|---|---|
+| 3D ball, 48 870 tetrahedra, dense boundary elements | isotropic packed curve | 45 ms | 9.9 s | 12 |
+| | separable (`AnisotropicBH`) | 71 ms | 8.1 s | 9 |
+| | plates (`LaminatedBH`) | 85 ms | 8.5 s | 10 |
+| 2D disc, 28 560 triangles | isotropic packed curve | 6.5 ms | 0.33 s | 6 |
+| | separable | 17 ms | 0.33 s | 5 |
+| | plates | 37 ms | 0.44 s | 5 |
+
+The general assembly (B and dB/dH per element) is 1.6 to 1.9 times the scalar one in 3D and 2.7 to 5.7 times
+in 2D, the plates' law the dearer for its scalar equation per element (a bracketed Newton iteration over all
+elements at once). The assembly is a small part of a solve, which is no slower in 3D and 1.3 times in 2D at
+most. One isotropic curve everywhere takes the scalar assembly as before.
+
 ## Vectors resident on the GPU, and a fused GPU product (2026-11-30, 0.93.0; runtime audit R5)
 
 With `compress=dict(device="gpu")` until now only the far-field H-matrix product ran on the GPU. Each product sent

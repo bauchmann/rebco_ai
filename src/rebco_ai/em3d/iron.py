@@ -50,6 +50,13 @@ Why not a magnetisation (volume-integral) method: one scalar per node against th
 accuracy at high permeability (the same error at mu_r = 5000 as at 100; steels sit at 1e3 to 5e3 between 0.5
 and 2 T, where the volume-integral operator is ill-conditioned).
 
+Anisotropic iron and several laws (0.115.0, ``docs/dev/ANISOTROPIC_IRON.md``). ``bh`` may be a
+``materials.bh.AnisotropicBH``, B = b_along(H . e) e + mu_across(|H_perp|) H_perp with a unit axis e per
+tetrahedron (at its centroid), or {region: law} with an integer ``region`` per tetrahedron. The weak form is
+then written with B itself, -int B(H) . grad w, and its tangent with dB/dH: int grad w . (dB/dH) grad psi. The
+law is the gradient of a co-energy, so dB/dH is symmetric and positive definite and the interior block stays
+what the Cholesky factorisation of the compressed path needs.
+
 Ported from ``striation/iron3d.py`` of the research code. Different here: the kernels are compiled and assemble
 row by row (the research code's built arrays of (points, triangles, 3) and needed several GB of scratch for a
 400 MB result); the field's gradient is taken analytically for the double layer and by a central difference of
@@ -71,6 +78,7 @@ from scipy.spatial import cKDTree
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
 from ..linalg.factor import factorize
 from ..linalg.hodlr import Hodlr
+from ..materials.bh import AnisotropicBH
 from .field import _near_row
 from .iron_bem import DOUBLE, SINGLE, BEMHMatrix
 from .mortar import _pairs_kernel, planar_chart
@@ -352,7 +360,8 @@ class IronState:
 
 class Iron3D:
     """p (n, 3) nodes in metres, tet (m, 4): the iron (any number of separate bodies). bh: a
-    ``materials.bh.BHCurve``. Br: remanence (T) per tetrahedron, (m, 3), zero outside the magnets: those
+    ``materials.bh.BHCurve`` or ``AnisotropicBH``, or {region: law} with ``region`` an integer per tetrahedron
+    (``laws`` holds them, ``bh`` the first). Br: remanence (T) per tetrahedron, (m, 3), zero outside the magnets: those
     elements are permanent magnets on their recoil line B = mu0 mu_r_magnet H + Br, in the same solve
     (integrating the remanence's load by parts makes the surface charges Br . n on the magnets' faces by
     itself). The boundary triangles are found and oriented outwards.
@@ -364,12 +373,29 @@ class Iron3D:
     """
 
     def __init__(self, p, tet, bh, Br=None, mu_r_magnet=1.05, verbose=False, images=None, bem="dense", bem_tol=1e-6, bem_leaf=64, pc_tol=1e-3,
-                 gmres_bytes=2e8):  # fmt: skip
+                 gmres_bytes=2e8, region=None):  # fmt: skip
         t0 = time.time()
         if bem not in ("dense", "hmat"):
             raise ValueError(f"bem must be 'dense' or 'hmat', not {bem!r}")
         self.bem, self.bem_tol, self.bem_leaf, self.pc_tol, self.gmres_bytes = bem, float(bem_tol), int(bem_leaf), float(pc_tol), float(gmres_bytes)
-        self.p, self.bh = np.ascontiguousarray(p, float), bh
+        self.p = np.ascontiguousarray(p, float)
+        self.region = np.zeros(len(tet), np.int64) if region is None else np.asarray(region, np.int64).reshape(-1)
+        if self.region.shape != (len(tet),):
+            raise ValueError("region needs one integer per tetrahedron")
+        regions = [int(r) for r in np.unique(self.region)]
+        if isinstance(bh, dict):
+            missing = [r for r in regions if r not in bh]
+            if missing:
+                raise ValueError(f"no material for the regions {missing}")
+            self.laws = {r: bh[r] for r in regions}
+        elif len(regions) > 1:
+            raise ValueError(f"the mesh has the regions {regions}: give a law for each, {{region: law}}")
+        else:
+            self.laws = {regions[0]: bh}
+        self.bh = next(iter(self.laws.values()))
+        # one isotropic curve everywhere takes the scalar path (mu(|H|), as before 0.115.0); anything else the
+        # general one, with B and dB/dH per tetrahedron
+        self._general = len({id(law) for law in self.laws.values()}) > 1 or isinstance(self.bh, AnisotropicBH)
         imgs = [(np.eye(3), np.zeros(3), 1.0)] if images is None else [(np.asarray(R, float), np.asarray(t, float), float(sg)) for R, t, sg in images]
         ident = [k for k, (R, t, _) in enumerate(imgs) if np.allclose(R, np.eye(3)) and np.allclose(t, 0.0)]
         if len(ident) != 1 or imgs[ident[0]][2] != 1.0:
@@ -386,6 +412,11 @@ class Iron3D:
         Mi[:, :, 0] = 1.0
         Mi[:, :, 1:] = self.p[tet]
         self.gradN = np.ascontiguousarray(np.linalg.inv(Mi)[:, 1:, :].transpose(0, 2, 1))  # (m, 4, 3)
+        cen4 = self.p[tet].mean(axis=1)
+        self._parts = []  # (law, its tetrahedra, their unit axes or None)
+        for r, law in self.laws.items():
+            el = np.nonzero(self.region == r)[0]
+            self._parts.append((law, el, law.axes(cen4[el]) if isinstance(law, AnisotropicBH) else None))
         self.nv = len(self.p)
         # the faces of the mesh that no second tetrahedron shares, the iron on the inside
         f = np.concatenate([tet[:, [1, 2, 3]], tet[:, [0, 3, 2]], tet[:, [0, 1, 3]], tet[:, [0, 2, 1]]])
@@ -727,9 +758,33 @@ class Iron3D:
             mu, dmu = np.where(self.pm, self.mu_pm, mu), np.where(self.pm, 0.0, dmu)
         return mu, dmu
 
+    def _BH(self, H):
+        """B (m, 3) without the remanence and dB/dH (m, 3, 3) per tetrahedron, each from its law."""
+        B, D = np.empty_like(H), np.empty((len(H), 3, 3))
+        for law, el, e in self._parts:
+            if e is not None:
+                B[el], D[el] = law.B_of_H(H[el], e)
+            else:
+                h = H[el]
+                hm = np.linalg.norm(h, axis=1)
+                mu, dmu = law.mu_of_H(hm)
+                B[el] = mu[:, None] * h
+                D[el] = mu[:, None, None] * np.eye(3)[None] + (np.where(hm > 1e-12, dmu / np.maximum(hm, 1e-12), 0.0))[:, None, None] * (h[:, :, None] * h[:, None, :])
+        if self.pm is not None:  # magnets: the recoil line
+            B[self.pm], D[self.pm] = self.mu_pm * H[self.pm], self.mu_pm * np.eye(3)
+        return B, D
+
     def _fem(self, psi):
         """Stiffness with the Newton tangent, and the residual of int mu grad psi . grad w - int Br . grad w."""
         g = np.einsum("tij,ti->tj", self.gradN, psi[self.tet])
+        if self._general:
+            B, D = self._BH(-g)
+            if self.Br is not None:
+                B = B + self.Br
+            r = np.zeros(self.nv)
+            np.add.at(r, self.tet, -np.einsum("tij,tj,t->ti", self.gradN, B, self.vol))
+            Kt = np.einsum("t,tik,tkl,tjl->tij", self.vol, self.gradN, D, self.gradN)
+            return sp.csr_matrix((Kt.ravel(), (np.repeat(self.tet, 4, axis=1).ravel(), np.tile(self.tet, (1, 4)).ravel())), shape=(self.nv, self.nv)), r
         Hm = np.linalg.norm(g, axis=1)
         mu, dmu = self._mu(Hm)
         r = np.zeros(self.nv)
@@ -974,7 +1029,7 @@ class Iron3D:
     def B_iron(self, state):
         """B (m, 3) in tesla per tetrahedron of the iron (in a magnet with its remanence)."""
         g = np.einsum("tij,ti->tj", self.gradN, state.psi[self.tet])
-        B = -self._mu(np.linalg.norm(g, axis=1))[0][:, None] * g
+        B = self._BH(-g)[0] if self._general else -self._mu(np.linalg.norm(g, axis=1))[0][:, None] * g
         return B if self.Br is None else B + self.Br
 
     def magnetisation(self, state):
@@ -1003,4 +1058,5 @@ class Iron3D:
                     images=len(self.images), held_nodes=len(self.held), cut_faces=[dict(master_nodes=tie["nodes"][0], slave_nodes=tie["nodes"][1],
                     master_triangles=tie["triangles"][0], slave_triangles=tie["triangles"][1], sign=tie["s"]) for tie in self.ties],
                     magnets=int(self.pm.sum()) if self.pm is not None else 0, curve=self.bh.info() if hasattr(self.bh, "info") else str(self.bh),
+                    laws={str(r): getattr(law, "name", str(law)) for r, law in self.laws.items()},
                     setup_s=round(self.setup_s, 3), solves=self.stats["solves"], newton=self.stats["newton"])  # fmt: skip

@@ -4,6 +4,70 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.115.0 (anisotropic iron: plates and rods, homogenised, in 2D and 3D)
+
+**Asked for by the detector field-model project** (iron calorimeters), approved by the owner. Formulation and
+measurements: `docs/dev/ANISOTROPIC_IRON.md`; DECISIONS D55.
+
+**New.** Iron mixed with something non-magnetic and organised along a direction, as one homogenised law, in
+`em2d.iron.Iron` (both metrics) and `em3d.iron.Iron3D`:
+
+- `LaminatedBH(solid, f, normal)`: a stack of plane plates of iron fraction f. Exact for thin plates: series
+  across them, parallel along them, and the iron saturating on its own field in between.
+- `AnisotropicBH.rods(solid, f, axis)`: parallel rods or tubes; the packed curve along them, a constant
+  (Maxwell-Garnett) across.
+- `AnisotropicBH(along, across, axis)`: any two curves, separable. `parallel`, `series`, `rods_across` make
+  curves from the solid iron's.
+- The axis or normal: a vector, a function of position, or `{"from_point": x0}` (towers that point at x0).
+- `Iron3D(p, tet, {region: law}, region=...)`: several laws in one 3D iron (new with this).
+
+Both laws are gradients of an energy, so the Newton matrices stay symmetric and the compressed 3D path's
+Cholesky factorisation is unaffected. Results without the new laws are unchanged.
+
+**How wrong the isotropic packing factor is where it does not apply** (a 40 mm block of plates, f = 0.78, the
+reaction field outside against the plates meshed one by one): 62 % for flux across the plates, 39 % at 53
+degrees, 0.8 % along them. The stack's law: 1.3 % against 8 plates and 0.6 % against 16, at every angle and up
+to full saturation.
+
+**What to know.**
+
+- **For plates use `LaminatedBH` (or `AnisotropicBH.laminated`, which returns it), not two curves by hand.** The
+  separable law with the series and the parallel curve lets each direction saturate by itself: against the
+  plates it is 11 % off at 45 degrees with the iron at 3 T and 30 % off in full saturation, and right only at
+  low field or for flux purely along or across (`coupled=False` gives it, for comparison).
+- **Rods across are a constant.** `rods_across` is the Maxwell-Garnett value: exact for dilute rods, low for
+  rods that nearly touch, and an upper limit once the rods saturate (their transverse permeability falls with
+  them, which the law does not know).
+- **Homogenised means away from the edges.** Within about one pitch of the plates' ends and at corners the
+  plates differ from the block; that is the 1/N error above.
+- **2D: the axis lies in the model plane**, (x, y) or (z, r). Iron organised along the direction out of the
+  plane (rods along z in a Cartesian model, plates stacked along the length of a magnet) is isotropic in the
+  plane: a plain `BHCurve`, with `parallel` or `rods_across`. The class refuses a 3-component axis in 2D.
+- **The axis is taken at each element's centroid.** With `from_point`, elements near the point need to be
+  small against their distance from it.
+- **3D, iron that closes round a net current still needs a cut that is not built** (KNOWN_ISSUES 0.44.0). That
+  is iron which goes all the way round the coil's cross-section in the (r, z) half-plane: a barrel with
+  endcaps AND an inner tube or a pole on the axis. A barrel with endcaps and an open bore does not link the
+  coil and is solved as it is: a barrel round a current loop agrees with the axisymmetric 2D solver to 0.4 %,
+  solid and laminated (a unit test since this version). Endcaps were not in that test.
+- **In 3D with magnets** (`Br=`) the magnets' tetrahedra are on their recoil line whatever law their region
+  names, as before.
+
+**Found on the way: a `BHCurve` above its last point is softer than free space, then stiffer.** The curve is
+continued through points at 10 and 50 T on the slope of free space, with nu interpolated linearly in B^2 up to
+them. For a table that ends at 2.2 T and 1e5 A/m: H = 2.1e5 A/m at 3 T where the slope of free space gives
+7.4e5; dB/dH is 2.6 to 4.4 mu0 between 2.2 and 3 T and 0.64 mu0 above 8 T. This is the research code's
+convention, unchanged since the port, and it is in every result with iron above its table (2D and 3D). A
+packed curve is continued from its own last point, so it is not the mixture of the solid's continuation.
+- Recognise it: `BHCurve.info()["B_max_T"]` below the largest |B| in the iron (the report's "Field in the
+  iron" plot).
+- Workaround: give the table up to the fields of the run (extend it yourself on the slope of free space with
+  a few points per tesla).
+- Not changed: it would change published numbers. **Open, the owner's call** (D55).
+
+**Fixed: the B-H curve's figure was never in a 2D run report.** The model added it to the results and then
+cleared them. It is now in the material's entry (2D and 3D; an anisotropic law shows both its curves).
+
 ## 0.114.2 (the striated sheet with `groups=`: the loss was 7 to 35 % low; and what is still off with transport current at low field)
 
 **Found by the cable project** on a cable at 0.87 T with transport current: the sheet with graded columns and

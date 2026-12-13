@@ -9,7 +9,7 @@ map. It is checked by a test (`tests/unit/test_docs_examples.py`): the two examp
 
 ## What it is, and what it is not
 
-`rebco_ai` (0.114.2) computes screening currents, coupling currents, AC loss, field quality and heat transport in
+`rebco_ai` (0.115.0) computes screening currents, coupling currents, AC loss, field quality and heat transport in
 REBCO tapes, cables and magnets. Tapes are thin sheets (a stream function on a line in 2D, on a triangulated
 surface in 3D); the air is never meshed. Python, with compiled kernels (numba). SI units throughout.
 
@@ -24,13 +24,13 @@ surface in 3D); the air is never meshed. Python, with compiled kernels (numba). 
 The repository is public; no CERN account, no Kerberos and no VPN are needed.
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.114.2"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.115.0"
 ```
 
 The same code, with the same tags, is mirrored at https://github.com/bauchmann/rebco_ai for use outside CERN:
 
 ```bash
-pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.114.2"
+pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.115.0"
 ```
 
 The mirror is one-way: nothing is committed there and no pipeline runs there. Issues and merge requests go to
@@ -183,6 +183,7 @@ says whether something exists at all, with the test behind each entry.
 | coupling time constants | Coupling time constants | `em3d.ac` |
 | eddy currents in bulk metal | Eddy currents in a volume conductor | `em3d.volume.VolumeModel` |
 | a yoke or magnets in 3D | Iron and permanent magnets in 3D | `em3d.iron.Iron3D` |
+| iron in plates or rods with flux not along them (a laminated or slotted yoke, a calorimeter) | Iron; Iron and permanent magnets in 3D | `materials.bh.LaminatedBH`, `AnisotropicBH.rods`, as the law of `Iron` or `Iron3D`; KNOWN_ISSUES 0.115.0 |
 | heat conduction, quench, hot spot | Heat conduction in 2D; Quench | `thermal`, `em2d.quench`, `em3d.quench` |
 | a critical-current law for a tape | Materials; Raw or self-field corrected | `materials.senatore`, `pracht`, `critical_current`, `sheet` |
 | to fit my own Ic(B, angle, T) data | Fitting a dataset | `materials.fitting` |

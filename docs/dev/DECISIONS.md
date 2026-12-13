@@ -964,3 +964,22 @@ they pay off, and same for mesh refinement."
   is the bend over a base cell, not the jump first written: the jump falls with refinement and the slope never
   lets go behind a front.
 
+
+## D55. Anisotropic, homogenised iron; and the B-H curve's continuation above its table (2026-12-13; the first approved by the owner through the field-model project's session, the second OPEN)
+The detector field-model project asked for a B-H law for iron in plates (calorimeter tiles stacked along the
+beam) and in rods (towers of tubes that point at the interaction point), in the 2D and the 3D iron, with the
+owner's approval as relayed by that project's session, and with the request that the law be the gradient of an
+energy so that Newton's matrix stays symmetric (the owner had once built an anisotropic packing factor whose
+matrix was not, and had to rewrite a solver's preconditioner for it).
+- **Built (0.115.0, under D46; `ANISOTROPIC_IRON.md`):** the separable law that was asked for (`AnisotropicBH`),
+  and, not asked for, the exact homogenised law of a stack of plates (`LaminatedBH`), because the separable law
+  measured 11 to 30 % off against plates meshed one by one wherever the iron saturates under oblique flux, and
+  the exact law costs one scalar equation per element and is as symmetric. Plates default to the exact law.
+- **Kept out of this repository (D7, D43):** any detector. The request's geometries are the asking project's.
+- **OPEN, the owner's call:** a `BHCurve` above its last point (`ANISOTROPIC_IRON.md` section 7, `KNOWN_ISSUES.md`
+  0.115.0). The continuation through points at 10 and 50 T, interpolated in nu(B^2), is softer than free space
+  just above the table (dB/dH up to 4.4 mu0) and stiffer further up (0.64 mu0 above 8 T). Options: (a) leave it
+  and say so (done); (b) continue on the slope of free space exactly (H = H_last + (B - B_last) / mu0), which
+  changes every result with iron above its table, among them reference results ported from the research code.
+  Recommended: (b) as the default with (a) kept as an option for reproducing old numbers, after a look at
+  which reference tests move.

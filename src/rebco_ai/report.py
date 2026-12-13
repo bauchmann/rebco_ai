@@ -364,6 +364,15 @@ class RunReport:
             entry["range_plotted"] = dict(T=[float(Tg[0]), float(Tg[-1])], law_T_range=list(getattr(law, "T_range", (None, None))))
             if not ok.all():
                 entry["notes"].append(f"The range used ({Tg[0]:g}-{Tg[-1]:g} K) extends beyond the law's own range {getattr(law, 'T_range', '?')}: dotted parts are held or continued, not data.")
+        elif hasattr(law, "along") or (getattr(law, "points", None) is not None and hasattr(law, "H_of_B")):
+            # a B-H curve, or an anisotropic law's two (until 0.115.0 the 2D model added this figure to the results,
+            # which it then cleared: the curve was never in a report)
+            for lab, cv in ((" along the axis", law.along), (" across the axis", law.across)) if hasattr(law, "along") else (("", law),):
+                if cv.points is not None:
+                    Bp = np.linspace(0.0, max(2.5, 1.1 * cv.points[0][-1]), 300)
+                    entry["figs"].append(self._fig([dict(type="scatter", mode="lines", x=cv.H_of_B(Bp), y=Bp, name="nu(B^2) interpolant"),
+                                                    dict(type="scatter", mode="markers", x=cv.points[1], y=cv.points[0], name="given points")],
+                                                   dict(title=f"B-H curve as interpolated{lab}", xaxis=dict(title="H (A/m)", type="log"), yaxis=dict(title="B (T)"), height=420)))  # fmt: skip
         self.rec["materials"].append(entry)
 
     def add_excitation(self, t, series, title="Excitation", xlabel="t (s)"):

@@ -2108,6 +2108,8 @@ class Model3D:
             fe = self.iron
             rep.add_mesh_3d(fe.p, fe.tri, title="Surface of the iron and the magnets (their boundary elements), to scale", params=fe.info())
             rep.add_material(fe.bh, role="iron: B-H curve" + ("" if fe.pm is None else f"; {int(fe.pm.sum())} tetrahedra are permanent magnets, recoil permeability {fe.mu_pm / (4e-7 * np.pi):g}"))
+            for law in list({id(lw): lw for lw in fe.laws.values()}.values())[1:40]:
+                rep.add_material(law, role="iron: B-H law of the regions " + ", ".join(str(r) for r, lw in fe.laws.items() if lw is law)[:200])
             rep.rec["inputs"]["iron coupling"] = dict(
                 formulation="total scalar potential in the iron (P1 finite elements), reduced potential in the air (boundary elements at the triangles' centroids)",
                 coupling="per time step: sheets with the iron's flux frozen, iron in the sheets' field, until the flux changes by less than iron_tol; secant acceleration" if self.iron_accelerate

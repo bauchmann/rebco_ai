@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.114.2"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.115.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -488,7 +488,24 @@ nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_I
   nodes on the axis are passed as `dir_nodes`, and the edges ON the axis are not interface edges; `axi_ball_mesh`
   is the worked case to copy from.
 - **The B-H curve is yours.** None is shipped. `BHCurve(B, H, source=...)`, `BHCurve.from_file(...)`,
-  `BHCurve.linear(mu_r)`. `pack` folds a lamination packing factor into the curve.
+  `BHCurve.linear(mu_r)`. `pack` folds a lamination packing factor into the curve. Give the table up to the
+  fields of the run: above its last point the curve is not on the slope of free space (KNOWN_ISSUES 0.115.0).
+- **Iron in plates or rods, with the flux not along them** (0.115.0): the packing factor is right only ALONG
+  the iron. Use a homogenised law, in `Iron` and in `Iron3D` alike:
+
+  ```python
+  from rebco_ai.materials.bh import AnisotropicBH, BHCurve, LaminatedBH
+  solid = BHCurve(B, H, source="...")                                   # the SOLID iron: no pack=
+  plates = LaminatedBH(solid, 0.78, normal=(0, 0, 1))                   # plates stacked along z, 78 % iron
+  towers = AnisotropicBH.rods(solid, 0.5, axis={"from_point": (0, 0, 0)})   # rods that point at the origin
+  iron = Iron3D(p, tet, {0: plates, 1: towers, 2: solid}, region=region)    # a law per region
+  ```
+
+  The axis or normal is a vector, a function `X (n, d) -> (n, d)`, or `{"from_point": x0}`, in the model's
+  coordinates; in 2D it lies in the model plane, (x, y) or (z, r), so plates stacked along the axis of an
+  axisymmetric model are `normal=(1, 0)`. Iron organised along the direction out of a 2D model's plane is
+  isotropic in the plane: a plain `BHCurve` with `pack=`. What the laws leave out, and how far the isotropic
+  packing factor is off across plates (62 %): KNOWN_ISSUES 0.115.0.
 - **The applied field reaches the iron** (`Bext`, `aext`). With one, `field_at` needs the time `t`.
 - **No sheet may lie inside the iron**; the model refuses it.
 - **Cost.** The iron is solved to convergence at every residual evaluation of the sheet solver. On the 14 T
