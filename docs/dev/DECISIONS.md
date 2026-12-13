@@ -986,3 +986,22 @@ matrix was not, and had to rewrite a solver's preconditioner for it).
 - **Decided (the owner, 2026-12-13): "Leave as is".** The continuation stays the research code's, no option is
   added, and no result changes. The behaviour is documented (`KNOWN_ISSUES.md` 0.115.0, `USAGE.md`): a table
   must reach the fields of its run. Do not reopen without a new reason.
+
+## D56. Field post-processing is to be clustered: source and field points, in 2D, axisymmetric and 3D (2026-12-13, the owner, through the coordinating session)
+The owner, on the note with 0.115.2 that the field-map sums are direct and scale with points x sources: "why is
+the post-processing in 2D (and 3D??) not compressed by clustering source and field points?", and then: "yes, I
+want clustered post-processing".
+- **Asked for.** The field (and potential) at many points evaluated by clustering sources and field points,
+  for sheet sources and for the iron's reaction: `field_at`, `bz_axis`, `psi_at`, `FieldMap` in both 2D metrics
+  and their 3D counterparts.
+- **How it is to be built (the coordinator's reading and this session's, under D46; not the owner's words):** a
+  general, unit-tested feature (D54's spirit); accuracy controlled against the direct sum, which stays as the
+  reference path and as the choice for few points; the formulation written in `docs/dev` before the build.
+- **What exists and is not that.** 2D, both metrics: compiled direct sums (`kernels.pointsum2d`), linear in
+  points x sources in time. 3D: trees already serve parts of it (`em3d.fieldtree` for derivatives, the sheets'
+  field tree, `IronFieldTree`); what is direct there is to be surveyed first, not assumed.
+- **First step, before any clustering:** the cost per pair. The axisymmetric iron's double layer takes its
+  normal derivative as a four-point difference of the ring kernel at every Gauss point, some 2.5 microseconds a
+  pair; on models with a few hundred sources that constant may matter more than the clustering.
+- **Order of work (this session's proposal, for the owner to change):** this first, then the filament cell for
+  transport current at low field (`ANISOTROPIC_SHEET.md` section 16), then h-p stages B and C (D54).
