@@ -425,7 +425,7 @@ class StriatedSheet:
     potential of the station's own cross-section, which the row holds. For transport current at low field,
     where the single cell is 3 to 20 % off (the edge filaments' neighbours are not in their state): within 1 %
     of the resolved tape there. The macro columns have to follow the filaments (one column per filament, or
-    columns that divide a filament; a line anywhere inside a groove counts), Kc is given, and groups= and
+    columns that divide a filament; a line anywhere inside a groove counts); Kc given or the model's law (0.117.1); groups= and
     index= are not used. Cost: a dense system of nf (n - 1) unknowns per station instead of nf of n - 1.
 
     ``step`` is implicit Euler. The state is x (the model's unknowns, then the terminal currents): the macro stream
@@ -453,8 +453,8 @@ class StriatedSheet:
         self.rows = None
         if isinstance(cells, TapeCell) != (rows is not None):
             raise ValueError("StriatedSheet: rows= goes with cells=TapeCell(...), and a TapeCell needs rows=dict(across=, width=, station=)")
-        if rows is not None and (Kc is None or groups is not None or index is not None):
-            raise NotImplementedError("StriatedSheet(rows=): with a given Kc (not the model's Kc(B) law: first build), and without groups= and index=, which the rows replace")
+        if rows is not None and (groups is not None or index is not None):
+            raise NotImplementedError("StriatedSheet(rows=): without groups= and index=, which the rows replace")
         self.cs = CellStates(cells, m.Ne, index) if rows is None else None
         c = cells if rows is not None else self.cs.c0
         # snap=True (default since 0.86.0): the filaments run along the mesh lines nearest to s_dir, which is what
@@ -709,6 +709,8 @@ class StriatedSheet:
         cells' own normal field ``own`` (Ne, n) along the normal."""
         m, n = self.model.mesh, self.cs.c0.n
         Bs = self.model.self_field_at_centroids(x_eff)
+        if self.rows is not None:  # ``own`` is the row's exact 2D field of the station: the macro strips' share goes
+            Bs = Bs - (self.rows.Dop @ (self.Gy @ x_eff))[:, None] * m.n
         sf = np.repeat(Bs, n, axis=0) + own.reshape(-1)[:, None] * np.repeat(m.n, n, axis=0)
         kc = self.model.kc_on(np.repeat(np.arange(m.Ne), n), B, self_field=sf).reshape(m.Ne, n)
         return kc if self.Avg is None else self.Avg @ kc  # one filament, one Kc profile

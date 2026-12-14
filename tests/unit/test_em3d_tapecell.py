@@ -171,8 +171,8 @@ def test_sheet_with_rows_compressed_gives_the_dense_result():
 
 
 def test_rows_refuse_what_they_do_not_hold():
-    """Columns that cross from one filament into the next (``edge_columns``' interior columns), the model's
-    Kc(B) law, groups= beside rows=, a TapeCell without rows=: refused with a sentence, not computed wrongly."""
+    """Columns that cross from one filament into the next (``edge_columns``' interior columns), groups= beside
+    rows=, a TapeCell without rows=: refused with a sentence, not computed wrongly."""
     from rebco_ai.em3d import Model3D, rect_mesh
     from rebco_ai.em3d.striated import FilamentCell, StriatedSheet, edge_columns
 
@@ -182,8 +182,6 @@ def test_rows_refuse_what_they_do_not_hold():
         StriatedSheet(model, TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC)
     with pytest.raises(ValueError, match="rows="):
         StriatedSheet(model, FilamentCell(wf, g), (0.0, 1.0, 0.0), KC, rows=rows)
-    with pytest.raises(NotImplementedError, match="Kc"):
-        StriatedSheet(model, TapeCell(wf, g, nf), (0.0, 1.0, 0.0), None, rows=rows)
     with pytest.raises(NotImplementedError, match="groups"):
         StriatedSheet(model, TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, rows=rows, groups=np.arange(macro.Ne))
     c = edge_columns(nf * (wf + g) - g, wf + g, 5)
@@ -192,3 +190,48 @@ def test_rows_refuse_what_they_do_not_hold():
     bad = dict(across=0.5 * (c[k] + c[k + 1]), width=np.diff(c)[k], station=np.clip(np.searchsorted(ye, m2.cent[:, 1]) - 1, 0, len(ye) - 2))
     with pytest.raises(NotImplementedError, match="inside one filament"):
         StriatedSheet(Model3D(m2, LAW), TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, rows=bad)
+
+
+@pytest.mark.parametrize("amp, imax", [(1.0, 0.0), (0.0, 0.6)])
+def test_sheet_with_rows_and_the_models_kc_law(amp, imax):
+    """``StriatedSheet(Kc=None, rows=...)`` (0.117.1, asked by the cable project: at low applied field the self
+    field of the transport current makes Kc, and a fixed Kc is the larger error). Kc(B) at every element of
+    every filament from the row's own exact 2D field plus the macro field WITHOUT the station's strips. A Kim law
+    with a field scale of 5 mT, a fifth of mu0 Kc0: Kc varies by 1.4 to 2 across the tape. Endless tape of five
+    filaments, one ramp, against the resolved tape with 16 elements per filament and the same law.
+
+    A normal field to mu0 Kc0, no current: measured -0.33 %, asked 2 %.
+    Transport to 0.6 Ic0, no field: measured +3.0 %, asked 5 %. The REFERENCE is not converged there (8, 16, 32
+    elements per filament: -3.0 %, 0, +1.6 %, still rising, and so is the row: +1.2, +3.0, +3.5 % with 8, 16, 32
+    elements); against 32 the row is +1.4 % and single cells -2.8 %, and over the ramp down that follows +0.4 %
+    against -18 %. With Kc held at its zero-field value the loss is 83 % low: the comparison sees the law."""
+    from rebco_ai.em3d import Model3D, rect_mesh
+    from rebco_ai.em3d.striated import StriatedSheet
+    from rebco_ai.linalg.hmat_point import periodic_images
+    from rebco_ai.materials.critical_current import KcKim
+    from rebco_ai.materials.sheet import Ohmic
+
+    nf, wf, g, xm, ye, macro, rows = _five_filaments()
+    law = PowerLaw(KcKim(Jc0=1e10, B0=5e-3, alpha=0.7, k=0.3, delta=2e-6), n=NEXP)
+    img = periodic_images(ye[-1], 10, axis=1)
+    cur = lambda t: np.array([imax * nf * wf * KC * t])
+    Bf = lambda t: np.array([0.0, 0.0, amp * MU0 * KC * t])
+    sf = 0.5 * (1 + np.sin(0.5 * np.pi * np.linspace(-1, 1, 17)))
+    xe, reg = [xm[0]], []
+    for k in range(nf):
+        xe += list(xm[0] + k * (wf + g) + wf * sf[1:])
+        reg += [1] * 16
+        if k < nf - 1:
+            xe.append(xm[0] + (k + 1) * (wf + g))
+            reg.append(0)
+    fine = Model3D(rect_mesh(np.array(xe), ye, region=reg, periodic=True), {1: law, 0: Ohmic(1e-4)}, images=img)
+    ref = fine.run(Bf, 1.0, record=[1.0], dt_max=0.01, scheme="euler", currents=cur)[-1]["Q"]
+    ss = StriatedSheet(Model3D(macro, law, images=img), TapeCell(wf, g, nf), (0.0, 1.0, 0.0), R_groove=1e-4, rows=rows)
+    ss.run(Bf, 1.0, 0.01, currents=cur)
+    print(ss.Q / ref - 1, ss.Kc.max() / ss.Kc.min())
+    assert ss.stats["cell_fail"] == 0 and ss.Kc.shape == (macro.Ne, 16) and ss.Kc.max() > 1.3 * ss.Kc.min()
+    assert ss.Q == pytest.approx(ref, rel=0.05 if imax else 0.02)
+    if imax:
+        const = StriatedSheet(Model3D(macro, law, images=img), TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, rows=rows)
+        const.run(Bf, 1.0, 0.01, currents=cur)
+        assert const.Q < 0.5 * ref

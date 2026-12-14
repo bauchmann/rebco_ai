@@ -4,6 +4,36 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.117.1 (`rows=` with the model's Kc(B, angle) law)
+
+**Asked by the cable project** the day 0.117.0 came out: at a low applied field the self field of the transport
+current makes Kc, so a Kc fixed through a cycle is a larger error than the one `rows=` removes. 0.117.0
+refused `Kc=None` with rows; `StriatedSheet(model, TapeCell(wf, g, nf), s_dir, rows=...)` now takes the model's
+law as the single cells do (one power law with a constant n, Kc held through a step, `kc_passes`).
+
+**What Kc sees.** At every element of every filament: the applied field, the row's own exact 2D field of its
+station's cross-section, and the macro field at the triangle's centroid WITHOUT the 2D field of that station's
+strips (which the row has).
+
+**Measured** (endless tape of five filaments, a Kim law with a field scale of a fifth of mu0 Kc0, so that Kc
+varies by 1.4 to 2 across the tape; up / down to a tenth / up):
+
+| case | reference | single cells with the law | rows with the law | rows, Kc fixed |
+|---|---|---|---|---|
+| normal field to mu0 Kc0, no current | resolved 16 | +0.4 / -3.2 / +1.0 % | -0.33 / -0.33 / -0.28 % | +74 / -6 / +21 % |
+| transport to 0.6 Ic0, no field | resolved 32 | -2.8 / -18.0 / -9.4 % | +1.4 / +0.4 / +2.9 % | 83 to 95 % low |
+| transport with a field of 0.3 mu0 Kc0 | resolved 16 | -7.9 / -7.4 / -8.0 % | +4.0 / +4.2 / +4.2 % | 99 % low |
+
+**The resolved reference is not converged with transport current and a strong law**: with 8, 16 and 32
+elements per filament the first ramp's loss is -3.0 %, 0 and +1.6 %, the second -10.1 %, 0, +3.8 %, still
+rising. The row moves the same way (8, 16, 32 elements: +1.2, +3.0, +3.5 % against resolved 16). The third
+line of the table is against 16 elements and its +4 % is of the size of that; it was not run against 32.
+More than two Kc passes change nothing (4 and 8 passes: the same to 0.6 %).
+
+**Not measured:** the law on a helix against a resolved model (two helical layers with a law run with rows and
+with single cells, without a reference: see docs/dev/ANISOTROPIC_SHEET.md), and a law with an angle dependence
+that matters (on a flat sheet's own field there is no parallel component).
+
 ## 0.117.0 (the striated sheet with transport current at low field: `rows=`, the filaments of a cross-section solved together; a choice per run)
 
 **What it is for.** With transport current in a field that does not saturate the filaments the striated sheet's
@@ -28,7 +58,7 @@ the default's (the rows need fewer Newton iterations).
 - Macro columns that cross from one filament into the next, which is what `edge_columns` gives in the middle
   of a tape. Use one column per filament (`helical_tapes(cf=nfil)`: its lines lie inside the grooves, which
   counts) or columns that divide every filament.
-- The model's Kc(B, angle) law (`Kc=None`): a given Kc only.
+- The model's Kc(B, angle) law (`Kc=None`): a given Kc only. **Lifted in 0.117.1.**
 - `groups=` and `index=`: the rows replace both.
 
 **Not better with rows:** a tape's ENDS. A finite tape one and a half widths long in a normal AC field is 11 %

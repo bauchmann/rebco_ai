@@ -1032,3 +1032,4 @@ want clustered post-processing".
 - **Decided here, for the owner to overrule:** the first build refuses what it does not hold instead of
   approximating it: macro columns that cross from one filament into the next (`edge_columns`' interior
   columns), and the model's Kc(B) law (a given Kc only). Both are extensions, not changes of what is built.
+  (The law was added in 0.117.1, asked by the cable project the same day.)

@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.117.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.117.1"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -603,7 +603,7 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   rows=dict(across=info["across"], width=info["across_width"], station=info["station"]))` on a mesh with one
   column per filament (`helical_tapes(..., nfil=1, wf=W, wg=0.0, cf=nfil)`) or columns that divide every
   filament. The filaments of a station are solved together: within 1 % of the resolved tape where the single
-  cells are 3 to 20 % off. A given Kc only; no `groups=`, no `index=`. The cells cost 2 to 5 times the single
+  cells are 3 to 20 % off. Kc given, or the model's law with `Kc=None` (0.117.1); no `groups=`, no `index=`. The cells cost 2 to 5 times the single
   cells' (five to ten filaments); the default without `rows=` is unchanged (`KNOWN_ISSUES.md`, 0.117.0).
 - On a compressed model the striated sheet takes the cells' normal field from an H-matrix operator
   (`em3d.normal_field.NormalField`, 0.114.0), built at the first step: `ss.normal_field = dict(tol=1e-5, leaf=32)`

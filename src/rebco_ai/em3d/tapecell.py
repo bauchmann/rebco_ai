@@ -50,6 +50,11 @@ class TapeCell:
         y0 = (self.centre[:, None] + self.y[None, :-1]).ravel()
         y1 = (self.centre[:, None] + self.y[None, 1:]).ravel()
         self.G = np.ascontiguousarray(-(MU0 / (2.0 * np.pi)) * _log_pairs(y0, y1) / (y1 - y0)[:, None])
+        # B (nf n, nf n): the row's own normal flux density, mean over an element, per unit current density on
+        # every element (Bn = -dA/dy, from A at the element's two nodes): what Kc(B) takes beside the macro field
+        Gf = lambda u: np.where(u == 0.0, 0.0, u * np.log(np.abs(np.where(u == 0.0, 1.0, u))) - u)
+        An = lambda yi: -(MU0 / (2.0 * np.pi)) * (Gf(yi[:, None] - y0[None, :]) - Gf(yi[:, None] - y1[None, :]))
+        self.B = np.ascontiguousarray(-(An(y1) - An(y0)) / (y1 - y0)[:, None])
 
 
 @nb.njit(cache=True)
@@ -412,13 +417,23 @@ class SheetRows:
     def A(self, v):
         self.states.A = v
 
+    def own_field(self):
+        """The rows' own normal flux density at the elements of the triangle's filament (Ne, n), from the stored
+        profiles: the exact 2D field of the station's cross-section, which Kc(B) takes beside the macro field
+        without the station's strips."""
+        cl = self.cell
+        k = (np.diff(self.states.theta, axis=2) / cl.h[None, None, :]).reshape(self.ns, cl.nf * cl.n)
+        return (k @ cl.B.T).reshape(self.ng, cl.n)[self.group]
+
     def step(self, Km, Ky, dBn, dt, Kc, Ec, nexp, commit=False):
         """As ``CellStates.step``, per triangle in and out: Km (the triangles' current density along the
         filaments), Ky, dBn and Kc (Ne,) are taken as their group's mean. Returns out (Ne, 5) and the rows'
         tangent (``RowTangent``)."""
         nf, c = self.cell.nf, self.c
         r = lambda v: (self.Sm @ np.broadcast_to(np.asarray(v, float), (self.S.shape[1],))).reshape(self.ns, nf)
-        o, sens = self.states.step(r(Km) * c.reshape(self.ns, nf), r(Ky), r(dBn), dt, r(Kc), Ec, nexp, commit=commit)
+        Kc = np.asarray(Kc, float)
+        kc = (self.Sm @ Kc).reshape(self.ns, nf, -1) if Kc.ndim == 2 else r(Kc)  # (Ne, n): a profile per filament
+        o, sens = self.states.step(r(Km) * c.reshape(self.ns, nf), r(Ky), r(dBn), dt, kc, Ec, nexp, commit=commit)
         o = o.reshape(self.ng, 5)
         out = np.stack([o[:, 0], o[:, 1] / c, o[:, 2] / c, o[:, 3], o[:, 4]], axis=1)[self.group]
         return out, RowTangent(sens, self)

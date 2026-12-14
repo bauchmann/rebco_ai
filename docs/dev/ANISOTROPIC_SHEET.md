@@ -1089,6 +1089,17 @@ the single cells at ten filaments, as the cube of the row's size says it must gr
 made before it was built was for ten filaments and is a factor two too high there.
 
 **Not built.** Columns that cross from one filament into the next (`edge_columns`' interior columns):
-refused; it takes overlap weights between triangles and filaments. The model's Kc(B) law (`Kc=None`): refused;
-the row's own field at its elements is not computed. Both are extensions.
+refused; it takes overlap weights between triangles and filaments.
+
+**The model's Kc(B) law with rows (0.117.1).** `TapeCell.B` is the row's own normal flux density, mean over an
+element, per unit current density on every element of the row (-dA/dy of the same logarithm). Kc at an element
+takes the applied field, that field of the row's stored profiles, and the macro field at the centroid less
+`Dop Gy x_eff` along the normal: the strips' share, which the row's own field replaces. Held through a step
+and corrected in passes as for the single cells. Measurements, with a reference that is itself not converged
+for transport current and a strong law: KNOWN_ISSUES 0.117.1.
+
+On a helix there is no resolved reference with a law. The two helical layers of the reference test with a Kim
+law (field scale 20 mT), rows against single cells, at half the ramp (2.5 mu0 Kc0 and 0.3 Ic0): 1.0929e-5 against
+1.1033e-5 J per period, 1 % apart; 80 s against 71 s, 593 against 604 Newton iterations. (The second half of
+that ramp is no test: at 5 mu0 Kc0 this law's critical current is below the transport current.)
 
