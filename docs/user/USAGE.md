@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.116.1"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.117.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -490,7 +490,7 @@ nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_I
 - **The B-H curve is yours.** None is shipped. `BHCurve(B, H, source=...)`, `BHCurve.from_file(...)`,
   `BHCurve.linear(mu_r)`. `pack` folds a lamination packing factor into the curve. Give the table up to the
   fields of the run: above its last point the curve is not on the slope of free space (KNOWN_ISSUES 0.115.0).
-- **Iron in plates or rods, with the flux not along them** (0.116.1): the packing factor is right only ALONG
+- **Iron in plates or rods, with the flux not along them** (0.115.0): the packing factor is right only ALONG
   the iron. Use a homogenised law, in `Iron` and in `Iron3D` alike:
 
   ```python
@@ -507,7 +507,7 @@ nodes of the one on which the potential is odd (`dir_nodes`), no `cut` (`KNOWN_I
   isotropic in the plane: a plain `BHCurve` with `pack=`. What the laws leave out, and how far the isotropic
   packing factor is off across plates (62 %): KNOWN_ISSUES 0.115.0.
 - **The applied field reaches the iron** (`Bext`, `aext`). With one, `field_at` needs the time `t`.
-- **Many points** (0.116.1): `field_at`, `psi_at` and field maps cluster the points from 20 000 points and 2e7
+- **Many points** (0.116.0): `field_at`, `psi_at` and field maps cluster the points from 20 000 points and 2e7
   pairs up, to `model.post_tol` = 1e-8 of the largest value; `model.post_tol = None` forces the direct sum,
   `1e-6` is faster. A finer map than the default: `FieldMap(model, n_max=..., budget=1e15, budget_axi_iron=1e15)`.
 - **No sheet may lie inside the iron**; the model refuses it.
@@ -596,7 +596,15 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   8 steps book too much loss (+13 % at every 2; `KNOWN_ISSUES.md`, 0.112.1).
 - With `groups=` the sheet holds each group's macro current uniform (`ss.within`, 0.114.2); results with
   `groups=` from 0.106.0 to 0.114.1 are 7 to 35 % low in loss. With transport current in a field that does not
-  saturate the filaments the sheet's loss is not reliable in any variant (KNOWN_ISSUES 0.114.2).
+  saturate the filaments the sheet's loss is not reliable in any variant (KNOWN_ISSUES 0.114.2), except with
+  rows (next point).
+- **Transport current at low field: rows** (0.117.0). `from rebco_ai.em3d.tapecell import TapeCell`, then
+  `StriatedSheet(model, TapeCell(wf, wg, nfil), info["direction"], Kc, n=n, R_groove=...,
+  rows=dict(across=info["across"], width=info["across_width"], station=info["station"]))` on a mesh with one
+  column per filament (`helical_tapes(..., nfil=1, wf=W, wg=0.0, cf=nfil)`) or columns that divide every
+  filament. The filaments of a station are solved together: within 1 % of the resolved tape where the single
+  cells are 3 to 20 % off. A given Kc only; no `groups=`, no `index=`. The cells cost 2 to 5 times the single
+  cells' (five to ten filaments); the default without `rows=` is unchanged (`KNOWN_ISSUES.md`, 0.117.0).
 - On a compressed model the striated sheet takes the cells' normal field from an H-matrix operator
   (`em3d.normal_field.NormalField`, 0.114.0), built at the first step: `ss.normal_field = dict(tol=1e-5, leaf=32)`
   before the first step changes its options, `ss.normal_field = None` gives the field tree back. The build

@@ -419,11 +419,19 @@ class StriatedSheet:
     the cells of the triangles with one number are driven by the group's area-weighted mean of the macro current
     and of the normal field (and have the group's mean Kc profile), so that they are ONE filament. Without it
     every triangle's cell is driven by the triangle's own.
+    rows (0.117.0, DECISIONS D57): dict(across=, width=, station=), per triangle as ``helical_tapes`` reports them,
+    with cells=TapeCell(wf, g, nf): the nf filaments of every station are solved TOGETHER with their exact mutual
+    kernel (``tapecell``), in place of one cell per triangle, and the macro model leaves out the 2D field and
+    potential of the station's own cross-section, which the row holds. For transport current at low field,
+    where the single cell is 3 to 20 % off (the edge filaments' neighbours are not in their state): within 1 %
+    of the resolved tape there. The macro columns have to follow the filaments (one column per filament, or
+    columns that divide a filament; a line anywhere inside a groove counts), Kc is given, and groups= and
+    index= are not used. Cost: a dense system of nf (n - 1) unknowns per station instead of nf of n - 1.
 
     ``step`` is implicit Euler. The state is x (the model's unknowns, then the terminal currents): the macro stream
     function Tm. The field sees x_eff = x + Pm Mc, with Mc the cells' moment densities put on the nodes."""
 
-    def __init__(self, model, cells, s_dir, Kc=None, n=25.0, Ec=1e-4, R_groove=1e-4, index=None, kc_passes=2, kc_tol=1e-3, scheme="euler", snap=True, groups=None):
+    def __init__(self, model, cells, s_dir, Kc=None, n=25.0, Ec=1e-4, R_groove=1e-4, index=None, kc_passes=2, kc_tol=1e-3, scheme="euler", snap=True, groups=None, rows=None):
         import scipy.sparse as sp
 
         if model.npsi or model.nvol:
@@ -438,8 +446,17 @@ class StriatedSheet:
         self.dense = model.M is not None
         m = model.mesh
         self.model, self.Ne, self.N, self.Nd = model, m.Ne, model.N, model.N + model.nt
-        self.cs = CellStates(cells, m.Ne, index)
-        c = self.cs.c0
+        # rows (0.117.0, DECISIONS D57): the filaments of a station solved together (``tapecell``), in place of
+        # one cell per triangle. cells is then a ``TapeCell`` and rows the mesh's across, width and station.
+        from .tapecell import TapeCell
+
+        self.rows = None
+        if isinstance(cells, TapeCell) != (rows is not None):
+            raise ValueError("StriatedSheet: rows= goes with cells=TapeCell(...), and a TapeCell needs rows=dict(across=, width=, station=)")
+        if rows is not None and (Kc is None or groups is not None or index is not None):
+            raise NotImplementedError("StriatedSheet(rows=): with a given Kc (not the model's Kc(B) law: first build), and without groups= and index=, which the rows replace")
+        self.cs = CellStates(cells, m.Ne, index) if rows is None else None
+        c = cells if rows is not None else self.cs.c0
         # snap=True (default since 0.86.0): the filaments run along the mesh lines nearest to s_dir, which is what
         # the mesh can carry (``filament_direction``); False: s_dir as given, projected into the triangles
         self.s = filament_direction(m, s_dir, 0.3 if snap else -1.0)
@@ -451,6 +468,11 @@ class StriatedSheet:
         # field's change. Avg is that mean, put back on the triangles; it is self-adjoint in the area weight, so
         # the weak form's test with the triangles' own Gy is its adjoint and the power stays sum area E0 Km.
         self.Avg = None
+        if rows is not None:
+            from .tapecell import SheetRows
+
+            self.rows = self.cs = SheetRows(cells, m, self.y, rows["across"], rows["width"], rows["station"])
+            groups = self.rows.group
         if groups is not None:
             gr = np.asarray(groups, np.int64)
             if gr.shape != (m.Ne,):
@@ -458,7 +480,7 @@ class StriatedSheet:
             S = sp.csr_matrix((np.ones(m.Ne), (gr, np.arange(m.Ne))), shape=(int(gr.max()) + 1, m.Ne))
             ag = S @ m.area
             self.Avg = (S.T @ sp.diags(1.0 / ag) @ S @ sp.diags(m.area)).tocsr()
-            if self.Avg.nnz == m.Ne:  # every triangle by itself
+            if self.Avg.nnz == m.Ne and rows is None:  # every triangle by itself
                 self.Avg = None
             else:
                 # Dev: what of a triangle's macro current along the filaments is NOT its group's uniform current
@@ -529,6 +551,7 @@ class StriatedSheet:
         self._QtQ = spla.splu((Qf.T @ Qf + 1e-14 * sp.eye(model.nT)).tocsc())
         self._QtA = (Qf.T @ avg).tocsr()
         self._area = m.area
+        N_ = model.N
         if self.dense:
             self.Pm = np.zeros((self.Nd, m.Ne))
             self.Pm[: model.nT] = self._QtQ.solve(self._QtA.toarray())
@@ -539,6 +562,13 @@ class StriatedSheet:
                 e[j] = 1.0
                 Sn[:, j] = np.sum(model.self_field_at_centroids(e) * m.n, axis=1)
             self.Sn = Sn
+            self._Mj, self._Snj = model.M, Sn
+            if self.rows is not None:  # what the rows hold exactly is taken out of the macro model
+                self._Uw = (self.Gy[:, :N_].T @ sp.diags(m.area) @ self.rows.Uop @ self.Gy).tocsr()
+                self._Mj = model.M - self._Uw[:, :N_].toarray()
+                self._Snj = Sn - (self.rows.Dop @ self.Gy).toarray()
+        elif self.rows is not None:
+            self._Uw = (self.Gy[:, :N_].T @ sp.diags(m.area) @ self.rows.Uop @ self.Gy).tocsr()
         # theta: the opening of the field tree INSIDE the Krylov products (the Jacobian's action), where 1 % is
         # enough; the residual keeps the model's own (0.1). On a mock of a cable's sheet model the field at the
         # centroids takes 3.5 s at 0.1, 0.71 s at 0.2 (1e-3 off) and 0.21 s at 0.4 (9e-3), and one is needed per
@@ -620,6 +650,18 @@ class StriatedSheet:
             self._field_fast.theta = float(self.krylov["theta"])
         return np.sum(self._field_fast.at_centroids(model.K(v)) * model.mesh.n, axis=1)
 
+    def _field_o(self, v, fast=False):
+        """The normal flux density the cells are driven by: that of the state v, and with rows= without the 2D
+        field of the triangle's own station (as uniform strips), which the row has exactly."""
+        b = self._field_n(v, fast)
+        return b if self.rows is None else b - self.rows.Dop @ (self.Gy @ v)
+
+    def _Mv(self, v):
+        """The flux of the state v on the unknowns; with rows= without the 2D potential of the triangle's own
+        station (as uniform strips)."""
+        f = self._timed("inductance", self.model.Mv, v)[: self.N]
+        return f if self.rows is None else f - self._Uw @ v
+
     def _rho_within(self, dt):
         return self.within * MU0 * self.cs.c0.a / dt
 
@@ -651,9 +693,9 @@ class StriatedSheet:
             E0 = E0 + self._rho_within(dt) * (self.Dev @ gy)
         Eg = E0[:, None] * self.y - (rho_y * Ky)[:, None] * self.s
         xe = x + self._P(out[:, 1])
-        Mx, F = self._timed("inductance", model.Mv, xe - self.x_eff)[:N] / dt, model._F(Eg)[:N]
+        Mx, F = self._Mv(xe - self.x_eff) / dt, model._F(Eg)[:N]
         r1 = Mx + F + rhs0[:N]
-        r2 = Bn - Bn_a - self._field_n(xe)
+        r2 = Bn - Bn_a - self._field_o(xe)
         # the residuals' scales, with a floor: on a plateau every term of them goes to zero and a purely relative
         # test asks for less than the rounding of the terms (1e-4 of the largest scale the run has had)
         s1 = np.linalg.norm(Mx) + np.linalg.norm(F) + np.linalg.norm(rhs0[:N]) + 1e-300
@@ -725,7 +767,7 @@ class StriatedSheet:
         x = np.array(x_old, float)
         rhs0 = model.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt
         Bn_a = m.n @ np.asarray(B_new, float)
-        Bn = Bn_a + self._field_n(x + self.x_eff - np.asarray(x_old, float))
+        Bn = Bn_a + self._field_o(x + self.x_eff - np.asarray(x_old, float))
         Gy, Gs = self.Gy[:, :N], self.Gs[:, :N]
         Gyc = Gy if self.Avg is None else (self.Avg @ Gy).tocsr()  # what the cells are driven by
         Gsc = Gs if self.Avg is None else (self.Avg @ Gs).tocsr()  # (the crossing current is -Gsc x)
@@ -805,19 +847,23 @@ class StriatedSheet:
         by the triangle's own Ky. Until 0.112.1 the answers to the crossing current and those of Ry were left
         out: with transport current towards saturation Newton then converged linearly and, from about a third of
         Ic on two helical layers, not at all."""
-        model, m, N, Ne = self.model, self.model.mesh, self.N, self.Ne
-        Sn, PmN, A = self.Sn[:, :N], self.Pm[:N], m.area
-        col = lambda a, b: (Gyc.multiply(sens[:, a][:, None]) - Gsc.multiply(sens[:, b][:, None])).toarray()
-        dE0_x, dMc_x, dRy_x = col(0, 4), col(1, 5), col(6, 8)
+        m, N, Ne = self.model.mesh, self.N, self.Ne
+        Sn, PmN, A, M = self._Snj[:, :N], self.Pm[:N], m.area, self._Mj
+        if self.rows is not None:  # the rows' blocks: every filament of a station answers to every other
+            dE0_x, dMc_x, dRy_x = ((sens.matrix(o, 0) @ Gy - sens.matrix(o, 2) @ Gs).toarray() for o in range(3))
+            dE0_b, dMc_b, dRy_b = (sens.matrix(o, 1).toarray() for o in range(3))
+        else:
+            col = lambda a, b: (Gyc.multiply(sens[:, a][:, None]) - Gsc.multiply(sens[:, b][:, None])).toarray()
+            dE0_x, dMc_x, dRy_x = col(0, 4), col(1, 5), col(6, 8)
+            # the cells' answers to the normal field, which they take as their group's mean
+            blk = lambda a: np.diag(sens[:, a]) if self.Avg is None else self.Avg.multiply(sens[:, a][:, None]).toarray()
+            dE0_b, dMc_b, dRy_b = blk(2), blk(3), blk(7)
         if self.Avg is not None and self.within:
             dE0_x = dE0_x + self._rho_within(dt) * (self.Dev @ Gy).toarray()
-        # the cells' answers to the normal field, which they take as their group's mean
-        blk = lambda a: np.diag(sens[:, a]) if self.Avg is None else self.Avg.multiply(sens[:, a][:, None]).toarray()
-        dE0_b, dMc_b, dRy_b = blk(2), blk(3), blk(7)
         AK = (A * Ky)[:, None]
         J = np.zeros((N + Ne, N + Ne))
-        J[:N, :N] = model.M @ (np.eye(N) + PmN @ dMc_x) / dt + Gy.T @ (A[:, None] * dE0_x) + (Gs.T @ Gs.multiply((A * rho_y)[:, None])).toarray() - Gs.T @ (AK * dRy_x)
-        J[:N, N:] = model.M @ (PmN @ dMc_b) / dt + Gy.T @ (A[:, None] * dE0_b) - Gs.T @ (AK * dRy_b)
+        J[:N, :N] = M @ (np.eye(N) + PmN @ dMc_x) / dt + Gy.T @ (A[:, None] * dE0_x) + (Gs.T @ Gs.multiply((A * rho_y)[:, None])).toarray() - Gs.T @ (AK * dRy_x)
+        J[:N, N:] = M @ (PmN @ dMc_b) / dt + Gy.T @ (A[:, None] * dE0_b) - Gs.T @ (AK * dRy_b)
         J[N:, :N] = -Sn - Sn @ PmN @ dMc_x
         J[N:, N:] = np.eye(Ne) - Sn @ PmN @ dMc_b
         return J
@@ -826,18 +872,21 @@ class StriatedSheet:
         """The two residuals' tangent answer to a change v (Nd,) of the state, terminal currents included, and db
         of the cells' normal field: the Jacobian's action, and what the start of a step with new terminal
         currents is predicted with."""
-        model, N, A = self.model, self.N, self._area
+        N, A = self.N, self._area
         gs = self.Gs @ v
         gyr = self.Gy @ v
-        gy, ky, dbc = self._mean(gyr), -self._mean(gs), self._mean(db)
-        dE0 = sens[:, 0] * gy + sens[:, 2] * dbc + sens[:, 4] * ky
+        if self.rows is not None:
+            dE0, dMc, dRy = sens.apply(gyr, db, -gs)
+        else:
+            gy, ky, dbc = self._mean(gyr), -self._mean(gs), self._mean(db)
+            dE0 = sens[:, 0] * gy + sens[:, 2] * dbc + sens[:, 4] * ky
+            dMc = sens[:, 1] * gy + sens[:, 3] * dbc + sens[:, 5] * ky
+            dRy = sens[:, 6] * gy + sens[:, 7] * dbc + sens[:, 8] * ky
         if self.Avg is not None and self.within:
             dE0 = dE0 + self._rho_within(dt) * (self.Dev @ gyr)
-        dMc = sens[:, 1] * gy + sens[:, 3] * dbc + sens[:, 5] * ky
-        dRy = sens[:, 6] * gy + sens[:, 7] * dbc + sens[:, 8] * ky
         dxe = v + self._P(dMc)
-        top = self._timed("inductance", model.Mv, dxe)[:N] / dt + self.Gy[:, :N].T @ (A * dE0) + self.Gs[:, :N].T @ (A * (rho_y * gs - Ky * dRy))
-        return top, db - self._field_n(dxe, fast=fast)
+        top = self._Mv(dxe) / dt + self.Gy[:, :N].T @ (A * dE0) + self.Gs[:, :N].T @ (A * (rho_y * gs - Ky * dRy))
+        return top, db - self._field_o(dxe, fast=fast)
 
     def _krylov_step(self, dt, r1, r2, s1, s2, sens, rho_y, Ky, eta=None):
         """The Newton correction (dx, dBn) by flexible GMRES on the products: the rows scaled by the residuals'
@@ -862,7 +911,10 @@ class StriatedSheet:
         def factor():
             # the symmetric part of the law's tangent: the cross terms between the two current directions are
             # left to GMRES, the crossing current's own (Ky dRy/dKy >= 0) is in
-            Jl = (Gy.T @ sp.diags(A * sens[:, 0]) @ Gyc + Gs.T @ sp.diags(A * rho_y) @ Gs + Gs.T @ sp.diags(A * Ky * sens[:, 8]) @ Gsc).tocsc()
+            if self.rows is not None:
+                Jl = (Gy.T @ sp.diags(A) @ sens.matrix(0, 0) @ Gy + Gs.T @ sp.diags(A * rho_y) @ Gs + Gs.T @ sp.diags(A * Ky) @ sens.matrix(2, 2) @ Gs - self._Uw[:, :N] / dt).tocsc()
+            else:
+                Jl = (Gy.T @ sp.diags(A * sens[:, 0]) @ Gyc + Gs.T @ sp.diags(A * rho_y) @ Gs + Gs.T @ sp.diags(A * Ky * sens[:, 8]) @ Gsc).tocsc()
             if self.Avg is not None and self.within:
                 Jl = (Jl + Gy.T @ sp.diags(A * self._rho_within(dt)) @ self.Dev @ Gy).tocsc()
             A_ = (model.Mn / dt + Jl).tocsc()

@@ -1804,3 +1804,15 @@ columns and groups (three frequencies, 360 steps each) 146 s on an M5 Pro, 141 s
 steps: 0.1 s on an M5 Pro after compilation (2.8 s the first time); the 2D solver on the same case 0.2 to 0.3 s.
 There is no old code to compare with.
 
+**Rows in the striated sheet (0.117.0; M5 Pro).** No change without `rows=` (the unit tests of the striated
+sheet: 75.6 s, as before). With rows the cells are one dense system of nf (n - 1) unknowns per station:
+
+| case | single cells: run, cells | rows: run, cells |
+|---|---|---|
+| endless tape, 5 filaments, 4 stations, 300 steps, one thread | 1.2 s, 0.81 s (569 Newton) | 2.1 s, 1.47 s (366 Newton) |
+| two helical layers, 144 stations of 5, 100 steps, four threads | 34.3 s, 5.2 s (200 Newton) | 29.2 s, 4.9 s (145 Newton) |
+| SCSC coupling curve, 72 stations of 10, 3 x 360 steps, four threads | 120 s, 2.7 s per frequency | 158 s, 13.6 s per frequency |
+
+The sensitivities take one inverse of the row's Jacobian and 3 nf right-hand sides per evaluation; nothing of
+it has been optimised (the kernel sums are plain loops).
+

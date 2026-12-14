@@ -136,3 +136,34 @@ def test_two_helical_layers_with_transport_current():
     ss.run(Bf, ts, ts / 100, currents=cur)
     assert ss.stats["cell_fail"] == 0
     assert ss.Q == pytest.approx(3.7922e-5, rel=0.05)
+
+
+@pytest.mark.reference
+def test_two_helical_layers_with_transport_current_and_rows():
+    """The case above with ``rows=`` (0.117.0, DECISIONS D57): the five filaments of every station of every tape
+    solved together, the macro model without the 2D field and potential of the station's own cross-section. On a
+    helix what the macro model keeps is the curvature, the twist, the other tapes and the other layer, so this is
+    the test of the split where it is not trivial (on a straight endless tape nothing is left of it).
+
+    Same reference (resolved, eight elements per filament: 1.4513e-5 and 3.7922e-5 J per period). Measured
+    1.4465e-5 and 3.8554e-5, -0.33 % and +1.67 % (single cells: -0.02 % and +2.10 %); asked 3 % and 5 % of the
+    reference as above, and 1 % of what was measured, so that a change of the split shows. 29 s on an M5 Pro,
+    145 Newton iterations where the single cells take 200."""
+    from rebco_ai.em3d import MU0
+    from rebco_ai.em3d.cables import helical_layers
+    from rebco_ai.em3d.tapecell import TapeCell
+
+    nfil, wf, wg, KC, n = 5, 0.392e-3, 10e-6, 2e4, 25.0
+    W = nfil * wf + (nfil - 1) * wg
+    mesh, info = helical_layers(1.5e-3, 20e-3, [3, 3], 1, W, 0.0, dr=5e-5, phase=0.37, alternate=True, parallel="all", cf=nfil, cg=1, ns=24)
+    model = Model3D(mesh, PowerLaw(KcConst(KC), n=n), images=periodic_images(info["period"], 3, axis=2))
+    rows = dict(across=info["across"], width=info["across_width"], station=info["station"])
+    ss = StriatedSheet(model, TapeCell(wf, wg, nfil), info["direction"], KC, n=n, R_groove=2.6e-4, rows=rows)
+    ts, Ic = 100.0, 6 * nfil * wf * KC
+    Bf = lambda t: np.array([5.0 * MU0 * KC * t / ts, 0.0, 0.0])
+    cur = lambda t: np.array([0.6 * Ic * min(t / ts, 1.0)])
+    ss.run(Bf, 0.5 * ts, ts / 100, currents=cur)
+    assert ss.Q == pytest.approx(1.4513e-5, rel=0.03) and ss.Q == pytest.approx(1.4465e-5, rel=0.01)
+    ss.run(Bf, ts, ts / 100, currents=cur)
+    assert ss.stats["cell_fail"] == 0
+    assert ss.Q == pytest.approx(3.7922e-5, rel=0.05) and ss.Q == pytest.approx(3.8554e-5, rel=0.01)

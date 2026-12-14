@@ -4,6 +4,45 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.117.0 (the striated sheet with transport current at low field: `rows=`, the filaments of a cross-section solved together; a choice per run)
+
+**What it is for.** With transport current in a field that does not saturate the filaments the striated sheet's
+loss is 3 to 25 % off (0.114.2): all of that loss is in the edge filaments, and a cell of one filament takes its
+neighbours to be in its own state. `StriatedSheet(model, TapeCell(wf, g, nf), s_dir, Kc,
+rows=dict(across=info["across"], width=info["across_width"], station=info["station"]))` solves the nf filaments
+of every station together (`em3d.tapecell`, DECISIONS D57). The default, one cell per triangle, is unchanged.
+
+| case, against the resolved model | single cells | `rows=` |
+|---|---|---|
+| endless tape of five filaments, transport to 0.6 Ic, no field: ramp up / down to a tenth / up | +19.6 / +3.4 / +9.7 % | -0.15 / -0.70 / -0.59 % |
+| the same with a normal field of 0.3 mu0 Kc | -0.2 / +6.5 / +15.0 % | -0.34 / -0.58 / -0.59 % |
+| the same tape in a normal field to mu0 Kc, no current | -0.25 / +1.7 / +3.0 % | -0.34 / -0.75 / -0.76 % |
+| two helical layers of three tapes, 0.6 Ic and a transverse field to 5 mu0 Kc: half and full ramp | -0.02 / +2.10 % | -0.33 / +1.67 % |
+| SCSC cable, coupling currents, ten equal columns: time constant, coupling loss | +1.5 %, -7.3 % | +0.9 %, -4.1 % |
+
+**Cost.** Per station a dense system of nf (n - 1) unknowns instead of nf of n - 1. Five filaments: the cells
+1.8 times the single cells'; ten filaments: five times. On the runs above the whole run took 0.85 to 1.8 times
+the default's (the rows need fewer Newton iterations).
+
+**What it does not do (refused with a sentence, not computed):**
+- Macro columns that cross from one filament into the next, which is what `edge_columns` gives in the middle
+  of a tape. Use one column per filament (`helical_tapes(cf=nfil)`: its lines lie inside the grooves, which
+  counts) or columns that divide every filament.
+- The model's Kc(B, angle) law (`Kc=None`): a given Kc only.
+- `groups=` and `index=`: the rows replace both.
+
+**Not better with rows:** a tape's ENDS. A finite tape one and a half widths long in a normal AC field is 11 %
+high with single cells and 13 % with rows.
+
+**Also in this version.** `RowStates.step` returns `(out, sens)` (it returned `out`): the blocks the sheet's
+Newton takes. Two notes in USAGE.md had their version overwritten by the release procedure's search and
+replace ("Iron in plates or rods" is 0.115.0, "Many points" 0.116.0; both read 0.116.1).
+
+**A nightly run cancelled by a push.** The first scheduled run after 0.116.1 (pipeline 16746880, 2026-12-14
+21:33 UTC) was cancelled 12 minutes in by the push of four documentation and kernel commits, before its
+reference job started. The test that 0.116.1 repaired passed locally (193 s) before that release; on the
+server the reference suite has not yet run with that fix. docs/dev/TESTING.md has the rule now.
+
 ## 0.116.1 (the striated sheet with `groups=`: from 0.114.2 to 0.116.0 a grouped filament's current could not change along the tape; coupling loss 34 % low)
 
 **Found by the nightly reference run**, which had failed on this for three nights (pipelines 16719640, 16726529,

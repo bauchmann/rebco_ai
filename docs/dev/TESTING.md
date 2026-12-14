@@ -47,6 +47,12 @@ and four tags went out on top of it. Before a tag: list the scheduled pipelines
 (`/pipelines?source=schedule`) and read the last one's test report; a red nightly is fixed or explained first.
 A change to a module that a reference test covers runs that test locally before the push.
 
+**A push cancels the nightly run if it is under way (2026-12-14, pipeline 16746880).** The schedule starts at
+21:33 UTC and the reference job follows the unit job, 12 minutes in. A push at 21:45 UTC cancelled the first
+nightly run after the fix of 0.116.1 before its reference job had started (pushing a commit cancels the
+pipelines of the commit before it, the scheduled one included). Do not push between 21:30 and 23:30 UTC; if it
+happened, say so, and the reference suite is read the night after (or the owner starts the schedule by hand).
+
 **A stalled runner, not a failing test (2026-12-11, pipeline 16711773, commit 946c8b7).** One half of the unit
 job ran 3301 s where the other took 1483 s, and `test_em3d_mixed::test_thin_copper_plate_as_a_volume_and_as_a_sheet`
 was stopped by pytest-timeout after 600 s inside LAPACK's LU of a 790 x 790 matrix, a call of milliseconds. The

@@ -995,7 +995,7 @@ turn (unchanged; 12 and 24 per turn 1.7746e-5 and 1.7790e-5). At 8 per turn grad
 3.46e-4 J, twenty times too high, with the hold of 0.114.2 and of 0.116.1 alike: the filament direction snaps
 to the diagonal there (`filament_direction` warns), as for ungrouped columns.
 
-## The row kernel: a station's filaments solved together (2026-12-14; not joined to the sheet)
+## The row kernel: a station's filaments solved together (2026-12-14; joined to the sheet in 0.117.0, next section)
 
 `em3d/tapecell.py`: `TapeCell(wf, g, nf)` and `RowStates`. The nf filaments of one cross-section carry their
 own profiles and see each other through -(mu0 / 2 pi) ln|u| between all their elements; per filament the inputs
@@ -1007,7 +1007,7 @@ unknowns, dense.
 currents (0.8, 0.5, 0.45 Ic, up and down to a tenth): the loss at the end of each ramp -0.11 % and +0.31 %
 without a field, +0.12 % and +0.11 % in 0.3 mu0 Kc. One filament alone in an AC field: 4e-5.
 
-**What joining it to the sheet takes** (the formulation, not built):
+**What joining it to the sheet takes** (the formulation as written before it was built; as built: next section):
 1. *Triangles to filaments.* A filament's macro current is the stream function's difference across its period;
    on any macro mesh that is the overlap-weighted mean of the triangles of its station. E0 and the moment go
    back with the same weights. This replaces `groups=` (the hold `within` stays for columns narrower than a
@@ -1027,4 +1027,68 @@ without a field, +0.12 % and +0.11 % in 0.3 mu0 Kc. One filament alone in an AC 
    station, about a millisecond per Newton iteration: of the order of ten times the single cells. On the SCSC
    cable (144 stations) that would make the sheet slower than the resolved model; it pays where the 3D operator
    dominates. **It is meant as a choice per run, the single cell staying the default.**
+
+## Rows joined to the sheet (0.117.0, DECISIONS D57)
+
+`StriatedSheet(model, TapeCell(wf, g, nf), s_dir, Kc, rows=dict(across=, width=, station=))`. A choice per
+run; without `rows=` nothing has changed.
+
+**The split, as built.** At a filament element the vector potential is taken as
+
+    A = A_3D[x_eff] - A_2D,strips[x_eff of the element's own station] + A_2D,row[the filaments' own profiles]
+
+with x_eff = x + P Mc as before. The second term is the macro model's own picture of the station's
+cross-section, endless and straight: uniform strips, one per macro COLUMN at that station, each with the mean
+current density of its triangles. The row has the third term exactly, so the first two together are what is
+not the station's own: curvature, twist, the ends, the change of the currents along the tape, other tapes. Of
+that difference the row takes the slope across each filament (the unknown normal field, now
+`Bn_a + Sn x_eff - D Gy x_eff`) and the macro equation keeps the mean (`(M - U) d x_eff / dt` with
+`U = Gy^T area Uop Gy`). D is the strips' 2D normal field at the triangles' centroids and Uop their mean 2D
+potential over each strip.
+
+- *Triangles to filaments.* Group = (station, filament), every triangle in one. The row's current per period is
+  the group's mean current density times the group's width (the macro mesh's outer columns end at the tape's
+  edge and are g / 2 narrower than a period: the single cell ignores that, 1.25 % of the edge filaments'
+  current on the test tape). E0 goes back to every triangle of the group, the moment and the dissipation per
+  area of the group.
+- *The constant* of the 2D logarithm is in the row's E0 and in U with the same net current, and cancels.
+- *Newton.* Per station 3 x 3 blocks of nf x nf (E0, moment, resistance to a crossing current against the
+  current along, the field, the crossing current), from one inverse of the row's own Jacobian; verified against
+  central differences to 3e-7. Dense: the same Jacobian with those blocks. Compressed: the blocks as products
+  in flexible GMRES, and the preconditioner has dE0/dK's block and loses U / dt.
+- *On a straight endless tape* M - U and Sn - D Gy vanish on every state that is uniform along the tape (by
+  the mesh's translation symmetry: tested through the lines along the tape, the triangles' potentials add up to
+  the columns'). What is left is the current sharing between the filaments: the resolved cross-section.
+
+**Strips per column, not per filament.** First built with one strip per group. With three columns per filament
+the loss with transport current was then 5.5 to 8.6 % LOW: P puts the moments on the nodes, so the
+magnetisation currents of x_eff sit in the columns beside the grooves, and a strip per filament smeared them
+over the filament: the station's own 3D field was not taken out whole. With strips per column: -0.08 %.
+
+**Measured** (dense, implicit Euler unless said; "single cells" is the default model):
+
+| case | reference | single cells | rows |
+|---|---|---|---|
+| endless tape, five filaments, transport 0.6 Ic, no field: up / down / up | resolved 16 per filament | +19.6 / +3.4 / +9.7 % | -0.15 / -0.70 / -0.59 % |
+| the same with three columns per filament | | (graded with groups: +24.6 / -16.8 / -22.0 %) | -0.08 / -0.59 / -0.48 % |
+| the same in a normal field of 0.3 mu0 Kc ramped with the current | | -0.2 / +6.5 / +15.0 % | -0.34 / -0.58 / -0.59 % |
+| the same tape, normal field to mu0 Kc, no current | | -0.25 / +1.7 / +3.0 % | -0.34 / -0.75 / -0.76 % |
+| two helical layers of three tapes, 0.6 Ic with a transverse field to 5 mu0 Kc (the reference test's case), loss at half and full ramp | resolved 8 per filament, 1.4513e-5 and 3.7922e-5 J | -0.02 / +2.10 % | -0.33 / +1.67 % |
+| SCSC cable, coupling currents, ten equal columns (BDF2): time constant, coupling loss | resolved, 13.99 us and 3.493e-5 m^2 | +1.5 %, -7.3 % | +0.9 %, -4.1 % |
+| finite tape 3 mm long, 2 mm wide, eight stations, normal AC field of mu0 Kc to t = 0.5 | resolved 16, 2.747e-7 J | +11.4 % | +13.3 % |
+
+The last line is the sheet model's ends, with and without rows: a tape one and a half widths long is nearly all
+end. The rows do not help there and are 2 % further off; not looked into.
+
+**Cost** (M5 Pro). The row is a dense system of nf (n - 1) unknowns per station, where the single cells are nf
+systems of n - 1. Five filaments, 4 stations, 300 steps, one thread: cells 0.81 s single, 1.47 s rows (2.1 s
+against 1.2 s for the run; the resolved tape 2.1 s). Two helical layers, 144 stations of five, 100 steps: 29.2 s
+with rows against 34.3 s (145 Newton iterations against 200; the cells 4.9 s against 5.2 s). SCSC, 72 stations
+of TEN filaments, 3 x 360 steps: 158 s against 120 s, the cells 13.6 s against 2.7 s per frequency: five times
+the single cells at ten filaments, as the cube of the row's size says it must grow. The guess of "ten times"
+made before it was built was for ten filaments and is a factor two too high there.
+
+**Not built.** Columns that cross from one filament into the next (`edge_columns`' interior columns):
+refused; it takes overlap weights between triangles and filaments. The model's Kc(B) law (`Kc=None`): refused;
+the row's own field at its elements is not computed. Both are extensions.
 

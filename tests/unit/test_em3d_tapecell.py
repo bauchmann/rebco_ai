@@ -1,5 +1,6 @@
-"""The filaments of one cross-section of a striated tape solved together (``em3d.tapecell``): the kernel alone,
-against the 2D solver. It is not joined to the striated sheet yet."""
+"""The filaments of one cross-section of a striated tape solved together (``em3d.tapecell``): the kernel alone
+against the 2D solver, and joined to the striated sheet (``StriatedSheet(rows=...)``, 0.117.0) against the
+resolved tape."""
 
 import numpy as np
 import pytest
@@ -37,7 +38,7 @@ def test_row_of_unlike_filaments_against_the_2d_solver(b):
     Q, q = 0.0, []
     for i in range(400):
         t = (i + 1) * dt
-        out = rs.step(frac * wf * KC * tri(t) / cell.a, 0.0, b * MU0 * KC * (tri(t) - tri(t - dt)), dt, KC, 1e-4, NEXP, commit=True)
+        out, _ = rs.step(frac * wf * KC * tri(t) / cell.a, 0.0, b * MU0 * KC * (tri(t) - tri(t - dt)), dt, KC, 1e-4, NEXP, commit=True)
         assert (out[0, :, 4] > 0).all()
         Q += out[0, :, 2].sum() * cell.a * dt
         if i in (199, 399):
@@ -60,7 +61,134 @@ def test_one_filament_is_the_isolated_strip():
     rs, Q, dt = RowStates(cell, 1), 0.0, 0.005
     Bf = lambda t: B0 * np.sin(2 * np.pi * t)
     for i in range(250):
-        out = rs.step(0.0, 0.0, Bf((i + 1) * dt) - Bf(i * dt), dt, KC, 1e-4, NEXP, commit=True)
+        out, _ = rs.step(0.0, 0.0, Bf((i + 1) * dt) - Bf(i * dt), dt, KC, 1e-4, NEXP, commit=True)
         Q += out[0, 0, 2] * cell.a * dt
     print(Q / ref - 1)
     assert Q == pytest.approx(ref, rel=0.01)
+
+
+def test_row_sensitivities_against_finite_differences():
+    """What the macro Newton takes from a row: the answer of every filament's E0, moment and resistance to a
+    crossing current to every filament's three inputs. Three filaments with unlike currents, crossing currents
+    and field changes, after twenty steps; central differences of 1e-4 Kc and 1e-6 mu0 Kc. Asked 1e-5 of the
+    block's largest entry (measured 3e-7, which is the differences' own rounding)."""
+    cell = TapeCell(0.39e-3, 0.01e-3, 3, n=10)
+    rs, dt = RowStates(cell, 1), 0.01
+    Km, Ky, dB = np.array([[0.5, 0.3, 0.7]]) * KC, np.array([[0.02, -0.01, 0.03]]) * KC, np.array([[0.2, 0.1, -0.1]]) * MU0 * KC
+    for i in range(20):
+        rs.step(Km * (i + 1) / 20, Ky, dB / 20, dt, KC, 1e-4, NEXP, commit=True)
+    base = [Km * 1.02, Ky, dB / 20]
+    out, sens = rs.step(*base, dt, KC, 1e-4, NEXP)
+    assert np.all(out[..., 4] > 0)
+    for i, (arg, eps) in enumerate(((0, 1e-4 * KC), (2, 1e-6 * MU0 * KC), (1, 1e-4 * KC))):  # Km, the field, Ky
+        for g in range(3):
+            up, dn = [v.copy() for v in base], [v.copy() for v in base]
+            up[arg][0, g] += eps
+            dn[arg][0, g] -= eps
+            fd = (rs.step(*up, dt, KC, 1e-4, NEXP)[0] - rs.step(*dn, dt, KC, 1e-4, NEXP)[0])[0] / (2 * eps)
+            for o, col in enumerate((0, 1, 3)):
+                assert np.abs(fd[:, col] - sens[0, o, i, :, g]).max() < 1e-5 * np.abs(sens[0, o, i]).max()
+
+
+def _five_filaments(periodic=True, L=0.6e-3, stations=4, parts=1):
+    """The macro mesh of a tape of five filaments, ``parts`` equal columns per filament, and its rows."""
+    from rebco_ai.em3d import rect_mesh
+
+    nf, wf, g = 5, 0.39e-3, 0.01e-3
+    W = nf * (wf + g) - g
+    xm = np.concatenate([[-W / 2], -W / 2 - g / 2 + np.arange(1, nf) * (wf + g), [W / 2]])
+    ye = np.linspace(0.0, L, stations + 1)
+    xc = np.unique(np.concatenate([np.linspace(xm[i], xm[i + 1], parts + 1) for i in range(nf)]))
+    macro = rect_mesh(xc, ye, periodic=periodic)
+    k = np.clip(np.searchsorted(xc, macro.cent[:, 0]) - 1, 0, len(xc) - 2)
+    rows = dict(across=0.5 * (xc[k] + xc[k + 1]), width=np.diff(xc)[k], station=np.clip(np.searchsorted(ye, macro.cent[:, 1]) - 1, 0, stations - 1))
+    return nf, wf, g, xm, ye, macro, rows
+
+
+@pytest.mark.parametrize("parts", [1, 3])
+def test_sheet_with_rows_holds_transport_current_at_low_field(parts):
+    """The case the single cell cannot hold (KNOWN_ISSUES 0.114.2, 0.116.1): an endless straight tape of five
+    filaments, transport current to 0.6 Ic and back to a tenth of it, no field. Reference: the resolved tape with
+    16 elements per filament, periodic images. With one cell per triangle the loss of the two ramps is 19.6 % and
+    3.4 % high. With ``rows=`` the filaments of a station are solved together and the macro model gives up the 2D
+    field and potential of the station's own cross-section: measured -0.15 % and -0.70 %; asked 1.5 %. On this
+    tape nothing of the macro model is left but the current sharing, so this tests the split: a share taken out
+    twice, or not at all, is an error of the order of the loss.
+
+    parts = 3: three macro columns per filament (held to one current by ``within``). Measured -0.08 % and
+    -0.59 %. The share is taken out per macro COLUMN: taken out per filament it was 5.5 % and 6.8 % low here,
+    because the nodal moments put the magnetisation currents into the columns beside the grooves."""
+    from rebco_ai.em3d import Model3D, rect_mesh
+    from rebco_ai.em3d.striated import StriatedSheet
+    from rebco_ai.linalg.hmat_point import periodic_images
+    from rebco_ai.materials.sheet import Ohmic
+
+    nf, wf, g, xm, ye, macro, rows = _five_filaments(parts=parts)
+    img = periodic_images(ye[-1], 10, axis=1)
+    tri = lambda t: min(t, 1.0) if t <= 1.0 else 1.0 - 0.9 * (t - 1.0)
+    cur = lambda t: np.array([0.6 * nf * wf * KC * tri(t)])
+    B0 = lambda t: np.zeros(3)
+    sf = 0.5 * (1 + np.sin(0.5 * np.pi * np.linspace(-1, 1, 17)))
+    xe, reg = [xm[0]], []
+    for k in range(nf):
+        xe += list(xm[0] + k * (wf + g) + wf * sf[1:])
+        reg += [1] * 16
+        if k < nf - 1:
+            xe.append(xm[0] + (k + 1) * (wf + g))
+            reg.append(0)
+    fine = Model3D(rect_mesh(np.array(xe), ye, region=reg, periodic=True), {1: LAW, 0: Ohmic(1e-4)}, images=img)
+    ref = [r["Q"] for r in fine.run(B0, 2.0, record=[1.0, 2.0], dt_max=0.01, scheme="euler", currents=cur)]
+    ss = StriatedSheet(Model3D(macro, LAW, images=img), TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, rows=rows)
+    ss.run(B0, 1.0, 0.01, currents=cur)
+    q1 = ss.Q
+    ss.run(B0, 2.0, 0.01, currents=cur)
+    print(q1 / ref[0] - 1, (ss.Q - q1) / (ref[1] - ref[0]) - 1, ss.stats["newton"])
+    assert ss.stats["cell_fail"] == 0
+    assert q1 == pytest.approx(ref[0], rel=0.015) and ss.Q - q1 == pytest.approx(ref[1] - ref[0], rel=0.015)
+
+
+def test_sheet_with_rows_compressed_gives_the_dense_result():
+    """A finite tape of five filaments in a normal AC field of amplitude mu0 Kc to t = 0.5, eight stations: here
+    the macro model keeps its ends and its coupling currents, and the Jacobian has the rows' blocks. Dense
+    against ``Model3D(compress=...)``, where the blocks are products inside flexible GMRES and the 2D potential
+    the macro model gives up is taken out of the preconditioner too: loss and moment asked 1e-5 (measured 6e-7
+    and 2e-7), no GMRES failure, at most 6 iterations per Newton system (measured 3.0)."""
+    from rebco_ai.em3d import Model3D
+    from rebco_ai.em3d.striated import StriatedSheet
+
+    nf, wf, g, _, _, macro, rows = _five_filaments(periodic=False, L=3e-3, stations=8)
+    Bf = lambda t: np.array([0.0, 0.0, MU0 * KC * np.sin(2 * np.pi * t)])
+    out = []
+    for comp in (None, dict(tol=1e-8)):
+        ss = StriatedSheet(Model3D(macro, LAW, compress=comp), TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, rows=rows)
+        ss.run(Bf, 0.5, 0.01)
+        out.append(ss)
+    dense, comp = out
+    print(comp.Q / dense.Q - 1, comp.moment()[2] / dense.moment()[2] - 1, comp.stats["gmres"] / comp.stats["newton"])
+    assert dense.dense and not comp.dense
+    assert comp.Q == pytest.approx(dense.Q, rel=1e-5) and comp.moment()[2] == pytest.approx(dense.moment()[2], rel=1e-5)
+    assert comp.stats["gmres_failures"] == 0 and comp.stats["gmres"] <= 6 * comp.stats["newton"]
+
+
+def test_rows_refuse_what_they_do_not_hold():
+    """Columns that cross from one filament into the next (``edge_columns``' interior columns), the model's
+    Kc(B) law, groups= beside rows=, a TapeCell without rows=: refused with a sentence, not computed wrongly."""
+    from rebco_ai.em3d import Model3D, rect_mesh
+    from rebco_ai.em3d.striated import FilamentCell, StriatedSheet, edge_columns
+
+    nf, wf, g, _, ye, macro, rows = _five_filaments()
+    model = Model3D(macro, LAW)
+    with pytest.raises(ValueError, match="rows="):
+        StriatedSheet(model, TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC)
+    with pytest.raises(ValueError, match="rows="):
+        StriatedSheet(model, FilamentCell(wf, g), (0.0, 1.0, 0.0), KC, rows=rows)
+    with pytest.raises(NotImplementedError, match="Kc"):
+        StriatedSheet(model, TapeCell(wf, g, nf), (0.0, 1.0, 0.0), None, rows=rows)
+    with pytest.raises(NotImplementedError, match="groups"):
+        StriatedSheet(model, TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, rows=rows, groups=np.arange(macro.Ne))
+    c = edge_columns(nf * (wf + g) - g, wf + g, 5)
+    m2 = rect_mesh(c, ye, periodic=True)
+    k = np.clip(np.searchsorted(c, m2.cent[:, 0]) - 1, 0, len(c) - 2)
+    bad = dict(across=0.5 * (c[k] + c[k + 1]), width=np.diff(c)[k], station=np.clip(np.searchsorted(ye, m2.cent[:, 1]) - 1, 0, len(ye) - 2))
+    with pytest.raises(NotImplementedError, match="inside one filament"):
+        StriatedSheet(Model3D(m2, LAW), TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, rows=bad)

@@ -1014,3 +1014,21 @@ want clustered post-processing".
   pairs, at `post_tol` = 1e-8, so default results above that size change at that level (and the 3D iron's at
   2e-7). `post_tol = None` and `method="dense"` restore the direct sums. No operator is stored for maps.
 - **Open, if a case needs it:** merging the sources too (a dual scheme), for many sources against few points.
+
+## D57. The row kernel is joined to the striated sheet as a choice per run; the single cell stays the default (2026-12-14, the owner, through the coordinating session)
+
+- **The owner's words:** "join the row kernel as opt-in".
+- **Why it was asked.** With transport current in a field that does not saturate the filaments, the striated
+  sheet's loss is 3 to 25 % off in every variant (KNOWN_ISSUES 0.114.2). Measured cause (2026-12-14): the loss
+  is in the edge filaments, whose neighbours are not in their state, and a cell of one filament takes its
+  neighbours to be images of itself. The filaments of one cross-section solved together (`em3d/tapecell.py`)
+  hold it: within 0.3 % of the 2D solver as a kernel.
+- **What was decided.** Join it to `StriatedSheet` as an option of a run (`rows=`), not as the new default: the
+  single cell is cheaper per station on wide tapes and is what every result so far was made with.
+- **Built as (0.117.0).** `StriatedSheet(model, TapeCell(wf, g, nf), ..., rows=dict(across=, width=, station=))`.
+  The macro model leaves out the 2D field and the 2D mean potential of the station's own cross-section (as
+  uniform strips), which the row has exactly; the unknown normal field is the field that is not the station's
+  own. Formulation and measurements: `docs/dev/ANISOTROPIC_SHEET.md`, "Rows joined to the sheet".
+- **Decided here, for the owner to overrule:** the first build refuses what it does not hold instead of
+  approximating it: macro columns that cross from one filament into the next (`edge_columns`' interior
+  columns), and the model's Kc(B) law (a given Kc only). Both are extensions, not changes of what is built.
