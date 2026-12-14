@@ -70,8 +70,14 @@ goes through the iron's existing tree for many points.
   each at 1e-8, whatever the number of points. So the gain is about (points) / 1.7e4: nothing for a few
   thousand points, and nothing for few points against very many sources.
 - **A lower tolerance is cheaper**: 1e-6 costs about 0.6 of 1e-8.
-- **Not clustered:** `field_derivatives` in 2D (sources one by one), coils of segments in 3D, the 3D field
-  points themselves, and `Iron.B_points` / `A_points` called directly (they form the matrices: the reference).
+- **Not clustered:** `field_derivatives` in 2D (sources one by one), the field B of a coil of segments in a 3D
+  model's post-processing, the 3D field points themselves, and `Iron.B_points` / `A_points` called directly
+  (they form the matrices: the reference).
+- **`em3d.field_derivatives` has its own far fields, which this release does not touch** (added 2026-12-14,
+  asked by a field-model session): triangles, tetrahedra and coils of segments go through `method="tree"`;
+  bands about an axis (`axisymmetric_sources`) are grouped on the POINT side only (points near the axis, and
+  clusters of six or more points that share a centre), so a scattered point pays every band. Bands have no
+  source-side far field yet. Interpolating B in boxes, as here, cannot give derivatives of order 8.
 - **`FieldMap`'s budgets are unchanged**, so default maps are as fine as before; a map asked to be finer
   (`budget=`, `budget_axi_iron=`, `n_max=`) is where the clustering shows.
 
