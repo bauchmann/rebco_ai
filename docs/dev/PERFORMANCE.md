@@ -1799,3 +1799,8 @@ test's wall time unchanged within its scatter.
 
 **The group hold per line across the tape (0.116.1).** No change in cost: the SCSC coupling curve with graded
 columns and groups (three frequencies, 360 steps each) 146 s on an M5 Pro, 141 s before.
+
+**The row kernel (`em3d.tapecell`, 2026-12-14).** Three filaments of 16 elements solved together, 400 implicit
+steps: 0.1 s on an M5 Pro after compilation (2.8 s the first time); the 2D solver on the same case 0.2 to 0.3 s.
+There is no old code to compare with.
+

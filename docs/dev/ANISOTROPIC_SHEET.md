@@ -995,3 +995,36 @@ turn (unchanged; 12 and 24 per turn 1.7746e-5 and 1.7790e-5). At 8 per turn grad
 3.46e-4 J, twenty times too high, with the hold of 0.114.2 and of 0.116.1 alike: the filament direction snaps
 to the diagonal there (`filament_direction` warns), as for ungrouped columns.
 
+## The row kernel: a station's filaments solved together (2026-12-14; not joined to the sheet)
+
+`em3d/tapecell.py`: `TapeCell(wf, g, nf)` and `RowStates`. The nf filaments of one cross-section carry their
+own profiles and see each other through -(mu0 / 2 pi) ln|u| between all their elements; per filament the inputs
+are those of the single cell (macro current along, crossing current, change of a normal field) and so are the
+outputs (E0, moment, dissipation, resistance to a crossing current). One Newton iteration on nf (n - 1)
+unknowns, dense.
+
+**Tested against the 2D solver** on what the single cell cannot hold, three filaments with unlike transport
+currents (0.8, 0.5, 0.45 Ic, up and down to a tenth): the loss at the end of each ramp -0.11 % and +0.31 %
+without a field, +0.12 % and +0.11 % in 0.3 mu0 Kc. One filament alone in an AC field: 4e-5.
+
+**What joining it to the sheet takes** (the formulation, not built):
+1. *Triangles to filaments.* A filament's macro current is the stream function's difference across its period;
+   on any macro mesh that is the overlap-weighted mean of the triangles of its station. E0 and the moment go
+   back with the same weights. This replaces `groups=` (the hold `within` stays for columns narrower than a
+   filament).
+2. *What the macro model keeps.* The row has the exact 2D field of its own station. The macro field at a
+   triangle and the macro potential's mean over it contain the same station once more, smeared. Both shares are
+   linear in the effective state x + P Mc: D (the 2D field at a centroid of the station's columns as uniform
+   strips) and Um (their mean potential over a column). The unknown normal field becomes the field that is NOT
+   the station's own, Bn - D Km(x + P Mc), and the macro equation loses Um d Km(x + P Mc) / dt along the
+   filaments. On a straight endless tape nothing of the macro model is then left but the current sharing; on a
+   helix what is left is the curvature, the twist and the other tapes.
+3. *The constant.* The row's 2D potential with a net current has a constant in the unit of length. The row's
+   E0 and the macro model's Um share carry the same one (same kernel, same net current), so it cancels.
+4. *Newton.* The cells of a station depend on each other: the sensitivities are nf x nf blocks per station
+   (three inputs), not nine numbers per triangle.
+5. *Cost.* 400 steps of three filaments of 16 elements take 0.1 s. A row of ten filaments is 150 unknowns per
+   station, about a millisecond per Newton iteration: of the order of ten times the single cells. On the SCSC
+   cable (144 stations) that would make the sheet slower than the resolved model; it pays where the 3D operator
+   dominates. **It is meant as a choice per run, the single cell staying the default.**
+
