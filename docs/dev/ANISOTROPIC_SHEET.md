@@ -937,3 +937,61 @@ line, free from line to line. Measured: 14.31 us and 3.299e-5 (one column per ed
 and 3.233e-5). The straight tapes of the section before are unchanged. Unit test:
 `test_a_groups_current_may_change_along_the_tape` (on the operator: a current uniform across and changing along
 is not seen, 6e-9; one number per group sees 12 % of it).
+
+## Transport current at low field: E1 tried, and where the error is (2026-12-14)
+
+Section 16 proposed two experiments. Both were run as hooks that are NOT in the package (they did not earn
+their place), on the endless straight tape of five filaments of the 0.114.2 table, five equal columns, no
+field, transport to 0.6 Ic, up / down / up, against the resolved tape (8 and 16 elements per filament agree to
+0.4 %).
+
+| | loss up / down / up against resolved |
+|---|---|
+| the sheet as it is | +19.8 / +3.2 / +10.1 % |
+| E1: the macro field's slope across the filament (from the neighbouring columns), interior columns only | +19.8 / +3.4 / +11.7 % |
+| E1 with one-sided slopes in the edge columns too | +14.1 / +8.2 / +14.2 % |
+| edge cells with the periodic kernel instead of mix 0.5 | +28.5 / +59.3 / +104 % |
+| the exact potential of all macro columns' uniform currents across each filament (less mean and centroid slope), periodic kernel | +13.1 / +75.5 / +106 % |
+| the same with the edge cells at mix 0.5 | +8.2 / +27.0 / +33.8 % |
+
+**E1 is negative: H1 (a field that is not uniform across the filament) is not what is wrong.** Giving the cell
+the exact non-uniform field of the smeared columns does not cure it either, and makes the later legs worse.
+
+**Where the error is** (first ramp, per filament, resolved with 16 elements):
+
+| filament | 1 (edge) | 2 | 3 (centre) | 4 | 5 (edge) |
+|---|---|---|---|---|---|
+| loss resolved (J) | 1.557e-9 | 6.7e-13 | 2.7e-13 | 6.7e-13 | 1.557e-9 |
+| loss sheet (J) | 1.858e-9 | 4.7e-12 | 3.4e-13 | 4.7e-12 | 1.858e-9 |
+| net current resolved (A) | 6.26 | 3.77 | 3.34 | 3.77 | 6.26 |
+| net current sheet (A) | 6.03 | 3.93 | 3.48 | 3.93 | 6.03 |
+
+All of the loss is in the two edge filaments, and the sheet has it 19 % high there with 3.7 % LESS current in
+them. The profiles at the end of the ramp say why. The centre filament, whose neighbours are alike and whose
+macro field is zero by symmetry, is right to 0.02 Kc at every element. In the resolved tape every filament has
+current peaks of the transport's own sign at BOTH its edges (0.73 to 0.75 Kc beside every groove). In the sheet
+the edge filament ends with a current of the OPPOSITE sign at its inner edge (+0.39 Kc where the resolved tape
+has -0.75) and its neighbour likewise (+0.18 against -0.73): the cell answers the macro field at its centroid as
+a uniform applied field, with a screening current, where in the tape the field at that edge is made by the
+neighbour's own edge peak across the groove. The cell's kernel puts there an image of the cell itself, and an
+edge filament (saturated over its outer two thirds) is not like its neighbour (0.5 Kc with two small peaks).
+**This is H2: the neighbours are not alike, and it is their profiles, not their net currents, that differ.**
+
+**A prototype that proved nothing.** Every filament given the exact 2D potential of the other filaments' actual
+profiles at its station, taken from the step before (isolated kernel, no images): +13.7 / +43.4 / +3.7 %, with
+every step stalled. Lagging a mutual inductance between adjacent filaments is not a valid scheme (the coupling
+is as strong as the self term and does not fall with the step), so this says nothing about the model.
+
+**What follows.** What section 16 listed as "not proposed" is what the measurements point to: the filaments of
+one station across the tape solved together with their exact mutual kernel, implicitly (a "tape cell": for a
+tape of 10 filaments of 16 elements a dense system of 160 unknowns per station), the macro model keeping the
+field of everything that is not that station's own cross-section. On a straight endless tape it is the resolved
+cross-section, so the test of it is the split against the macro model (helices, coupling currents, columns
+that do not follow the filaments), not this tape. It makes the cells of a station depend on each other: the
+macro Jacobian gets a block per station instead of a number per triangle. Not built.
+
+Also measured here: the two helical tapes of 0.114.2 with the hold of 0.116.1, 1.7760e-5 J at 16 elements per
+turn (unchanged; 12 and 24 per turn 1.7746e-5 and 1.7790e-5). At 8 per turn graded columns with groups give
+3.46e-4 J, twenty times too high, with the hold of 0.114.2 and of 0.116.1 alike: the filament direction snaps
+to the diagonal there (`filament_direction` warns), as for ungrouped columns.
+

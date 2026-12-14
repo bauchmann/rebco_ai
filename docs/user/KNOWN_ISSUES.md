@@ -27,7 +27,9 @@ up or give off current along its length, which is the coupling current. The stra
 losses of the straight tapes of 0.114.2 are unchanged (their tests pass with the same numbers).
 **Every result with `groups=` from 0.114.2 to 0.116.0 on a conductor with coupling or transposition currents
 (any twisted or helical tape in a changing field) is affected** and should be rerun. The number quoted in
-0.114.2 for two helical tapes (1.7760e-5 J) was not re-measured.
+0.114.2 for two helical tapes is unchanged (1.7760e-5 J at 16 elements per turn, re-measured on 0.116.1). At 8
+elements per turn graded columns with groups are twenty times too high (3.46e-4 J), before and after this fix:
+use 16 per turn or more with `groups=`.
 
 **What grouping costs.** A grouped edge filament carries a uniform macro current, so for the coupling current
 graded columns with groups are a mesh of one column per edge filament: 5.6 % low here, where the same columns
