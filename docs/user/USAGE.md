@@ -605,8 +605,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   filament. The filaments of a station are solved together: within 1 % of the resolved tape where the single
   cells are 3 to 20 % off. Kc given, or the model's law with `Kc=None` (0.117.1); no `groups=`, no `index=`. The cells cost 2 to 5 times the single
   cells' (five to ten filaments); the default without `rows=` is unchanged (`KNOWN_ISSUES.md`, 0.117.0).
-  Not for layers whose filaments run PARALLEL and closer than about half a filament's period, with or without
-  `rows=`: 2 to 60 % high, or no convergence. Crossed layers are within 2 % (`KNOWN_ISSUES.md`, 0.117.2).
+  Not for long STRAIGHT tapes stacked closer than about half a filament's period, with or without `rows=`: 2 to 60 %
+  high, or no convergence. Two helical layers are within 2.5 %; three at a field near mu0 Kc are 5 % low, not explained. Tapes side by side: take the columns of `striated.rim_columns(wf, wg, nfil)` (as `columns=`),
+  without them 3 % low (`KNOWN_ISSUES.md`, 0.117.2).
 - On a compressed model the striated sheet takes the cells' normal field from an H-matrix operator
   (`em3d.normal_field.NormalField`, 0.114.0), built at the first step: `ss.normal_field = dict(tol=1e-5, leaf=32)`
   before the first step changes its options, `ss.normal_field = None` gives the field tree back. The build

@@ -4,7 +4,7 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.117.2 (no threaded BLAS inside the striated sheet's parallel loops; what a close neighbouring layer does to the sheet)
+## 0.117.2 (no threaded BLAS inside the striated sheet's parallel loops; what close neighbours do to the sheet; `rim_columns`)
 
 **A crash on a cluster, not reproduced here, its likely cause removed.** Two jobs of the cable project with `rows=`
 and 32 elements per filament ended with a segmentation fault in their first step with 8 BLAS threads, on two
@@ -25,7 +25,7 @@ filaments of the next one with about exp(-2 pi d / a) of their amplitude (a the 
 
 | two layers | `rows=` against the resolved model | single cells |
 |---|---|---|
-| straight tapes, filaments parallel and aligned, 2 mm apart | -0.3 / -0.8 / -0.8 % | not run |
+| straight ENDLESS tapes joined in parallel, filaments aligned, 2 mm apart | -0.3 / -0.8 / -0.8 % | not run |
 | the same, 0.2 mm (half a period) | -0.6 / +2.3 / +2.4 % | -0.6 / +8.3 / +14 % |
 | the same, 0.1 mm | -0.7 / +17 % / no convergence | -0.8 / +12 / +19 % |
 | 0.1 mm, shifted by half a period | -0.1 / +44 / +60 % | -0.2 / +7 / +12 % |
@@ -34,9 +34,10 @@ filaments of the next one with about exp(-2 pi d / a) of their amplitude (a the 
 | helical layers of opposite hand, 0.05 mm | +0.1 / +2.0 / +1.8 % | -0.5 / -0.4 / -0.6 % |
 
 More macro columns per filament (3, 4) do not help; with 3 columns at 0.1 mm a run returned a loss of 1e15 times the
-reference WITHOUT an error. **Do not use the striated sheet, in either form, for layers with parallel filaments closer than half
-a period; resolve the filaments there.** Layers of alternating hand cross, and the neighbour's pattern averages out
-along a filament: that is the case the sheet is for.
+reference WITHOUT an error. **Do not use the striated sheet, in either form, for long straight tapes
+with parallel filaments closer than half a period; resolve the filaments there.** On a helix, where the filaments are
+uncoupled, two layers of the same hand 0.1 mm apart are 2.4 % high (below). Layers of alternating hand cross, and much of the neighbour's pattern
+averages out along a filament: two such layers are within 2 %.
 
 **There the resolved reference needs short elements along the helix.** For the last line, over the down and up
 ramps (the first ramp moves by 1 % at most), with 24, 48 and 96 stations per 20 mm pitch:
@@ -44,6 +45,43 @@ resolved 3.986, 4.046, 4.169e-6 J (still rising: at 0.2 mm the mesh begins to se
 apart), rows 4.062, 4.066, 4.089e-6 J. Rows against resolved: +1.9, +0.5, -1.9 %. With the layers 1 mm
 apart the resolved model moves by 0.8 % from 24 to 48. With Kc(B, angle) of a 20 K fit and 0.87 T instead
 of a constant Kc: rows +1.0 %, single cells -1.4 % at 24 stations.
+
+**A full cable layer, and three of them: the sheet is LOW. One reason is found and cured by the mesh, one is not found.** The cable
+project's question (their turn 3, 0.87 T and 0.16 Ic at 20 K, full cycle: single cells -7.4 %, rows -3.8 %). Repeated
+here as three ramps (up / down to a tenth / up) of 40 implicit Euler steps in both models, 32 stations per pitch,
+eight elements per filament in the resolved one, so that neither time steps nor plateaus enter:
+
+| radius 2.8 mm, pitch 20.7 mm | one column per filament | with `rim_columns` |
+|---|---|---|
+| ONE layer of six tapes 0.23 mm apart, constant Kc, no current | -1.2 / -3.4 / -3.3 % | -0.3 / -1.2 / -1.2 % |
+| the same, Kc(B, angle), 0.16 Ic | -2.5 / -3.6 / -3.8 % | -1.7 / -1.2 / -1.4 % |
+| one layer of THREE tapes, Kc(B, angle), 0.16 Ic | -1.2 / -1.0 / -1.0 % | not run |
+| three layers of six, 50 um apart, alternating hand, Kc(B, angle), 0.16 Ic | -1.8 / -5.1 / -5.9 % | -2.0 / -5.1 / -5.8 % |
+| the same, single cells | -3.4 / -8.9 / -9.6 % | |
+
+1. **The rim.** On a helix the filaments are uncoupled and a tape shows its neighbours its cells' moments, which the
+   macro mesh carries on its nodes, zero at the tape's rim: with one column per filament the outermost filament's
+   moment is too small. `striated.rim_columns(wf, wg, nfil)` gives the columns that cure it, two more per tape: pass
+   them as `columns=` to `helical_layers`. On one layer 2, 3 and 5 equal columns per filament do it slower (-2.3, -1.8,
+   -1.4 % over the cycle).
+2. **Three layers, NOT explained.** One and two layers agree with the resolved model once the rims are right; with the third
+   layer the sheet is 5 to 6 % low on the later ramps, and neither rim columns nor twice the stations (+0.5 %) change
+   that. Over the down and up ramps together, rows with `rim_columns`, 0.16 Ic:
+
+   | layers of six tapes | rows against resolved |
+   |---|---|
+   | one, Kc(B, angle) | -1.3 % |
+   | two, 50 um, opposite hand, constant Kc | +0.1 % |
+   | two, 50 um, opposite hand, Kc(B, angle), four elements per filament in the reference | +1.6 % |
+   | two, 0.1 mm, SAME hand (as the first and third of a cable), constant Kc, four elements | +2.4 % |
+   | two, 0.4 mm, same hand, constant Kc, four elements | -0.6 % |
+   | three, 50 um, alternating hand, Kc(B, angle) | -5.5 % |
+
+   So it is not the neighbouring layer, not the next but one, not the Kc law in two layers, not the time steps. Left to
+   look at: currents between three layers joined at the cable's ends, and the mesh of the resolved reference with three
+   layers. Until this is settled do not quote
+   the striated sheet's loss at a field near mu0 Kc for three layers or more. At high field, where the filaments are
+   saturated, the cable project finds +0.8 % (13 T, three layers, single cells).
 
 ## 0.117.1 (`rows=` with the model's Kc(B, angle) law)
 

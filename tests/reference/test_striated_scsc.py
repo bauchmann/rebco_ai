@@ -14,7 +14,7 @@ import pytest
 from rebco_ai.benchmarks import scsc
 from rebco_ai.em3d import Model3D
 from rebco_ai.em3d.cables import helical_tapes
-from rebco_ai.em3d.striated import StriatedSheet, cells_across, edge_columns, filament_groups
+from rebco_ai.em3d.striated import StriatedSheet, cells_across, edge_columns, filament_groups, rim_columns
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import PowerLaw
@@ -167,3 +167,40 @@ def test_two_helical_layers_with_transport_current_and_rows():
     ss.run(Bf, ts, ts / 100, currents=cur)
     assert ss.stats["cell_fail"] == 0
     assert ss.Q == pytest.approx(3.7922e-5, rel=0.05) and ss.Q == pytest.approx(3.8554e-5, rel=0.01)
+
+
+@pytest.mark.reference
+def test_one_helical_layer_of_close_tapes_with_rim_columns():
+    """Six striated tapes side by side on one layer, 0.23 mm apart (five filaments, radius 2.8 mm, pitch 20.73 mm),
+    a transverse field to 1.07 mu0 Kc, down to a tenth and up again, no transport current: the filaments are
+    uncoupled, so what a tape shows its neighbours is its cells' moments on the macro nodes. Those are zero at the
+    tape's rim, and with one column per filament the loss is LOW: the cable project's question of 2026-12-16.
+
+    Reference, not recomputed: the resolved model with eight elements per filament and 32 stations per pitch
+    (16 896 triangles, implicit Euler, 40 steps a ramp, 121 s): 5.91634e-3, 3.27968e-3 and 3.27905e-3 J per period for
+    the three ramps; with transport current 64 stations give 0.2 % more than 32. Measured with ``rim_columns``: -0.33,
+    -1.22 and -1.18 %, asked 2 %; with one column per filament -1.17, -3.37 and -3.33 %, asserted to be worse than 2 %,
+    so that a change of the projection shows."""
+    from rebco_ai.em3d import MU0
+    from rebco_ai.em3d.cables import helical_layers
+    from rebco_ai.em3d.tapecell import TapeCell
+
+    nfil, wf, wg, KC, ts = 5, 0.392e-3, 10e-6, 6.5e5, 1334.0
+    W = nfil * wf + (nfil - 1) * wg
+    Bf = lambda t: np.array([0.87 * np.interp(t / ts, [0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 0.1, 1.0]), 0.0, 0.0])
+    assert 0.87 / (MU0 * KC) == pytest.approx(1.065, abs=1e-3)
+    ref, err = np.array([5.91634e-3, 3.27968e-3, 3.27905e-3]), []
+    for kw in (dict(columns=rim_columns(wf, wg, nfil)), dict(cf=nfil)):
+        mesh, info = helical_layers(2.7975e-3, 20.73e-3, [6], 1, W, 0.0, parallel="all", cg=1, ns=32, **kw)
+        model = Model3D(mesh, PowerLaw(KcConst(KC), n=30.0), images=periodic_images(info["period"], 3, axis=2), compress=dict(tol=1e-5))
+        rows = dict(across=info["across"], width=info["across_width"], station=info["station"])
+        ss = StriatedSheet(model, TapeCell(wf, wg, nfil), info["direction"], KC, n=30.0, R_groove=2.6e-4, rows=rows)
+        q = [0.0]
+        for k in (1, 2, 3):
+            ss.run(Bf, k * ts, ts / 40, currents=lambda t: np.array([0.0]))
+            q.append(ss.Q)
+        err.append(np.diff(q) / ref - 1.0)
+        assert ss.stats["cell_fail"] == 0
+    print(err)
+    assert np.abs(err[0]).max() < 0.02
+    assert err[1][1] < -0.02 and err[1][2] < -0.02

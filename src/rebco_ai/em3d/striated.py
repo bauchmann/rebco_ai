@@ -471,6 +471,22 @@ def edge_columns(tape_width, a, interior, first=0.125, ratio=2.0):
     return np.concatenate([[-0.5 * W], left[:-1], np.linspace(left[-1], -left[-1], interior + 1), -left[:-1][::-1], [0.5 * W]])
 
 
+def rim_columns(wf, wg, nf, first=0.05):
+    """Boundaries of the macro columns across a tape of nf filaments of width wf with grooves wg for
+    ``StriatedSheet(rows=...)``: one column per filament, and a narrow one of ``first`` wf at each of the tape's two
+    rims (nf + 2 columns). For ``cables.helical_tapes(columns=...)`` or ``helical_layers``.
+
+    Why (0.117.2): the filaments' moments are put on the macro mesh's nodes, zero at the rim, so that with equal
+    columns the outermost filament's moment falls to zero over the whole filament. The rows do not need it for their
+    own cross-section, but the tapes BESIDE it see too small a moment. One helical layer of six tapes 0.23 mm
+    apart: 3.4 % low in loss with one column per filament, 1.2 % with these."""
+    if nf < 1 or not 0.0 < first < 0.5:
+        raise ValueError("rim_columns: at least one filament, first between 0 and 0.5")
+    a, half = wf + wg, 0.5 * (nf * (wf + wg) - wg)
+    lines = -half - 0.5 * wg + a * np.arange(1, nf)
+    return np.concatenate([[-half, -half + first * wf], lines, [half - first * wf, half]])
+
+
 class StriatedSheet:
     """The macro problem of ANISOTROPIC_SHEET.md on the operators of a ``Model3D``, dense or compressed (its mesh
     is the tape without grooves; its laws are used only with Kc=None). One cell per macro triangle.

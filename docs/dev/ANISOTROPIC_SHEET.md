@@ -1112,3 +1112,15 @@ does not have and which a resolved mesh has only with stations shorter than the 
 ELEMENT of a row (the neighbour rows' profiles through the 2D kernel for parallel layers); for crossed layers it would
 need stations of a fraction of a period, and the sheet's economy is gone.
 
+**The moments at the tape's rim (0.117.2).** P puts Mc on the nodes by least squares with the rim at zero. The station's own
+strips are taken out again, so the rows do not see it, but every other tape does: with one column per filament the
+outermost filament's moment falls linearly to zero across itself. One layer of six tapes, rows against resolved over a
+down and an up ramp: -3.35, -2.27, -1.83, -1.43 % with 1, 2, 3, 5 equal columns per filament; -1.69, -1.32, -1.20 % with
+one column per filament and a rim column of 0.25, 0.1, 0.05 of a filament. Straight tapes joined at their
+ends do not show it: there the currents are in x and not in Mc. (A wrong turn on the way: the gap was first put down to
+the steep field of the tape next door; two straight tapes 0.23 mm apart, each with its own current, are within 0.7 %.)
+Open: two endless coplanar tapes JOINED in parallel, field and transport together: rows +2 to +4 %, single cells -1 %;
+field alone and transport alone are within 1.5 %. A transposed cable has no such loop. Not understood.
+Open: three layers, -5.5 %, where one and two are within 2 % (KNOWN_ISSUES 0.117.2). The two may be one: layers joined
+at the cable's ends have loops between them, as the two joined tapes do.
+
