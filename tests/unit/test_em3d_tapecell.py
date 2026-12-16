@@ -235,3 +235,47 @@ def test_sheet_with_rows_and_the_models_kc_law(amp, imax):
         const = StriatedSheet(Model3D(macro, law, images=img), TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, rows=rows)
         const.run(Bf, 1.0, 0.01, currents=cur)
         assert const.Q < 0.5 * ref
+
+
+def test_no_threaded_blas_inside_parallel_loops():
+    """A module with a numba ``prange`` has no LAPACK or BLAS call in its compiled functions (0.117.2): OpenBLAS may
+    start its own threads inside numba's, and the cable project's jobs with rows of 32 elements crashed on two
+    cluster nodes with 8 BLAS threads and not with one. ``np.linalg`` in plain Python code is fine."""
+    import ast
+    from pathlib import Path
+
+    import rebco_ai
+
+    bad = []
+    for path in sorted(Path(rebco_ai.__file__).parent.rglob("*.py")):
+        text = path.read_text()
+        if "prange(" not in text:
+            continue
+        for fn in ast.walk(ast.parse(text)):
+            if isinstance(fn, ast.FunctionDef) and any("njit" in ast.dump(d) for d in fn.decorator_list):
+                for n in ast.walk(fn):
+                    blas = (isinstance(n, ast.BinOp) and isinstance(n.op, ast.MatMult)) or (isinstance(n, ast.Attribute) and n.attr in ("linalg", "dot", "vdot"))
+                    if blas:
+                        bad.append(f"{path.name}:{n.lineno} in {fn.name}")
+    assert not bad, bad
+
+
+def test_elimination_against_lapack():
+    """``striated._gauss`` (what the cells and rows solve with instead of LAPACK): random systems that need
+    pivoting (a zero diagonal), sizes around its panel of eight and those of the rows, several right-hand sides:
+    1e-9 of LAPACK's answer (the conditioning of random matrices of this size is below 1e5). A singular matrix gives
+    not-a-number, which the rows' Newton reports as not converged."""
+    from rebco_ai.em3d.striated import _gauss
+
+    rng = np.random.default_rng(3)
+    for m in (1, 2, 7, 8, 9, 15, 16, 17, 75, 155):
+        A, R = rng.normal(size=(m, m)), rng.normal(size=(m, 3))
+        if m > 1:
+            np.fill_diagonal(A, 0.0)
+        X, A0 = R.copy(), A.copy()
+        _gauss(A, X)
+        assert np.array_equal(A, A0)
+        assert np.abs(X - np.linalg.solve(A, R)).max() < 1e-9 * np.abs(X).max()
+    X = np.ones((3, 1))
+    _gauss(np.ones((3, 3)), X)
+    assert np.all(np.isnan(X))

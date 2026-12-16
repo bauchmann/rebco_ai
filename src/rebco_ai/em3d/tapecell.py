@@ -30,7 +30,7 @@ import math
 import numba as nb
 import numpy as np
 
-from .striated import MU0, _log_pairs
+from .striated import MU0, _gauss, _log_pairs
 
 __all__ = ["RowStates", "SheetRows", "TapeCell"]
 
@@ -100,7 +100,7 @@ def _row_one(y, h, ym, G, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens
             th[f, i] += (Km[f] - lin_old) * y[i] * a / (y[n] - y[0])
         th[f, 0], th[f, n] = -0.5 * a * Km[f], 0.5 * a * Km[f]
     k, q, dE, A = np.empty(N), np.empty(N), np.empty(N), np.empty(N)
-    J, r, step = np.empty((M, M)), np.empty(M), np.zeros(M)
+    J, r, step, rhs = np.empty((M, M)), np.empty(M), np.zeros(M), np.empty((M, 1))
     Qt = np.empty((N, nf * (n + 1)))
     its, ok, fprev, lam, scale = 0, False, 1e300, 1.0, 0.0
     for _ in range(300):
@@ -143,7 +143,11 @@ def _row_one(y, h, ym, G, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens
             break
         fprev = f0
         _row_tangent(G, h, dE, dt, nf, n, Qt, J)
-        step = np.linalg.solve(J, -r)
+        for i in range(M):
+            rhs[i, 0] = -r[i]
+        _gauss(J, rhs)
+        for i in range(M):
+            step[i] = rhs[i, 0]
         lam = 1.0
         for f in range(nf):  # no element further than 2 Kc past where it stands in one iteration
             for e in range(n):
@@ -185,10 +189,10 @@ def _row_one(y, h, ym, G, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens
         out[f, 0], out[f, 1], out[f, 2], out[f, 3], out[f, 4] = E0 / wsum, Mc / a, P / a, Ry / a, its if ok else -its
     # the answers of every filament to the three inputs of every filament, at the converged state
     _row_tangent(G, h, dE, dt, nf, n, Qt, J)
-    Ji = np.linalg.inv(J)
-    dq, dth, rr = np.empty(N), np.empty(nf * (n + 1)), np.empty(M)
+    dqs, sol, dth = np.empty((3, nf, N)), np.empty((M, 3 * nf)), np.empty(nf * (n + 1))
     for which in range(3):
         for g in range(nf):
+            dq = dqs[which, g]
             for u in range(N):
                 if which == 0:
                     dq[u] = 0.5 * a * (Qt[u, g * (n + 1) + n] - Qt[u, g * (n + 1)])
@@ -200,12 +204,15 @@ def _row_one(y, h, ym, G, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens
                     dq[u] = k[u] * py[u]
             for f in range(nf):
                 for i in range(1, n):
-                    rr[f * (n - 1) + i - 1] = dq[f * n + i - 1] - dq[f * n + i]
-            sol = Ji @ rr
+                    sol[f * (n - 1) + i - 1, which * nf + g] = dq[f * n + i] - dq[f * n + i - 1]
+    _gauss(J, sol)
+    for which in range(3):
+        for g in range(nf):
+            dq = dqs[which, g]
             for f in range(nf):
                 dth[f * (n + 1)], dth[f * (n + 1) + n] = 0.0, 0.0
                 for i in range(1, n):
-                    dth[f * (n + 1) + i] = -sol[f * (n - 1) + i - 1]
+                    dth[f * (n + 1) + i] = sol[f * (n - 1) + i - 1, which * nf + g]
             if which == 0:
                 dth[g * (n + 1)], dth[g * (n + 1) + n] = -0.5 * a, 0.5 * a
             for f in range(nf):

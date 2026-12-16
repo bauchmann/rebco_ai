@@ -98,6 +98,67 @@ class FilamentCell:
 
 
 @nb.njit(cache=True)
+def _gauss(A, R):
+    """Solve A X = R by elimination with partial pivoting; X is left in R (m, k), A is kept.
+
+    Compiled loops and NOT np.linalg (0.117.2): this runs inside ``prange``, and LAPACK is the platform's threaded
+    BLAS, which may start its own threads inside numba's. Jobs of the cable project with rows of 32 elements per
+    filament and 8 BLAS threads crashed on two cluster nodes; with one BLAS thread the job ran through. Eight
+    pivots at a time, their rows taken off the rest in one loop: at 75 unknowns (a row with 16 elements per filament)
+    faster than LAPACK, at 155 (32 elements) up to 25 % slower on a Mac."""
+    m, nr = A.shape[0], R.shape[1]
+    w = m + nr
+    W = np.empty((m, w))
+    for i in range(m):
+        for j in range(m):
+            W[i, j] = A[i, j]
+        for j in range(nr):
+            W[i, m + j] = R[i, j]
+    for k0 in range(0, m, 8):
+        k1 = min(k0 + 8, m)
+        for k in range(k0, k1):  # the panel's columns, whole rows exchanged
+            p, big = k, abs(W[k, k])
+            for i in range(k + 1, m):
+                if abs(W[i, k]) > big:
+                    p, big = i, abs(W[i, k])
+            if not big > 0.0:  # zero, or not a number
+                R[:] = np.nan
+                return
+            if p != k:
+                for j in range(w):
+                    W[k, j], W[p, j] = W[p, j], W[k, j]
+            d = 1.0 / W[k, k]
+            for i in range(k + 1, m):
+                f = W[i, k] * d
+                W[i, k] = f
+                for j in range(k + 1, k1):
+                    W[i, j] -= f * W[k, j]
+        for k in range(k0, k1):  # the panel's rows to the right of it
+            wk = W[k, k1:]
+            for i in range(k + 1, k1):
+                f, wi = W[i, k], W[i, k1:]
+                for j in range(w - k1):
+                    wi[j] -= f * wk[j]
+        if k1 < m:  # then there are eight
+            a0, a1, a2, a3, a4, a5, a6, a7 = W[k0, k1:], W[k0 + 1, k1:], W[k0 + 2, k1:], W[k0 + 3, k1:], W[k0 + 4, k1:], W[k0 + 5, k1:], W[k0 + 6, k1:], W[k0 + 7, k1:]
+            for i in range(k1, m):
+                wi = W[i, k1:]
+                f0, f1, f2, f3, f4, f5, f6, f7 = W[i, k0], W[i, k0 + 1], W[i, k0 + 2], W[i, k0 + 3], W[i, k0 + 4], W[i, k0 + 5], W[i, k0 + 6], W[i, k0 + 7]
+                for j in range(w - k1):
+                    wi[j] -= f0 * a0[j] + f1 * a1[j] + f2 * a2[j] + f3 * a3[j] + f4 * a4[j] + f5 * a5[j] + f6 * a6[j] + f7 * a7[j]
+    for k in range(m - 1, -1, -1):
+        d = 1.0 / W[k, k]
+        for j in range(nr):
+            v = W[k, m + j] * d
+            R[k, j] = v
+            W[k, m + j] = v
+        for i in range(k):
+            f = W[i, k]
+            for j in range(nr):
+                W[i, m + j] -= f * W[k, m + j]
+
+
+@nb.njit(cache=True)
 def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens):
     """One cell, one implicit Euler step. th (n + 1,): theta, in and out (its ends are set here to -+ a Km / 2).
     A_old (n,): the cell's vector potential at the start of the step, in and out. out: E0, Mc, the dissipation per
@@ -117,7 +178,7 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
     q = np.empty(n)
     dE = np.empty(n)
     J = np.empty((n - 1, n - 1))
-    r = np.empty(n - 1)
+    r, rhs = np.empty(n - 1), np.empty((n - 1, 1))
     Qt = np.empty((n, n + 1))
     its, ok = 0, False
     fprev = 1e300
@@ -171,7 +232,11 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
         for i in range(1, n):
             for j in range(1, n):
                 J[i - 1, j - 1] = Qt[i - 1, j] - Qt[i, j]
-        step = np.linalg.solve(J, -r)
+        for i in range(n - 1):
+            rhs[i, 0] = -r[i]
+        _gauss(J, rhs)
+        for i in range(n - 1):
+            step[i] = rhs[i, 0]
         lam = 1.0
         # no element is taken further than 2 Kc past where it stands in one iteration (the power law's Newton)
         for e in range(n):
@@ -218,9 +283,9 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
     for i in range(1, n):
         for j in range(1, n):
             J[i - 1, j - 1] = Qt[i - 1, j] - Qt[i, j]
-    Ji = np.linalg.inv(J)
+    dqs, sol = np.empty((3, n)), np.empty((n - 1, 3))
     for which in range(3):  # 0: Km, 1: Bn at the end of the step, 2: the crossing current Ky
-        dq = np.empty(n)
+        dq = dqs[which]
         for e in range(n):
             if which == 0:
                 dq[e] = 0.5 * a * (Qt[e, n] - Qt[e, 0]) + cvec[e] / dt
@@ -228,14 +293,16 @@ def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, 
                 dq[e] = -ym[e] / dt
             else:
                 dq[e] = k[e] * py[e]
+        for i in range(1, n):
+            sol[i - 1, which] = dq[i] - dq[i - 1]
+    _gauss(J, sol)
+    for which in range(3):
+        dq = dqs[which]
         dth = np.zeros(n + 1)
         if which == 0:
             dth[0], dth[n] = -0.5 * a, 0.5 * a
         for i in range(1, n):
-            v = 0.0
-            for j in range(1, n):
-                v -= Ji[i - 1, j - 1] * (dq[j - 1] - dq[j])
-            dth[i] = v
+            dth[i] = sol[i - 1, which]
         dE0, dMc, dRy = 0.0, 0.0, 0.0
         for e in range(n):
             v = dq[e]

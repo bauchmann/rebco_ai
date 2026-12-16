@@ -1103,3 +1103,12 @@ law (field scale 20 mT), rows against single cells, at half the ramp (2.5 mu0 Kc
 1.1033e-5 J per period, 1 % apart; 80 s against 71 s, 593 against 604 Newton iterations. (The second half of
 that ramp is no test: at 5 mu0 Kc0 this law's critical current is below the transport current.)
 
+**What the rows leave out: the profile of the foreign field across a filament (0.117.2).** dBn is one number per
+filament, and the macro mesh gives a neighbouring layer's magnetisation as the currents of its columns. Between
+straight layers with parallel filaments that is fatal below half a period (numbers in KNOWN_ISSUES 0.117.2), and more
+columns do not change it, so it is the row's input and not the macro mesh. Between crossed layers the
+neighbour's pattern has no mean along a filament; what it leaves is loops of half a period's length, which the sheet
+does not have and which a resolved mesh has only with stations shorter than the period. Not built: a foreign field per
+ELEMENT of a row (the neighbour rows' profiles through the 2D kernel for parallel layers); for crossed layers it would
+need stations of a fraction of a period, and the sheet's economy is gone.
+

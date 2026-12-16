@@ -4,6 +4,47 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.117.2 (no threaded BLAS inside the striated sheet's parallel loops; what a close neighbouring layer does to the sheet)
+
+**A crash on a cluster, not reproduced here, its likely cause removed.** Two jobs of the cable project with `rows=`
+and 32 elements per filament ended with a segmentation fault in their first step with 8 BLAS threads, on two
+different nodes; the same job with one BLAS thread ran all its 1011 steps, and with 16 elements per filament 8 BLAS
+threads were no trouble. The cells and the rows solved small dense systems with `np.linalg` inside numba's parallel
+loop, where LAPACK is the platform's threaded library (OpenBLAS on Linux). In Linux containers (ARM, and x86
+emulated), with the same versions and 8 BLAS threads, neither the rows alone nor a three-layer sheet crashed, so the
+faulty call was NOT caught. Since 0.117.2 those loops call no BLAS or LAPACK (`striated._gauss`, compiled), and a unit
+test keeps it so for every module with a `prange`. Results are the same to rounding (1e-14). Until a 32-element
+job has run on the cluster with 8 BLAS threads, count this as a likely fix. With 0.117.0 and 0.117.1 set
+`OPENBLAS_NUM_THREADS=1` (and `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`) before numpy is loaded, and
+`NUMBA_NUM_THREADS` to the cores.
+
+**A layer close by is not held at the scale of a filament.** The cells, single or in rows, take the field of
+everything that is not their own cross-section as ONE number per filament. A layer at a distance d shows the
+filaments of the next one with about exp(-2 pi d / a) of their amplitude (a the filaments' period): 0.46 at
+50 um and 0.4 mm. What that does (constant Kc, field to mu0 Kc and transport to 0.16 Ic, up / down to a tenth / up):
+
+| two layers | `rows=` against the resolved model | single cells |
+|---|---|---|
+| straight tapes, filaments parallel and aligned, 2 mm apart | -0.3 / -0.8 / -0.8 % | not run |
+| the same, 0.2 mm (half a period) | -0.6 / +2.3 / +2.4 % | -0.6 / +8.3 / +14 % |
+| the same, 0.1 mm | -0.7 / +17 % / no convergence | -0.8 / +12 / +19 % |
+| 0.1 mm, shifted by half a period | -0.1 / +44 / +60 % | -0.2 / +7 / +12 % |
+| the same two, 0.05 mm | no convergence | -0.8 / +16 / +24 and +0.2 / +10 / +15 % |
+| helical layers of OPPOSITE hand, 1 mm | -0.4 / +0.3 / +0.2 % | not run |
+| helical layers of opposite hand, 0.05 mm | +0.1 / +2.0 / +1.8 % | -0.5 / -0.4 / -0.6 % |
+
+More macro columns per filament (3, 4) do not help; with 3 columns at 0.1 mm a run returned a loss of 1e15 times the
+reference WITHOUT an error. **Do not use the striated sheet, in either form, for layers with parallel filaments closer than half
+a period; resolve the filaments there.** Layers of alternating hand cross, and the neighbour's pattern averages out
+along a filament: that is the case the sheet is for.
+
+**There the resolved reference needs short elements along the helix.** For the last line, over the down and up
+ramps (the first ramp moves by 1 % at most), with 24, 48 and 96 stations per 20 mm pitch:
+resolved 3.986, 4.046, 4.169e-6 J (still rising: at 0.2 mm the mesh begins to see the neighbour's filaments, 0.4 mm
+apart), rows 4.062, 4.066, 4.089e-6 J. Rows against resolved: +1.9, +0.5, -1.9 %. With the layers 1 mm
+apart the resolved model moves by 0.8 % from 24 to 48. With Kc(B, angle) of a 20 K fit and 0.87 T instead
+of a constant Kc: rows +1.0 %, single cells -1.4 % at 24 stations.
+
 ## 0.117.1 (`rows=` with the model's Kc(B, angle) law)
 
 **Asked by the cable project** the day 0.117.0 came out: at a low applied field the self field of the transport
