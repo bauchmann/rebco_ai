@@ -124,7 +124,9 @@ class RoxieCoil:
         tau: interfilament time constant of a free strand (s), one value, {block: value} or callable(|B|);
         twist_pitch, Rc, Ra: the cables' transposition pitch (m) and contact resistances (ohm), each one value or
         {block: value}; without Rc no interstrand currents. reduced: True for two current patterns per cable
-        (``reduced_conductance``) in place of the full network. pc: a magnetisation law. compress: as
+        (``reduced_conductance``) in place of the full network. pc: True for the persistent currents of the filaments
+        (``materials.persistent.FilamentMagnetisation`` with each block's critical surface, temperature, filament diameter
+        and copper ratio), or a magnetisation law of one's own. compress: as
         ``StrandOperators``. Further keywords go to ``StrandDynamics``. The model carries ``currents0`` (the strands'
         transport currents at factor 1), ``block`` and ``turn`` per strand."""
         return _dynamics(self, self.turns, None, current, **kw)
@@ -323,6 +325,23 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
             cables.append((k0 + rnd, T))
         k0 += n
     xy, cur0 = np.concatenate(pts), np.concatenate(cur)
+    if pc is True:
+        from ..materials.persistent import FilamentMagnetisation
+
+        b, cs = np.concatenate(blk), coil.conductor
+        if any(cs[g].jc is None for g in set(b)):
+            raise RoxieNotSupported("persistent currents need a critical-current fit for every block")
+        if len({cs[g].T for g in set(b)}) > 1:
+            raise RoxieNotSupported("persistent currents with blocks at different temperatures")
+
+        def jc(B, T):
+            out = np.zeros(len(B))
+            for g in set(b):
+                out[b == g] = cs[g].jc(B[b == g], T)
+            return out
+
+        rf = np.array([0.5 * cs[g].filament_diameter for g in b])
+        pc = FilamentMagnetisation(jc, cs[b[0]].T, rf, np.array([cs[g].area_sc / cs[g].strands for g in b]))
     ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress)
     B0, A0 = ops.B_of_i(cur0), ops.A_of_i(cur0)
     sd = StrandDynamics(ops, lambda t: (current(t) * B0, current(t) * A0), tau=np.concatenate(taus) if taus else tau, cables=cables, pc=pc,

@@ -316,6 +316,7 @@ class StrandDynamics:
         self.rtol, self.atol_B, self.atol_i, self.max_newton = rtol, atol_B, atol_i, max_newton
         self.gmres_rtol, self.gmres_m = gmres_rtol, gmres_m
         self.linear = pc is None and not callable(self.tau)
+        self.dense_newton = 300  # strands up to which a nonlinear problem refactors a dense Jacobian in every iteration
         self._lu = None  # (dt, factorisation) of the dense Jacobian of a linear problem
         self._Lc = None  # per cable the block of A <- i, for the preconditioner
         self.stats = dict(steps=0, newton=0, gmres=0, gmres_fail=0)
@@ -429,7 +430,7 @@ class StrandDynamics:
         """The state at rest at time t: no coupling currents, the persistent currents those of the law's own start."""
         Bs, As = self.source(t)
         st = dict(t=float(t), B=np.array(Bs, float), A=np.array(As, float), i=np.zeros(self.N), m_if=np.zeros((self.N, 2)), m_pc=np.zeros((self.N, 2)),
-                  pc=None if self.pc is None else self.pc.start(self.N), P_if=np.zeros(self.N), P_is=np.zeros(len(self.cables)))  # fmt: skip
+                  pc=None if self.pc is None else self.pc.start(self.N), P_if=np.zeros(self.N), P_is=np.zeros(len(self.cables)), P_pc=np.zeros(self.N))  # fmt: skip
         if self.pc is not None or self.iron is not None:  # the field with the iron and the magnetisation the start already has
             st = self._advance(st, float(t), None)
         return st
@@ -454,7 +455,7 @@ class StrandDynamics:
                 break
             if it == self.max_newton:
                 raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(ri).max():.3g} A")
-            if self.ops.compress is None and self.iron is None:
+            if self.ops.compress is None and self.iron is None and (self.linear or self.N <= self.dense_newton):
                 dB, di = self._solve_dense(-rB, -ri, D, dtn)
             else:
                 dB, di, ok = self._solve_gmres(-rB, -ri, D, dtn, atol=0.1 * min(sB, si))
@@ -469,7 +470,8 @@ class StrandDynamics:
         P_if = np.where(k > 0, (m_if**2).sum(axis=1) / np.where(k > 0, k, 1.0), 0.0)
         dA = np.zeros(N) if static else (An - st["A"]) / dt
         P_is = np.array([dA[ix] @ T @ dA[ix] for ix, T in self.cables])
-        return dict(t=t1, B=B, A=An, i=i, m_if=m_if, m_pc=m_pc, pc=None if self.pc is None else self.pc.commit(B, st["pc"]), P_if=P_if, P_is=P_is)
+        P_pc = np.zeros(N) if static else -0.5 * ((m_pc + st["m_pc"]) * (B - st["B"])).sum(axis=1) / dt
+        return dict(t=t1, B=B, A=An, i=i, m_if=m_if, m_pc=m_pc, P_pc=P_pc, pc=None if self.pc is None else self.pc.commit(B, st["pc"]), P_if=P_if, P_is=P_is)
 
     def _line_search(self, B, i, dB, di, st, Bs, As, dt, rB, ri, t):
         """Halve the correction until the residual falls: the magnetisation law has kinks where a layer is wiped out."""
@@ -488,7 +490,9 @@ class StrandDynamics:
     def run(self, times, record=None):
         """Step through ``times`` from rest at times[0]; returns the list of states, or of record(state) if given.
         A state: t, B (N, 2) the field in the strands, A (N,), i (N,), m_if and m_pc (N, 2), P_if (N,) W/m per strand and
-        P_is W/m per cable, the powers of the step that ended at t (implicit Euler's own book, first order in dt)."""
+        P_is W/m per cable, the powers of the step that ended at t (implicit Euler's own book, first order in dt);
+        P_pc (N,) W/m, -m dB/dt of the persistent currents with m at mid-step: work that is partly stored and returned,
+        the hysteresis loss only in the sum over a closed cycle."""
         st = self.start(times[0])
         out = [record(st) if record else st]
         for t in times[1:]:
