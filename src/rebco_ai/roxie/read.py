@@ -138,10 +138,21 @@ class RoxieCoil:
             iron, curves = iron.mesh(h, per_element, o["mirror_x"], o["mirror_y"]), iron.laws(curves)
         return RoxieMagnet(self, iron, curves, **kw)
 
-    def _cell_sides(self):
+    def cells(self, every=True):
+        """(k, 4, 2): the corners of every strand's cell, the cable cut into n1 x n2 cells, in the order of ``strands``."""
+        out = []
+        for t in self.turns if every else self.turns[: self.primary]:
+            n1, n2 = self.n[t.group]
+            f, s = np.meshgrid(2.0 * np.arange(n1) / n1 - 1.0, np.arange(n2) / n2, indexing="ij")
+            w = t.cable.width
+            corner = [(f, s), (f, s + 1.0 / n2), (f + 2.0 / n1, s + 1.0 / n2), (f + 2.0 / n1, s)]
+            out.append(np.stack([t.to_global(w * sk, fk * t.cable.half(w * sk)) for fk, sk in corner], axis=2).reshape(-1, 4, 2))
+        return np.concatenate(out)
+
+    def _cell_sides(self, every=False):
         """(k, 4, 2): the middles of the four sides of every strand's cell, the cable cut into n1 x n2 cells."""
         out = []
-        for t in self.turns[: self.primary]:
+        for t in self.turns if every else self.turns[: self.primary]:
             n1, n2 = self.n[t.group]
             f, s = np.meshgrid((2.0 * np.arange(n1) + 1.0) / n1 - 1.0, (np.arange(n2) + 0.5) / n2, indexing="ij")
             side = [(f - 1.0 / n1, s), (f + 1.0 / n1, s), (f, s - 0.5 / n2), (f, s + 0.5 / n2)]
@@ -149,8 +160,8 @@ class RoxieCoil:
             out.append(np.stack([t.to_global(w * sk, fk * t.cable.half(w * sk)) for fk, sk in side], axis=2).reshape(-1, 4, 2))
         return np.concatenate(out)
 
-    def margins(self, self_field="file", extra_field=None):
-        """Per strand of the input's turns, a dict of arrays: x, y, block, Bx, By, B (T), J (A/m^2 of superconductor), load_line
+    def margins(self, self_field="file", extra_field=None, every=False):
+        """Per strand of the input's turns (``every``: of all turns, the symmetric ones too), a dict of arrays: x, y, block, Bx, By, B (T), J (A/m^2 of superconductor), load_line
         (the fraction of the load line in use), margin (1 minus that), dT (K, the temperature margin).
 
         self_field: what a strand's own current adds to the field its Jc is taken at. It must be what was taken out of the
@@ -168,10 +179,10 @@ class RoxieCoil:
         rule = ("cell" if self.lself else "none") if self_field == "file" else self_field
         if not (rule in ("none", "cell", "strand") or (not isinstance(rule, str) and rule > 0.0)):
             raise ValueError("self_field is 'file', 'none', 'cell', 'strand' or a radius in m")
-        at, _, blk = self.strands(primary=True)
+        at, _, blk = self.strands(primary=not every)
         p, cur, _ = self.strands()
         if rule == "cell":
-            side = self._cell_sides()
+            side = self._cell_sides(every)
             bx, by = (v.reshape(-1, 4) for v in line_field(side.reshape(-1, 2), p, cur))
             k = np.arange(len(at)), np.argmax(bx**2 + by**2, axis=1)
             Bx, By = bx[k], by[k]
@@ -248,10 +259,10 @@ class RoxieMagnet:
         bx, by = self.reaction(np.column_stack([x0 + R_ref * np.cos(th), y0 + R_ref * np.sin(th)]))
         return self._scaled().harmonics(R_ref, x0, y0, nmax) + (np.fft.fft(by + 1j * bx) / npts)[:nmax]
 
-    def margins(self, self_field="file"):
+    def margins(self, self_field="file", every=False):
         """As ``RoxieCoil.margins``, the iron's field included. The load line is the straight one through this working point:
         with saturating iron the real one bends, so near the limit solve at the current in question (``scale_current``)."""
-        return self._scaled().margins(self_field, extra_field=self.reaction)
+        return self._scaled().margins(self_field, extra_field=self.reaction, every=every)
 
 
 _OUTSIDE = dict(LBEMFEM="iron (BEM-FEM)", LIRON="iron yoke", LMIRIRON="mirror iron", LPERS="persistent currents", LEDDY="magnetisation and coupling currents",

@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROXIE AI</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
+  body { display: flex; flex-direction: column; font: 13px Helvetica, Arial, sans-serif; color: #1a1a1a; }
+  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 8px 12px; border-bottom: 1px solid #d5d9e0; background: #f6f7f9; }
+  .group { display: flex; align-items: center; gap: 7px; }
+  .name { font-weight: bold; color: #00f; }
+  .seg { display: flex; border: 1px solid #b9c0cc; border-radius: 5px; overflow: hidden; background: #fff; }
+  .seg button { border: 0; border-left: 1px solid #d5d9e0; background: none; padding: 5px 10px; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+  .seg button:first-child { border-left: 0; }
+  .seg button:hover { background: #eef1f6; }
+  .seg button[aria-pressed="true"] { background: #00f; color: #fff; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #00f; outline-offset: 1px; }
+  label { display: flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
+  input { accent-color: #00f; margin: 0; }
+  input[type="range"] { width: 84px; }
+  #view { position: relative; flex: 1; min-height: 0; touch-action: none; cursor: grab; }
+  #view.drag { cursor: grabbing; }
+  #view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #tip { position: absolute; pointer-events: none; display: none; background: #fff; border: 1px solid #00f; padding: 4px 7px; font-size: 12px; line-height: 1.45; white-space: pre; font-variant-numeric: tabular-nums; }
+  #note { position: absolute; right: 10px; bottom: 6px; font-size: 11px; color: #767c88; pointer-events: none; }
+  @media (max-width: 720px) { #note { display: none; } }
+</style>
+</head>
+<body>
+<div id="bar">
+  <div class="group" id="gy"><span class="name">Yoke</span><div class="seg" id="yoke" role="group" aria-label="Quantity on the yoke"></div></div>
+  <div class="group"><span class="name">Coil</span><div class="seg" id="coil" role="group" aria-label="Quantity on the coil"></div></div>
+  <div class="group"><span class="name">Field</span>
+    <label><input type="checkbox" id="arrows" checked>Arrows</label>
+    <label title="Distance between arrows">Spacing <input type="range" id="space" min="12" max="60" value="24"></label>
+    <label title="Length of the longest arrow">Size <input type="range" id="size" min="0.4" max="3" step="0.1" value="1.3"></label>
+  </div>
+  <div class="group">
+    <label id="lwhole"><input type="checkbox" id="whole">Whole yoke</label>
+    <label><input type="checkbox" id="peak" checked>Peak field</label>
+  </div>
+  <div class="group"><div class="seg"><button id="fit">All</button><button id="fitcoil">Coil</button><button id="png">Save PNG</button></div></div>
+</div>
+<div id="view"><canvas id="gl"></canvas><canvas id="ink"></canvas><div id="tip"></div><div id="note"></div></div>
+<script>
+"use strict";
+const D = /*DATA*/null;
+const $ = id => document.getElementById(id);
+const raw = s => { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a.buffer; };
+const f32 = s => new Float32Array(raw(s)), u32 = s => new Uint32Array(raw(s)), i32 = s => new Int32Array(raw(s));
+
+/* ROXIE's nineteen colours, from the lowest value to the highest */
+const COLOURS = [[0,.06,.72],[0,.22,.87],[0,.34,1],[0,.59,1],[0,.85,1],[0,1,.94],[0,1,.76],[0,1,0],[.6,1,0],[.8,1,0],[1,1,0],[1,.82,0],[1,.61,0],[.95,.48,0],[.98,.25,0],[1,0,0],[.9,0,0],[.75,0,0],[.6,0,.61]];
+const css = c => `rgb(${c.map(v => Math.round(255 * v)).join()})`;
+const BLUE = "#0000ff", NC = 19;
+
+const C = { cells: f32(D.coil.cells), turn: i32(D.coil.turn), block: i32(D.coil.block), outline: f32(D.coil.outline) };
+for (const k of ["B", "J", "Jsc", "margin", "dT"]) C[k] = f32(D.coil[k]);
+const Y = D.yoke && { p: f32(D.yoke.p), tri: u32(D.yoke.tri), edge: u32(D.yoke.edge), A: f32(D.yoke.A), B: f32(D.yoke.B), mu: f32(D.yoke.mu) };
+const G = D.grids.map(g => ({ ...g, B: f32(g.B) }));
+const [PX, PY] = D.mirror;
+
+const YOKE = { A: ["A", "A (Tm)"], B: ["|B|", "|B| flux density (T)"], mu: ["μr", "MUEr"], off: ["Off", ""] };
+const COIL = { B: ["|B|", "|B|  (T)"], J: ["J", "J (A/mm²)"], Jsc: ["J sc", "J-Sc (A/mm²)"], margin: ["Margin", "Margin to quench (%)"], dT: ["ΔT", "Temperature margin (K)"], off: ["Off", ""] };
+const S = { yoke: Y ? "A" : "off", coil: "B" };
+
+function range(a) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of a) if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  if (!(hi > lo)) { const d = Math.abs(lo) > 0 ? Math.abs(lo) * .01 : 1; lo -= d; hi += d; }
+  return [lo, hi];
+}
+const cache = {};
+function scale(part) {
+  const q = S[part], key = part + q + (part === "yoke" && q === "A" && $("whole").checked);
+  if (q === "off") return null;
+  if (!cache[key]) {
+    let [lo, hi] = range((part === "yoke" ? Y : C)[q]);
+    if (part === "yoke" && q === "A" && $("whole").checked && (PX < 0 || PY < 0)) { hi = Math.max(hi, -lo); lo = -hi; }
+    cache[key] = { lo, hi, flip: part === "coil" && (q === "margin" || q === "dT"), label: (part === "yoke" ? YOKE : COIL)[q][1] };
+  }
+  return cache[key];
+}
+
+/* ---------------------------------------------------------------- view */
+const view = $("view"), glc = $("gl"), ink = $("ink"), ctx = ink.getContext("2d");
+const V = { x: 0, y: 0, s: 1 };   /* the point of the cross-section (mm) at the middle of the view, pixels per mm */
+let W = 0, H = 0, R = 1;
+const toX = x => W / 2 + (x - V.x) * V.s, toY = y => H / 2 - (y - V.y) * V.s;
+const atX = u => V.x + (u - W / 2) / V.s, atY = v => V.y - (v - H / 2) / V.s;
+const LEFT = () => (S.yoke !== "off" && S.coil !== "off" ? 290 : 150), TOP = 52, BOTTOM = 34;
+
+function bounds(what) {
+  let b = [Infinity, Infinity, -Infinity, -Infinity];
+  const add = (a, mx, my) => { for (let i = 0; i < a.length; i += 2) { b[0] = Math.min(b[0], mx * a[i]); b[2] = Math.max(b[2], mx * a[i]); b[1] = Math.min(b[1], my * a[i + 1]); b[3] = Math.max(b[3], my * a[i + 1]); } };
+  add(C.outline, 1, 1);
+  if (what !== "coil" && Y) for (const [mx, my] of copies()) add(Y.p, mx, my);
+  return b;
+}
+let fitted = "";                        /* what the view is fitted to; null once it has been moved by hand */
+function fit(what) {
+  fitted = what || "";
+  const b = bounds(what), l = Math.min(LEFT(), W * .4), w = Math.max(W - l - 20, 60), h = Math.max(H - TOP - BOTTOM, 60);
+  V.s = Math.min(w / (b[2] - b[0]), h / (b[3] - b[1])) * .97;
+  V.x = (b[0] + b[2]) / 2 - (l - 20) / 2 / V.s;
+  V.y = (b[1] + b[3]) / 2 + (TOP - BOTTOM) / 2 / V.s;
+  draw();
+}
+const copies = () => { const o = [[1, 1]]; if ($("whole").checked) { if (PX) o.push([-1, 1]); if (PY) o.push([1, -1]); if (PX && PY) o.push([-1, -1]); } return o; };
+
+/* ---------------------------------------------------------------- colours, on the graphics card */
+const gl = glc.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
+let prog, loc, buf = {};
+function setup() {
+  if (!gl) return;
+  const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s; };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec2 p; attribute float v; uniform vec2 c, k, m; uniform float g; varying highp float t; void main() { t = v * g; gl_Position = vec4((p * m - c) * k, 0., 1.); }"));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, "precision highp float; varying highp float t; uniform float lo, hi, flip; uniform sampler2D pal; void main() { float i = floor(clamp((t - lo) / (hi - lo), 0., 1.) * 19.); i = min(i, 18.); if (flip > .5) i = 18. - i; gl_FragColor = vec4(texture2D(pal, vec2((i + .5) / 19., .5)).rgb, 1.); }"));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  loc = Object.fromEntries(["c", "k", "m", "g", "lo", "hi", "flip"].map(n => [n, gl.getUniformLocation(prog, n)]));
+  loc.p = gl.getAttribLocation(prog, "p"); loc.v = gl.getAttribLocation(prog, "v");
+  gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.v);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, NC, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(COLOURS.flat().map(v => Math.round(255 * v)).concat([0, 0, 0])).subarray(0, 3 * NC));
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  const store = a => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return b; };
+  const six = [0, 1, 2, 0, 2, 3], n = D.coil.n, pos = new Float32Array(12 * n);
+  for (let i = 0; i < n; i++) six.forEach((c, j) => { pos[12 * i + 2 * j] = C.cells[8 * i + 2 * c]; pos[12 * i + 2 * j + 1] = C.cells[8 * i + 2 * c + 1]; });
+  buf.coil = { p: store(pos), n: 6 * n };
+  for (const k of ["B", "J", "Jsc", "margin", "dT"]) { const v = new Float32Array(6 * n); for (let i = 0; i < n; i++) v.fill(C[k][i], 6 * i, 6 * i + 6); buf.coil[k] = store(v); }
+  if (Y) {
+    const t = Y.tri, q = new Float32Array(2 * t.length);
+    t.forEach((a, i) => { q[2 * i] = Y.p[2 * a]; q[2 * i + 1] = Y.p[2 * a + 1]; });
+    buf.yoke = { p: store(q), n: t.length };
+    for (const k of ["A", "B", "mu"]) buf.yoke[k] = store(Float32Array.from(t, a => Y[k][a]));
+  }
+}
+function paint(part, mx, my) {
+  const s = scale(part), b = buf[part];
+  if (!s || !b) return;
+  gl.uniform2f(loc.m, mx, my);
+  gl.uniform1f(loc.g, part === "yoke" && S.yoke === "A" ? (mx < 0 ? PX : 1) * (my < 0 ? PY : 1) : 1);
+  gl.uniform1f(loc.lo, s.lo); gl.uniform1f(loc.hi, s.hi); gl.uniform1f(loc.flip, s.flip ? 1 : 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.p); gl.vertexAttribPointer(loc.p, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, b[S[part]]); gl.vertexAttribPointer(loc.v, 1, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, b.n);
+}
+function colours() {
+  if (!gl) return;
+  gl.viewport(0, 0, glc.width, glc.height); gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.uniform2f(loc.c, V.x, V.y); gl.uniform2f(loc.k, 2 * V.s / W, 2 * V.s / H);
+  if (Y) for (const [mx, my] of copies()) paint("yoke", mx, my);
+  paint("coil", 1, 1);
+}
+
+/* ---------------------------------------------------------------- ink: outlines, arrows, axis, legend, text */
+const font = px => `bold ${px}px Helvetica, Arial, sans-serif`;
+function text(s, x, y, px, colour = BLUE, align = "left") { ctx.font = font(px); ctx.fillStyle = colour; ctx.textAlign = align; ctx.textBaseline = "alphabetic"; ctx.fillText(s, x, y); return ctx.measureText(s).width; }
+
+function outlines() {
+  ctx.strokeStyle = BLUE; ctx.lineWidth = Math.min(1, Math.max(.45, V.s * .09)); ctx.beginPath();
+  for (let i = 0; i < C.outline.length; i += 8) {
+    ctx.moveTo(toX(C.outline[i]), toY(C.outline[i + 1]));
+    for (let k = 2; k < 8; k += 2) ctx.lineTo(toX(C.outline[i + k]), toY(C.outline[i + k + 1]));
+    ctx.closePath();
+  }
+  ctx.stroke();
+  if (Y && S.yoke === "off") {
+    ctx.beginPath();
+    for (const [mx, my] of copies()) for (let i = 0; i < Y.edge.length; i += 2) { const a = 2 * Y.edge[i], b = 2 * Y.edge[i + 1]; ctx.moveTo(toX(mx * Y.p[a]), toY(my * Y.p[a + 1])); ctx.lineTo(toX(mx * Y.p[b]), toY(my * Y.p[b + 1])); }
+    ctx.lineWidth = 1; ctx.stroke();
+  }
+}
+
+let BMAX = 0;
+for (const g of G.slice(0, 1)) for (let i = 0; i < g.B.length; i += 2) BMAX = Math.max(BMAX, Math.hypot(g.B[i], g.B[i + 1]));
+function arrows() {
+  const want = +$("space").value, size = +$("size").value * want;
+  ctx.fillStyle = ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
+  const steps = G.map(g => Math.max(1, Math.round(want / (g.h * V.s))));
+  const fine = G[0].h * V.s > 1.5 * want;             /* the wide matrix is too coarse here: the one over the coil */
+  const g = G[fine ? 1 : 0], st = steps[fine ? 1 : 0];
+  const shown = copies(), q = G[1], box = (x, y) => x <= q.x0 + (q.nx - 1) * q.h && y <= q.y0 + (q.ny - 1) * q.h && x >= q.x0 && y >= q.y0;
+  const all = [[1, 1]]; if (PX) all.push([-1, 1]); if (PY) all.push([1, -1]); if (PX && PY) all.push([-1, -1]);
+  for (const [mx, my] of all) for (let j = 0; j < g.ny; j += st) {
+    const part = !shown.some(c => c[0] === mx && c[1] === my);   /* where only the coil is drawn: the field round it */
+    if (my < 0 && g.y0 === 0 && j === 0) continue;
+    const y = my * (g.y0 + j * g.h), v = toY(y);
+    if (v < -size || v > H + size) continue;
+    for (let i = 0; i < g.nx; i += st) {
+      if (mx < 0 && g.x0 === 0 && i === 0 || part && !box(g.x0 + i * g.h, g.y0 + j * g.h)) continue;
+      const u = toX(mx * (g.x0 + i * g.h));
+      if (u < -size || u > W + size) continue;
+      const k = 2 * (j * g.nx + i);
+      let bx = g.B[k], by = g.B[k + 1];               /* A even or odd in x and y: what that makes of B = curl A */
+      if (mx < 0) { bx *= PX; by *= -PX; }
+      if (my < 0) { bx *= -PY; by *= PY; }
+      let f = size / BMAX; const b = Math.hypot(bx, by); if (b > 1.25 * BMAX) f *= 1.25 * BMAX / b;
+      const dx = bx * f, dy = -by * f;
+      if (dx * dx + dy * dy < .6) continue;
+      const ex = u + dx / 2, ey = v + dy / 2;         /* centred on its point; the head takes half the length */
+      ctx.beginPath(); ctx.moveTo(u - dx / 2, v - dy / 2); ctx.lineTo(u, v); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(u - dy / 8, v + dx / 8); ctx.lineTo(u + dy / 8, v - dx / 8); ctx.fill();
+    }
+  }
+}
+
+function axis() {
+  const per = 66 / V.s, e = Math.pow(10, Math.floor(Math.log10(per))), step = [1, 2, 5, 10].map(m => m * e).find(s => s >= per * .62) || 10 * e;
+  const y0 = toY(0), y = Math.min(Math.max(y0, TOP + 20), H - BOTTOM);   /* on y = 0, or at the edge when that is out of sight */
+  let b = bounds(), hi = Math.ceil(b[2] / step - 1e-9) * step, lo = b[0] >= 0 || Y ? 0 : Math.floor(b[0] / step) * step;
+  lo = Math.max(lo, Math.ceil(atX(10) / step) * step); hi = Math.min(hi, Math.floor(atX(W - 14) / step) * step);
+  if ($("whole").checked && PX) lo = Math.max(Math.floor(b[0] / step) * step, Math.ceil(atX(10) / step) * step);
+  if (!(hi > lo)) return;
+  ctx.strokeStyle = BLUE; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(toX(lo), y); ctx.lineTo(toX(hi), y);
+  const n = Math.round((hi - lo) / step), d = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+  for (let i = 0; i <= 2 * n; i++) { const x = Math.round(toX(lo + i * step / 2)) + .5; ctx.moveTo(x, y); ctx.lineTo(x, y - (i % 2 ? 5 : 9)); }
+  ctx.stroke();
+  for (let i = 0; i <= n; i++) text((lo + i * step).toFixed(d).replace(/^-0$/, "0"), toX(lo + i * step), y + 14, 10, BLUE, "center");
+}
+
+/* ROXIE's numbers: four digits, "0." for zero, a power of ten above the scale for large and for very small ranges */
+function numbers(lo, hi) {
+  const m = Math.max(Math.abs(lo), Math.abs(hi)); let p = 0;
+  if (m >= 1e3) p = Math.floor(Math.log10(m)) - 1; else if (m < 1e-2 && m > 0) p = Math.floor(Math.log10(m));
+  const f = v => { const a = v / 10 ** p; if (Math.abs(a) < 5e-4) return "0."; return a.toFixed(Math.abs(a) >= 100 ? 1 : Math.abs(a) >= 10 ? 2 : 3); };
+  return [f, p];
+}
+function legend(part, x) {
+  const s = scale(part);
+  if (!s) return false;
+  const top = 138, h = Math.min(21.2, (H - top - 66) / NC), [f, p] = numbers(s.lo, s.hi);
+  if (h < 7) return true;
+  if (p) { const w = text("(*10", x + 92, top - 14, 13); ctx.font = font(9); ctx.fillText(p, x + 92 + w, top - 20); const q = ctx.measureText(String(p)).width; text(")", x + 93 + w + q, top - 14, 13); }
+  text(s.label, x, 92, 14);
+  for (let i = 0; i < NC; i++) {
+    const k = NC - 1 - i;                               /* the highest value on top */
+    ctx.fillStyle = css(COLOURS[s.flip ? NC - 1 - k : k]); ctx.fillRect(x, top + i * h + 1, 34, h * .8);
+  }
+  for (let i = 0; i <= NC; i++) if (h > 12 || i % 2 === 0 || i === NC) text(f(s.hi - (s.hi - s.lo) * i / NC), x + 46, top + i * h + 5, 14);
+  return true;
+}
+function logo() {
+  const y = Math.min(138 + NC * 21.2 + 40, H - 18), w = text("ROXIE", 22, y, 23, "#ff0000");
+  text("AI", 22 + w + 2, y, 12, "#ff0000");
+}
+function peak() {
+  let k = 0;
+  for (let i = 1; i < D.coil.n; i++) if (C.B[i] > C.B[k]) k = i;
+  const c = [0, 1].map(q => (C.cells[8 * k + q] + C.cells[8 * k + 2 + q] + C.cells[8 * k + 4 + q] + C.cells[8 * k + 6 + q]) / 4), u = toX(c[0]), v = toY(c[1]);
+  if (u < 0 || u > W || v < 0 || v > H) return;
+  const s = `Peak field ${C.B[k].toFixed(3)} T`;
+  ctx.font = font(13); const w = ctx.measureText(s).width, right = u + 34 + w + 8 < W, a = right ? u + 30 : u - 30 - w, b = v > 60 ? v - 30 : v + 40;
+  ctx.strokeStyle = "#000"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(u, v, 6, 0, 7); ctx.moveTo(u + (right ? 4.5 : -4.5), v + (b < v ? -4.5 : 4.5)); ctx.lineTo(right ? a - 4 : a + w + 4, b); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,.88)"; ctx.fillRect(a - 4, b - 14, w + 8, 19); text(s, a, b, 13, "#000");
+}
+let queued = false;
+function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; render(); }); } }
+function render() {
+  colours();
+  ctx.setTransform(R, 0, 0, R, 0, 0); ctx.clearRect(0, 0, W, H);
+  outlines(); if ($("arrows").checked) arrows(); axis(); if ($("peak").checked) peak();
+  const col = S.yoke === "B" ? 158 : 122, end = (S.yoke !== "off" ? col : 0) + (S.coil !== "off" ? 122 : 0);
+  if (end) { const g = ctx.createLinearGradient(end - 4, 0, end + 22, 0); g.addColorStop(0, "rgba(255,255,255,.94)"); g.addColorStop(1, "rgba(255,255,255,0)"); ctx.fillStyle = g; ctx.fillRect(0, 40, end + 22, Math.min(H, 138 + NC * 21.2 + 56) - 40); }
+  legend("coil", legend("yoke", 22) ? 22 + col : 22);
+  logo();
+  ctx.fillStyle = "rgba(255,255,255,.93)"; ctx.fillRect(0, 0, W, 40);
+  const w = text(D.date, W - 20, 27, 17, BLUE, "right") ; ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W - 175, 40); ctx.clip(); text(D.title, 22, 27, 17); ctx.restore();
+}
+
+/* ---------------------------------------------------------------- what is under the pointer */
+function under(x, y) {
+  const out = [`x ${x.toFixed(2)}  y ${y.toFixed(2)} mm`], inside = (p, n, at) => { let s = 0; for (let i = 0; i < n; i++) { const [ax, ay] = at(p, i), [bx, by] = at(p, (i + 1) % n), c = (bx - ax) * (y - ay) - (by - ay) * (x - ax); if (c) { if (s * c < 0) return false; s = c; } } return true; };
+  for (let i = 0; i < D.coil.n; i++) {
+    const o = 8 * i;
+    if (Math.abs(C.cells[o] - x) > 8 || Math.abs(C.cells[o + 1] - y) > 8 || !inside(o, 4, (p, k) => [C.cells[p + 2 * k], C.cells[p + 2 * k + 1]])) continue;
+    const v = (a, d) => isFinite(a[i]) ? a[i].toFixed(d) : "–";
+    out.push(`block ${C.block[i]}, conductor ${C.turn[i] + 1}`, `|B| ${v(C.B, 4)} T`, `J ${v(C.J, 1)}  J sc ${v(C.Jsc, 1)} A/mm²`, `margin ${v(C.margin, 2)} %  ΔT ${v(C.dT, 3)} K`);
+    return out;
+  }
+  if (Y) for (const [mx, my] of copies()) {
+    const X = mx * x, Z = my * y;
+    for (let i = 0; i < Y.tri.length; i += 3) {
+      const [a, b, c] = [Y.tri[i], Y.tri[i + 1], Y.tri[i + 2]], ax = Y.p[2 * a], ay = Y.p[2 * a + 1], bx = Y.p[2 * b] - ax, by = Y.p[2 * b + 1] - ay, cx = Y.p[2 * c] - ax, cy = Y.p[2 * c + 1] - ay;
+      const d = bx * cy - by * cx, s = ((X - ax) * cy - (Z - ay) * cx) / d, t = (bx * (Z - ay) - by * (X - ax)) / d;
+      if (s < 0 || t < 0 || s + t > 1) continue;
+      const v = q => q[a] * (1 - s - t) + q[b] * s + q[c] * t, sg = (mx < 0 ? PX : 1) * (my < 0 ? PY : 1);
+      return out.concat(`A ${(sg * v(Y.A)).toFixed(5)} Tm`, `|B| ${v(Y.B).toFixed(4)} T`, `μr ${v(Y.mu).toFixed(0)}`);
+    }
+  }
+  return out;
+}
+
+/* ---------------------------------------------------------------- hands */
+const hands = new Map();
+const local = e => { const r = view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+function zoom(f, u, v) { fitted = null; const x = atX(u), y = atY(v); V.s = Math.min(Math.max(V.s * f, .02), 2000); V.x = x - (u - W / 2) / V.s; V.y = y + (v - H / 2) / V.s; draw(); }
+view.addEventListener("wheel", e => { e.preventDefault(); const [u, v] = local(e); zoom(Math.exp(-Math.max(-60, Math.min(60, e.deltaY * (e.deltaMode ? 20 : 1))) * (e.ctrlKey ? .01 : .003)), u, v); tip(null); }, { passive: false });
+view.addEventListener("pointerdown", e => { view.setPointerCapture(e.pointerId); hands.set(e.pointerId, local(e)); view.classList.add("drag"); tip(null); });
+view.addEventListener("pointermove", e => {
+  const q = local(e), p = hands.get(e.pointerId);
+  if (!p) { tip(q); return; }
+  if (hands.size === 1) { fitted = null; V.x -= (q[0] - p[0]) / V.s; V.y += (q[1] - p[1]) / V.s; hands.set(e.pointerId, q); draw(); }
+  else { const o = [...hands].find(([i]) => i !== e.pointerId)[1], d = a => Math.hypot(a[0] - o[0], a[1] - o[1]); hands.set(e.pointerId, q); zoom(d(q) / Math.max(d(p), 1), (q[0] + o[0]) / 2, (q[1] + o[1]) / 2); }
+});
+for (const n of ["pointerup", "pointercancel"]) view.addEventListener(n, e => { hands.delete(e.pointerId); if (!hands.size) view.classList.remove("drag"); });
+view.addEventListener("pointerleave", () => tip(null));
+view.addEventListener("dblclick", () => fit());
+let tq = null;
+function tip(q) {
+  const t = $("tip"); tq = q;
+  if (!q) { t.style.display = "none"; return; }
+  requestAnimationFrame(() => { if (tq !== q) return; const l = under(atX(q[0]), atY(q[1])); t.textContent = l.join("\n"); t.style.display = "block"; const w = t.offsetWidth, h = t.offsetHeight; t.style.left = (q[0] + 16 + w > W ? q[0] - w - 10 : q[0] + 16) + "px"; t.style.top = Math.min(q[1] + 14, H - h - 4) + "px"; });
+}
+function choices(id, table) {
+  for (const [k, [name, long]] of Object.entries(table)) {
+    const b = document.createElement("button"); b.textContent = name; b.title = long || "Outline only"; b.setAttribute("aria-pressed", S[id] === k);
+    b.onclick = () => { S[id] = k; for (const o of $(id).children) o.setAttribute("aria-pressed", o === b); draw(); };
+    $(id).append(b);
+  }
+}
+choices("yoke", YOKE); choices("coil", COIL);
+if (!Y) $("gy").style.display = "none";
+if (!Y || !(PX || PY)) $("lwhole").style.display = "none";
+for (const id of ["arrows", "space", "size", "peak"]) $(id).oninput = draw;
+$("whole").onchange = () => fit();
+$("fit").onclick = () => fit(); $("fitcoil").onclick = () => fit("coil");
+$("png").onclick = () => {
+  render(); const c = document.createElement("canvas"); c.width = ink.width; c.height = ink.height; const k = c.getContext("2d");
+  k.fillStyle = "#fff"; k.fillRect(0, 0, c.width, c.height); if (gl) k.drawImage(glc, 0, 0); k.drawImage(ink, 0, 0);
+  c.toBlob(b => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = (D.title || "roxie_ai").replace(/[^\w-]+/g, "_").slice(0, 60) + ".png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); });
+};
+$("note").textContent = D.note + (gl ? "" : " — this browser has no WebGL: no colours");
+if (D.title) document.title = D.title + " – ROXIE AI";
+new ResizeObserver(() => {
+  W = view.clientWidth; H = view.clientHeight; R = window.devicePixelRatio || 1;
+  for (const c of [glc, ink]) { c.width = Math.round(W * R); c.height = Math.round(H * R); }
+  if (W && H && fitted !== null) fit(fitted); else draw();
+}).observe(view);
+setup();
+</script>
+</body>
+</html>
