@@ -13,11 +13,13 @@ mutual inductances to all others; a proposal for the interstrand currents after 
 | **STEAM FiQuS** (papers) | ROHM: strand hysteresis fitted to detailed strand models | inside ROHM, with time constants | CATI: the 3D cable reduced to 2D. DISCC: a conductivity tensor of the cable, three fitted scale factors |
 
 Two findings that bear on "fully coupled":
-- **LEDET's loops do not see each other, as far as could be read.** The thesis says so (p. 96: the coupling between individual
-  loops is neglected), and the code (commit b89f7c2) has one self-inductance per loop and mutual inductances from each loop to the
-  COIL SECTIONS, that is to the transport circuit, none between loops. The owner recalls mutual inductances and named two papers
-  (Cryogenics 80 (2016) 346; IEEE TAS 27 (2017) 4000508): both could not be opened (bot checks at every public copy) and are not
-  read. Whatever they say, here the loops are coupled to each other.
+- **LEDET's loops have mutual inductances to the magnet circuit, not to each other.** Read 2026-12-18 in all four sources: the
+  Cryogenics paper (80 (2016) 346, section 5.3: the model "neglects the magnetic coupling between individual coupling loops",
+  which would need "a radically different mathematical approach"); the IEEE TAS paper (27 (2017) 4000508, section III and
+  Fig. 2: "RL dissipative loops mutually coupled with the magnet self-inductance"); the notes Auchmann, Ravaioli, Verweij of
+  2013-11-12 (eq. 18 to 24: M'_pb to the circuit currents I_p only); and the code (commit b89f7c2). The mutual inductances the
+  owner recalled are these, M_if,b,e: they are what lowers the magnet's differential inductance. Here each loop is coupled to
+  the circuit AND to every other loop; LEDET's model is the special case with the loop-to-loop terms set to zero, kept as a switch.
 - **ROXIE leaves out magnetised strands closer than one strand diameter** when it adds up their field. In the LHC dipole that
   drops one neighbour per strand on average; the error is 0.16 mu0 M rms against a neighbours' field of 0.27 mu0 M.
 
