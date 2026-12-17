@@ -186,7 +186,7 @@ says whether something exists at all, with the test behind each entry.
 | iron in plates or rods with flux not along them (a laminated or slotted yoke, a calorimeter) | Iron; Iron and permanent magnets in 3D | `materials.bh.LaminatedBH`, `AnisotropicBH.rods`, as the law of `Iron` or `Iron3D`; KNOWN_ISSUES 0.115.0 |
 | heat conduction, quench, hot spot | Heat conduction in 2D; Quench | `thermal`, `em2d.quench`, `em3d.quench` |
 | a cos-theta coil's field and harmonics, Nb-Ti or Nb3Sn Jc | A cos-theta coil cross-section | `coils`, `materials.lts` |
-| a magnet that exists as a ROXIE input file | A coil from a ROXIE file | `roxie.read_coil` |
+| a magnet that exists as a ROXIE input file | A coil from a ROXIE file | `roxie.read_coil`, `RoxieCoil.with_iron` |
 | a critical-current law for a tape | Materials; Raw or self-field corrected | `materials.senatore`, `pracht`, `critical_current`, `sheet` |
 | to fit my own Ic(B, angle, T) data | Fitting a dataset | `materials.fitting` |
 | a model with more than about 10 000 unknowns | Large models: compressed operators | `compress=dict(...)` |

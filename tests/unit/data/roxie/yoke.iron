@@ -1,0 +1,55 @@
+-- an invented yoke: every line type that the reader knows, an include, conditions, a hole, two materials
+HyperMesh;
+include(yoke_variables.mod)
+#include(this_is_not_read.mod)
+
+kpin    = [ella, 0];
+kpout   = [ryoke, 0];
+kpn1    = [ryoke @ Pi/6];
+kpn2    = [kpn1.x-12*mm, kpn1.y+10*mm];
+kpr     = [ryoke @ 50*Pi/180];
+kps     = [ryoke @ 62*Pi/180];
+kptop   = [0, ryoke];
+kph1    = [0, yheat+rheat];
+kph2    = [0, yheat-rheat];
+kpe     = [0, ellb];
+kpe1    = [ella*Cos(1.1), ellb*Sin(1.1)];
+kpe2    = kpe1 + [9*mm, -2*(3-1)^2*mm];
+kpe3    = [ella*Cos(Asin(kpe2.y/ellb)), kpe2.y];
+kpc     = [105*mm, 60*mm];
+kpm1    = [(ryoke-4*mm) @ 43*Pi/180];
+kpm2    = [ryoke @ 1.4];
+kpc1    = kpc-[7*mm,0];
+kpc2    = kpc+[7*mm,0];
+kpc3    = kpc+[30*mm,0];
+kpc4    = kpc+[18*mm,0];
+
+lnmid   = HyperLine(kpin, kpout, "Line", 0.4);
+lno1    = HyperLine(kpn1, kpout, "Arc", ryoke, 0.5);
+lnnot   = HyperLine(kpn1, kpn2, "Notch", Pi, Pi/2);
+lnint   = HyperLine(kpn2, kpr, "Interpolation", kpm1);
+lnbar   = HyperLine(kpr, kps, "Bar", 6*mm);
+lno2    = HyperLine(kptop, kps, "Arc", kpm2);
+lnax1   = HyperLine(kptop, kph1, "Line");
+lnheat  = HyperLine(kph1, kph2, "Arc", rheat);
+lnax2   = HyperLine(kph2, kpe, "Line", 0.6);
+lnel1   = HyperLine(kpe, kpe1, "EllipticArc", ella, ellb);
+lncor   = HyperLine(kpe1, kpe2, "CornerIn");
+lncor2  = HyperLine(kpe2, kpe3, "Line");
+lnel2   = HyperLine(kpe3, kpin, "EllipticArc", ella, ellb, 0.5, 0.0);
+lnhole  = HyperLine(kpc1, kpc2, "Circle");
+lnpin   = HyperLine(kpc3, kpc4, "Circle");
+
+aryoke  = HyperArea(lnmid, lno1, lnnot, lnint, lnbar, lno2, lnax1, lnheat, lnax2, lnel1, lncor, lncor2, lnel2, BHiron1);
+arhole  = HyperArea(lnhole, BH_air);
+HyperHoleOf(arhole, aryoke);
+if (withpin > 0) & !(ryoke < 100*mm)
+  arpin = HyperArea(lnpin, BHiron2);
+  HyperHoleOf(arpin, aryoke);
+else
+  arpin = HyperArea(lnpin, BH_air);
+endif
+Lmesh(lno1, 12);
+Lmesh(lnel2, 14);
+Lmesh(lnhole, 12);
+Lmesh(lnpin, 12);

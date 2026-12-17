@@ -1072,3 +1072,21 @@ This is D26 for strands.
 - **Size, for an LHC dipole coil without iron at 11.85 kA:** 0.15 T on the peak field, 1.2 to 1.4 points on the load line,
   0.1 K in the temperature margin. Between the rules 0.2 points.
 - **Corrected here:** the Nb-Ti sets of Bottura's paper were labelled raw; the paper does not say, so they are "not stated".
+
+## D60. ROXIE yokes are read from the .iron description; a half circle's side is the user's choice (2026-12-17, B. Auchmann)
+
+The owner: an HMO file (ROXIE's finished mesh) is easy to read and "we don't need a feature for that. But producing an iron
+description from a .iron file, that is really important." And, on arcs whose two points lie on a diameter: "include an
+option that lets the user decide on which side a half circle should end, inwards or outwards of the area where it is
+used, because that has always been a problem in Roxy, that you depended on the rounding errors".
+- **Built:** `roxie.read_iron` (the language with its includes, outlines), `em2d.outline.mesh_outlines` (outlines to an `IronMesh`
+  with gmsh; general, not ROXIE's), `RoxieCoil.with_iron`. The yoke's unit, symmetry lines and design variables come from the
+  .data file.
+- **Checked:** the outlines of 21 of the owner's files (private) against ROXIE's mesher, point by point, to 4e-6 of the
+  size; one LHC dipole in its yoke against ROXIE: B1 to 2e-6, b3 to 0.007 units, strand fields to 0.1 mT on the finest mesh.
+- **Half circles:** `half_circles="in"`, `"out"`, or per line and area. The default draws what ROXIE draws and warns, or
+  raises where ROXIE 26.1 refuses. What ROXIE does was found from its source: its programs pass points on with six
+  digits, and the rounded distance against the diameter decides. The same insert flipped between two versions of one
+  dipole because of a 0.2 % contraction.
+- **Decided here, for the owner to overrule:** mirrored lines are mirrored geometrically; meshed air (BHair) is left to the
+  boundary elements; macros of m4 other than include() are refused.

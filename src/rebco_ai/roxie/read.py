@@ -13,20 +13,20 @@ uniform contraction would not do them: the insulation keeps its warm thickness (
 the line a block starts on goes through the WARM radius at phi, which moves a block with alpha - phi = 5 degrees by 8 um.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
+from scipy.spatial import cKDTree
 
-from ..coils import CableEnvelope, cos_theta_block, line_field, line_harmonics
+from ..coils import CableEnvelope, cos_theta_block, line_field, line_harmonics, sheets_of
+from ..em2d.iron import Iron
+from ..em2d.model import Model2D
 from ..kernels.log2d import Images
 from ..materials.lts import NbTi, check_self_field
 from ..materials.provenance import Source
+from .errors import RoxieNotSupported
 
-__all__ = ["Conductor", "RoxieCoil", "RoxieNotSupported", "read_cadata", "read_coil"]
-
-
-class RoxieNotSupported(NotImplementedError):
-    """The input asks for something that changes the coil and that this reader does not know."""
+__all__ = ["Conductor", "RoxieCoil", "RoxieMagnet", "read_cadata", "read_coil"]
 
 
 @dataclass(frozen=True)
@@ -103,6 +103,7 @@ class RoxieCoil:
     conductor: dict
     not_read: list = field(default_factory=list)
     lself: bool = False  # the input's LSELF: the strands' self field
+    iron_options: dict = field(default_factory=dict)  # scale (m per unit of the .iron file), mirror_x, mirror_y, design
     title: str = ""
 
     def strands(self, primary=False):
@@ -120,6 +121,22 @@ class RoxieCoil:
         """B_n + i A_n (T) about (x0, y0) of the coil alone."""
         p, cur, _ = self.strands()
         return line_harmonics(p - np.array([x0, y0]), cur, R_ref, nmax=nmax)
+
+    def with_iron(self, iron, curves, h=None, per_element=2, half_circles="roxie", **kw):
+        """The coil in its yoke, ``RoxieMagnet``. iron: the path of the .iron file, or an ``IronGeometry``, or an
+        ``IronMesh`` of one's own with the region numbers of ``curves``; curves: the path of the .bhdata file, {material name:
+        law}, or for an ``IronMesh`` {region: law}. The unit of length, the symmetry lines and the design variables are those of
+        the .data file. h, per_element: how fine, as ``IronGeometry.mesh``; half_circles: as ``read_iron``; kw: for ``em2d.iron.Iron``."""
+        from .iron import IronGeometry, read_bhdata, read_iron
+
+        o = self.iron_options
+        if not isinstance(iron, IronGeometry) and not hasattr(iron, "tri"):
+            iron = read_iron(iron, design=o["design"], scale=o["scale"], half_circles=half_circles)
+        if isinstance(iron, IronGeometry):
+            if not isinstance(curves, dict):
+                curves = read_bhdata(curves, iron.materials)
+            iron, curves = iron.mesh(h, per_element, o["mirror_x"], o["mirror_y"]), iron.laws(curves)
+        return RoxieMagnet(self, iron, curves, **kw)
 
     def _cell_sides(self):
         """(k, 4, 2): the middles of the four sides of every strand's cell, the cable cut into n1 x n2 cells."""
@@ -176,6 +193,65 @@ class RoxieCoil:
         for law in {id(c.jc): c.jc for c in self.conductor.values() if c.jc is not None}.values():
             check_self_field(law, None if rule == "none" else str(rule))
         return dict(x=at[:, 0], y=at[:, 1], block=blk, Bx=Bx, By=By, B=B, J=J, load_line=B / Bq, margin=1.0 - B / Bq, dT=dT, self_field=rule)
+
+
+class RoxieMagnet:
+    """A coil in nonlinear iron at the input's currents: the iron's reaction from ``em2d.iron`` to the cables' layers as
+    sheets, the coil's own field from its strands as line currents, as ROXIE's. ``scale_current`` computes another current."""
+
+    def __init__(self, coil, mesh, laws, **kw):
+        o = coil.iron_options
+        self.coil, self.factor = coil, 1.0
+        px, py = o["mirror_x"], o["mirror_y"]
+        p, cur, _ = coil.strands()
+        for parity, m in ((px, (-1.0, 1.0)), (py, (1.0, -1.0))):
+            if parity:
+                d, j = cKDTree(p).query(p * m)
+                if d.max() > 1e-3 * np.ptp(p) or np.abs(cur[j] - parity * cur).max() > 1e-6 * np.abs(cur).max():
+                    raise ValueError(f"the input says that the field is {'even' if parity > 0 else 'odd'} about {'x' if m[0] < 0 else 'y'} = 0, and the coil is not: the iron cannot be reduced to one side")
+        mid = np.array([t.to_global(0.5 * t.cable.width, 0.0) for t in coil.turns])
+        keep = (mid[:, 0] > 0 if px else True) & (mid[:, 1] > 0 if py else True) & np.ones(len(mid), bool)
+        terms = [(sx, sy, (px if sx < 0 else 1.0) * (py if sy < 0 else 1.0)) for sx in ((1, -1) if px else (1,)) for sy in ((1, -1) if py else (1,))]
+        turns = [t for t, k in zip(coil.turns, keep, strict=True) if k]
+        sheets, groups = [], []
+        for n1 in sorted({n for n, _ in coil.n.values()}):  # blocks may be divided differently
+            s, g = sheets_of([t for t in turns if coil.n[t.group][0] == n1], n1, ne=12)
+            for q in s:
+                q.group += len(groups)
+            sheets, groups = sheets + s, groups + g
+        self.iron = Iron(mesh, laws, **kw)
+        self.model = Model2D(sheets, groups, images=Images(terms), iron=self.iron, source_only=True)
+        self._I = np.zeros(max(coil.current) + 1)
+        for b, v in coil.current.items():
+            self._I[b] = v
+        self.scale_current(1.0)
+
+    def scale_current(self, factor):
+        """Solve for the input's currents times ``factor``. Returns the magnet."""
+        self.factor = float(factor)
+        self.state = self.model.iron_state(self.model.uniform_state(self.factor * self._I))
+        if not self.state["converged"]:
+            raise RuntimeError("the iron did not converge")
+        return self
+
+    def _scaled(self):
+        return replace(self.coil, current={b: self.factor * v for b, v in self.coil.current.items()})
+
+    def reaction(self, at):
+        """(Bx, By) of the iron alone at points (k, 2) in the air."""
+        at = np.asarray(at, float).reshape(-1, 2)
+        return self.iron.B_points(self.state, at[:, 0].copy(), at[:, 1].copy())
+
+    def harmonics(self, R_ref, x0=0.0, y0=0.0, nmax=20, npts=256):
+        """B_n + i A_n (T) about (x0, y0): the strands' by the closed form, the iron's from its field on the circle."""
+        th = 2.0 * np.pi * np.arange(npts) / npts
+        bx, by = self.reaction(np.column_stack([x0 + R_ref * np.cos(th), y0 + R_ref * np.sin(th)]))
+        return self._scaled().harmonics(R_ref, x0, y0, nmax) + (np.fft.fft(by + 1j * bx) / npts)[:nmax]
+
+    def margins(self, self_field="file"):
+        """As ``RoxieCoil.margins``, the iron's field included. The load line is the straight one through this working point:
+        with saturating iron the real one bends, so near the limit solve at the current in question (``scale_current``)."""
+        return self._scaled().margins(self_field, extra_field=self.reaction)
 
 
 _OUTSIDE = dict(LBEMFEM="iron (BEM-FEM)", LIRON="iron yoke", LMIRIRON="mirror iron", LPERS="persistent currents", LEDDY="magnetisation and coupling currents",
@@ -256,5 +332,11 @@ def read_coil(data, cadata, jc_data="not stated", correction=None):
         for k, m in enumerate(maps):
             moved = [t.mapped(m).mapped(rot).shifted(*shift.get(lay["no"], (0.0, 0.0))) for t in turns]
             (first if k == 0 else copies).extend(moved)
+    iron = dict(scale=1.0, mirror_x=0, mirror_y=0, design={})
+    for io in rows("IRONYOKEOPTIONS"):
+        if int(io["symtype"]) not in (0, 1) and (f.options.get("LIRON") or f.options.get("LBEMFEM")):
+            raise RoxieNotSupported(f"iron symmetry of type {io['symtype']} (only mirrors)")
+        plane = {1: 0, 2: 1, 3: -1}  # none; tangential H = 0: the potential is even; normal B = 0: it is odd
+        iron.update(scale=1e-3 if int(io["scale"]) == 1 else 1.0, mirror_x=plane[int(io["yzplane"])], mirror_y=plane[int(io["zxplane"])])
     return RoxieCoil(first + copies, len(first), {no: float(b["current"]) for no, b in blocks.items()}, {no: (int(b["n1"]), int(b["n2"])) for no, b in blocks.items()},
-                     {no: cond[b["condname"]] for no, b in blocks.items()}, sorted(set(not_read)), bool(f.options.get("LSELF")), (f.comment or "").strip())  # fmt: skip
+                     {no: cond[b["condname"]] for no, b in blocks.items()}, sorted(set(not_read)), bool(f.options.get("LSELF")), iron, (f.comment or "").strip())  # fmt: skip

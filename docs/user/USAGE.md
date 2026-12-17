@@ -1050,6 +1050,26 @@ print(m["B"].max(), 100 * m["load_line"].max(), m["dT"].min())
 self field put back by the same rule: "strand" (at the strand's radius), a radius in m, or "cell" (ROXIE with LSELF=T).
 A pair that does not match warns. The load line is straight: with saturating iron it is not.
 
+### Its yoke, from the .iron file
+
+Needs gmsh too (extra `mesh`). Files included with `include()` are looked for beside the file that names them.
+
+```python
+magnet = coil.with_iron("magnet.iron", "roxie.bhdata", h=5e-3, per_element=4)
+C = magnet.harmonics(R_ref=17e-3, x0=97e-3)        # about the centre of one aperture
+m = magnet.margins(self_field="none")              # the load line is straight through this working point
+magnet.scale_current(0.1).harmonics(R_ref=17e-3, x0=97e-3)
+```
+
+- **Mesh:** `per_element` edges per element where the file has `Lmesh` (ROXIE's are quadratic, these linear: 2 at least),
+  at most `h` elsewhere. Halve both and compare. An LHC dipole at 6.8 kA: b2 moved by 0.3 units and b3 by 0.02 from h = 10 to 5 mm.
+- **An arc whose two points lie on a diameter** can be either half circle, and in ROXIE the choice hangs on rounding. Say it:
+  `half_circles="in"` (a notch cut into the area that uses the line), `"out"`, or per line `{"ln4a": "in"}`, and with the area
+  where two share the line, `{"ln4a": ("in", "arinsert")}`. The default does what ROXIE does, and warns or raises. In the file
+  a third keypoint instead of the radius settles it for both programs.
+- `read_iron(path).outline("aryoke", h)` gives an area's polygon, to plot before meshing.
+- Where a strand is beyond the critical surface the temperature margin is negative; ROXIE writes zero.
+
 ## A source field from a table
 
 The field of a magnet computed or measured elsewhere, on a regular grid, as the source of a model

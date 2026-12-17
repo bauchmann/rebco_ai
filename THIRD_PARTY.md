@@ -59,7 +59,7 @@ METIS (Apache-2.0). All compatible with GPL-3.0-or-later. Without it the code us
 
 Linked, not copied: an optional dependency (`pip install rebco_ai[roxie]`), CERN's MIT-licensed parser of ROXIE's file
 formats. ROXIE itself is CERN's and licensed separately: nothing of it is in this repository. The values in
-`tests/unit/test_coils_cross_section.py` and `tests/unit/data/roxie/invented_roxie.txt` are results of ROXIE 26.1 run by
+`tests/unit/test_coils_cross_section.py`, `tests/unit/test_roxie_iron.py` and `tests/unit/data/roxie/*_roxie.txt` are results of ROXIE 26.1 run by
 us on invented magnets.
 
 ## Linked, not copied

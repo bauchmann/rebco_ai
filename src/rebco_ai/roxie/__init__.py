@@ -4,6 +4,8 @@ A translation and nothing else (DECISIONS D58): no physics here, and nothing in 
 ``roxie`` extra (``pip install rebco_ai[roxie]``), which is CERN's ``roxie-api`` for the file formats.
 """
 
-from .read import RoxieCoil, RoxieNotSupported, read_cadata, read_coil
+from .errors import RoxieNotSupported
+from .iron import IronGeometry, read_bhdata, read_iron
+from .read import RoxieCoil, RoxieMagnet, read_cadata, read_coil
 
-__all__ = ["RoxieCoil", "RoxieNotSupported", "read_cadata", "read_coil"]
+__all__ = ["IronGeometry", "RoxieCoil", "RoxieMagnet", "RoxieNotSupported", "read_bhdata", "read_cadata", "read_coil", "read_iron"]
