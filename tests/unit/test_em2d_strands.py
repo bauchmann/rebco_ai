@@ -1,0 +1,109 @@
+"""Strands as coupled line currents and dipoles (``em2d.strands``): kernels, the interfilament loop of one strand,
+the interstrand network of one cable against M.N. Wilson's formula, dense against compressed."""
+
+import numpy as np
+import pytest
+
+from rebco_ai.coils.cross_section import line_field, line_harmonics
+from rebco_ai.em2d.strands import (
+    MU0,
+    StrandDynamics,
+    StrandOperators,
+    band_conductance,
+    dipole_harmonics,
+    reduced_conductance,
+)
+from rebco_ai.kernels.log2d import Images
+
+
+def _cable(N, h, y0=0.0):
+    n, w = N // 2, N / 4 * h
+    x = np.r_[(np.arange(n) + 0.5) * w / n, w - (np.arange(n) + 0.5) * w / n] - w / 2
+    return np.c_[x, np.r_[np.full(n, h / 4), np.full(n, -h / 4)] + y0], w
+
+
+@pytest.mark.parametrize("images", [None, Images.quarter_odd(), Images.sector(4, mirror=1)])
+def test_kernels_are_those_of_line_currents(images):
+    """A moment is a pair of opposite line currents, its images the images of the pair; B <- i is ``line_field``;
+    A <- m is the transpose of B <- i (reciprocity). The pair is 1e-7 m apart with 1e7 A: its field carries the
+    rounding of that difference, 1e-16 x 1e7 x (1e-7 m / distance), so 1e-5 is asked, not rounding."""
+    rng = np.random.default_rng(1)
+    xy, m, i = rng.uniform(0.01, 0.05, (30, 2)), rng.normal(size=(30, 2)), rng.normal(size=30)
+    o = StrandOperators(xy, 4e-4, images=images)
+    d = 1e-7
+    off = 0.5 * d * np.c_[-m[:, 1], m[:, 0]]
+    pts, cur = np.r_[xy + off, xy - off], np.r_[np.full(30, 1 / d), np.full(30, -1 / d)]
+    ref = []
+    for k in range(30):
+        own = np.zeros(60, bool)
+        own[[k, 30 + k]] = True
+        ref.append(np.ravel(line_field(xy[k : k + 1], pts, cur, images=images, own=0)) - np.ravel(line_field(xy[k : k + 1], pts[own], cur[own], own=0)))
+    ref = np.array(ref)
+    assert np.abs(o.B_of_m(m) - ref).max() < 1e-5 * np.abs(ref).max()
+    ref = np.array(line_field(xy, xy, i, images=images)).T
+    assert np.abs(o.B_of_i(i) - ref).max() < 1e-12 * np.abs(ref).max()
+    assert np.abs(o._am.dense - o._bi.dense.T).max() < 1e-12 * np.abs(o._am.dense).max()
+    assert np.abs(o._mm.dense - o._mm.dense.T).max() < 1e-12 * np.abs(o._mm.dense).max()
+    h1, h2 = dipole_harmonics(xy, m, 0.017, images=images, nmax=8), line_harmonics(pts, cur, 0.017, images=images, nmax=8)
+    assert np.abs(h1 - h2).max() < 1e-7 * np.abs(h2).max()
+
+
+def test_one_free_strand_has_the_time_constant_given():
+    """M = -(2 tau / mu0) dB/dt in a ramp, the loss mu0 M^2 area / (2 tau), and a decay with tau once the ramp stops:
+    implicit Euler's (1 + dt/tau)^-n exactly, which is e^-1 to first order in dt/tau."""
+    a, tau, rate = 4e-4, 0.02, 0.5
+    sd = StrandDynamics(StrandOperators([[0.0, 0.0]], a), lambda t: (np.array([[0.0, rate * min(t, 1.0)]]), np.zeros(1)), tau=tau)
+    n = 400
+    out = sd.run(np.linspace(0.0, 1.2, 6 * n + 1))
+    M = np.array([s["m_if"][0, 1] for s in out]) / (np.pi * a * a)
+    Mref = -2 * tau / MU0 * rate
+    assert abs(M[5 * n] / Mref - 1) < 1e-9
+    assert abs(out[5 * n]["P_if"][0] / (Mref**2 * MU0 / (2 * tau) * np.pi * a * a) - 1) < 1e-9
+    dt = 1.2 / (6 * n)
+    assert abs(M[5 * n + n // 10] / M[5 * n] - (1 + dt / tau) ** -(n // 10)) < 1e-9
+
+
+@pytest.mark.parametrize("N,tau_ms", [(16, 2.913), (28, 10.261)])
+def test_one_cable_against_wilson_and_its_own_modes(N, tau_ms):
+    """The network of one band in a field ramp across the broad face. Steady moment against Wilson's
+    Lp N (N - 1) w^2 / (120 Rc) dB/dt: 0.6 % and 1.7 % above it for 16 and 28 strands (the discrete contacts; 3 % asked).
+    The slowest decay against the largest eigenvalue of T L (``docs/dev/lts_dynamics/iscc_network.py``), 0.5 % asked
+    for a step of tau / 200."""
+    Lp, Rc, h = 0.1, 100e-6, 2e-3
+    xy, w = _cable(N, h)
+    T = band_conductance(N, Lp, Rc)
+    assert np.abs(T - T.T).max() < 1e-12 * np.abs(T).max() and np.abs(T.sum(axis=0)).max() < 1e-9 * np.abs(T).max()
+    sd = StrandDynamics(StrandOperators(xy, h / 4), lambda t: (np.c_[np.zeros(N), np.full(N, min(t, 1.0))], -xy[:, 0] * min(t, 1.0)), cables=[(np.arange(N), T)])
+    tau = 1e-3 * tau_ms
+    ts = np.r_[np.linspace(0, 1, 201), 1 + np.linspace(0, 10 * tau, 2001)[1:]]
+    out = sd.run(ts)
+    mom = np.array([s["i"] @ xy[:, 0] for s in out])
+    assert abs(mom[200] / (Lp * N * (N - 1) * w * w / (120 * Rc)) - 1) < 0.03
+    assert abs(out[200]["i"].sum()) < 1e-9 * np.abs(out[200]["i"]).max()
+    assert abs(out[200]["P_is"][0] + out[200]["i"] @ xy[:, 0] * -1.0) < 1e-9 * out[200]["P_is"][0]  # P = -i . dA/dt
+    assert abs((ts[1600] - ts[800]) / np.log(mom[800] / mom[1600]) / tau - 1) < 5e-3
+
+
+def test_a_stack_dense_compressed_and_with_two_currents_per_cable():
+    """Eight cables with interfilament currents in a field ramp at 60 degrees. Compressed (blocks to 1e-9) against
+    dense: 1e-7 asked of fields and currents. Two current patterns per cable (``reduced_conductance``, Wilson's model
+    with inductances) against the full network: the cables' moments within 1 % in the ramp (measured 0.3 %)."""
+    N, h, nc = 16, 2e-3, 8
+    cabs = [_cable(N, h, 1.2 * h * j)[0] for j in range(nc)]
+    xy = np.concatenate(cabs)
+    n = len(xy)
+    T = band_conductance(N, 0.1, 100e-6, 20e-6)
+    Tr = reduced_conductance(T, np.c_[-cabs[0][:, 0], cabs[0][:, 1]])
+    bx, by = np.cos(np.pi / 3), np.sin(np.pi / 3)
+    src = lambda t: (np.c_[np.full(n, bx * min(t, 0.1)), np.full(n, by * min(t, 0.1))], (xy[:, 1] * bx - xy[:, 0] * by) * min(t, 0.1))
+    res = {}
+    for name, c, TT in (("dense", None, T), ("hmat", dict(tol=1e-9, leaf=16), T), ("two", None, Tr)):
+        sd = StrandDynamics(StrandOperators(xy, h / 4, compress=c), src, tau=5e-3, cables=[(np.arange(N) + j * N, TT) for j in range(nc)])
+        res[name] = sd.run(np.linspace(0, 0.15, 31))
+        assert sd.stats["gmres_fail"] == 0
+    for k in (10, 20, 30):
+        a, b, c = (res[q][k] for q in ("dense", "hmat", "two"))
+        for q in ("B", "i", "m_if"):
+            assert np.abs(a[q] - b[q]).max() < 1e-7 * np.abs(a[q]).max()
+        if k <= 20:
+            assert abs((c["i"] @ xy[:, 0]) / (a["i"] @ xy[:, 0]) - 1) < 0.01
