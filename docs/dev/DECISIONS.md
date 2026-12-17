@@ -1090,3 +1090,23 @@ used, because that has always been a problem in Roxy, that you depended on the r
   dipole because of a 0.2 % contraction.
 - **Decided here, for the owner to overrule:** mirrored lines are mirrored geometrically; meshed air (BHair) is left to the
   boundary elements; macros of m4 other than include() are refused.
+
+## D61. LTS dynamic effects: one coupled Newton solve over strands, with the yoke in it (2026-12-18, B. Auchmann)
+
+Decided by the owner on 2026-12-18, in this order:
+- **Persistent currents**: ROXIE's filament model with its full history dependence, and nothing else; solved by Newton
+  together with the other two effects; in the cross-section a dipole moment per strand (ROXIE: a pair of line currents an
+  epsilon apart).
+- **Interfilament currents**: an LR loop per strand and direction with the time constant as input, as LEDET's, but with
+  mutual inductances to ALL other loops. (LEDET couples each loop to the magnet circuit only: both papers, the 2013
+  notes and the code were read; `docs/dev/LTS_DYNAMICS.md` section 2.)
+- **Interstrand currents**: the strand network of one periodic band, as in ROXIE (R. De Maria's thesis), its strand currents
+  line currents in 2D, the contact currents not represented. Wilson's magnetisation model is offered beside it for choice.
+- **All mutual couplings through matrix compression**, everything from one consistent solution and one Newton algorithm.
+- **The coupling extends to the iron boundaries and back.**
+
+Why: in ROXIE the persistent currents are relaxed against the field, the coupling currents are computed once per step
+from the field without them, magnetised strands closer than a diameter are left out and the network excludes nonlinear
+iron. What was built and what it showed: `em2d.strands`, `materials.persistent`; Wilson's model is the network restricted
+to two current patterns per cable (`reduced_conductance`), within 0.3 % of it in moment on a stack and no faster as built.
+Open: the meaning of tau (taken: a single free strand), the strand's own field on its filaments (taken: included).

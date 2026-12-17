@@ -1,6 +1,8 @@
 # Persistent, interfilament and interstrand currents: proposal (2026-12-17)
 
-**Status: a proposal, agreed in parts (section 8). Nothing of it is built.** Asked by the owner (2026-12-17): ROXIE's persistent-current
+**Status: agreed (DECISIONS D61) and built in 2D: `em2d.strands`, `materials.persistent`, `RoxieCoil.dynamics`,
+`RoxieMagnet.dynamics`. Not yet: a comparison with a ROXIE run and with a measurement, reading ROXIE's transient tables,
+error-controlled steps, 3D. Where this text still says "proposed", read "built as proposed" unless section 4 or 8 says otherwise.** Asked by the owner (2026-12-17): ROXIE's persistent-current
 model as the standard; interfilament currents as small LR loops with a time constant of their own, after E. Ravaioli, with
 mutual inductances to all others; a proposal for the interstrand currents after a look at Ravaioli, ROXIE and STEAM.
 
