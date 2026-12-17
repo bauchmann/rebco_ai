@@ -71,7 +71,7 @@ shapes: Wilson's factor 1/120 exactly. Time constants (Rc = 100 uOhm, Lp = 100 m
 | 40 | 19.8 | 23.8 | 22.3 | 163 | 137 | 128 |
 
 The stack comes out of the mutual inductances, without a formula for it. The network columns are Verweij's fits as quoted in
-the thesis, so 3 to 7 % is also their accuracy. Below 16 strands the continuous picture is rough (19 % at 8).
+the thesis, so the 1 to 7 % difference may be theirs as much as ours. Below 16 strands the continuous picture is rough (19 % at 8).
 - Non-uniform dB/dt across a wide cable is included; Wilson's formulas and LEDET's loop take its mean.
 - **Adjacent contacts Ra:** as further loops after Wilson's two formulas (1/6 and 1/8), as ROXIE. Usually small.
 - **Reference to check against:** a strand network of one cable, one period, with Rc, Ra and inductances (ROXIE's and
@@ -88,7 +88,7 @@ splices), with time constants of minutes to hours. That is for the 3D stage.
 - **Coupled by Newton's method** on all B_i together instead of relaxation: near zero field dM/dB is large and plain iteration
   can fail to converge. ROXIE stops at a maximum count in that case and prints a message.
 - All neighbours are included, none left out.
-- The filaments see the strand's own mean field mu0/2 M, ROXIE omits it. About 5 to 9 mT around 0.3 to 0.5 T. Proposed: included, with
+- The filaments see the strand's own mean field mu0/2 M, ROXIE omits it. About 9 mT at 0.3 T and 5 mT at 1 T (LHC inner strand, 1.9 K). Proposed: included, with
   a switch that reproduces ROXIE (own field off, near neighbours left out).
 - Not included, as in ROXIE: the effect of the transport current on the filament magnetisation.
 
