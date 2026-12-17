@@ -117,6 +117,18 @@ class RoxieCoil:
             blk.append(np.full(len(p), t.group))
         return np.concatenate(pts), np.concatenate(cur), np.concatenate(blk)
 
+    def dynamics(self, current, **kw):
+        """The coil's strands as coupled magnetic objects, ``em2d.strands.StrandDynamics``: interfilament, interstrand
+        and persistent currents, every strand seeing all others.
+        current: callable(t) -> the factor on the input's currents.
+        tau: interfilament time constant of a free strand (s), one value, {block: value} or callable(|B|);
+        twist_pitch, Rc, Ra: the cables' transposition pitch (m) and contact resistances (ohm), each one value or
+        {block: value}; without Rc no interstrand currents. reduced: True for two current patterns per cable
+        (``reduced_conductance``) in place of the full network. pc: a magnetisation law. compress: as
+        ``StrandOperators``. Further keywords go to ``StrandDynamics``. The model carries ``currents0`` (the strands'
+        transport currents at factor 1), ``block`` and ``turn`` per strand."""
+        return _dynamics(self, self.turns, None, current, **kw)
+
     def harmonics(self, R_ref, x0=0.0, y0=0.0, nmax=20):
         """B_n + i A_n (T) about (x0, y0) of the coil alone."""
         p, cur, _ = self.strands()
@@ -220,10 +232,8 @@ class RoxieMagnet:
                 d, j = cKDTree(p).query(p * m)
                 if d.max() > 1e-3 * np.ptp(p) or np.abs(cur[j] - parity * cur).max() > 1e-6 * np.abs(cur).max():
                     raise ValueError(f"the input says that the field is {'even' if parity > 0 else 'odd'} about {'x' if m[0] < 0 else 'y'} = 0, and the coil is not: the iron cannot be reduced to one side")
-        mid = np.array([t.to_global(0.5 * t.cable.width, 0.0) for t in coil.turns])
-        keep = (mid[:, 0] > 0 if px else True) & (mid[:, 1] > 0 if py else True) & np.ones(len(mid), bool)
-        terms = [(sx, sy, (px if sx < 0 else 1.0) * (py if sy < 0 else 1.0)) for sx in ((1, -1) if px else (1,)) for sy in ((1, -1) if py else (1,))]
-        turns = [t for t, k in zip(coil.turns, keep, strict=True) if k]
+        turns, self.images = _symmetric_part(coil)
+        self.turns = turns
         sheets, groups = [], []
         for n1 in sorted({n for n, _ in coil.n.values()}):  # blocks may be divided differently
             s, g = sheets_of([t for t in turns if coil.n[t.group][0] == n1], n1, ne=12)
@@ -231,7 +241,7 @@ class RoxieMagnet:
                 q.group += len(groups)
             sheets, groups = sheets + s, groups + g
         self.iron = Iron(mesh, laws, **kw)
-        self.model = Model2D(sheets, groups, images=Images(terms), iron=self.iron, source_only=True)
+        self.model = Model2D(sheets, groups, images=self.images, iron=self.iron, source_only=True)
         self._I = np.zeros(max(coil.current) + 1)
         for b, v in coil.current.items():
             self._I[b] = v
@@ -253,6 +263,15 @@ class RoxieMagnet:
         at = np.asarray(at, float).reshape(-1, 2)
         return self.iron.B_points(self.state, at[:, 0].copy(), at[:, 1].copy())
 
+    def dynamics(self, current, **kw):
+        """As ``RoxieCoil.dynamics``, with the yoke in the loop: it answers the transport current, the strands'
+        magnetisation and the interstrand currents (``em2d.strands.IronCoupling``). Only the turns of the symmetric part
+        are unknowns, the others their images."""
+        from ..em2d.strands import IronCoupling
+
+        K0 = self.model.Dx @ self.model.uniform_state(self._I)
+        return _dynamics(self.coil, self.turns, self.images, current, iron=lambda ops: IronCoupling(self.iron, ops, lambda t: current(t) * K0), **kw)
+
     def harmonics(self, R_ref, x0=0.0, y0=0.0, nmax=20, npts=256):
         """B_n + i A_n (T) about (x0, y0): the strands' by the closed form, the iron's from its field on the circle."""
         th = 2.0 * np.pi * np.arange(npts) / npts
@@ -263,6 +282,53 @@ class RoxieMagnet:
         """As ``RoxieCoil.margins``, the iron's field included. The load line is the straight one through this working point:
         with saturating iron the real one bends, so near the limit solve at the current in question (``scale_current``)."""
         return self._scaled().margins(self_field, extra_field=self.reaction, every=every)
+
+
+def _symmetric_part(coil):
+    """The turns in the part of the plane the input's symmetry lines leave (x > 0, y > 0 where there is one), and the
+    images that make up the rest."""
+    o = coil.iron_options
+    px, py = o["mirror_x"], o["mirror_y"]
+    mid = np.array([t.to_global(0.5 * t.cable.width, 0.0) for t in coil.turns])
+    keep = (mid[:, 0] > 0 if px else True) & (mid[:, 1] > 0 if py else True) & np.ones(len(mid), bool)
+    terms = [(sx, sy, (px if sx < 0 else 1.0) * (py if sy < 0 else 1.0)) for sx in ((1, -1) if px else (1,)) for sy in ((1, -1) if py else (1,))]
+    return [t for t, k in zip(coil.turns, keep, strict=True) if k], Images(terms)
+
+
+def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, **kw):
+    from ..em2d.strands import StrandDynamics, StrandOperators, band_conductance, reduced_conductance
+
+    per = lambda v, b: v[b] if isinstance(v, dict) else v
+    pts, cur, rad, blk, trn, cables, taus = [], [], [], [], [], [], []
+    k0 = 0
+    for j, t in enumerate(turns):
+        n1, n2 = coil.n[t.group]
+        p = t.points(n1, n2).reshape(-1, 2)
+        n = len(p)
+        pts.append(p)
+        cur.append(np.full(n, t.sign * coil.current[t.group] / n))
+        rad.append(np.full(n, 0.5 * coil.conductor[t.group].strand_diameter))
+        blk.append(np.full(n, t.group))
+        trn.append(np.full(n, j))
+        if tau is not None and not callable(tau):
+            taus.append(np.full(n, per(tau, t.group)))
+        if Rc is not None and per(Rc, t.group):
+            if n1 != 2:
+                raise RoxieNotSupported(f"interstrand currents need the strands in two layers; block {t.group} has {n1}")
+            T = band_conductance(n, per(twist_pitch, t.group), per(Rc, t.group), per(Ra, t.group))
+            u = (p[:n2] - p[:n2].mean(axis=0)) @ (p[n2 - 1] - p[0]) / np.linalg.norm(p[n2 - 1] - p[0])
+            rnd = np.r_[np.arange(n2), np.arange(2 * n2 - 1, n2 - 1, -1)]  # round the cable: along one layer, back along the other
+            if reduced:
+                T = reduced_conductance(T, np.column_stack([np.r_[u, u[::-1]], np.r_[np.ones(n2), -np.ones(n2)]]))
+            cables.append((k0 + rnd, T))
+        k0 += n
+    xy, cur0 = np.concatenate(pts), np.concatenate(cur)
+    ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress)
+    B0, A0 = ops.B_of_i(cur0), ops.A_of_i(cur0)
+    sd = StrandDynamics(ops, lambda t: (current(t) * B0, current(t) * A0), tau=np.concatenate(taus) if taus else tau, cables=cables, pc=pc,
+                        iron=None if iron is None else iron(ops), **kw)  # fmt: skip
+    sd.currents0, sd.block, sd.turn = cur0, np.concatenate(blk), np.concatenate(trn)
+    return sd
 
 
 _OUTSIDE = dict(LBEMFEM="iron (BEM-FEM)", LIRON="iron yoke", LMIRIRON="mirror iron", LPERS="persistent currents", LEDDY="magnetisation and coupling currents",

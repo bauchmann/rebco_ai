@@ -46,7 +46,7 @@ from ..linalg.hmat import KernelHMatrix
 
 MU0 = 4e-7 * np.pi
 _C = MU0 / (2.0 * np.pi)
-__all__ = ["StrandDynamics", "StrandOperators", "band_conductance", "dipole_harmonics", "reduced_conductance"]
+__all__ = ["IronCoupling", "StrandDynamics", "StrandOperators", "band_conductance", "dipole_harmonics", "reduced_conductance"]
 
 
 def band_conductance(n_strands, twist_pitch, Rc, Ra=None):
@@ -151,8 +151,8 @@ class StrandOperators:
         self._ai = _Op(N, N, self.xy, None, self._k_ai, self.compress)
 
     # -- kernels: blocks for index sets, strand s and component c of a doubled index being s = k // 2, c = k % 2
-    def _pairs(self, r, c):
-        p = self.xy[r]
+    def _pairs(self, r, c, at=None):
+        p = self.xy[r] if at is None else at
         for L, sg, Lm in self._maps:
             q = self.xy[c] @ L.T
             dx, dy = p[:, None, 0] - q[None, :, 0], p[:, None, 1] - q[None, :, 1]
@@ -197,6 +197,18 @@ class StrandOperators:
             out += _C * np.where(far, np.where(rx, bx, by), 0.0)
         return out
 
+    def A_at(self, points):
+        """Dense (k, 2N) and (k, N): A_z at ``points`` (k, 2), which are not strand centres, of the moments and of the
+        currents, images included."""
+        at = np.asarray(points, float).reshape(-1, 2)
+        N = self.N
+        Cm, Ci = np.zeros((len(at), 2 * N)), np.zeros((len(at), N))
+        for dx, dy, r2, _far, sg, Lm in self._pairs(None, np.arange(N), at):
+            Ci -= 0.5 * _C * sg * np.log(r2)
+            Cm[:, 0::2] += _C * (Lm[0, 0] * dy - Lm[1, 0] * dx) / r2
+            Cm[:, 1::2] += _C * (Lm[0, 1] * dy - Lm[1, 1] * dx) / r2
+        return Cm, Ci
+
     # -- products
     def B_of_m(self, m):
         return self._mm(np.asarray(m, float).reshape(-1)).reshape(-1, 2)
@@ -229,6 +241,47 @@ def dipole_harmonics(xy, m, R_ref, images=None, nmax=20):
     return out
 
 
+class IronCoupling:
+    """A nonlinear yoke (``em2d.iron.Iron``) in the loop: it sees the transport current AND every strand's moment and
+    interstrand current, and its reaction field and potential come back to the strands.
+
+    iron   the ``Iron`` of a model whose sheets carry the transport current, with the same images as ``ops``
+    K      callable(t) -> the sheet current densities of that model's elements (A/m) at time t
+    The iron is eliminated: ``solve`` is its own Newton solve for given strand sources (warm started), and ``tangent``
+    its linearised answer to a change of them, from the factorisation that solve ended with."""
+
+    def __init__(self, iron, ops, K):
+        self.iron, self.ops, self.K = iron, ops, K
+        self.Cm, self.Ci = ops.A_at(iron.xm)
+        x, y = ops.xy[:, 0].copy(), ops.xy[:, 1].copy()
+        self._G = iron._rep_matrices_grad(x, y)
+        self._R = iron._rep_values(x, y)
+        self.state = None
+
+    def _back(self, q, Ag):
+        (Gqx, Gqy), (GAx, GAy) = self._G
+        return np.column_stack([Gqx @ q + GAx @ Ag, Gqy @ q + GAy @ Ag]), self._R[0] @ q + self._R[1] @ Ag
+
+    def solve(self, t, m, i):
+        """(B (N, 2), A_z (N,)) of the iron's reaction at the strands."""
+        fe = self.iron
+        st = fe.solve(self.K(t), warm=self.state, A_ext_coll=self.Cm @ m.ravel() + self.Ci @ i, magnet=fe.magnet_factor(t))
+        if not st["converged"]:
+            raise RuntimeError(f"the iron did not converge at t = {t:g}")
+        self.state = st
+        return self._back(st["q"], st["A"][fe.gnodes])
+
+    def tangent(self, dm, di):
+        fe = self.iron
+        d = self.state["lu"].solve(np.concatenate([np.zeros(fe.nf), (self.Cm @ dm.ravel() + self.Ci @ di) / MU0]))
+        dA = np.zeros(len(fe.mesh.p))
+        if fe.tie is not None:
+            dA = fe.T @ d[: fe.nf]
+        else:
+            dA[fe.free] = d[: fe.nf]
+        return self._back(d[fe.nf : fe.nf + fe.Nb], dA[fe.gnodes])
+
+
 class StrandDynamics:
     """Interfilament, interstrand and persistent currents of N strands, coupled through ``StrandOperators``.
 
@@ -242,15 +295,17 @@ class StrandDynamics:
     pc       persistent currents: an object with ``moment(B, state) -> (m (N, 2), dm/dB (N, 2, 2))`` and
              ``commit(B, state) -> state``; None: none.
     source   callable(t) -> (B (N, 2), A (N,)): the field and the vector potential at the strands of everything that
-             is prescribed (transport currents, and an iron yoke's answer to them).
+             is prescribed (the transport currents; with ``iron`` not the yoke's answer, which is then computed).
+    iron     ``IronCoupling`` or None: a yoke that answers the transport current, the moments and the interstrand
+             currents. The linear solves are then iterative whatever ``ops`` holds, the yoke's part by its tangent.
 
     rtol, atol_B, atol_i: a Newton step is accepted when the residuals are below rtol x the size of the state plus
     atol_B (T) for the field equations and atol_i (A) for the interstrand ones. gmres_rtol: the linear solves of the
     compressed path, relative to the Newton residual."""
 
-    def __init__(self, ops, source, area=None, tau=None, cables=(), pc=None, rtol=1e-10, atol_B=1e-13, atol_i=1e-10,
+    def __init__(self, ops, source, area=None, tau=None, cables=(), pc=None, iron=None, rtol=1e-10, atol_B=1e-13, atol_i=1e-10,
                  max_newton=30, gmres_rtol=1e-11, gmres_m=200):  # fmt: skip
-        self.ops, self.source, self.pc = ops, source, pc
+        self.ops, self.source, self.pc, self.iron = ops, source, pc, iron
         N = self.N = ops.N
         self.area = np.broadcast_to(np.pi * ops.radius**2 if area is None else np.asarray(area, float), N).copy()
         self.tau = tau if (tau is not None and (callable(tau) or np.any(np.asarray(tau) > 0))) else None
@@ -302,14 +357,20 @@ class StrandDynamics:
         o = self.ops
         return Bs + o.B_of_m(m) + o.self_B[:, None] * m * (np.pi * o.radius**2 / self.area)[:, None] + o.B_of_i(i), As + o.A_of_m(m) + o.A_of_i(i)
 
-    def _residual(self, B, i, st, Bs, As, dt):
+    def _residual(self, B, i, st, Bs, As, dt, t=None):
         m_if, m_pc, D = self._moment(B, st["B"], dt, st["pc"])
         Bn, An = self._fields(m_if + m_pc, i, Bs, As)
+        if self.iron is not None:
+            Bf, Af = self.iron.solve(t, m_if + m_pc, i)
+            Bn, An = Bn + Bf, An + Af
         return B - Bn, i + self._T(An - st["A"]) / dt, m_if, m_pc, D, An
 
     def _jv(self, dB, di, D, dt):
         dm = np.einsum("nij,nj->ni", D, dB)
         Bn, An = self._fields(dm, di, 0.0, 0.0)
+        if self.iron is not None:
+            Bf, Af = self.iron.tangent(dm, di)
+            Bn, An = Bn + Bf, An + Af
         return dB - Bn, di + self._T(An) / dt
 
     def _solve_dense(self, rB, ri, D, dt):
@@ -369,7 +430,7 @@ class StrandDynamics:
         Bs, As = self.source(t)
         st = dict(t=float(t), B=np.array(Bs, float), A=np.array(As, float), i=np.zeros(self.N), m_if=np.zeros((self.N, 2)), m_pc=np.zeros((self.N, 2)),
                   pc=None if self.pc is None else self.pc.start(self.N), P_if=np.zeros(self.N), P_is=np.zeros(len(self.cables)))  # fmt: skip
-        if self.pc is not None:  # the field with the persistent currents the virgin state already has
+        if self.pc is not None or self.iron is not None:  # the field with the iron and the magnetisation the start already has
             st = self._advance(st, float(t), None)
         return st
 
@@ -386,21 +447,21 @@ class StrandDynamics:
         Bs, As = self.source(t1)
         B, i = st["B"].copy(), st["i"].copy()
         for it in range(self.max_newton + 1):
-            rB, ri, m_if, m_pc, D, An = self._residual(B, i, st, Bs, As, dtn)
+            rB, ri, m_if, m_pc, D, An = self._residual(B, i, st, Bs, As, dtn, t1)
             sB = self.rtol * max(np.abs(B).max(), 1e-12) + self.atol_B
             si = self.rtol * np.abs(i).max() + self.atol_i
             if np.abs(rB).max() <= sB and np.abs(ri).max() <= si:
                 break
             if it == self.max_newton:
                 raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(ri).max():.3g} A")
-            if self.ops.compress is None:
+            if self.ops.compress is None and self.iron is None:
                 dB, di = self._solve_dense(-rB, -ri, D, dtn)
             else:
                 dB, di, ok = self._solve_gmres(-rB, -ri, D, dtn, atol=0.1 * min(sB, si))
                 if not ok:
                     raise RuntimeError(f"GMRES did not converge within {self.gmres_m} iterations at t = {t1:g}; the correction is not used")
             if self.pc is not None:
-                dB, di = self._line_search(B, i, dB, di, st, Bs, As, dtn, rB, ri)
+                dB, di = self._line_search(B, i, dB, di, st, Bs, As, dtn, rB, ri, t1)
             B, i = B + dB, i + di
             self.stats["newton"] += 1
         self.stats["steps"] += 0 if static else 1
@@ -410,12 +471,12 @@ class StrandDynamics:
         P_is = np.array([dA[ix] @ T @ dA[ix] for ix, T in self.cables])
         return dict(t=t1, B=B, A=An, i=i, m_if=m_if, m_pc=m_pc, pc=None if self.pc is None else self.pc.commit(B, st["pc"]), P_if=P_if, P_is=P_is)
 
-    def _line_search(self, B, i, dB, di, st, Bs, As, dt, rB, ri):
+    def _line_search(self, B, i, dB, di, st, Bs, As, dt, rB, ri, t):
         """Halve the correction until the residual falls: the magnetisation law has kinks where a layer is wiped out."""
         n0 = np.linalg.norm(rB) + np.linalg.norm(ri) * self._i_scale()
         s = 1.0
         for _ in range(12):
-            r1 = self._residual(B + s * dB, i + s * di, st, Bs, As, dt)
+            r1 = self._residual(B + s * dB, i + s * di, st, Bs, As, dt, t)
             if np.linalg.norm(r1[0]) + np.linalg.norm(r1[1]) * self._i_scale() < n0:
                 break
             s *= 0.5
