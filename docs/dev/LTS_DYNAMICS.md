@@ -1,6 +1,6 @@
 # Persistent, interfilament and interstrand currents: proposal (2026-12-17)
 
-**Status: a proposal for agreement. Nothing of it is built.** Asked by the owner (2026-12-17): ROXIE's persistent-current
+**Status: a proposal, agreed in parts (section 8). Nothing of it is built.** Asked by the owner (2026-12-17): ROXIE's persistent-current
 model as the standard; interfilament currents as small LR loops with a time constant of their own, after E. Ravaioli, with
 mutual inductances to all others; a proposal for the interstrand currents after a look at Ravaioli, ROXIE and STEAM.
 
@@ -13,9 +13,11 @@ mutual inductances to all others; a proposal for the interstrand currents after 
 | **STEAM FiQuS** (papers) | ROHM: strand hysteresis fitted to detailed strand models | inside ROHM, with time constants | CATI: the 3D cable reduced to 2D. DISCC: a conductivity tensor of the cable, three fitted scale factors |
 
 Two findings that bear on "fully coupled":
-- **LEDET's loops do not see each other.** The thesis says so (p. 96: the coupling between individual loops is neglected), and the
-  code has inductances of a loop with itself and with coil sections, no others. Its loop is what we want; the mutual
-  inductances between loops are the new part.
+- **LEDET's loops do not see each other, as far as could be read.** The thesis says so (p. 96: the coupling between individual
+  loops is neglected), and the code (commit b89f7c2) has one self-inductance per loop and mutual inductances from each loop to the
+  COIL SECTIONS, that is to the transport circuit, none between loops. The owner recalls mutual inductances and named two papers
+  (Cryogenics 80 (2016) 346; IEEE TAS 27 (2017) 4000508): both could not be opened (bot checks at every public copy) and are not
+  read. Whatever they say, here the loops are coupled to each other.
 - **ROXIE leaves out magnetised strands closer than one strand diameter** when it adds up their field. In the LHC dipole that
   drops one neighbour per strand on average; the error is 0.16 mu0 M rms against a neighbours' field of 0.27 mu0 M.
 
@@ -50,46 +52,60 @@ Ravaioli's loop per strand and direction (eqs. 4.19 to 4.21), written with M ins
 - Caution: with round strands the positions of a compacted cable overlap slightly (1.065 mm strands, 0.95 mm apart). The system stayed
   positive definite here; the dipole should carry the FILAMENT zone's radius, which is smaller, where it is known.
 
-## 4. Interstrand currents: LR loops with a shape
+## 4. Interstrand currents: the strand network of one periodic band
 
-LEDET's one loop per cable assumes a uniform magnetisation and needs two formulas for L, one for a single cable and one for
-a cable in a stack. With mutual inductances between all loops the stack formula would count the neighbours twice.
+**Decided by the owner (2026-12-18): the network model that is in ROXIE**, after R. De Maria's thesis (Rome 2004): the smallest
+periodic unit of the cable, one band of length Lp / N, as a network of superconducting strand segments, cross contacts Rc and
+adjacent contacts Ra. In the cross-section the strand currents are line currents; the currents through the contacts, which
+flow across the plane, make no field in 2D and are not represented there.
 
-**Proposed:** the strand current as a function i(u) of the position across the cable, in a few shapes (Legendre polynomials).
-A strand moves across at 2w/Lp, passes current to the strands it crosses through N(N-1) contacts Rc per pitch, and closes
-at the edges. Along superconducting strands this leaves, per cable,
+How it enters the coupled system. If the state is the same in every band, a strand that moves on by one position carries what
+the strand before it carried there, less what left through the contacts. That leaves **one unknown per strand position, N per
+cable**, with zero sum: the strand's line current, at the place where the strand already is for the persistent and
+interfilament currents. Per cable
 
-    (N/(w k)) int i' phi' du  +  (N/w) int phi d/dt [A_total] du = 0,        k = Lp (N - 1) / (Rc w^2)
+    R I + (Lp / N) d/dt [A_z,total at the strands, less its mean] = 0
 
-R from the contacts, L and every mutual inductance from the geometry. **Checked** (`lts_dynamics/iscc_shapes.py`): steady state, three
-shapes: Wilson's factor 1/120 exactly. Time constants (Rc = 100 uOhm, Lp = 100 mm, w/h = N/4), ms:
+R from the contacts by Kirchhoff's laws (symmetric, positive), and A_z of ALL currents and magnetisations of section 2, with
+the 2D kernel: no inductance formulas for strand segments, no sparsification, and the iron in it.
 
-| N | single: LEDET | network (Verweij) | 3 shapes | stack of 15: LEDET | network | 3 shapes |
-|---|---|---|---|---|---|---|
-| 16 | 2.31 | 3.17 | 3.08 | 10.1 | 10.3 | 10.2 |
-| 28 | 8.68 | 11.09 | 10.46 | 55.4 | 52.2 | 48.7 |
-| 40 | 19.8 | 23.8 | 22.3 | 163 | 137 | 128 |
+**Checked** (`lts_dynamics/iscc_network.py`, Rc = 100 uOhm, Lp = 100 mm, w/h = N/4, one cable alone):
 
-The stack comes out of the mutual inductances, without a formula for it. The network columns are Verweij's fits as quoted in
-the thesis, so the 1 to 7 % difference may be theirs as much as ours. Below 16 strands the continuous picture is rough (19 % at 8).
-- Non-uniform dB/dt across a wide cable is included; Wilson's formulas and LEDET's loop take its mean.
-- **Adjacent contacts Ra:** as further loops after Wilson's two formulas (1/6 and 1/8), as ROXIE. Usually small.
-- **Reference to check against:** a strand network of one cable, one period, with Rc, Ra and inductances (ROXIE's and
-  Verweij's kind), built for tests only. ROXIE's own network can serve as a second one, without iron.
-- LEDET's single loop stays available as an option, for comparison with LEDET results.
+| N | steady magnetisation over Wilson's 1/120 formula | time constant, ms | Verweij's fit, ms |
+|---|---|---|---|
+| 8 | 0.90 | 0.51 | 0.53 |
+| 16 | 1.006 | 2.91 | 3.17 |
+| 28 | 1.017 | 10.26 | 11.09 |
+| 40 | 1.016 | 22.1 | 23.8 |
+
+- What it has that the magnetisation models have not: a time constant of its own for every mode, the current of every strand, Ra
+  in the same network, Rc that varies across the cable or at random, and a field that is not uniform across a wide cable.
+- What is new against ROXIE: the inductances of all cables on each other, the iron (ROXIE's network excludes nonlinear iron), and
+  the solution in the same Newton step as the persistent and interfilament currents.
+- Size: 28 or 36 unknowns per cable, 5280 for the 160 turns of an LHC dipole quadrant, on top of 2640 for the interfilament loops.
+- **The first proposal here, a few shape functions per cable, is withdrawn as the model.** It is the same physics in the limit of
+  many strands (`lts_dynamics/iscc_shapes.py`: 1/120 exactly, time constants within 2 % of this network for 28 and 40 strands) and
+  could serve later to make large models smaller.
+- LEDET's single loop per cable and Wilson's magnetisation stay available for comparison with LEDET and ROXIE results.
+- Still to be read in the thesis before building: how ROXIE's network places the contacts in a band (the check above took the two
+  bottom strands a top strand crosses per band), and its treatment of the edges.
 
 **Not covered by any 2D model:** currents that close over many pitches because dB/dt or Rc varies ALONG the cable (coil ends,
-splices), with time constants of minutes to hours. That is for the 3D stage.
+splices), with time constants of minutes to hours. The thesis has them in its 3D chapter; for our 3D stage.
 
 ## 5. Persistent currents: ROXIE's model, coupled
 
+**Agreed by the owner (2026-12-18):** ROXIE's model with its full history dependence, solved directly by Newton's method,
+simultaneously with the interfilament and interstrand currents, and represented in the cross-section by a dipole moment.
 - The 1D filament model as published and as ROXIE runs it: magnetisation along B, filament radii, Jc from the fit, the
   history as a stack of reversal fields per strand. Written from the paper and a description; no Fortran is taken over.
-- **Coupled by Newton's method** on all B_i together instead of relaxation: near zero field dM/dB is large and plain iteration
-  can fail to converge. ROXIE stops at a maximum count in that case and prints a message.
-- All neighbours are included, none left out.
-- The filaments see the strand's own mean field mu0/2 M, ROXIE omits it. About 9 mT at 0.3 T and 5 mT at 1 T (LHC inner strand, 1.9 K). Proposed: included, with
-  a switch that reproduces ROXIE (own field off, near neighbours left out).
+- **The dipole.** ROXIE puts two line currents a quarter of a strand diameter apart, current times distance being the moment, and
+  leaves out strands closer than one diameter. Here the dipole itself, the limit of that pair: for a round strand with uniform
+  magnetisation it is the exact outside field, so no neighbour needs to be left out. A switch reproduces ROXIE's pair and rule.
+- Newton needs dM/dB of the history model, which is not smooth where a reversal layer is wiped out: a semismooth Newton with a
+  line search; if that should not converge at a step, the step is halved, not accepted.
+- The filaments see the strand's own mean field mu0/2 M, ROXIE omits it. About 9 mT at 0.3 T and 5 mT at 1 T (LHC inner strand,
+  1.9 K). Proposed: included, with the same switch.
 - Not included, as in ROXIE: the effect of the transport current on the filament magnetisation.
 
 ## 6. Time stepping, output, loss
@@ -108,23 +124,27 @@ splices), with time constants of minutes to hours. That is for the 3D stage.
 | 1 | Strand-to-strand field operator, iron included | equals a fine sheet model of magnetised strands |
 | 2 | Interfilament loops | one strand: exact exp(-t/tau); slab of strands; LEDET numbers with the coupling off; energy balance |
 | 3 | Persistent currents | strand by strand ROXIE's M with the switch on; then the difference coupling makes to b3, b5 at injection |
-| 4 | Interstrand shapes | 1/120, the table above, the strand network; LEDET's loop as an option |
+| 4 | Interstrand network | Wilson's formulas, Verweij's time constants, ROXIE's own network without iron; then stacks and the iron |
 | 5 | All together, LHC dipole cycle | against ROXIE, and against measured b3 of the LHC dipoles if the owner provides them |
 | 6 | Circuit and quench | after 1 to 5 |
 
-## 8. To be decided by the owner
+## 8. Decisions
 
+Agreed (2026-12-18): persistent currents as in section 5; interstrand currents by the network of section 4; interfilament
+currents as LR loops with mutual inductances to all others.
+
+Open:
 1. tau as the time constant of a single free strand (section 3)? Proposed: yes.
-2. Interstrand currents by shapes, LEDET's loop as the option? Proposed: yes.
-3. The strand's own field on its filaments by default, ROXIE's way as a switch? Proposed: yes.
-4. 2D complete first, then 3D? Proposed: yes.
-5. Which transient data of the LHC cable: ROXIE's table TRANS1 has a filament twist pitch of 4 mm, which gives tau = 2 ms at
+2. The strand's own field on its filaments by default, ROXIE's way as a switch? Proposed: yes.
+3. 2D complete first, then 3D? Proposed: yes.
+4. Which transient data of the LHC cable: ROXIE's table TRANS1 has a filament twist pitch of 4 mm, which gives tau = 2 ms at
    zero field. tau goes with the square of the pitch. Is 4 mm meant?
 
 ## Sources
 
 E. Ravaioli, "CLIQ. A new quench protection technology for superconducting magnets", thesis, Twente 2015, CERN-THESIS-2015-091, chapter 4.
-A.P. Verweij's network model and M.N. Wilson's formulas as quoted there. ROXIE 26.1.0.b3, source read with the owner's permission.
+A.P. Verweij's network model and M.N. Wilson's formulas as quoted there. R. De Maria, "Time transient effects in superconducting
+magnets", tesi di laurea, Roma La Sapienza 2003/04 (chapters 7 to 9 read). ROXIE 26.1.0.b3, source read with the owner's permission.
 LEDET (GPL-3.0-or-later), gitlab.cern.ch/steam/steam-ledet, commit b89f7c2. J. Dular et al., arXiv 2411.13347 (CATI) and 2510.24618
 (DISCC). M. Aleksa, S. Russenschuck, C. Voellinger, "Magnetic field calculations including the impact of persistent currents in
 superconducting filaments" (abstract seen, full text still to be read before step 3).
