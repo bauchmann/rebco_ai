@@ -1078,7 +1078,8 @@ from rebco_ai.roxie import write_viewer
 write_viewer(magnet, "magnet.html")                # or the coil alone: write_viewer(coil, "coil.html")
 ```
 
-One file that opens in any browser, without a network. What yoke and coil show is chosen in the page; wheel or pinch zooms, dragging moves, a
+One file that opens in any browser, without a network. Menus choose what yoke and coil show, the overlay (field
+arrows, peak field) and the view: the quadrant or half that is modelled, cut at its symmetry lines, or the full magnet; wheel or pinch zooms, dragging moves, a
 double click shows everything again, and the pointer reads values. The field of the linear triangles is averaged onto
 the nodes of each material for the plot: right at a sharp corner of the yoke the largest |B| is lower than ROXIE's (2.1 against 2.4 T in
 an LHC dipole) and depends on the mesh, as the corner's field itself does.
