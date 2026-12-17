@@ -1005,6 +1005,31 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   `compress=dict(far_dtype="float64")` restores double; a tolerance below 1e-5 gets double without asking.
   Threads: `compress=dict(threads=n)`, default numba's threads capped by the physical performance cores.
 
+## A cos-theta coil cross-section
+
+The generator places cable envelopes; what is inside is a choice (2 layers for a Rutherford cable, N for a stack of
+tapes). The numbers below are invented.
+
+```python
+import numpy as np
+from rebco_ai.coils import CableEnvelope, cos_theta_block, sheets_of
+from rebco_ai.em2d.model import Model2D
+from rebco_ai.kernels.log2d import Images
+
+cable = CableEnvelope(15e-3, 1.7e-3, 2.1e-3, ins_width=0.15e-3, ins_thick=0.12e-3)
+turns = cos_theta_block(cable, 9, radius=28e-3, phi=0.005, alpha=0.0)
+turns += cos_theta_block(cable, 5, radius=28e-3, phi=np.radians(48.0), alpha=np.radians(50.0))
+sheets, groups = sheets_of(turns, n_layers=2)
+m = Model2D(sheets, groups, images=Images.sector(2, mirror=1),
+            aperture=dict(x0=0.0, y0=0.0, R_ref=17e-3, npts=64), source_only=True)
+C = m.harmonics(m.uniform_state(11e3))
+print("B1 (T), b3 (units):", C[0].real, 1e4 * C[2].real / C[0].real)
+```
+
+`Images.sector(2, mirror=1)` completes the first quadrant to a dipole, `sector(4, mirror=1)` the first eighth to a
+quadrupole. Positive current in the first quadrant gives a NEGATIVE B1. For a yoke pass `iron=` as for any model.
+The blocks are not checked against each other for overlap.
+
 ## A source field from a table
 
 The field of a magnet computed or measured elsewhere, on a regular grid, as the source of a model

@@ -1033,3 +1033,20 @@ want clustered post-processing".
   approximating it: macro columns that cross from one filament into the next (`edge_columns`' interior
   columns), and the model's Kc(B) law (a given Kc only). Both are extensions, not changes of what is built.
   (The law was added in 0.117.1, asked by the cable project the same day.)
+
+## D58. Low-temperature superconductors and coil geometry are in scope; ROXIE compatibility is a subpackage (2026-12-17, B. Auchmann)
+
+The owner: "most is really going into rebco AI"; the ROXIE part "is just a submodule of that allows to load a Roxy
+input file and produce Roxy-like outputs. But all the physics descriptions, the JC fits, the relevant heat
+capacities for LTS, the physics models for persistent currents, etc., and the coil geometries, all of that should
+stay in rebco AI." The name stays, although the scope is now superconducting magnets and cables. And, on starting:
+"make sure not to duplicate anything".
+- **In the toolkit:** critical surfaces and heat capacities of Nb-Ti and Nb3Sn, Rutherford cables, coil generators for any
+  cable (`rebco_ai.coils`), persistent, interfilament and interstrand currents, quench of strands and cables.
+- **`rebco_ai.roxie` (not built yet):** translates ROXIE input into the toolkit's objects and results into ROXIE-like
+  output. No physics in it, and nothing else imports it (this session's reading, for the owner to overrule).
+- **Magnet input files** are applications and stay outside (D7).
+- **Not decided:** whether ROXIE's source may be read. Until then: its manual, papers and comparison runs only.
+- **What was found to exist and is therefore reused:** field, harmonics, field maps and nonlinear iron of a coil with given
+  currents are `Model2D(source_only=True)`; the symmetry of a 2m-pole magnet is `Images.sector(2 m, mirror=1)`. A layer
+  of a Rutherford cable is a sheet to them, as a tape is.
