@@ -1030,6 +1030,26 @@ print("B1 (T), b3 (units):", C[0].real, 1e4 * C[2].real / C[0].real)
 quadrupole. Positive current in the first quadrant gives a NEGATIVE B1. For a yoke pass `iron=` as for any model.
 The blocks are not checked against each other for overlap.
 
+## A coil from a ROXIE file
+
+`pip install "rebco_ai[roxie] @ ..."`. The cable database is given explicitly: the path written in the .data file is
+another machine's.
+
+```python
+from rebco_ai.roxie import read_coil
+
+coil = read_coil("magnet.data", "roxie.cadata", jc_data="raw")
+print(coil.not_read)                      # what the file asks for and this does not do: iron, quench, ...
+C = coil.harmonics(R_ref=17e-3)
+m = coil.margins(self_field="none")
+print(m["B"].max(), 100 * m["load_line"].max(), m["dT"].min())
+```
+
+**Ask whether the critical-current data were corrected for the strand's self field, and say it** (`jc_data`,
+`correction`; DECISIONS D59). Raw data go with `self_field="none"`, which is also ROXIE's default. Corrected data need the
+self field put back by the same rule: "strand" (at the strand's radius), a radius in m, or "cell" (ROXIE with LSELF=T).
+A pair that does not match warns. The load line is straight: with saturating iron it is not.
+
 ## A source field from a table
 
 The field of a magnet computed or measured elsewhere, on a regular grid, as the source of a model

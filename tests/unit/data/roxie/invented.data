@@ -1,0 +1,154 @@
+VERSION 23.9.0.b12
+'Invented: two groups, imaging, turning, cool-down                                  '
+'/work/roxie.bhdata                                                                 '
+'/work/roxie.cadata                                                                 '
+'test.iron                                                                          '
+
+&OPTION
+  LEND=F         LWEDG=F        LPERS=F        LQUENCH=F      LALGO=F        LQUENCH0D=F    
+  LMIRIRON=F     LBEMFEM=F      LPSI=F         LSOLV=F        LIRON=F        LMORPH=F       
+  LHMO=F         LHARD=F        LPOSTP=F       LPEAK=T        LINMARG=F      LMARG=T        
+  LSELF=F        LMQE=F         LINDU=F        LEDDY=F        LSOLE=F        LFLUX=F        
+  LFIELD3=F      LSELF3=F       LBRICK=F       LLEAD=F        LVRML=F        LOPERA=F       
+  LOPER20=F      LANSYS=F       LRX2ANS=F      LANS2RX=F      LDXF=F         LMAP2D=T       
+  LMAP3D=F       LEXPR=T        LFIL3D=F       LFIL2D=F       LCNC=F         LANSYSCN=F     
+  LWEIRON=F      LCATIA=F       LEXEL=F        LQVOLT=F       LFORCE2D=F     LQUNPLOT=F     
+  LGRAPHCSV=F    LAXIS=T        LIMAGX=F       LIMAGY=F       LRAEND=F       LMARKER=F      
+  LROLER2=F      LROLERP=F      LIMAGZZ=F      LSUPP=F        LSTEP=F        LSKIPDPL=F     
+  LIFF=F         LICCA=F        LICC=F         LICCIND=F      LITERNL=F      LTOPO=F        
+  LQUEN3=F       LAYER=T        LEULER=T       LHEAD=T        LPLOT=T        LVERS52=T      
+  LHARM=T        LMATRF=F       LF3LIN=F       LKVAL=F        LSKIPTPL=F     
+  /
+
+GLOBAL2DOPTION 0
+
+GLOBAL3D 0
+
+BLOCK 4
+    1     1     4           30            2            0         8000   CONA       2  12     0            0 
+    2     1     3           30           24           30         8000   CONA       2  12     0            0 
+    3     1     3           30           50           44         8000   CONA       2  12     1            4 
+    4     1     2           46            3            8         5000   CONA       2  12     0           12 
+   no  type   nco       radius          phi        alpha      current   condname  n1  n2  imag         turn 
+
+BLOCKOPTION 0
+
+BLOCK3D 0
+
+BLOCKOPTION3D 0
+
+LEAD 0
+
+BRICK 0
+
+IRONYOKEOPTIONS /
+      0 
+  scale 
+
+             0            0 
+         inrad       reperm 
+
+      1 
+  symtype 
+
+      2     2     1 
+  yzplane zxplane xyplane 
+
+      1     0     0 
+   mode   div   sym 
+
+IRONYOKE 0
+
+EXTRUSION 0
+
+PERMANENTMAG2 0
+
+PERMANENTMAG1 0
+
+LAYER 2
+      1     2     1 1 2 3 /
+      2     6     1 4 /
+     no  symm typexy blocks 
+
+ALGO /
+      0 
+   algo 
+
+DESIGN 1
+      1        0.003        0.003        0.003     5      DCONT     0 0 /
+     no           xl           xu           xs genen     string   act bcs 
+
+EULER 1
+      1            5            2            0            0     SHIFT2     1 1 /
+     no            x            y         alph          bet     string   act bcs 
+
+PEAK 0
+
+TIMETABLE2 0
+
+TIMETABLE1 0
+
+EDDY /
+      0 
+   pers 
+
+EDDYOPTIONS 0
+
+QUENCHG 0
+
+QUENCHEN 0
+
+QUENCHTM 0
+
+QUENCHP 0
+
+QUENCHS 0
+
+HARMONICTABLE 1
+      1     1            0            0            0            0           17        2                      0 
+     no  type            x            y           s1           s2         rref     bref                  field 
+
+MATRF 1
+             0            0     0 
+             0            0     0 
+             0            0     0     0 
+         start          end    no field 
+
+LINEFIELD 0
+
+KVALUES 0
+
+HARMONICOPTION 0
+
+GRAPH 0
+
+GRAPHOPTION 0
+
+PLOT2D 2
+      1          100     1     0     0 |B| / 
+      2          100     1     0     0 MARG / 
+     no       zxaxis colour fquad harmcoil field 
+
+PLOT2DOPTION 0
+
+PLOT3D 0
+
+PLOT3DOPTION 0
+
+OBJECTIVE 0
+
+ANSYSOPTIONS /
+      0 
+  scale 
+
+      0 
+  scale 
+
+             0            0            0            0 
+          ang1         ang2         offx         offy 
+
+QUENCH0D /
+             0            0            0            0            0            0            0 
+          qini        tempq         tque         leng         dtdt        deltm       currqm 
+
+

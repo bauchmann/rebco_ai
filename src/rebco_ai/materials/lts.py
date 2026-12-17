@@ -8,15 +8,43 @@ field split into the parts along and across a tape) are for tapes; a strand mode
     Nb3Sn    the ITER-2008 law of L. Bottura and B. Bordini (2009); the paper gives no parameter set, so the
              user gives one
 
-Both are written from the papers. Their data are Ic against the APPLIED field or magnetisation, as published:
-``kind`` is "raw" (DECISIONS D26).
+Both are written from the papers.
+
+SELF FIELD OF THE STRAND. A strand carrying its critical current in a test adds its own field to the applied one. A fit is
+"raw" (Ic against the applied field) or "self_field_corrected" (against a field that includes the strand's own, by
+some rule: at the strand's surface, at the radius of the filament zone, or from a resolved model). ``kind`` says which, as
+for tapes (DECISIONS D26), and ``correction`` by which rule. A model must put back what the correction took out, by the
+same rule, and nothing if the fit is raw: ``check_self_field`` warns where the two do not match. The safest pair is raw
+data and no self field of the strand in the model. Bottura's paper does not say which its data are, so the published sets
+are "not stated": find out for the strand at hand.
 """
+
+import warnings
 
 import numpy as np
 
+from . import SelfFieldMismatchWarning
 from .provenance import Documented, Source
 
-__all__ = ["NBTI_SETS", "Nb3Sn", "NbTi"]
+__all__ = ["KINDS", "NBTI_SETS", "Nb3Sn", "NbTi", "check_self_field"]
+
+KINDS = ("raw", "self_field_corrected", "not stated")
+
+
+def check_self_field(law, added):
+    """Warn (``SelfFieldMismatchWarning``) if a model that adds the strand's self field by the rule ``added`` (a text;
+    None: it adds none) does not match how the law's data were treated."""
+    if law.kind == "not stated":
+        msg = "the critical-current fit does not say whether its data are self-field corrected"
+    elif law.kind == "raw" and added is not None:
+        msg = f"a raw fit (Ic against the applied field) with the strand's self field added ({added}) counts it twice"
+    elif law.kind == "self_field_corrected" and added is None:
+        msg = "a self-field-corrected fit in a model without the strand's self field misses it: the margins are too large"
+    elif law.kind == "self_field_corrected" and law.correction and law.correction != added:
+        msg = f"the fit was corrected by the rule '{law.correction}' and the model adds the self field by '{added}'"
+    else:
+        return
+    warnings.warn(msg, SelfFieldMismatchWarning, stacklevel=3)
 
 _NBTI = "L. Bottura, 'A practical fit for the critical surface of NbTi', IEEE Trans. Appl. Supercond. 10 (2000) 1054"
 _DOI_NBTI = "https://doi.org/10.1109/77.828413"
@@ -43,8 +71,16 @@ class _Surface(Documented):
     """What the two laws share: the pinning-force form Jc = F(b, t) / B, zero from the critical field on, and the
     current-sharing temperature."""
 
-    kind = "raw"
+    kind = "not stated"
+    correction = None
     field_dependent = True
+
+    def treated(self, kind, correction=None):
+        """Say how the data were treated: kind one of ``KINDS``, correction the rule by its name. Returns the law."""
+        if kind not in KINDS:
+            raise ValueError(f"kind is one of {KINDS}")
+        self.kind, self.correction = kind, correction
+        return self
 
     def _field(self, B):
         B = np.abs(np.asarray(B, float))
@@ -69,6 +105,19 @@ class _Surface(Documented):
             above = self.jc(B, mid) > J
             lo, hi = np.where(above, mid, lo), np.where(above, hi, mid)
         return np.where(none, np.nan, 0.5 * (lo + hi))
+
+
+    def quench_field(self, B, J, T, iterations=60):
+        """Where the load line meets the critical surface: the field Bq (T) with Jc(Bq, T) = J Bq / B, for a conductor
+        at the field B with the current density J, the field taken as proportional to the current (no saturation). B / Bq is
+        the fraction of the load line in use, above 1 beyond the surface."""
+        B, J, T = np.broadcast_arrays(np.abs(np.asarray(B, float)), np.abs(np.asarray(J, float)), np.asarray(T, float))
+        lo, hi = np.zeros(B.shape), np.array(self.bc2(T), float) * np.ones(B.shape)  # Jc falls with B, the line rises
+        for _ in range(iterations):
+            mid = 0.5 * (lo + hi)
+            below = self.jc(mid, T) * B > J * mid
+            lo, hi = np.where(below, mid, lo), np.where(below, hi, mid)
+        return 0.5 * (lo + hi)
 
 
 class NbTi(_Surface):

@@ -1,0 +1,25 @@
+INSUL 1
+  1 INSA               0.14         0.11 'INVENTED                      ' 
+ No Name            Radial       Azimut  Comment                         
+
+REMFIT 1
+  1 FITA       1      2.8E+09          9.2         0.57          0.9         2.32        27.04         14.5 'INVENTED                      ' 
+ No Name    Type         DJSC         T_C0        Alpha         Beta        Gamma           C0         BC20  Comment                         
+
+FILAMENT 1
+  1 FILA                 6            0 FITA   FITA   'INVENTED                      ' 
+ No Name           fildiao      fildiai fit||  fit-|   Comment                         
+
+STRAND 1
+  1 STRA               0.9          1.7    90          4.2            5         2800          600 'INVENTED                      ' 
+ No Name             diam.        cu/sc   RRR         Tref         Bref      Jc@BrTr       dJc/dB  Comment                         
+
+TRANSIENT 0
+
+CABLE 1
+  1 CABA              11.3          1.5          1.8    24           90            4 'INVENTED                      ' 
+ No Name            height      width_i      width_o    ns      transp.        degrd  Comment                         
+
+CONDUCTOR 1
+  1 CONA          1 CABA        STRA      FILA      INSA      NONE               4.2 'INVENTED                      ' 
+ No Name       Type Cable       Strand    Filament  Insul     Trans            T_o  Comment                         

@@ -1054,3 +1054,21 @@ stay in rebco AI." The name stays, although the scope is now superconducting mag
 - **What was found to exist and is therefore reused:** field, harmonics, field maps and nonlinear iron of a coil with given
   currents are `Model2D(source_only=True)`; the symmetry of a 2m-pole magnet is `Images.sector(2 m, mirror=1)`. A layer
   of a Rutherford cable is a sheet to them, as a tape is.
+
+## D59. The strand's self field: never added silently, and by the rule the data were corrected with (2026-12-17, B. Auchmann)
+
+The owner: "We always need to clarify whether measurements that we got are self-field corrected or not. And if they are
+self-field corrected, then we have to use a compatible model ... so that we add the self-field again in the same way that
+it was taken out from the measurement. It's actually better if we receive data that is not self-field corrected and we do
+not compute the strand self-field neither." And: there are several corrections (at the strand's radius, at the radius where
+the sub-elements are, from a resolved strand model), and which one is offered must be plain, ROXIE's own among them.
+This is D26 for strands.
+- **Built:** a law of `materials.lts` carries `kind` ("raw", "self_field_corrected", "not stated") and the rule of its
+  `correction`; `RoxieCoil.margins(self_field=)` offers "none", "cell" (ROXIE's), "strand" (the strand's radius) and any
+  radius; a pair that does not match warns. A resolved strand is not offered yet.
+- **What ROXIE does (read in its source, confirmed strand by strand):** by default no self field. With LSELF=T the
+  largest field at the middles of the sides of the strand's cell in the n1 x n2 division of the cable: its help says "at
+  the strand-radius", which it is nearly, if n1 x n2 is the number of strands.
+- **Size, for an LHC dipole coil without iron at 11.85 kA:** 0.15 T on the peak field, 1.2 to 1.4 points on the load line,
+  0.1 K in the temperature margin. Between the rules 0.2 points.
+- **Corrected here:** the Nb-Ti sets of Bottura's paper were labelled raw; the paper does not say, so they are "not stated".

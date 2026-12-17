@@ -1,0 +1,101 @@
+"""ROXIE input read into the toolkit's objects (``rebco_ai.roxie``) against ROXIE 26.1 itself, run on the same invented
+magnet: two block groups (a dipole's and a sextupole's symmetry), a block imaged and turned, another turned, cool-down, a
+shifted aperture, and the strands' self field off and on."""
+
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("roxieapi")
+
+from rebco_ai.materials import SelfFieldMismatchWarning
+from rebco_ai.roxie import RoxieNotSupported, read_cadata, read_coil
+
+DATA = Path(__file__).parent / "data" / "roxie"
+REF = np.loadtxt(DATA / "invented_roxie.txt")
+B1, BN = -1.507207, {2: -122.39044, 3: 552.41232, 4: -58.23688, 5: 86.09410, 6: -60.99404, 7: 15.46014}  # its .output
+
+
+@pytest.fixture(scope="module")
+def coil():
+    return read_coil(DATA / "invented.data", DATA / "invented.cadata", jc_data="raw")
+
+
+def nearest(m):
+    """ROXIE's strands among ours (it counts them in another order); the position agrees to 0.04 um: the insulation's
+    share in the contraction of a keystoned cable is taken to first order."""
+    d = np.hypot(1e3 * m["x"][None] - REF[:, :1], 1e3 * m["y"][None] - REF[:, 1:2])
+    j = d.argmin(axis=1)
+    assert d.min(axis=1).max() < 1e-4 and len(set(j)) == len(j)
+    return j
+
+
+def test_margins_per_strand_are_roxies_without_and_with_self_field(coil):
+    """|B| to 1e-5 T, the load line to 2e-4 %, the temperature margin to 1e-5 K: what 0.04 um leaves open."""
+    for rule, col in (("none", 2), ("cell", 5)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SelfFieldMismatchWarning)
+            m = coil.margins(self_field=rule)
+        j = nearest(m)
+        np.testing.assert_allclose(m["B"][j], REF[:, col], atol=1e-5)
+        np.testing.assert_allclose(100 * m["margin"][j], REF[:, col + 1], atol=2e-4)
+        np.testing.assert_allclose(m["dT"][j], REF[:, col + 2], atol=1e-5)
+
+
+def test_harmonics_are_roxies(coil):
+    C = coil.harmonics(17e-3).real
+    assert C[0] == pytest.approx(B1, abs=2e-6)
+    for n, b in BN.items():
+        assert 1e4 * C[n - 1] / C[0] == pytest.approx(b, abs=2e-3)
+
+
+def test_self_field_must_match_the_data(coil):
+    def warned(kind, correction, rule):
+        for c in coil.conductor.values():
+            c.jc.treated(kind, correction)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            coil.margins(self_field=rule)
+        return any(issubclass(x.category, SelfFieldMismatchWarning) for x in w)
+
+    try:
+        assert not warned("raw", None, "none") and warned("raw", None, "strand")
+        assert warned("self_field_corrected", "strand", "none") and not warned("self_field_corrected", "strand", "strand")
+        assert warned("self_field_corrected", "strand", "cell") and warned("not stated", None, "none")
+    finally:
+        for c in coil.conductor.values():
+            c.jc.treated("raw")
+
+
+def test_self_field_at_a_radius(coil):
+    """mu0 I / (2 pi a) of one real strand, on top of the others' field."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SelfFieldMismatchWarning)
+        m0, m1, m2 = (coil.margins(self_field=r) for r in ("none", "strand", 0.3e-3))
+    s = m0["block"] == 1
+    np.testing.assert_allclose((m1["B"] - m0["B"])[s], 2e-7 * 8000 / 24 / 0.45e-3, rtol=1e-12)
+    np.testing.assert_allclose((m2["B"] - m0["B"])[s], 2e-7 * 8000 / 24 / 0.3e-3, rtol=1e-12)
+
+
+def test_what_is_not_read_is_named_or_refused(tmp_path):
+    text, cad = (DATA / "invented.data").read_text(), DATA / "invented.cadata"
+
+    def read(old, new, where=text):
+        assert old in where
+        f = tmp_path / "x.data"
+        f.write_text(where.replace(old, new, 1))
+        return read_coil(f, cad)
+
+    assert read("LIRON=F", "LIRON=T").not_read == ["iron yoke"]
+    with pytest.raises(RoxieNotSupported, match="LSOLE"):
+        read("LSOLE=F", "LSOLE=T")
+    with pytest.raises(RoxieNotSupported, match="design variable"):
+        read("DCONT", "PHI0 ")
+    with pytest.raises(RoxieNotSupported, match="symmetry 31"):
+        read("      1     2     1 1 2 3 /", "      1    31     1 1 2 3 /")
+    other = tmp_path / "x.cadata"
+    other.write_text(cad.read_text().replace("FITA       1 ", "FITA       9 "))
+    with pytest.raises(RoxieNotSupported, match="type 9"):
+        read_cadata(other)

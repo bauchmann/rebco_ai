@@ -22,9 +22,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "openpyxl>=3.1"]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "openpyxl>=3.1", "roxie-api>=0.4.6"]
 fit = ["openpyxl>=3.1"]  # reading the RRI workbooks, to fit new Ic laws
 mesh = ["gmsh"]
+roxie = ["roxie-api>=0.4.6"]  # reading ROXIE input files (rebco_ai.roxie, D58)
 cholmod = ["cholespy>=2.2"]  # CHOLMOD for sparse SPD factorisations (linalg.factor, D40); SuperLU without it
 # The in-process binding of Project-Rat's MLFMM (ext/rat, DECISIONS D34 point 4) is not part of the wheel: it is
 # compiled on lxplus against a RAT archive by ext/rat/build.sh (docs/dev/RAT_BUILD.md). This extra is its build

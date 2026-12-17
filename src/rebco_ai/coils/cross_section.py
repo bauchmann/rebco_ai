@@ -16,11 +16,12 @@ The turn's frame: u along the cable's mid-plane from the inner narrow edge (u = 
 (u = width), v across it, towards the next turn. All lengths in m, angles in rad.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+import numba as nb
 import numpy as np
 
-__all__ = ["CableEnvelope", "Turn", "cos_theta_block", "line_harmonics", "sheets_of"]
+__all__ = ["CableEnvelope", "Turn", "cos_theta_block", "line_field", "line_harmonics", "sheets_of"]
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,18 @@ class Turn:
         u, v = np.broadcast_arrays(np.asarray(u, float), np.asarray(v, float))
         c, s = np.cos(self.angle), np.sin(self.angle)
         return np.stack([self.x + c * u - s * v, self.y + s * u + c * v], axis=-1)
+
+    def mapped(self, m):
+        """The turn under (a, b, c, d, sign) of ``kernels.log2d.Images.maps``, a rotation or a mirror: (x, y) goes to
+        (a x + b y, c x + d y) and the current takes the sign. The cable is symmetric about its mid-plane, so a
+        mirrored turn is a turn; its v axis, and with it the order of its layers, is then reversed."""
+        a, b, c, d, sg = m
+        co, si = np.cos(self.angle), np.sin(self.angle)
+        return replace(self, x=a * self.x + b * self.y, y=c * self.x + d * self.y,
+                       angle=float(np.arctan2(c * co + d * si, a * co + b * si)), sign=self.sign * sg)  # fmt: skip
+
+    def shifted(self, dx, dy):
+        return replace(self, x=self.x + dx, y=self.y + dy)
 
     def corners(self, insulated=False):
         """(4, 2): inner edge on the side of the previous turn, outer edge there, outer edge on the side of the next
@@ -170,3 +183,33 @@ def line_harmonics(points, currents, R_ref, images=None, nmax=15):
         z = a * p[:, 0] + b * p[:, 1] + 1j * (c * p[:, 0] + d * p[:, 1])
         out += -2e-7 * sg / R_ref * ((R_ref / z[:, None]) ** n * cur[:, None]).sum(axis=0)
     return out
+
+
+@nb.njit(parallel=True, cache=True)
+def _line_field(px, py, qx, qy, cur, eps2):
+    Bx, By = np.zeros(len(px)), np.zeros(len(px))
+    for i in nb.prange(len(px)):
+        sx = sy = 0.0
+        for j in range(len(qx)):
+            dx, dy = px[i] - qx[j], py[i] - qy[j]
+            r2 = dx * dx + dy * dy
+            if r2 > eps2:
+                w = cur[j] / r2
+                sx -= w * dy
+                sy += w * dx
+        Bx[i], By[i] = 2e-7 * sx, 2e-7 * sy
+    return Bx, By
+
+
+def line_field(at, points, currents, images=None, own=1e-8):
+    """(Bx, By) in T at the points ``at`` (k, 2) of line currents (A) at ``points`` and their images, a direct sum. A
+    source closer than ``own`` (m) is left out: at a strand this is the field of all OTHER strands, which is also the
+    mean over a round strand's own cross-section of the total field, its own field averaging to zero."""
+    from ..kernels.log2d import Images
+
+    at = np.asarray(at, float).reshape(-1, 2)
+    p = np.asarray(points, float).reshape(-1, 2)
+    cur = np.broadcast_to(np.asarray(currents, float), len(p))
+    maps = (images or Images()).maps
+    q = np.concatenate([p @ np.array([[a, c], [b, d]]) for a, b, c, d, _ in maps])
+    return _line_field(at[:, 0].copy(), at[:, 1].copy(), q[:, 0].copy(), q[:, 1].copy(), np.concatenate([sg * cur for *_, sg in maps]), own * own)
