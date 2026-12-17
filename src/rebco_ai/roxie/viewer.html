@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ROXIE AI</title>
+<title>ROXIEai</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
@@ -261,7 +261,7 @@ function legends() {                                    /* one above the other, 
   } else y = H - 18;
   y = Math.min(y, H - 14);
   const w = text("ROXIE", 22, y, 23, "#ff0000");
-  text("AI", 22 + w + 1.5, y, 17, "#ff0000");           /* small capitals */
+  text("ai", 22 + w + 1.5, y, 23, "#ff0000");
 }
 function peak() {
   let k = -1;
@@ -347,7 +347,7 @@ $("png").onclick = () => {
   c.toBlob(b => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = (D.title || "roxie_ai").replace(/[^\w-]+/g, "_").slice(0, 60) + ".png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); });
 };
 $("note").textContent = D.note + (gl ? "" : " — this browser has no WebGL: no colours");
-if (D.title) document.title = D.title + " – ROXIE AI";
+if (D.title) document.title = D.title + " – ROXIEai";
 new ResizeObserver(() => {
   W = view.clientWidth; H = view.clientHeight; R = window.devicePixelRatio || 1;
   for (const c of [glc, ink]) { c.width = Math.round(W * R); c.height = Math.round(H * R); }
