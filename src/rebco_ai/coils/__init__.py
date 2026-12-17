@@ -1,5 +1,5 @@
 """Coil geometry, whatever the cable is made of: the envelope of a cable, and where the turns of a coil put it."""
 
-from .cross_section import CableEnvelope, Turn, cos_theta_block, sheets_of
+from .cross_section import CableEnvelope, Turn, cos_theta_block, line_harmonics, sheets_of
 
-__all__ = ["CableEnvelope", "Turn", "cos_theta_block", "sheets_of"]
+__all__ = ["CableEnvelope", "Turn", "cos_theta_block", "line_harmonics", "sheets_of"]

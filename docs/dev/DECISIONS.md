@@ -1046,7 +1046,11 @@ stay in rebco AI." The name stays, although the scope is now superconducting mag
 - **`rebco_ai.roxie` (not built yet):** translates ROXIE input into the toolkit's objects and results into ROXIE-like
   output. No physics in it, and nothing else imports it (this session's reading, for the owner to overrule).
 - **Magnet input files** are applications and stay outside (D7).
-- **Not decided:** whether ROXIE's source may be read. Until then: its manual, papers and comparison runs only.
+- **ROXIE's source may be read, and ROXIE run in its Docker image** (the owner, the same day: "Yes, read it"; "you can also
+  install and run roxie in a VM or get a docker if you need it"). Its header reserves copying, modification and
+  translation to CERN's written authorisation, and this repository is public under the GPL: rules are described in
+  words and implemented from the description, no Fortran is ported, and no ROXIE file is committed here.
+  Reference values in tests come from runs on invented magnets.
 - **What was found to exist and is therefore reused:** field, harmonics, field maps and nonlinear iron of a coil with given
   currents are `Model2D(source_only=True)`; the symmetry of a 2m-pole magnet is `Images.sector(2 m, mirror=1)`. A layer
   of a Rutherford cable is a sheet to them, as a tape is.

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-__all__ = ["CableEnvelope", "Turn", "cos_theta_block", "sheets_of"]
+__all__ = ["CableEnvelope", "Turn", "cos_theta_block", "line_harmonics", "sheets_of"]
 
 
 @dataclass(frozen=True)
@@ -92,40 +92,52 @@ class Turn:
         return L[:, None, 0] + s[None, :, None] * (L[:, None, 1] - L[:, None, 0])
 
 
-def cos_theta_block(cable, turns, radius, phi, alpha, group=0, sign=1.0):
-    """A block of ``turns`` cables on a circular mandrel of ``radius`` about the origin, wound counter-clockwise.
+def _touch(p, d, e1, e2, t, radius):
+    """How far (s) an edge of length t moves along d until it lies against the circle from outside: its first end at
+    p + s d, the edge along e2, the cable towards e1 (unit vectors, e1 at right angles to e2)."""
 
-    phi: polar angle of the first turn's insulated inner corner on the side of the midplane, which lies ON the
-    mandrel; alpha: angle of that turn's insulated first broad face to the x axis.
-    Every further turn lies with its first broad face flat on the last face of the turn before, moved along it
-    until its own inner corner on that side is on the mandrel. A keystone that is not the turn's angular pitch
-    therefore makes the turns lean more and more: that is what the wedges between blocks correct.
-
-    Written from this definition, which is the usual one. That ROXIE's cos-theta block is the same (in particular
-    WHICH inner corner is held on the mandrel) has to be checked against ROXIE before inputs of it are read."""
-    if turns < 1:
-        raise ValueError("a block needs at least one turn")
-    u0 = -cable.ins_width
-    h0, ks = cable.half(u0, True), cable.keystone
-    corner = radius * np.array([np.cos(phi), np.sin(phi)])
-    face = float(alpha)
-    out = []
-    for k in range(int(turns)):
-        ang = face + 0.5 * ks  # the mid-plane; the first face is turned back from it by half the keystone
-        c, s = np.cos(ang), np.sin(ang)
-        x = corner[0] - (c * u0 + s * h0)
-        y = corner[1] - (s * u0 - c * h0)
-        out.append(Turn(cable, float(x), float(y), float(ang), group, sign))
-        if k + 1 == turns:
-            break
-        q = out[-1].corners(True)[3]
-        face += ks
-        d = np.array([np.cos(face), np.sin(face)])
+    def end_on_circle(q):
         qd = q @ d
         disc = qd * qd - q @ q + radius * radius
         if disc < 0.0:
-            raise ValueError(f"turn {k + 2} of the block does not reach the mandrel: the block leans too far")
-        corner = q + (-qd + np.sqrt(disc)) * d
+            raise ValueError("the block does not reach the mandrel: it leans too far")
+        return -qd + np.sqrt(disc)
+
+    s = (radius - p @ e1) / (d @ e1)  # the edge's line tangent to the circle
+    foot = -(p + s * d) @ e2  # where along the edge it touches
+    if foot <= 0.0:
+        return end_on_circle(p)
+    if foot >= t:
+        return end_on_circle(p + t * e2)
+    return s
+
+
+def cos_theta_block(cable, turns, radius, phi, alpha, group=0, sign=1.0):
+    """A block of ``turns`` cables on a circular mandrel of ``radius`` about the origin, wound counter-clockwise.
+
+    phi, alpha: the line on which the first turn's insulated first broad face lies: through the mandrel's point at
+    the polar angle phi, at the angle alpha to the x axis. Every further turn lies with its first face flat on the
+    last face of the turn before. Along that line each turn is moved until its insulated inner edge, a straight chord,
+    lies AGAINST the mandrel without entering it: touching between its corners, or with the nearer corner if the
+    turn leans. A keystone that is not the turn's angular pitch makes the turns lean more and more: that is what the
+    wedges between blocks correct.
+
+    These are the rules of ROXIE's cos-theta block: the strand positions are ROXIE's to its printed digits
+    (``tests/unit/test_coils_cross_section.py``)."""
+    if turns < 1:
+        raise ValueError("a block needs at least one turn")
+    u0 = -cable.ins_width
+    h0, ks = float(cable.half(u0, True)), cable.keystone
+    p, face = radius * np.array([np.cos(phi), np.sin(phi)]), float(alpha)
+    out = []
+    for _ in range(int(turns)):
+        ang = face + 0.5 * ks  # the mid-plane; the first face is turned back from it by half the keystone
+        d = np.array([np.cos(face), np.sin(face)])
+        e1, e2 = np.array([np.cos(ang), np.sin(ang)]), np.array([-np.sin(ang), np.cos(ang)])
+        corner = p + _touch(p, d, e1, e2, 2.0 * h0, radius) * d
+        x, y = corner + h0 * e2 - u0 * e1
+        out.append(Turn(cable, float(x), float(y), float(ang), group, sign))
+        p, face = corner + 2.0 * h0 * e2, face + ks
     return out
 
 
@@ -140,3 +152,21 @@ def sheets_of(turns, n_layers, ne=20, law=None, grade=0.0):
         groups.append(dict(circuit=t.group, weight=t.sign))
         sheets += [Sheet(a, b, law, k, ne=ne, grade=grade, tag=(k, j)) for j, (a, b) in enumerate(t.layers(n_layers))]
     return sheets, groups
+
+
+def line_harmonics(points, currents, R_ref, images=None, nmax=15):
+    """B_n + i A_n (T) at R_ref about the origin, n = 1 .. nmax, of line currents (A) at ``points`` (k, 2) and their
+    images: the convention of ``Model2D.harmonics``, by the closed form -mu0 I R^(n-1) / (2 pi z^n). No iron.
+
+    Strands as lines and layers as sheets (``sheets_of``) are two pictures of the same cable. In an LHC-like dipole
+    they differ by 0.1 units in b3 and less above; ROXIE's harmonics are those of lines."""
+    from ..kernels.log2d import Images
+
+    p = np.asarray(points, float).reshape(-1, 2)
+    cur = np.broadcast_to(np.asarray(currents, float), len(p))
+    n = np.arange(1, nmax + 1)
+    out = np.zeros(nmax, complex)
+    for a, b, c, d, sg in (images or Images()).maps:
+        z = a * p[:, 0] + b * p[:, 1] + 1j * (c * p[:, 0] + d * p[:, 1])
+        out += -2e-7 * sg / R_ref * ((R_ref / z[:, None]) ** n * cur[:, None]).sum(axis=0)
+    return out
