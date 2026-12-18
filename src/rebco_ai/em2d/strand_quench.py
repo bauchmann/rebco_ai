@@ -1,0 +1,260 @@
+"""Quench of a coil of Rutherford cables in the cross-section: the strand model's fields and a network's currents
+(``em2d.strands``, ``circuits``) with the heat-conduction model (``thermal.fem``, ``thermal.interface``).
+
+One slice of the magnet, per metre, of the length the circuit is given: every cable is quenched along all of it (the
+first of the three steps in ``docs/dev/LTS_QUENCH.md``; propagation along the magnet is the second).
+
+Heat: the toolkit's heat model, as for REBCO. Every cable is a block of two triangles on its bare trapezoid, with the
+cable's copper and superconductor as one medium (``CableLaw``; the copper conducts inside the cable). Between two
+cables that face each other lies a ``thermal.interface.Interface`` over the facing edges (``edge_edge``, which
+integrates their overlap exactly): the insulation of both cables and whatever is between, resolved through its
+thickness (``n_layer``) with its own heat capacity. Turn to turn the layer is twice the insulation of the broad face;
+between blocks it is the distance found. A symmetry line needs nothing: no heat crosses it.
+
+Electricity: a point of the strand model carries its share of its winding's current. Where that exceeds what its
+superconductor carries at the point's field and the cable's temperature, the rest is in the copper, with a field E along
+the conductor (``current_sharing``). The cable's heat is the sum of E I over its points, and a winding's resistance is
+that heat over its current squared, times the length and the number of symmetric copies.
+
+Coupling: the two sides share the time step and are iterated until the cables' temperatures stop changing (the scheme of
+``em2d.quench``): the field step sees the windings' resistances at the present temperatures, and their dependence on
+the current exactly; the heat step sees the Joule heat as a function of its own temperatures and the coupling losses of
+the field step. The heat step is implicit Euler (the heat model's), the field step second order where asked.
+Not in this version: the temperature in the persistent currents' critical current and in the interfilament time
+constant, heaters, helium in the cable, a bath, and the heat capacity of insulation that faces no other cable.
+"""
+
+import numpy as np
+
+from ..materials import cryo
+from ..materials.provenance import Source
+from ..materials.thermal import Law
+from ..thermal.fem import Block, HeatModel
+from ..thermal.interface import Interface, edge_edge
+
+__all__ = ["CableLaw", "StrandQuench", "current_sharing"]
+
+
+def current_sharing(I, Ic, rho, A_cu, n=None, Ec=1e-5):
+    """(E, dE/dI): the electric field along a conductor (V/m) that carries the current I (A) with the critical current
+    Ic (A) in its superconductor and the matrix of resistivity rho (ohm m) and cross-section A_cu (m^2) beside it.
+
+    n None: the superconductor carries up to Ic without a field and the matrix the rest, E = rho (|I| - Ic)+ / A_cu
+    (ROXIE's and LEDET's current sharing). n: the power law E = Ec (I_sc / Ic)^n in parallel with the matrix, solved
+    for E; smooth in I, and the same as the first for large n. The heat per metre is E |I|. Arrays broadcast."""
+    I, Ic, rho, A_cu = np.broadcast_arrays(np.abs(np.asarray(I, float)), np.maximum(np.asarray(Ic, float), 0.0), np.asarray(rho, float), np.asarray(A_cu, float))
+    r = rho / A_cu  # ohm per metre of the matrix alone
+    if n is None:
+        return r * np.maximum(I - Ic, 0.0), np.where(I > Ic, r, 0.0)
+    lo, hi = np.zeros(I.shape), r * I  # E between none and all the current in the matrix
+    live = Ic > 0
+    for _ in range(60):  # bisection on I_sc(E) + E / r = I, monotone in E
+        E = 0.5 * (lo + hi)
+        isc = np.where(live, Ic * (E / Ec) ** (1.0 / n), 0.0)
+        over = isc + E / r > I
+        hi, lo = np.where(over, E, hi), np.where(over, lo, E)
+    E = 0.5 * (lo + hi)
+    disc = np.where(live & (E > 0), Ic * (E / Ec) ** (1.0 / n) / (n * np.maximum(E, 1e-300)), 0.0)  # d I_sc / d E
+    return E, 1.0 / (disc + 1.0 / r)
+
+
+class CableLaw(Law):
+    """A Rutherford cable as one medium over its bare cross-section: parts = [(volumetric heat capacity cv(T), share
+    of the cross-section)] and the copper's share and conductivity k(T, RRR, B) for conduction inside the cable.
+    The shares need not sum to one: the rest is void (or its filling, as one more part)."""
+
+    def __init__(self, parts, f_cu, k_cu, rrr, name="cable"):
+        self.parts, self.f_cu, self.k_cu, self.rrr, self.name = list(parts), float(f_cu), k_cu, float(rrr), name
+        self.source = Source("mixture of the fits of materials.cryo by cross-section", "that of the fits")
+        self._setup()
+
+    def _cv(self, T):
+        return sum(f * np.asarray(cv(T), float) for cv, f in self.parts)
+
+    def k(self, T, B=0.0):
+        return self.f_cu * np.asarray(self.k_cu(np.asarray(T, float), self.rrr, B), float)
+
+
+class _Fit(Law):
+    """A fit pair of ``materials.cryo`` as a law of the heat model."""
+
+    def __init__(self, cv, k, name):
+        self._c, self._k, self.name = cv, k, name
+        self.source = Source(f"materials.cryo: {getattr(cv, '__name__', 'cv')}, {getattr(k, '__name__', 'k')}", "that of the fits")
+        self._setup()
+
+    def _cv(self, T):
+        return np.asarray(self._c(T), float)
+
+    def k(self, T, B=0.0):
+        return np.asarray(self._k(np.asarray(T, float)), float)
+
+
+class StrandQuench:
+    """sd: a ``StrandDynamics`` built by ``RoxieCoil.dynamics`` with a ``circuits.Network``.
+
+    T0            K, the coil's temperature at the start (default: the input's)
+    rrr           of the copper (default: the input's design variable RRR, else 100)
+    n_layer       elements through the insulation between two cables (1: one conductance, the capacity half to each side)
+    n_value       None: the copper carries what exceeds the critical current; a number: the power law beside it
+    superconductor "nbti" or "nb3sn", for the heat capacity (its normal state: the difference below Tc is a few per
+                  cent of the cable's enthalpy to 20 K and nothing above)
+    sources       {(material, property): source} to choose among the fits of ``materials.cryo`` (default: its defaults)
+    between       m, the largest distance between the bare faces of cables of different blocks that still exchange heat
+                  (default: both insulations + 0.6 mm; ROXIE's limit is 0.5 mm)
+    tol           relative change of the cables' temperatures at which the iteration between heat and fields stops"""
+
+    def __init__(self, sd, T0=None, rrr=None, n_layer=3, n_value=None, superconductor="nbti", sources=None, between=None, tol=1e-5, max_iter=25):
+        if sd.net is None:
+            raise ValueError("the strand model must be driven by a circuits.Network")
+        self.sd, self.n_value, self.tol, self.max_iter = sd, n_value, tol, max_iter
+        coil, turns = sd.coil, sd.turns
+        src = sources or {}
+        law = lambda m, p: cryo.fit(m, p, src.get((m, p)))
+        self.rho, self.rrr = law("copper", "rho"), float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
+        cond = [coil.conductor[t.group] for t in turns]
+        nc = self.nc = len(turns)
+        self.T0 = float(T0 if T0 is not None else cond[0].T)
+        a_strand = np.array([np.pi * c.strand_diameter**2 / 4 for c in cond])
+        self.A_cu = np.array([c.strands for c in cond]) * a_strand * np.array([c.cu_sc / (1 + c.cu_sc) for c in cond])
+        self.A_sc = np.array([c.area_sc for c in cond])
+        # per point of the strand model: its cable, its share of the cable, its winding
+        self.cable = np.asarray(sd.turn, int)
+        self.share = np.asarray(sd.per_point, float) / np.array([cond[k].strands for k in self.cable])
+        self.winding = np.abs(sd.weights).argmax(axis=0)
+        self.jc = [c.jc for c in cond]
+        self.nim = len(sd.ops.images)
+
+        # heat: four nodes and two triangles per cable; one law per conductor of the input
+        p = np.vstack([t.corners() for t in turns])
+        quad = 4 * np.arange(nc)[:, None]
+        tri = lambda a, b, c: 0.5 * abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        a1 = np.array([tri(*t.corners()[[0, 1, 2]]) for t in turns])  # the bare trapezoid as two triangles
+        a2 = np.array([tri(*t.corners()[[0, 2, 3]]) for t in turns])
+        area = a1 + a2
+        # a cable's four nodes share its volume as the heat model lumps it: a third of each triangle they are corners of.
+        # Heat goes to them in these shares, and the cable's temperature is their mean with these weights.
+        self.node_share = np.column_stack([a1 + a2, a1, a1 + a2, a2]) / (3.0 * area[:, None])
+        cv_cu, cv_sc, k_cu = law("copper", "cv"), law(superconductor, "cv"), law("copper", "k")
+        blocks, names = [], sorted({c.name for c in cond})
+        for nm in names:
+            ks = np.array([k for k in range(nc) if cond[k].name == nm])
+            f_cu, f_sc = float((self.A_cu[ks] / area[ks]).mean()), float((self.A_sc[ks] / area[ks]).mean())
+            cable_law = CableLaw([(cv_cu, f_cu), (lambda T: cv_sc(T, 0.0, superconducting=False), f_sc)], f_cu, k_cu, self.rrr, name=f"cable {nm}")
+            blocks.append(Block(np.vstack([quad[ks] + [0, 1, 2], quad[ks] + [0, 2, 3]]), cable_law, name=f"cable {nm}"))
+        # the edges: (0, 1) the broad face towards the previous turn, (2, 3) towards the next; (1, 2) the outer narrow
+        # face, (3, 0) the inner one. A turn's "next" and "outer" faces look for the "previous" and "inner" of others.
+        kapton = _Fit(law("kapton", "cv"), law("kapton", "k"), "polyimide")
+        faces = []
+        for nm in names:  # turn to turn: twice the broad face's insulation
+            ks = np.array([k for k in range(nc) if cond[k].name == nm])
+            t_ins = 2.0 * coil.conductor[turns[ks[0]].group].cable.ins_thick
+            if t_ins > 0 and len(ks) > 1:
+                pairs = edge_edge(p, quad[ks] + [2, 3], quad[ks] + [0, 1], 1.5 * t_ins + 1e-5)
+                if len(pairs["na"]):
+                    faces.append(Interface(pairs, layer=(t_ins, kapton), n_layer=n_layer, name=f"turn to turn, {nm}"))
+        ins = max(c.cable.ins_width for c in cond)
+        reach = between if between is not None else 2.0 * ins + 0.6e-3
+        if reach > 0:  # between blocks: the outer narrow face of one on the inner narrow face of another
+            pairs = edge_edge(p, quad + [1, 2], quad + [3, 0], reach)
+            if len(pairs["na"]):
+                d = np.linalg.norm(p[pairs["na"]].mean(axis=1) - p[pairs["nb"]].mean(axis=1), axis=1)
+                faces.append(Interface(pairs, layer=(float(np.average(d, weights=pairs["length"])), kapton), n_layer=n_layer, name="block to block"))
+        self.interfaces = faces
+        self.heat = HeatModel(p, blocks, interfaces=faces)
+        self.stats = dict(steps=0, iterations=0)
+
+    # -- the quenched conductor
+    def _fields(self, I, T, B):
+        """Per point: E (V/m) and its own current's modulus, for the windings' currents I, the cables' temperatures T
+        and the points' field moduli B."""
+        Ip = I[self.winding] * self.share
+        Tp = T[self.cable]
+        Ic = np.zeros(len(Ip))
+        for k in np.unique(self.cable):
+            m = self.cable == k
+            Ic[m] = np.maximum(self.jc[k](B[m], float(T[k])), 0.0) * self.A_sc[k] * self.share[m]
+        E, _ = current_sharing(Ip, Ic, self.rho(Tp, self.rrr, B), self.A_cu[self.cable] * self.share, self.n_value)
+        return E, np.abs(Ip)
+
+    def joule(self, I, T, B):
+        """W/m per cable."""
+        E, Ip = self._fields(I, T, B)
+        return np.bincount(self.cable, weights=E * Ip, minlength=self.nc)
+
+    def resistance(self, I, T, B):
+        """ohm per winding: its heat over its current squared, times length and symmetric copies."""
+        E, Ip = self._fields(I, T, B)
+        P = np.bincount(self.winding, weights=E * Ip, minlength=len(I))
+        return self.sd.length * self.nim * P / np.maximum(I * I, 1e-30)
+
+    def cable_T(self, Tn):
+        """The cables' temperatures: the mean of their four nodes, each with its share of the cable's volume."""
+        return (Tn[: 4 * self.nc].reshape(self.nc, 4) * self.node_share).sum(axis=1)
+
+    # -- stepping
+    def start(self, t=0.0, hot=None):
+        """The state at rest. hot: {turn index: temperature} of cables that start warm (a quench is a cable above its
+        critical temperature: there is no other trigger in a model that is uniform along the magnet)."""
+        self.sd.winding_R = None
+        em = self.sd.start(t)
+        Tn = np.full(self.heat.N, self.T0)
+        for k, v in (hot or {}).items():
+            Tn[4 * k : 4 * k + 4] = v
+        self._H0 = float(self.heat.H(Tn).sum())
+        return self._pack(em, Tn)
+
+    def _pack(self, em, Tn):
+        Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
+        T, Iw = self.cable_T(Tn), np.asarray(em["Iw"], float)
+        return dict(em, Tn=Tn, T=T, T_max=float(T.max()), P_joule=self.joule(Iw, T, Bm), R_quench=self.resistance(Iw, T, Bm),
+                    H=self.sd.length * self.nim * (float(self.heat.H(Tn).sum()) - self._H0))  # fmt: skip
+
+    def step(self, st, t1, order=2):
+        """The state at t1: field step and heat step iterated until the cables' temperatures agree to ``tol``."""
+        sd, nc, dt = self.sd, self.nc, float(t1) - st["t"]
+        T = st["T"].copy()
+        Bm = np.hypot(st["B"][:, 0], st["B"][:, 1])
+        em0 = {k: v for k, v in st.items() if k not in ("Tn", "T", "T_max", "P_joule", "R_quench", "H")}
+        for _ in range(self.max_iter):
+            sd.winding_R = lambda t, I, T=T, Bm=Bm: self.resistance(np.asarray(I, float), T, Bm)
+            em = sd.step(em0, t1, order)
+            Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
+            Iw = np.asarray(em["Iw"], float)
+            loss = np.bincount(self.cable, weights=em["P_if"], minlength=nc)  # the coupling currents' heat: per point,
+            for c, (ix, _) in enumerate(sd.cables):  # and the interstrand currents' per cable
+                loss[self.cable[ix[0]]] += em["P_is"][c]
+            for b in self.heat.blocks:  # the copper's conductivity sees the field
+                b.B = (np.bincount(self.cable, weights=Bm * self.share, minlength=nc) / np.bincount(self.cable, weights=self.share, minlength=nc))[b.el[:, 0] // 4]
+
+            def source(Tn, Iw=Iw, Bm=Bm, loss=loss):  # a cable's heat to its four nodes by their shares of its volume
+                Tc = self.cable_T(Tn)
+                P = self.joule(Iw, Tc, Bm)
+                h = 1e-4 * np.maximum(Tc, 1.0)
+                dP = (self.joule(Iw, Tc + h, Bm) - P) / h
+                q, dq = np.zeros(self.heat.N), np.zeros(self.heat.N)
+                q[: 4 * nc], dq[: 4 * nc] = ((P + loss)[:, None] * self.node_share).ravel(), (dP[:, None] * self.node_share**2).ravel()
+                return q, dq
+
+            Tn, info = self.heat.step(st["Tn"], dt, qfun=source, commit=False)
+            if not info["ok"]:
+                raise RuntimeError(f"the heat step did not converge at t = {t1:g} s")
+            Tc = self.cable_T(Tn)
+            self.stats["iterations"] += 1
+            done = np.abs(Tc - T).max() <= self.tol * Tc.max()
+            T = Tc
+            if done:
+                break
+        else:
+            raise RuntimeError(f"heat and fields did not agree in {self.max_iter} iterations at t = {t1:g} s")
+        self.stats["steps"] += 1
+        return self._pack(em, Tn)
+
+    def run(self, times, state=None, order=2, hot=None):
+        """The states at ``times`` (the first is the start unless ``state`` is given)."""
+        st = self.start(times[0], hot) if state is None else state
+        out = [st]
+        for t in times[1:]:
+            st = self.step(st, float(t), order)
+            out.append(st)
+        return out

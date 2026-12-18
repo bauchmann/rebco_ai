@@ -33,6 +33,31 @@ rho(T, B) in the time constant; interstrand currents (contact resistances taken 
 the resistive voltage and the Joule heat of a point above its current-sharing temperature; the coupling losses as heat
 (quench-back).
 
+## 1a. What is built, and what it reuses (2026-12-18)
+
+`em2d.strand_quench.StrandQuench`: the strand model with a network (`em2d.strands`, `circuits`) coupled to the toolkit's
+heat model. Reused from the REBCO work, not rewritten: `thermal.fem.HeatModel` (enthalpy form, Newton, tabulated exact
+enthalpies of `materials.thermal.Law`), `thermal.interface.edge_edge` and `Interface` with `n_layer` for the insulation
+between cables, and the coupling scheme of `em2d.quench` (field step and heat step iterated to agreement in every time
+step). New: `CableLaw` (a cable's copper and superconductor as one medium from the fits of `materials.cryo`),
+`current_sharing`, and the cables as blocks of two triangles on their bare trapezoids.
+A first version had its own network of thermal nodes; the owner asked whether enough was being reused, it was not, and
+that version was removed before it was merged (it also stalled where the heat model's tabulated enthalpy does not: at
+the 0.4 % jump of Nb-Ti's heat-capacity fit at 51 K).
+Two circuit modules exist side by side and should become one: `em2d.circuit` (rows for the sheet models' `step_net`:
+resistors, diode strings, the turn ladder of no-insulation coils) and `circuits` (nodes and elements with capacitors and
+switches, for the strand model). The first says in its own text that node networks with capacitors were missing.
+
+Checked: one adiabatic cable against the MIITs integral (1 % with 600 implicit Euler steps); the invented coil at 8 kA
+quenching on its crowbar: the field's energy is found as enthalpy, crowbar heat and remaining field to 4 % with 120
+steps, first order in the step. Not yet: heaters, a bath, helium, the temperature in the persistent currents and in the
+interfilament time constant, a second-order heat step (the heat model is implicit Euler), detection.
+
+Also wanted by the owner, after the model is complete: ROXIE's load-line plot per block (one load line through the peak
+field of every block against that block's critical-current curve), and the classical MIITs curves as a default graph of
+a quench study (hot-spot temperature against the integral of I^2 dt for a number of fields from zero to the peak field,
+the number chosen by the reader; in kA^2 s where MA^2 s is too coarse).
+
 ## 2. Heat
 
 - **Points.** The same points as the strand model: every strand, or n x m per cable (`RoxieCoil.dynamics(strands=)`).
