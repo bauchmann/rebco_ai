@@ -82,7 +82,7 @@ def test_transient_page(tmp_path):
     page = write_transient_viewer(sd, out, tmp_path / "t.html", R_ref=0.017).read_text()
     d = json.loads(page.split("const D = ", 1)[1].split(";\n", 1)[0])
     f = d["frames"]
-    assert len(f["t"]) == 13 and set(f["q"]) == {"pc", "ifc", "isc", "all", "B", "dB", "i", "p"} and {"B1", "B3", "P", "E", "L", "I"} <= set(f["series"])
+    assert len(f["t"]) == 13 and set(f["q"]) == {"pc", "ifc", "isc", "all", "B", "dB", "i", "p", "s1", "s3", "s5"} and {"B1", "B3", "P", "E", "L", "I"} <= set(f["series"])
     assert d["coil"]["n"] == sd.N and d["mirror"] == [1, 1] or d["mirror"] != [0, 0]
     v = np.frombuffer(base64.b64decode(f["q"]["i"]["v"]), "<i2").reshape(13, sd.N) * f["q"]["i"]["scale"]
     k = int(np.abs(out[7]["i"]).argmax())

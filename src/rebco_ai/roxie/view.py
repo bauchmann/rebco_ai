@@ -111,7 +111,7 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000):
     return path
 
 
-def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=(0.0, 0.0), max_frames=160):
+def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=(0.0, 0.0), max_frames=160, shares=(1, 3, 5)):
     """Write the page for a transient: ``model`` of ``RoxieCoil.dynamics`` or ``RoxieMagnet.dynamics`` and the states
     it stepped through. Returns the path.
     The cross-section shows, per point of the model and per time, the magnetisation of the persistent, interfilament
@@ -119,7 +119,9 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
     field), the field in the strands, the field of everything but the transport current, the interstrand currents and
     the interfilament loss; a slider and a movie run through the times. The graph shows against time the multipoles
     B_n of each effect at R_ref about ``origin`` (mT), the losses, the energies and the differential inductance.
-    max_frames: more states than this are thinned evenly (the graph keeps the same times)."""
+    shares: for these n, what each point (with its images) adds to B_n through its magnetisation and interstrand
+    current, as a quantity on the cross-section: which strands make a multipole.
+    max_frames: more states than this are thinned evenly."""
     from dataclasses import replace
 
     from .. import __version__
@@ -158,6 +160,10 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
         i=scalar("Interstrand current", "I-ISCC (A)", [s["i"] / sd.per_point for s in states], True),
         p=scalar("Interfilament loss", "P-IFCC (mW/m per strand)", [1e3 * s["P_if"] / sd.per_point for s in states], False),
     )  # fmt: skip
+    if shares:
+        hp = [sd.harmonics(s, R_ref, max(shares), origin, per_point=True) for s in states]
+        for n in shares:
+            q[f"s{n}"] = scalar(f"Share of B{n}", f"B{n} per strand (\u03bcT)", [1e6 * sum(x[k][:, n - 1].real for k in x) / sd.per_point for x in hp], True)
     h = [sd.harmonics(s, R_ref, 7, origin) for s in states]
     series = {}
     for n in range(1, 8):
