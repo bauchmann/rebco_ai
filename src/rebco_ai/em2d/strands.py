@@ -38,6 +38,7 @@ together. Losses are booked per step from the step's own state (first order, as 
 """
 
 import copy
+import inspect
 
 import numpy as np
 import scipy.sparse.linalg as spla
@@ -438,6 +439,10 @@ class StrandDynamics:
         N = self.N = ops.N
         self.area = np.broadcast_to(np.pi * ops.radius**2 if area is None else np.asarray(area, float), N).copy()
         self.tau = tau if (tau is not None and (callable(tau) or np.any(np.asarray(tau) > 0))) else None
+        # a time constant given as tau(|B|, T) follows the points' temperatures ``T_points`` (K, (N,)), which a thermal
+        # model sets between its iterations; tau(|B|) does not
+        self._tau_T = callable(self.tau) and len(inspect.signature(self.tau).parameters) >= 2
+        self.T_points = None
         self.weights = None if weights is None else np.asarray(weights, float)
         self._sf = MU0 / (2.0 * self.area)  # own field per unit moment of the strands' magnetisation: mu0 M / 2
         self._sc = np.zeros(N) if cell_area is None else MU0 / np.broadcast_to(np.asarray(cell_area, float), N)
@@ -471,7 +476,8 @@ class StrandDynamics:
             return 2.0 * np.broadcast_to(np.asarray(self.tau, float), self.N) * self.area / MU0, np.zeros(self.N)
         h = 1e-6 * np.maximum(Bmag, 1e-3)
         lo = np.maximum(Bmag - h, 0.0)
-        t0, t1, t2 = (np.asarray(self.tau(b), float) for b in (Bmag, Bmag + h, lo))
+        tau = (lambda b: self.tau(b, self.T_points)) if self._tau_T else self.tau  # with the points' temperatures where it takes them
+        t0, t1, t2 = (np.asarray(tau(b), float) for b in (Bmag, Bmag + h, lo))
         return 2.0 * t0 * self.area / MU0, 2.0 * (t1 - t2) / (Bmag + h - lo) * self.area / MU0
 
     def _sources(self, B, A, sch, pc_state):

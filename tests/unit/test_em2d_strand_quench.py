@@ -114,3 +114,27 @@ def test_quench_heaters():
         hot = np.flatnonzero(out[-1]["T"] > 20.0)
         assert set(cov) <= set(hot) and out[-1]["Iw"][0] < 9000.0
     assert delay[1] > 1.3 * delay[0] > 0
+
+
+def test_temperature_in_the_magnetisation_and_quench_back():
+    """A heater-fired discharge at 3 kA onto a dump resistor, with persistent currents and an interfilament time
+    constant from the copper's resistivity (twist pitch 18 mm). The cable under the heater loses its filament
+    magnetisation as it passes its critical temperature (to the law's floor, 1e-6 of its start), and a cable far from
+    the heater warms too, from the interfilament loss of the fast discharge alone (quench-back), and loses its
+    magnetisation later than the heated one."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    sd = coil.dynamics(Network([Winding("magnet", "a", "0", 3000.0), R("dump", "0", "a", 0.05)]), length=1.0, strands=(1, 6), pc=True, filament_twist=0.018)
+    assert sd._tau_T and sd.T_points.shape == (sd.N,)
+    q = StrandQuench(sd, n_value=30, heaters=[dict(turns=[2, 3, 4, 5, 6], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385, t_fire=0.0)])
+    out = q.run(np.r_[0, np.geomspace(1e-4, 0.05, 24)])
+    hot, cold = int(np.flatnonzero(q.cable == 4)[2]), int(np.flatnonzero(q.cable == 40)[2])
+    m = lambda o, k: float(np.hypot(*o["m_pc"][k]))
+    assert m(out[0], hot) > 1e-3 and m(out[-1], hot) < 1e-6 * m(out[0], hot) and m(out[-1], cold) < 1e-6 * m(out[0], cold)
+    gone = lambda k: next(o["t"] for o in out if m(o, k) < 1e-3 * m(out[0], k))
+    assert gone(hot) < gone(cold)
+    s = out[-1]
+    assert s["T"][40] > 9.0 and s["T"][4] > s["T"][40] and s["Iw"][0] < 0.2 * 3000.0  # 4.2 K at the start: warmed without a heater
+    assert max(o["P_if"][cold] for o in out) > 1.0  # W/m per point, the loss that did it
+    assert np.allclose(sd.T_points, s["T"][q.cable]) or np.abs(sd.T_points - s["T"][q.cable]).max() < 1e-3 * s["T"].max()

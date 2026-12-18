@@ -19,10 +19,12 @@ that heat over its current squared, times the length and the number of symmetric
 Coupling: the two sides share the time step and are iterated until the cables' temperatures stop changing (the scheme of
 ``em2d.quench``): the field step sees the windings' resistances at the present temperatures, and their dependence on
 the current exactly; the heat step sees the Joule heat as a function of its own temperatures and the coupling losses of
-the field step. Both steps are second order where asked (variable-step BDF2), the first of a run implicit Euler.
-Not in this version: the temperature in the persistent currents' critical current and in the interfilament time
-constant, helium in the cable, a bath on the coil itself, and the heat capacity of insulation that faces neither another
-cable nor a heater.
+the field step. The temperatures also enter the persistent currents (the filaments' critical current: the
+magnetisation dies as a cable warms) and the interfilament time constant where it was given through the copper's
+resistivity (``RoxieCoil.dynamics(filament_twist=...)``); both are updated between the iterations of a step.
+Both steps are second order where asked (variable-step BDF2), the first of a run implicit Euler.
+Not in this version: helium in the cable, a bath on the coil itself, and the heat capacity of insulation that faces
+neither another cable nor a heater.
 """
 
 import numpy as np
@@ -262,6 +264,9 @@ class StrandQuench:
         em0 = {k: v for k, v in st.items() if k not in ("Tn", "T", "T_max", "P_joule", "R_quench", "H", "heat_prev", "E_heaters", "T_heaters")}
         for _ in range(self.max_iter):
             sd.winding_R = lambda t, I, T=T, Bm=Bm: self.resistance(np.asarray(I, float), T, Bm)
+            sd.T_points = T[self.cable]  # the interfilament time constant's copper, where it was given as tau(|B|, T)
+            if sd.pc is not None:  # and the filaments' critical current
+                sd.pc.T = T[self.cable]
             em = sd.step(em0, t1, order)
             Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
             Iw = np.asarray(em["Iw"], float)

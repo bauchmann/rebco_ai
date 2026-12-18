@@ -161,14 +161,16 @@ class FilamentMagnetisation:
     """The persistent-current moment of N strands, for ``em2d.strands.StrandDynamics(pc=...)``.
 
     jc         callable(B (N,), T) -> Jc (A/m^2) in the superconductor: a law of ``materials.lts``, or any other
-    T          K
+    T          K, one value or (N,). It may be set anew between steps (``law.T = ...``): the layers of the history keep
+               their reversal fields and are evaluated with the critical current of the present temperature, which is
+               an approximation while the temperature moves; above the critical temperature there is no moment
     radius     filament radius (m), (N,) or one value; inner: the radius of a hollow filament's core (0: solid)
     sc_area    m^2 of superconductor per strand, (N,) or one value: m = M_filament x sc_area
     Whether ``jc`` is a fit to magnetisation or to transport measurements is the user's choice and changes the
     result: ROXIE keeps a separate fit for this."""
 
     def __init__(self, jc, T, radius, sc_area, inner=0.0):
-        self.jc, self.T = jc, float(T)
+        self.jc, self.T = jc, np.asarray(T, float)  # one value, or (N,): it may be changed between steps (a quench)
         self.radius, self.sc_area, self.inner = radius, sc_area, inner
 
     def start(self, N):
@@ -180,7 +182,7 @@ class FilamentMagnetisation:
 
     def _F(self, Bm):
         b = np.maximum(Bm, B_FLOOR)
-        return np.maximum(np.asarray(self.jc(b, self.T), float), 0.0) * np.sqrt(b)
+        return np.maximum(np.asarray(self.jc(b, self.T), float), 1.0) * np.sqrt(b)  # 1 A/m^2: no superconductor left, no moment
 
     def _M(self, Bm, st, commit=False):
         return _evaluate(st["H"], st["L"], st["xi"], st["virgin"], np.ascontiguousarray(Bm), self._F(Bm), self._r, self._qmax, commit) / MU0

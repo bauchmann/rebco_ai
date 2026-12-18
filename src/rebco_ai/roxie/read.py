@@ -127,7 +127,11 @@ class RoxieCoil:
         of every step, with ``sections`` = {winding name: the turns in it, as indices into the modelled turns} (not
         needed for a single winding), ``length`` (m) of the magnet and ``winding_R`` (ohm per winding, or
         callable(t, I)): energy extraction, CLIQ, ESC. Not yet with a yoke in the loop.
-        tau: interfilament time constant of a free strand (s), one value, {block: value} or callable(|B|);
+        tau: interfilament time constant of a free strand (s), one value, {block: value} or callable(|B|) or
+        callable(|B|, T); or, in its place, filament_twist: the filaments' twist pitch (m, one value or {block: value}),
+        from which tau = fill mu0 (l / 2 pi)^2 / (2 rho_Cu(T, RRR, B)) with the copper fit of ``materials.cryo`` (ROXIE's
+        formula with the matrix's resistivity following field AND temperature; fill default 0.5, rrr default the
+        input's);
         twist_pitch, Rc, Ra: the cables' transposition pitch (m) and contact resistances (ohm), each one value or
         {block: value}; without Rc no interstrand currents. reduced: True for two current patterns per cable
         (``reduced_conductance``) in place of the full network. pc: True for the persistent currents of the filaments
@@ -349,7 +353,7 @@ def _symmetric_part(coil):
     return [t for t, k in zip(coil.turns, keep, strict=True) if k], Images(terms)
 
 
-def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, **kw):
+def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, filament_twist=None, fill=0.5, rrr=None, **kw):
     from ..circuits import Network
     from ..em2d.strands import (
         StrandDynamics,
@@ -414,7 +418,7 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         def jc(B, T):
             out = np.zeros(len(B))
             for g in set(b):
-                out[b == g] = cs[g].jc(B[b == g], T)
+                out[b == g] = cs[g].jc(B[b == g], T if np.ndim(T) == 0 else np.asarray(T)[b == g])
             return out
 
         rf = np.array([0.5 * cs[g].filament_diameter for g in b])
@@ -423,6 +427,15 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
     B0, A0 = ops.B_of_i(cur0), ops.A_of_i(cur0)
     I0 = max(abs(v) for v in coil.current.values())
     unit, weights = (B0, A0), len(ops.images) * cur0 / I0
+    tau_all = np.concatenate(taus) if taus else tau
+    if filament_twist is not None:  # the time constant from the matrix: tau = fill mu0 (l / 2 pi)^2 / (2 rho_Cu(T, RRR, B))
+        from ..materials import cryo
+
+        if tau is not None:
+            raise ValueError("give the interfilament time constant (tau) or the filaments' twist pitch, not both")
+        rho_cu, lp = cryo.fit("copper", "rho"), np.array([per(filament_twist, g) for g in b], float)
+        r3 = float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
+        tau_all = lambda B, T: fill * (4e-7 * np.pi) * (lp / (2 * np.pi)) ** 2 / (2.0 * rho_cu(T, r3, B))
     if isinstance(current, Network):  # per winding: the field of one ampere in its turns, and their shares of its flux
         names = [w.name for w in current.windings]
         if sections is None and len(names) == 1:
@@ -432,10 +445,11 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         which = np.concatenate(trn)
         share = [np.where(np.isin(which, list(sections[n])), cur0 / I0, 0.0) for n in names]
         unit, weights = [(ops.B_of_i(c), ops.A_of_i(c)) for c in share], len(ops.images) * np.array(share)
-    sd = StrandDynamics(ops, unit=unit, drive=current, I_unit=I0, area=np.concatenate(area), tau=np.concatenate(taus) if taus else tau, cables=cables,
+    sd = StrandDynamics(ops, unit=unit, drive=current, I_unit=I0, area=np.concatenate(area), tau=tau_all, cables=cables,
                         pc=pc, iron=None if iron is None else iron(ops), cell_area=np.concatenate(cell), weights=weights, **kw)  # fmt: skip
     sd.currents0, sd.block, sd.turn, sd.I0, sd.per_point = cur0, b, np.concatenate(trn), I0, scale
     sd.coil, sd.turns, sd.current = coil, list(turns), current
+    sd.T_points = np.array([coil.conductor[g].T for g in b], float)  # until a thermal model says otherwise
     sd.points = {g: ((coil.n[g]) if strands is None else per(strands, g)) for g in set(b)}
     return sd
 
