@@ -57,7 +57,9 @@ def band_conductance(n_strands, twist_pitch, Rc, Ra=None):
     The positions are counted ROUND the cable: 0 .. n/2 - 1 along one layer, n/2 .. n - 1 back along the other, so
     that a strand moves from position p to p + 1 from band to band. Rc (ohm): the cross contact between a strand
     and each of the two strands of the other layer it crosses in a band (the one opposite and the next); Ra (ohm):
-    the adjacent contact to the neighbour in the round (None: none).
+    the adjacent contact to the neighbour in the round, of which there are two per strand and band (2 N per band in
+    R. De Maria's count and in ROXIE's network; with one, the LHC dipole's interstrand loss came out 10 % below
+    ROXIE's, with two within 0.1 %). None: none.
     T is symmetric and positive semi-definite, its rows sum to zero (the currents sum to zero, and a dA_z/dt that
     is the same on all strands, the cable's own voltage, drives nothing); the loss is (dA/dt)^T T (dA/dt) in W/m.
     Derivation: the emf of a segment is lb dA/dt; the potential at the middle of segment p is the sum of the
@@ -80,7 +82,7 @@ def band_conductance(n_strands, twist_pitch, Rc, Ra=None):
             link(i, N - 2 - i, 1.0 / Rc)
     if Ra:
         for p in range(N):
-            link(p, (p + 1) % N, 1.0 / Ra)
+            link(p, (p + 1) % N, 2.0 / Ra)  # two adjacent contacts per strand and band, as the thesis counts them
     C = np.tril(np.ones((N, N)), -1) + 0.5 * np.eye(N)
     P = np.eye(N) - 1.0 / N
     return (twist_pitch / N) * P @ C.T @ G @ C @ P
@@ -647,11 +649,16 @@ class StrandDynamics:
         """The state with its time history forgotten: for a corner of the excitation, where the rates jump."""
         return {**st, "prev": None}
 
-    def run(self, times, order=1, record=None):
-        """Step through ``times`` from rest at times[0]; returns the list of states, or of record(state) if given."""
+    def run(self, times, order=1, record=None, breaks=()):
+        """Step through ``times`` from rest at times[0]; returns the list of states, or of record(state) if given.
+        breaks: the times among them where the excitation has a corner. A second-order step across a corner carries the
+        old slope into the new stretch and overshoots (on the LHC dipole's flat top the interstrand field came out
+        with the wrong sign one step after the ramp); the history is forgotten there and that step is implicit Euler."""
         st = self.start(times[0])
         out = [record(st) if record else st]
         for t in times[1:]:
+            if any(abs(st["t"] - b) <= 1e-12 * max(abs(b), 1.0) for b in breaks):
+                st = self.restart(st)
             st = self.step(st, t, order)
             out.append(record(st) if record else st)
         return out
