@@ -44,7 +44,7 @@ step). New: `CableLaw` (a cable's copper and superconductor as one medium from t
 A first version had its own network of thermal nodes; the owner asked whether enough was being reused, it was not, and
 that version was removed before it was merged (it also stalled where the heat model's tabulated enthalpy does not: at
 the 0.4 % jump of Nb-Ti's heat-capacity fit at 51 K).
-Two circuit modules exist side by side and should become one: `em2d.circuit` (rows for the sheet models' `step_net`:
+Two circuit modules existed side by side; since 2026-12-19 they are one, `circuits` (`em2d.circuit` keeps the old names):
 resistors, diode strings, the turn ladder of no-insulation coils) and `circuits` (nodes and elements with capacitors and
 switches, for the strand model). The first says in its own text that node networks with capacitors were missing.
 

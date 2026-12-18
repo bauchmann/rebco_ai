@@ -117,3 +117,35 @@ def test_esc_discharge_on_coupled_coils():
     assert out[-1]["on"]["freewheel1"] and I[-1, 1] > 0.9 * I[k, 1]
     assert abs(net.state["vc"]["cap1"][0] / -(0.7 + 0.5e-3 * I[-1, 1]) - 1) < 1e-2  # threshold and the diode's resistance
     assert [r["name"] for r in esc(0.05, 400.0, 0.0, 1e3, n_coils=2).netlist()].count("esc2") == 1
+
+
+def test_a_network_closes_the_circuits_of_a_sheet_model():
+    """One network for both kinds of field model. On two coupled rings of the sheet model (``Model2D``): a resistor
+    given as a row (``Diagonal``) and the same resistor as a network element give the same currents (1e-9), and a
+    capacitor discharged into a ring rings at 1 / sqrt(L C) (2 % at 200 backward Euler steps per period, which also
+    damp it)."""
+    from rebco_ai.circuits import Diagonal
+    from rebco_ai.em2d import Model2D, Sheet
+    from rebco_ai.materials.sheet import Ohmic
+
+    a, w, rho, Rext = 0.2, 4e-3, 1e-7, 3e-4
+    sheets = [Sheet((k * 5e-3, a - 0.5 * w), (k * 5e-3, a + 0.5 * w), Ohmic(rho), group=k, ne=1) for k in range(2)]
+    m = Model2D(sheets, [dict(circuit=k, weight=1.0) for k in range(2)], metric="axi")
+    m.linear = "direct"
+    drive = lambda t: np.array([1e4 * t, 0.0])
+    kw = dict(currents=drive, dt0=1e-3, growth=1.0, record_all=True, scheme="euler")
+    ref = m.run_circuit(Diagonal({1: (1.0, Rext, 0.0)}, m.nc), 0.05, **kw)
+    net = Network([Winding("ring", "a", "0"), R("ext", "a", "0", Rext)]).rows_for({"ring": 1}, m.nc)
+    out = m.run_circuit(net, 0.05, **kw)
+    I, Ir = np.array([o["I"][1] for o in out]), np.array([o["I"][1] for o in ref])
+    assert len(I) == len(Ir) and np.abs(I - Ir).max() < 1e-9 * np.abs(Ir).max() and np.abs(Ir).max() > 0
+
+    Cc, U0, L1 = 2.0, 1.0, m.M[1, 1]
+    period = 2 * np.pi * np.sqrt(L1 * Cc)
+    m2 = Model2D([Sheet((k * 5e-3, a - 0.5 * w), (k * 5e-3, a + 0.5 * w), Ohmic(1e-12), group=k, ne=1) for k in range(2)], [dict(circuit=k, weight=1.0) for k in range(2)], metric="axi")
+    m2.linear = "direct"
+    net = Network([Winding("ring", "a", "0"), C("c", "a", "0", Cc, U0)]).rows_for({"ring": 1}, m2.nc)
+    out = m2.run_circuit(net, 1.0 * period, currents=lambda t: np.zeros(2), dt0=period / 200, growth=1.0, record_all=True, scheme="euler")
+    t, I = np.array([o["t"] for o in out]), np.array([o["I"][1] for o in out])
+    k = int(np.abs(I[: len(I) // 2]).argmax())
+    assert abs(t[k] / (0.25 * period) - 1) < 0.02 and abs(abs(I[k]) / (U0 * np.sqrt(Cc / L1)) - 1) < 0.05
