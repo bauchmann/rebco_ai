@@ -169,8 +169,14 @@ aperture's centre at 17 mm, of the effect alone.
 - What the comparison corrected in our model: two adjacent contacts per strand and band (10 % in the interstrand loss).
 - What it showed of ROXIE's: the interfilament and interstrand magnetisation vanish at the first step of a flat top, the
   network's line currents do not enter the iron's source term, and the first time step has no network currents at all.
-- Not compared: the yoke in the loop (ROXIE case not run to the end here), ROXIE's network with inductances (LICCIND:
-  the run was killed after it did not finish), a measurement.
+- With the yoke (the same run in the two-in-one yoke, 12 000 triangles on our side): ROXIE 174.91 + 0.0964 + 446.34 =
+  621.35 J/m (persistent, interfilament, interstrand); ours with every strand 175.51 + 0.0974 + 447.17 = 622.78 J/m
+  (+0.23 %), with 1 x 5 points per cable 621.98 J/m. Wall clock: ROXIE 1600 s, ours 410 to 430 s, of which the iron's 72
+  fresh solves are nearly all. B3 of the strands' sources (ours: in free space, the iron's answer to them not included in
+  `harmonics`) against ROXIE's difference with and without the effects: 0.103 / 0.110 mT at 760 A, -0.246 / -0.262 mT
+  at 11.85 kA.
+- Differential inductance of the dipole from the flux linkage: 6.94 mH/m at 0.5 kA, 6.48 at 11.8 kA.
+- Not compared: ROXIE's network with inductances (LICCIND: killed in Docker at the second step, exit 137), a measurement.
 - Open question to the owner: the stock table's filament twist pitch of 4 mm makes the interfilament loss 2000 times
   smaller than the persistent one; 15 to 18 mm (E. Ravaioli's thesis, table 5.1) gives 14 to 20 times more.
 
