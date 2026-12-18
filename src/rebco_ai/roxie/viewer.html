@@ -19,6 +19,7 @@
   .seg button.on { background: var(--on); color: var(--on-fg); }
   .btn { height: 28px; background: var(--ctl); border: 1px solid var(--ctl-line); border-radius: 8px; }
   .btn.go { min-width: 72px; font-weight: 600; }
+  .seg svg, .btn svg { width: 18px; height: 14px; display: block; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; } .seg button:has(svg), .btn.icon { padding: 0 8px; }
   select, input[type="text"], input[type="number"] { font: inherit; color: var(--fg); background: var(--ctl); border: 1px solid var(--ctl-line); border-radius: 7px; height: 28px; padding: 0 8px; min-width: 0; }
   select { appearance: none; -webkit-appearance: none; padding-right: 22px; cursor: pointer; text-overflow: ellipsis;
            background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%); background-position: calc(100% - 12px) 55%, calc(100% - 7px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
@@ -40,7 +41,7 @@
   .head { font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--dim); margin: 2px 6px 6px; }
   .node { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .node:hover { background: var(--hover); } .node.on { background: var(--on); color: var(--on-fg); }
-  .node.kid { margin-left: 16px; } .node .mark { width: 12px; text-align: center; color: var(--dim); flex: none; } .node.on .mark { color: inherit; }
+  .node.kid { margin-left: 16px; } .node .mark { width: 12px; text-align: center; color: var(--dim); flex: none; } .node .grow { overflow: hidden; text-overflow: ellipsis; } .node .sw { transform: scale(.82); } .node.on .sw i { box-shadow: 0 0 0 1px #8d939c; } .node.on .mark { color: inherit; }
   .node.off { color: var(--dim); }
   #add { display: flex; gap: 6px; margin: 10px 4px 0; flex-wrap: wrap; }
   #props h3 { margin: 0 0 10px; font-size: 14px; } #props h4 { margin: 14px 0 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--dim); }
@@ -70,7 +71,7 @@
 </head>
 <body>
 <div id="top">
-  <button class="btn" id="side" title="Show or hide the tree and the settings">&#9776;</button>
+  <button class="btn icon" id="side" title="Show or hide the tree and the settings" aria-label="Tree and settings"><svg viewBox="0 0 18 14"><path d="M1.5 1.5h15v11h-15zM6.5 1.5v11"/></svg></button>
   <div id="logo">ROXIE<sub>ai</sub></div>
   <div id="timeset">
     <button class="btn go" id="play" title="Play or stop the movie (space)">&#9654; Play</button>
@@ -79,7 +80,7 @@
     <select id="speed" title="Speed of the movie"><option value="180">0.5×</option><option value="90" selected>1×</option><option value="45">2×</option><option value="22">4×</option></select>
   </div>
   <div class="grow" id="spacer"></div>
-  <div class="seg" id="mode" title="How the plots share the display"><button data-v="tabs">Tabs</button><button data-v="rows">Top and bottom</button><button data-v="cols">Left and right</button></div>
+  <div class="seg" id="mode" title="How the plots share the display"><button data-v="tabs" title="One plot at a time, as tabs" aria-label="Tabs"><svg viewBox="0 0 18 14"><path d="M1.5 4.5h15v8h-15zM1.5 4.5v-3h5v3M6.5 1.5h5v3"/></svg></button><button data-v="rows" title="Top and bottom" aria-label="Top and bottom"><svg viewBox="0 0 18 14"><path d="M1.5 1.5h15v11h-15zM1.5 7h15"/></svg></button><button data-v="cols" title="Left and right" aria-label="Left and right"><svg viewBox="0 0 18 14"><path d="M1.5 1.5h15v11h-15zM9 1.5v11"/></svg></button></div>
 </div>
 <div id="main">
   <div id="tree"></div>
@@ -103,19 +104,20 @@ const font = (px, w) => `${w || "bold"} ${px}px ${FAMILY}`;
 
 const C = { cells: f32(D.coil.cells), turn: i32(D.coil.turn), block: i32(D.coil.block), outline: f32(D.coil.outline) };
 const T = D.frames || null;                           /* a transient: quantities per time, D.frames */
-if (!T) for (const k of ["B", "J", "Jsc", "margin", "dT"]) C[k] = f32(D.coil[k]);
+const CF = T ? [] : D.coil.fields, YF = D.yoke ? D.yoke.fields : [];   /* [key, name in the menu, name above the scale] */
+for (const [k] of CF) C[k] = f32(D.coil[k]);
 if (T) for (const q of Object.values(T.q)) for (const k of ["x", "y", "v"]) if (q[k]) q[k] = i16(q[k]);
-const Y = D.yoke && { p: f32(D.yoke.p), tri: u32(D.yoke.tri), edge: u32(D.yoke.edge), A: f32(D.yoke.A), B: f32(D.yoke.B), mu: f32(D.yoke.mu) };
+const Y = D.yoke && { p: f32(D.yoke.p), tri: u32(D.yoke.tri), edge: u32(D.yoke.edge) };
+for (const [k] of YF) Y[k] = f32(D.yoke[k]);
 const AP = D.aper && { p: f32(D.aper.p), tri: u32(D.aper.tri), err: f32(D.aper.err) };
 const G = (D.grids || []).map(g => ({ ...g, B: f32(g.B) }));
 const [PX, PY] = D.mirror, CUR = T ? T.curves : [], BY = Object.fromEntries(CUR.map(c => [c.id, c]));
 let BMAX = 0; for (const g of G.slice(0, 1)) for (let i = 0; i < g.B.length; i += 2) BMAX = Math.max(BMAX, Math.hypot(g.B[i], g.B[i + 1]));
 
 /* per quantity: its name in the menu, its name above the scale (ROXIE's) */
-const YOKE = { A: ["Vector potential A", "A (Tm)"], B: ["Flux density |B|", "|B| flux density (T)"], mu: ["Permeability μr", "MUEr"], off: ["Outline only"] };
-const COIL = T ? Object.fromEntries(Object.entries(T.q).map(([k, q]) => [k, [q.name, q.label]])) : { B: ["Flux density |B|", "|B|  (T)"], J: ["Current density J", "J (A/mm²)"], Jsc: ["J in superconductor", "J-Sc (A/mm²)"], margin: ["Load-line margin", "Margin to quench (%)"], dT: ["Temperature margin", "Temperature margin (K)"] };
-COIL.off = ["Outline only"];
-const APER = { off: ["Empty"], err: ["Field quality", "|ΔB/B| (10⁻⁴)"] };
+const table = f => Object.fromEntries(f.map(([k, name, label]) => [k, [name, label]]));
+const YOKE = table(YF), COIL = T ? Object.fromEntries(Object.entries(T.q).map(([k, q]) => [k, [q.name, q.label]])) : table(CF);
+const APER = { err: ["Good-field region", "|ΔB/B| (10⁻⁴)"] };
 const COMP = { mod: ["Modulus"], par: ["Along the field"], x: ["x component"], y: ["y component"] };
 const PART = { part: [PX && PY ? "Quadrant" : "Half"], full: ["Full magnet"] };
 
@@ -146,8 +148,8 @@ const M = { mode: T ? "rows" : "tabs", tab: 0, sel: [0, "plot"] };
 
 /* ================================================================ a cross-section plot */
 function XS() {
-  const S = { kind: "xs", name: `Cross-section ${PLOTS.filter(p => p.S.kind === "xs").length + 1}`, title: D.title, yoke: Y ? "A" : "off", coil: T ? Object.keys(T.q)[0] : "B", comp: "mod", aper: "off",
-              arrows: !T, peak: !T, heads: !!T, space: 24, size: 0.9, part: PX || PY ? "part" : "full", legend: "left", auto: false, range: { coil: [null, null], yoke: [null, null], aper: [null, null] }, w: 1.5 };
+  const S = { kind: "xs", name: `Cross-section ${PLOTS.filter(p => p.S.kind === "xs").length + 1}`, title: D.title, yoke: "A", coil: T ? Object.keys(T.q)[0] : "B", comp: "mod", aper: "err", good: 1,
+              show: { coil: true, yoke: !!Y, aper: false, over: !T }, arrows: true, peak: true, heads: !!T, space: 24, size: 0.9, part: PX || PY ? "part" : "full", legend: "left", auto: false, range: { coil: [null, null], yoke: [null, null], aper: [null, null] }, w: 1.5 };
   const host = el("div", { className: "pane xs" }), glc = el("canvas"), inkc = el("canvas"), tipEl = el("div", { className: "tip" }), note = el("div", { className: "note", textContent: D.note });
   host.append(glc, inkc, tipEl, note);
   const ctx = inkc.getContext("2d"), gl = glc.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
@@ -159,8 +161,13 @@ function XS() {
   const seen = (x, y) => full() || !(PX && x < 0) && !(PY && y < 0);
   const copies = () => { const o = [[1, 1]]; if (full()) { if (PX) o.push([-1, 1]); if (PY) o.push([1, -1]); if (PX && PY) o.push([-1, -1]); } return o; };
   const toX = x => W / 2 + (x - V.x) * V.s, toY = y => H / 2 - (y - V.y) * V.s, atX = u => V.x + (u - W / 2) / V.s, atY = v => V.y - (v - H / 2) / V.s;
-  const TOP = 52, BOTTOM = 34, margin = () => (S.legend === "off" || S.yoke === "off" && S.coil === "off" && S.aper === "off" ? 20 : 165);
-  const vec = () => T && S.coil !== "off" && !!T.q[S.coil].x;
+  const TOP = 52, BOTTOM = 34, off = part => !S.show[part];
+  const vec = () => T && !off("coil") && !!T.q[S.coil].x;
+  /* the scales in the corners: the first two on one side, one above the other, the next two on the other side */
+  function slots() {
+    const on = S.legend === "off" ? [] : ["yoke", "aper", "coil"].filter(q => scale(q)), a = on.slice(0, 2), b = on.slice(2, 4);
+    return S.legend === "right" ? [b, a] : [a, b];
+  }
 
   function values(k, out, keepv) {                      /* the chosen quantity at time k (and its vector when asked) */
     const q = T.q[S.coil], o = k * n;
@@ -176,7 +183,7 @@ function XS() {
   }
   function frame() {
     if (!T) return draw();
-    if (S.coil !== "off") values(K, val, true);
+    if (!off("coil")) values(K, val, true);
     if (gl && buf.coil) { const v = buf.coil.fill; for (let i = 0; i < n; i++) v.fill(val[i], 6 * i, 6 * i + 6); gl.bindBuffer(gl.ARRAY_BUFFER, buf.coil.val); gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW); }
     draw();
   }
@@ -192,14 +199,10 @@ function XS() {
     return cache[key];
   }
   function auto(part) {                                 /* the scale the data ask for */
-    if (part === "coil") {
-      if (S.coil === "off") return null; if (T) return tscale();
-    } else if (part === "aper") {
-      if (!AP || S.aper === "off") return null;
-      return cache.aper || (cache.aper = { lo: 0, hi: D.aper.cap || range(AP.err)[1], flip: false, label: APER.err[1] + `  to r = ${D.aper.R_ref} mm` });
-    } else if (!Y) return null;
+    if (off(part) || part === "yoke" && !Y || part === "aper" && !AP) return null;
+    if (part === "aper") return { lo: 0, hi: S.good > 0 ? S.good : 1, flip: false, label: APER.err[1] + "  good field" };
+    if (part === "coil" && T) return tscale();
     const q = S[part], key = part + q + (part === "yoke" && q === "A" && full());
-    if (q === "off") return null;
     if (!cache[key]) {
       let [lo, hi] = range((part === "yoke" ? Y : C)[q]);
       if (part === "yoke" && q === "A" && full() && (PX < 0 || PY < 0)) { hi = Math.max(hi, -lo); lo = -hi; }
@@ -209,7 +212,7 @@ function XS() {
   }
   function scale(part) {                                /* that, or the limits set by hand */
     const s = auto(part), r = S.range[part];
-    if (!s || r[0] === null && r[1] === null) return s;
+    if (!s || part === "aper" || r[0] === null && r[1] === null) return s;
     const lo = r[0] ?? s.lo, hi = r[1] ?? s.hi; return hi > lo ? { ...s, lo, hi } : s;
   }
   function bounds(what) {
@@ -221,9 +224,9 @@ function XS() {
   }
   function fit(what) {                                  /* fitted stays what it was fitted to; null once moved by hand */
     fitted = what || "";
-    const b = bounds(what), m = Math.min(margin(), W * .4), left = S.legend !== "right", w = Math.max(W - m - 20, 60), h = Math.max(H - TOP - BOTTOM, 60);
+    const b = bounds(what), [sa, sb] = slots(), ml = sa.length ? Math.min(165, W * .3) : 20, mr = sb.length ? Math.min(165, W * .3) : 20, w = Math.max(W - ml - mr, 60), h = Math.max(H - TOP - BOTTOM, 60);
     V.s = Math.min(w / (b[2] - b[0]), h / (b[3] - b[1])) * .97;
-    V.x = (b[0] + b[2]) / 2 - (left ? 1 : -1) * (m - 20) / 2 / V.s;
+    V.x = (b[0] + b[2]) / 2 - (ml - mr) / 2 / V.s;
     V.y = (b[1] + b[3]) / 2 + (TOP - BOTTOM) / 2 / V.s;
     draw();
   }
@@ -234,9 +237,9 @@ function XS() {
     const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s; };
     prog = gl.createProgram();
     gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec2 p; attribute float v; uniform vec2 c, k, m; uniform float g; varying highp float t; void main() { t = v * g; gl_Position = vec4((p * m - c) * k, 0., 1.); }"));
-    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, "precision highp float; varying highp float t; uniform float lo, hi, flip; uniform sampler2D pal; void main() { float i = floor(clamp((t - lo) / (hi - lo), 0., 1.) * 19.); i = min(i, 18.); if (flip > .5) i = 18. - i; gl_FragColor = vec4(texture2D(pal, vec2((i + .5) / 19., .5)).rgb, 1.); }"));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, "precision highp float; varying highp float t; uniform float lo, hi, flip, cut; uniform sampler2D pal; void main() { if (cut > .5 && t > hi) discard; float i = floor(clamp((t - lo) / (hi - lo), 0., 1.) * 19.); i = min(i, 18.); if (flip > .5) i = 18. - i; gl_FragColor = vec4(texture2D(pal, vec2((i + .5) / 19., .5)).rgb, 1.); }"));
     gl.linkProgram(prog); gl.useProgram(prog);
-    loc = Object.fromEntries(["c", "k", "m", "g", "lo", "hi", "flip"].map(q => [q, gl.getUniformLocation(prog, q)]));
+    loc = Object.fromEntries(["c", "k", "m", "g", "lo", "hi", "flip", "cut"].map(q => [q, gl.getUniformLocation(prog, q)]));
     loc.p = gl.getAttribLocation(prog, "p"); loc.v = gl.getAttribLocation(prog, "v");
     gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.v);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
@@ -247,10 +250,10 @@ function XS() {
     for (let i = 0; i < n; i++) six.forEach((c, j) => { pos[12 * i + 2 * j] = C.cells[8 * i + 2 * c]; pos[12 * i + 2 * j + 1] = C.cells[8 * i + 2 * c + 1]; });
     buf.coil = { p: store(pos), n: 6 * n };
     if (T) { buf.coil.fill = new Float32Array(6 * n); buf.coil.val = store(buf.coil.fill); }
-    else for (const k of ["B", "J", "Jsc", "margin", "dT"]) { const v = new Float32Array(6 * n); for (let i = 0; i < n; i++) v.fill(C[k][i], 6 * i, 6 * i + 6); buf.coil[k] = store(v); }
+    else for (const [k] of CF) { const v = new Float32Array(6 * n); for (let i = 0; i < n; i++) v.fill(C[k][i], 6 * i, 6 * i + 6); buf.coil[k] = store(v); }
     const nodes = (m, keys) => { const t = m.tri, q = new Float32Array(2 * t.length); t.forEach((a, i) => { q[2 * i] = m.p[2 * a]; q[2 * i + 1] = m.p[2 * a + 1]; }); const b = { p: store(q), n: t.length }; for (const k of keys) b[k] = store(Float32Array.from(t, a => m[k][a])); return b; };
     if (AP) buf.aper = nodes(AP, ["err"]);
-    if (Y) buf.yoke = nodes(Y, ["A", "B", "mu"]);
+    if (Y) buf.yoke = nodes(Y, YF.map(f => f[0]));
   }
   /* what a mirror copy does to the value shown: a moment and a field keep their modulus, their components follow the
      current's parity (x: the same parity as the current across x = 0, the opposite across y = 0; y the other way round) */
@@ -264,7 +267,7 @@ function XS() {
     if (!s || !b) return;
     gl.uniform2f(loc.m, mx, my);
     gl.uniform1f(loc.g, part === "yoke" && S.yoke === "A" ? (mx < 0 ? PX : 1) * (my < 0 ? PY : 1) : part === "coil" && T ? sign(mx, my) : 1);
-    gl.uniform1f(loc.lo, s.lo); gl.uniform1f(loc.hi, s.hi); gl.uniform1f(loc.flip, s.flip ? 1 : 0);
+    gl.uniform1f(loc.lo, s.lo); gl.uniform1f(loc.hi, s.hi); gl.uniform1f(loc.flip, s.flip ? 1 : 0); gl.uniform1f(loc.cut, part === "aper" ? 1 : 0);   /* only the good field is drawn */
     gl.bindBuffer(gl.ARRAY_BUFFER, b.p); gl.vertexAttribPointer(loc.p, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, T && part === "coil" ? b.val : b[S[part]]); gl.vertexAttribPointer(loc.v, 1, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, b.n);
@@ -279,7 +282,7 @@ function XS() {
     gl.scissor(Math.round(l * R), glc.height - Math.round(b * R), Math.max(0, glc.width - Math.round(l * R)), Math.max(0, Math.round(b * R)));
     gl.uniform2f(loc.c, V.x, V.y); gl.uniform2f(loc.k, 2 * V.s / W, 2 * V.s / H);
     if (Y) for (const [mx, my] of copies()) paint("yoke", mx, my);
-    if (AP && S.aper !== "off") for (const [mx, my] of full() && PX ? [[1, 1], [-1, 1]] : [[1, 1]]) paint("aper", mx, my);
+    if (AP && !off("aper")) for (const [mx, my] of full() && PX ? [[1, 1], [-1, 1]] : [[1, 1]]) paint("aper", mx, my);
     for (const [mx, my] of T ? copies() : [[1, 1]]) paint("coil", mx, my);
   }
 
@@ -295,7 +298,7 @@ function XS() {
       ctx.closePath();
     }
     ctx.stroke();
-    if (Y && S.yoke === "off") {
+    if (Y && off("yoke")) {
       ctx.beginPath();
       for (const [mx, my] of copies()) for (let i = 0; i < Y.edge.length; i += 2) { const a = 2 * Y.edge[i], e = 2 * Y.edge[i + 1]; ctx.moveTo(toX(mx * Y.p[a]), toY(my * Y.p[a + 1])); ctx.lineTo(toX(mx * Y.p[e]), toY(my * Y.p[e + 1])); }
       ctx.lineWidth = 1; ctx.stroke();
@@ -323,7 +326,7 @@ function XS() {
   }
   /* the field over the cross-section: arrows with their line, the head taking half the length */
   function arrows() {
-    if (!S.arrows || !G.length) return;
+    if (off("over") || !S.arrows || !G.length) return;
     const want = S.space, size = S.size * 1.45 * want;
     ctx.fillStyle = ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
     const steps = G.map(g => Math.max(1, Math.round(want / (g.h * V.s))));
@@ -372,20 +375,23 @@ function XS() {
     for (let i = 0; i <= NC; i++) if (i === NC || i % each === 0 && (each === 1 || i < NC - each / 2)) text(f(s.hi - (s.hi - s.lo) * i / NC), x + bw + 12, top + i * h + size * .36, size);
     return top + NC * h;
   }
-  function legends() {                                  /* one above the other, the yoke's on top, and the logo below */
-    const on = S.legend === "off" ? [] : (AP && S.aper !== "off" ? ["aper", "coil"] : ["yoke", "coil"]).filter(q => scale(q)), two = on.length === 2, right = S.legend === "right", x = right ? W - 143 : 22;
-    let y = two ? 66 : 92;
-    if (on.length) {
-      const m = on.length, room = k => (H - y - m * k - (m - 1) * 34 - 52) / (m * NC), big = room(46);   /* k: from a scale's name to its boxes */
+  function legends() {                                  /* up to four, in the corners; the logo below the first column */
+    const cols = slots(), most = Math.max(cols[0].length, cols[1].length); let foot = H - 18;
+    if (most) {
+      const room = k => (H - (most === 2 ? 66 : 92) - most * k - (most - 1) * 34 - 52) / (most * NC), big = room(46);   /* k: from a scale's name to its boxes */
       const h = Math.max(3, big > 18 ? Math.min(21, big) : Math.min(18, room(12)));
-      const g = ctx.createLinearGradient(right ? W - 146 : 146, 0, right ? W - 172 : 172, 0); g.addColorStop(0, "rgba(255,255,255,.94)"); g.addColorStop(1, "rgba(255,255,255,0)"); ctx.fillStyle = g; ctx.fillRect(right ? W - 172 : 0, 40, 172, H - 40);
-      for (const q of on) y = legend(q, x, y, h) + 34;
-      y += h > 18 ? 6 : 0;
-    } else y = H - 18;
-    logo(ctx, x, Math.min(y, H - 16), 23);
+      cols.forEach((list, c) => {
+        if (!list.length) return;
+        const right = c === 1, x = right ? W - 143 : 22; let y = most === 2 ? 66 : 92;
+        const g = ctx.createLinearGradient(right ? W - 146 : 146, 0, right ? W - 172 : 172, 0); g.addColorStop(0, "rgba(255,255,255,.94)"); g.addColorStop(1, "rgba(255,255,255,0)"); ctx.fillStyle = g; ctx.fillRect(right ? W - 172 : 0, 40, 172, H - 40);
+        for (const q of list) y = legend(q, x, y, h) + 34;
+        if (c === (cols[0].length ? 0 : 1)) foot = y + (h > 18 ? 6 : 0);
+      });
+    }
+    logo(ctx, cols[0].length || !cols[1].length ? 22 : W - 143, Math.min(foot, H - 16), 23);
   }
   function peak() {
-    if (T || !S.peak) return;
+    if (T || off("over") || !S.peak) return;
     let k = -1;
     for (let i = 0; i < n; i++) if (seen(C.cells[8 * i], C.cells[8 * i + 1]) && (k < 0 || C.B[i] > C.B[k] * (1 + 1e-6))) k = i;
     if (k < 0) return;
@@ -460,7 +466,8 @@ function XS() {
   setup();
 
   /* ---------------------------------------------------------------- its nodes in the tree and their settings */
-  const parts = () => [["coil", "Coil", S.coil !== "off"], ...(Y ? [["yoke", "Yoke", S.yoke !== "off"]] : []), ...(AP ? [["aper", "Aperture", S.aper !== "off"]] : []), ...(T ? [] : [["over", "Overlay", S.arrows || S.peak]])];
+  const parts = () => [["coil", "Coil"], ...(Y ? [["yoke", "Yoke"]] : []), ...(AP ? [["aper", "Aperture"]] : []), ...(T ? [] : [["over", "Overlay"]])].map(([k, name]) => [k, name, S.show[k], true]);
+  const toggle = part => { S.show[part] = !S.show[part]; if (fitted !== null) fit(fitted); frame(); };
   const limits = part => { const a = auto(part), ph = a ? [a.lo.toPrecision(4), a.hi.toPrecision(4)] : ["auto", "auto"];
     return field("Scale from, to", two(num(S.range[part][0], v => { S.range[part][0] = v; draw(); }, ph[0]), num(S.range[part][1], v => { S.range[part][1] = v; draw(); }, ph[1]))); };
   function settings(part, box) {
@@ -473,29 +480,29 @@ function XS() {
     } else if (part === "coil") {
       box.append(el("h3", { textContent: "Coil" }), field("Quantity", pick(COIL, S.coil, v => { S.coil = v; redo(); })));
       if (vec()) box.append(field("Component", pick(COMP, S.comp, v => { S.comp = v; redo(); })));
-      if (S.coil !== "off") box.append(limits("coil"));
-      if (T && S.coil !== "off") box.append(field("Scale per time", check(S.auto, v => { S.auto = v; frame(); })));
+      box.append(limits("coil"));
+      if (T) box.append(field("Scale per time", check(S.auto, v => { S.auto = v; frame(); })));
       if (vec()) box.append(el("h4", { textContent: "Vectors in the coil" }), field("Shown", check(S.heads, v => { S.heads = v; draw(); })), field("Size", slide(.3, 3, .1, S.size, v => { S.size = v; draw(); })));
     } else if (part === "yoke") {
       box.append(el("h3", { textContent: "Yoke" }), field("Quantity", pick(YOKE, S.yoke, v => { S.yoke = v; redo(); })));
-      if (S.yoke !== "off") box.append(limits("yoke"));
+      box.append(limits("yoke"));
     } else if (part === "aper") {
-      box.append(el("h3", { textContent: "Aperture" }), field("Quantity", pick(APER, S.aper, v => { S.aper = v; redo(); })));
-      if (S.aper !== "off") box.append(limits("aper"));
+      box.append(el("h3", { textContent: "Aperture" }), field("Quantity", pick(APER, S.aper, v => { S.aper = v; redo(); })),
+        field("Good up to", num(S.good, v => { S.good = v === null ? 1 : v; draw(); }, "1")), el("p", { style: "color: var(--dim); margin: 8px 0 0", textContent: `The field's deviation from its main multipole, in units of 10⁻⁴ of it. Only where it is below this value is the aperture coloured: the good-field region (largest value inside r = ${D.aper.R_ref} mm: ${D.aper.cap.toPrecision(3)}).` }));
     } else if (part === "over") {
-      box.append(el("h3", { textContent: "Overlay" }), field("Field vectors", check(S.arrows, v => { S.arrows = v; draw(); tree(); })), field("Spacing", slide(12, 60, 1, S.space, v => { S.space = v; draw(); })),
-        field("Size", slide(.3, 3, .1, S.size, v => { S.size = v; draw(); })), field("Peak field", check(S.peak, v => { S.peak = v; draw(); tree(); })));
+      box.append(el("h3", { textContent: "Overlay" }), field("Field vectors", check(S.arrows, v => { S.arrows = v; draw(); })), field("Spacing", slide(12, 60, 1, S.space, v => { S.space = v; draw(); })),
+        field("Size", slide(.3, 3, .1, S.size, v => { S.size = v; draw(); })), field("Peak field", check(S.peak, v => { S.peak = v; draw(); })));
     }
   }
   function png() { render(); const c = el("canvas", { width: inkc.width, height: inkc.height }), k = c.getContext("2d"); k.fillStyle = "#fff"; k.fillRect(0, 0, c.width, c.height); if (gl) k.drawImage(glc, 0, 0); k.drawImage(inkc, 0, 0); save(c, S.title || S.name); }
-  return { S, host, frame, parts, settings };
+  return { S, host, frame, parts, settings, toggle };
 }
 
 /* ================================================================ a graph: any curves at once, an axis per unit */
 function GR() {
   const want = CUR.filter(c => c.group === "B3 of the magnetisation");
   const S = { kind: "gr", name: `Graph ${PLOTS.filter(p => p.S.kind === "gr").length + 1}`, title: "", gx: "t", xlabel: "", grid: false, zero: true, dots: false, legend: "tl",
-              sel: (want.length ? want : CUR.slice(0, 1)).map(c => c.id), names: {}, axes: {}, w: 1 };
+              square: true, sel: (want.length ? want : CUR.slice(0, 1)).map(c => c.id), names: {}, axes: {}, w: 1 };
   const host = el("div", { className: "pane gr" }), cc = el("canvas"); host.append(cc);
   const g2 = cc.getContext("2d"), DASH = [[], [7, 4], [2, 3], [9, 3, 2, 3]], AXW = 70;
   let W = 0, H = 0, R = 1, box = null;
@@ -507,10 +514,11 @@ function GR() {
     g2.setTransform(R, 0, 0, R, 0, 0); g2.fillStyle = "#fff"; g2.fillRect(0, 0, W, H);
     const axes = last = groups(); g2.font = font(11); g2.textBaseline = "middle"; g2.fillStyle = g2.strokeStyle = "#000";
     if (!axes.length) { g2.textAlign = "center"; g2.fillText("Choose the curves of this graph under Curves", W / 2, H / 2); box = null; return; }
-    const l = AXW + 8, r = 18 + AXW * Math.max(0, axes.length - 1), t = S.title ? 40 : 18, b = 46, w = W - l - r, h = H - t - b; if (w < 60 || h < 40) return;
+    let l = AXW + 8, t = S.title ? 40 : 18, w = W - l - 18 - AXW * Math.max(0, axes.length - 1), h = H - t - 46; if (w < 60 || h < 40) return;
+    if (S.square) { const side = Math.min(w, h); l += (w - side) / 2; t += (h - side) / 2; w = h = side; }   /* ROXIE's graphs are square */
     const xs = S.gx === "t" ? T.t : T.I, [x0, x1] = range(xs), X = v => l + (v - x0) / (x1 - x0) * w;
     box = { l, w, x0, x1, xs };
-    if (S.title) { g2.font = font(14); g2.textAlign = "center"; g2.fillText(S.title, l + w / 2, 18); g2.font = font(11); }
+    if (S.title) { g2.font = font(14); g2.textAlign = "center"; g2.fillText(S.title, l + w / 2, t - 22); g2.font = font(11); }
     /* the horizontal axis: ticks inside the frame, the grid only when asked for */
     const sx = nice(x1 - x0, Math.max(2, Math.floor(w / 90)));
     g2.lineWidth = 1; g2.textAlign = "center"; g2.textBaseline = "top";
@@ -536,7 +544,7 @@ function GR() {
         g2.fillText(fmt(v, st), u + (left ? -7 : 8), y);
       }
       if (left && lo < 0 && hi > 0 && !S.grid) { g2.beginPath(); g2.moveTo(l, Math.round(a.Y(0)) + .5); g2.lineTo(l + w, Math.round(a.Y(0)) + .5); g2.stroke(); }
-      g2.save(); g2.translate(left ? 13 : u + AXW - 11, t + h / 2); g2.rotate(-Math.PI / 2); g2.textAlign = "center"; g2.textBaseline = "middle"; g2.fillText(set.label || a.unit, 0, 0, h); g2.restore();
+      g2.save(); g2.translate(left ? u - AXW + 12 : u + AXW - 11, t + h / 2); g2.rotate(-Math.PI / 2); g2.textAlign = "center"; g2.textBaseline = "middle"; g2.fillText(set.label || a.unit, 0, 0, h); g2.restore();
       if (axes.length > 1) { g2.lineWidth = 2; g2.setLineDash(DASH[k % DASH.length]); g2.beginPath(); g2.moveTo(left ? u - 30 : u + 4, t - 7); g2.lineTo(left ? u - 4 : u + 30, t - 7); g2.stroke(); g2.setLineDash([]); g2.lineWidth = 1; }
     });
     g2.strokeStyle = "#000"; g2.lineWidth = 1; g2.strokeRect(l + .5, t + .5, w, h);
@@ -562,7 +570,7 @@ function GR() {
       g2.textAlign = "left"; g2.textBaseline = "middle";
       shown.forEach((q, i) => { const y = by + 12 + i * lh; g2.strokeStyle = LINES[q[1] % LINES.length]; g2.lineWidth = 2; g2.setLineDash(DASH[q[2] % DASH.length]); g2.beginPath(); g2.moveTo(bx + 8, y); g2.lineTo(bx + 32, y); g2.stroke(); g2.setLineDash([]); g2.fillStyle = "#000"; g2.fillText(lab(q) + (i === fitn - 1 && rows.length > fitn ? "  …" : ""), bx + 38, y, bw - 42); });
     }
-    logo(g2, 8, H - 9, 13);
+    logo(g2, l, t + h + 40, 13);
   }
   function seek(e) {
     if (!box) return; const q = cc.getBoundingClientRect(), x = box.x0 + (e.clientX - q.left - box.l) / box.w * (box.x1 - box.x0);
@@ -576,7 +584,7 @@ function GR() {
   function settings(part, boxEl) {
     if (part === "plot") {
       boxEl.append(el("h3", { textContent: S.name }), field("Name", textIn(S.name, v => { S.name = v; tree(); tabs(); })), field("Title", textIn(S.title, v => { S.title = v; frame(); })),
-        field("Grid", check(S.grid, v => { S.grid = v; frame(); })), field("Points", check(S.dots, v => { S.dots = v; frame(); })),
+        field("Square", check(S.square, v => { S.square = v; frame(); })), field("Grid", check(S.grid, v => { S.grid = v; frame(); })), field("Points", check(S.dots, v => { S.dots = v; frame(); })),
         field("Key", pick({ tl: "Top left", tr: "Top right", bl: "Bottom left", br: "Bottom right", off: "Hidden" }, S.legend, v => { S.legend = v; frame(); })),
         el("div", { className: "rowb" }, button("Save PNG", () => { frame(); save(cc, (S.title || S.name) + "_graph"); })));
     } else if (part === "axes") {
@@ -615,8 +623,12 @@ const button = (label, on) => el("button", { className: "btn", textContent: labe
 function tree() {
   const box = $("tree"); box.textContent = ""; box.append(el("div", { className: "head", textContent: "Results" }));
   PLOTS.forEach((p, i) => {
-    const node = (part, label, on, kid) => el("div", { className: "node" + (kid ? " kid" : "") + (M.sel[0] === i && M.sel[1] === part ? " on" : "") + (on ? "" : " off"), onclick: () => select(i, part) }, el("span", { className: "mark", textContent: kid ? (on ? "●" : "○") : p.S.kind === "xs" ? "▦" : "∿" }), label);
-    box.append(node("plot", p.S.name, true, false), ...p.parts().map(([k, name, on]) => node(k, name, on, true)));
+    const node = (part, label, on, kid, sw) => {
+      const e = el("div", { className: "node" + (kid ? " kid" : "") + (M.sel[0] === i && M.sel[1] === part ? " on" : "") + (on ? "" : " off"), onclick: () => select(i, part) }, el("span", { className: "mark", textContent: kid ? "" : p.S.kind === "xs" ? "▦" : "∿" }), el("span", { className: "grow", textContent: label }));
+      if (sw) { const c = check(on, () => { p.toggle(part); tree(); }); c.onclick = ev => ev.stopPropagation(); c.title = "Shown or not"; e.append(c); }
+      return e;
+    };
+    box.append(node("plot", p.S.name, true, false), ...p.parts().map(([k, name, on, sw]) => node(k, name, on, true, sw)));
   });
   const add = el("div", { id: "add" }, button("+ Cross-section", () => create(XS)));
   if (T) add.append(button("+ Graph", () => create(GR)));

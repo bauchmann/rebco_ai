@@ -63,8 +63,9 @@ def _field(m, coil, x, y, yoke, own):
     return B
 
 
-def _aperture(magnet, corners, px, R_ref, nr=28, nphi=144, nmax=15):
-    """The good-field-region plot: a disc inside the coil with 1e4 |B - B_main| / |B_main| at its nodes."""
+def _aperture(magnet, corners, px, R_ref, nr=40, nphi=180, nmax=15):
+    """The good-field-region plot: a disc inside the coil with 1e4 |B - B_main| / |B_main| at its nodes. The page shows
+    the part of it where that is below a limit the reader sets: the good-field region in its actual shape."""
     x0 = 0.5 * (corners[:, 0].min() + corners[:, 0].max()) if px else 0.0
     r_in = np.hypot(corners[:, 0] - x0, corners[:, 1]).min()
     R = R_ref or 2.0 * r_in / 3.0
@@ -79,7 +80,7 @@ def _aperture(magnet, corners, px, R_ref, nr=28, nphi=144, nmax=15):
     tri = [(k(i, j), k(i + 1, j), k(i + 1, j + 1)) for i in range(nr) for j in range(nphi)] + [(k(i, j), k(i + 1, j + 1), k(i, j + 1)) for i in range(1, nr) for j in range(nphi)]
     p = np.column_stack([x0 + R * z.real, R * z.imag])
     return dict(p=_pack(1e3 * p, "<f4"), tri=_pack(np.array(tri), "<u4"), err=_pack(err, "<f4"), R_ref=float(1e3 * R), x0=float(1e3 * x0), main=N + 1,
-                cap=float(err[np.abs(z) <= 1.0 + 1e-9].max()))  # the scale ends at the largest value inside the reference radius
+                cap=float(err[np.abs(z) <= 1.0 + 1e-9].max()))  # the largest value inside the reference radius
 
 
 def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_ref=None):
@@ -120,14 +121,28 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_re
         note=f"rebco_ai {__version__}, strands' self field: {g['self_field']}" + (f", {len(magnet.iron.mesh.tri)} triangles" if with_iron else ", no iron"),
         mirror=[int(px), int(py)], grids=grids,
         coil=dict(cells=_pack(1e3 * cells, "<f4"), n=len(cells), turn=_pack(turn, "<i4"), block=_pack(blk, "<i4"),
-                  outline=_pack(1e3 * np.array([t.corners() for t in coil.turns]), "<f4"),
-                  B=_pack(g["B"], "<f4"), J=_pack(1e-6 * cur / area, "<f4"), Jsc=_pack(1e-6 * np.sign(cur) * g["J"], "<f4"),
-                  margin=_pack(100.0 * g["margin"], "<f4"), dT=_pack(g["dT"], "<f4")),
+                  outline=_pack(1e3 * np.array([t.corners() for t in coil.turns]), "<f4")),
     )  # fmt: skip
+    # the field's direction in the strands from the same sources as the arrows, its modulus that of the margins
+    centre = cells.mean(axis=1)
+    d = _field(magnet, coil, centre[:, 0], centre[:, 1], yoke, 0.5 * np.sqrt(area.min()))
+    d = d / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-30)[:, None]
+    Bx, By = g["B"] * d[:, 0], g["B"] * d[:, 1]
+    fields = [("B", "Flux density |B|", "|B|  (T)", g["B"]), ("Bx", "Flux density Bx", "Bx  (T)", Bx), ("By", "Flux density By", "By  (T)", By),
+              ("J", "Current density J", "J (A/mm\u00b2)", 1e-6 * cur / area), ("Jsc", "J in superconductor", "J-Sc (A/mm\u00b2)", 1e-6 * np.sign(cur) * g["J"]),
+              ("margin", "Load-line margin", "Margin to quench (%)", 100.0 * g["margin"]), ("dT", "Temperature margin", "Temperature margin (K)", g["dT"]),
+              ("Fx", "Force Fx per strand", "Fx (N/m)", -cur * By), ("Fy", "Force Fy per strand", "Fy (N/m)", cur * Bx),
+              ("F", "Force |F| per strand", "|F| (N/m)", np.abs(cur) * g["B"]), ("I", "Current per strand", "I (A)", cur),
+              ("blockno", "Block number", "Block number", np.asarray(blk, float)), ("turnno", "Conductor number", "Conductor number", turn + 1.0)]  # fmt: skip
+    data["coil"]["fields"] = [[k, name, label] for k, name, label, _ in fields]
+    data["coil"].update({k: _pack(v, "<f4") for k, _, _, v in fields})
     data["aper"] = _aperture(magnet, inside, px, R_ref)
     if with_iron:
+        yf = [("A", "Vector potential A", "A (Tm)", yoke["A"]), ("B", "Flux density |B|", "|B| flux density (T)", yoke["B"]),
+              ("Bx", "Flux density Bx", "Bx (T)", yoke["Bxy"][:, 0]), ("By", "Flux density By", "By (T)", yoke["Bxy"][:, 1]),
+              ("mu", "Permeability \u03bcr", "MUEr", yoke["mu"]), ("H", "Field strength |H|", "|H| (A/m)", yoke["B"] / (MU0 * yoke["mu"]))]  # fmt: skip
         data["yoke"] = dict(p=_pack(1e3 * yoke["p"], "<f4"), tri=_pack(yoke["tri"], "<u4"), edge=_pack(yoke["edge"], "<u4"),
-                            A=_pack(yoke["A"], "<f4"), B=_pack(yoke["B"], "<f4"), mu=_pack(yoke["mu"], "<f4"))  # fmt: skip
+                            fields=[[k, name, label] for k, name, label, _ in yf], **{k: _pack(v, "<f4") for k, _, _, v in yf})  # fmt: skip
     page = Path(__file__).with_name("viewer.html").read_text()
     path = Path(path)
     path.write_text(page.replace("/*DATA*/null", json.dumps(data).replace("</", "<\\/")))
