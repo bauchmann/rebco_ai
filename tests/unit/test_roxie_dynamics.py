@@ -134,3 +134,22 @@ def test_network_with_the_field_model():
     start = field(out[0]) + 0.5 * Cc * U0**2
     assert length * nim * s["E_if"] > 1e-3 * 0.5 * Cc * U0**2  # the discharge does heat the strands
     assert abs(field(s) + 0.5 * Cc * vc**2 + lost - start) < 3e-2 * 0.5 * Cc * U0**2
+
+
+def test_network_with_the_yoke_in_the_loop():
+    """A discharge of the invented magnet in its saturating yoke onto a resistor, once as the one-loop ``Circuit`` and
+    once as a ``circuits.Network``. The yoke sees the transport current as the model's sheets in the first and as the
+    points' line currents in the second (which is what lets it see several windings): the currents agree to 1e-5
+    (2e-7 measured) over a discharge that loses a quarter of the current."""
+    from rebco_ai.circuits import Network, R, Winding
+    from rebco_ai.em2d.strands import Circuit
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+        m = coil.with_iron(DATA / "yoke.iron", DATA / "yoke.bhdata", h=6e-3, per_element=4, half_circles="in")
+    I0, t = 8000.0, np.linspace(0, 0.05, 14)
+    one = m.dynamics(Circuit(2.0, R=0.02, I_start=I0), strands=(1, 6), tau=2e-4).run(t, order=2)
+    net = m.dynamics(Network([Winding("magnet", "a", "0", I0), R("dump", "0", "a", 0.02)]), length=2.0, strands=(1, 6), tau=2e-4).run(t, order=2)
+    Ia, Ib = np.array([o["I"] for o in one]), np.array([o["Iw"][0] for o in net])
+    assert Ia[-1] < 0.8 * I0 and np.abs(Ia - Ib).max() < 1e-5 * I0

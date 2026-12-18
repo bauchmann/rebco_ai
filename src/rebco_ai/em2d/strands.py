@@ -426,11 +426,11 @@ class StrandDynamics:
         self.ops, self.source, self.pc, self.iron = ops, source, pc, iron
         self.net = drive if isinstance(drive, Network) else None
         if self.net is not None:  # one unit field, one row of weights and one current per winding of the network
-            if iron is not None:
-                raise NotImplementedError("a network of several windings with a yoke in the loop")
             self.units = [(np.asarray(b, float), np.asarray(a_, float)) for b, a_ in unit]
             if len(self.units) != len(self.net.windings) or np.shape(weights) != (len(self.units), ops.N):
                 raise ValueError("one unit field (B, A) per ampere and one row of weights per winding of the network, in its order")
+            # the points' transport currents per ampere of each winding: what the yoke sees of the windings' currents
+            self.shares = np.asarray(weights, float) / len(ops.images)
             unit, drive, I_unit = None, None, 1.0
         self.length, self.winding_R = float(length), winding_R
         self.unit = None if unit is None else (np.asarray(unit[0], float), np.asarray(unit[1], float))
@@ -509,7 +509,12 @@ class StrandDynamics:
         B = o.B_of_m(m) + self._sf[:, None] * m_loc + self._sc[:, None] * m_is + o.B_of_i(i)
         A = o.A_of_m(m) + o.A_of_i(i)
         if self.iron is not None:
-            Bf, Af = self.iron.solve(t, m, i) if t is not None else self.iron.tangent(m, i)
+            if t is None:
+                Bf, Af = self.iron.tangent(m, i)
+            elif self.net is not None:  # t: the windings' currents; the yoke sees them as the points' line currents
+                Bf, Af = self.iron.solve(0.0, m, i + np.asarray(t, float) @ self.shares)
+            else:
+                Bf, Af = self.iron.solve(t, m, i)
             B, A = B + Bf, A + Af
         return B, A
 
@@ -710,7 +715,7 @@ class StrandDynamics:
             last = np.inf
             for it in range(self.max_newton + 1):
                 Bs, As = Bp + np.tensordot(f, UB, 1), Ap + f @ UA
-                rB, rA, s = self._residual(B, A, sch, st["pc"], Bs, As, 0.0)
+                rB, rA, s = self._residual(B, A, sch, st["pc"], Bs, As, f)
                 sB = self.rtol * max(np.abs(B).max(), 1e-12) + self.atol_B
                 sA = self.rtol * np.abs(A).max() + self.atol_A
                 size = max(np.abs(rB).max() / sB, np.abs(rA).max() / sA)
@@ -731,7 +736,11 @@ class StrandDynamics:
                 atol = 0.1 * min(sB, sA / LEN)
                 dB, dA = self._lin(-rB, -rA, s["D"], a, atol, t1)
                 if free:  # the currents: nw more unknowns, eliminated (the system bordered by nw columns and rows)
-                    Y = [self._lin(UB[k], UA[k], s["D"], a, atol * max(np.abs(UB[k]).max(), 1e-30) / max(np.abs(rB).max(), 1e-30), t1) for k in range(nw)]
+                    cols = [(UB[k], UA[k]) for k in range(nw)]
+                    if self.iron is not None:  # and the yoke's answer to one ampere in each winding
+                        zero = np.zeros((self.N, 2))
+                        cols = [(cb + tb, ca + ta) for (cb, ca), (tb, ta) in zip(cols, (self.iron.tangent(zero, self.shares[k]) for k in range(nw)), strict=True)]
+                    Y = [self._lin(cb, ca, s["D"], a, atol * max(np.abs(cb).max(), 1e-30) / max(np.abs(rB).max(), 1e-30), t1) for cb, ca in cols]
                     h = 1e-6 * np.maximum(np.abs(f), 1.0)
                     E = np.diag(Rv + (self._winding_R(t1, f + h) - Rv) / h * f) + Z
                     row = self.length * a
