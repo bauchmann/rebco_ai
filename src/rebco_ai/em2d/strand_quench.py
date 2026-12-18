@@ -230,7 +230,7 @@ class StrandQuench:
         out = []
         for h in self.heaters:
             dt = t - h["t_fire"]
-            out.append(0.0 if dt < 0 else h["P0"] * (np.exp(-dt / h["tau"]) if h["tau"] > 0 else 1.0))
+            out.append(0.0 if dt < 0 or not np.isfinite(dt) else h["P0"] * (np.exp(-dt / h["tau"]) if h["tau"] > 0 else 1.0))
         return np.array(out)
 
     def cable_T(self, Tn):
@@ -310,9 +310,59 @@ class StrandQuench:
         st = self.start(times[0], hot) if state is None else state
         out = [st]
         for t in times[1:]:
-            st = self.advance(st, float(t), order)
+            while True:  # a step ends at every event on the way (a switch, a heater firing, the validation of a detection)
+                eps = 1e-12 * max(1.0, abs(t))
+                te = min((e for e in self._events() if st["t"] + eps < e < t - eps), default=None)
+                st = self.advance(st, float(t if te is None else te), order)
+                self._detect(st)
+                if te is None:
+                    break
+                st = {**st, "prev": None, "heat_prev": None}  # the rates jump at an event: the history is forgotten
             out.append(st)
         return out
+
+    # -- detection and what it triggers
+    def protect(self, threshold, validation=0.0, switches=None, heaters=None, windings=None):
+        """Quench detection and the actions it starts. The signal is the resistive voltage of the windings (all, or
+        those named), |sum R_quench I|; it is detected when it first exceeds ``threshold`` (V) and validated when it
+        has stayed above for ``validation`` (s). From the validation on:
+        switches   {switch name: ("open" or "close", delay in s)}: the network's switches change at validation + delay
+        heaters    {heater index: delay}: those heaters fire at validation + delay (they do not fire before)
+        ``detection`` holds the times found (``t_detect``, ``t_valid``; None until then)."""
+        names = [w.name for w in self.sd.net.windings]
+        self.detection = dict(threshold=float(threshold), validation=float(validation), switches=dict(switches or {}), heaters=dict(heaters or {}),
+                              windings=[names.index(n) for n in (windings or names)], t_detect=None, t_valid=None, last=None)  # fmt: skip
+        for k in self.detection["heaters"]:
+            self.heaters[k]["t_fire"] = np.inf
+        return self
+
+    def _events(self):
+        ev = [h["t_fire"] for h in self.heaters if np.isfinite(h["t_fire"])]
+        ev += [x for e in self.sd.net.elements for x in (getattr(e, "t_close", None), getattr(e, "t_open", None)) if x is not None]
+        d = getattr(self, "detection", None)
+        if d is not None and d["t_detect"] is not None and d["t_valid"] is None:
+            ev.append(d["t_detect"] + d["validation"])
+        return ev
+
+    def _detect(self, st):
+        d = getattr(self, "detection", None)
+        if d is None or d["t_valid"] is not None:
+            return
+        U = abs(float((st["R_quench"] * st["Iw"])[d["windings"]].sum()))
+        if U <= d["threshold"]:
+            d["t_detect"], d["last"] = None, (st["t"], U)
+            return
+        if d["t_detect"] is None:  # the crossing, between the last state below the threshold and this one
+            t0, U0 = d["last"] if d["last"] is not None else (st["t"], U)
+            d["t_detect"] = st["t"] if U == U0 else t0 + (st["t"] - t0) * (d["threshold"] - U0) / (U - U0)
+        if st["t"] >= d["t_detect"] + d["validation"] - 1e-12:
+            tv = d["t_valid"] = d["t_detect"] + d["validation"]
+            now = st["t"]  # nothing can be made to happen before the present state
+            by = {e.name: e for e in self.sd.net.elements}
+            for name, (what, delay) in d["switches"].items():
+                setattr(by[name], "t_open" if what == "open" else "t_close", max(tv + delay, now))
+            for k, delay in d["heaters"].items():
+                self.heaters[k]["t_fire"] = max(tv + delay, now)
 
     def advance(self, st, t1, order=2, dt_min=1e-9):
         """The state at t1, in as many steps as it takes: where a step does not converge it is halved. That happens

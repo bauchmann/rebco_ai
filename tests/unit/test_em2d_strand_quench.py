@@ -138,3 +138,35 @@ def test_temperature_in_the_magnetisation_and_quench_back():
     assert s["T"][40] > 9.0 and s["T"][4] > s["T"][40] and s["Iw"][0] < 0.2 * 3000.0  # 4.2 K at the start: warmed without a heater
     assert max(o["P_if"][cold] for o in out) > 1.0  # W/m per point, the loss that did it
     assert np.allclose(sd.T_points, s["T"][q.cable]) or np.abs(sd.T_points - s["T"][q.cable]).max() < 1e-3 * s["T"].max()
+
+
+def test_detection_validation_and_protection():
+    """One cable of the invented coil normal at 8 kA. With detection on the resistive voltage (0.1 V, validated after
+    10 ms), the converter and the dump switch open at the validation and a heater fires 5 ms later: the times are those,
+    the dump takes most of the stored energy and the hot spot stays far below that of the same quench left to itself
+    on the crowbar (heaters not fired, switches closed)."""
+    from rebco_ai.circuits import energy_extraction
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    heater = dict(turns=[24, 25, 26, 27, 28], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385)
+    times = np.r_[0, np.geomspace(1e-4, 0.3, 30)]
+
+    def run(protected):
+        sd = coil.dynamics(energy_extraction(0.03, None, 8000.0), length=2.0, strands=(1, 6))
+        q = StrandQuench(sd, n_value=30, heaters=[heater])
+        q.protect(0.1 if protected else 1e9, validation=0.01, switches=dict(converter_switch=("open", 0.0), dump_switch=("open", 0.0)), heaters={0: 0.005})
+        return q, sd, q.run(times, hot={4: 15.0})
+
+    q, sd, out = run(True)
+    d = q.detection
+    assert d["t_detect"] is not None and abs(d["t_valid"] - d["t_detect"] - 0.01) < 1e-12
+    by = {e.name: e for e in sd.net.elements}
+    assert by["dump_switch"].t_open == d["t_valid"] and by["converter_switch"].t_open == d["t_valid"] and abs(q.heaters[0]["t_fire"] - d["t_valid"] - 0.005) < 1e-12
+    s = out[-1]
+    W0 = 0.5 * 2.0 * float(out[0]["Iw"] @ sd.linkage(out[0]))
+    assert s["Iw"][0] < 0.02 * 8000.0 and s["circuit"]["energy"]["dump"] > 0.8 * W0 and s["T"][26] > 9.0  # the heater's cables quenched too
+    q0, _, out0 = run(False)
+    assert q0.detection["t_valid"] is None and not np.isfinite(q0.heaters[0]["t_fire"])
+    assert out0[-1]["T_max"] > 3 * s["T_max"] and out0[-1]["Iw"][0] > 0.3 * 8000.0
