@@ -144,6 +144,37 @@ Open:
 4. Which transient data of the LHC cable: ROXIE's table TRANS1 has a filament twist pitch of 4 mm, which gives tau = 2 ms at
    zero field. tau goes with the square of the pitch. Is 4 mm meant?
 
+## 9. Quench of LTS coils: plan (not built)
+
+The owner's outline (2026-12-18): what was done for REBCO carries over; the extruded 2D model first (ROXIE's approach, for
+when the coil ends are not designed yet), then the full 3D model with ends. New against ROXIE: several nodes through the
+polyimide between turns, for the turn-to-turn propagation; later some helium inside the cable.
+
+What exists in the toolkit and is reused, not duplicated:
+- `thermal.fem.HeatModel` with `Block`s and `thermal.interface.Interface`: a thin layer between non-matching meshes with
+  its conductance k(T) / t, its own heat capacity, or resolved through its thickness (`n_layer`). `edge_edge` pairs the
+  faces of two cable blocks in 2D. Enthalpy-exact heating (`heatfem` trap in the parent CLAUDE.md).
+- `materials.thermal`: copper (NIST), G10, polyimide, stainless steel, `Layup` for composites; `materials.copper.rho_cu(T, RRR, B)`.
+- `em2d.strands`: coupling losses per point and cable as heat sources (quench back), `Circuit` for the discharge with a
+  resistance R(t, I), Jc(B, T) in the persistent currents.
+
+What is missing:
+1. Heat capacities of Nb-Ti and Nb3Sn (and bronze), each from a citable source. Not found in the papers at hand (the QP3
+   manual says they are built in and does not print them; A. Verweij's thesis has none). The STEAM material library has
+   them but no licence: reimplement from the publications it cites, or ask.
+2. A cable as a composite conductor: copper, superconductor, voids with or without helium, per cable its own block of
+   triangles from the turn's four corners; the turn-to-turn and layer-to-layer polyimide as interfaces with n_layer >= 3.
+3. The quenched state: current sharing between Tcs(B, I) and Tc(B), Joule heating rho_Cu(T, B) I^2 / A_Cu, and the
+   resistive voltage per metre into `Circuit.R`.
+4. Along the magnet: in the extruded model either everything quenches at the heater's or CLIQ's time, or a front moves
+   with a velocity from the cable's own data (ROXIE's way); in 3D the conduction along the cable is in the model.
+5. Protection: heaters as heat sources behind a polyimide layer; CLIQ as a capacitor across part of the turns (the
+   circuit then has two currents); energy extraction is `Circuit.R(t)`.
+
+Validation in sight: E. Ravaioli's CLIQ tests. The thesis copy at hand (2015 draft) has only simulations of the 15 m LHC
+dipole (section 5.3.1: 98 mH, 11.85 kA, filament twist pitch 15 and 18 mm, RRR 150); the measured discharge is in a
+later paper (Ravaioli et al., IEEE Trans. Appl. Supercond. 26 (2016), first CLIQ test on a full-scale LHC dipole), not at hand.
+
 ## Sources
 
 E. Ravaioli, "CLIQ. A new quench protection technology for superconducting magnets", thesis, Twente 2015, CERN-THESIS-2015-091, chapter 4.
