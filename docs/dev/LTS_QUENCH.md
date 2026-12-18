@@ -70,8 +70,12 @@ Per point, with the transport current I, the field B and the temperature T:
 Built 2026-12-18: `rebco_ai.circuits` (nodes and elements as in a SPICE netlist; the windings' voltages come from the
 field model; the rest of the network is its Thevenin equivalent at the windings in every step; `netlist()` for a page,
 `spice()` for another program; presets for energy extraction and CLIQ; tested against closed forms with lumped
-windings). Still to do: the windings' currents as several unknowns of `StrandDynamics` (it has one), ESC as a preset,
-detection events, and the circuit view in the pages. The text below is the design it follows.
+windings), with an ESC preset, and joined to `StrandDynamics`: the windings' currents are unknowns of the field step
+(`RoxieCoil.dynamics(network, sections=...)`; a CLIQ discharge on a cross-section equals the same network on its lumped
+inductances to 1e-6, and with interfilament currents the energy book closes to 3 % of the capacitor's energy). Still to
+do: normal-conducting windings in the cross-section (ESC coils of copper, as on MQXFS9: the owner's use case is the LHC
+dipole with such coils on its outer diameter), the yoke with several windings, detection events, the circuit view in
+the pages. The text below is the design it follows.
 
 `em2d.strands.Circuit` has one loop. It becomes a small network solved with the fields:
 

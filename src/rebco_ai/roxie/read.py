@@ -123,7 +123,10 @@ class RoxieCoil:
         and persistent currents, every strand seeing all others.
         current: callable(t) -> the factor on the input's currents, or an ``em2d.strands.Circuit``: the magnet in
         series with a source, a resistor and an inductance, its current (``I_unit`` = the input's largest block
-        current times the factor) an unknown.
+        current times the factor) an unknown; or a ``circuits.Network``, whose windings' currents (A) are then unknowns
+        of every step, with ``sections`` = {winding name: the turns in it, as indices into the modelled turns} (not
+        needed for a single winding), ``length`` (m) of the magnet and ``winding_R`` (ohm per winding, or
+        callable(t, I)): energy extraction, CLIQ, ESC. Not yet with a yoke in the loop.
         tau: interfilament time constant of a free strand (s), one value, {block: value} or callable(|B|);
         twist_pitch, Rc, Ra: the cables' transposition pitch (m) and contact resistances (ohm), each one value or
         {block: value}; without Rc no interstrand currents. reduced: True for two current patterns per cable
@@ -346,7 +349,8 @@ def _symmetric_part(coil):
     return [t for t, k in zip(coil.turns, keep, strict=True) if k], Images(terms)
 
 
-def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, **kw):
+def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, **kw):
+    from ..circuits import Network
     from ..em2d.strands import (
         StrandDynamics,
         StrandOperators,
@@ -418,8 +422,18 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
     ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress, gmd=np.concatenate(gmd))
     B0, A0 = ops.B_of_i(cur0), ops.A_of_i(cur0)
     I0 = max(abs(v) for v in coil.current.values())
-    sd = StrandDynamics(ops, unit=(B0, A0), drive=current, I_unit=I0, area=np.concatenate(area), tau=np.concatenate(taus) if taus else tau, cables=cables,
-                        pc=pc, iron=None if iron is None else iron(ops), cell_area=np.concatenate(cell), weights=len(ops.images) * cur0 / I0, **kw)  # fmt: skip
+    unit, weights = (B0, A0), len(ops.images) * cur0 / I0
+    if isinstance(current, Network):  # per winding: the field of one ampere in its turns, and their shares of its flux
+        names = [w.name for w in current.windings]
+        if sections is None and len(names) == 1:
+            sections = {names[0]: range(len(turns))}
+        if sections is None or set(sections) != set(names):
+            raise ValueError(f"sections: the turns (indices into the modelled turns) of each of the network's windings {names}")
+        which = np.concatenate(trn)
+        share = [np.where(np.isin(which, list(sections[n])), cur0 / I0, 0.0) for n in names]
+        unit, weights = [(ops.B_of_i(c), ops.A_of_i(c)) for c in share], len(ops.images) * np.array(share)
+    sd = StrandDynamics(ops, unit=unit, drive=current, I_unit=I0, area=np.concatenate(area), tau=np.concatenate(taus) if taus else tau, cables=cables,
+                        pc=pc, iron=None if iron is None else iron(ops), cell_area=np.concatenate(cell), weights=weights, **kw)  # fmt: skip
     sd.currents0, sd.block, sd.turn, sd.I0, sd.per_point = cur0, b, np.concatenate(trn), I0, scale
     sd.coil, sd.turns, sd.current = coil, list(turns), current
     sd.points = {g: ((coil.n[g]) if strands is None else per(strands, g)) for g in set(b)}

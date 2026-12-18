@@ -4291,6 +4291,16 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   is held, because there is no measurement.
 - **Copper k is clamped to RRR 50-500 and 4-300 K.** A stabiliser with RRR 30 gets the RRR 50 curve.
 - **Densities of G-10, 316 and Kapton are assumed**, not from NIST.
+- **Strand models with fewer points than strands can be unstable** (`RoxieCoil.dynamics(strands=(n1, n2))`, found
+  2026-12-18). With an interfilament time constant of 2 ms on the invented test coil, 2 x 6 and 1 x 4 points per cable
+  blow up in a second-order run (Newton fails after 25 to 40 steps); every strand and 1 x 6 points are stable, and all
+  are stable at 0.2 ms. The points' moments stand for many strands but act on each other as point dipoles, closer than
+  the size of what they stand for, so the coupled system has a growing mode; implicit Euler damps it and hides it.
+  Until the points' mutual field is that of the area they stand for: check a reduced model against every strand on the
+  case at hand, or use every strand. The LHC dipole comparisons with ROXIE used 1 x 5 points and every strand and agreed.
+- **A network of several windings (`circuits.Network`) does not yet run with a yoke in the loop**, and ROXIE inputs with
+  mirror symmetry cannot split a winding between its poles (the mirrored half is the same model points).
+
 
 ## 0.0.1
 - Scaffold only. No solver is available yet.

@@ -15,6 +15,7 @@ from rebco_ai.circuits import (
     bdf,
     cliq,
     energy_extraction,
+    esc,
 )
 
 
@@ -95,3 +96,24 @@ def test_netlist_and_spice():
     sp = net.spice(M=[[0.02, 0.012], [0.012, 0.02]])
     assert "LA a tap 0.02 IC=10000" in sp and "KAB LA LB 0.6" in sp and sp.rstrip().endswith(".end")
     assert "Lx a 0 0.5 IC=2" in Network([L("x", "a", "0", 0.5, 2.0), Switch("s", "a", "0", closed=True)]).spice()
+
+
+def test_esc_discharge_on_coupled_coils():
+    """A capacitor fired onto a coil coupled to a free-wheeling magnet. Seen from the capacitor the coil has the
+    inductance L2 - M^2 / L1 (the magnet keeps its flux through the crowbar), so the coil's current peaks a quarter
+    period of that in, at U0 sqrt(C / L_eff) less the leads' damping, and the magnet's current has then dropped by
+    M / L1 of it. After the peak the free-wheel diode holds the capacitor at minus its threshold and resistive drop. 2 %: the crowbar's
+    and leads' resistances and the diode thresholds, which the closed form leaves out."""
+    L1, L2, M, Cc, U0, I0 = 0.05, 2e-3, 6e-3, 0.05, 400.0, 5000.0
+    net = esc(Cc, U0, 0.0, I0, R_esc=1e-4, R_crowbar=1e-5, V_crowbar=0.0, V_diode=0.7)
+    Leff = L2 - M * M / L1
+    w = 1 / np.sqrt(Leff * Cc)
+    t = np.linspace(0, 4 * 0.5 * np.pi / w, 1601)
+    out = LumpedWindings([[L1, M], [M, L2]]).run(net, t)
+    I = np.array([o["Iw"] for o in out])
+    k = int(I[:, 1].argmax())
+    assert abs(I[k, 1] / (U0 * np.sqrt(Cc / Leff)) - 1) < 2e-2 and abs(t[k] / (0.5 * np.pi / w) - 1) < 2e-2
+    assert abs((I0 - I[k, 0]) / (M / L1 * I[k, 1]) - 1) < 2e-2  # the flux of the short-circuited magnet is kept
+    assert out[-1]["on"]["freewheel1"] and I[-1, 1] > 0.9 * I[k, 1]
+    assert abs(net.state["vc"]["cap1"][0] / -(0.7 + 0.5e-3 * I[-1, 1]) - 1) < 1e-2  # threshold and the diode's resistance
+    assert [r["name"] for r in esc(0.05, 400.0, 0.0, 1e3, n_coils=2).netlist()].count("esc2") == 1

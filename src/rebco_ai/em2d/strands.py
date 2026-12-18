@@ -37,10 +37,13 @@ One implicit Euler step is ONE Newton solve for the field in every strand and ev
 together. Losses are booked per step from the step's own state (first order, as the step); see ``run``.
 """
 
+import copy
+
 import numpy as np
 import scipy.sparse.linalg as spla
 from scipy.linalg import lu_factor, lu_solve
 
+from ..circuits import Network, bdf
 from ..kernels.log2d import Images
 from ..linalg.gmres import fgmres
 from ..linalg.hmat import KernelHMatrix
@@ -418,8 +421,17 @@ class StrandDynamics:
     atol_B (T) and atol_A (T m), or when it has stalled within ten times that (``stats["stalled"]`` counts those)."""
 
     def __init__(self, ops, source=None, area=None, tau=None, cables=(), pc=None, iron=None, cell_area=None, weights=None, rtol=1e-9,
-                 atol_B=1e-13, atol_A=1e-16, max_newton=30, gmres_rtol=1e-11, gmres_m=300, unit=None, drive=None, I_unit=1.0):  # fmt: skip
+                 atol_B=1e-13, atol_A=1e-16, max_newton=30, gmres_rtol=1e-11, gmres_m=300, unit=None, drive=None, I_unit=1.0, length=1.0, winding_R=None):  # fmt: skip
         self.ops, self.source, self.pc, self.iron = ops, source, pc, iron
+        self.net = drive if isinstance(drive, Network) else None
+        if self.net is not None:  # one unit field, one row of weights and one current per winding of the network
+            if iron is not None:
+                raise NotImplementedError("a network of several windings with a yoke in the loop")
+            self.units = [(np.asarray(b, float), np.asarray(a_, float)) for b, a_ in unit]
+            if len(self.units) != len(self.net.windings) or np.shape(weights) != (len(self.units), ops.N):
+                raise ValueError("one unit field (B, A) per ampere and one row of weights per winding of the network, in its order")
+            unit, drive, I_unit = None, None, 1.0
+        self.length, self.winding_R = float(length), winding_R
         self.unit = None if unit is None else (np.asarray(unit[0], float), np.asarray(unit[1], float))
         self.drive, self.I_unit = drive, float(I_unit)
         self.circuit = drive if isinstance(drive, Circuit) else None
@@ -664,9 +676,93 @@ class StrandDynamics:
         return dict(t=float(t1), B=B, A=A, Bs=Bs, As=As, i=s["i"], m_if=s["m_if"], m_pc=s["m_pc"], m_is=s["m_is"], P_if=P_if, P_is=s["P_is"],
                     f=float(f), I=float(f * self.I_unit), U=float(U), R=float(Rv))  # fmt: skip
 
+    # -- with a network: the windings' currents are unknowns of the step, their rows the network's equivalent
+    def _winding_R(self, t, I):
+        nw = len(self.units)
+        if self.winding_R is None:
+            return np.zeros(nw)
+        return np.broadcast_to(np.asarray(self.winding_R(t, I) if callable(self.winding_R) else self.winding_R, float), (nw,)).copy()
+
+    def _solve_net(self, st, t1, sch, coef=None, f=None):
+        """Newton for the state at t1 with the windings' currents f (A) unknown (coef: of ``circuits.bdf``, for the
+        network's capacitors and inductors) or, where f is given, prescribed (the start). The windings' rows are
+
+            length x d(w_s . A)/dt + R_s I_s = U0_s - sum_t Z_st I_t,
+
+        the right-hand side the network's equivalent at its terminals for this step. The diodes' states are found by
+        repeating the solve until they agree with the solution. Returns the state and the network's solution."""
+        Bp, Ap = self._prescribed(t1)
+        W, a, nw, net = self.weights, sch[0], len(self.units), self.net
+        UB, UA = np.stack([u[0] for u in self.units]), np.stack([u[1] for u in self.units])  # (nw, N, 2), (nw, N)
+        free = f is None
+        f = np.array(st["f"], float) if free else np.asarray(f, float)
+        on, x = dict(net.state["on"]), None
+        for _trial in range(20):
+            if free:
+                U0, Z, back = net.thevenin(t1, coef, on)
+            B, A = st["B"] + (Bp + np.tensordot(f, UB, 1) - st["Bs"]), st["A"] + (Ap + f @ UA - st["As"])
+            last = np.inf
+            for it in range(self.max_newton + 1):
+                Bs, As = Bp + np.tensordot(f, UB, 1), Ap + f @ UA
+                rB, rA, s = self._residual(B, A, sch, st["pc"], Bs, As, 0.0)
+                sB = self.rtol * max(np.abs(B).max(), 1e-12) + self.atol_B
+                sA = self.rtol * np.abs(A).max() + self.atol_A
+                size = max(np.abs(rB).max() / sB, np.abs(rA).max() / sA)
+                U = self.length * (a * (W @ A) + (W @ sch[2] if a else 0.0))  # the windings' inductive voltages
+                Rv = self._winding_R(t1, f)
+                if free:
+                    parts = np.array([U, Rv * f, -U0, Z @ f])
+                    rc = parts.sum(axis=0)
+                    size = max(size, np.abs(rc).max() / (self.rtol * np.abs(parts).max() + 1e-12))
+                if size <= 1.0:
+                    break
+                if it >= 4 and size <= 10.0 and size > 0.5 * last:
+                    self.stats["stalled"] += 1
+                    break
+                last = size
+                if it == self.max_newton:
+                    raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(rA).max():.3g} T m")
+                atol = 0.1 * min(sB, sA / LEN)
+                dB, dA = self._lin(-rB, -rA, s["D"], a, atol, t1)
+                if free:  # the currents: nw more unknowns, eliminated (the system bordered by nw columns and rows)
+                    Y = [self._lin(UB[k], UA[k], s["D"], a, atol * max(np.abs(UB[k]).max(), 1e-30) / max(np.abs(rB).max(), 1e-30), t1) for k in range(nw)]
+                    h = 1e-6 * np.maximum(np.abs(f), 1.0)
+                    E = np.diag(Rv + (self._winding_R(t1, f + h) - Rv) / h * f) + Z
+                    row = self.length * a
+                    df = np.linalg.solve(E + row * np.column_stack([W @ y[1] for y in Y]), -rc - row * (W @ dA))
+                    for k in range(nw):
+                        dB, dA = dB + df[k] * Y[k][0], dA + df[k] * Y[k][1]
+                    f = f + df
+                B, A = B + dB, A + dA
+                self.stats["newton"] += 1
+            if not free:
+                break
+            x = back(f)
+            new_on = net.diodes(x, on)
+            if new_on == on:
+                break
+            on = new_on
+        else:
+            raise RuntimeError(f"the diodes did not settle in the step to t = {t1:g} s")
+        P_if = np.where(s["k"] > 0, (s["m_if"] ** 2).sum(axis=1) / np.where(s["k"] > 0, s["k"], 1.0), 0.0)
+        new = dict(t=float(t1), B=B, A=A, Bs=Bs, As=As, i=s["i"], m_if=s["m_if"], m_pc=s["m_pc"], m_is=s["m_is"], P_if=P_if, P_is=s["P_is"],
+                   f=f.copy(), I=float(f[0]), Iw=f.copy(), U=U.copy(), R=Rv.copy())  # fmt: skip
+        return new, x, on
+
     def start(self, t=0.0):
         """The state at rest at time t: no coupling currents, the fields consistent with the iron and with the
-        magnetisation the law starts with. With a circuit the current is its ``I_start``."""
+        magnetisation the law starts with. With a circuit the current is its ``I_start``; with a network the windings'
+        currents are theirs at the start, and the network is at rest."""
+        if self.net is not None:
+            self.net.start()
+            f = np.array([w.i0 for w in self.net.windings], float)
+            Bp, Ap = self._prescribed(t)
+            Bp, Ap = Bp + np.tensordot(f, np.stack([u[0] for u in self.units]), 1), Ap + f @ np.stack([u[1] for u in self.units])
+            st = dict(t=float(t), B=Bp.copy(), A=Ap.copy(), Bs=Bp, As=Ap, f=f, pc=None if self.pc is None else self.pc.start(self.N))
+            new = self._solve_net(st, t, (0.0, 0.0, 0.0, 0.0), f=f)[0]
+            new.update(pc=st["pc"] if self.pc is None else self.pc.commit(new["B"], st["pc"]), prev=None, E_if=0.0, E_is=0.0, E_pc=0.0,
+                       net=copy.deepcopy(self.net.state), circuit=None)  # fmt: skip
+            return new
         f = self.circuit.I_start / self.I_unit if self.circuit is not None else (float(self.drive(t)) if self.drive is not None else 0.0)
         Bp, Ap = self._prescribed(t)
         if self.unit is not None:
@@ -689,7 +785,14 @@ class StrandDynamics:
             sch = (a, c0 * st["B"] + c1 * Bm, c0 * st["A"] + c1 * Am, c0 * st["f"] + c1 * fm)
         else:
             sch = (1.0 / dt, -st["B"] / dt, -st["A"] / dt, -st["f"] / dt)
-        new = self._solve(st, t1, sch)
+        if self.net is not None:  # the network steps with the field, from the state this field state carries
+            self.net.state = copy.deepcopy(st["net"])
+            two = order == 2 and st["prev"] is not None
+            new, x, on = self._solve_net(st, t1, sch, bdf(dt, st["prev"][2] if two else None, 2 if two else 1))
+            new["circuit"] = self.net.commit(float(t1), x, on, dt)
+            new["net"] = copy.deepcopy(self.net.state)
+        else:
+            new = self._solve(st, t1, sch)
         new.update(pc=None if self.pc is None else self.pc.commit(new["B"], st["pc"]), prev=(st["B"], st["A"], dt, st["f"]),
                    E_if=st["E_if"] + 0.5 * dt * (st["P_if"].sum() + new["P_if"].sum()), E_is=st["E_is"] + 0.5 * dt * (st["P_is"].sum() + new["P_is"].sum()),
                    E_pc=st["E_pc"] - 0.5 * ((new["m_pc"] + st["m_pc"]) * (new["B"] - st["B"])).sum())  # fmt: skip
@@ -769,7 +872,7 @@ class StrandDynamics:
         dI/dt the differential inductance per metre, magnetisation, coupling currents and iron included."""
         if self.weights is None:
             raise ValueError("no weights: the points' shares of the circuit current were not given")
-        return float(self.weights @ st["A"])
+        return self.weights @ st["A"] if self.net is not None else float(self.weights @ st["A"])
 
     def harmonics(self, st, R_ref, nmax=15, origin=(0.0, 0.0), per_point=False):
         """B_n + i A_n (T) about ``origin`` of each part of the state: dict of 'pc', 'if', 'is' (the interstrand currents

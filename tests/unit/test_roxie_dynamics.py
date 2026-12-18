@@ -95,3 +95,42 @@ def test_fewer_points_than_strands_keep_losses_and_inductance(coil):
     assert abs(res["few"][3] / res["all"][3] - 1) < 5e-3 and res["all"][3] > 0
     with pytest.raises(RoxieNotSupported):
         _dynamics(coil, quad, im, ramp, strands=(1, 1), **KW)
+
+
+def test_network_with_the_field_model():
+    """The windings of a network as unknowns of the field step. Without magnetisation or coupling currents the coil is
+    a set of coupled inductors, M_st = length x w_s . A of one ampere in winding t, so a CLIQ discharge across one of
+    two sections must equal the same network on those lumped inductors (1e-6: the same implicit steps, two solvers).
+    With interfilament currents the discharge heats the strands: the capacitor's energy is then found in the crowbar,
+    the leads, the strands' loss and what the field and the capacitor still hold (3 %: rectangle rule on the heat)."""
+    from rebco_ai.circuits import LumpedWindings, cliq
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    turns = [k for k, t in enumerate(coil.turns)]
+    A_, B_ = [k for k in turns if coil.turns[k].group == 3], [k for k in turns if coil.turns[k].group != 3]
+    length, I0, Cc, U0 = 2.0, 5000.0, 0.02, 300.0
+    make = lambda **kw: coil.dynamics(cliq(Cc, U0, 0.0, I0, R_cliq=1e-3, R_crowbar=1e-4), sections=dict(A=A_, B=B_), length=length, strands=(1, 6), **kw)
+    sd = make()
+    M = length * np.array([[sd.weights[s] @ sd.units[t][1] for t in range(2)] for s in range(2)])
+    assert np.abs(M - M.T).max() < 1e-12 * M.max() and M[0, 0] > 0 and M[0, 1] != 0
+    Leq = (M[0, 0] * M[1, 1] - M[0, 1] ** 2) / (M[0, 0] + M[1, 1] + 2 * M[0, 1])  # the two sections in parallel, fluxes opposed
+    t = np.linspace(0, 2 * np.pi * np.sqrt(Leq * Cc), 121)
+    out = sd.run(t, order=2)
+    ref = LumpedWindings(M).run(cliq(Cc, U0, 0.0, I0, R_cliq=1e-3, R_crowbar=1e-4), t)
+    I, Ir = np.array([o["Iw"] for o in out]), np.array([o["Iw"] for o in ref])
+    assert np.abs(I - Ir).max() < 1e-6 * I0 and np.abs(I[:, 0] - I[:, 1]).max() > 0.5 * U0 * np.sqrt(Cc / Leq)
+    assert out[-1]["circuit"]["I"]["crowbar"] != 0 and set(out[-1]["circuit"]["V"]) == {"a", "tap", "c1", "c2"}
+
+    sd = make(tau=2e-3)
+    out = sd.run(t, order=2)
+    s, nim = out[-1], len(sd.ops.images)
+    # the field's energy, half the sum of current times potential: the windings' with their flux linkage (which holds the
+    # moments' part), the strands' moments with the field they sit in
+    field = lambda o: 0.5 * length * (o["Iw"] @ sd.linkage(o) + nim * (o["m_if"] * o["B"]).sum())
+    vc = s["net"]["vc"]["cliq"][0]
+    lost = s["circuit"]["energy"]["crowbar"] + s["circuit"]["energy"]["cliq_leads"] + s["circuit"]["energy"]["cliq_switch"] + length * nim * s["E_if"]
+    start = field(out[0]) + 0.5 * Cc * U0**2
+    assert length * nim * s["E_if"] > 1e-3 * 0.5 * Cc * U0**2  # the discharge does heat the strands
+    assert abs(field(s) + 0.5 * Cc * vc**2 + lost - start) < 3e-2 * 0.5 * Cc * U0**2
