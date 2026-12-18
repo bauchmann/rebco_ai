@@ -171,8 +171,9 @@ aperture's centre at 17 mm, of the effect alone.
   network's line currents do not enter the iron's source term, and the first time step has no network currents at all.
 - With the yoke (the same run in the two-in-one yoke, 12 000 triangles on our side): ROXIE 174.91 + 0.0964 + 446.34 =
   621.35 J/m (persistent, interfilament, interstrand); ours with every strand 175.51 + 0.0974 + 447.17 = 622.78 J/m
-  (+0.23 %), with 1 x 5 points per cable 621.98 J/m. Wall clock: ROXIE 1600 s, ours 410 to 430 s, of which the iron's 72
-  fresh solves are nearly all. B3 of the strands' sources (ours: in free space, the iron's answer to them not included in
+  (+0.23 %), with 1 x 5 points per cable 621.98 J/m. Wall clock: ROXIE 1600 s, ours 87 s (1 x 5) and 105 s (every strand) since the
+  iron's Jacobian is factorised in the order of its shape (`em2d.iron._BorderedLU`, 0.2 s against 1.2 s per factorisation;
+  the iron's 72 fresh solves were nearly all of 410 to 430 s before, with the same figures to every digit printed). B3 of the strands' sources (ours: in free space, the iron's answer to them not included in
   `harmonics`) against ROXIE's difference with and without the effects: 0.103 / 0.110 mT at 760 A, -0.246 / -0.262 mT
   at 11.85 kA.
 - Differential inductance of the dipole from the flux linkage: 6.94 mH/m at 0.5 kA, 6.48 at 11.8 kA.
@@ -195,9 +196,15 @@ What exists in the toolkit and is reused, not duplicated:
   resistance R(t, I), Jc(B, T) in the persistent currents.
 
 What is missing:
-1. Heat capacities of Nb-Ti and Nb3Sn (and bronze), each from a citable source. Not found in the papers at hand (the QP3
-   manual says they are built in and does not print them; A. Verweij's thesis has none). The STEAM material library has
-   them but no licence: reimplement from the publications it cites, or ask.
+1. Heat capacities of Nb-Ti and Nb3Sn, and the cable's other materials. Source, by the owner's decision of 2026-12-18:
+   G. Manfreda, "Review of ROXIE's material properties database for quench simulation", CERN TE-MSC Internal Note
+   2011-24 (EDMS 1178007), with the formulas taken from ROXIE's `roxieMAT.f90`, because the note has one or two
+   misprints that the code does not. Per material the note gives several fits (CUDI, MATPRO, NIST, CryoComp): copper
+   cp, k, rho; Nb-Ti and Nb3Sn cp (superconducting and normal, with field); polyimide cp and k; G10 cp and k; epoxy cp;
+   helium cp; stainless steel cp. To settle before the port: the two copies of the Fortran at hand differ in substance
+   (the ROXIE source tree's against the 2016 copy next to the note: the logic of the superconducting branch, and Nb3Sn
+   MATPRO above 400 K reads `234.89 + 0.0425` in the tree and `234.89 + 0.0425 T` in the 2016 copy), so every fit is
+   checked against the note, the other copy and continuity at its break points, and each difference is listed.
 2. A cable as a composite conductor: copper, superconductor, voids with or without helium, per cable its own block of
    triangles from the turn's four corners; the turn-to-turn and layer-to-layer polyimide as interfaces with n_layer >= 3.
 3. The quenched state: current sharing between Tcs(B, I) and Tc(B), Joule heating rho_Cu(T, B) I^2 / A_Cu, and the

@@ -140,8 +140,10 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
     The cross-section shows, per point of the model and per time, the magnetisation of the persistent, interfilament
     and interstrand currents and their sum (mu0 M in mT over the strands' area: modulus, components, or along the
     field), the field in the strands, the field of everything but the transport current, the interstrand currents and
-    the interfilament loss; a slider and a movie run through the times. The graph shows against time the multipoles
-    B_n of each effect at R_ref about ``origin`` (mT), the losses, the energies and the differential inductance.
+    the interfilament loss; a slider and a movie run through the times. The graphs show, against time or current and
+    several at once on axes of their own per unit, the multipoles B_n of each effect at R_ref about ``origin`` (mT),
+    the losses, the energies, the differential inductance and the flux linkage; without iron also the main field and
+    the relative multipoles b_n, a_n in units of 1e-4 of it (transport current and magnetisation together).
     shares: for these n, what each point (with its images) adds to B_n through its magnetisation and interstrand
     current, as a quantity on the cross-section: which strands make a multipole.
     max_frames: more states than this are thinned evenly."""
@@ -188,29 +190,47 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
         for n in shares:
             q[f"s{n}"] = scalar(f"Share of B{n}", f"B{n} per strand (\u03bcT)", [1e6 * sum(x[k][:, n - 1].real for k in x) / sd.per_point for x in hp], True)
     h = [sd.harmonics(s, R_ref, 7, origin) for s in states]
-    series = {}
+    curves = []
+    num = lambda a: [float(v) if np.isfinite(v) else None for v in a]
+
+    def curve(group, name, unit, y):
+        curves.append(dict(id=f"c{len(curves)}", group=group, name=name, unit=unit, y=num(y)))
+
     for n in range(1, 8):
         for part_, tag in ((np.real, "B"), (np.imag, "A")):
-            lines = [dict(name=nm, y=[float(part_(1e3 * x[k][n - 1])) for x in h]) for nm, k in (("persistent", "pc"), ("interfilament", "if"), ("interstrand", "is"))]
-            lines.append(dict(name="sum", y=[float(sum(c["y"][j] for c in lines)) for j in range(len(h))]))
-            if max(abs(v) for c in lines for v in c["y"]) > 1e-9:
-                series[f"{tag}{n}"] = dict(name=f"{tag}{n} of the magnetisation", unit=f"{tag}{n} (mT at {1e3 * R_ref:g} mm)", lines=lines)
-    series["P"] = dict(name="Coupling loss", unit="P (W/m)", lines=[dict(name="interfilament", y=[float(nim * s["P_if"].sum()) for s in states]), dict(name="interstrand", y=[float(nim * s["P_is"].sum()) for s in states])])
-    series["E"] = dict(name="Energies", unit="E (J/m)", lines=[dict(name=nm, y=[float(nim * s[k]) for s in states]) for nm, k in (("interfilament", "E_if"), ("interstrand", "E_is"), ("persistent (work)", "E_pc"))])
+            ys = [np.array([part_(1e3 * x[k][n - 1]) for x in h]) for k in ("pc", "if", "is")]
+            if max(np.abs(y).max() for y in ys) > 1e-9:
+                for nm, y in zip(("persistent", "interfilament", "interstrand", "sum"), [*ys, sum(ys)], strict=True):
+                    curve(f"{tag}{n} of the magnetisation", f"{tag}{n} {nm}", f"mT at {1e3 * R_ref:g} mm", y)
+    if sd.iron is None:  # the transport current's multipoles are the coil's, in proportion: relative multipoles as ROXIE's
+        C0 = np.asarray(coil.harmonics(R_ref, origin[0], origin[1], 7))
+        tot = np.array([C0 * s["I"] / sd.I0 + sum(x.values()) for s, x in zip(states, h, strict=True)])
+        N = int(np.abs(C0).argmax())
+        main = tot[:, N].real
+        ok = np.abs(main) > 1e-6 * np.abs(C0[N])
+        curve("Main field", f"B{N + 1}", "T", main)
+        for n in range(1, 8):
+            for part_, tag in ((np.real, "b"), (np.imag, "a")):
+                y = np.where(ok, 1e4 * part_(tot[:, n - 1]) / np.where(ok, main, 1.0), np.nan)
+                if n != N + 1 and np.nanmax(np.abs(y), initial=0.0) > 1e-6:
+                    curve("Relative multipoles", f"{tag}{n}", f"units of 1e-4 at {1e3 * R_ref:g} mm", y)
+    for nm, k in (("interfilament", "P_if"), ("interstrand", "P_is")):
+        curve("Coupling loss", f"P {nm}", "W/m", [nim * s[k].sum() for s in states])
+    for nm, k in (("interfilament", "E_if"), ("interstrand", "E_is"), ("persistent (work)", "E_pc")):
+        curve("Energies", f"E {nm}", "J/m", [nim * s[k] for s in states])
     psi = np.array([sd.linkage(s) for s in states])
     dI = np.diff(cur)
     Ld = np.where(np.abs(dI) > 1e-9 * max(np.abs(cur).max(), 1e-30), 1e3 * np.diff(psi) / np.where(dI == 0, 1.0, dI), np.nan)
-    Ld = np.r_[Ld[:1], Ld]
-    Ld[np.isnan(Ld)] = 0.0
-    series["L"] = dict(name="Differential inductance", unit="dPsi/dI (mH/m; 0 where the current stands)", lines=[dict(name="L-d", y=[float(v) for v in Ld])])
-    series["I"] = dict(name="Current", unit="I (A)", lines=[dict(name="I", y=[float(v) for v in cur])])
+    curve("Circuit", "Differential inductance", "mH/m", np.r_[Ld[:1], Ld])  # no value where the current stands
+    curve("Circuit", "Flux linkage", "Wb/m", psi)
+    curve("Circuit", "Current", "A", cur)
     data = dict(
         title=title if title is not None else coil.title, date=datetime.datetime.now().strftime("%y/%m/%d  %H:%M"),
         note=f"rebco_ai {__version__}, {sd.N} points and {nim - 1} images, {len(states)} times" + (", in the yoke" if sd.iron is not None else ", no iron"),
         mirror=[px, py],
         coil=dict(cells=_pack(1e3 * cells, "<f4"), n=len(cells), turn=_pack(sd.turn, "<i4"), block=_pack(sd.block, "<i4"),
                   outline=_pack(1e3 * np.array([t_.corners() for t_ in sd.turns]), "<f4")),
-        frames=dict(t=[float(v) for v in t], I=[float(v) for v in cur], q=q, series=series),
+        frames=dict(t=[float(v) for v in t], I=[float(v) for v in cur], q=q, curves=curves),
     )  # fmt: skip
     page = Path(__file__).with_name("viewer.html").read_text()
     path = Path(path)

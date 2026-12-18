@@ -1822,3 +1822,5 @@ sheet: 75.6 s, as before). With rows the cells are one dense system of nf (n - 1
 The sensitivities take one inverse of the row's Jacobian and 3 nf right-hand sides per evaluation; nothing of
 it has been optimised (the kernel sums are plain loops).
 
+
+| 2026-12-18 | Nonlinear yoke in 2D, one Newton solve (`em2d.iron.Iron.solve`): the LHC dipole's two-in-one yoke, 11 963 triangles, 6207 free nodes, 422 boundary elements; warm solve at 55 % of nominal current, 5 iterations | MacBook Pro M5 Pro, default threads | 6.0 s: one SuperLU factorisation of the whole Jacobian per iteration with its own column ordering, 1.2 s each (the dense boundary block fills) | 1.1 s: the same matrix ordered for its shape, the interior as a band (reverse Cuthill-McKee), the boundary's nodes and the boundary elements last, 0.2 s each (`_BorderedLU`) | 5.5 | the same iterations and results; a Schur complement on the boundary block was slower (0.45 s, the back-substitutions for 425 columns). The ramp of the dipole with persistent and coupling currents in the yoke: 412 s to 87 s (1 x 5 points per cable), 426 s to 105 s (every strand); ROXIE 1600 s |

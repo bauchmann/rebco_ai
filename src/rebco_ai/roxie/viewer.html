@@ -5,57 +5,112 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ROXIEai</title>
 <style>
+  :root { --bg: #ffffff; --panel: #f7f8fa; --line: #e3e6eb; --ctl: #ffffff; --ctl-line: #d3d8e0; --hover: #eef0f4; --fg: #1b1f27; --dim: #6b7382;
+          --accent: #0f766e; --on-accent: #ffffff; --logo-a: #e11d2e; --logo-b: #e11d2e; --shadow: 0 8px 28px rgba(20, 28, 45, .16); }
+  body[data-theme="dark"] { --bg: #0a0e14; --panel: #10151d; --line: #1f2835; --ctl: #161d28; --ctl-line: #2a3545; --hover: #1e2836; --fg: #dbe4f0; --dim: #8090a6;
+          --accent: #22d3ee; --on-accent: #06202a; --logo-a: #22d3ee; --logo-b: #a78bfa; --shadow: 0 8px 28px rgba(0, 0, 0, .55); }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
-  body { display: flex; flex-direction: column; font: 13px Helvetica, Arial, sans-serif; color: #1a1a1a; }
-  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 8px 12px; border-bottom: 1px solid #d5d9e0; background: #f6f7f9; }
-  .group { display: flex; align-items: center; gap: 7px; }
-  .name { font-weight: bold; color: #00f; }
-  .seg { display: flex; border: 1px solid #b9c0cc; border-radius: 5px; overflow: hidden; background: #fff; }
-  .seg button { border: 0; border-left: 1px solid #d5d9e0; background: none; padding: 5px 10px; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
-  .seg button:first-child { border-left: 0; }
-  .seg button:hover { background: #eef1f6; }
-  select { font: inherit; color: inherit; background: #fff; border: 1px solid #b9c0cc; border-radius: 5px; padding: 5px 6px; cursor: pointer; }
-  #arrowset[hidden] { display: none; }
-  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #00f; outline-offset: 1px; }
-  label { display: flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
-  input { accent-color: #00f; margin: 0; }
-  input[type="range"] { width: 84px; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 13px/1.3 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  #top, .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #logo { font-weight: 750; font-size: 19px; letter-spacing: .02em; background: linear-gradient(90deg, var(--logo-a), var(--logo-b)); -webkit-background-clip: text; background-clip: text; color: transparent; margin-right: 6px; white-space: nowrap; }
+  #logo sub { font-size: .62em; vertical-align: -.22em; margin-left: 1px; }
+  .grow { flex: 1; }
+  .ctl { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 10px; background: var(--ctl); border: 1px solid var(--ctl-line); border-radius: 9px; white-space: nowrap; }
+  .ctl > span { font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--dim); }
+  .ctl select { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: var(--fg); font: inherit; font-weight: 500; padding: 4px 20px 4px 2px; cursor: pointer; max-width: 230px; text-overflow: ellipsis;
+                background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%); background-position: calc(100% - 10px) 55%, calc(100% - 5px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
+  .ctl select option { background: var(--ctl); color: var(--fg); }
+  .ctl.pad { padding-right: 10px; }
+  .seg { display: flex; height: 30px; padding: 2px; gap: 2px; background: var(--ctl); border: 1px solid var(--ctl-line); border-radius: 9px; }
+  .seg button, .btn { border: 0; border-radius: 7px; background: none; color: var(--fg); font: inherit; font-weight: 500; padding: 0 10px; cursor: pointer; white-space: nowrap; }
+  .seg button:hover, .btn:hover { background: var(--hover); }
+  .seg button.on { background: var(--accent); color: var(--on-accent); }
+  .btn { height: 30px; background: var(--ctl); border: 1px solid var(--ctl-line); border-radius: 9px; }
+  .btn.go { background: var(--accent); color: var(--on-accent); border-color: transparent; min-width: 74px; font-weight: 600; }
+  input[type="range"] { -webkit-appearance: none; appearance: none; height: 4px; width: 84px; border-radius: 2px; background: var(--ctl-line); outline-offset: 4px; margin: 0; cursor: pointer; }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid var(--ctl); box-shadow: 0 0 0 1px var(--accent); }
+  input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); border: 2px solid var(--ctl); box-shadow: 0 0 0 1px var(--accent); }
+  .sw { position: relative; width: 30px; height: 17px; flex: none; }
+  .sw input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .sw i { position: absolute; inset: 0; border-radius: 9px; background: var(--ctl-line); transition: background .15s; pointer-events: none; }
+  .sw i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--ctl); transition: transform .15s; }
+  .sw input:checked + i { background: var(--accent); } .sw input:checked + i::after { transform: translateX(13px); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #timeset { display: none; flex: 1; align-items: center; gap: 10px; min-width: 300px; }
+  #time { flex: 1; width: auto; min-width: 120px; }
+  #clock { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 205px; }
+  #main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #main[data-dir="cols"] { flex-direction: row; }
+  #main > section { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  #main[data-show="xs"] #gr, #main[data-show="xs"] #split, #main[data-show="gr"] #xs, #main[data-show="gr"] #split { display: none; }
+  #split { flex: none; background: var(--line); height: 5px; cursor: row-resize; touch-action: none; }
+  #main[data-dir="cols"] #split { height: auto; width: 5px; cursor: col-resize; }
+  #split:hover, #split.drag { background: var(--accent); }
   #view { position: relative; flex: 1; min-height: 0; touch-action: none; cursor: grab; }
   #view.drag { cursor: grabbing; }
-  #view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  #tip { position: absolute; pointer-events: none; display: none; background: #fff; border: 1px solid #00f; padding: 4px 7px; font-size: 12px; line-height: 1.45; white-space: pre; font-variant-numeric: tabular-nums; }
-  #note { position: absolute; right: 10px; bottom: 6px; font-size: 11px; color: #767c88; pointer-events: none; }
-  #plot { position: relative; height: 190px; border-top: 1px solid #d5d9e0; display: none; cursor: crosshair; }
-  #plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  #timeset { display: none; } #clock { font-variant-numeric: tabular-nums; min-width: 190px; color: #00f; font-weight: bold; }
-  input#time { width: 240px; }
+  #view canvas, #plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #tip { position: absolute; pointer-events: none; display: none; background: var(--ctl); color: var(--fg); border: 1px solid var(--ctl-line); border-radius: 8px; box-shadow: var(--shadow); padding: 6px 9px; font-size: 12px; line-height: 1.5; white-space: pre; font-variant-numeric: tabular-nums; }
+  #note { position: absolute; right: 10px; bottom: 6px; font-size: 11px; color: var(--dim); pointer-events: none; }
+  #plot { position: relative; flex: 1; min-height: 0; cursor: crosshair; touch-action: none; }
+  #pickwrap { position: relative; }
+  #pick { display: none; position: absolute; z-index: 5; top: 36px; left: 0; width: min(560px, 92vw); max-height: min(60vh, 460px); overflow: auto; padding: 10px 12px; background: var(--ctl); border: 1px solid var(--ctl-line); border-radius: 12px; box-shadow: var(--shadow); }
+  #pick.open { display: block; }
+  #pick h4 { margin: 8px 0 5px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--dim); cursor: pointer; }
+  #pick h4:first-child { margin-top: 0; } #pick h4 small { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; }
+  #pick .row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { border: 1px solid var(--ctl-line); border-radius: 999px; padding: 3px 10px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+  .chip:hover { background: var(--hover); } .chip.on { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+  #count { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 600; text-align: center; }
+  [hidden] { display: none !important; }
   @media (max-width: 720px) { #note { display: none; } }
 </style>
 </head>
 <body>
-<div id="bar">
-  <label id="gy"><span class="name">Yoke</span><select id="yoke"></select></label>
-  <label><span class="name">Coil</span><select id="coil"></select></label>
-  <label id="ga" style="display:none" title="The field's relative deviation from the main multipole, inside the coil"><span class="name">Aperture</span><select id="aper"></select></label>
-  <label id="gc" style="display:none"><span class="name">Component</span><select id="comp"></select></label>
-  <label><span class="name">Overlay</span><select id="over"></select></label>
-  <label id="gv"><span class="name">View</span><select id="part"></select></label>
-  <div class="group" id="arrowset">
-    <label title="Distance between arrows">Spacing <input type="range" id="space" min="12" max="60" value="24"></label>
-    <label title="Length of the longest arrow">Size <input type="range" id="size" min="0.4" max="3" step="0.1" value="1.3"></label>
-  </div>
-  <div class="group" id="timeset">
-    <div class="seg"><button id="play" title="Play or stop the movie">&#9654; Play</button></div>
-    <input type="range" id="time" min="0" max="0" value="0" title="Time">
+<div id="top">
+  <div id="logo">ROXIE<sub>ai</sub></div>
+  <div id="timeset">
+    <button class="btn go" id="play" title="Play or stop the movie (space)">&#9654; Play</button>
+    <input type="range" id="time" min="0" max="0" value="0" title="Time (arrow keys)">
     <span id="clock"></span>
-    <label title="A scale of its own for every time, in place of one for all">Scale per time <input type="checkbox" id="auto"></label>
-    <label><span class="name">Graph</span><select id="graph"></select></label>
+    <label class="ctl" title="Speed of the movie"><span>Speed</span><select id="speed"><option value="180">0.5×</option><option value="90" selected>1×</option><option value="45">2×</option><option value="22">4×</option></select></label>
   </div>
-  <div class="seg"><button id="fit">Fit all</button><button id="fitcoil">Fit coil</button><button id="png">Save PNG</button></div>
+  <div class="grow" id="spacer"></div>
+  <div class="seg" id="show" title="What is shown"><button data-v="xs">Cross-section</button><button data-v="both">Both</button><button data-v="gr">Graphs</button></div>
+  <button class="btn" id="dir" title="Cross-section and graphs one above the other, or side by side">&#8645;</button>
+  <div class="seg" id="theme" title="Look of the page and of the pictures"><button data-v="classic">Classic</button><button data-v="dark">Dark</button></div>
 </div>
-<div id="view"><canvas id="gl"></canvas><canvas id="ink"></canvas><div id="tip"></div><div id="note"></div></div>
-<div id="plot"><canvas id="chart"></canvas></div>
+<div id="main" data-show="xs" data-dir="rows">
+  <section id="xs">
+    <div class="tools">
+      <label class="ctl" id="gy"><span>Yoke</span><select id="yoke"></select></label>
+      <label class="ctl"><span>Coil</span><select id="coil"></select></label>
+      <label class="ctl" id="gc" hidden><span>Component</span><select id="comp"></select></label>
+      <label class="ctl" id="ga" hidden title="The field's relative deviation from the main multipole, inside the coil"><span>Aperture</span><select id="aper"></select></label>
+      <label class="ctl"><span>Overlay</span><select id="over"></select></label>
+      <label class="ctl" id="gv"><span>View</span><select id="part"></select></label>
+      <label class="ctl" title="The nineteen colours of the scales"><span>Colours</span><select id="pal"></select></label>
+      <label class="ctl pad" id="gs1" title="Distance between arrows"><span>Spacing</span><input type="range" id="space" min="12" max="60" value="24"></label>
+      <label class="ctl pad" id="gs2" title="Length of the longest arrow"><span>Size</span><input type="range" id="size" min="0.3" max="3" step="0.1" value="0.9"></label>
+      <label class="ctl pad" id="gauto" hidden title="A scale of its own for every time, in place of one for all"><span>Scale per time</span><span class="sw"><input type="checkbox" id="auto"><i></i></span></label>
+      <div class="grow"></div>
+      <div class="seg"><button id="fit">Fit all</button><button id="fitcoil">Fit coil</button><button id="png">PNG</button></div>
+    </div>
+    <div id="view"><canvas id="gl"></canvas><canvas id="ink"></canvas><div id="tip"></div><div id="note"></div></div>
+  </section>
+  <div id="split" title="Drag to share the space"></div>
+  <section id="gr">
+    <div class="tools">
+      <div id="pickwrap"><button class="btn" id="pickbtn">Quantities <span id="count">0</span> &#9662;</button><div id="pick"></div></div>
+      <label class="ctl"><span>Against</span><select id="gx"><option value="t">Time</option><option value="I">Current</option></select></label>
+      <label class="ctl pad" title="Every axis from zero"><span>From zero</span><span class="sw"><input type="checkbox" id="zero" checked><i></i></span></label>
+      <label class="ctl pad" title="Marks at the computed times"><span>Points</span><span class="sw"><input type="checkbox" id="dots"><i></i></span></label>
+      <div class="grow"></div>
+      <div class="seg"><button id="gclear">Clear</button><button id="gpng">PNG</button></div>
+    </div>
+    <div id="plot"><canvas id="chart"></canvas></div>
+  </section>
+</div>
 <script>
 "use strict";
 const D = /*DATA*/null;
@@ -63,10 +118,27 @@ const $ = id => document.getElementById(id);
 const raw = s => { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a.buffer; };
 const f32 = s => new Float32Array(raw(s)), u32 = s => new Uint32Array(raw(s)), i32 = s => new Int32Array(raw(s));
 
-/* ROXIE's nineteen colours, from the lowest value to the highest */
-const COLOURS = [[0,.06,.72],[0,.22,.87],[0,.34,1],[0,.59,1],[0,.85,1],[0,1,.94],[0,1,.76],[0,1,0],[.6,1,0],[.8,1,0],[1,1,0],[1,.82,0],[1,.61,0],[.95,.48,0],[.98,.25,0],[1,0,0],[.9,0,0],[.75,0,0],[.6,0,.61]];
+/* ---------------------------------------------------------------- looks: two themes, five sets of nineteen colours */
+const NC = 19, FAMILY = 'Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const ROXIE = [[0,.06,.72],[0,.22,.87],[0,.34,1],[0,.59,1],[0,.85,1],[0,1,.94],[0,1,.76],[0,1,0],[.6,1,0],[.8,1,0],[1,1,0],[1,.82,0],[1,.61,0],[.95,.48,0],[.98,.25,0],[1,0,0],[.9,0,0],[.75,0,0],[.6,0,.61]];
+const ramp = stops => { const c = stops.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)); return Array.from({ length: NC }, (_, i) => { const x = i / (NC - 1) * (c.length - 1), a = Math.min(Math.floor(x), c.length - 2), f = x - a; return c[a].map((v, k) => v + f * (c[a + 1][k] - v)); }); };
+const PALS = {
+  roxie: ["ROXIE", ROXIE],
+  viridis: ["Viridis", ramp(["#440154", "#482878", "#3e4a89", "#31688e", "#26828e", "#1f9e89", "#35b779", "#6ece58", "#b5de2b", "#fde725"])],
+  aurora: ["Aurora", ramp(["#1b2a6b", "#1d4fa8", "#1687c9", "#12b5c4", "#2bd9a4", "#8eea6a", "#f0e442", "#ffb03b", "#ff6f61", "#ff3d9a"])],
+  inferno: ["Inferno", ramp(["#170b3a", "#420a68", "#6a176e", "#932667", "#bc3754", "#dd513a", "#f37819", "#fca50a", "#f6d746", "#fcffa4"])],
+  diverging: ["Blue to red", ramp(["#2166ac", "#4393c3", "#92c5de", "#d1e5f0", "#f4f4f4", "#fddbc7", "#f4a582", "#d6604d", "#b2182b"])],
+};
+const THEMES = {
+  classic: { clear: [1, 1, 1], bg: "#ffffff", veil: "255,255,255", ink: "#0000ff", text: "#0000ff", faint: "#c9ced8", arrow: "#000000", halo: null, mark: "#000000", logo: ["#ff0000", "#ff0000"], weight: "bold", pal: "roxie",
+             lines: ["#1d4ed8", "#dc2626", "#059669", "#111827", "#9333ea", "#ea580c", "#0891b2", "#be185d", "#65a30d", "#78716c"] },
+  dark: { clear: [.039, .055, .078], bg: "#0a0e14", veil: "10,14,20", ink: "#4b5d77", text: "#c3d0e0", faint: "#1e2836", arrow: "#05080c", halo: "rgba(236,243,250,.85)", mark: "#f4f7fb", logo: ["#22d3ee", "#a78bfa"], weight: "600", pal: "aurora",
+          lines: ["#38bdf8", "#fb7185", "#34d399", "#fbbf24", "#c084fc", "#fb923c", "#e2e8f0", "#2dd4bf", "#a3e635", "#f472b6"] },
+};
 const css = c => `rgb(${c.map(v => Math.round(255 * v)).join()})`;
-const BLUE = "#0000ff", NC = 19;
+const kept = k => { try { return localStorage.getItem("roxie_ai." + k); } catch (e) { return null; } };
+const keep = (k, v) => { try { localStorage.setItem("roxie_ai." + k, v); } catch (e) { /* a page opened from a file may not store */ } };
+let TH = THEMES.classic, COLOURS = ROXIE;
 
 const C = { cells: f32(D.coil.cells), turn: i32(D.coil.turn), block: i32(D.coil.block), outline: f32(D.coil.outline) };
 const T = D.frames || null;                           /* a transient: quantities per time, D.frames */
@@ -86,33 +158,35 @@ const OVER = T ? { arrows: ["Arrows of the quantity"], off: ["None"] } : { both:
 const COMP = { mod: ["Modulus"], par: ["Along the field"], x: ["x component"], y: ["y component"] };
 if (T) { for (const k of Object.keys(COIL)) delete COIL[k]; for (const [k, q] of Object.entries(T.q)) COIL[k] = [q.name, q.label]; }
 const PART = { part: [PX && PY ? "Quadrant" : "Half"], full: ["Full magnet"] };
-const S = { yoke: Y ? "A" : "off", coil: T ? Object.keys(T.q)[0] : "B", over: T ? "arrows" : "both", part: PX || PY ? "part" : "full", aper: "off", comp: "mod", graph: T ? Object.keys(T.series)[0] : "", k: 0 };
+const PAL = Object.fromEntries(Object.entries(PALS).map(([k, v]) => [k, [v[0]]]));
+const S = { yoke: Y ? "A" : "off", coil: T ? Object.keys(T.q)[0] : "B", over: T ? "arrows" : "both", part: PX || PY ? "part" : "full", aper: "off", comp: "mod", pal: "roxie", k: 0,
+            theme: kept("theme") === "dark" ? "dark" : "classic", show: T ? "both" : "xs", dir: "rows", frac: .6, gx: "t", sel: [], zero: true, dots: false };
 const full = () => S.part === "full";
 /* in the quadrant (or half) that is modelled nothing is drawn beyond the symmetry lines, the coil neither */
 const seen = (x, y) => full() || !(PX && x < 0) && !(PY && y < 0);
 
 function range(a) {
   let lo = Infinity, hi = -Infinity;
-  for (const v of a) if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  if (!(hi > lo)) { const d = Math.abs(lo) > 0 ? Math.abs(lo) * .01 : 1; lo -= d; hi += d; }
+  for (const v of a) if (v !== null && isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  if (!(hi > lo)) { if (!isFinite(lo)) lo = hi = 0; const d = Math.abs(lo) > 0 ? Math.abs(lo) * .01 : 1; lo -= d; hi += d; }
   return [lo, hi];
 }
 const vec = () => T && !!T.q[S.coil].x;
 /* the values of the chosen quantity at time k into out (and its vector into C.vx, C.vy when asked) */
-function values(k, out, keep) {
+function values(k, out, keepv) {
   const q = T.q[S.coil], n = D.coil.n, o = k * n;
   if (!q.x) { for (let i = 0; i < n; i++) out[i] = q.v[o + i] * q.scale; return; }
   const B = T.q.B;
   for (let i = 0; i < n; i++) {
     const x = q.x[o + i] * q.scale, y = q.y[o + i] * q.scale;
-    if (keep) { C.vx[i] = x; C.vy[i] = y; }
+    if (keepv) { C.vx[i] = x; C.vy[i] = y; }
     if (S.comp === "x") out[i] = x; else if (S.comp === "y") out[i] = y;
     else if (S.comp === "par") { const bx = B.x[o + i], by = B.y[o + i], b = Math.hypot(bx, by); out[i] = b > 0 ? (x * bx + y * by) / b : 0; }
     else out[i] = Math.hypot(x, y);
   }
 }
 function frame() {
-  values(S.k, C.val, true);
+  if (S.coil !== "off") values(S.k, C.val, true);
   if (gl && buf.coil) { const n = D.coil.n, v = buf.coil.fill; for (let i = 0; i < n; i++) v.fill(C.val[i], 6 * i, 6 * i + 6); gl.bindBuffer(gl.ARRAY_BUFFER, buf.coil.val); gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW); }
   $("time").value = S.k; $("clock").textContent = `t = ${T.t[S.k].toPrecision(6)} s    I = ${T.I[S.k].toFixed(1)} A`;
   draw(); chart();
@@ -171,6 +245,7 @@ const copies = () => { const o = [[1, 1]]; if (full()) { if (PX) o.push([-1, 1])
 /* ---------------------------------------------------------------- colours, on the graphics card */
 const gl = glc.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
 let prog, loc, buf = {};
+function palette() { if (gl) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, NC, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(COLOURS.flat().map(v => Math.round(255 * v)))); }
 function setup() {
   if (!gl) return;
   const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s; };
@@ -181,8 +256,8 @@ function setup() {
   loc = Object.fromEntries(["c", "k", "m", "g", "lo", "hi", "flip"].map(n => [n, gl.getUniformLocation(prog, n)]));
   loc.p = gl.getAttribLocation(prog, "p"); loc.v = gl.getAttribLocation(prog, "v");
   gl.enableVertexAttribArray(loc.p); gl.enableVertexAttribArray(loc.v);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, NC, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(COLOURS.flat().map(v => Math.round(255 * v)).concat([0, 0, 0])).subarray(0, 3 * NC));
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); palette();
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   const store = a => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return b; };
   const six = [0, 1, 2, 0, 2, 3], n = D.coil.n, pos = new Float32Array(12 * n);
@@ -223,7 +298,7 @@ function sign(mx, my) {
 const edge = () => [!full() && PX ? Math.min(Math.max(toX(0), 0), W) : 0, !full() && PY ? Math.min(Math.max(toY(0), 0), H) : H];
 function colours() {
   if (!gl) return;
-  gl.disable(gl.SCISSOR_TEST); gl.viewport(0, 0, glc.width, glc.height); gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.disable(gl.SCISSOR_TEST); gl.viewport(0, 0, glc.width, glc.height); gl.clearColor(...TH.clear, 1); gl.clear(gl.COLOR_BUFFER_BIT);
   const [l, b] = edge();
   gl.enable(gl.SCISSOR_TEST);
   gl.scissor(Math.round(l * R), glc.height - Math.round(b * R), Math.max(0, glc.width - Math.round(l * R)), Math.max(0, Math.round(b * R)));
@@ -234,13 +309,13 @@ function colours() {
 }
 
 /* ---------------------------------------------------------------- ink: outlines, arrows, axis, legend, text */
-const font = px => `bold ${px}px Helvetica, Arial, sans-serif`;
-function text(s, x, y, px, colour = BLUE, align = "left") { ctx.font = font(px); ctx.fillStyle = colour; ctx.textAlign = align; ctx.textBaseline = "alphabetic"; ctx.fillText(s, x, y); return ctx.measureText(s).width; }
+const font = (px, w) => `${w || TH.weight} ${px}px ${FAMILY}`;
+function text(s, x, y, px, colour, align = "left") { ctx.font = font(px); ctx.fillStyle = colour || TH.text; ctx.textAlign = align; ctx.textBaseline = "alphabetic"; ctx.fillText(s, x, y); return ctx.measureText(s).width; }
 
 function outlines() {
   const [l, b] = edge();
   ctx.save(); ctx.beginPath(); ctx.rect(l - .5, 0, W - l + .5, b + .5); ctx.clip();
-  ctx.strokeStyle = BLUE; ctx.lineWidth = Math.min(1.25, Math.max(.6, V.s * .115)); ctx.beginPath();
+  ctx.strokeStyle = TH.ink; ctx.lineWidth = Math.min(1.25, Math.max(.6, V.s * .115)); ctx.beginPath();
   for (const [mx, my] of T ? copies() : [[1, 1]]) for (let i = 0; i < C.outline.length; i += 8) {
     ctx.moveTo(toX(mx * C.outline[i]), toY(my * C.outline[i + 1]));
     for (let k = 2; k < 8; k += 2) ctx.lineTo(toX(mx * C.outline[i + k]), toY(my * C.outline[i + k + 1]));
@@ -255,31 +330,34 @@ function outlines() {
   ctx.restore();
 }
 
+/* an arrow as ROXIE draws it in a coil: a head without a line, centred on its point, as long as the value is large */
+function head(u, v, dx, dy) {
+  const hx = -dy * .17, hy = dx * .17;
+  ctx.moveTo(u + dx / 2, v + dy / 2); ctx.lineTo(u - dx / 2 + hx, v - dy / 2 + hy); ctx.lineTo(u - dx / 2 - hx, v - dy / 2 - hy); ctx.closePath();
+}
 let BMAX = 0;
 for (const g of G.slice(0, 1)) for (let i = 0; i < g.B.length; i += 2) BMAX = Math.max(BMAX, Math.hypot(g.B[i], g.B[i + 1]));
-function marrows() {                                    /* one arrow per point of the model, as long as its value is large */
+function marrows() {                                    /* one arrow per point of the model */
   if (!vec() || S.coil === "off") return;
   let top = 0; for (let i = 0; i < D.coil.n; i++) top = Math.max(top, Math.hypot(C.vx[i], C.vy[i]));
   if (!(top > 0)) return;
-  const [l, b] = edge(), len = 9 * +$("size").value / 1.3 * Math.max(1, Math.min(4, V.s / 6));
-  ctx.save(); ctx.beginPath(); ctx.rect(l, 0, W - l, b); ctx.clip(); ctx.strokeStyle = ctx.fillStyle = "#000"; ctx.lineWidth = 1;
+  const [l, b] = edge(), len = 12 * +$("size").value * Math.max(.3, Math.min(4, V.s / 6));   /* shorter where the points are close on the screen */
+  ctx.save(); ctx.beginPath(); ctx.rect(l, 0, W - l, b); ctx.clip(); ctx.fillStyle = TH.arrow; ctx.beginPath();
   for (const [mx, my] of copies()) {
     const sx = (mx < 0 ? PX : 1) * (my < 0 ? -PY : 1), sy = (mx < 0 ? -PX : 1) * (my < 0 ? PY : 1);
     for (let i = 0; i < D.coil.n; i++) {
       const o = 8 * i, cx = mx * (C.cells[o] + C.cells[o + 2] + C.cells[o + 4] + C.cells[o + 6]) / 4, cy = my * (C.cells[o + 1] + C.cells[o + 3] + C.cells[o + 5] + C.cells[o + 7]) / 4;
       const u = toX(cx), v = toY(cy); if (u < l - 20 || u > W + 20 || v < -20 || v > b + 20) continue;
-      const ax = sx * C.vx[i] / top * len, ay = -sy * C.vy[i] / top * len, a = Math.hypot(ax, ay); if (a < 1.2) continue;
-      ctx.beginPath(); ctx.moveTo(u - ax / 2, v - ay / 2); ctx.lineTo(u + ax / 2, v + ay / 2); ctx.stroke();
-      const h = Math.min(4, a * .45), nx = ax / a, ny = ay / a, tx = u + ax / 2, ty = v + ay / 2;
-      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(tx - h * nx + h * .5 * ny, ty - h * ny - h * .5 * nx); ctx.lineTo(tx - h * nx - h * .5 * ny, ty - h * ny + h * .5 * nx); ctx.closePath(); ctx.fill();
+      const ax = sx * C.vx[i] / top * len, ay = -sy * C.vy[i] / top * len; if (ax * ax + ay * ay < 2) continue;
+      head(u, v, ax, ay);
     }
   }
-  ctx.restore();
+  ctx.fill(); if (TH.halo) { ctx.strokeStyle = TH.halo; ctx.lineWidth = .7; ctx.stroke(); } ctx.restore();
 }
 function arrows() {
   if (T) return marrows();
   const want = +$("space").value, size = +$("size").value * want;
-  ctx.fillStyle = ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
+  ctx.fillStyle = TH.arrow; ctx.beginPath();
   const steps = G.map(g => Math.max(1, Math.round(want / (g.h * V.s))));
   const fine = G[0].h * V.s > 1.5 * want;             /* the wide matrix is too coarse here: the one over the coil */
   const g = G[fine ? 1 : 0], st = steps[fine ? 1 : 0];
@@ -297,14 +375,14 @@ function arrows() {
       if (my < 0) { bx *= -PY; by *= PY; }
       let f = size / BMAX; const b = Math.hypot(bx, by); if (b > 1.25 * BMAX) f *= 1.25 * BMAX / b;
       const dx = bx * f, dy = -by * f;
-      if (dx * dx + dy * dy < .6) continue;
-      const ex = u + dx / 2, ey = v + dy / 2;         /* centred on its point; the head takes half the length */
-      ctx.beginPath(); ctx.moveTo(u - dx / 2, v - dy / 2); ctx.lineTo(u, v); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(u - dy / 8, v + dx / 8); ctx.lineTo(u + dy / 8, v - dx / 8); ctx.fill();
+      if (dx * dx + dy * dy < 2) continue;
+      head(u, v, dx, dy);
     }
   }
+  ctx.fill(); if (TH.halo) { ctx.strokeStyle = TH.halo; ctx.lineWidth = .7; ctx.stroke(); }
 }
 
+const nice = (span, n) => { const per = span / n, e = Math.pow(10, Math.floor(Math.log10(per))); return ([1, 2, 5, 10].find(m => m * e >= per * .999) || 10) * e; };
 function axis() {
   const per = 66 / V.s, e = Math.pow(10, Math.floor(Math.log10(per))), step = [1, 2, 5, 10].map(m => m * e).find(s => s >= per * .62) || 10 * e;
   const y0 = toY(0), y = Math.min(Math.max(y0, TOP + 20), H - BOTTOM);   /* on y = 0, or at the edge when that is out of sight */
@@ -312,11 +390,11 @@ function axis() {
   lo = Math.max(lo, Math.ceil(atX(10) / step) * step); hi = Math.min(hi, Math.floor(atX(W - 14) / step) * step);
   if (full() && PX) lo = Math.max(Math.floor(b[0] / step) * step, Math.ceil(atX(10) / step) * step);
   if (!(hi > lo)) return;
-  ctx.strokeStyle = BLUE; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(toX(lo), y); ctx.lineTo(toX(hi), y);
+  ctx.strokeStyle = TH.text; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(toX(lo), y); ctx.lineTo(toX(hi), y);
   const n = Math.round((hi - lo) / step), d = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
   for (let i = 0; i <= 2 * n; i++) { const x = Math.round(toX(lo + i * step / 2)) + .5; ctx.moveTo(x, y); ctx.lineTo(x, y - (i % 2 ? 5 : 9)); }
   ctx.stroke();
-  for (let i = 0; i <= n; i++) text((lo + i * step).toFixed(d).replace(/^-0$/, "0"), toX(lo + i * step), y + 14, 10, BLUE, "center");
+  for (let i = 0; i <= n; i++) text((lo + i * step).toFixed(d).replace(/^-0$/, "0"), toX(lo + i * step), y + 14, 10, TH.text, "center");
 }
 
 /* ROXIE's numbers: four digits, "0." for zero, a power of ten above the scale for large and for very small ranges */
@@ -338,18 +416,22 @@ function legend(part, y, h) {                           /* y: of its name; h: of
   for (let i = 0; i <= NC; i++) if (i === NC || i % each === 0 && (each === 1 || i < NC - each / 2)) text(f(s.hi - (s.hi - s.lo) * i / NC), x + 46, top + i * h + size * .36, size);
   return top + NC * h;
 }
+function logo(c, x, y, px) {                            /* ROXIE with ai as a subscript */
+  c.font = `bold ${px}px ${FAMILY}`; c.textAlign = "left"; c.textBaseline = "alphabetic";
+  const w = c.measureText("ROXIE").width, g = c.createLinearGradient(x, 0, x + w + px * .75, 0);
+  g.addColorStop(0, TH.logo[0]); g.addColorStop(1, TH.logo[1]); c.fillStyle = g;
+  c.fillText("ROXIE", x, y); c.font = `bold ${px * .62}px ${FAMILY}`; c.fillText("ai", x + w + 1.5, y + px * .2);
+}
 function legends() {                                    /* one above the other, the yoke's on top, and the logo below */
   const on = (AP && S.aper !== "off" ? ["aper", "coil"] : ["yoke", "coil"]).filter(q => S[q] !== "off"), two = on.length === 2;
   let y = two ? 66 : 92;
   if (on.length) {
     const h = Math.max(3, two ? Math.min(21.2, (H - y - 2 * 12 - 34 - 46) / (2 * NC)) : Math.min(21.2, (H - y - 46 - 60) / NC));
-    const g = ctx.createLinearGradient(146, 0, 172, 0); g.addColorStop(0, "rgba(255,255,255,.94)"); g.addColorStop(1, "rgba(255,255,255,0)"); ctx.fillStyle = g; ctx.fillRect(0, 40, 172, H - 40);
+    const g = ctx.createLinearGradient(146, 0, 172, 0); g.addColorStop(0, `rgba(${TH.veil},.94)`); g.addColorStop(1, `rgba(${TH.veil},0)`); ctx.fillStyle = g; ctx.fillRect(0, 40, 172, H - 40);
     for (const q of on) y = legend(q, y, h) + 34;
     y += h > 18 ? 6 : 0;
   } else y = H - 18;
-  y = Math.min(y, H - 14);
-  const w = text("ROXIE", 22, y, 23, "#ff0000");
-  text("ai", 22 + w + 1.5, y, 23, "#ff0000");
+  logo(ctx, 22, Math.min(y, H - 16), 23);
 }
 function peak() {
   if (T) return;
@@ -360,18 +442,19 @@ function peak() {
   if (u < 0 || u > W || v < 0 || v > H) return;
   const s = `Peak field ${C.B[k].toFixed(3)} T`;
   ctx.font = font(13); const w = ctx.measureText(s).width, right = u + 34 + w + 8 < W, a = right ? u + 30 : u - 30 - w, b = v > 60 ? v - 30 : v + 40;
-  ctx.strokeStyle = "#000"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(u, v, 6, 0, 7); ctx.moveTo(u + (right ? 4.5 : -4.5), v + (b < v ? -4.5 : 4.5)); ctx.lineTo(right ? a - 4 : a + w + 4, b); ctx.stroke();
-  ctx.fillStyle = "rgba(255,255,255,.88)"; ctx.fillRect(a - 4, b - 14, w + 8, 19); text(s, a, b, 13, "#000");
+  ctx.strokeStyle = TH.mark; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(u, v, 6, 0, 7); ctx.moveTo(u + (right ? 4.5 : -4.5), v + (b < v ? -4.5 : 4.5)); ctx.lineTo(right ? a - 4 : a + w + 4, b); ctx.stroke();
+  ctx.fillStyle = `rgba(${TH.veil},.88)`; ctx.fillRect(a - 4, b - 14, w + 8, 19); text(s, a, b, 13, TH.mark);
 }
 let queued = false;
 function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; render(); }); } }
 function render() {
+  if (!W || !H) return;
   colours();
   ctx.setTransform(R, 0, 0, R, 0, 0); ctx.clearRect(0, 0, W, H);
   outlines(); if (S.over === "both" || S.over === "arrows") arrows(); axis(); if (S.over === "both" || S.over === "peak") peak();
   legends();
-  ctx.fillStyle = "rgba(255,255,255,.93)"; ctx.fillRect(0, 0, W, 40);
-  const w = text(D.date, W - 20, 27, 17, BLUE, "right") ; ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W - 175, 40); ctx.clip(); text(D.title, 22, 27, 17); ctx.restore();
+  ctx.fillStyle = `rgba(${TH.veil},.93)`; ctx.fillRect(0, 0, W, 40);
+  text(D.date, W - 20, 27, 15, TH.text, "right"); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W - 165, 40); ctx.clip(); text(D.title, 22, 27, 15); ctx.restore();
 }
 
 /* ---------------------------------------------------------------- what is under the pointer */
@@ -400,44 +483,85 @@ function under(x, y) {
   return out;
 }
 
-/* ---------------------------------------------------------------- the graph against time */
-const cc = $("chart"), cx2 = cc.getContext("2d"), LINES = ["#0000ff", "#ff0000", "#00a000", "#000000", "#c000c0", "#ff8c00"];
+/* ---------------------------------------------------------------- graphs: any curves at once, an axis per unit */
+const cc = $("chart"), g2 = cc.getContext("2d"), CUR = T ? T.curves : [], BY = Object.fromEntries(CUR.map(c => [c.id, c]));
+const DASH = [[], [7, 4], [2, 3], [9, 3, 2, 3]], AXW = 64;
 let PW = 0, PH = 0, pbox = null;
+const fmt = (v, step) => { const a = Math.abs(v); if (a < step * 1e-6) return "0"; if (a >= 1e5 || a < 1e-3) return v.toExponential(Math.max(0, Math.min(3, Math.round(Math.log10(a / step))))).replace("e+", "e"); return v.toFixed(Math.max(0, Math.min(6, -Math.floor(Math.log10(step) + 1e-9)))); };
 function chart() {
-  if (!T) return;
-  cx2.setTransform(R, 0, 0, R, 0, 0); cx2.clearRect(0, 0, PW, PH);
-  const g = T.series[S.graph]; if (!g || PW < 120) return;
-  const l = 78, r = 190, t = 14, b = 30, w = PW - l - r, h = PH - t - b, t0 = T.t[0], t1 = T.t[T.t.length - 1];
-  let lo = Infinity, hi = -Infinity; for (const c of g.lines) { const [a, d] = range(c.y); lo = Math.min(lo, a); hi = Math.max(hi, d); }
-  if (lo > 0) lo = 0; if (hi < 0) hi = 0; const pad = .06 * (hi - lo); lo -= lo < 0 ? pad : 0; hi += hi > 0 ? pad : 0;
-  const X = v => l + (v - t0) / (t1 - t0) * w, Yv = v => t + (hi - v) / (hi - lo) * h;
-  pbox = { l, w, t0, t1 };
-  cx2.strokeStyle = BLUE; cx2.lineWidth = 1; cx2.strokeRect(l + .5, t + .5, w, h);
-  cx2.font = font(11); cx2.fillStyle = BLUE; cx2.textBaseline = "middle"; cx2.textAlign = "right";
-  for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; cx2.fillText(v.toPrecision(3), l - 6, Yv(v)); cx2.beginPath(); cx2.moveTo(l, Yv(v) + .5); cx2.lineTo(l + 4, Yv(v) + .5); cx2.stroke(); }
-  cx2.textAlign = "center"; cx2.textBaseline = "top";
-  for (let i = 0; i <= 5; i++) { const v = t0 + (t1 - t0) * i / 5; cx2.fillText(v.toPrecision(4), X(v), t + h + 5); cx2.beginPath(); cx2.moveTo(X(v) + .5, t + h); cx2.lineTo(X(v) + .5, t + h - 4); cx2.stroke(); }
-  cx2.fillText("t (s)", l + w + 22, t + h + 5);
-  if (lo < 0 && hi > 0) { cx2.strokeStyle = "#9aa3b2"; cx2.beginPath(); cx2.moveTo(l, Yv(0) + .5); cx2.lineTo(l + w, Yv(0) + .5); cx2.stroke(); }
-  g.lines.forEach((c, j) => {
-    cx2.strokeStyle = LINES[j % LINES.length]; cx2.lineWidth = 1.6; cx2.beginPath();
-    c.y.forEach((v, i) => i ? cx2.lineTo(X(T.t[i]), Yv(v)) : cx2.moveTo(X(T.t[i]), Yv(v))); cx2.stroke();
-    cx2.fillStyle = LINES[j % LINES.length]; cx2.textAlign = "left"; cx2.textBaseline = "middle"; cx2.fillText(`${c.name}  ${c.y[S.k].toPrecision(4)}`, l + w + 12, t + 8 + 15 * j);
+  if (!T || !PW || !PH) return;
+  g2.setTransform(R, 0, 0, R, 0, 0); g2.fillStyle = TH.bg; g2.fillRect(0, 0, PW, PH);
+  const axes = []; S.sel.forEach((id, j) => { const c = BY[id]; let a = axes.find(a => a.unit === c.unit); if (!a) axes.push(a = { unit: c.unit, list: [] }); a.list.push([c, j]); });
+  g2.font = font(11, 500); g2.textBaseline = "middle";
+  if (!axes.length) { g2.fillStyle = TH.text; g2.textAlign = "center"; g2.fillText("Choose what to plot under Quantities", PW / 2, PH / 2); pbox = null; return; }
+  const l = AXW + 6, r = 18 + AXW * Math.max(0, axes.length - 1), t = 30, b = 36, w = PW - l - r, h = PH - t - b; if (w < 60 || h < 40) return;
+  const xs = S.gx === "t" ? T.t : T.I, [x0, x1] = range(xs), X = v => l + (v - x0) / (x1 - x0) * w;
+  pbox = { l, w, x0, x1, xs };
+  /* the horizontal axis and its grid */
+  const sx = nice(x1 - x0, Math.max(2, Math.floor(w / 90)));
+  g2.strokeStyle = TH.faint; g2.lineWidth = 1; g2.fillStyle = TH.text; g2.textAlign = "center"; g2.textBaseline = "top"; g2.beginPath();
+  for (let v = Math.ceil(x0 / sx - 1e-9) * sx; v <= x1 + sx * 1e-9; v += sx) { const u = Math.round(X(v)) + .5; g2.moveTo(u, t); g2.lineTo(u, t + h); g2.fillText(fmt(v, sx), u, t + h + 7); }
+  g2.stroke(); g2.textAlign = "right"; g2.fillText(S.gx === "t" ? "t (s)" : "I (A)", l + w, t + h + 21);
+  axes.forEach((a, k) => {
+    let lo = Infinity, hi = -Infinity; for (const [c] of a.list) { const [p, q] = range(c.y); lo = Math.min(lo, p); hi = Math.max(hi, q); }
+    if (S.zero) { if (lo > 0) lo = 0; if (hi < 0) hi = 0; }
+    const st = nice(hi - lo, Math.max(2, Math.floor(h / 44))); lo = Math.floor(lo / st + 1e-9) * st; hi = Math.ceil(hi / st - 1e-9) * st;
+    a.Y = v => t + (hi - v) / (hi - lo) * h;
+    const left = k === 0, u = left ? l : l + w + (k - 1) * AXW;
+    g2.strokeStyle = TH.text; g2.fillStyle = TH.text; g2.lineWidth = 1; g2.setLineDash(DASH[k % DASH.length]); g2.beginPath(); g2.moveTo(u + .5, t); g2.lineTo(u + .5, t + h); g2.stroke(); g2.setLineDash([]);
+    g2.textAlign = left ? "right" : "left"; g2.textBaseline = "middle"; g2.beginPath();
+    for (let i = 0, n = Math.round((hi - lo) / st); i <= n; i++) {
+      const v = lo + i * st, y = Math.round(a.Y(v)) + .5;
+      if (left) { g2.save(); g2.strokeStyle = Math.abs(v) < st * 1e-6 ? TH.ink : TH.faint; g2.beginPath(); g2.moveTo(l, y); g2.lineTo(l + w, y); g2.stroke(); g2.restore(); }
+      g2.moveTo(u, y); g2.lineTo(u + (left ? -4 : 4), y); g2.fillText(fmt(v, st), u + (left ? -7 : 7), y);
+    }
+    g2.stroke(); g2.textBaseline = "alphabetic"; g2.textAlign = left ? "left" : k === axes.length - 1 && k > 1 ? "right" : "center";
+    g2.font = font(11, 600); g2.fillText(a.unit, left ? 8 : k === axes.length - 1 && k > 1 ? PW - 6 : u + (k === 1 ? -4 : 0), t - 11, left ? w * .6 : 150); g2.font = font(11, 500);
   });
-  cx2.fillStyle = BLUE; cx2.textAlign = "left"; cx2.textBaseline = "top"; cx2.fillText(g.unit, 6, 2);
-  cx2.strokeStyle = "#000"; cx2.lineWidth = 1; cx2.beginPath(); cx2.moveTo(X(T.t[S.k]) + .5, t); cx2.lineTo(X(T.t[S.k]) + .5, t + h); cx2.stroke();
+  g2.strokeStyle = TH.text; g2.lineWidth = 1; g2.strokeRect(l + .5, t + .5, w, h);
+  /* the curves, a colour each, dashed as their axis */
+  g2.save(); g2.beginPath(); g2.rect(l, t - 2, w, h + 4); g2.clip();
+  axes.forEach((a, k) => a.list.forEach(([c, j]) => {
+    g2.strokeStyle = g2.fillStyle = TH.lines[j % TH.lines.length]; g2.lineWidth = 1.8; g2.lineJoin = "round"; g2.setLineDash(DASH[k % DASH.length]); g2.beginPath();
+    let pen = false; c.y.forEach((v, i) => { if (v === null) { pen = false; return; } pen ? g2.lineTo(X(xs[i]), a.Y(v)) : g2.moveTo(X(xs[i]), a.Y(v)); pen = true; }); g2.stroke(); g2.setLineDash([]);
+    if (S.dots) c.y.forEach((v, i) => { if (v !== null) { g2.beginPath(); g2.arc(X(xs[i]), a.Y(v), 1.9, 0, 7); g2.fill(); } });
+  }));
+  /* where the cross-section is: a line at its time, a mark on every curve */
+  const xk = Math.round(X(xs[S.k])) + .5; g2.strokeStyle = TH.mark; g2.globalAlpha = .7; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(xk, t); g2.lineTo(xk, t + h); g2.stroke(); g2.globalAlpha = 1;
+  axes.forEach(a => a.list.forEach(([c, j]) => { const v = c.y[S.k]; if (v === null) return; g2.fillStyle = TH.bg; g2.strokeStyle = TH.lines[j % TH.lines.length]; g2.lineWidth = 2; g2.beginPath(); g2.arc(X(xs[S.k]), a.Y(v), 4, 0, 7); g2.fill(); g2.stroke(); }));
+  g2.restore();
+  /* the key: every curve, its value now, its unit where there are several axes */
+  const rows = []; axes.forEach((a, k) => a.list.forEach(([c, j]) => rows.push([c, j, k, a])));
+  const lh = 16, fit = Math.max(1, Math.floor((h - 12) / lh)), shown = rows.slice(0, fit); g2.font = font(11, 500);
+  const lab = ([c, , , a]) => `${c.name}   ${c.y[S.k] === null ? "–" : c.y[S.k].toPrecision(4)}${axes.length > 1 ? " " + a.unit.split(" at ")[0] : ""}`;
+  const bw = Math.min(w - 20, 44 + Math.max(...shown.map(q => g2.measureText(lab(q)).width))), bx = l + 10, by = t + 8;
+  g2.fillStyle = `rgba(${TH.veil},.86)`; g2.strokeStyle = TH.faint; g2.beginPath(); g2.rect(bx + .5, by + .5, bw, shown.length * lh + 8); g2.fill(); g2.stroke();
+  g2.textAlign = "left"; g2.textBaseline = "middle";
+  shown.forEach((q, i) => { const y = by + 12 + i * lh, col = TH.lines[q[1] % TH.lines.length]; g2.strokeStyle = col; g2.lineWidth = 2; g2.setLineDash(DASH[q[2] % DASH.length]); g2.beginPath(); g2.moveTo(bx + 8, y); g2.lineTo(bx + 32, y); g2.stroke(); g2.setLineDash([]); g2.fillStyle = TH.text; g2.fillText(lab(q) + (i === fit - 1 && rows.length > fit ? "  …" : ""), bx + 38, y, bw - 42); });
+  logo(g2, 8, PH - 9, 13);
 }
 function seek(e) {
-  if (!pbox) return; const r = cc.getBoundingClientRect(), tt = pbox.t0 + (e.clientX - r.left - pbox.l) / pbox.w * (pbox.t1 - pbox.t0);
-  let k = 0; for (let i = 1; i < T.t.length; i++) if (Math.abs(T.t[i] - tt) < Math.abs(T.t[k] - tt)) k = i;
+  if (!pbox) return; const q = cc.getBoundingClientRect(), x = pbox.x0 + (e.clientX - q.left - pbox.l) / pbox.w * (pbox.x1 - pbox.x0);
+  let k = 0; for (let i = 1; i < pbox.xs.length; i++) if (Math.abs(pbox.xs[i] - x) < Math.abs(pbox.xs[k] - x)) k = i;
   S.k = k; frame();
 }
 let playing = null;
 function play(on) {
   if (playing) { clearInterval(playing); playing = null; }
-  if (on) { if (S.k >= T.t.length - 1) S.k = 0; playing = setInterval(() => { if (S.k >= T.t.length - 1) return play(false); S.k++; frame(); }, 90); }
+  if (on) { if (S.k >= T.t.length - 1) S.k = 0; playing = setInterval(() => { if (S.k >= T.t.length - 1) return play(false); S.k++; frame(); }, +$("speed").value); }
   $("play").innerHTML = playing ? "&#9632; Stop" : "&#9654; Play";
 }
+function picker() {                                     /* the curves by group; a click on a group's name takes or drops all of it */
+  const box = $("pick"); box.textContent = "";
+  for (const g of [...new Set(CUR.map(c => c.group))]) {
+    const mine = CUR.filter(c => c.group === g), h = document.createElement("h4"), row = document.createElement("div");
+    h.textContent = g; const u = document.createElement("small"); u.textContent = [...new Set(mine.map(c => c.unit))].join(", "); h.append(u); row.className = "row";
+    h.onclick = () => { const all = mine.every(c => S.sel.includes(c.id)); S.sel = S.sel.filter(id => !mine.some(c => c.id === id)); if (!all) S.sel.push(...mine.map(c => c.id)); picked(); };
+    for (const c of mine) { const b = document.createElement("button"); b.className = "chip" + (S.sel.includes(c.id) ? " on" : ""); b.textContent = c.name; b.onclick = () => { S.sel = S.sel.includes(c.id) ? S.sel.filter(i => i !== c.id) : [...S.sel, c.id]; picked(); }; row.append(b); }
+    box.append(h, row);
+  }
+}
+function picked() { $("count").textContent = S.sel.length; picker(); chart(); }
 
 /* ---------------------------------------------------------------- hands */
 const hands = new Map();
@@ -465,28 +589,62 @@ function menu(id, table, then) {
   $(id).value = S[id];                                /* not what the browser remembers from before */
   $(id).onchange = e => { S[id] = e.target.value; then(); };
 }
+function seg(id, then) {                                /* buttons of which one is on */
+  const set = () => { for (const b of $(id).children) b.classList.toggle("on", b.dataset.v === S[id]); };
+  for (const b of $(id).children) b.onclick = () => { S[id] = b.dataset.v; set(); then(); };
+  set();
+}
+function theme(first) {
+  TH = THEMES[S.theme]; document.body.dataset.theme = S.theme; keep("theme", S.theme);
+  S.pal = TH.pal; $("pal").value = S.pal; COLOURS = PALS[S.pal][1]; if (!first) { palette(); draw(); chart(); }
+}
+function layout() {
+  const m = $("main"); m.dataset.show = S.show; m.dataset.dir = S.dir;
+  const both = S.show === "both"; $("xs").style.flex = `${both ? S.frac : 1} 1 0`; $("gr").style.flex = `${both ? 1 - S.frac : 1} 1 0`; $("dir").innerHTML = S.dir === "rows" ? "&#8645;" : "&#8646;";
+}
 menu("yoke", YOKE, draw); menu("part", PART, () => fit());
-if (AP) { menu("aper", APER, draw); $("ga").style.display = ""; }
-menu("coil", COIL, T ? () => { $("gc").style.display = vec() ? "" : "none"; frame(); } : draw);
+if (AP) { menu("aper", APER, draw); $("ga").hidden = false; }
+menu("coil", COIL, T ? () => { $("gc").hidden = !vec(); arrowset(); frame(); } : draw);
+menu("pal", PAL, () => { COLOURS = PALS[S.pal][1]; palette(); draw(); });
+const arrowset = () => { const on = S.over === "both" || S.over === "arrows"; $("gs1").hidden = !on || !!T; $("gs2").hidden = !on || T && !vec(); };
+menu("over", OVER, () => { arrowset(); draw(); });
+seg("theme", () => theme(false));
 if (T) {
   menu("comp", COMP, frame);
-  for (const [k, g] of Object.entries(T.series)) $("graph").add(new Option(g.name, k)); $("graph").onchange = e => { S.graph = e.target.value; chart(); };
-  $("timeset").style.display = "flex"; $("plot").style.display = "block"; $("gc").style.display = vec() ? "" : "none";
+  const want = CUR.filter(c => c.group === "B3 of the magnetisation"); S.sel = (want.length ? want : CUR.slice(0, 1)).map(c => c.id);
+  $("timeset").style.display = "flex"; $("spacer").hidden = true; $("gc").hidden = !vec(); $("gauto").hidden = false;
   $("time").max = T.t.length - 1; $("time").oninput = e => { S.k = +e.target.value; frame(); };
   $("auto").onchange = e => { S.auto = e.target.checked; frame(); };
-  $("play").onclick = () => play(!playing);
+  $("play").onclick = () => play(!playing); $("speed").onchange = () => { if (playing) play(true); };
+  $("gx").onchange = e => { S.gx = e.target.value; chart(); }; $("zero").onchange = e => { S.zero = e.target.checked; chart(); }; $("dots").onchange = e => { S.dots = e.target.checked; chart(); };
+  $("gclear").onclick = () => { S.sel = []; picked(); };
+  $("pickbtn").onclick = e => { e.stopPropagation(); $("pick").classList.toggle("open"); };
+  $("pick").onclick = e => e.stopPropagation(); document.addEventListener("click", () => $("pick").classList.remove("open"));
   cc.onpointerdown = e => { cc.setPointerCapture(e.pointerId); seek(e); }; cc.onpointermove = e => { if (e.buttons) seek(e); };
-  new ResizeObserver(() => { PW = $("plot").clientWidth; PH = $("plot").clientHeight; cc.width = Math.round(PW * (window.devicePixelRatio || 1)); cc.height = Math.round(PH * (window.devicePixelRatio || 1)); chart(); }).observe($("plot"));
-}
-menu("over", OVER, () => { $("arrowset").hidden = !(S.over === "both" || S.over === "arrows"); draw(); });
-if (!Y) $("gy").style.display = "none";
-if (!(PX || PY)) $("gv").style.display = "none";
+  seg("show", layout); $("dir").onclick = () => { S.dir = S.dir === "rows" ? "cols" : "rows"; layout(); };
+  const sp = $("split"); let pulling = false;
+  sp.onpointerdown = e => { sp.setPointerCapture(e.pointerId); pulling = true; sp.classList.add("drag"); };
+  sp.onpointermove = e => { if (!pulling) return; const q = $("main").getBoundingClientRect(); S.frac = Math.min(.88, Math.max(.12, S.dir === "rows" ? (e.clientY - q.top) / q.height : (e.clientX - q.left) / q.width)); layout(); };
+  sp.onpointerup = sp.onpointercancel = () => { pulling = false; sp.classList.remove("drag"); };
+  document.addEventListener("keydown", e => {
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.id !== "time") return;
+    if (e.key === " ") { e.preventDefault(); play(!playing); }
+    else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); S.k = Math.min(T.t.length - 1, Math.max(0, S.k + (e.key === "ArrowRight" ? 1 : -1))); frame(); }
+  });
+  new ResizeObserver(() => { PW = $("plot").clientWidth; PH = $("plot").clientHeight; const q = window.devicePixelRatio || 1; cc.width = Math.round(PW * q); cc.height = Math.round(PH * q); chart(); }).observe($("plot"));
+  $("gpng").onclick = () => { chart(); cc.toBlob(b => save(b, "_graph")); };
+  picked();
+} else { for (const id of ["show", "dir"]) $(id).hidden = true; }
+arrowset(); layout(); theme(true);
+if (!Y) $("gy").hidden = true;
+if (!(PX || PY)) $("gv").hidden = true;
 for (const id of ["space", "size"]) $(id).oninput = draw;
 $("fit").onclick = () => fit(); $("fitcoil").onclick = () => fit("coil");
+function save(b, tag) { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = (D.title || "roxie_ai").replace(/[^\w-]+/g, "_").slice(0, 60) + tag + ".png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 $("png").onclick = () => {
   render(); const c = document.createElement("canvas"); c.width = ink.width; c.height = ink.height; const k = c.getContext("2d");
-  k.fillStyle = "#fff"; k.fillRect(0, 0, c.width, c.height); if (gl) k.drawImage(glc, 0, 0); k.drawImage(ink, 0, 0);
-  c.toBlob(b => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = (D.title || "roxie_ai").replace(/[^\w-]+/g, "_").slice(0, 60) + ".png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); });
+  k.fillStyle = TH.bg; k.fillRect(0, 0, c.width, c.height); if (gl) k.drawImage(glc, 0, 0); k.drawImage(ink, 0, 0);
+  c.toBlob(b => save(b, ""));
 };
 $("note").textContent = D.note + (gl ? "" : " — this browser has no WebGL: no colours");
 if (D.title) document.title = D.title + " – ROXIEai";

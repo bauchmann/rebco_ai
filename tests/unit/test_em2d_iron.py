@@ -666,3 +666,30 @@ def test_iron_pieces_that_touch_are_refused_or_welded():
     c = axi_torus_mesh(3.0, 3.5, -1.5, 1.5, nr=3, nz=12)
     apart, plain = IronMesh.merge([a, c], weld=True), IronMesh.merge([a, c])
     assert np.array_equal(apart.p, plain.p) and np.array_equal(apart.tri, plain.tri) and np.array_equal(apart.iface, plain.iface)
+
+
+def test_bordered_factorisation_against_a_dense_solve():
+    """The iron's Jacobian [[J, Mq], [BA, V]] factorised in the order of its shape (a band, then the dense boundary
+    block) solves as numpy does, for one right-hand side and for several, on a matrix with a dense, nonsymmetric V.
+    Tolerance: 1e-10 relative, the conditioning of this small system (1e4) times round-off with margin."""
+    import scipy.sparse as sp
+
+    from rebco_ai.em2d.iron import _BorderedLU
+
+    rng = np.random.default_rng(3)
+    n, nb = 60, 9
+    L = sp.diags([-1.0, 2.2, -1.0], [-1, 0, 1], shape=(n, n)).tolil()
+    L[0, n - 1] = L[n - 1, 0] = -0.3  # not a pure band
+    J = sp.csr_matrix(L)
+    G = np.zeros(n, bool)
+    G[[3, 17, 18, 40, 59]] = True  # the unknowns the boundary elements touch, anywhere in the numbering
+    Mq = sp.csr_matrix((rng.normal(size=(5, nb)).ravel(), (np.repeat(np.flatnonzero(G), nb), np.tile(np.arange(nb), 5))), shape=(n, nb))
+    BA = sp.csr_matrix((rng.normal(size=(nb, 5)).ravel(), (np.repeat(np.arange(nb), 5), np.tile(np.flatnonzero(G), nb))), shape=(nb, n))
+    V = rng.normal(size=(nb, nb)) + 4.0 * np.eye(nb)
+    order = _BorderedLU.ordering(J, G)
+    assert sorted(order) == list(range(n)) and set(order[-5:]) == set(np.flatnonzero(G))
+    lu = _BorderedLU(J, Mq, BA, V, order)
+    full = np.block([[J.toarray(), Mq.toarray()], [BA.toarray(), V]])
+    for b in (rng.normal(size=n + nb), rng.normal(size=(n + nb, 4))):
+        x = lu.solve(b)
+        assert np.abs(x - np.linalg.solve(full, b)).max() < 1e-10 * np.abs(x).max()

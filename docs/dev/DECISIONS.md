@@ -1125,3 +1125,11 @@ Added the same night, on the owner's instruction to go on without stopping for f
   `docs/dev/LTS_DYNAMICS.md`); the good-field-region plot; quench (LTS heat capacities from a citable source, turns as
   heat-conduction blocks with the polyimide resolved through its thickness, the extruded model first, then 3D); a CLIQ
   discharge of an LHC dipole from E. Ravaioli's thesis as the test of circuit, coupling currents and quench together.
+- **Addendum 2026-12-18, the owner's review of the night's work.** (a) The pages (`roxie.view`): cross-section and
+  graphs are two panes that are shown together or alone, with a divider to drag; each has its own controls in a
+  present-day style, no ROXIE blue in the controls; the logo is ROXIE with "ai" as a subscript; field arrows are heads
+  without a line, as ROXIE draws them in a coil; a second, dark look with other colours next to the classic one;
+  graphs take any number of quantities at once with an axis per unit (left, right, then further ones on the right) and
+  time or current as the abscissa (ROXIE's classical graphs: multipoles against excitation, LHC Project Report 446).
+  (b) Material data for quench: from G. Manfreda's Internal Note 2011-24, the formulas from ROXIE's Fortran, where the
+  note's misprints are corrected. (c) Quench is not started before its plan is agreed with the owner.
