@@ -63,9 +63,15 @@ def test_the_yoke_in_the_loop(coil):
     mm, ii = st["m_if"], st["i"]
     dm, di = 1e-2 * np.abs(mm).max() * rng.normal(size=mm.shape), 1e-2 * np.abs(ii).max() * rng.normal(size=ii.shape)
     ic.solve(1.0, mm, ii)
+    aged, _ = ic.tangent(dm, di)  # from the factorisation the iron has kept through the run
+    ic.refresh()
     tB, tA = ic.tangent(dm, di)
     (B1, A1), (B2, A2) = ic.solve(1.0, mm + dm, ii + di), ic.solve(1.0, mm - dm, ii - di)
     assert np.abs(tB - 0.5 * (B1 - B2)).max() < 1e-2 * np.abs(tB).max()
+    # the kept factorisation is only the preconditioner of the iron's own solves and the quasi-tangent of the strands'
+    # Newton: within 15 % here (5 % measured), which costs iterations, not accuracy
+    assert np.abs(aged - tB).max() < 0.15 * np.abs(tB).max()
+    assert ic.chord > 5 * ic.full  # the iron is corrected with the factorisation it has; its own damped Newton is the exception
     assert np.abs(tA - 0.5 * (A1 - A2)).max() < 1e-2 * np.abs(tA).max()
 
 

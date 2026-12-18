@@ -1133,3 +1133,20 @@ Added the same night, on the owner's instruction to go on without stopping for f
   time or current as the abscissa (ROXIE's classical graphs: multipoles against excitation, LHC Project Report 446).
   (b) Material data for quench: from G. Manfreda's Internal Note 2011-24, the formulas from ROXIE's Fortran, where the
   note's misprints are corrected. (c) Quench is not started before its plan is agreed with the owner.
+- **Addendum 2026-12-18, evening: the owner on the pages, on speed and on quench.** (a) The pages take the shape of a
+  modelling program: a tree of results on the left (cross-section plots with coil, yoke, aperture and overlay; graphs
+  with axes and curves), the settings of the chosen node next to it, and the display, where plots share the space as
+  tabs, top and bottom, or left and right. The pictures look exactly like ROXIE's, so that its community recognises
+  them: the nineteen colours, blue ink, scales whose boxes keep their shape, graphs in black without an inner grid (a
+  grid is an option), field vectors over the cross-section with their line and vectors inside a coil as heads only.
+  Scale limits, the place of the scales, titles, axis names and names in the key can be set. No coloured controls; the
+  dark look is set aside for now. (b) "2D should take no time at all": speed of the 2D models is a goal in itself.
+  (c) Quench in three steps. First purely 2D, like LEDET: an external circuit, quench heaters (a steel strip behind an
+  insulation sheet, as in ROXIE's quench input), energy extraction, CLIQ and ESC; thought of as one element of a 3D
+  model, so that extruding it is natural, and coupled to the 2D field and magnetisation model. Second, propagation
+  along the magnet in the extruded model, for detection thresholds and times; the 2D coupling losses may be applied
+  wherever the coil has not quenched yet. Third, a closed 3D coil, which needs 3D persistent, interfilament and
+  interstrand currents by an inexpensive homogenisation. (d) Material data: every source ROXIE offers, the choice read
+  from the quench table of the ROXIE input where there is one; NIST as the default otherwise. (e) Time stepping of at
+  least second order with step control throughout; p- or hp-adaptivity matters for the extruded and the 3D models.
+

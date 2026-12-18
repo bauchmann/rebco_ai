@@ -532,6 +532,7 @@ class Iron:
         self.gidx[self.gnodes] = np.arange(self.NG)
         self._I = np.repeat(tri, 3, axis=1).ravel()
         self._J = np.tile(tri, (1, 3)).ravel()
+        self._pattern = None
         # coupling FEM <- q: nu0 int_e N_i ds
         e1, e2 = m.iface[:, 0], m.iface[:, 1]
         self.Mq = sp.csr_matrix((np.concatenate([0.5 * m.L, 0.5 * m.L]) * NU0, (np.concatenate([e1, e2]), np.concatenate([np.arange(Nb)] * 2))), shape=(Np, Nb))
@@ -663,7 +664,11 @@ class Iron:
         Np = len(self.mesh.p)
         r = np.zeros(Np)
         np.add.at(r, self.mesh.tri, np.einsum("tkl,tl->tk", Kloc, At))
-        Jm = sp.csr_matrix((Jloc.ravel(), (self._I, self._J)), shape=(Np, Np))
+        if self._pattern is None:  # the sparsity of the tangent is the mesh's: found once, then only the values are summed
+            uniq, inv = np.unique(self._I.astype(np.int64) * Np + self._J, return_inverse=True)
+            self._pattern = (inv.ravel(), (uniq % Np).astype(np.int32), np.searchsorted(uniq // Np, np.arange(Np + 1)).astype(np.int32))
+        inv, cols, ptr = self._pattern
+        Jm = sp.csr_matrix((np.bincount(inv, weights=Jloc.ravel(), minlength=len(cols)), cols, ptr), shape=(Np, Np))
         return r, Jm, gA, nu, b2
 
     # ----------------------------------------------------------------------------- solve
@@ -723,13 +728,7 @@ class Iron:
             f0 = np.sqrt(r1 @ r1 + r2 @ r2)
             for it in range(maxit if damp else min(plain, maxit)):
                 nit += 1
-                J11 = (self.TT @ Jm @ self.T) if tied else Jm[fr][:, fr]
-                if self._order is None:  # the unknowns the boundary elements touch go last
-                    G = np.zeros(nf, bool)
-                    G[np.unique(self._BAf.nonzero()[1])] = True
-                    G[np.unique(sp.csr_matrix(self._Mqf).nonzero()[0])] = True
-                    self._order = _BorderedLU.ordering(J11, G)
-                lu = _BorderedLU(J11, self._Mqf, self._BAf, self._Vs, self._order)
+                lu = self.factorise(Jm)
                 d = -lu.solve(np.concatenate([r1, r2]))
                 lam = 1.0
                 for ls in range(10):
@@ -756,6 +755,17 @@ class Iron:
         self.stats["newton"] += it + 1
         self.stats["unconverged"] += not converged
         return dict(A=A, q=q, c=0.0, As=As, nu=nus[0], nu_across=nus[1], b2=b2, lu=lu, its=it + 1, converged=converged, magnet=float(magnet))
+
+    def factorise(self, Jm):
+        """The factorisation of the Jacobian of ``solve`` for the FEM tangent ``Jm`` (of ``_fem``, all nodes): an object
+        with ``solve``. For callers that iterate on a state of ``solve`` themselves (``em2d.strands.IronCoupling``)."""
+        J11 = (self.TT @ Jm @ self.T) if self.tie is not None else Jm[self.free][:, self.free]
+        if self._order is None:  # the unknowns the boundary elements touch go last
+            G = np.zeros(self.nf, bool)
+            G[np.unique(self._BAf.nonzero()[1])] = True
+            G[np.unique(sp.csr_matrix(self._Mqf).nonzero()[0])] = True
+            self._order = _BorderedLU.ordering(J11, G)
+        return _BorderedLU(J11, self._Mqf, self._BAf, self._Vs, self._order)
 
     # ----------------------------------------------------------------------------- outputs
     def Ar_sheets(self, st):

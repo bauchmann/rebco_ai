@@ -95,7 +95,7 @@ def test_transient_page(tmp_path):
     C0 = np.asarray(sd.coil.harmonics(0.017, 0.0, 0.0, 7))
     tot = C0 * out[7]["I"] / sd.I0 + sum(sd.harmonics(out[7], 0.017, 7).values())
     assert abs(by["b3"]["y"][7] - 1e4 * tot[2].real / tot[0].real) < 1e-9 * abs(by["b3"]["y"][7]) + 1e-12
-    assert 'id="split"' in page and "Aurora" in page and "ROXIE<sub>ai</sub>" in page  # two panes, a second look, the logo
+    assert 'id="tree"' in page and 'id="props"' in page and "ROXIE<sub>ai</sub>" in page  # tree, settings, the logo
 
 
 def test_field_quality_of_the_aperture(tmp_path):

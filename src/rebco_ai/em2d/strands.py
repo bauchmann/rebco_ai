@@ -38,6 +38,7 @@ together. Losses are booked per step from the step's own state (first order, as 
 """
 
 import numpy as np
+import scipy.sparse.linalg as spla
 from scipy.linalg import lu_factor, lu_solve
 
 from ..kernels.log2d import Images
@@ -263,7 +264,8 @@ class IronCoupling:
         self._G = iron._rep_matrices_grad(x, y)
         self._R = iron._rep_values(x, y)
         self._A0 = iron.S @ self.K0  # the transport current's potential at the iron, per unit factor
-        self.state, self.chord, self.full, self.chord_max = None, 0, 0, 8
+        self.state, self.chord, self.full, self.chord_max = None, 0, 0, 12
+        self.gmres, self.refactored, self.stale = 0, 0, 12
 
     def _back(self, q, Ag):
         (Gqx, Gqy), (GAx, GAy) = self._G
@@ -271,12 +273,14 @@ class IronCoupling:
 
     def solve(self, factor, m, i):
         """(B (N, 2), A_z (N,)) of the iron's reaction at the strands, the transport current at ``factor``.
-        From a state already solved the iron is corrected with the factorisation it has (a chord iteration: one
-        assembly and one back-substitution each, counted in ``chord``); only where that does not converge in
-        ``chord_max`` iterations is the iron solved afresh, with new factorisations (counted in ``full``)."""
+        From a state already solved the iron is corrected by Newton's method with its exact Jacobian, each iteration
+        one assembly and one GMRES solve preconditioned with the factorisation the iron has (``gmres`` counts the
+        iterations, ``chord`` the Newton iterations). That factorisation is renewed only when it has aged: when a
+        solve took more than ``stale`` GMRES iterations (``refactored`` counts). Only where this does not converge
+        is the iron solved afresh by its own damped Newton (``full``)."""
         fe = self.iron
         A_ext = self.Cm @ m.ravel() + self.Ci @ i
-        st = self._chord(factor * self._A0 + A_ext) if self.state is not None and fe.tie is None else None
+        st = self._newton(factor * self._A0 + A_ext) if self.state is not None and fe.tie is None else None
         if st is None:
             st = fe.solve(factor * self.K0, warm=self.state, A_ext_coll=A_ext)
             self.full += 1
@@ -285,20 +289,46 @@ class IronCoupling:
         self.state = st
         return self._back(st["q"], st["A"][fe.gnodes])
 
-    def _chord(self, As):
+    def _newton(self, As):
         fe, old = self.iron, self.state
         A, q, lu = old["A"].copy(), old["q"].copy(), old["lu"]
+        nf, Nb, fr = fe.nf, fe.Nb, fe.free
         scale = max(float(np.abs(As).max()), 1e-30)
+        worst = 0
+        floor = 1e-12 * scale / MU0 * np.sqrt(nf + Nb)  # absolute, of the sources: near convergence a relative target is below round-off
         for _ in range(self.chord_max):
-            r, _, _, nu, b2 = fe._fem(A)
-            d = -lu.solve(np.concatenate([(r - fe.fpm + fe.Mq @ q)[fe.free], (fe.BA @ A[fe.gnodes] - fe.V @ q - As) / MU0]))
-            A[fe.free] += d[: fe.nf]
-            q += d[fe.nf : fe.nf + fe.Nb]
+            r, Jm, _, nu, b2 = fe._fem(A)
+            rhs = np.concatenate([(r - fe.fpm + fe.Mq @ q)[fr], (fe.BA @ A[fe.gnodes] - fe.V @ q - As) / MU0])
+            J = Jm[fr][:, fr]
+            # preconditioned from the right, so that GMRES measures the true residual (from the left scipy stops on the
+            # preconditioned one, whose units are a potential's, and then reports failure on the true one)
+            def op(y, J=J, lu=lu):
+                v = lu.solve(y)
+                return np.concatenate([J @ v[:nf] + fe._Mqf @ v[nf:], fe._BAf @ v[:nf] + fe._Vs @ v[nf:]])
+
+            count = []
+            y, info = spla.gmres(spla.LinearOperator((nf + Nb, nf + Nb), matvec=op, dtype=float), -rhs, rtol=1e-8, atol=floor, restart=60, maxiter=1, callback=count.append, callback_type="pr_norm")
+            d = lu.solve(y)
+            self.gmres += len(count)
+            worst = max(worst, len(count))
+            if info != 0:
+                return None
+            A[fr] += d[:nf]
+            q += d[nf:]
             self.chord += 1
-            if np.abs(d[: fe.nf]).max() < fe.tol * scale:
-                r, _, _, nu, b2 = fe._fem(A)
-                return {**old, "A": A, "q": q, "As": As, "nu": nu, "nu_across": fe._nu_across, "b2": b2}
+            if np.abs(d[:nf]).max() < fe.tol * scale:
+                r, Jm, _, nu, b2 = fe._fem(A)
+                if worst > self.stale:  # the factorisation has aged: a new one, at this state, for the solves to come
+                    lu = fe.factorise(Jm)
+                    self.refactored += 1
+                return {**old, "A": A, "q": q, "As": As, "nu": nu, "nu_across": fe._nu_across, "b2": b2, "lu": lu}
         return None
+
+    def refresh(self):
+        """A new factorisation at the state the iron is in: ``tangent`` is then exact (it is otherwise the tangent of the
+        state the factorisation was made at, which the solves keep within ``stale`` GMRES iterations of the present one)."""
+        self.state["lu"] = self.iron.factorise(self.iron._fem(self.state["A"])[1])
+        self.refactored += 1
 
     def tangent(self, dm, di, dfactor=0.0):
         fe = self.iron
