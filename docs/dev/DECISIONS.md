@@ -1150,3 +1150,11 @@ Added the same night, on the owner's instruction to go on without stopping for f
   from the quench table of the ROXIE input where there is one; NIST as the default otherwise. (e) Time stepping of at
   least second order with step control throughout; p- or hp-adaptivity matters for the extruded and the 3D models.
 
+- **Addendum 2026-12-18, night: more on the pages, and the electrical connection.** Graphs are square as ROXIE's; every
+  feature of a cross-section plot has its own switch in the tree; all scales stay on screen, in the corners; the
+  aperture plot is ROXIE's good-field region (IRIS): coloured only below a limit in units of 1e-4, in its actual shape;
+  the layout choice is icons, not words. The electrical order of the turns is taken from the input by ROXIE's own rule
+  (`RoxieCoil.electrical_order`: block groups in the LAYER table's order, a negative number of conductors turns a group
+  round, every conductor followed by its return) and shown as a coil quantity, because quench voltages depend on it and
+  it is not obvious from the geometry. ROXIE's full list of plot options is in the private notes
+  (`quench_notes/PLOT_OPTIONS.md`); the pages offer those the static model has.

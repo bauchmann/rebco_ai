@@ -99,3 +99,32 @@ def test_what_is_not_read_is_named_or_refused(tmp_path):
     other.write_text(cad.read_text().replace("FITA       1 ", "FITA       9 "))
     with pytest.raises(RoxieNotSupported, match="type 9"):
         read_cadata(other)
+
+
+def test_electrical_order_of_one_coil_groups(tmp_path):
+    """ROXIE's winding rule on an invented dipole coil in two block groups typed "one coil": the groups follow the LAYER
+    table's rows, the blocks their numbers, every conductor is followed by its return on the other side of the pole, and
+    a negative number of conductors in a block turns its whole group round. The rule was read from ROXIE's source and
+    reproduces the connection plot ROXIE itself wrote for an LHC main dipole (24 blocks, 320 conductors; private data)."""
+    import warnings
+
+    text = (DATA / "yoke.data").read_text()
+    text = text.replace("    3     1     8 ", "    3     1    -8 ").replace("LAYER 1\n      1     2     1 1 2 3 /", "LAYER 2\n      1     2     2 3 /\n      2     2     2 1 2 /")
+    assert "-8" in text and "LAYER 2" in text
+    (tmp_path / "w.data").write_text(text)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(tmp_path / "w.data", DATA / "invented.cadata", jc_data="raw")
+    assert len(coil.turns) == 44 and coil.primary == 22 and coil.winding["reversed"] == [3]
+    order, sign = coil.electrical_order()
+    assert sorted(order) == list(range(44))
+    go, back = order[::2], order[1::2]
+    assert list(go) == [*range(21, 13, -1), *range(14)]  # group 1 is block 3, from its last conductor; then blocks 1 and 2
+    assert np.all(back - go == 22) and np.all(sign[::2] == 1.0) and np.all(sign[1::2] == -1.0)
+    c = np.array([coil.turns[k].corners().mean(axis=0) for k in order])
+    assert np.abs(c[1::2, 0] + c[::2, 0]).max() < 1e-12 and np.abs(c[1::2, 1] - c[::2, 1]).max() < 1e-12  # the return: mirrored in x
+    # the geometry does not depend on the sign of the number of conductors
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        plain = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    assert np.allclose(plain.turns[21].corners(), coil.turns[21].corners(), atol=1e-15)

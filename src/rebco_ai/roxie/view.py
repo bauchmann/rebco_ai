@@ -128,12 +128,15 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_re
     d = _field(magnet, coil, centre[:, 0], centre[:, 1], yoke, 0.5 * np.sqrt(area.min()))
     d = d / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-30)[:, None]
     Bx, By = g["B"] * d[:, 0], g["B"] * d[:, 1]
+    place = np.empty(len(coil.turns))  # where the current passes each conductor: 1 first (``RoxieCoil.electrical_order``)
+    place[coil.electrical_order()[0]] = 1.0 + np.arange(len(coil.turns))
     fields = [("B", "Flux density |B|", "|B|  (T)", g["B"]), ("Bx", "Flux density Bx", "Bx  (T)", Bx), ("By", "Flux density By", "By  (T)", By),
               ("J", "Current density J", "J (A/mm\u00b2)", 1e-6 * cur / area), ("Jsc", "J in superconductor", "J-Sc (A/mm\u00b2)", 1e-6 * np.sign(cur) * g["J"]),
               ("margin", "Load-line margin", "Margin to quench (%)", 100.0 * g["margin"]), ("dT", "Temperature margin", "Temperature margin (K)", g["dT"]),
               ("Fx", "Force Fx per strand", "Fx (N/m)", -cur * By), ("Fy", "Force Fy per strand", "Fy (N/m)", cur * Bx),
               ("F", "Force |F| per strand", "|F| (N/m)", np.abs(cur) * g["B"]), ("I", "Current per strand", "I (A)", cur),
-              ("blockno", "Block number", "Block number", np.asarray(blk, float)), ("turnno", "Conductor number", "Conductor number", turn + 1.0)]  # fmt: skip
+              ("blockno", "Block number", "Block number", np.asarray(blk, float)), ("turnno", "Conductor number", "Conductor number", turn + 1.0),
+              ("order", "Electrical order", "Position in series", place[turn])]  # fmt: skip
     data["coil"]["fields"] = [[k, name, label] for k, name, label, _ in fields]
     data["coil"].update({k: _pack(v, "<f4") for k, _, _, v in fields})
     data["aper"] = _aperture(magnet, inside, px, R_ref)

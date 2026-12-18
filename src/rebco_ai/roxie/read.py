@@ -105,6 +105,7 @@ class RoxieCoil:
     lself: bool = False  # the input's LSELF: the strands' self field
     iron_options: dict = field(default_factory=dict)  # scale (m per unit of the .iron file), mirror_x, mirror_y, design
     title: str = ""
+    winding: dict = field(default_factory=dict)  # layers: the blocks of every block group, in the LAYER table's order; reversed: the blocks with a negative number of conductors; copies: {block: copies the symmetry made}; rrr
 
     def strands(self, primary=False):
         """Positions (k, 2) in m, currents (A) and block numbers of the line currents, turn by turn; primary: of the
@@ -136,6 +137,48 @@ class RoxieCoil:
         factor 1), ``I0`` (the largest block current of the input: ``linkage`` is per ampere of that times the factor),
         ``block``, ``turn`` and ``per_point`` (strands per point)."""
         return _dynamics(self, self.turns, None, current, **kw)
+
+    def electrical_order(self):
+        """(order, direction): the turns of the cross-section in the order the current passes them, as indices into
+        ``turns``, and the sign of the current in each. ROXIE's rule (its TOPO_UPDATE, what LTOPO switches on):
+
+          * the block groups follow each other in the order of the LAYER table's rows;
+          * inside a group the blocks follow their numbers, and inside a block the conductors their order from the
+            positioning angle on; a negative number of conductors in ANY block of the group turns both orders round
+            for the whole group (the coil is then wound from the other end);
+          * every conductor of the input (the go half of a turn) is followed by its copies under the group's symmetry
+            (for a dipole coil typed "one coil": the return half on the other side of the pole).
+
+        ROXIE defines this only for groups typed "none" or "one coil" and stops on "all"; for those the same rule is
+        applied here, the copies in the symmetry's order, which is one of several possible connections. Blocks in
+        no group come last, in the order of their numbers."""
+        w = self.winding
+        lay, rev, ncopy = w.get("layers", []), set(w.get("reversed", ())), w.get("copies", {})
+        blocks = sorted(self.current)
+        first, start = {}, 0
+        for b in blocks:  # the input's turns come block by block, then the copies block by block, copy by copy
+            n = sum(1 for t in self.turns[: self.primary] if t.group == b)
+            first[b] = (start, n)
+            start += n
+        copy0, start = {}, self.primary
+        for b in blocks:
+            copy0[b] = start
+            start += ncopy.get(b, 0) * first[b][1]
+        groups = [list(g) for g in lay] + [[b] for b in blocks if not any(b in g for g in lay)]
+        order, sign = [], []
+        for g in groups:
+            back = any(b in rev for b in g)
+            for b in sorted(g, reverse=back):
+                k0, n = first[b]
+                s0 = 1.0 if self.current[b] >= 0 else -1.0
+                for j in range(n - 1, -1, -1) if back else range(n):
+                    order.append(k0 + j)
+                    sign.append(s0)
+                    for c in range(ncopy.get(b, 0)):
+                        k = copy0[b] + c * n + j
+                        order.append(k)
+                        sign.append(s0 * self.turns[k].sign)
+        return np.array(order, int), np.array(sign)
 
     def harmonics(self, R_ref, x0=0.0, y0=0.0, nmax=20):
         """B_n + i A_n (T) about (x0, y0) of the coil alone."""
@@ -409,13 +452,18 @@ def read_coil(data, cadata, jc_data="not stated", correction=None):
         if f.options.get(k):
             raise RoxieNotSupported(f"{what} ({k}=T)")
     not_read = sorted({what for k, what in _OUTSIDE.items() if f.options.get(k)})
-    if rows("BLOCKOPTION"):
-        raise RoxieNotSupported("block options (BLOCKOPTION)")
-
     cold = 1.0  # what is left of every length of the coil after cool-down
+    for o in rows("BLOCKOPTION"):
+        if o["string"] == "CONTR" and not np.any(np.atleast_1d(o["block"])):  # the contraction of every block, as the design variable DCONT
+            cold = 1.0 - float(o["value"])
+        else:
+            raise RoxieNotSupported(f"block option {o['string']} of block {o['block']} (only CONTR of all blocks)")
+    rrr = None
     for d in rows("DESIGN"):
         if d["string"] == "DCONT":
             cold = 1.0 - float(d["xs"])
+        elif d["string"] == "RRR":  # of the copper, for quench and for the magnetoresistance in the transient effects
+            rrr = float(d["xs"])
         elif d["string"] == "DCCONT":
             not_read.append("contraction of the iron (DCCONT)")
         else:
@@ -435,7 +483,7 @@ def read_coil(data, cadata, jc_data="not stated", correction=None):
     for lay in rows("LAYER") if f.options.get("LAYER") else []:
         for b in lay["blocks"]:
             group[b] = lay
-    first, copies = [], []
+    first, copies, ncopy = [], [], {}
     for no, b in blocks.items():
         if int(b.get("type", 1)) != 1:
             raise RoxieNotSupported(f"block {no} is of type {b['type']}: only cos-theta blocks (1) are read")
@@ -445,7 +493,7 @@ def read_coil(data, cadata, jc_data="not stated", correction=None):
             lost = 2.0 * (1.0 - cold)  # of the insulation on both sides, taken from the bare cable
             c = CableEnvelope(cold * c.width - lost * c.ins_width, cold * c.t_inner - lost * c.ins_thick, cold * c.t_outer - lost * c.ins_thick, c.ins_width, c.ins_thick)
             phi = _cold_start(r, cold, phi, alpha)
-        turns = cos_theta_block(c, int(b["nco"]), cold * r, phi, alpha, group=no)
+        turns = cos_theta_block(c, abs(int(b["nco"])), cold * r, phi, alpha, group=no)  # a negative number only turns the winding's order round
         if int(b["imag"]) == 1:
             turns = [t.mapped((1.0, 0.0, 0.0, -1.0, 1.0)) for t in turns]
         lay = group.get(no, dict(no=None, symm=0, typexy=0))
@@ -454,13 +502,16 @@ def read_coil(data, cadata, jc_data="not stated", correction=None):
             maps = Images().maps
         elif kind == 1 and symm in (2, 4, 6, 8, 10, 12):
             maps = Images.sector(symm, mirror=1).maps
+        elif kind == 2 and symm == 2:  # one coil of a dipole: the return on the other side of the pole, the current reversed
+            maps = [Images().maps[0], (-1.0, 0.0, 0.0, 1.0, -1.0)]
         else:
-            raise RoxieNotSupported(f"block group {lay['no']} with symmetry {symm}, type {kind} (only multipoles 2 to 12, 'all' or 'none')")
+            raise RoxieNotSupported(f"block group {lay['no']} with symmetry {symm}, type {kind} (only multipoles 2 to 12 typed 'all' or 'none', and 'one coil' of a dipole)")
         a = np.radians(b["turn"])  # a block is turned after the symmetry has copied it
         rot = (np.cos(a), -np.sin(a), np.sin(a), np.cos(a), 1.0)
         for k, m in enumerate(maps):
             moved = [t.mapped(m).mapped(rot).shifted(*shift.get(lay["no"], (0.0, 0.0))) for t in turns]
             (first if k == 0 else copies).extend(moved)
+        ncopy[no] = len(maps) - 1
     iron = dict(scale=1.0, mirror_x=0, mirror_y=0, design={})
     for io in rows("IRONYOKEOPTIONS"):
         if int(io["symtype"]) not in (0, 1) and (f.options.get("LIRON") or f.options.get("LBEMFEM")):
@@ -468,4 +519,5 @@ def read_coil(data, cadata, jc_data="not stated", correction=None):
         plane = {1: 0, 2: 1, 3: -1}  # none; tangential H = 0: the potential is even; normal B = 0: it is odd
         iron.update(scale=1e-3 if int(io["scale"]) == 1 else 1.0, mirror_x=plane[int(io["yzplane"])], mirror_y=plane[int(io["zxplane"])])
     return RoxieCoil(first + copies, len(first), {no: float(b["current"]) for no, b in blocks.items()}, {no: (int(b["n1"]), int(b["n2"])) for no, b in blocks.items()},
-                     {no: cond[b["condname"]] for no, b in blocks.items()}, sorted(set(not_read)), bool(f.options.get("LSELF")), iron, (f.comment or "").strip())  # fmt: skip
+                     {no: cond[b["condname"]] for no, b in blocks.items()}, sorted(set(not_read)), bool(f.options.get("LSELF")), iron, (f.comment or "").strip(),
+                     dict(layers=[list(lay["blocks"]) for lay in rows("LAYER")] if f.options.get("LAYER") else [], reversed=[no for no, b in blocks.items() if int(b["nco"]) < 0], copies=ncopy, rrr=rrr))  # fmt: skip
