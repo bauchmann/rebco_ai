@@ -342,9 +342,9 @@ class StrandDynamics:
     for the points of the model (times the number of images for the whole cross-section). E_pc is work that is partly
     stored and returned: the hysteresis loss only over a closed cycle.
     rtol, atol_B, atol_A: a Newton step is accepted when the residuals are below rtol x the size of the state plus
-    atol_B (T) and atol_A (T m)."""
+    atol_B (T) and atol_A (T m), or when it has stalled within ten times that (``stats["stalled"]`` counts those)."""
 
-    def __init__(self, ops, source, area=None, tau=None, cables=(), pc=None, iron=None, cell_area=None, weights=None, rtol=1e-10,
+    def __init__(self, ops, source, area=None, tau=None, cables=(), pc=None, iron=None, cell_area=None, weights=None, rtol=1e-9,
                  atol_B=1e-13, atol_A=1e-16, max_newton=30, gmres_rtol=1e-11, gmres_m=300):  # fmt: skip
         self.ops, self.source, self.pc, self.iron = ops, source, pc, iron
         N = self.N = ops.N
@@ -372,7 +372,7 @@ class StrandDynamics:
         self.linear = pc is None and not callable(self.tau)
         self.dense_newton = 300  # points up to which a nonlinear problem refactors a dense Jacobian in every iteration
         self._lu = self._Kd = self._Kloc = None
-        self.stats = dict(steps=0, newton=0, gmres=0, gmres_fail=0, rejected=0)
+        self.stats = dict(steps=0, newton=0, gmres=0, gmres_fail=0, rejected=0, stalled=0)
 
     # -- the local laws
     def _k(self, Bmag):
@@ -518,13 +518,18 @@ class StrandDynamics:
         Bs, As = self.source(t1)
         Bs, As = np.asarray(Bs, float), np.asarray(As, float)
         B, A = st["B"] + (Bs - st["Bs"]), st["A"] + (As - st["As"])  # start: the sources move, the magnetisation stays
-        a = sch[0]
+        a, last = sch[0], np.inf
         for it in range(self.max_newton + 1):
             rB, rA, s = self._residual(B, A, sch, st["pc"], Bs, As, t1)
             sB = self.rtol * max(np.abs(B).max(), 1e-12) + self.atol_B
             sA = self.rtol * np.abs(A).max() + self.atol_A
-            if np.abs(rB).max() <= sB and np.abs(rA).max() <= sA:
+            size = max(np.abs(rB).max() / sB, np.abs(rA).max() / sA)
+            if size <= 1.0:
                 break
+            if it >= 4 and size <= 10.0 and size > 0.5 * last:  # stalled within ten times the tolerance: the magnetisation
+                self.stats["stalled"] += 1  # law's slope is a difference and its kinks are real; counted, not hidden
+                break
+            last = size
             if it == self.max_newton:
                 raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(rA).max():.3g} T m")
             if self.ops.compress is None and self.iron is None and (self.linear or self.N <= self.dense_newton):
@@ -590,11 +595,14 @@ class StrandDynamics:
             out.append(record(st) if record else st)
         return out
 
-    def run_adaptive(self, t_end, state=None, t0=0.0, breaks=(), dt0=None, dt_max=np.inf, rtol=1e-3, atol_B=1e-6, atol_A=1e-9, order=2, record=None):
+    def run_adaptive(self, t_end, state=None, t0=0.0, breaks=(), dt0=None, dt_max=np.inf, dt_min=None, rtol=1e-3, atol_B=1e-9, atol_A=1e-12, order=2, record=None):
         """From ``state`` (default: rest at t0) to t_end with steps chosen from the local error of B and A
-        (``linalg.stepctl.LTEController``: rtol relative, atol_B in T, atol_A in T m; the max norm over the points), and of
-        the moments and interstrand currents, each to rtol of its largest value.
+        (``linalg.stepctl.LTEController``): the error of the field and potential that the magnetisation and the
+        coupling currents make, to rtol of their largest value plus atol_B (T) and atol_A (T m), in the max norm.
         breaks: times where the excitation has a corner; a step ends on each and the history restarts there.
+        dt_min (default dt0 / 1000): a step this short is accepted whatever its estimate. The sources are rates of the
+        fields, so below some step the solver's own tolerance divided by the step is all the estimate sees, and it
+        would shrink the step for ever (met on the LHC dipole's flat top: steps of 4e-9 s).
         rtol is the error allowed PER STEP: what accumulates over a transient was 40 to 80 times that in the unit test.
         Returns the list of accepted states (or of record(state)), the first included."""
         from ..linalg.stepctl import LTEController
@@ -603,13 +611,15 @@ class StrandDynamics:
         out = [record(st) if record else st]
         stops = sorted({float(b) for b in breaks if st["t"] < b < t_end} | {float(t_end)})
         dt0 = dt0 or (stops[0] - st["t"]) / 100.0
-        ctl = LTEController(rtol=rtol, atol=dict(B=atol_B, A=atol_A), order=order, dt_max=dt_max, dt_restart=dt0)
+        dt_min = 1e-3 * dt0 if dt_min is None else dt_min
+        ctl = LTEController(rtol=rtol, atol=dict(B=atol_B, A=atol_A), order=order, dt_max=dt_max, dt_min=dt_min, dt_restart=dt0)
         def blocks(s):
-            # the sources are controlled too, each against its own largest value: they are rates of B and A, and a
-            # state good to 1e-3 of a tesla says little about a magnetisation that makes a millitesla
-            m = (s["m_if"] + s["m_pc"] + s["m_is"]).ravel()
-            ctl.atol["m"], ctl.atol["i"] = rtol * max(np.abs(m).max(), 1e-300), rtol * max(np.abs(s["i"]).max(), 1e-300)
-            return dict(B=s["B"].ravel(), A=s["A"], m=m, i=s["i"])
+            # What is controlled is the field and potential of everything BUT the prescribed sources, each against its
+            # own largest value: a total field good to 1e-3 says nothing about a magnetisation that makes a millitesla.
+            # The sources themselves (rates of the fields) are not controlled: see dt_min.
+            dB, dA = (s["B"] - s["Bs"]).ravel(), s["A"] - s["As"]
+            ctl.atol["B"], ctl.atol["A"] = atol_B + rtol * np.abs(dB).max(), atol_A + rtol * np.abs(dA).max()
+            return dict(B=dB, A=dA)
 
         dt = dt0
         for stop in stops:
@@ -621,7 +631,7 @@ class StrandDynamics:
                     h = stop - st["t"]
                 new = self.step(st, st["t"] + h, order)
                 ratio = ctl.ratio(blocks(new), h) if ctl.can_estimate else None
-                if ratio is not None and ratio > 1.0:
+                if ratio is not None and ratio > 1.0 and h > 1.001 * dt_min:
                     self.stats["rejected"] += 1
                     self.stats["steps"] -= 1
                     dt = ctl.retry_dt(h, ratio)

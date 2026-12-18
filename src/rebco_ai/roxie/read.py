@@ -376,6 +376,8 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
     sd = StrandDynamics(ops, lambda t: (current(t) * B0, current(t) * A0), area=np.concatenate(area), tau=np.concatenate(taus) if taus else tau, cables=cables,
                         pc=pc, iron=None if iron is None else iron(ops), cell_area=np.concatenate(cell), weights=len(ops.images) * cur0 / I0, **kw)  # fmt: skip
     sd.currents0, sd.block, sd.turn, sd.I0, sd.per_point = cur0, b, np.concatenate(trn), I0, scale
+    sd.coil, sd.turns, sd.current = coil, list(turns), current
+    sd.points = {g: ((coil.n[g]) if strands is None else per(strands, g)) for g in set(b)}
     return sd
 
 

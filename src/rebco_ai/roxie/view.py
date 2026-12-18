@@ -15,7 +15,7 @@ from ..coils import line_field
 from ..em2d.fieldmap import locate
 from ..materials.bh import MU0
 
-__all__ = ["write_viewer"]
+__all__ = ["write_transient_viewer", "write_viewer"]
 
 
 def _pack(a, kind):
@@ -105,6 +105,84 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000):
     if with_iron:
         data["yoke"] = dict(p=_pack(1e3 * yoke["p"], "<f4"), tri=_pack(yoke["tri"], "<u4"), edge=_pack(yoke["edge"], "<u4"),
                             A=_pack(yoke["A"], "<f4"), B=_pack(yoke["B"], "<f4"), mu=_pack(yoke["mu"], "<f4"))  # fmt: skip
+    page = Path(__file__).with_name("viewer.html").read_text()
+    path = Path(path)
+    path.write_text(page.replace("/*DATA*/null", json.dumps(data).replace("</", "<\\/")))
+    return path
+
+
+def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=(0.0, 0.0), max_frames=160):
+    """Write the page for a transient: ``model`` of ``RoxieCoil.dynamics`` or ``RoxieMagnet.dynamics`` and the states
+    it stepped through. Returns the path.
+    The cross-section shows, per point of the model and per time, the magnetisation of the persistent, interfilament
+    and interstrand currents and their sum (mu0 M in mT over the strands' area: modulus, components, or along the
+    field), the field in the strands, the field of everything but the transport current, the interstrand currents and
+    the interfilament loss; a slider and a movie run through the times. The graph shows against time the multipoles
+    B_n of each effect at R_ref about ``origin`` (mT), the losses, the energies and the differential inductance.
+    max_frames: more states than this are thinned evenly (the graph keeps the same times)."""
+    from dataclasses import replace
+
+    from .. import __version__
+
+    if len(states) > max_frames:
+        states = [states[k] for k in np.unique(np.linspace(0, len(states) - 1, max_frames).round().astype(int))]
+    sd, coil = model, model.coil
+    part = replace(coil, turns=sd.turns, primary=len(sd.turns), n={**coil.n, **sd.points})
+    cells = part.cells()
+    if len(cells) != sd.N:
+        raise ValueError("the model's points are not the cells of its turns")
+    maps = sd.ops.images.maps
+    px = next((int(sg) for a, b, c, d, sg in maps if a < 0 and d > 0), 0)
+    py = next((int(sg) for a, b, c, d, sg in maps if a > 0 and d < 0), 0)
+    nim, t = len(maps), np.array([s["t"] for s in states])
+    cur = np.array([sd.current(q) for q in t]) * sd.I0
+    mu0M = lambda m: 1e3 * MU0 * m / sd.area[:, None]
+
+    def vector(name, label, a):
+        a = np.asarray(a)
+        sc = max(float(np.abs(a).max()), 1e-30) / 32767.0
+        return dict(name=name, label=label, scale=sc, x=_pack(np.round(a[:, :, 0] / sc), "<i2"), y=_pack(np.round(a[:, :, 1] / sc), "<i2"))
+
+    def scalar(name, label, a, signed):
+        a = np.asarray(a)
+        sc = max(float(np.abs(a).max()), 1e-30) / 32767.0
+        return dict(name=name, label=label, scale=sc, signed=signed, v=_pack(np.round(a / sc), "<i2"))
+
+    q = dict(
+        pc=vector("Persistent currents: magnetisation", "\u03bc0 M-PC (mT)", [mu0M(s["m_pc"]) for s in states]),
+        ifc=vector("Interfilament currents: magnetisation", "\u03bc0 M-IFCC (mT)", [mu0M(s["m_if"]) for s in states]),
+        isc=vector("Interstrand currents: magnetisation", "\u03bc0 M-ISCC (mT)", [mu0M(s["m_is"]) for s in states]),
+        all=vector("All magnetisation", "\u03bc0 M (mT)", [mu0M(s["m_pc"] + s["m_if"] + s["m_is"]) for s in states]),
+        B=vector("Field in the strands", "B (T)", [s["B"] for s in states]),
+        dB=vector("Field without the transport current's", "B - B-transport (mT)", [1e3 * (s["B"] - s["Bs"]) for s in states]),
+        i=scalar("Interstrand current", "I-ISCC (A)", [s["i"] / sd.per_point for s in states], True),
+        p=scalar("Interfilament loss", "P-IFCC (mW/m per strand)", [1e3 * s["P_if"] / sd.per_point for s in states], False),
+    )  # fmt: skip
+    h = [sd.harmonics(s, R_ref, 7, origin) for s in states]
+    series = {}
+    for n in range(1, 8):
+        for part_, tag in ((np.real, "B"), (np.imag, "A")):
+            lines = [dict(name=nm, y=[float(part_(1e3 * x[k][n - 1])) for x in h]) for nm, k in (("persistent", "pc"), ("interfilament", "if"), ("interstrand", "is"))]
+            lines.append(dict(name="sum", y=[float(sum(c["y"][j] for c in lines)) for j in range(len(h))]))
+            if max(abs(v) for c in lines for v in c["y"]) > 1e-9:
+                series[f"{tag}{n}"] = dict(name=f"{tag}{n} of the magnetisation", unit=f"{tag}{n} (mT at {1e3 * R_ref:g} mm)", lines=lines)
+    series["P"] = dict(name="Coupling loss", unit="P (W/m)", lines=[dict(name="interfilament", y=[float(nim * s["P_if"].sum()) for s in states]), dict(name="interstrand", y=[float(nim * s["P_is"].sum()) for s in states])])
+    series["E"] = dict(name="Energies", unit="E (J/m)", lines=[dict(name=nm, y=[float(nim * s[k]) for s in states]) for nm, k in (("interfilament", "E_if"), ("interstrand", "E_is"), ("persistent (work)", "E_pc"))])
+    psi = np.array([sd.linkage(s) for s in states])
+    dI = np.diff(cur)
+    Ld = np.where(np.abs(dI) > 1e-9 * max(np.abs(cur).max(), 1e-30), 1e3 * np.diff(psi) / np.where(dI == 0, 1.0, dI), np.nan)
+    Ld = np.r_[Ld[:1], Ld]
+    Ld[np.isnan(Ld)] = 0.0
+    series["L"] = dict(name="Differential inductance", unit="dPsi/dI (mH/m; 0 where the current stands)", lines=[dict(name="L-d", y=[float(v) for v in Ld])])
+    series["I"] = dict(name="Current", unit="I (A)", lines=[dict(name="I", y=[float(v) for v in cur])])
+    data = dict(
+        title=title if title is not None else coil.title, date=datetime.datetime.now().strftime("%y/%m/%d  %H:%M"),
+        note=f"rebco_ai {__version__}, {sd.N} points and {nim - 1} images, {len(states)} times" + (", in the yoke" if sd.iron is not None else ", no iron"),
+        mirror=[px, py],
+        coil=dict(cells=_pack(1e3 * cells, "<f4"), n=len(cells), turn=_pack(sd.turn, "<i4"), block=_pack(sd.block, "<i4"),
+                  outline=_pack(1e3 * np.array([t_.corners() for t_ in sd.turns]), "<f4")),
+        frames=dict(t=[float(v) for v in t], I=[float(v) for v in cur], q=q, series=series),
+    )  # fmt: skip
     page = Path(__file__).with_name("viewer.html").read_text()
     path = Path(path)
     path.write_text(page.replace("/*DATA*/null", json.dumps(data).replace("</", "<\\/")))

@@ -26,6 +26,10 @@
   #view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   #tip { position: absolute; pointer-events: none; display: none; background: #fff; border: 1px solid #00f; padding: 4px 7px; font-size: 12px; line-height: 1.45; white-space: pre; font-variant-numeric: tabular-nums; }
   #note { position: absolute; right: 10px; bottom: 6px; font-size: 11px; color: #767c88; pointer-events: none; }
+  #plot { position: relative; height: 190px; border-top: 1px solid #d5d9e0; display: none; cursor: crosshair; }
+  #plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #timeset { display: none; } #clock { font-variant-numeric: tabular-nums; min-width: 190px; color: #00f; font-weight: bold; }
+  input#time { width: 240px; }
   @media (max-width: 720px) { #note { display: none; } }
 </style>
 </head>
@@ -33,15 +37,24 @@
 <div id="bar">
   <label id="gy"><span class="name">Yoke</span><select id="yoke"></select></label>
   <label><span class="name">Coil</span><select id="coil"></select></label>
+  <label id="gc" style="display:none"><span class="name">Component</span><select id="comp"></select></label>
   <label><span class="name">Overlay</span><select id="over"></select></label>
   <label id="gv"><span class="name">View</span><select id="part"></select></label>
   <div class="group" id="arrowset">
     <label title="Distance between arrows">Spacing <input type="range" id="space" min="12" max="60" value="24"></label>
     <label title="Length of the longest arrow">Size <input type="range" id="size" min="0.4" max="3" step="0.1" value="1.3"></label>
   </div>
+  <div class="group" id="timeset">
+    <div class="seg"><button id="play" title="Play or stop the movie">&#9654; Play</button></div>
+    <input type="range" id="time" min="0" max="0" value="0" title="Time">
+    <span id="clock"></span>
+    <label title="A scale of its own for every time, in place of one for all">Scale per time <input type="checkbox" id="auto"></label>
+    <label><span class="name">Graph</span><select id="graph"></select></label>
+  </div>
   <div class="seg"><button id="fit">Fit all</button><button id="fitcoil">Fit coil</button><button id="png">Save PNG</button></div>
 </div>
 <div id="view"><canvas id="gl"></canvas><canvas id="ink"></canvas><div id="tip"></div><div id="note"></div></div>
+<div id="plot"><canvas id="chart"></canvas></div>
 <script>
 "use strict";
 const D = /*DATA*/null;
@@ -55,17 +68,22 @@ const css = c => `rgb(${c.map(v => Math.round(255 * v)).join()})`;
 const BLUE = "#0000ff", NC = 19;
 
 const C = { cells: f32(D.coil.cells), turn: i32(D.coil.turn), block: i32(D.coil.block), outline: f32(D.coil.outline) };
-for (const k of ["B", "J", "Jsc", "margin", "dT"]) C[k] = f32(D.coil[k]);
+const T = D.frames || null;                           /* a transient: quantities per time, D.frames */
+const i16 = s => new Int16Array(raw(s));
+if (!T) for (const k of ["B", "J", "Jsc", "margin", "dT"]) C[k] = f32(D.coil[k]);
+if (T) { for (const q of Object.values(T.q)) for (const k of ["x", "y", "v"]) if (q[k]) q[k] = i16(q[k]); C.val = new Float32Array(D.coil.n); C.vx = new Float32Array(D.coil.n); C.vy = new Float32Array(D.coil.n); }
 const Y = D.yoke && { p: f32(D.yoke.p), tri: u32(D.yoke.tri), edge: u32(D.yoke.edge), A: f32(D.yoke.A), B: f32(D.yoke.B), mu: f32(D.yoke.mu) };
-const G = D.grids.map(g => ({ ...g, B: f32(g.B) }));
+const G = (D.grids || []).map(g => ({ ...g, B: f32(g.B) }));
 const [PX, PY] = D.mirror;
 
 /* per quantity: its name in the menu, its name above the scale (ROXIE's) */
 const YOKE = { A: ["Vector potential A", "A (Tm)"], B: ["Flux density |B|", "|B| flux density (T)"], mu: ["Permeability μr", "MUEr"], off: ["Outline only"] };
 const COIL = { B: ["Flux density |B|", "|B|  (T)"], J: ["Current density J", "J (A/mm²)"], Jsc: ["J in superconductor", "J-Sc (A/mm²)"], margin: ["Load-line margin", "Margin to quench (%)"], dT: ["Temperature margin", "Temperature margin (K)"], off: ["Outline only"] };
-const OVER = { both: ["Field arrows and peak field"], arrows: ["Field arrows"], peak: ["Peak field"], off: ["None"] };
+const OVER = T ? { arrows: ["Arrows of the quantity"], off: ["None"] } : { both: ["Field arrows and peak field"], arrows: ["Field arrows"], peak: ["Peak field"], off: ["None"] };
+const COMP = { mod: ["Modulus"], par: ["Along the field"], x: ["x component"], y: ["y component"] };
+if (T) { for (const k of Object.keys(COIL)) delete COIL[k]; for (const [k, q] of Object.entries(T.q)) COIL[k] = [q.name, q.label]; }
 const PART = { part: [PX && PY ? "Quadrant" : "Half"], full: ["Full magnet"] };
-const S = { yoke: Y ? "A" : "off", coil: "B", over: "both", part: PX || PY ? "part" : "full" };
+const S = { yoke: Y ? "A" : "off", coil: T ? Object.keys(T.q)[0] : "B", over: T ? "arrows" : "both", part: PX || PY ? "part" : "full", comp: "mod", graph: T ? Object.keys(T.series)[0] : "", k: 0 };
 const full = () => S.part === "full";
 /* in the quadrant (or half) that is modelled nothing is drawn beyond the symmetry lines, the coil neither */
 const seen = (x, y) => full() || !(PX && x < 0) && !(PY && y < 0);
@@ -76,8 +94,40 @@ function range(a) {
   if (!(hi > lo)) { const d = Math.abs(lo) > 0 ? Math.abs(lo) * .01 : 1; lo -= d; hi += d; }
   return [lo, hi];
 }
+const vec = () => T && !!T.q[S.coil].x;
+/* the values of the chosen quantity at time k into out (and its vector into C.vx, C.vy when asked) */
+function values(k, out, keep) {
+  const q = T.q[S.coil], n = D.coil.n, o = k * n;
+  if (!q.x) { for (let i = 0; i < n; i++) out[i] = q.v[o + i] * q.scale; return; }
+  const B = T.q.B;
+  for (let i = 0; i < n; i++) {
+    const x = q.x[o + i] * q.scale, y = q.y[o + i] * q.scale;
+    if (keep) { C.vx[i] = x; C.vy[i] = y; }
+    if (S.comp === "x") out[i] = x; else if (S.comp === "y") out[i] = y;
+    else if (S.comp === "par") { const bx = B.x[o + i], by = B.y[o + i], b = Math.hypot(bx, by); out[i] = b > 0 ? (x * bx + y * by) / b : 0; }
+    else out[i] = Math.hypot(x, y);
+  }
+}
+function frame() {
+  values(S.k, C.val, true);
+  if (gl && buf.coil) { const n = D.coil.n, v = buf.coil.fill; for (let i = 0; i < n; i++) v.fill(C.val[i], 6 * i, 6 * i + 6); gl.bindBuffer(gl.ARRAY_BUFFER, buf.coil.val); gl.bufferData(gl.ARRAY_BUFFER, v, gl.DYNAMIC_DRAW); }
+  $("time").value = S.k; $("clock").textContent = `t = ${T.t[S.k].toPrecision(6)} s    I = ${T.I[S.k].toFixed(1)} A`;
+  draw(); chart();
+}
 const cache = {};
+function tscale() {
+  const signed = vec() ? S.comp !== "mod" : T.q[S.coil].signed, key = S.coil + S.comp + (S.auto ? S.k : "");
+  if (!cache[key] || S.auto) {
+    let lo = Infinity, hi = -Infinity; const tmp = new Float32Array(D.coil.n);
+    for (let k = S.auto ? S.k : 0; k < (S.auto ? S.k + 1 : T.t.length); k++) { values(k, tmp, false); for (const v of tmp) if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+    if (!(hi > lo)) { const d = Math.abs(lo) > 0 ? Math.abs(lo) * .01 : 1; lo -= d; hi += d; }
+    if (signed) { hi = Math.max(hi, -lo); lo = -hi; } else if (lo > 0 && lo < .2 * hi) lo = 0;
+    cache[key] = { lo, hi, flip: false, label: T.q[S.coil].label + (vec() && S.comp !== "mod" ? "  " + COMP[S.comp][0].replace(" component", "") : "") };
+  }
+  return cache[key];
+}
 function scale(part) {
+  if (T && part === "coil") return S.coil === "off" ? null : tscale();
   const q = S[part], key = part + q + (part === "yoke" && q === "A" && full());
   if (q === "off") return null;
   if (!cache[key]) {
@@ -99,7 +149,7 @@ const LEFT = () => (S.yoke !== "off" || S.coil !== "off" ? 165 : 120), TOP = 52,
 function bounds(what) {
   let b = [Infinity, Infinity, -Infinity, -Infinity];
   const add = (a, mx, my) => { for (let i = 0; i < a.length; i += 2) { if (!seen(mx * a[i] + 1e-6, my * a[i + 1] + 1e-6)) continue; b[0] = Math.min(b[0], mx * a[i]); b[2] = Math.max(b[2], mx * a[i]); b[1] = Math.min(b[1], my * a[i + 1]); b[3] = Math.max(b[3], my * a[i + 1]); } };
-  add(C.outline, 1, 1);
+  for (const [mx, my] of T ? copies() : [[1, 1]]) add(C.outline, mx, my);
   if (what !== "coil" && Y) for (const [mx, my] of copies()) add(Y.p, mx, my);
   return b;
 }
@@ -134,7 +184,8 @@ function setup() {
   const six = [0, 1, 2, 0, 2, 3], n = D.coil.n, pos = new Float32Array(12 * n);
   for (let i = 0; i < n; i++) six.forEach((c, j) => { pos[12 * i + 2 * j] = C.cells[8 * i + 2 * c]; pos[12 * i + 2 * j + 1] = C.cells[8 * i + 2 * c + 1]; });
   buf.coil = { p: store(pos), n: 6 * n };
-  for (const k of ["B", "J", "Jsc", "margin", "dT"]) { const v = new Float32Array(6 * n); for (let i = 0; i < n; i++) v.fill(C[k][i], 6 * i, 6 * i + 6); buf.coil[k] = store(v); }
+  if (T) { buf.coil.fill = new Float32Array(6 * n); buf.coil.val = store(buf.coil.fill); }
+  else for (const k of ["B", "J", "Jsc", "margin", "dT"]) { const v = new Float32Array(6 * n); for (let i = 0; i < n; i++) v.fill(C[k][i], 6 * i, 6 * i + 6); buf.coil[k] = store(v); }
   if (Y) {
     const t = Y.tri, q = new Float32Array(2 * t.length);
     t.forEach((a, i) => { q[2 * i] = Y.p[2 * a]; q[2 * i + 1] = Y.p[2 * a + 1]; });
@@ -146,11 +197,18 @@ function paint(part, mx, my) {
   const s = scale(part), b = buf[part];
   if (!s || !b) return;
   gl.uniform2f(loc.m, mx, my);
-  gl.uniform1f(loc.g, part === "yoke" && S.yoke === "A" ? (mx < 0 ? PX : 1) * (my < 0 ? PY : 1) : 1);
+  gl.uniform1f(loc.g, part === "yoke" && S.yoke === "A" ? (mx < 0 ? PX : 1) * (my < 0 ? PY : 1) : part === "coil" && T ? sign(mx, my) : 1);
   gl.uniform1f(loc.lo, s.lo); gl.uniform1f(loc.hi, s.hi); gl.uniform1f(loc.flip, s.flip ? 1 : 0);
   gl.bindBuffer(gl.ARRAY_BUFFER, b.p); gl.vertexAttribPointer(loc.p, 2, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, b[S[part]]); gl.vertexAttribPointer(loc.v, 1, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, T && part === "coil" ? b.val : b[S[part]]); gl.vertexAttribPointer(loc.v, 1, gl.FLOAT, false, 0, 0);
   gl.drawArrays(gl.TRIANGLES, 0, b.n);
+}
+/* what a mirror copy does to the value shown: a moment and a field keep their modulus, their components follow the
+   current's parity (x: the same parity as the current across x = 0, the opposite across y = 0; y the other way round) */
+function sign(mx, my) {
+  const c = vec() ? S.comp : T.q[S.coil].signed ? "i" : "mod";
+  if (c === "mod" || c === "par") return 1;
+  return (mx < 0 ? (c === "y" ? -PX : PX) : 1) * (my < 0 ? (c === "x" ? -PY : PY) : 1);
 }
 /* the symmetry lines on the screen: where the drawing ends on the left and at the bottom */
 const edge = () => [!full() && PX ? Math.min(Math.max(toX(0), 0), W) : 0, !full() && PY ? Math.min(Math.max(toY(0), 0), H) : H];
@@ -162,7 +220,7 @@ function colours() {
   gl.scissor(Math.round(l * R), glc.height - Math.round(b * R), Math.max(0, glc.width - Math.round(l * R)), Math.max(0, Math.round(b * R)));
   gl.uniform2f(loc.c, V.x, V.y); gl.uniform2f(loc.k, 2 * V.s / W, 2 * V.s / H);
   if (Y) for (const [mx, my] of copies()) paint("yoke", mx, my);
-  paint("coil", 1, 1);
+  for (const [mx, my] of T ? copies() : [[1, 1]]) paint("coil", mx, my);
 }
 
 /* ---------------------------------------------------------------- ink: outlines, arrows, axis, legend, text */
@@ -173,9 +231,9 @@ function outlines() {
   const [l, b] = edge();
   ctx.save(); ctx.beginPath(); ctx.rect(l - .5, 0, W - l + .5, b + .5); ctx.clip();
   ctx.strokeStyle = BLUE; ctx.lineWidth = Math.min(1.25, Math.max(.6, V.s * .115)); ctx.beginPath();
-  for (let i = 0; i < C.outline.length; i += 8) {
-    ctx.moveTo(toX(C.outline[i]), toY(C.outline[i + 1]));
-    for (let k = 2; k < 8; k += 2) ctx.lineTo(toX(C.outline[i + k]), toY(C.outline[i + k + 1]));
+  for (const [mx, my] of T ? copies() : [[1, 1]]) for (let i = 0; i < C.outline.length; i += 8) {
+    ctx.moveTo(toX(mx * C.outline[i]), toY(my * C.outline[i + 1]));
+    for (let k = 2; k < 8; k += 2) ctx.lineTo(toX(mx * C.outline[i + k]), toY(my * C.outline[i + k + 1]));
     ctx.closePath();
   }
   ctx.stroke();
@@ -189,7 +247,27 @@ function outlines() {
 
 let BMAX = 0;
 for (const g of G.slice(0, 1)) for (let i = 0; i < g.B.length; i += 2) BMAX = Math.max(BMAX, Math.hypot(g.B[i], g.B[i + 1]));
+function marrows() {                                    /* one arrow per point of the model, as long as its value is large */
+  if (!vec() || S.coil === "off") return;
+  let top = 0; for (let i = 0; i < D.coil.n; i++) top = Math.max(top, Math.hypot(C.vx[i], C.vy[i]));
+  if (!(top > 0)) return;
+  const [l, b] = edge(), len = 9 * +$("size").value / 1.3 * Math.max(1, Math.min(4, V.s / 6));
+  ctx.save(); ctx.beginPath(); ctx.rect(l, 0, W - l, b); ctx.clip(); ctx.strokeStyle = ctx.fillStyle = "#000"; ctx.lineWidth = 1;
+  for (const [mx, my] of copies()) {
+    const sx = (mx < 0 ? PX : 1) * (my < 0 ? -PY : 1), sy = (mx < 0 ? -PX : 1) * (my < 0 ? PY : 1);
+    for (let i = 0; i < D.coil.n; i++) {
+      const o = 8 * i, cx = mx * (C.cells[o] + C.cells[o + 2] + C.cells[o + 4] + C.cells[o + 6]) / 4, cy = my * (C.cells[o + 1] + C.cells[o + 3] + C.cells[o + 5] + C.cells[o + 7]) / 4;
+      const u = toX(cx), v = toY(cy); if (u < l - 20 || u > W + 20 || v < -20 || v > b + 20) continue;
+      const ax = sx * C.vx[i] / top * len, ay = -sy * C.vy[i] / top * len, a = Math.hypot(ax, ay); if (a < 1.2) continue;
+      ctx.beginPath(); ctx.moveTo(u - ax / 2, v - ay / 2); ctx.lineTo(u + ax / 2, v + ay / 2); ctx.stroke();
+      const h = Math.min(4, a * .45), nx = ax / a, ny = ay / a, tx = u + ax / 2, ty = v + ay / 2;
+      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(tx - h * nx + h * .5 * ny, ty - h * ny - h * .5 * nx); ctx.lineTo(tx - h * nx - h * .5 * ny, ty - h * ny + h * .5 * nx); ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
 function arrows() {
+  if (T) return marrows();
   const want = +$("space").value, size = +$("size").value * want;
   ctx.fillStyle = ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
   const steps = G.map(g => Math.max(1, Math.round(want / (g.h * V.s))));
@@ -264,6 +342,7 @@ function legends() {                                    /* one above the other, 
   text("ai", 22 + w + 1.5, y, 23, "#ff0000");
 }
 function peak() {
+  if (T) return;
   let k = -1;
   for (let i = 0; i < D.coil.n; i++) if (seen(C.cells[8 * i], C.cells[8 * i + 1]) && (k < 0 || C.B[i] > C.B[k] * (1 + 1e-6))) k = i;
   if (k < 0) return;
@@ -288,11 +367,13 @@ function render() {
 /* ---------------------------------------------------------------- what is under the pointer */
 function under(x, y) {
   const out = [`x ${x.toFixed(2)}  y ${y.toFixed(2)} mm`]; if (!seen(x, y)) return out;
+  const mx = T && PX && x < 0 ? -1 : 1, my = T && PY && y < 0 ? -1 : 1; if (T) { x *= mx; y *= my; }
   const inside = (p, n, at) => { let s = 0; for (let i = 0; i < n; i++) { const [ax, ay] = at(p, i), [bx, by] = at(p, (i + 1) % n), c = (bx - ax) * (y - ay) - (by - ay) * (x - ax); if (c) { if (s * c < 0) return false; s = c; } } return true; };
   for (let i = 0; i < D.coil.n; i++) {
     const o = 8 * i;
     if (Math.abs(C.cells[o] - x) > 8 || Math.abs(C.cells[o + 1] - y) > 8 || !inside(o, 4, (p, k) => [C.cells[p + 2 * k], C.cells[p + 2 * k + 1]])) continue;
     const v = (a, d) => isFinite(a[i]) ? a[i].toFixed(d) : "–";
+    if (T) { const s = scale("coil"); out.push(`block ${C.block[i]}, conductor ${C.turn[i] + 1}`); if (s) out.push(`${s.label}:  ${(sign(mx, my) * C.val[i]).toPrecision(4)}`); return out; }
     out.push(`block ${C.block[i]}, conductor ${C.turn[i] + 1}`, `|B| ${v(C.B, 4)} T`, `J ${v(C.J, 1)}  J sc ${v(C.Jsc, 1)} A/mm²`, `margin ${v(C.margin, 2)} %  ΔT ${v(C.dT, 3)} K`);
     return out;
   }
@@ -307,6 +388,45 @@ function under(x, y) {
     }
   }
   return out;
+}
+
+/* ---------------------------------------------------------------- the graph against time */
+const cc = $("chart"), cx2 = cc.getContext("2d"), LINES = ["#0000ff", "#ff0000", "#00a000", "#000000", "#c000c0", "#ff8c00"];
+let PW = 0, PH = 0, pbox = null;
+function chart() {
+  if (!T) return;
+  cx2.setTransform(R, 0, 0, R, 0, 0); cx2.clearRect(0, 0, PW, PH);
+  const g = T.series[S.graph]; if (!g || PW < 120) return;
+  const l = 78, r = 190, t = 14, b = 30, w = PW - l - r, h = PH - t - b, t0 = T.t[0], t1 = T.t[T.t.length - 1];
+  let lo = Infinity, hi = -Infinity; for (const c of g.lines) { const [a, d] = range(c.y); lo = Math.min(lo, a); hi = Math.max(hi, d); }
+  if (lo > 0) lo = 0; if (hi < 0) hi = 0; const pad = .06 * (hi - lo); lo -= lo < 0 ? pad : 0; hi += hi > 0 ? pad : 0;
+  const X = v => l + (v - t0) / (t1 - t0) * w, Yv = v => t + (hi - v) / (hi - lo) * h;
+  pbox = { l, w, t0, t1 };
+  cx2.strokeStyle = BLUE; cx2.lineWidth = 1; cx2.strokeRect(l + .5, t + .5, w, h);
+  cx2.font = font(11); cx2.fillStyle = BLUE; cx2.textBaseline = "middle"; cx2.textAlign = "right";
+  for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; cx2.fillText(v.toPrecision(3), l - 6, Yv(v)); cx2.beginPath(); cx2.moveTo(l, Yv(v) + .5); cx2.lineTo(l + 4, Yv(v) + .5); cx2.stroke(); }
+  cx2.textAlign = "center"; cx2.textBaseline = "top";
+  for (let i = 0; i <= 5; i++) { const v = t0 + (t1 - t0) * i / 5; cx2.fillText(v.toPrecision(4), X(v), t + h + 5); cx2.beginPath(); cx2.moveTo(X(v) + .5, t + h); cx2.lineTo(X(v) + .5, t + h - 4); cx2.stroke(); }
+  cx2.fillText("t (s)", l + w + 22, t + h + 5);
+  if (lo < 0 && hi > 0) { cx2.strokeStyle = "#9aa3b2"; cx2.beginPath(); cx2.moveTo(l, Yv(0) + .5); cx2.lineTo(l + w, Yv(0) + .5); cx2.stroke(); }
+  g.lines.forEach((c, j) => {
+    cx2.strokeStyle = LINES[j % LINES.length]; cx2.lineWidth = 1.6; cx2.beginPath();
+    c.y.forEach((v, i) => i ? cx2.lineTo(X(T.t[i]), Yv(v)) : cx2.moveTo(X(T.t[i]), Yv(v))); cx2.stroke();
+    cx2.fillStyle = LINES[j % LINES.length]; cx2.textAlign = "left"; cx2.textBaseline = "middle"; cx2.fillText(`${c.name}  ${c.y[S.k].toPrecision(4)}`, l + w + 12, t + 8 + 15 * j);
+  });
+  cx2.fillStyle = BLUE; cx2.textAlign = "left"; cx2.textBaseline = "top"; cx2.fillText(g.unit, 6, 2);
+  cx2.strokeStyle = "#000"; cx2.lineWidth = 1; cx2.beginPath(); cx2.moveTo(X(T.t[S.k]) + .5, t); cx2.lineTo(X(T.t[S.k]) + .5, t + h); cx2.stroke();
+}
+function seek(e) {
+  if (!pbox) return; const r = cc.getBoundingClientRect(), tt = pbox.t0 + (e.clientX - r.left - pbox.l) / pbox.w * (pbox.t1 - pbox.t0);
+  let k = 0; for (let i = 1; i < T.t.length; i++) if (Math.abs(T.t[i] - tt) < Math.abs(T.t[k] - tt)) k = i;
+  S.k = k; frame();
+}
+let playing = null;
+function play(on) {
+  if (playing) { clearInterval(playing); playing = null; }
+  if (on) { if (S.k >= T.t.length - 1) S.k = 0; playing = setInterval(() => { if (S.k >= T.t.length - 1) return play(false); S.k++; frame(); }, 90); }
+  $("play").innerHTML = playing ? "&#9632; Stop" : "&#9654; Play";
 }
 
 /* ---------------------------------------------------------------- hands */
@@ -335,7 +455,18 @@ function menu(id, table, then) {
   $(id).value = S[id];                                /* not what the browser remembers from before */
   $(id).onchange = e => { S[id] = e.target.value; then(); };
 }
-menu("yoke", YOKE, draw); menu("coil", COIL, draw); menu("part", PART, () => fit());
+menu("yoke", YOKE, draw); menu("part", PART, () => fit());
+menu("coil", COIL, T ? () => { $("gc").style.display = vec() ? "" : "none"; frame(); } : draw);
+if (T) {
+  menu("comp", COMP, frame);
+  for (const [k, g] of Object.entries(T.series)) $("graph").add(new Option(g.name, k)); $("graph").onchange = e => { S.graph = e.target.value; chart(); };
+  $("timeset").style.display = "flex"; $("plot").style.display = "block"; $("gc").style.display = vec() ? "" : "none";
+  $("time").max = T.t.length - 1; $("time").oninput = e => { S.k = +e.target.value; frame(); };
+  $("auto").onchange = e => { S.auto = e.target.checked; frame(); };
+  $("play").onclick = () => play(!playing);
+  cc.onpointerdown = e => { cc.setPointerCapture(e.pointerId); seek(e); }; cc.onpointermove = e => { if (e.buttons) seek(e); };
+  new ResizeObserver(() => { PW = $("plot").clientWidth; PH = $("plot").clientHeight; cc.width = Math.round(PW * (window.devicePixelRatio || 1)); cc.height = Math.round(PH * (window.devicePixelRatio || 1)); chart(); }).observe($("plot"));
+}
 menu("over", OVER, () => { $("arrowset").hidden = !(S.over === "both" || S.over === "arrows"); draw(); });
 if (!Y) $("gy").style.display = "none";
 if (!(PX || PY)) $("gv").style.display = "none";
@@ -354,6 +485,7 @@ new ResizeObserver(() => {
   if (W && H && fitted !== null) fit(fitted); else draw();
 }).observe(view);
 setup();
+if (T) frame();
 </script>
 </body>
 </html>
