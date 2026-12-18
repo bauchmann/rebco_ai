@@ -84,3 +84,33 @@ def test_a_coil_that_quenches_on_its_crowbar():
     assert out[-1]["R_quench"][0] > 2 * out[0]["R_quench"][0] > 0  # the copper warms
     assert abs(err) < 0.01
     assert abs(run(30)[2]) > 8 * abs(err)
+
+
+def test_quench_heaters():
+    """A steel strip behind an insulation sheet on the outer face of five cables, fired with ROXIE's pulse
+    (7e5 W/m^2, 38.5 ms). Without current the pulse's energy is all found as enthalpy of strip, sheet and coil (2 % with these 60 steps, 0.6 % with 80),
+    the strip is far warmer than the cables under it and those warmer than their uncovered neighbours. With 9 kA the
+    covered cables quench; with the sheet twice as thick they quench later (the delay is the heat's way through it)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    cov = [2, 3, 4, 5, 6]
+
+    def model(I0, ins):
+        sd = coil.dynamics(Network([Winding("magnet", "a", "0", I0), R("crowbar", "0", "a", 1e-5)]), length=1.0, strands=(1, 6))
+        return StrandQuench(sd, n_value=30, heaters=[dict(turns=cov, face="outer", insulation=ins, P0=7e5, tau=0.0385, t_fire=0.0)])
+
+    q = model(0.0, 0.2e-3)
+    assert "heater to coil" in [f.name for f in q.interfaces]
+    out = q.run(np.r_[0, np.geomspace(1e-4, 0.3, 60)])
+    s = out[-1]
+    assert abs(s["H"] / s["E_heaters"] - 1) < 2e-2 and abs(s["E_heaters"] / (q.nim * q.heaters[0]["width"] * 7e5 * 0.0385 * (1 - np.exp(-0.3 / 0.0385))) - 1) < 1e-2
+    assert max(o["T_heaters"][0] for o in out) > 100.0 and s["T"][4] > s["T"][0] > s["T"][20] and abs(s["T"][20] - q.T0) < 1e-3
+    delay = []
+    for ins in (0.2e-3, 0.4e-3):
+        q = model(9000.0, ins)
+        out = q.run(np.r_[0, np.geomspace(1e-4, 0.03, 16)])
+        delay.append(next(o["t"] for o in out if o["P_joule"].sum() > 10.0))
+        hot = np.flatnonzero(out[-1]["T"] > 20.0)
+        assert set(cov) <= set(hot) and out[-1]["Iw"][0] < 9000.0
+    assert delay[1] > 1.3 * delay[0] > 0

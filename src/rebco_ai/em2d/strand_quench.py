@@ -21,15 +21,16 @@ Coupling: the two sides share the time step and are iterated until the cables' t
 the current exactly; the heat step sees the Joule heat as a function of its own temperatures and the coupling losses of
 the field step. Both steps are second order where asked (variable-step BDF2), the first of a run implicit Euler.
 Not in this version: the temperature in the persistent currents' critical current and in the interfilament time
-constant, heaters, helium in the cable, a bath, and the heat capacity of insulation that faces no other cable.
+constant, helium in the cable, a bath on the coil itself, and the heat capacity of insulation that faces neither another
+cable nor a heater.
 """
 
 import numpy as np
 
 from ..materials import cryo
 from ..materials.provenance import Source
-from ..materials.thermal import Law
-from ..thermal.fem import Block, HeatModel
+from ..materials.thermal import SS316, Law
+from ..thermal.fem import Block, HeatModel, Robin
 from ..thermal.interface import Interface, edge_edge
 
 __all__ = ["CableLaw", "StrandQuench", "current_sharing"]
@@ -102,9 +103,18 @@ class StrandQuench:
     sources       {(material, property): source} to choose among the fits of ``materials.cryo`` (default: its defaults)
     between       m, the largest distance between the bare faces of cables of different blocks that still exchange heat
                   (default: both insulations + 0.6 mm; ROXIE's limit is 0.5 mm)
-    tol           relative change of the cables' temperatures at which the iteration between heat and fields stops"""
+    tol           relative change of the cables' temperatures at which the iteration between heat and fields stops
+    heaters       quench heaters, a list of dicts: a steel strip on one face of some cables, behind an insulation sheet.
+                  turns: the cables it covers (indices into the modelled turns); face: "outer" or "inner" (the narrow
+                  faces), "next" or "previous" (the broad ones); thickness: of the steel (m, default 25e-6);
+                  insulation: between steel and bare cable (m), resolved through its thickness as the insulation between
+                  cables is; P0 (W/m^2 of strip), tau (s; 0: constant) and t_fire (s): the power density
+                  P0 exp(-(t - t_fire) / tau) from t_fire on (ROXIE's HEATPOW; put t_fire among the times stepped to);
+                  bath_insulation (m) and T_bath (K), optional: the sheet on the strip's other side and what is behind
+                  it. Every covered cable has its own piece of strip: no heat runs along the strip from cable to cable."""
 
-    def __init__(self, sd, T0=None, rrr=None, n_layer=3, n_value=None, superconductor="nbti", sources=None, between=None, tol=1e-5, max_iter=25):
+    def __init__(self, sd, T0=None, rrr=None, n_layer=3, n_value=None, superconductor="nbti", sources=None, between=None, tol=1e-5, max_iter=25,
+                 heaters=()):  # fmt: skip
         if sd.net is None:
             raise ValueError("the strand model must be driven by a circuits.Network")
         self.sd, self.n_value, self.tol, self.max_iter = sd, n_value, tol, max_iter
@@ -160,8 +170,33 @@ class StrandQuench:
             if len(pairs["na"]):
                 d = np.linalg.norm(p[pairs["na"]].mean(axis=1) - p[pairs["nb"]].mean(axis=1), axis=1)
                 faces.append(Interface(pairs, layer=(float(np.average(d, weights=pairs["length"])), kapton), n_layer=n_layer, name="block to block"))
+        self.n_cable_blocks = len(blocks)
+        # heaters: per covered cable a line element of steel parallel to the face, the insulation sheet between
+        edge = dict(previous=(0, 1), outer=(1, 2), next=(2, 3), inner=(3, 0))
+        steel, robin, self.heaters, n0 = SS316(), [], [], len(p)
+        k_ins = law("kapton", "k")
+        for h in heaters:
+            ks, (a, b) = np.asarray(h["turns"], int), edge[h["face"]]
+            d = float(h["insulation"])
+            pa, pb = p[4 * ks + a], p[4 * ks + b]
+            tang = (pb - pa) / np.linalg.norm(pb - pa, axis=1)[:, None]
+            out = np.column_stack([tang[:, 1], -tang[:, 0]])  # the corners run counter-clockwise: outward is to the right
+            nodes = n0 + np.arange(2 * len(ks)).reshape(-1, 2)
+            p = np.vstack([p, np.stack([pa + d * out, pb + d * out], axis=1).reshape(-1, 2)])
+            n0 = len(p)
+            blocks.append(Block(nodes, steel, weight=float(h.get("thickness", 25e-6)), name="heater strip"))
+            pairs = edge_edge(p, np.column_stack([4 * ks + a, 4 * ks + b]), nodes, 1.5 * d + 1e-5)
+            if len(pairs["na"]) < len(ks):
+                raise ValueError("a heater does not face every cable it is said to cover")
+            faces.append(Interface(pairs, layer=(d, kapton), n_layer=n_layer, name="heater to coil"))
+            length = np.linalg.norm(pb - pa, axis=1)
+            share = np.zeros(n0)
+            np.add.at(share, nodes.ravel(), np.repeat(0.5 * length, 2))  # m of strip per node
+            if h.get("bath_insulation"):
+                robin.append(Robin(nodes.ravel(), share[nodes.ravel()], lambda T, d2=float(h["bath_insulation"]): k_ins(T) / d2, float(h.get("T_bath", self.T0))))
+            self.heaters.append(dict(nodes=nodes, share=share, P0=float(h["P0"]), tau=float(h.get("tau", 0.0)), t_fire=float(h.get("t_fire", 0.0)), width=float(length.sum())))
         self.interfaces = faces
-        self.heat = HeatModel(p, blocks, interfaces=faces)
+        self.heat = HeatModel(p, blocks, interfaces=faces, robin=robin)
         self.stats = dict(steps=0, iterations=0)
 
     # -- the quenched conductor
@@ -173,7 +208,7 @@ class StrandQuench:
         Ic = np.zeros(len(Ip))
         for k in np.unique(self.cable):
             m = self.cable == k
-            Ic[m] = np.maximum(self.jc[k](B[m], float(T[k])), 0.0) * self.A_sc[k] * self.share[m]
+            Ic[m] = np.maximum(self.jc[k](np.maximum(B[m], 1e-3), float(T[k])), 0.0) * self.A_sc[k] * self.share[m]  # the fits diverge at zero field
         E, _ = current_sharing(Ip, Ic, self.rho(Tp, self.rrr, B), self.A_cu[self.cable] * self.share, self.n_value)
         return E, np.abs(Ip)
 
@@ -187,6 +222,14 @@ class StrandQuench:
         E, Ip = self._fields(I, T, B)
         P = np.bincount(self.winding, weights=E * Ip, minlength=len(I))
         return self.sd.length * self.nim * P / np.maximum(I * I, 1e-30)
+
+    def heater_power(self, t):
+        """W/m^2 of each heater's strip at time t."""
+        out = []
+        for h in self.heaters:
+            dt = t - h["t_fire"]
+            out.append(0.0 if dt < 0 else h["P0"] * (np.exp(-dt / h["tau"]) if h["tau"] > 0 else 1.0))
+        return np.array(out)
 
     def cable_T(self, Tn):
         """The cables' temperatures: the mean of their four nodes, each with its share of the cable's volume."""
@@ -208,14 +251,15 @@ class StrandQuench:
         Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
         T, Iw = self.cable_T(Tn), np.asarray(em["Iw"], float)
         return dict(em, Tn=Tn, T=T, T_max=float(T.max()), P_joule=self.joule(Iw, T, Bm), R_quench=self.resistance(Iw, T, Bm),
-                    H=self.sd.length * self.nim * (float(self.heat.H(Tn).sum()) - self._H0))  # fmt: skip
+                    H=self.sd.length * self.nim * (float(self.heat.H(Tn).sum()) - self._H0),
+                    T_heaters=np.array([Tn[h["nodes"]].mean() for h in self.heaters]))  # fmt: skip
 
     def step(self, st, t1, order=2):
         """The state at t1: field step and heat step iterated until the cables' temperatures agree to ``tol``."""
         sd, nc, dt = self.sd, self.nc, float(t1) - st["t"]
         T = st["T"].copy()
         Bm = np.hypot(st["B"][:, 0], st["B"][:, 1])
-        em0 = {k: v for k, v in st.items() if k not in ("Tn", "T", "T_max", "P_joule", "R_quench", "H", "heat_prev")}
+        em0 = {k: v for k, v in st.items() if k not in ("Tn", "T", "T_max", "P_joule", "R_quench", "H", "heat_prev", "E_heaters", "T_heaters")}
         for _ in range(self.max_iter):
             sd.winding_R = lambda t, I, T=T, Bm=Bm: self.resistance(np.asarray(I, float), T, Bm)
             em = sd.step(em0, t1, order)
@@ -224,7 +268,7 @@ class StrandQuench:
             loss = np.bincount(self.cable, weights=em["P_if"], minlength=nc)  # the coupling currents' heat: per point,
             for c, (ix, _) in enumerate(sd.cables):  # and the interstrand currents' per cable
                 loss[self.cable[ix[0]]] += em["P_is"][c]
-            for b in self.heat.blocks:  # the copper's conductivity sees the field
+            for b in self.heat.blocks[: self.n_cable_blocks]:  # the copper's conductivity sees the field
                 b.B = (np.bincount(self.cable, weights=Bm * self.share, minlength=nc) / np.bincount(self.cable, weights=self.share, minlength=nc))[b.el[:, 0] // 4]
 
             def source(Tn, Iw=Iw, Bm=Bm, loss=loss):  # a cable's heat to its four nodes by their shares of its volume
@@ -233,10 +277,13 @@ class StrandQuench:
                 h = 1e-4 * np.maximum(Tc, 1.0)
                 dP = (self.joule(Iw, Tc + h, Bm) - P) / h
                 q, dq = np.zeros(self.heat.N), np.zeros(self.heat.N)
-                q[: 4 * nc], dq[: 4 * nc] = ((P + loss)[:, None] * self.node_share).ravel(), (dP[:, None] * self.node_share**2).ravel()
+                q[: 4 * nc], dq[: 4 * nc] = ((P + loss)[:, None] * self.node_share).ravel(), (dP[:, None] * self.node_share).ravel()  # the slope as if the cable's nodes moved together: they nearly do
                 return q, dq
 
-            Tn, info = self.heat.step(st["Tn"], dt, qfun=source, commit=False, prev=st.get("heat_prev") if order == 2 else None)
+            F = np.zeros(self.heat.N)
+            for h, pw in zip(self.heaters, self.heater_power(t1), strict=True):
+                F[: len(h["share"])] += pw * h["share"]
+            Tn, info = self.heat.step(st["Tn"], dt, F=F, qfun=source, commit=False, prev=st.get("heat_prev") if order == 2 else None)
             if not info["ok"]:
                 raise RuntimeError(f"the heat step did not converge at t = {t1:g} s")
             Tc = self.cable_T(Tn)
@@ -248,13 +295,30 @@ class StrandQuench:
         else:
             raise RuntimeError(f"heat and fields did not agree in {self.max_iter} iterations at t = {t1:g} s")
         self.stats["steps"] += 1
-        return dict(self._pack(em, Tn), heat_prev=(st["Tn"], dt))
+        new = dict(self._pack(em, Tn), heat_prev=(st["Tn"], dt))
+        # the heaters' energy per metre of magnet, all copies (trapezoid)
+        new["E_heaters"] = st.get("E_heaters", 0.0) + 0.5 * dt * self.nim * float(sum(h["width"] * (a + b) for h, a, b in zip(self.heaters, self.heater_power(st["t"]), self.heater_power(t1), strict=True)))
+        return new
 
     def run(self, times, state=None, order=2, hot=None):
         """The states at ``times`` (the first is the start unless ``state`` is given)."""
         st = self.start(times[0], hot) if state is None else state
         out = [st]
         for t in times[1:]:
-            st = self.step(st, float(t), order)
+            st = self.advance(st, float(t), order)
             out.append(st)
         return out
+
+    def advance(self, st, t1, order=2, dt_min=1e-9):
+        """The state at t1, in as many steps as it takes: where a step does not converge it is halved. That happens
+        at the onset of a quench: the Joule heat rises from nothing to all within a kelvin or two, and over a long
+        step the implicit balance then has no solution near the old state (the heat grows faster with temperature
+        than the heat capacity over the step can take up). ``stats["halved"]`` counts."""
+        try:
+            return self.step(st, t1, order)
+        except RuntimeError:
+            if t1 - st["t"] <= dt_min:
+                raise
+            self.stats["halved"] = self.stats.get("halved", 0) + 1
+            mid = self.advance(st, 0.5 * (st["t"] + t1), order, dt_min)
+            return self.advance(mid, t1, order, dt_min)
