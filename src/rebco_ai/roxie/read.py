@@ -120,7 +120,9 @@ class RoxieCoil:
     def dynamics(self, current, **kw):
         """The coil's strands as coupled magnetic objects, ``em2d.strands.StrandDynamics``: interfilament, interstrand
         and persistent currents, every strand seeing all others.
-        current: callable(t) -> the factor on the input's currents.
+        current: callable(t) -> the factor on the input's currents, or an ``em2d.strands.Circuit``: the magnet in
+        series with a source, a resistor and an inductance, its current (``I_unit`` = the input's largest block
+        current times the factor) an unknown.
         tau: interfilament time constant of a free strand (s), one value, {block: value} or callable(|B|);
         twist_pitch, Rc, Ra: the cables' transposition pitch (m) and contact resistances (ohm), each one value or
         {block: value}; without Rc no interstrand currents. reduced: True for two current patterns per cable
@@ -276,7 +278,7 @@ class RoxieMagnet:
         from ..em2d.strands import IronCoupling
 
         K0 = self.model.Dx @ self.model.uniform_state(self._I)
-        return _dynamics(self.coil, self.turns, self.images, current, iron=lambda ops: IronCoupling(self.iron, ops, lambda t: current(t) * K0), **kw)
+        return _dynamics(self.coil, self.turns, self.images, current, iron=lambda ops: IronCoupling(self.iron, ops, K0), **kw)
 
     def harmonics(self, R_ref, x0=0.0, y0=0.0, nmax=20, npts=256):
         """B_n + i A_n (T) about (x0, y0): the strands' by the closed form, the iron's from its field on the circle."""
@@ -373,7 +375,7 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
     ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress, gmd=np.concatenate(gmd))
     B0, A0 = ops.B_of_i(cur0), ops.A_of_i(cur0)
     I0 = max(abs(v) for v in coil.current.values())
-    sd = StrandDynamics(ops, lambda t: (current(t) * B0, current(t) * A0), area=np.concatenate(area), tau=np.concatenate(taus) if taus else tau, cables=cables,
+    sd = StrandDynamics(ops, unit=(B0, A0), drive=current, I_unit=I0, area=np.concatenate(area), tau=np.concatenate(taus) if taus else tau, cables=cables,
                         pc=pc, iron=None if iron is None else iron(ops), cell_area=np.concatenate(cell), weights=len(ops.images) * cur0 / I0, **kw)  # fmt: skip
     sd.currents0, sd.block, sd.turn, sd.I0, sd.per_point = cur0, b, np.concatenate(trn), I0, scale
     sd.coil, sd.turns, sd.current = coil, list(turns), current

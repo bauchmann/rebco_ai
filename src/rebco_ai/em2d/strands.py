@@ -47,7 +47,7 @@ from ..linalg.hmat import KernelHMatrix
 MU0 = 4e-7 * np.pi
 _C = MU0 / (2.0 * np.pi)
 LEN = 0.01  # m: the length that puts A_z (T m) beside B (T) in norms
-__all__ = ["IronCoupling", "StrandDynamics", "StrandOperators", "band_conductance", "cable_projection", "dipole_harmonics", "project_conductance", "reduced_conductance"]
+__all__ = ["Circuit", "IronCoupling", "StrandDynamics", "StrandOperators", "band_conductance", "cable_projection", "dipole_harmonics", "project_conductance", "reduced_conductance"]
 
 
 def band_conductance(n_strands, twist_pitch, Rc, Ra=None):
@@ -250,40 +250,57 @@ class IronCoupling:
     interstrand current, and its reaction field and potential come back to the strands.
 
     iron   the ``Iron`` of a model whose sheets carry the transport current, with the same images as ``ops``
-    K      callable(t) -> the sheet current densities of that model's elements (A/m) at time t
+    K0     the sheet current densities of that model's elements (A/m) at the factor 1 of the transport current
     The iron is eliminated: ``solve`` is its own Newton solve for given strand sources (warm started), and ``tangent``
     its linearised answer to a change of them, from the factorisation that solve ended with."""
 
-    def __init__(self, iron, ops, K):
-        self.iron, self.ops, self.K = iron, ops, K
+    def __init__(self, iron, ops, K0):
+        self.iron, self.ops, self.K0 = iron, ops, np.asarray(K0, float)
         self.Cm, self.Ci = ops.A_at(iron.xm)
         x, y = ops.xy[:, 0].copy(), ops.xy[:, 1].copy()
         self._G = iron._rep_matrices_grad(x, y)
         self._R = iron._rep_values(x, y)
+        self._A0 = iron.S @ self.K0  # the transport current's potential at the iron, per unit factor
         self.state = None
 
     def _back(self, q, Ag):
         (Gqx, Gqy), (GAx, GAy) = self._G
         return np.column_stack([Gqx @ q + GAx @ Ag, Gqy @ q + GAy @ Ag]), self._R[0] @ q + self._R[1] @ Ag
 
-    def solve(self, t, m, i):
-        """(B (N, 2), A_z (N,)) of the iron's reaction at the strands."""
+    def solve(self, factor, m, i):
+        """(B (N, 2), A_z (N,)) of the iron's reaction at the strands, the transport current at ``factor``."""
         fe = self.iron
-        st = fe.solve(self.K(t), warm=self.state, A_ext_coll=self.Cm @ m.ravel() + self.Ci @ i, magnet=fe.magnet_factor(t))
+        st = fe.solve(factor * self.K0, warm=self.state, A_ext_coll=self.Cm @ m.ravel() + self.Ci @ i)
         if not st["converged"]:
-            raise RuntimeError(f"the iron did not converge at t = {t:g}")
+            raise RuntimeError(f"the iron did not converge at the factor {factor:g}")
         self.state = st
         return self._back(st["q"], st["A"][fe.gnodes])
 
-    def tangent(self, dm, di):
+    def tangent(self, dm, di, dfactor=0.0):
         fe = self.iron
-        d = self.state["lu"].solve(np.concatenate([np.zeros(fe.nf), (self.Cm @ dm.ravel() + self.Ci @ di) / MU0]))
+        d = self.state["lu"].solve(np.concatenate([np.zeros(fe.nf), (self.Cm @ dm.ravel() + self.Ci @ di + dfactor * self._A0) / MU0]))
         dA = np.zeros(len(fe.mesh.p))
         if fe.tie is not None:
             dA = fe.T @ d[: fe.nf]
         else:
             dA[fe.free] = d[: fe.nf]
         return self._back(d[fe.nf : fe.nf + fe.Nb], dA[fe.gnodes])
+
+
+class Circuit:
+    """The magnet in a series circuit: V(t) = R I + L dI/dt + length x d(linkage)/dt, the current an unknown of the step.
+
+    length   m, the magnetic length the cross-section stands for
+    V        callable(t) -> the source's voltage (V); default 0: a discharge
+    R        ohm in series (a dump resistor, the leads, a quenched part): a number or callable(t, I)
+    L        H in series outside the magnet
+    I_start  A at the start, where the state is at rest"""
+
+    def __init__(self, length, V=None, R=0.0, L=0.0, I_start=0.0):
+        self.length, self.V, self.R, self.L, self.I_start = float(length), V or (lambda t: 0.0), R, float(L), float(I_start)
+
+    def resistance(self, t, I):
+        return float(self.R(t, I)) if callable(self.R) else float(self.R)
 
 
 def cable_projection(real_xy, model_xy):
@@ -321,8 +338,10 @@ class StrandDynamics:
     and the fields are the operators applied to the sources: x = x_source + K S(x), one Newton solve per step.
 
     ops      ``StrandOperators``
-    source   callable(t) -> (B (N, 2), A (N,)) of everything prescribed (the transport currents; with ``iron`` not the
-             yoke's answer, which is then computed)
+    source   callable(t) -> (B (N, 2), A (N,)) of prescribed fields, or None
+    unit     (B (N, 2), A (N,)): the transport current's field and potential at the points at the factor 1, which is
+             ``I_unit`` amperes (without the yoke's answer, which ``iron`` computes)
+    drive    callable(t) -> the factor, or a ``Circuit``: the current is then an unknown of every step
     area     (N,) or one value, m^2: the area the magnetisation of a point is spread over, m = M area. Default: the
              strand's cross-section. A point that stands for several strands has their total area.
     tau      interfilament time constant of a single free strand, s: (N,), one value, or callable(|B| (N,)) -> (N,).
@@ -344,9 +363,12 @@ class StrandDynamics:
     rtol, atol_B, atol_A: a Newton step is accepted when the residuals are below rtol x the size of the state plus
     atol_B (T) and atol_A (T m), or when it has stalled within ten times that (``stats["stalled"]`` counts those)."""
 
-    def __init__(self, ops, source, area=None, tau=None, cables=(), pc=None, iron=None, cell_area=None, weights=None, rtol=1e-9,
-                 atol_B=1e-13, atol_A=1e-16, max_newton=30, gmres_rtol=1e-11, gmres_m=300):  # fmt: skip
+    def __init__(self, ops, source=None, area=None, tau=None, cables=(), pc=None, iron=None, cell_area=None, weights=None, rtol=1e-9,
+                 atol_B=1e-13, atol_A=1e-16, max_newton=30, gmres_rtol=1e-11, gmres_m=300, unit=None, drive=None, I_unit=1.0):  # fmt: skip
         self.ops, self.source, self.pc, self.iron = ops, source, pc, iron
+        self.unit = None if unit is None else (np.asarray(unit[0], float), np.asarray(unit[1], float))
+        self.drive, self.I_unit = drive, float(I_unit)
+        self.circuit = drive if isinstance(drive, Circuit) else None
         N = self.N = ops.N
         self.area = np.broadcast_to(np.pi * ops.radius**2 if area is None else np.asarray(area, float), N).copy()
         self.tau = tau if (tau is not None and (callable(tau) or np.any(np.asarray(tau) > 0))) else None
@@ -388,7 +410,7 @@ class StrandDynamics:
 
     def _sources(self, B, A, sch, pc_state):
         """The sources at the state (B, A): dict of m_if, m_pc, m_is, i, D = d(m_if + m_pc)/dB, and the rates."""
-        a, rB, rA = sch
+        a, rB, rA = sch[:3]
         dB, dA = a * B + rB, a * A + rA
         Bmag = np.hypot(B[:, 0], B[:, 1])
         k, dk = self._k(Bmag)
@@ -409,7 +431,7 @@ class StrandDynamics:
         return dict(m_if=m_if, m_pc=m_pc, m_is=m_is, i=i, D=D, k=k, P_is=P_is)
 
     def _fields(self, m_loc, m_is, i, t=None):
-        """B and A at the points of the sources; t: the time for the iron's own solve, None for its tangent."""
+        """B and A at the points of the sources; t: the transport factor for the iron's own solve, None for its tangent."""
         o = self.ops
         m = m_loc + m_is
         B = o.B_of_m(m) + self._sf[:, None] * m_loc + self._sc[:, None] * m_is + o.B_of_i(i)
@@ -513,17 +535,45 @@ class StrandDynamics:
         return x[: 2 * N].reshape(N, 2), x[2 * N :], ok
 
     # -- time stepping
-    def _solve(self, st, t1, sch):
-        """Newton for the state at t1 with the time scheme sch = (a, rB, rA): d/dt x = a x + r."""
-        Bs, As = self.source(t1)
-        Bs, As = np.asarray(Bs, float), np.asarray(As, float)
-        B, A = st["B"] + (Bs - st["Bs"]), st["A"] + (As - st["As"])  # start: the sources move, the magnetisation stays
-        a, last = sch[0], np.inf
+    def _prescribed(self, t):
+        if self.source is None:
+            return np.zeros((self.N, 2)), np.zeros(self.N)
+        Bs, As = self.source(t)
+        return np.asarray(Bs, float), np.asarray(As, float)
+
+    def _lin(self, rB, rA, D, a, atol, t1):
+        if self.ops.compress is None and self.iron is None and (self.linear or self.N <= self.dense_newton):
+            return self._solve_dense(rB, rA, D, a)
+        dB, dA, ok = self._solve_gmres(rB, rA, D, a, atol)
+        if not ok:
+            raise RuntimeError(f"GMRES did not converge within {self.gmres_m} iterations at t = {t1:g}; the correction is not used")
+        return dB, dA
+
+    def _solve(self, st, t1, sch, f=None):
+        """Newton for the state at t1 with the time scheme sch = (a, rB, rA, rf): d/dt x = a x + r. f: the transport
+        factor if it is given; None: from the drive, or with a circuit an unknown."""
+        Bp, Ap = self._prescribed(t1)
+        B0, A0 = self.unit if self.unit is not None else (np.zeros((self.N, 2)), np.zeros(self.N))
+        circ = self.circuit if f is None else None
+        if f is None:
+            f = st["f"] if circ is not None else (float(self.drive(t1)) if self.drive is not None else 0.0)
+        a, last, w = sch[0], np.inf, self.weights
+        B, A = st["B"] + (Bp + f * B0 - st["Bs"]), st["A"] + (Ap + f * A0 - st["As"])  # start: the sources move, the magnetisation stays
+        rc = U = Rv = 0.0
         for it in range(self.max_newton + 1):
-            rB, rA, s = self._residual(B, A, sch, st["pc"], Bs, As, t1)
+            Bs, As = Bp + f * B0, Ap + f * A0
+            rB, rA, s = self._residual(B, A, sch, st["pc"], Bs, As, f)
             sB = self.rtol * max(np.abs(B).max(), 1e-12) + self.atol_B
             sA = self.rtol * np.abs(A).max() + self.atol_A
             size = max(np.abs(rB).max() / sB, np.abs(rA).max() / sA)
+            if w is not None:
+                U = (self.circuit.length if self.circuit is not None else 1.0) * (a * (w @ A) + (w @ sch[2] if a else 0.0))
+            if circ is not None:
+                Ic = f * self.I_unit
+                Rv = circ.resistance(t1, Ic)
+                parts = (U, Rv * Ic, circ.L * (a * Ic + sch[3] * self.I_unit), -circ.V(t1))
+                rc = sum(parts)
+                size = max(size, abs(rc) / (self.rtol * max(abs(v) for v in parts) + 1e-12))
             if size <= 1.0:
                 break
             if it >= 4 and size <= 10.0 and size > 0.5 * last:  # stalled within ten times the tolerance: the magnetisation
@@ -532,32 +582,43 @@ class StrandDynamics:
             last = size
             if it == self.max_newton:
                 raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(rA).max():.3g} T m")
-            if self.ops.compress is None and self.iron is None and (self.linear or self.N <= self.dense_newton):
-                dB, dA = self._solve_dense(-rB, -rA, s["D"], a)
-            else:
-                dB, dA, ok = self._solve_gmres(-rB, -rA, s["D"], a, atol=0.1 * min(sB, sA / LEN))
-                if not ok:
-                    raise RuntimeError(f"GMRES did not converge within {self.gmres_m} iterations at t = {t1:g}; the correction is not used")
-            if self.pc is not None:  # the magnetisation law has kinks where a layer is wiped out: halve until the residual falls
+            atol = 0.1 * min(sB, sA / LEN)
+            dB, dA = self._lin(-rB, -rA, s["D"], a, atol, t1)
+            df = 0.0
+            if circ is not None:  # the current: one more unknown, eliminated (the system bordered by a column and a row)
+                cB, cA = B0, A0
+                if self.iron is not None:
+                    tB, tA = self.iron.tangent(np.zeros((self.N, 2)), np.zeros(self.N), 1.0)
+                    cB, cA = cB + tB, cA + tA
+                yB, yA = self._lin(cB, cA, s["D"], a, atol * max(np.abs(cB).max(), 1e-30) / max(np.abs(rB).max(), 1e-30), t1)
+                h = 1e-6 * max(abs(Ic), 1.0)
+                e = (Rv + (circ.resistance(t1, Ic + h) - Rv) / h * Ic + circ.L * a) * self.I_unit
+                row = circ.length * a
+                df = (-rc - row * (w @ dA)) / (e + row * (w @ yA))
+                dB, dA = dB + df * yB, dA + df * yA
+            if self.pc is not None and circ is None:  # the magnetisation law has kinks where a layer is wiped out: halve until the residual falls
                 n0, lam = np.linalg.norm(rB) + np.linalg.norm(rA) / LEN, 1.0
                 for _ in range(12):
-                    r1 = self._residual(B + lam * dB, A + lam * dA, sch, st["pc"], Bs, As, t1)
+                    r1 = self._residual(B + lam * dB, A + lam * dA, sch, st["pc"], Bs, As, f)
                     if np.linalg.norm(r1[0]) + np.linalg.norm(r1[1]) / LEN < n0:
                         break
                     lam *= 0.5
                 dB, dA = lam * dB, lam * dA
-            B, A = B + dB, A + dA
+            B, A, f = B + dB, A + dA, f + df
             self.stats["newton"] += 1
         P_if = np.where(s["k"] > 0, (s["m_if"] ** 2).sum(axis=1) / np.where(s["k"] > 0, s["k"], 1.0), 0.0)
-        return dict(t=float(t1), B=B, A=A, Bs=Bs, As=As, i=s["i"], m_if=s["m_if"], m_pc=s["m_pc"], m_is=s["m_is"], P_if=P_if, P_is=s["P_is"])
+        return dict(t=float(t1), B=B, A=A, Bs=Bs, As=As, i=s["i"], m_if=s["m_if"], m_pc=s["m_pc"], m_is=s["m_is"], P_if=P_if, P_is=s["P_is"],
+                    f=float(f), I=float(f * self.I_unit), U=float(U), R=float(Rv))  # fmt: skip
 
     def start(self, t=0.0):
         """The state at rest at time t: no coupling currents, the fields consistent with the iron and with the
-        magnetisation the law starts with."""
-        Bs, As = self.source(t)
-        st = dict(t=float(t), B=np.array(Bs, float), A=np.array(As, float), Bs=np.array(Bs, float), As=np.array(As, float),
-                  pc=None if self.pc is None else self.pc.start(self.N))  # fmt: skip
-        new = self._solve(st, t, (0.0, 0.0, 0.0))
+        magnetisation the law starts with. With a circuit the current is its ``I_start``."""
+        f = self.circuit.I_start / self.I_unit if self.circuit is not None else (float(self.drive(t)) if self.drive is not None else 0.0)
+        Bp, Ap = self._prescribed(t)
+        if self.unit is not None:
+            Bp, Ap = Bp + f * self.unit[0], Ap + f * self.unit[1]
+        st = dict(t=float(t), B=Bp.copy(), A=Ap.copy(), Bs=Bp, As=Ap, f=f, pc=None if self.pc is None else self.pc.start(self.N))
+        new = self._solve(st, t, (0.0, 0.0, 0.0, 0.0), f=f)
         new.update(pc=st["pc"] if self.pc is None else self.pc.commit(new["B"], st["pc"]), prev=None, E_if=0.0, E_is=0.0, E_pc=0.0)
         return new
 
@@ -568,14 +629,14 @@ class StrandDynamics:
         if dt <= 0:
             raise ValueError("time must advance")
         if order == 2 and st["prev"] is not None:
-            Bm, Am, dtp = st["prev"]
+            Bm, Am, dtp, fm = st["prev"]
             w = dt / dtp
             a, c0, c1 = (1 + 2 * w) / ((1 + w) * dt), -(1 + w) / dt, w * w / ((1 + w) * dt)
-            sch = (a, c0 * st["B"] + c1 * Bm, c0 * st["A"] + c1 * Am)
+            sch = (a, c0 * st["B"] + c1 * Bm, c0 * st["A"] + c1 * Am, c0 * st["f"] + c1 * fm)
         else:
-            sch = (1.0 / dt, -st["B"] / dt, -st["A"] / dt)
+            sch = (1.0 / dt, -st["B"] / dt, -st["A"] / dt, -st["f"] / dt)
         new = self._solve(st, t1, sch)
-        new.update(pc=None if self.pc is None else self.pc.commit(new["B"], st["pc"]), prev=(st["B"], st["A"], dt),
+        new.update(pc=None if self.pc is None else self.pc.commit(new["B"], st["pc"]), prev=(st["B"], st["A"], dt, st["f"]),
                    E_if=st["E_if"] + 0.5 * dt * (st["P_if"].sum() + new["P_if"].sum()), E_is=st["E_is"] + 0.5 * dt * (st["P_is"].sum() + new["P_is"].sum()),
                    E_pc=st["E_pc"] - 0.5 * ((new["m_pc"] + st["m_pc"]) * (new["B"] - st["B"])).sum())  # fmt: skip
         self.stats["steps"] += 1
@@ -645,8 +706,8 @@ class StrandDynamics:
     # -- what a circuit and a field-quality plot need
     def linkage(self, st):
         """The flux linked with the circuit per metre of magnet (V s / m): sum of weights x A_z. Its rate is the
-        inductive voltage per metre, and that over dI/dt the differential inductance per metre, magnetisation,
-        coupling currents and iron included."""
+        inductive voltage per metre (a state's ``U``, times the circuit's length where there is one), and that over
+        dI/dt the differential inductance per metre, magnetisation, coupling currents and iron included."""
         if self.weights is None:
             raise ValueError("no weights: the points' shares of the circuit current were not given")
         return float(self.weights @ st["A"])

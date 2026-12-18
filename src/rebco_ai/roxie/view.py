@@ -137,7 +137,7 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
     px = next((int(sg) for a, b, c, d, sg in maps if a < 0 and d > 0), 0)
     py = next((int(sg) for a, b, c, d, sg in maps if a > 0 and d < 0), 0)
     nim, t = len(maps), np.array([s["t"] for s in states])
-    cur = np.array([sd.current(q) for q in t]) * sd.I0
+    cur = np.array([s["I"] for s in states])
     mu0M = lambda m: 1e3 * MU0 * m / sd.area[:, None]
 
     def vector(name, label, a):

@@ -134,3 +134,35 @@ def test_second_order_steps_and_step_control():
 
     assert np.abs(hm["is"] - line_harmonics(xy - np.array([0.03, 0.01]), k["i"], 0.01, nmax=6)).max() < 1e-12 * np.abs(hm["is"]).max()
     assert np.abs(hm["if"] - dipole_harmonics(xy - np.array([0.03, 0.01]), k["m_if"], 0.01, nmax=6)).max() < 1e-12 * np.abs(hm["if"]).max()
+
+
+def test_a_discharge_through_a_resistor():
+    """A cable of 16 strands as one turn pair of a circuit: +I in one cable, -I in another 30 mm away, 2 m long, with
+    a dump resistor. Without coupling currents the current decays as exp(-R t / L) with L = length x linkage per
+    ampere (1e-3 asked: BDF2 with 200 steps per time constant). With interfilament and interstrand currents the
+    decay starts faster (they shield the field change: the differential inductance is lower, as LEDET finds) and the
+    energy book closes: stored energy = heat in the resistor + coupling losses, to 1 %."""
+    from rebco_ai.em2d.strands import Circuit
+
+    N, h, length, Rd, I0 = 16, 2e-3, 2.0, 2e-4, 1000.0
+    a, _ = _cable(N, h)
+    xy = np.r_[a, a + np.array([0.03, 0.0])]
+    cur = np.r_[np.full(N, 1.0 / N), np.full(N, -1.0 / N)]
+    ops = StrandOperators(xy, h / 4)
+    unit = (ops.B_of_i(cur), ops.A_of_i(cur))
+    L = length * cur @ unit[1]
+    tauL = L / Rd
+    ts = np.linspace(0, 3 * tauL, 601)
+    mk = lambda **kw: StrandDynamics(ops, unit=unit, drive=Circuit(length, R=Rd, I_start=I0), I_unit=1.0, weights=cur, **kw)
+    out = mk().run(ts, order=2)
+    Ic = np.array([s["I"] for s in out])
+    assert np.abs(Ic / (I0 * np.exp(-ts / tauL)) - 1).max() < 1e-3
+    T = band_conductance(N, 0.1, 20e-6)
+    sd = mk(tau=0.2 * tauL, cables=[(np.arange(N), T), (N + np.arange(N), T)])
+    out = sd.run(ts, order=2)
+    Ic = np.array([s["I"] for s in out])
+    assert Ic[20] < 0.997 * I0 * np.exp(-ts[20] / tauL)  # 0.7 % lower after a tenth of the time constant
+    heat = np.trapezoid(Rd * Ic**2, ts)
+    left = 0.5 * L * Ic[-1] ** 2
+    assert abs((heat + length * (out[-1]["E_if"] + out[-1]["E_is"]) + left) / (0.5 * L * I0**2) - 1) < 0.01
+    assert length * (out[-1]["E_if"] + out[-1]["E_is"]) > 0.01 * 0.5 * L * I0**2  # 1.8 % here
