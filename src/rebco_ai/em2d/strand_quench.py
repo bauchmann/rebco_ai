@@ -19,7 +19,7 @@ that heat over its current squared, times the length and the number of symmetric
 Coupling: the two sides share the time step and are iterated until the cables' temperatures stop changing (the scheme of
 ``em2d.quench``): the field step sees the windings' resistances at the present temperatures, and their dependence on
 the current exactly; the heat step sees the Joule heat as a function of its own temperatures and the coupling losses of
-the field step. The heat step is implicit Euler (the heat model's), the field step second order where asked.
+the field step. Both steps are second order where asked (variable-step BDF2), the first of a run implicit Euler.
 Not in this version: the temperature in the persistent currents' critical current and in the interfilament time
 constant, heaters, helium in the cable, a bath, and the heat capacity of insulation that faces no other cable.
 """
@@ -215,7 +215,7 @@ class StrandQuench:
         sd, nc, dt = self.sd, self.nc, float(t1) - st["t"]
         T = st["T"].copy()
         Bm = np.hypot(st["B"][:, 0], st["B"][:, 1])
-        em0 = {k: v for k, v in st.items() if k not in ("Tn", "T", "T_max", "P_joule", "R_quench", "H")}
+        em0 = {k: v for k, v in st.items() if k not in ("Tn", "T", "T_max", "P_joule", "R_quench", "H", "heat_prev")}
         for _ in range(self.max_iter):
             sd.winding_R = lambda t, I, T=T, Bm=Bm: self.resistance(np.asarray(I, float), T, Bm)
             em = sd.step(em0, t1, order)
@@ -236,7 +236,7 @@ class StrandQuench:
                 q[: 4 * nc], dq[: 4 * nc] = ((P + loss)[:, None] * self.node_share).ravel(), (dP[:, None] * self.node_share**2).ravel()
                 return q, dq
 
-            Tn, info = self.heat.step(st["Tn"], dt, qfun=source, commit=False)
+            Tn, info = self.heat.step(st["Tn"], dt, qfun=source, commit=False, prev=st.get("heat_prev") if order == 2 else None)
             if not info["ok"]:
                 raise RuntimeError(f"the heat step did not converge at t = {t1:g} s")
             Tc = self.cable_T(Tn)
@@ -248,7 +248,7 @@ class StrandQuench:
         else:
             raise RuntimeError(f"heat and fields did not agree in {self.max_iter} iterations at t = {t1:g} s")
         self.stats["steps"] += 1
-        return self._pack(em, Tn)
+        return dict(self._pack(em, Tn), heat_prev=(st["Tn"], dt))
 
     def run(self, times, state=None, order=2, hot=None):
         """The states at ``times`` (the first is the start unless ``state`` is given)."""

@@ -34,9 +34,9 @@ def test_current_sharing_laws():
 
 def test_hot_spot_of_one_cable_against_the_miits_integral():
     """One adiabatic cable (``CableLaw`` on the heat model) at a constant 12 kA above its critical temperature: the time
-    to reach a temperature is the integral of C(T) A_cu / rho(T) dT over I^2 (the MIITs). From 10 to 300 K in 600
-    implicit Euler steps the temperature is within 1 % of the one the quadrature of the same fits gives for that time
-    (first order in the step: 2.3 % with 300 steps), while the heat capacity rises a thousandfold on the way."""
+    to reach a temperature is the integral of C(T) A_cu / rho(T) dT over I^2 (the MIITs). From 10 to 300 K in 300
+    second-order steps the temperature is within 0.2 % of the one the quadrature of the same fits gives for that time,
+    while the heat capacity rises a thousandfold on the way."""
     cu, rho, sc = cryo.fit("copper", "cv"), cryo.fit("copper", "rho"), cryo.fit("nbti", "cv")
     a_sc, rrr, B, I, area = 9e-6, 150.0, 5.0, 12000.0, 30e-6
     law = CableLaw([(cu, A_CU / area), (lambda T: sc(T, 0.0, superconducting=False), a_sc / area)], A_CU / area, cryo.fit("copper", "k"), rrr)
@@ -49,19 +49,20 @@ def test_hot_spot_of_one_cable_against_the_miits_integral():
     assert 0.05 < t_end < 2.0  # tenths of a second for an LHC-like cable at 12 kA
     share = np.array([2, 1, 2, 1]) / 6.0  # of the cable's volume per node: a third of each triangle it is a corner of
     heat = lambda T: (share * rho(share @ T, rrr, B) / A_CU * I**2, np.zeros(4))
-    T = np.full(4, 10.0)
-    for _ in range(600):
-        T, info = model.step(T, t_end / 600, qfun=heat)
+    T, hist = np.full(4, 10.0), None
+    for _ in range(300):
+        Tn, info = model.step(T, t_end / 300, qfun=heat, prev=hist)
         assert info["ok"]
-    assert np.ptp(T) < 1e-6 * T.mean() and abs(T.mean() / 300.0 - 1) < 1e-2
+        hist, T = (T, t_end / 300), Tn
+    assert np.ptp(T) < 1e-6 * T.mean() and abs(T.mean() / 300.0 - 1) < 2e-3
 
 
 def test_a_coil_that_quenches_on_its_crowbar():
     """The invented coil at 8 kA, every cable normal at the start, short-circuited: the current dies in its own
     resistance within a second and the field's energy becomes heat. The cables are blocks of the heat model with the
     polyimide between turns resolved through its thickness. At the end the field's energy at the start is found in the
-    cables' and the insulation's enthalpy, the crowbar and what the field still holds: to 4 % with 120 steps, and the
-    difference halves at least when the steps are a quarter as long against 30 (the heat step is implicit Euler)."""
+    cables' and the insulation's enthalpy, the crowbar and what the field still holds: to 1 % with 120 steps (0.4 %
+    measured), and more than eight times closer than with 30 (both steps are second order: 7.4 % there)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
@@ -81,5 +82,5 @@ def test_a_coil_that_quenches_on_its_crowbar():
     T = np.array([o["T_max"] for o in out])
     assert np.all(np.diff(I) < 0) and I[-1] < 0.05 * I0 and np.all(np.diff(T[:60]) > 0) and 40.0 < T[-1] < 90.0
     assert out[-1]["R_quench"][0] > 2 * out[0]["R_quench"][0] > 0  # the copper warms
-    assert abs(err) < 0.04
-    assert abs(run(30)[2]) > 2 * abs(err)
+    assert abs(err) < 0.01
+    assert abs(run(30)[2]) > 8 * abs(err)
