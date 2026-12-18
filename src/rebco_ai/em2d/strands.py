@@ -46,7 +46,8 @@ from ..linalg.hmat import KernelHMatrix
 
 MU0 = 4e-7 * np.pi
 _C = MU0 / (2.0 * np.pi)
-__all__ = ["IronCoupling", "StrandDynamics", "StrandOperators", "band_conductance", "dipole_harmonics", "reduced_conductance"]
+LEN = 0.01  # m: the length that puts A_z (T m) beside B (T) in norms
+__all__ = ["IronCoupling", "StrandDynamics", "StrandOperators", "band_conductance", "cable_projection", "dipole_harmonics", "project_conductance", "reduced_conductance"]
 
 
 def band_conductance(n_strands, twist_pitch, Rc, Ra=None):
@@ -128,10 +129,11 @@ class StrandOperators:
 
     Products, with m and B as (N, 2) and i and A as (N,):
         B_of_m(m), B_of_i(i), A_of_m(m), A_of_i(i)
-    A_of_i includes the strand's own term mu0 / (2 pi) (1/4 - ln radius), a uniform round current. B_of_m does not
+    A_of_i includes the strand's own term mu0 / (2 pi) (1/4 - ln radius), a uniform round current, or -mu0 / (2 pi) ln gmd
+    where ``gmd`` (N,) is given: the self inductance that a model with few line currents per cable must carry. B_of_m does not
     include the strand's own mu0 M / 2: ``self_B`` (N,) is that factor per unit moment, mu0 / (2 pi radius^2)."""
 
-    def __init__(self, xy, radius, images=None, compress=None, own=1e-8):
+    def __init__(self, xy, radius, images=None, compress=None, own=1e-8, gmd=None):
         self.xy = np.ascontiguousarray(np.asarray(xy, float).reshape(-1, 2))
         self.N = N = len(self.xy)
         self.radius = np.broadcast_to(np.asarray(radius, float), N).copy()
@@ -143,6 +145,8 @@ class StrandOperators:
         self._own2 = own * own
         self.self_B = MU0 / (2.0 * np.pi * self.radius**2)
         self._self_A = _C * (0.25 - np.log(self.radius))
+        if gmd is not None:  # points that stand for a cell of the cable: the cell's geometric mean distance from itself
+            self._self_A = -_C * np.log(np.broadcast_to(np.asarray(gmd, float), N))
         X2 = np.repeat(self.xy, 2, axis=0)
         self.compress = None if compress is None else dict(compress)
         self._mm = _Op(2 * N, 2 * N, X2, None, self._k_mm, self.compress)
@@ -282,46 +286,95 @@ class IronCoupling:
         return self._back(d[fe.nf : fe.nf + fe.Nb], dA[fe.gnodes])
 
 
+def cable_projection(real_xy, model_xy):
+    """E (N_real, 3 n): the vector potential at the real strands of a cable from A_z and B at the n points that stand
+    for it in the model, columns (A_1 .. A_n, Bx_1, By_1, .. Bx_n, By_n): each real strand takes the value of its
+    nearest model point and that point's field as the slope, A(p) = A_j - By_j dx + Bx_j dy.
+    By reciprocity E^T turns the real strands' currents into the model's sources: the current of a model point is the
+    sum of its strands', and their offsets give it a moment (sum of i (dy, -dx)). ``project_conductance`` uses both."""
+    p, q = np.asarray(real_xy, float).reshape(-1, 2), np.asarray(model_xy, float).reshape(-1, 2)
+    n = len(q)
+    j = np.argmin(((p[:, None, :] - q[None, :, :]) ** 2).sum(axis=2), axis=1)
+    d = p - q[j]
+    E = np.zeros((len(p), 3 * n))
+    r = np.arange(len(p))
+    E[r, j] = 1.0
+    E[r, n + 2 * j] = d[:, 1]
+    E[r, n + 2 * j + 1] = -d[:, 0]
+    return E
+
+
+def project_conductance(T, E):
+    """E^T T E, (3 n, 3 n): the network of the real cable seen from the model's points. It gives (i, m) = -Tg d/dt (A, B):
+    the points' interstrand currents and moments from the rates of A_z and B there; the loss is the quadratic form."""
+    return E.T @ T @ E
+
+
 class StrandDynamics:
     """Interfilament, interstrand and persistent currents of N strands, coupled through ``StrandOperators``.
 
+    The unknowns of a step are the field B (N, 2) and the potential A_z (N,) at every strand; the sources are local
+    functions of them and of their rates,
+
+        m_if = -k dB/dt,   m_pc = law(B, history),   (i, m_is) = -Tg d/dt (A, B) per cable,
+
+    and the fields are the operators applied to the sources: x = x_source + K S(x), one Newton solve per step.
+
     ops      ``StrandOperators``
-    area     (N,) or one value, m^2: the area the magnetisation of a strand is spread over, m = M area. Default: the
-             strand's cross-section pi radius^2, which is what the own-field term mu0 M / 2 assumes.
-    tau      interfilament time constant of a single free strand, s: (N,), one value, or callable(|B| (N,)) -> (N,)
-             for a matrix resistivity that depends on the field. None or 0: no interfilament currents.
-    cables   interstrand networks: a list of (index array, T) with the strands of one cable in the order ROUND the
-             cable and T of ``band_conductance``. Strands in no cable carry no interstrand current.
-    pc       persistent currents: an object with ``moment(B, state) -> (m (N, 2), dm/dB (N, 2, 2))`` and
-             ``commit(B, state) -> state``; None: none.
-    source   callable(t) -> (B (N, 2), A (N,)): the field and the vector potential at the strands of everything that
-             is prescribed (the transport currents; with ``iron`` not the yoke's answer, which is then computed).
-    iron     ``IronCoupling`` or None: a yoke that answers the transport current, the moments and the interstrand
-             currents. The linear solves are then iterative whatever ``ops`` holds, the yoke's part by its tangent.
+    source   callable(t) -> (B (N, 2), A (N,)) of everything prescribed (the transport currents; with ``iron`` not the
+             yoke's answer, which is then computed)
+    area     (N,) or one value, m^2: the area the magnetisation of a point is spread over, m = M area. Default: the
+             strand's cross-section. A point that stands for several strands has their total area.
+    tau      interfilament time constant of a single free strand, s: (N,), one value, or callable(|B| (N,)) -> (N,).
+    cables   interstrand currents: a list of (index array, T). T (n, n) of ``band_conductance`` with the points in the
+             order round the cable, one point per strand; or Tg (3 n, 3 n) of ``project_conductance`` for points that
+             stand for several strands (any order). Points in no cable carry no interstrand current.
+    cell_area  (N,) or None: for points that stand for several strands, the area of the cable they cover (m^2): the
+             interstrand moment m_is makes the field mu0 m_is / cell_area in its own cell (two current sheets).
+    pc       persistent currents: an object with ``start``, ``moment(B, state) -> (m, dm/dB)`` and ``commit``.
+    iron     ``IronCoupling`` or None.
+    weights  (N,) or None: the share of the circuit's current that each point carries, signed, times the number of
+             images it stands for: ``linkage`` is then the flux linked with the circuit per metre (V s / m).
 
-    rtol, atol_B, atol_i: a Newton step is accepted when the residuals are below rtol x the size of the state plus
-    atol_B (T) for the field equations and atol_i (A) for the interstrand ones. gmres_rtol: the linear solves of the
-    compressed path, relative to the Newton residual."""
+    Time stepping: implicit Euler or variable-step BDF2 (``order``), at given times (``run``) or with the step chosen
+    from the local error (``run_adaptive``). Losses: P_if (N,) and P_is (per cable) in W/m are the powers AT the state;
+    E_if, E_is their time integrals by the trapezoid rule and E_pc that of -m_pc . dB with m_pc at mid-step, all J/m and
+    for the points of the model (times the number of images for the whole cross-section). E_pc is work that is partly
+    stored and returned: the hysteresis loss only over a closed cycle.
+    rtol, atol_B, atol_A: a Newton step is accepted when the residuals are below rtol x the size of the state plus
+    atol_B (T) and atol_A (T m)."""
 
-    def __init__(self, ops, source, area=None, tau=None, cables=(), pc=None, iron=None, rtol=1e-10, atol_B=1e-13, atol_i=1e-10,
-                 max_newton=30, gmres_rtol=1e-11, gmres_m=200):  # fmt: skip
+    def __init__(self, ops, source, area=None, tau=None, cables=(), pc=None, iron=None, cell_area=None, weights=None, rtol=1e-10,
+                 atol_B=1e-13, atol_A=1e-16, max_newton=30, gmres_rtol=1e-11, gmres_m=300):  # fmt: skip
         self.ops, self.source, self.pc, self.iron = ops, source, pc, iron
         N = self.N = ops.N
         self.area = np.broadcast_to(np.pi * ops.radius**2 if area is None else np.asarray(area, float), N).copy()
         self.tau = tau if (tau is not None and (callable(tau) or np.any(np.asarray(tau) > 0))) else None
-        self.cables = [(np.asarray(ix, int), np.asarray(T, float)) for ix, T in cables]
-        for ix, T in self.cables:
-            if T.shape != (len(ix), len(ix)):
-                raise ValueError("a cable's T does not match its number of strands")
-        self.rtol, self.atol_B, self.atol_i, self.max_newton = rtol, atol_B, atol_i, max_newton
+        self.weights = None if weights is None else np.asarray(weights, float)
+        self._sf = MU0 / (2.0 * self.area)  # own field per unit moment of the strands' magnetisation: mu0 M / 2
+        self._sc = np.zeros(N) if cell_area is None else MU0 / np.broadcast_to(np.asarray(cell_area, float), N)
+        self.cables = []  # (ix, Tl): Tl (3n, 3n) maps the rates of z = (Bx_1, By_1, .., A_1 .. A_n) to -(mx_1, my_1, .., i_1 ..)
+        for ix, T in cables:
+            ix, T = np.asarray(ix, int), np.asarray(T, float)
+            n = len(ix)
+            Tl = np.zeros((3 * n, 3 * n))
+            if T.shape == (n, n):
+                Tl[2 * n :, 2 * n :] = T
+            elif T.shape == (3 * n, 3 * n):
+                o = np.r_[np.arange(n, 3 * n), np.arange(n)]  # (A, B) -> (B, A)
+                Tl = T[np.ix_(o, o)]
+            else:
+                raise ValueError("a cable's T does not match its number of points")
+            self.cables.append((ix, Tl))
+        self._zi = [np.r_[np.column_stack([2 * ix, 2 * ix + 1]).ravel(), 2 * N + ix] for ix, _ in self.cables]  # the cable's unknowns in (B.ravel(), A)
+        self.rtol, self.atol_B, self.atol_A, self.max_newton = rtol, atol_B, atol_A, max_newton
         self.gmres_rtol, self.gmres_m = gmres_rtol, gmres_m
         self.linear = pc is None and not callable(self.tau)
-        self.dense_newton = 300  # strands up to which a nonlinear problem refactors a dense Jacobian in every iteration
-        self._lu = None  # (dt, factorisation) of the dense Jacobian of a linear problem
-        self._Lc = None  # per cable the block of A <- i, for the preconditioner
-        self.stats = dict(steps=0, newton=0, gmres=0, gmres_fail=0)
+        self.dense_newton = 300  # points up to which a nonlinear problem refactors a dense Jacobian in every iteration
+        self._lu = self._Kd = self._Kloc = None
+        self.stats = dict(steps=0, newton=0, gmres=0, gmres_fail=0, rejected=0)
 
-    # -- the laws
+    # -- the local laws
     def _k(self, Bmag):
         """k = 2 tau area / mu0 (A m per T/s) and dk/d|B|."""
         if self.tau is None:
@@ -329,173 +382,278 @@ class StrandDynamics:
         if not callable(self.tau):
             return 2.0 * np.broadcast_to(np.asarray(self.tau, float), self.N) * self.area / MU0, np.zeros(self.N)
         h = 1e-6 * np.maximum(Bmag, 1e-3)
-        t0, t1, t2 = (np.asarray(self.tau(b), float) for b in (Bmag, Bmag + h, np.maximum(Bmag - h, 0.0)))
-        return 2.0 * t0 * self.area / MU0, 2.0 * (t1 - t2) / (Bmag + h - np.maximum(Bmag - h, 0.0)) * self.area / MU0
+        lo = np.maximum(Bmag - h, 0.0)
+        t0, t1, t2 = (np.asarray(self.tau(b), float) for b in (Bmag, Bmag + h, lo))
+        return 2.0 * t0 * self.area / MU0, 2.0 * (t1 - t2) / (Bmag + h - lo) * self.area / MU0
 
-    def _moment(self, B, B0, dt, pc_state):
-        """m_if, m_pc and D = d(m_if + m_pc)/dB (N, 2, 2) at the field B, the step having started at B0."""
+    def _sources(self, B, A, sch, pc_state):
+        """The sources at the state (B, A): dict of m_if, m_pc, m_is, i, D = d(m_if + m_pc)/dB, and the rates."""
+        a, rB, rA = sch
+        dB, dA = a * B + rB, a * A + rA
         Bmag = np.hypot(B[:, 0], B[:, 1])
         k, dk = self._k(Bmag)
-        dB = B - B0
-        m_if = -(k / dt)[:, None] * dB
-        D = -(k / dt)[:, None, None] * np.eye(2)[None]
+        m_if = -k[:, None] * dB
+        D = -(k * a)[:, None, None] * np.eye(2)[None]
         if callable(self.tau):
-            Bhat = B / np.maximum(Bmag, 1e-300)[:, None]
-            D = D - (dk / dt)[:, None, None] * dB[:, :, None] * Bhat[:, None, :]
-        if self.pc is None:
-            return m_if, np.zeros_like(B), D
-        m_pc, Dpc = self.pc.moment(B, pc_state)
-        return m_if, m_pc, D + Dpc
+            D = D - dk[:, None, None] * dB[:, :, None] * (B / np.maximum(Bmag, 1e-300)[:, None])[:, None, :]
+        m_pc = np.zeros_like(B)
+        if self.pc is not None:
+            m_pc, Dpc = self.pc.moment(B, pc_state)
+            D = D + Dpc
+        m_is, i, P_is = np.zeros_like(B), np.zeros(self.N), np.zeros(len(self.cables))
+        for c, (ix, Tl) in enumerate(self.cables):
+            y = np.r_[dB[ix].ravel(), dA[ix]]
+            s = -Tl @ y
+            n = len(ix)
+            m_is[ix], i[ix], P_is[c] = s[: 2 * n].reshape(n, 2), s[2 * n :], -s @ y
+        return dict(m_if=m_if, m_pc=m_pc, m_is=m_is, i=i, D=D, k=k, P_is=P_is)
 
-    def _T(self, v):
-        out = np.zeros(self.N)
-        for ix, T in self.cables:
-            out[ix] = T @ v[ix]
-        return out
-
-    # -- one step
-    def _fields(self, m, i, Bs, As):
+    def _fields(self, m_loc, m_is, i, t=None):
+        """B and A at the points of the sources; t: the time for the iron's own solve, None for its tangent."""
         o = self.ops
-        return Bs + o.B_of_m(m) + o.self_B[:, None] * m * (np.pi * o.radius**2 / self.area)[:, None] + o.B_of_i(i), As + o.A_of_m(m) + o.A_of_i(i)
-
-    def _residual(self, B, i, st, Bs, As, dt, t=None):
-        m_if, m_pc, D = self._moment(B, st["B"], dt, st["pc"])
-        Bn, An = self._fields(m_if + m_pc, i, Bs, As)
+        m = m_loc + m_is
+        B = o.B_of_m(m) + self._sf[:, None] * m_loc + self._sc[:, None] * m_is + o.B_of_i(i)
+        A = o.A_of_m(m) + o.A_of_i(i)
         if self.iron is not None:
-            Bf, Af = self.iron.solve(t, m_if + m_pc, i)
-            Bn, An = Bn + Bf, An + Af
-        return B - Bn, i + self._T(An - st["A"]) / dt, m_if, m_pc, D, An
+            Bf, Af = self.iron.solve(t, m, i) if t is not None else self.iron.tangent(m, i)
+            B, A = B + Bf, A + Af
+        return B, A
 
-    def _jv(self, dB, di, D, dt):
+    def _residual(self, B, A, sch, pc_state, Bs, As, t):
+        s = self._sources(B, A, sch, pc_state)
+        Bn, An = self._fields(s["m_if"] + s["m_pc"], s["m_is"], s["i"], t)
+        return B - Bs - Bn, A - As - An, s
+
+    def _dsources(self, dB, dA, D, a):
         dm = np.einsum("nij,nj->ni", D, dB)
-        Bn, An = self._fields(dm, di, 0.0, 0.0)
-        if self.iron is not None:
-            Bf, Af = self.iron.tangent(dm, di)
-            Bn, An = Bn + Bf, An + Af
-        return dB - Bn, di + self._T(An) / dt
+        dmi, di = np.zeros_like(dB), np.zeros(self.N)
+        for ix, Tl in self.cables:
+            n = len(ix)
+            s = -a * (Tl @ np.r_[dB[ix].ravel(), dA[ix]])
+            dmi[ix], di[ix] = s[: 2 * n].reshape(n, 2), s[2 * n :]
+        return dm, dmi, di
 
-    def _solve_dense(self, rB, ri, D, dt):
+    def _jv(self, dB, dA, D, a):
+        Bn, An = self._fields(*self._dsources(dB, dA, D, a))
+        return dB - Bn, dA - An
+
+    # -- linear solves
+    def _dense_K(self):
+        """K (3N, 3N): (B.ravel(), A) of the sources (m.ravel(), i), without the own-field terms."""
+        if self._Kd is None:
+            o, N = self.ops, self.N
+            K = np.zeros((3 * N, 3 * N))
+            K[: 2 * N, : 2 * N], K[: 2 * N, 2 * N :] = o._mm.to_dense(), o._bi.to_dense()
+            K[2 * N :, : 2 * N], K[2 * N :, 2 * N :] = o._am.to_dense(), o._ai.to_dense()
+            self._Kd = K
+        return self._Kd
+
+    def _solve_dense(self, rB, rA, D, a):
         N = self.N
-        if self.linear and self._lu is not None and self._lu[0] == dt:
+        if self.linear and self._lu is not None and self._lu[0] == a:
             lu = self._lu[1]
         else:
-            o = self.ops
-            Dm = np.zeros((2 * N, 2 * N))
-            for a in range(2):
-                for b in range(2):
-                    Dm[a::2, b::2] = np.diag(D[:, a, b])
-            sf = np.repeat(o.self_B * np.pi * o.radius**2 / self.area, 2)
-            Tm = np.zeros((N, N))
-            for ix, T in self.cables:
-                Tm[np.ix_(ix, ix)] = T
-            J = np.zeros((3 * N, 3 * N))
-            J[: 2 * N, : 2 * N] = np.eye(2 * N) - (o._mm.to_dense() + np.diag(sf)) @ Dm
-            J[: 2 * N, 2 * N :] = -o._bi.to_dense()
-            J[2 * N :, : 2 * N] = Tm @ o._am.to_dense() @ Dm / dt
-            J[2 * N :, 2 * N :] = np.eye(N) + Tm @ o._ai.to_dense() / dt
+            K = self._dense_K()
+            J = np.eye(3 * N)
+            for p in range(2):  # the strands' own law: columns B_q of strand n from its moment components
+                for q in range(2):
+                    d = D[:, p, q]
+                    J[:, q : 2 * N : 2] -= K[:, p : 2 * N : 2] * d[None, :]
+                    J[p : 2 * N : 2, q : 2 * N : 2] -= np.diag(self._sf * d)
+            for (_ix, Tl), z in zip(self.cables, self._zi, strict=True):
+                n = len(z) // 3
+                J[:, z] += a * (K[:, z] @ Tl)
+                J[np.ix_(z[: 2 * n], z)] += a * np.repeat(self._sc[_ix], 2)[:, None] * Tl[: 2 * n]
             lu = lu_factor(J)
             if self.linear:
-                self._lu = (dt, lu)
-        x = lu_solve(lu, np.concatenate([rB.ravel(), ri]))
+                self._lu = (a, lu)
+        x = lu_solve(lu, np.concatenate([rB.ravel(), rA]))
         return x[: 2 * N].reshape(N, 2), x[2 * N :]
 
-    def _solve_gmres(self, rB, ri, D, dt, atol):
-        """Matrix-free, preconditioned by what is local: each strand's own 2 x 2 field equation and each cable's
-        own network with the inductances inside that cable."""
+    def _solve_gmres(self, rB, rA, D, a, atol):
+        """Matrix-free, preconditioned by what is local: each strand's own field equation, and each cable's own
+        network and magnetisation with the operators inside that cable. A is scaled by 1 / LEN to stand beside B."""
         N, o = self.N, self.ops
-        if self._Lc is None:
-            self._Lc = [o._k_ai(ix, ix) for ix, _ in self.cables]
-        sf = o.self_B * np.pi * o.radius**2 / self.area
-        Pb = np.linalg.inv(np.eye(2)[None] - sf[:, None, None] * D)
-        Pc = [lu_factor(np.eye(len(ix)) + T @ L / dt) for (ix, T), L in zip(self.cables, self._Lc, strict=True)]
+        if self._Kloc is None:
+            self._Kloc = []
+            for ix, _ in self.cables:
+                b2 = np.column_stack([2 * ix, 2 * ix + 1]).ravel()
+                self._Kloc.append(np.block([[o._k_mm(b2, b2), o._k_bi(b2, ix)], [o._k_am(ix, b2), o._k_ai(ix, ix)]]))
+        Pb = np.linalg.inv(np.eye(2)[None] - self._sf[:, None, None] * D)
+        Pc = []
+        for (ix, Tl), Kl in zip(self.cables, self._Kloc, strict=True):
+            n = len(ix)
+            Dl = np.zeros((3 * n, 3 * n))
+            for p in range(2):
+                for q in range(2):
+                    Dl[p : 2 * n : 2, q : 2 * n : 2] = np.diag(D[ix][:, p, q])
+            own = np.zeros(3 * n)
+            own[: 2 * n] = np.repeat(self._sf[ix], 2)
+            ownc = np.zeros(3 * n)
+            ownc[: 2 * n] = np.repeat(self._sc[ix], 2)
+            Pc.append(lu_factor(np.eye(3 * n) - (Kl + np.diag(own)) @ Dl + a * (Kl + np.diag(ownc)) @ Tl))
+        w = np.r_[np.ones(2 * N), np.full(N, 1.0 / LEN)]
 
         def op(v):
-            a, b = self._jv(v[: 2 * N].reshape(N, 2), v[2 * N :], D, dt)
-            return np.concatenate([a.ravel(), b])
+            v = v / w
+            p, q = self._jv(v[: 2 * N].reshape(N, 2), v[2 * N :], D, a)
+            return np.concatenate([p.ravel(), q]) * w
 
         def pre(v):
-            a = np.einsum("nij,nj->ni", Pb, v[: 2 * N].reshape(N, 2))
-            b = v[2 * N :].copy()
-            for (ix, _), lu in zip(self.cables, Pc, strict=True):
-                b[ix] = lu_solve(lu, b[ix])
-            return np.concatenate([a.ravel(), b])
+            v = v / w
+            out = np.concatenate([np.einsum("nij,nj->ni", Pb, v[: 2 * N].reshape(N, 2)).ravel(), v[2 * N :]])
+            for z, lu in zip(self._zi, Pc, strict=True):
+                out[z] = lu_solve(lu, v[z])
+            return out * w
 
-        x, it, ok, _ = fgmres(op, pre, np.concatenate([rB.ravel(), ri]), eta=self.gmres_rtol, m=self.gmres_m, atol=atol)
+        x, it, ok, _ = fgmres(op, pre, np.concatenate([rB.ravel(), rA]) * w, eta=self.gmres_rtol, m=self.gmres_m, atol=atol)
+        x = x / w
         self.stats["gmres"] += it
-        if not ok:
-            self.stats["gmres_fail"] += 1
+        self.stats["gmres_fail"] += not ok
         return x[: 2 * N].reshape(N, 2), x[2 * N :], ok
 
-    def start(self, t=0.0):
-        """The state at rest at time t: no coupling currents, the persistent currents those of the law's own start."""
-        Bs, As = self.source(t)
-        st = dict(t=float(t), B=np.array(Bs, float), A=np.array(As, float), i=np.zeros(self.N), m_if=np.zeros((self.N, 2)), m_pc=np.zeros((self.N, 2)),
-                  pc=None if self.pc is None else self.pc.start(self.N), P_if=np.zeros(self.N), P_is=np.zeros(len(self.cables)), P_pc=np.zeros(self.N))  # fmt: skip
-        if self.pc is not None or self.iron is not None:  # the field with the iron and the magnetisation the start already has
-            st = self._advance(st, float(t), None)
-        return st
-
-    def step(self, st, t1):
-        """The state at t1 from the state ``st`` by one implicit Euler step."""
-        return self._advance(st, float(t1), float(t1) - st["t"])
-
-    def _advance(self, st, t1, dt):
-        N = self.N
-        static = dt is None  # the start: fields consistent with the magnetisation law, nothing induced
-        dtn = np.inf if static else dt
-        if not static and dt <= 0:
-            raise ValueError("time must advance")
+    # -- time stepping
+    def _solve(self, st, t1, sch):
+        """Newton for the state at t1 with the time scheme sch = (a, rB, rA): d/dt x = a x + r."""
         Bs, As = self.source(t1)
-        B, i = st["B"].copy(), st["i"].copy()
+        Bs, As = np.asarray(Bs, float), np.asarray(As, float)
+        B, A = st["B"] + (Bs - st["Bs"]), st["A"] + (As - st["As"])  # start: the sources move, the magnetisation stays
+        a = sch[0]
         for it in range(self.max_newton + 1):
-            rB, ri, m_if, m_pc, D, An = self._residual(B, i, st, Bs, As, dtn, t1)
+            rB, rA, s = self._residual(B, A, sch, st["pc"], Bs, As, t1)
             sB = self.rtol * max(np.abs(B).max(), 1e-12) + self.atol_B
-            si = self.rtol * np.abs(i).max() + self.atol_i
-            if np.abs(rB).max() <= sB and np.abs(ri).max() <= si:
+            sA = self.rtol * np.abs(A).max() + self.atol_A
+            if np.abs(rB).max() <= sB and np.abs(rA).max() <= sA:
                 break
             if it == self.max_newton:
-                raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(ri).max():.3g} A")
+                raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(rA).max():.3g} T m")
             if self.ops.compress is None and self.iron is None and (self.linear or self.N <= self.dense_newton):
-                dB, di = self._solve_dense(-rB, -ri, D, dtn)
+                dB, dA = self._solve_dense(-rB, -rA, s["D"], a)
             else:
-                dB, di, ok = self._solve_gmres(-rB, -ri, D, dtn, atol=0.1 * min(sB, si))
+                dB, dA, ok = self._solve_gmres(-rB, -rA, s["D"], a, atol=0.1 * min(sB, sA / LEN))
                 if not ok:
                     raise RuntimeError(f"GMRES did not converge within {self.gmres_m} iterations at t = {t1:g}; the correction is not used")
-            if self.pc is not None:
-                dB, di = self._line_search(B, i, dB, di, st, Bs, As, dtn, rB, ri, t1)
-            B, i = B + dB, i + di
+            if self.pc is not None:  # the magnetisation law has kinks where a layer is wiped out: halve until the residual falls
+                n0, lam = np.linalg.norm(rB) + np.linalg.norm(rA) / LEN, 1.0
+                for _ in range(12):
+                    r1 = self._residual(B + lam * dB, A + lam * dA, sch, st["pc"], Bs, As, t1)
+                    if np.linalg.norm(r1[0]) + np.linalg.norm(r1[1]) / LEN < n0:
+                        break
+                    lam *= 0.5
+                dB, dA = lam * dB, lam * dA
+            B, A = B + dB, A + dA
             self.stats["newton"] += 1
-        self.stats["steps"] += 0 if static else 1
-        k, _ = self._k(np.hypot(B[:, 0], B[:, 1]))
-        P_if = np.where(k > 0, (m_if**2).sum(axis=1) / np.where(k > 0, k, 1.0), 0.0)
-        dA = np.zeros(N) if static else (An - st["A"]) / dt
-        P_is = np.array([dA[ix] @ T @ dA[ix] for ix, T in self.cables])
-        P_pc = np.zeros(N) if static else -0.5 * ((m_pc + st["m_pc"]) * (B - st["B"])).sum(axis=1) / dt
-        return dict(t=t1, B=B, A=An, i=i, m_if=m_if, m_pc=m_pc, P_pc=P_pc, pc=None if self.pc is None else self.pc.commit(B, st["pc"]), P_if=P_if, P_is=P_is)
+        P_if = np.where(s["k"] > 0, (s["m_if"] ** 2).sum(axis=1) / np.where(s["k"] > 0, s["k"], 1.0), 0.0)
+        return dict(t=float(t1), B=B, A=A, Bs=Bs, As=As, i=s["i"], m_if=s["m_if"], m_pc=s["m_pc"], m_is=s["m_is"], P_if=P_if, P_is=s["P_is"])
 
-    def _line_search(self, B, i, dB, di, st, Bs, As, dt, rB, ri, t):
-        """Halve the correction until the residual falls: the magnetisation law has kinks where a layer is wiped out."""
-        n0 = np.linalg.norm(rB) + np.linalg.norm(ri) * self._i_scale()
-        s = 1.0
-        for _ in range(12):
-            r1 = self._residual(B + s * dB, i + s * di, st, Bs, As, dt, t)
-            if np.linalg.norm(r1[0]) + np.linalg.norm(r1[1]) * self._i_scale() < n0:
-                break
-            s *= 0.5
-        return s * dB, s * di
+    def start(self, t=0.0):
+        """The state at rest at time t: no coupling currents, the fields consistent with the iron and with the
+        magnetisation the law starts with."""
+        Bs, As = self.source(t)
+        st = dict(t=float(t), B=np.array(Bs, float), A=np.array(As, float), Bs=np.array(Bs, float), As=np.array(As, float),
+                  pc=None if self.pc is None else self.pc.start(self.N))  # fmt: skip
+        new = self._solve(st, t, (0.0, 0.0, 0.0))
+        new.update(pc=st["pc"] if self.pc is None else self.pc.commit(new["B"], st["pc"]), prev=None, E_if=0.0, E_is=0.0, E_pc=0.0)
+        return new
 
-    def _i_scale(self):
-        return self.atol_B / self.atol_i
+    def step(self, st, t1, order=1):
+        """The state at t1 from ``st``: one implicit Euler step, or (order=2) a variable-step BDF2 step where the state
+        has one behind it (the first step of a run, and the first after ``restart``, is implicit Euler)."""
+        dt = float(t1) - st["t"]
+        if dt <= 0:
+            raise ValueError("time must advance")
+        if order == 2 and st["prev"] is not None:
+            Bm, Am, dtp = st["prev"]
+            w = dt / dtp
+            a, c0, c1 = (1 + 2 * w) / ((1 + w) * dt), -(1 + w) / dt, w * w / ((1 + w) * dt)
+            sch = (a, c0 * st["B"] + c1 * Bm, c0 * st["A"] + c1 * Am)
+        else:
+            sch = (1.0 / dt, -st["B"] / dt, -st["A"] / dt)
+        new = self._solve(st, t1, sch)
+        new.update(pc=None if self.pc is None else self.pc.commit(new["B"], st["pc"]), prev=(st["B"], st["A"], dt),
+                   E_if=st["E_if"] + 0.5 * dt * (st["P_if"].sum() + new["P_if"].sum()), E_is=st["E_is"] + 0.5 * dt * (st["P_is"].sum() + new["P_is"].sum()),
+                   E_pc=st["E_pc"] - 0.5 * ((new["m_pc"] + st["m_pc"]) * (new["B"] - st["B"])).sum())  # fmt: skip
+        self.stats["steps"] += 1
+        return new
 
-    def run(self, times, record=None):
-        """Step through ``times`` from rest at times[0]; returns the list of states, or of record(state) if given.
-        A state: t, B (N, 2) the field in the strands, A (N,), i (N,), m_if and m_pc (N, 2), P_if (N,) W/m per strand and
-        P_is W/m per cable, the powers of the step that ended at t (implicit Euler's own book, first order in dt);
-        P_pc (N,) W/m, -m dB/dt of the persistent currents with m at mid-step: work that is partly stored and returned,
-        the hysteresis loss only in the sum over a closed cycle."""
+    @staticmethod
+    def restart(st):
+        """The state with its time history forgotten: for a corner of the excitation, where the rates jump."""
+        return {**st, "prev": None}
+
+    def run(self, times, order=1, record=None):
+        """Step through ``times`` from rest at times[0]; returns the list of states, or of record(state) if given."""
         st = self.start(times[0])
         out = [record(st) if record else st]
         for t in times[1:]:
-            st = self.step(st, t)
+            st = self.step(st, t, order)
             out.append(record(st) if record else st)
         return out
+
+    def run_adaptive(self, t_end, state=None, t0=0.0, breaks=(), dt0=None, dt_max=np.inf, rtol=1e-3, atol_B=1e-6, atol_A=1e-9, order=2, record=None):
+        """From ``state`` (default: rest at t0) to t_end with steps chosen from the local error of B and A
+        (``linalg.stepctl.LTEController``: rtol relative, atol_B in T, atol_A in T m; the max norm over the points), and of
+        the moments and interstrand currents, each to rtol of its largest value.
+        breaks: times where the excitation has a corner; a step ends on each and the history restarts there.
+        rtol is the error allowed PER STEP: what accumulates over a transient was 40 to 80 times that in the unit test.
+        Returns the list of accepted states (or of record(state)), the first included."""
+        from ..linalg.stepctl import LTEController
+
+        st = self.start(t0) if state is None else state
+        out = [record(st) if record else st]
+        stops = sorted({float(b) for b in breaks if st["t"] < b < t_end} | {float(t_end)})
+        dt0 = dt0 or (stops[0] - st["t"]) / 100.0
+        ctl = LTEController(rtol=rtol, atol=dict(B=atol_B, A=atol_A), order=order, dt_max=dt_max, dt_restart=dt0)
+        def blocks(s):
+            # the sources are controlled too, each against its own largest value: they are rates of B and A, and a
+            # state good to 1e-3 of a tesla says little about a magnetisation that makes a millitesla
+            m = (s["m_if"] + s["m_pc"] + s["m_is"]).ravel()
+            ctl.atol["m"], ctl.atol["i"] = rtol * max(np.abs(m).max(), 1e-300), rtol * max(np.abs(s["i"]).max(), 1e-300)
+            return dict(B=s["B"].ravel(), A=s["A"], m=m, i=s["i"])
+
+        dt = dt0
+        for stop in stops:
+            st = self.restart(st)
+            ctl.reset(blocks(st))
+            while st["t"] < stop - 1e-12 * max(abs(stop), 1.0):
+                h = min(dt, stop - st["t"])
+                if stop - st["t"] - h < 1e-3 * h:
+                    h = stop - st["t"]
+                new = self.step(st, st["t"] + h, order)
+                ratio = ctl.ratio(blocks(new), h) if ctl.can_estimate else None
+                if ratio is not None and ratio > 1.0:
+                    self.stats["rejected"] += 1
+                    self.stats["steps"] -= 1
+                    dt = ctl.retry_dt(h, ratio)
+                    continue
+                ctl.accept(blocks(new), h)
+                st = new
+                out.append(record(st) if record else st)
+                dt = ctl.next_dt(h, ratio, dt_wanted=dt)
+        return out
+
+    # -- what a circuit and a field-quality plot need
+    def linkage(self, st):
+        """The flux linked with the circuit per metre of magnet (V s / m): sum of weights x A_z. Its rate is the
+        inductive voltage per metre, and that over dI/dt the differential inductance per metre, magnetisation,
+        coupling currents and iron included."""
+        if self.weights is None:
+            raise ValueError("no weights: the points' shares of the circuit current were not given")
+        return float(self.weights @ st["A"])
+
+    def harmonics(self, st, R_ref, nmax=15, origin=(0.0, 0.0), per_point=False):
+        """B_n + i A_n (T) about ``origin`` of each part of the state: dict of 'pc', 'if', 'is' (the interstrand currents
+        and their moments). The transport current's and the iron's are not in it.
+        per_point: each entry (N, nmax), what every point and its images contribute: which strands make a multipole."""
+        o = np.asarray(origin, float)
+        out = {q: np.zeros((self.N, nmax), complex) for q in ("pc", "if", "is")}
+        n = np.arange(1, nmax + 1)[None, :]
+        for L, sg, Lm in self.ops._maps:
+            z0 = (self.ops.xy @ L.T - o) @ np.array([1.0, 1j])
+            dip = _C * n * R_ref ** (n - 1) / z0[:, None] ** (n + 1)  # per unit i (m_x + i m_y)
+            lin = -_C / z0[:, None] * (R_ref / z0[:, None]) ** (n - 1)  # per unit current
+            for q in out:
+                m = st["m_" + q] @ Lm.T
+                out[q] += (1j * (m[:, 0] + 1j * m[:, 1]))[:, None] * dip
+            out["is"] += (sg * st["i"])[:, None] * lin
+        return out if per_point else {q: v.sum(axis=0) for q, v in out.items()}

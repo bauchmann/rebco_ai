@@ -107,3 +107,30 @@ def test_a_stack_dense_compressed_and_with_two_currents_per_cable():
             assert np.abs(a[q] - b[q]).max() < 1e-7 * np.abs(a[q]).max()
         if k <= 20:
             assert abs((c["i"] @ xy[:, 0]) / (a["i"] @ xy[:, 0]) - 1) < 0.01
+
+
+def test_second_order_steps_and_step_control():
+    """One cable and interfilament currents in a field that rises as sin^2 and stays. Against a reference with 6400
+    BDF2 steps the moment at the end of the rise is wrong by a factor ~4 less for each halving of the BDF2 step and ~2
+    less for implicit Euler (orders 2 and 1; 3 and 1.6 asked). The controlled run, with a LOCAL tolerance of 1e-5 per
+    step, ends 8.5e-4 from the reference in about 250 steps (2e-3 asked; 4e-3 at 1e-4, 2e-2 at 1e-3: the accumulated
+    error is some 40 to 80 times the tolerance), and its harmonics are those of the currents as line currents."""
+    N, h = 16, 2e-3
+    xy, _ = _cable(N, h)
+    f = lambda t: np.sin(0.5 * np.pi * min(t, 0.05) / 0.05) ** 2
+    src = lambda t: (np.c_[np.zeros(N), np.full(N, f(t))], -xy[:, 0] * f(t))
+    mk = lambda: StrandDynamics(StrandOperators(xy, h / 4), src, tau=4e-3, cables=[(np.arange(N), band_conductance(N, 0.1, 100e-6))])
+    val = lambda s: np.r_[s["i"] @ xy[:, 0], s["m_if"][:, 1].sum()]
+    ref = val(mk().run(np.linspace(0, 0.05, 6401), order=2)[-1])
+    err = {o: [np.abs(val(mk().run(np.linspace(0, 0.05, n + 1), order=o)[-1]) / ref - 1).max() for n in (50, 100, 200)] for o in (1, 2)}
+    assert err[2][0] / err[2][1] > 3 and err[2][1] / err[2][2] > 3 and err[1][0] / err[1][1] > 1.6 and err[2][2] < 0.02 * err[1][2]
+    sd = mk()
+    out = sd.run_adaptive(0.08, breaks=[0.05], dt0=1e-4, rtol=1e-5)
+    k = next(q for q in out if abs(q["t"] - 0.05) < 1e-12)
+    assert np.abs(val(k) / ref - 1).max() < 2e-3 and len(out) < 400 and out[-1]["t"] == 0.08
+    assert out[-1]["E_is"] > 0 and out[-1]["E_if"] > 0
+    hm = sd.harmonics(k, 0.01, 6, origin=(0.03, 0.01))
+    from rebco_ai.coils.cross_section import line_harmonics
+
+    assert np.abs(hm["is"] - line_harmonics(xy - np.array([0.03, 0.01]), k["i"], 0.01, nmax=6)).max() < 1e-12 * np.abs(hm["is"]).max()
+    assert np.abs(hm["if"] - dipole_harmonics(xy - np.array([0.03, 0.01]), k["m_if"], 0.01, nmax=6)).max() < 1e-12 * np.abs(hm["if"]).max()

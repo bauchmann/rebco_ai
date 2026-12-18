@@ -67,3 +67,25 @@ def test_the_yoke_in_the_loop(coil):
     (B1, A1), (B2, A2) = ic.solve(1.0, mm + dm, ii + di), ic.solve(1.0, mm - dm, ii - di)
     assert np.abs(tB - 0.5 * (B1 - B2)).max() < 1e-2 * np.abs(tB).max()
     assert np.abs(tA - 0.5 * (A1 - A2)).max() < 1e-2 * np.abs(tA).max()
+
+
+def test_fewer_points_than_strands_keep_losses_and_inductance(coil):
+    """The invented coil with every strand, and with 1 x 4 points per cable, in a ramp with all three effects. Losses
+    of each kind within 3 %, the inductance per metre from the flux linkage within 0.5 % (with the cells' own
+    inductance in place of the strands'). A model with cells much
+    wider than the cable is thick is refused."""
+    from rebco_ai.roxie import RoxieNotSupported
+
+    quad, im = _symmetric_part(coil)
+    ts = np.linspace(0, 1, 21)
+    res = {}
+    for name, st in (("all", None), ("few", (1, 4))):
+        sd = _dynamics(coil, quad, im, ramp, strands=st, pc=True, **KW)
+        out = sd.run(ts, order=2)
+        L = (sd.linkage(out[-1]) - sd.linkage(out[10])) / (0.5 * sd.I0)
+        res[name] = (out[-1]["E_if"], out[-1]["E_is"], out[-1]["E_pc"], L, sd)
+    for k in range(3):
+        assert abs(res["few"][k] / res["all"][k] - 1) < 0.03
+    assert abs(res["few"][3] / res["all"][3] - 1) < 5e-3 and res["all"][3] > 0
+    with pytest.raises(RoxieNotSupported):
+        _dynamics(coil, quad, im, ramp, strands=(1, 1), **KW)

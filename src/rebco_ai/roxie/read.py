@@ -127,8 +127,12 @@ class RoxieCoil:
         (``reduced_conductance``) in place of the full network. pc: True for the persistent currents of the filaments
         (``materials.persistent.FilamentMagnetisation`` with each block's critical surface, temperature, filament diameter
         and copper ratio), or a magnetisation law of one's own. compress: as
-        ``StrandOperators``. Further keywords go to ``StrandDynamics``. The model carries ``currents0`` (the strands'
-        transport currents at factor 1), ``block`` and ``turn`` per strand."""
+        ``StrandOperators``. strands: (n1, n2) or {block: (n1, n2)} for fewer points per cable than the input's strands:
+        each point then stands for several strands, with their total magnetisation, the cable's network projected onto
+        the points (``project_conductance``) and the cell's own inductance, so that far fields and losses stay right.
+        Further keywords go to ``StrandDynamics``. The model carries ``currents0`` (the points' transport currents at
+        factor 1), ``I0`` (the largest block current of the input: ``linkage`` is per ampere of that times the factor),
+        ``block``, ``turn`` and ``per_point`` (strands per point)."""
         return _dynamics(self, self.turns, None, current, **kw)
 
     def harmonics(self, R_ref, x0=0.0, y0=0.0, nmax=20):
@@ -297,38 +301,62 @@ def _symmetric_part(coil):
     return [t for t, k in zip(coil.turns, keep, strict=True) if k], Images(terms)
 
 
-def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, **kw):
-    from ..em2d.strands import StrandDynamics, StrandOperators, band_conductance, reduced_conductance
+def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, **kw):
+    from ..em2d.strands import (
+        StrandDynamics,
+        StrandOperators,
+        band_conductance,
+        cable_projection,
+        project_conductance,
+        reduced_conductance,
+    )
 
     per = lambda v, b: v[b] if isinstance(v, dict) else v
-    pts, cur, rad, blk, trn, cables, taus = [], [], [], [], [], [], []
+    pts, cur, rad, blk, trn, cables, taus, area, cell, gmd, scale = [], [], [], [], [], [], [], [], [], [], []
     k0 = 0
     for j, t in enumerate(turns):
-        n1, n2 = coil.n[t.group]
+        n1r, n2r = coil.n[t.group]
+        n1, n2 = (n1r, n2r) if strands is None else per(strands, t.group)
+        whole = (n1, n2) == (n1r, n2r)
         p = t.points(n1, n2).reshape(-1, 2)
-        n = len(p)
+        n, cd = len(p), coil.conductor[t.group]
+        k = n1r * n2r / n  # strands per point
         pts.append(p)
         cur.append(np.full(n, t.sign * coil.current[t.group] / n))
-        rad.append(np.full(n, 0.5 * coil.conductor[t.group].strand_diameter))
+        rad.append(np.full(n, 0.5 * cd.strand_diameter))
+        area.append(np.full(n, k * 0.25 * np.pi * cd.strand_diameter**2))
+        scale.append(np.full(n, k))
         blk.append(np.full(n, t.group))
         trn.append(np.full(n, j))
+        w, h = t.cable.width, 0.5 * (t.cable.t_inner + t.cable.t_outer)
+        if not whole and w / n2 > 3.0 * h:
+            # Found on the LHC dipole with 2 x 2 points: the cells are then 7.5 mm wide and stacked 2 mm apart, their
+            # moments are no longer point moments to each other, and the system turns singular at small time steps.
+            raise RoxieNotSupported(f"strands = ({n1}, {n2}) leaves cells {1e3 * w / n2:.1f} mm wide in a cable {1e3 * h:.1f} mm thick: take at least {int(np.ceil(w / (3 * h)))} points across the width")
+        cell.append(np.full(n, w * h / n))
+        gmd.append(np.full(n, 0.5 * cd.strand_diameter * np.exp(-0.25) if whole else 0.2235 * (w / n2 + h / n1)))
         if tau is not None and not callable(tau):
             taus.append(np.full(n, per(tau, t.group)))
         if Rc is not None and per(Rc, t.group):
-            if n1 != 2:
-                raise RoxieNotSupported(f"interstrand currents need the strands in two layers; block {t.group} has {n1}")
-            T = band_conductance(n, per(twist_pitch, t.group), per(Rc, t.group), per(Ra, t.group))
-            u = (p[:n2] - p[:n2].mean(axis=0)) @ (p[n2 - 1] - p[0]) / np.linalg.norm(p[n2 - 1] - p[0])
-            rnd = np.r_[np.arange(n2), np.arange(2 * n2 - 1, n2 - 1, -1)]  # round the cable: along one layer, back along the other
+            if n1r != 2:
+                raise RoxieNotSupported(f"interstrand currents need the cable's strands in two layers; block {t.group} has {n1r}")
+            pr = t.points(2, n2r).reshape(-1, 2)
+            rnd = np.r_[np.arange(n2r), np.arange(2 * n2r - 1, n2r - 1, -1)]  # round the cable: along one layer, back along the other
+            T = band_conductance(2 * n2r, per(twist_pitch, t.group), per(Rc, t.group), per(Ra, t.group))
             if reduced:
-                T = reduced_conductance(T, np.column_stack([np.r_[u, u[::-1]], np.r_[np.ones(n2), -np.ones(n2)]]))
-            cables.append((k0 + rnd, T))
+                u = (pr[:n2r] - pr[:n2r].mean(axis=0)) @ (pr[n2r - 1] - pr[0]) / np.linalg.norm(pr[n2r - 1] - pr[0])
+                T = reduced_conductance(T, np.column_stack([np.r_[u, u[::-1]], np.r_[np.ones(n2r), -np.ones(n2r)]]))
+            if whole:
+                cables.append((k0 + rnd, T))
+            else:
+                cables.append((k0 + np.arange(n), project_conductance(T, cable_projection(pr[rnd], p))))
         k0 += n
-    xy, cur0 = np.concatenate(pts), np.concatenate(cur)
+    xy, cur0, b = np.concatenate(pts), np.concatenate(cur), np.concatenate(blk)
+    scale = np.concatenate(scale)
     if pc is True:
         from ..materials.persistent import FilamentMagnetisation
 
-        b, cs = np.concatenate(blk), coil.conductor
+        cs = coil.conductor
         if any(cs[g].jc is None for g in set(b)):
             raise RoxieNotSupported("persistent currents need a critical-current fit for every block")
         if len({cs[g].T for g in set(b)}) > 1:
@@ -341,12 +369,13 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
             return out
 
         rf = np.array([0.5 * cs[g].filament_diameter for g in b])
-        pc = FilamentMagnetisation(jc, cs[b[0]].T, rf, np.array([cs[g].area_sc / cs[g].strands for g in b]))
-    ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress)
+        pc = FilamentMagnetisation(jc, cs[b[0]].T, rf, scale * np.array([cs[g].area_sc / cs[g].strands for g in b]))
+    ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress, gmd=np.concatenate(gmd))
     B0, A0 = ops.B_of_i(cur0), ops.A_of_i(cur0)
-    sd = StrandDynamics(ops, lambda t: (current(t) * B0, current(t) * A0), tau=np.concatenate(taus) if taus else tau, cables=cables, pc=pc,
-                        iron=None if iron is None else iron(ops), **kw)  # fmt: skip
-    sd.currents0, sd.block, sd.turn = cur0, np.concatenate(blk), np.concatenate(trn)
+    I0 = max(abs(v) for v in coil.current.values())
+    sd = StrandDynamics(ops, lambda t: (current(t) * B0, current(t) * A0), area=np.concatenate(area), tau=np.concatenate(taus) if taus else tau, cables=cables,
+                        pc=pc, iron=None if iron is None else iron(ops), cell_area=np.concatenate(cell), weights=len(ops.images) * cur0 / I0, **kw)  # fmt: skip
+    sd.currents0, sd.block, sd.turn, sd.I0, sd.per_point = cur0, b, np.concatenate(trn), I0, scale
     return sd
 
 

@@ -88,4 +88,4 @@ def test_coupled_with_the_strands_by_newton():
     s = res[0][40]
     own = np.abs(s["B"][:, 1] - cyc(s["t"])).max()
     assert 1e-3 < own < 0.1
-    assert sum(q["P_pc"].sum() for q in res[0][40:]) > 0  # work is done on the filaments over the closed part of the cycle
+    assert res[0][60]["E_pc"] > res[0][40]["E_pc"]  # work is done on the filaments over the closed part of the cycle

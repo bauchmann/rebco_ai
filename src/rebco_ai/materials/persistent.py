@@ -196,7 +196,11 @@ class FilamentMagnetisation:
         h = 1e-6 * np.maximum(Bm, 1e-2)
         lo = np.maximum(Bm - h, 0.0)
         M0, Mp, Mm = self._M(Bm, state), self._M(Bm + h, state), self._M(lo, state)
-        dM = (Mp - Mm) / (Bm + h - lo)
+        # M(|B|) has a kink at the field of the last accepted state, where a reversal would begin: a difference across it
+        # is the slope of neither side and lets Newton cycle. Each side gets its own slope.
+        top = np.where(state["L"] > 0, state["H"][np.arange(len(Bm)), np.maximum(state["L"] - 1, 0)], 0.0)
+        fwd, bwd = (Mp - M0) / h, (M0 - Mm) / np.maximum(Bm - lo, 1e-300)
+        dM = np.where(Bm >= top, fwd, bwd)
         ee = e[:, :, None] * e[:, None, :]
         turn = np.where(Bm > 1e-9, M0 / np.maximum(Bm, 1e-9), 0.0)  # a field that turns carries M with it
         D = self._area[:, None, None] * (dM[:, None, None] * ee + turn[:, None, None] * (np.eye(2)[None] - ee))
