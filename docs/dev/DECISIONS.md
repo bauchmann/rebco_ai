@@ -1110,3 +1110,18 @@ from the field without them, magnetised strands closer than a diameter are left 
 iron. What was built and what it showed: `em2d.strands`, `materials.persistent`; Wilson's model is the network restricted
 to two current patterns per cable (`reduced_conductance`), within 0.3 % of it in moment on a stack and no faster as built.
 Open: the meaning of tau (taken: a single free strand), the strand's own field on its filaments (taken: included).
+
+Added the same night, on the owner's instruction to go on without stopping for formulation steps (2026-12-18):
+- **Reduced discretisation** (fewer points than strands per cable, as ROXIE offers): each point carries its strands' total
+  magnetisation; the cable's real network is projected onto the points (currents and moments from the rates of A and B);
+  the points' own inductance is the cell's, not a strand's. A model whose cells are wider than three cable thicknesses
+  is refused: it turned singular on the LHC dipole with 2 x 2 points.
+- **Time stepping**: variable-step BDF2 with the toolkit's error controller, on the field and potential that the
+  magnetisation and coupling currents make. The sources themselves are not controlled (they are rates; controlling
+  them drove the step to 4e-9 s).
+- **Circuit**: the current as one more unknown of the Newton step; the inductive voltage is the rate of the weighted
+  potential at the strands, so no separate differential inductance is computed.
+- **Still open, in the owner's order**: the comparison with ROXIE's own transient run (reference runs made, see
+  `docs/dev/LTS_DYNAMICS.md`); the good-field-region plot; quench (LTS heat capacities from a citable source, turns as
+  heat-conduction blocks with the polyimide resolved through its thickness, the extruded model first, then 3D); a CLIQ
+  discharge of an LHC dipole from E. Ravaioli's thesis as the test of circuit, coupling currents and quench together.
