@@ -144,6 +144,36 @@ Open:
 4. Which transient data of the LHC cable: ROXIE's table TRANS1 has a filament twist pitch of 4 mm, which gives tau = 2 ms at
    zero field. tau goes with the square of the pitch. Is 4 mm meant?
 
+## 8a. Against ROXIE's own transient run (2026-12-18)
+
+ROXIE 26.1 (Docker), LHC main dipole coil without iron, both apertures; all blocks 0 to 11.85 kA at 10 A/s, then 600 s
+of flat top; 80 steps; ROXIE's stock transient table (Rc 1 micro-ohm, Ra 0.1 micro-ohm, filament twist pitch 4 mm,
+matrix 1.24e-10 + 9e-11 B ohm m, fill 0.5), cable pitches 115 and 100 mm, magnetisation fit FIT1 with 5 % degradation,
+1.9 K. Ours: every strand (2640 and their images), the same time grid, BDF2 restarted at the corner. Multipoles about the
+aperture's centre at 17 mm, of the effect alone.
+
+| | ROXIE | ours | |
+|---|---|---|---|
+| Persistent: energy over the run, J/m | 168.63 | 169.08 | +0.27 % |
+| Persistent: B3 at 11.85 kA, mT | 0.11103 | 0.11111 | |
+| Persistent: B3 at 760 A, mT | 0.5598 | 0.5701 | +1.8 %: the strands' field on each other and on themselves |
+| Interfilament: energy, J/m | 0.0836 | 0.0845 | multipoles equal to the digits printed |
+| Interstrand network: energy, J/m | 351.51 | 351.92 | +0.12 % |
+| Interstrand network: B1 / B3 on the ramp, mT | -4.161 / -0.320 | -4.105 / -0.305 | |
+| Interstrand: B1 30 s / 120 s into the flat top, mT | 0 / 0 | -0.613 / +0.012 | ROXIE's network is resistive: no time constant |
+| All three: energy, J/m | 520.22 | 521.33 | +0.21 % |
+| All three: interstrand B3 at 760 A, mT | -0.320 | -0.345 | the effects act on each other; in ROXIE they add |
+| Wall clock per case, s | 65 to 300 | 4 to 36 | 1.8 s with 1 x 5 points per cable |
+
+- ROXIE's Wilson option gives 379.84 J/m, 8 % above its own network; our two-pattern model 341.09 J/m, 3 % below ours.
+- What the comparison corrected in our model: two adjacent contacts per strand and band (10 % in the interstrand loss).
+- What it showed of ROXIE's: the interfilament and interstrand magnetisation vanish at the first step of a flat top, the
+  network's line currents do not enter the iron's source term, and the first time step has no network currents at all.
+- Not compared: the yoke in the loop (ROXIE case not run to the end here), ROXIE's network with inductances (LICCIND:
+  the run was killed after it did not finish), a measurement.
+- Open question to the owner: the stock table's filament twist pitch of 4 mm makes the interfilament loss 2000 times
+  smaller than the persistent one; 15 to 18 mm (E. Ravaioli's thesis, table 5.1) gives 14 to 20 times more.
+
 ## 9. Quench of LTS coils: plan (not built)
 
 The owner's outline (2026-12-18): what was done for REBCO carries over; the extruded 2D model first (ROXIE's approach, for
