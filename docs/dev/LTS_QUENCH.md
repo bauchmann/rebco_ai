@@ -9,7 +9,17 @@ The owner's outline is DECISIONS D61, addendum of 2026-12-18 evening. What ROXIE
 One slice of the magnet of length `length`, every quantity per metre: "one element of a 3D model", so that step 2 (several
 slices along the magnet, conduction and a front between them) adds an index and no new physics.
 
-Unknowns of a time step, solved together by Newton:
+Coupling of heat and electrodynamics (agreed 2026-12-18): strong in every time step, neither one matrix nor a
+co-simulation. One shared, error-controlled time step; inside it a block iteration that has converged before the step
+is accepted. The strong links are exact in the Newton step: the windings' resistive voltages and Joule heat with the
+circuit currents and the temperatures. The weak links are updated between iterations: Jc(B, T) into the persistent
+currents, the copper's resistivity into the interfilament time constant, the coupling losses as heat. The two sides keep
+their own discretisations (temperatures on their own nodes, fields on the strand model's points) with transfer operators
+between them, as for REBCO; the heat side may sub-step inside a field step where a case shows the need. Waveform
+relaxation between separate solvers (STEAM's co-simulation) converges slowly exactly where a quench is tightly coupled,
+and is not needed when both solvers are ours.
+
+Unknowns of a time step:
 
 | Unknown | Where | Equation |
 |---|---|---|
@@ -56,6 +66,12 @@ Per point, with the transport current I, the field B and the temperature T:
   "below T_c0 and not yet quenched", is available for comparisons.
 
 ## 4. Circuit
+
+Built 2026-12-18: `rebco_ai.circuits` (nodes and elements as in a SPICE netlist; the windings' voltages come from the
+field model; the rest of the network is its Thevenin equivalent at the windings in every step; `netlist()` for a page,
+`spice()` for another program; presets for energy extraction and CLIQ; tested against closed forms with lumped
+windings). Still to do: the windings' currents as several unknowns of `StrandDynamics` (it has one), ESC as a preset,
+detection events, and the circuit view in the pages. The text below is the design it follows.
 
 `em2d.strands.Circuit` has one loop. It becomes a small network solved with the fields:
 

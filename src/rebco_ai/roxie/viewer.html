@@ -628,7 +628,9 @@ function tree() {
       if (sw) { const c = check(on, () => { p.toggle(part); tree(); }); c.onclick = ev => ev.stopPropagation(); c.title = "Shown or not"; e.append(c); }
       return e;
     };
-    box.append(node("plot", p.S.name, true, false), ...p.parts().map(([k, name, on, sw]) => node(k, name, on, true, sw)));
+    const top = node("plot", p.S.name, p.S.on !== false, false), sw = check(p.S.on !== false, v => { p.S.on = v; if (!v && M.tab === i) M.tab = Math.max(0, PLOTS.findIndex(q => q.S.on !== false)); arrange(); });
+    sw.onclick = ev => ev.stopPropagation(); sw.title = "In the display or not"; top.append(sw);
+    box.append(top, ...p.parts().map(([k, name, on, sw]) => node(k, name, on, true, sw)));
   });
   const add = el("div", { id: "add" }, button("+ Cross-section", () => create(XS)));
   if (T) add.append(button("+ Graph", () => create(GR)));
@@ -636,23 +638,26 @@ function tree() {
   box.append(add);
 }
 function refresh() { const box = $("props"); box.textContent = ""; const p = PLOTS[M.sel[0]]; if (p) p.settings(M.sel[1], box); }
-function select(i, part) { M.sel = [i, part]; if (M.mode === "tabs") M.tab = i; show(); tree(); refresh(); }
-function tabs() { const box = $("tabs"); box.textContent = ""; box.style.display = M.mode === "tabs" && PLOTS.length > 1 ? "flex" : "none"; PLOTS.forEach((p, i) => box.append(el("button", { className: i === M.tab ? "on" : "", textContent: p.S.name, onclick: () => select(i, "plot") }))); }
+function select(i, part) { M.sel = [i, part]; if (M.mode === "tabs" && PLOTS[i].S.on !== false) M.tab = i; show(); tree(); refresh(); }
+function tabs() { const box = $("tabs"); box.textContent = ""; box.style.display = M.mode === "tabs" && PLOTS.length > 1 ? "flex" : "none"; PLOTS.forEach((p, i) => { if (p.S.on !== false) box.append(el("button", { className: i === M.tab ? "on" : "", textContent: p.S.name, onclick: () => select(i, "plot") })); }); }
 function show() {
-  PLOTS.forEach((p, i) => { p.host.hidden = M.mode === "tabs" && i !== M.tab; p.host.style.flex = `${p.S.w} 1 0`; p.host.classList.toggle("sel", M.mode !== "tabs" && PLOTS.length > 1 && i === M.sel[0]); });
+  PLOTS.forEach((p, i) => { p.host.hidden = p.S.on === false || M.mode === "tabs" && i !== M.tab; p.host.style.flex = `${p.S.w} 1 0`; p.host.classList.toggle("sel", M.mode !== "tabs" && PLOTS.length > 1 && i === M.sel[0]); });
   for (const b of $("panes").querySelectorAll(".bar")) b.hidden = M.mode === "tabs";
   tabs();
 }
 function arrange() {                                    /* the plots in the display, a bar to drag between two of them */
   const box = $("panes"); box.textContent = ""; box.className = M.mode === "cols" ? "cols" : "";
-  PLOTS.forEach((p, i) => {
-    if (i) {
-      const bar = el("div", { className: "bar", title: "Drag to share the space" }), a = PLOTS[i - 1]; let on = false;
+  let before = null;                                    /* the plot shown before this one: a bar between the two */
+  PLOTS.forEach(p => {
+    if (p.S.on === false) { box.append(p.host); return; }
+    if (before) {
+      const bar = el("div", { className: "bar", title: "Drag to share the space" }), a = before; let on = false;
       bar.onpointerdown = e => { bar.setPointerCapture(e.pointerId); on = true; bar.classList.add("drag"); };
       bar.onpointermove = e => { if (!on) return; const ra = a.host.getBoundingClientRect(), rb = p.host.getBoundingClientRect(), cols = M.mode === "cols", lo = cols ? ra.left : ra.top, hi = cols ? rb.right : rb.bottom, f = Math.min(.9, Math.max(.1, ((cols ? e.clientX : e.clientY) - lo) / (hi - lo))), sum = a.S.w + p.S.w; a.S.w = f * sum; p.S.w = (1 - f) * sum; show(); };
       bar.onpointerup = bar.onpointercancel = () => { on = false; bar.classList.remove("drag"); };
       box.append(bar);
     }
+    before = p;
     if (!p.wired) { p.wired = true; p.host.addEventListener("pointerdown", () => { const k = PLOTS.indexOf(p); if (k >= 0 && M.sel[0] !== k) { M.sel = [k, "plot"]; show(); tree(); refresh(); } }, true); }
     box.append(p.host);
   });

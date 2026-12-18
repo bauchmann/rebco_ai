@@ -1,0 +1,97 @@
+"""Networks around a magnet (``rebco_ai.circuits``) against closed forms, the windings as lumped inductors."""
+
+import numpy as np
+
+from rebco_ai.circuits import (
+    C,
+    Diode,
+    L,
+    LumpedWindings,
+    Network,
+    R,
+    Switch,
+    V,
+    Winding,
+    bdf,
+    cliq,
+    energy_extraction,
+)
+
+
+def test_bdf_coefficients():
+    """Exact for a parabola on unequal steps (order 2) and for a line (order 1)."""
+    t = np.array([0.0, 0.3, 0.5])
+    for order, f, df in ((2, lambda x: 3 * x * x - x + 2, lambda x: 6 * x - 1), (1, lambda x: 4 * x + 1, lambda x: 4.0)):
+        a = bdf(t[2] - t[1], t[1] - t[0], order)
+        assert abs(a[0] * f(t[2]) + a[1] * f(t[1]) + a[2] * f(t[0]) - df(t[2])) < 1e-12
+
+
+def test_series_rlc_discharge():
+    """A charged capacitor onto a winding (lumped L) and a resistor: the underdamped closed form. Tolerance 2e-3 of the
+    peak current: BDF2 with 400 steps per period (its phase error is second order in the step)."""
+    Lm, Cc, Rr, U0 = 0.1, 1e-3, 0.5, 100.0
+    net = Network([Winding("m", "a", "0"), R("r", "a", "b", Rr), C("c", "b", "0", Cc, U0)])
+    w0, al = 1 / np.sqrt(Lm * Cc), Rr / (2 * Lm)
+    wd = np.sqrt(w0 * w0 - al * al)
+    t = np.linspace(0, 3 * 2 * np.pi / wd, 1201)
+    out = LumpedWindings([[Lm]]).run(net, t)
+    I = np.array([o["Iw"][0] for o in out])
+    ref = U0 / (wd * Lm) * np.exp(-al * t) * np.sin(wd * t)
+    assert np.abs(I - ref).max() < 2e-3 * np.abs(ref).max()
+    # the energy: what the capacitor had is in the capacitor, the inductor and the resistor's heat (1 % : rectangle rule)
+    vc = net.state["vc"]["c"][0]
+    assert abs(0.5 * Cc * vc**2 + 0.5 * Lm * I[-1] ** 2 + out[-1]["energy"]["r"] - 0.5 * Cc * U0**2) < 1e-2 * 0.5 * Cc * U0**2
+
+
+def test_energy_extraction_with_crowbar():
+    """The converter holds the current; at the switch time the current passes to the dump resistor and decays as
+    exp(-R t / L), returning through the crowbar diode. 1e-3: BDF2 at 200 steps per time constant."""
+    Lm, Rd, I0 = 0.1, 0.05, 1000.0
+    net = energy_extraction(Rd, 0.1, I0, V_source=0.0)
+    t = np.r_[np.linspace(0, 0.1, 6), 0.1 + np.linspace(0, 3 * Lm / Rd, 601)[1:]]
+    out = LumpedWindings([[Lm]]).run(net, t)
+    I = np.array([o["Iw"][0] for o in out])
+    assert abs(I[5] / I0 - 1) < 1e-4  # held before: only the micro-ohms of the closed switches
+    ref = I0 * np.exp(-(Rd + 1e-9 + 1e-6) * (t[5:] - 0.1) / Lm)
+    assert np.abs(I[5:] - ref).max() < 1e-3 * I0
+    assert out[-1]["on"]["crowbar"] and abs(out[-1]["I"]["dump"] - I[-1]) < 1e-6 * I0
+    assert abs(out[-1]["energy"]["dump"] / (0.5 * Lm * I0**2 * (1 - np.exp(-6.0))) - 1) < 1e-2
+
+
+def test_cliq_on_two_coupled_halves():
+    """A CLIQ unit across one half of a short-circuited magnet of two equal halves (L each, mutual M): the unit sees
+    the two halves in parallel through the crowbar with their fluxes opposed, L_eq = (L - M) / 2, so it rings at
+    1 / sqrt(L_eq C) with the peak current U0 sqrt(C / L_eq), half of it added to one half's current and half taken
+    from the other's; the sum of the two halves' flux is untouched. 1 %: the leads' and crowbar's small resistances."""
+    Lh, M, Cc, U0, I0 = 0.02, 0.012, 0.05, 500.0, 10000.0
+    net = cliq(Cc, U0, 0.0, I0, R_cliq=1e-4, R_crowbar=1e-6)
+    Leq = (Lh - M) / 2
+    w = 1 / np.sqrt(Leq * Cc)
+    t = np.linspace(0, 2 * np.pi / w, 801)
+    out = LumpedWindings([[Lh, M], [M, Lh]]).run(net, t)
+    I = np.array([o["Iw"] for o in out])
+    d = 0.5 * (I[:, 0] - I[:, 1])
+    assert abs(np.abs(d).max() / (0.5 * U0 * np.sqrt(Cc / Leq)) - 1) < 1e-2
+    k = int(np.abs(d[:300]).argmax())
+    assert abs(t[k] / (0.5 * np.pi / w) - 1) < 1e-2  # the first peak a quarter period in
+    assert np.abs(0.5 * (I[:, 0] + I[:, 1]) - I0).max() < 2e-3 * I0  # the common current stays: R_crowbar is small
+    assert np.sign(I[k, 0] - I0) == -np.sign(I[k, 1] - I0)
+
+
+def test_diode_blocks_and_conducts():
+    """A sine source on a resistor through a diode: the current is the positive half wave minus the threshold."""
+    net = Network([V("s", "a", "0", lambda t: 10.0 * np.sin(2 * np.pi * t)), Diode("d", "a", "b", vf=0.7, r_on=1e-3), R("r", "b", "0", 2.0), Winding("w", "b", "0")])
+    t = np.linspace(0, 1, 201)
+    out = LumpedWindings([[1e9]]).run(net, t, order=1)  # a winding that carries nothing
+    i = np.array([o["I"]["r"] for o in out[1:]])
+    ref = np.maximum(10.0 * np.sin(2 * np.pi * t[1:]) - 0.7, 0.0) / 2.001
+    assert np.abs(i - ref).max() < 1e-3 * ref.max() + 1e-8
+
+
+def test_netlist_and_spice():
+    net = cliq(0.05, 500.0, 0.01, 1e4)
+    rows = net.netlist()
+    assert [r["kind"] for r in rows] == ["Winding", "Winding", "R", "C", "R", "Switch"] and rows[3]["value"] == "0.05 F, 500 V"
+    sp = net.spice(M=[[0.02, 0.012], [0.012, 0.02]])
+    assert "LA a tap 0.02 IC=10000" in sp and "KAB LA LB 0.6" in sp and sp.rstrip().endswith(".end")
+    assert "Lx a 0 0.5 IC=2" in Network([L("x", "a", "0", 0.5, 2.0), Switch("s", "a", "0", closed=True)]).spice()
