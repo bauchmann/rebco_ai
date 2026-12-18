@@ -263,20 +263,42 @@ class IronCoupling:
         self._G = iron._rep_matrices_grad(x, y)
         self._R = iron._rep_values(x, y)
         self._A0 = iron.S @ self.K0  # the transport current's potential at the iron, per unit factor
-        self.state = None
+        self.state, self.chord, self.full, self.chord_max = None, 0, 0, 8
 
     def _back(self, q, Ag):
         (Gqx, Gqy), (GAx, GAy) = self._G
         return np.column_stack([Gqx @ q + GAx @ Ag, Gqy @ q + GAy @ Ag]), self._R[0] @ q + self._R[1] @ Ag
 
     def solve(self, factor, m, i):
-        """(B (N, 2), A_z (N,)) of the iron's reaction at the strands, the transport current at ``factor``."""
+        """(B (N, 2), A_z (N,)) of the iron's reaction at the strands, the transport current at ``factor``.
+        From a state already solved the iron is corrected with the factorisation it has (a chord iteration: one
+        assembly and one back-substitution each, counted in ``chord``); only where that does not converge in
+        ``chord_max`` iterations is the iron solved afresh, with new factorisations (counted in ``full``)."""
         fe = self.iron
-        st = fe.solve(factor * self.K0, warm=self.state, A_ext_coll=self.Cm @ m.ravel() + self.Ci @ i)
-        if not st["converged"]:
-            raise RuntimeError(f"the iron did not converge at the factor {factor:g}")
+        A_ext = self.Cm @ m.ravel() + self.Ci @ i
+        st = self._chord(factor * self._A0 + A_ext) if self.state is not None and fe.tie is None else None
+        if st is None:
+            st = fe.solve(factor * self.K0, warm=self.state, A_ext_coll=A_ext)
+            self.full += 1
+            if not st["converged"]:
+                raise RuntimeError(f"the iron did not converge at the factor {factor:g}")
         self.state = st
         return self._back(st["q"], st["A"][fe.gnodes])
+
+    def _chord(self, As):
+        fe, old = self.iron, self.state
+        A, q, lu = old["A"].copy(), old["q"].copy(), old["lu"]
+        scale = max(float(np.abs(As).max()), 1e-30)
+        for _ in range(self.chord_max):
+            r, _, _, nu, b2 = fe._fem(A)
+            d = -lu.solve(np.concatenate([(r - fe.fpm + fe.Mq @ q)[fe.free], (fe.BA @ A[fe.gnodes] - fe.V @ q - As) / MU0]))
+            A[fe.free] += d[: fe.nf]
+            q += d[fe.nf : fe.nf + fe.Nb]
+            self.chord += 1
+            if np.abs(d[: fe.nf]).max() < fe.tol * scale:
+                r, _, _, nu, b2 = fe._fem(A)
+                return {**old, "A": A, "q": q, "As": As, "nu": nu, "nu_across": fe._nu_across, "b2": b2}
+        return None
 
     def tangent(self, dm, di, dfactor=0.0):
         fe = self.iron
