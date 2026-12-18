@@ -37,6 +37,7 @@
 <div id="bar">
   <label id="gy"><span class="name">Yoke</span><select id="yoke"></select></label>
   <label><span class="name">Coil</span><select id="coil"></select></label>
+  <label id="ga" style="display:none" title="The field's relative deviation from the main multipole, inside the coil"><span class="name">Aperture</span><select id="aper"></select></label>
   <label id="gc" style="display:none"><span class="name">Component</span><select id="comp"></select></label>
   <label><span class="name">Overlay</span><select id="over"></select></label>
   <label id="gv"><span class="name">View</span><select id="part"></select></label>
@@ -73,6 +74,8 @@ const i16 = s => new Int16Array(raw(s));
 if (!T) for (const k of ["B", "J", "Jsc", "margin", "dT"]) C[k] = f32(D.coil[k]);
 if (T) { for (const q of Object.values(T.q)) for (const k of ["x", "y", "v"]) if (q[k]) q[k] = i16(q[k]); C.val = new Float32Array(D.coil.n); C.vx = new Float32Array(D.coil.n); C.vy = new Float32Array(D.coil.n); }
 const Y = D.yoke && { p: f32(D.yoke.p), tri: u32(D.yoke.tri), edge: u32(D.yoke.edge), A: f32(D.yoke.A), B: f32(D.yoke.B), mu: f32(D.yoke.mu) };
+const AP = D.aper && { p: f32(D.aper.p), tri: u32(D.aper.tri), err: f32(D.aper.err) };
+const APER = { off: ["Empty"], err: ["Field quality", "|ΔB/B| (10⁻⁴)"] };
 const G = (D.grids || []).map(g => ({ ...g, B: f32(g.B) }));
 const [PX, PY] = D.mirror;
 
@@ -83,7 +86,7 @@ const OVER = T ? { arrows: ["Arrows of the quantity"], off: ["None"] } : { both:
 const COMP = { mod: ["Modulus"], par: ["Along the field"], x: ["x component"], y: ["y component"] };
 if (T) { for (const k of Object.keys(COIL)) delete COIL[k]; for (const [k, q] of Object.entries(T.q)) COIL[k] = [q.name, q.label]; }
 const PART = { part: [PX && PY ? "Quadrant" : "Half"], full: ["Full magnet"] };
-const S = { yoke: Y ? "A" : "off", coil: T ? Object.keys(T.q)[0] : "B", over: T ? "arrows" : "both", part: PX || PY ? "part" : "full", comp: "mod", graph: T ? Object.keys(T.series)[0] : "", k: 0 };
+const S = { yoke: Y ? "A" : "off", coil: T ? Object.keys(T.q)[0] : "B", over: T ? "arrows" : "both", part: PX || PY ? "part" : "full", aper: "off", comp: "mod", graph: T ? Object.keys(T.series)[0] : "", k: 0 };
 const full = () => S.part === "full";
 /* in the quadrant (or half) that is modelled nothing is drawn beyond the symmetry lines, the coil neither */
 const seen = (x, y) => full() || !(PX && x < 0) && !(PY && y < 0);
@@ -128,6 +131,7 @@ function tscale() {
 }
 function scale(part) {
   if (T && part === "coil") return S.coil === "off" ? null : tscale();
+  if (part === "aper") { if (!AP || S.aper === "off") return null; if (!cache.aper) cache.aper = { lo: 0, hi: D.aper.cap || range(AP.err)[1], flip: false, label: APER.err[1] + `  to r = ${D.aper.R_ref} mm` }; return cache.aper; }
   const q = S[part], key = part + q + (part === "yoke" && q === "A" && full());
   if (q === "off") return null;
   if (!cache[key]) {
@@ -186,6 +190,11 @@ function setup() {
   buf.coil = { p: store(pos), n: 6 * n };
   if (T) { buf.coil.fill = new Float32Array(6 * n); buf.coil.val = store(buf.coil.fill); }
   else for (const k of ["B", "J", "Jsc", "margin", "dT"]) { const v = new Float32Array(6 * n); for (let i = 0; i < n; i++) v.fill(C[k][i], 6 * i, 6 * i + 6); buf.coil[k] = store(v); }
+  if (AP) {
+    const t = AP.tri, q = new Float32Array(2 * t.length);
+    t.forEach((a, i) => { q[2 * i] = AP.p[2 * a]; q[2 * i + 1] = AP.p[2 * a + 1]; });
+    buf.aper = { p: store(q), n: t.length, err: store(Float32Array.from(t, a => AP.err[a])) };
+  }
   if (Y) {
     const t = Y.tri, q = new Float32Array(2 * t.length);
     t.forEach((a, i) => { q[2 * i] = Y.p[2 * a]; q[2 * i + 1] = Y.p[2 * a + 1]; });
@@ -220,6 +229,7 @@ function colours() {
   gl.scissor(Math.round(l * R), glc.height - Math.round(b * R), Math.max(0, glc.width - Math.round(l * R)), Math.max(0, Math.round(b * R)));
   gl.uniform2f(loc.c, V.x, V.y); gl.uniform2f(loc.k, 2 * V.s / W, 2 * V.s / H);
   if (Y) for (const [mx, my] of copies()) paint("yoke", mx, my);
+  if (AP && S.aper !== "off") for (const [mx, my] of full() && PX ? [[1, 1], [-1, 1]] : [[1, 1]]) paint("aper", mx, my);
   for (const [mx, my] of T ? copies() : [[1, 1]]) paint("coil", mx, my);
 }
 
@@ -329,7 +339,7 @@ function legend(part, y, h) {                           /* y: of its name; h: of
   return top + NC * h;
 }
 function legends() {                                    /* one above the other, the yoke's on top, and the logo below */
-  const on = ["yoke", "coil"].filter(q => S[q] !== "off"), two = on.length === 2;
+  const on = (AP && S.aper !== "off" ? ["aper", "coil"] : ["yoke", "coil"]).filter(q => S[q] !== "off"), two = on.length === 2;
   let y = two ? 66 : 92;
   if (on.length) {
     const h = Math.max(3, two ? Math.min(21.2, (H - y - 2 * 12 - 34 - 46) / (2 * NC)) : Math.min(21.2, (H - y - 46 - 60) / NC));
@@ -456,6 +466,7 @@ function menu(id, table, then) {
   $(id).onchange = e => { S[id] = e.target.value; then(); };
 }
 menu("yoke", YOKE, draw); menu("part", PART, () => fit());
+if (AP) { menu("aper", APER, draw); $("ga").style.display = ""; }
 menu("coil", COIL, T ? () => { $("gc").style.display = vec() ? "" : "none"; frame(); } : draw);
 if (T) {
   menu("comp", COMP, frame);

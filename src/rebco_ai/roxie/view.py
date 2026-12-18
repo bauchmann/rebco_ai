@@ -63,10 +63,32 @@ def _field(m, coil, x, y, yoke, own):
     return B
 
 
-def write_viewer(magnet, path, self_field="file", title=None, points=14000):
+def _aperture(magnet, corners, px, R_ref, nr=28, nphi=144, nmax=15):
+    """The good-field-region plot: a disc inside the coil with 1e4 |B - B_main| / |B_main| at its nodes."""
+    x0 = 0.5 * (corners[:, 0].min() + corners[:, 0].max()) if px else 0.0
+    r_in = np.hypot(corners[:, 0] - x0, corners[:, 1]).min()
+    R = R_ref or 2.0 * r_in / 3.0
+    C = np.asarray(magnet.harmonics(R, x0, 0.0, nmax))
+    N = int(np.abs(C).argmax())
+    r, ph = np.meshgrid(0.97 * r_in * np.arange(nr + 1) / nr, 2 * np.pi * np.arange(nphi) / nphi, indexing="ij")
+    z = (r * np.exp(1j * ph)).ravel() / R
+    powers = z[:, None] ** np.arange(nmax)[None, :]
+    main = np.abs(C[N] * powers[:, N])
+    err = 1e4 * np.abs(powers @ C - C[N] * powers[:, N]) / np.maximum(main, 1e-3 * abs(C[N]))
+    k = lambda i, j: i * nphi + j % nphi
+    tri = [(k(i, j), k(i + 1, j), k(i + 1, j + 1)) for i in range(nr) for j in range(nphi)] + [(k(i, j), k(i + 1, j + 1), k(i, j + 1)) for i in range(1, nr) for j in range(nphi)]
+    p = np.column_stack([x0 + R * z.real, R * z.imag])
+    return dict(p=_pack(1e3 * p, "<f4"), tri=_pack(np.array(tri), "<u4"), err=_pack(err, "<f4"), R_ref=float(1e3 * R), x0=float(1e3 * x0), main=N + 1,
+                cap=float(err[np.abs(z) <= 1.0 + 1e-9].max()))  # the scale ends at the largest value inside the reference radius
+
+
+def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_ref=None):
     """Write the page for a ``RoxieMagnet`` or, without iron, a ``RoxieCoil``. Returns the path.
     self_field: as ``RoxieCoil.margins``, for the coil's field and margins; title: default the input's;
-    points: of the field matrix, over the cross-section and once more, finer, over the coil."""
+    points: of the field matrix, over the cross-section and once more, finer, over the coil.
+    R_ref: the reference radius of the field-quality plot of the aperture (default two thirds of the coil's inner
+    radius): the relative deviation of the field from its main multipole, in units of 1e-4, from the harmonics about
+    the aperture's centre (the middle of the coil's extent in x where x = 0 is a symmetry line between two apertures)."""
     from .. import __version__
 
     with_iron = hasattr(magnet, "coil")
@@ -102,6 +124,7 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000):
                   B=_pack(g["B"], "<f4"), J=_pack(1e-6 * cur / area, "<f4"), Jsc=_pack(1e-6 * np.sign(cur) * g["J"], "<f4"),
                   margin=_pack(100.0 * g["margin"], "<f4"), dT=_pack(g["dT"], "<f4")),
     )  # fmt: skip
+    data["aper"] = _aperture(magnet, inside, px, R_ref)
     if with_iron:
         data["yoke"] = dict(p=_pack(1e3 * yoke["p"], "<f4"), tri=_pack(yoke["tri"], "<u4"), edge=_pack(yoke["edge"], "<u4"),
                             A=_pack(yoke["A"], "<f4"), B=_pack(yoke["B"], "<f4"), mu=_pack(yoke["mu"], "<f4"))  # fmt: skip

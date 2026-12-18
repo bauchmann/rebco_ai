@@ -88,3 +88,21 @@ def test_transient_page(tmp_path):
     k = int(np.abs(out[7]["i"]).argmax())
     assert abs(v[7, k] / (out[7]["i"][k] / sd.per_point[k]) - 1) < 1e-3  # 16 bits of the largest value
     assert abs(f["series"]["P"]["lines"][1]["y"][7] / (len(sd.ops.images) * out[7]["P_is"].sum()) - 1) < 1e-12
+
+
+def test_field_quality_of_the_aperture(tmp_path):
+    """The aperture's plot holds 1e4 |B - B_main| / |B_main| from the harmonics: at a node on the reference circle it
+    is the sum of the other multipoles there, and for this dipole the main one is n = 1."""
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    d = json.loads(write_viewer(coil, tmp_path / "s.html", R_ref=0.02).read_text().split("const D = ", 1)[1].split(";\n", 1)[0])["aper"]
+    p = np.frombuffer(base64.b64decode(d["p"]), "<f4").reshape(-1, 2) * 1e-3
+    err = np.frombuffer(base64.b64decode(d["err"]), "<f4")
+    C = coil.harmonics(0.02, 0.0, 0.0, 15)
+    k = int(np.argmin(np.abs(np.hypot(p[:, 0], p[:, 1]) - 0.015) + np.abs(p[:, 1] - 0.3 * p[:, 0])))
+    z = (p[k, 0] + 1j * p[k, 1]) / 0.02
+    ref = 1e4 * abs(sum(C[n] * z**n for n in range(1, 15))) / abs(C[0])
+    assert d["main"] == 1 and abs(err[k] / ref - 1) < 1e-4 and d["cap"] > 0
