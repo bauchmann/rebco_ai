@@ -33,30 +33,44 @@ rho(T, B) in the time constant; interstrand currents (contact resistances taken 
 the resistive voltage and the Joule heat of a point above its current-sharing temperature; the coupling losses as heat
 (quench-back).
 
-## 1a. What is built, and what it reuses (2026-12-18)
+## 1a. What is built, and what it reuses (2026-12-19)
 
 `em2d.strand_quench.StrandQuench`: the strand model with a network (`em2d.strands`, `circuits`) coupled to the toolkit's
 heat model. Reused from the REBCO work, not rewritten: `thermal.fem.HeatModel` (enthalpy form, Newton, tabulated exact
 enthalpies of `materials.thermal.Law`), `thermal.interface.edge_edge` and `Interface` with `n_layer` for the insulation
-between cables, and the coupling scheme of `em2d.quench` (field step and heat step iterated to agreement in every time
-step). New: `CableLaw` (a cable's copper and superconductor as one medium from the fits of `materials.cryo`),
-`current_sharing`, and the cables as blocks of two triangles on their bare trapezoids.
-A first version had its own network of thermal nodes; the owner asked whether enough was being reused, it was not, and
-that version was removed before it was merged (it also stalled where the heat model's tabulated enthalpy does not: at
-the 0.4 % jump of Nb-Ti's heat-capacity fit at 51 K).
-Two circuit modules existed side by side; since 2026-12-19 they are one, `circuits` (`em2d.circuit` keeps the old names):
-resistors, diode strings, the turn ladder of no-insulation coils) and `circuits` (nodes and elements with capacitors and
-switches, for the strand model). The first says in its own text that node networks with capacitors were missing.
+between cables and under heaters, and the coupling scheme of `em2d.quench` (field step and heat step iterated to
+agreement in every time step). New: `CableLaw` (a cable's copper and superconductor as one medium from the fits of
+`materials.cryo`), `current_sharing`, the cables as blocks of two triangles on their bare trapezoids, heaters,
+detection. A first version had its own network of thermal nodes; the owner asked whether enough was being reused, it
+was not, and that version was removed.
 
-Checked: one adiabatic cable against the MIITs integral (1 % with 600 implicit Euler steps); the invented coil at 8 kA
-quenching on its crowbar: the field's energy is found as enthalpy, crowbar heat and remaining field to 4 % with 120
-steps, first order in the step. Not yet: heaters, a bath, helium, the temperature in the persistent currents and in the
-interfilament time constant, a second-order heat step (the heat model is implicit Euler), detection.
+| Piece | Where | Checked by |
+|---|---|---|
+| One circuits module: nodes and elements (R, L, C, V, switch, diode, winding) and the sheet models' rows; presets for energy extraction, CLIQ, ESC; `rows_for` for the sheet models | `circuits` (`em2d.circuit` keeps the old names) | closed forms on lumped windings; a resistor and a capacitor on a REBCO sheet model |
+| The windings' currents as unknowns of the field step, with the yoke in the loop | `em2d.strands.StrandDynamics(drive=Network)` | CLIQ on a cross-section against its lumped inductances (1e-6); the yoke against the one-loop path (2e-7) |
+| Second-order heat step (variable-step BDF2 on the enthalpy), for REBCO and LTS | `thermal.fem.HeatModel.step(prev=)`, `run(order=2)`, `em2d.quench.Conduction(order=2)` | exact exponential (order 2), cv ~ T^3 on growing steps |
+| Cables and insulation, current sharing, the coupled step | `em2d.strand_quench.StrandQuench` | MIITs integral (0.2 %); energy of a coil quenching on its crowbar (0.4 % with 120 steps, second order) |
+| Quench heaters: steel strip behind a resolved sheet, ROXIE's pulse, optional bath | `StrandQuench(heaters=)` | pulse energy as enthalpy; delay against the sheet's thickness |
+| Temperature in the persistent currents and in the interfilament time constant (copper fit) | `FilamentMagnetisation.T`, `RoxieCoil.dynamics(filament_twist=)` | quench-back in a fast discharge |
+| Detection with validation, switches and heaters timed from it | `StrandQuench.protect` | protected against unprotected quench |
+| The page: temperatures, hot spot, MIITs, quench resistance, the circuit that ran with currents and states, MIITs curves | `roxie.write_transient_viewer(quench model, states)` | page data; seen in the browser |
+| Electrical order of the turns from the input; load lines per block | `RoxieCoil.electrical_order`, static page | ROXIE's connection plot of the LHC dipole |
 
-Also wanted by the owner, after the model is complete: ROXIE's load-line plot per block (one load line through the peak
-field of every block against that block's critical-current curve), and the classical MIITs curves as a default graph of
-a quench study (hot-spot temperature against the integral of I^2 dt for a number of fields from zero to the peak field,
-the number chosen by the reader; in kA^2 s where MA^2 s is too coarse).
+Not yet: reading ROXIE's quench tables into these arguments (the heaters' covered conductors, pulse and sheets, the
+detection and the dump are given by hand; ROXIE's face codes are not decoded); helium in the cable and a bath on the
+coil; normal-conducting windings in the cross-section (ESC coils of copper, as on MQXFS9); the comparison with ROXIE's
+own quench output; propagation along the magnet (step 2). `Conduction(order=2)` has no test of its own.
+
+**The blocker for fast transients on real magnets: the reduced strand model.** With fewer points than strands the
+coupled system has a growing mode when the interfilament time constant is long against the step
+(`docs/user/KNOWN_ISSUES.md`); a quench steps at 0.1 ms, and the LHC dipole with 1 x 5 points per cable fails at its
+first step. Every strand works (8960 points for the two-in-one dipole without symmetry, compressed operators) but is
+slow. The repair, not made yet: a point that stands for several strands is a uniformly magnetised CELL, and the field
+it makes in a neighbouring cell is the mean over that cell of the field of its edge currents, not that of a point
+dipole at its centre; the self term then has the cell's demagnetising factors in place of 1/2. A near-field correction
+of the moment-to-field operator for pairs closer than a few cell sizes, symmetric by reciprocity.
+
+Also wanted by the owner: ROXIE's load-line plot per block and the classical MIITs curves (both in the pages now).
 
 ## 2. Heat
 

@@ -377,16 +377,17 @@ class StrandQuench:
             for k, delay in d["heaters"].items():
                 self.heaters[k]["t_fire"] = max(tv + delay, now)
 
-    def advance(self, st, t1, order=2, dt_min=1e-9):
+    def advance(self, st, t1, order=2, dt_min=1e-9, depth=0):
         """The state at t1, in as many steps as it takes: where a step does not converge it is halved. That happens
         at the onset of a quench: the Joule heat rises from nothing to all within a kelvin or two, and over a long
         step the implicit balance then has no solution near the old state (the heat grows faster with temperature
         than the heat capacity over the step can take up). ``stats["halved"]`` counts."""
         try:
             return self.step(st, t1, order)
-        except RuntimeError:
-            if t1 - st["t"] <= dt_min:
-                raise
+        except RuntimeError as e:
+            if t1 - st["t"] <= dt_min or depth >= 14:  # a failure that halving does not cure is not the onset of a quench
+                raise RuntimeError(f"no step from t = {st['t']:g} s converges, down to {t1 - st['t']:.3g} s: {e}") from e
             self.stats["halved"] = self.stats.get("halved", 0) + 1
-            mid = self.advance(st, 0.5 * (st["t"] + t1), order, dt_min)
-            return self.advance(mid, t1, order, dt_min)
+            self.stats["why"] = str(e)[:120]
+            mid = self.advance(st, 0.5 * (st["t"] + t1), order, dt_min, depth + 1)
+            return self.advance(mid, t1, order, dt_min, depth)

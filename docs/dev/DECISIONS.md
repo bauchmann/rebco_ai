@@ -1158,3 +1158,13 @@ Added the same night, on the owner's instruction to go on without stopping for f
   round, every conductor followed by its return) and shown as a coil quantity, because quench voltages depend on it and
   it is not obvious from the geometry. ROXIE's full list of plot options is in the private notes
   (`quench_notes/PLOT_OPTIONS.md`); the pages offer those the static model has.
+- **Addendum 2026-12-19: quench, as far as the owner settled it overnight.** Heat and electrodynamics are coupled
+  strongly in every time step by a converged block iteration, on their own discretisations, with one shared time step
+  (not one matrix, not a co-simulation). Existing REBCO machinery is to be reused, not rewritten: the first heat side
+  of the LTS quench model duplicated the heat model and was removed. The two circuit modules are one. Time stepping is
+  second order for REBCO and LTS alike. The temperature feeds back into the persistent currents and, through the
+  copper's resistivity, into the interfilament time constant. Pages show the circuit that ran; a coupling to a network
+  program such as SPICE is for later (`Network.spice` writes the netlist). The first ESC use case is the LHC dipole
+  with copper coils on its outer diameter, as on MQXFS9; it needs normal-conducting windings in the cross-section.
+  Separate meshes for heat and fields, as started for REBCO, are the way into the extruded and 3D models.
+
