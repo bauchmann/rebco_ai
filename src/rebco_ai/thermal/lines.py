@@ -19,9 +19,9 @@ conserves the heat to the Newton tolerance and the quadrature's accuracy on any 
 
 **Adaptivity: a reference solution, and a competition of its projections.** After the step's Newton iteration a
 reference solution is made: the step's equation on the space with every element cut in two and its degree raised
-by one, solved for the added functions with the present unknowns kept (one sparse solve, from the residual and
-the Jacobian assembled once on that finer space). What the reference adds to the solution is the error estimate,
-in kelvin. An element is refined where that exceeds the tolerance ``atol + rtol |T - T_ref|``. How, is decided by
+by one, solved for all its unknowns (one sparse solve, from the residual and the Jacobian assembled once on that
+finer space). The error estimate, in kelvin, is what of the reference the present space cannot hold: its
+distance from its own projection on that space. An element is refined where that exceeds the tolerance ``atol + rtol |T - T_ref|``. How, is decided by
 projecting the reference on every candidate: the degree raised by one, or the element cut with any pair of
 degrees for the halves that adds at least one unknown (lower degrees than the parent's included). The candidate
 with the largest drop of the projection error per added unknown wins. This is Demkowicz's fully automatic h-p
@@ -589,26 +589,37 @@ class Lines:
         # each line was corrected with its neighbours held: lines that are tightly coupled (the four of one cable,
         # through its copper) could then not move together, and a variation they share was estimated a hundred
         # times too small (the heated sections of a patterned heater went unseen by the cables under them).
-        ref, sets = cf.copy(), []
-        for p in np.unique(mesh.p[el]):
-            e = el[mesh.p[el] == p]
-            sets.append((e, p, np.column_stack([fine.v0[kids[e, 0]] + 1] + [fine.b0[kids[e, s]] + k for s in (0, 1) for k in range(p)])))
-        F = np.concatenate([S.ravel() for _, _, S in sets])
-        rowscale = np.concatenate([np.repeat(scale[e], S.shape[1]) for e, _, S in sets])
-        # the matrix of the added functions alone, straight from the entries (the capacity's are the first len(em))
+        # The reference: the equation on the finer space of the estimated lines, solved for ALL their unknowns, the
+        # present ones included. Two earlier forms were wrong. Element by element, lines that are tightly coupled
+        # (the four of a cable) could not move together and a variation they share was estimated a hundredfold
+        # too small. With the present unknowns kept and only the added functions free, a line that follows a
+        # neighbour (insulation, which conducts nothing along z) showed the NEIGHBOUR's error as its own, however
+        # fine it already was: its added functions reached for a correction its kept unknowns could not make.
+        # Insulation lines at rest were cut to the shortest element over half a metre for a cable's 0.03 K.
+        D = np.zeros(fine.ndof, bool)
+        dscale = np.zeros(fine.ndof)
+        for side in (0, 1):
+            k = kids[el, side]
+            for v in (fine.v0[k], fine.v0[k] + 1):
+                D[v], dscale[v] = True, scale[el]
+            nb = fine.p[k] - 1
+            idx = np.repeat(fine.b0[k], nb) + (np.arange(nb.sum()) - np.repeat(np.cumsum(nb) - nb, nb))
+            D[idx], dscale[idx] = True, np.repeat(scale[el], nb)
+        F = np.flatnonzero(D)
         pos = np.full(fine.ndof, -1)
         pos[F] = np.arange(len(F))
+        ev[: len(em)] += dscale[er[: len(em)]] * em  # the capacity's entries are the first len(em): over tau
         er, ec = pos[er], pos[ec]
-        ev[: len(em)] += rowscale[er[: len(em)]] * em
         k = (er >= 0) & (ec >= 0)
         A = sp.coo_matrix((ev[k], (er[k], ec[k])), shape=(len(F), len(F))).tocsc()
-        c_all = _factor_solve(A, -R[F])[1]
-        k0 = 0
-        for e, p, S in sets:
-            c = c_all[k0 : k0 + S.size].reshape(S.shape)
-            k0 += S.size
-            ref[S] += c
-            amp[e] = (np.abs(c) * np.r_[1.0, np.tile(_LMAX[2 : p + 2], 2)]).max(axis=1)
+        ref = cf.copy()
+        ref[F] += _factor_solve(A, -R[F])[1]
+        # the estimate: what of the reference the present space cannot hold (its distance from its own projection)
+        proj = fine.transfer(ref, mesh)
+        x = np.array([-0.75, -0.5, -0.25, 0.25, 0.5, 0.75])
+        z = 0.5 * (mesh.a[el] + mesh.b[el])[:, None] + 0.5 * (mesh.b[el] - mesh.a[el])[:, None] * x
+        ln = np.broadcast_to(mesh.line[el][:, None], z.shape)
+        amp[el] = np.abs(fine.eval(ref, ln, z) - mesh.eval(proj, ln, z)).max(axis=1)
         return fine, ref, amp, kids
 
     @staticmethod
