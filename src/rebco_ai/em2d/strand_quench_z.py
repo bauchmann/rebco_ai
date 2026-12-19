@@ -104,7 +104,6 @@ class QuenchAlong(StrandQuench):
             la, lb = (4 * a[:, None] + k).ravel(), (4 * b[:, None] + k).ravel()
             links.append((la, np.repeat(np.where(sa > 0, 1, 0), 4), lb, np.repeat(np.where(sb > 0, 0, 1), 4), lambda Ta, Tb, la=la: parts["conduct"](0.5 * (Ta + Tb), la) / joint))
         self._ctx = None
-        self.extra_loss = None  # W/m per cable of the heat model, added to the field model's losses (see the class text)
         blocks = np.arange(N)  # the four lines of a cable are one block of the solver; every other line its own
         blocks[: 4 * nc] = np.repeat(np.arange(nc), 4)
         self.lines = Lines(N, 0.0, self.turn_length, parts["enthalpy"], parts["conduct"], parts["couplings"], source=self._source, links=links,

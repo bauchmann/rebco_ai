@@ -224,3 +224,25 @@ def test_a_copper_winding_beside_the_coil():
     assert abs(u[len(coil.turns) :].sum() / V["e1"] - 1) < 1e-6 and abs(u[: len(coil.turns)].sum() - V["a"]) < 1e-6 * abs(V["e1"])
     Vg, peak = _ground(q, out)
     assert Vg.shape == (len(out), q.nc) and abs(peak["esc1"].max() / U0 - 1) < 0.01 and peak["magnet"].max() < 0.1 * U0
+
+
+def test_a_set_heat_input_per_cable():
+    """``extra_loss`` (W/m per cable, for calibration runs) is found in the enthalpy: 3 W/m on every cable of the
+    invented coil at rest at 6 kA for 2 ms is 88 cables x 3 W/m x 2 ms = 0.528 J/m, and nothing else happens (no
+    cable reaches current sharing, the field model's own losses at constant current are nil). To 1e-3: the heat
+    step is implicit and conserves heat to its Newton tolerance. Without it the enthalpy does not move."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+
+    def gain(extra):
+        sd = coil.dynamics(Network([Winding("magnet", "a", "0", 6000.0), R("crowbar", "0", "a", 1e-5)]), length=1.0, strands=(1, 6))
+        q = StrandQuench(sd)
+        q.extra_loss = None if extra is None else np.full(q.nc, extra)
+        s = q.run(np.linspace(0.0, 2e-3, 5))[-1]
+        assert s["P_joule"].max() == 0.0
+        return s["H"], q.nc
+
+    H, nc = gain(3.0)
+    assert abs(H / (nc * 3.0 * 2e-3) - 1) < 1e-3
+    assert abs(gain(None)[0]) < 1e-3 * H

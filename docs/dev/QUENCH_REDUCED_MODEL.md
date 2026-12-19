@@ -47,7 +47,7 @@ copper's resistivity in field), so the factor is smooth and nearly constant, and
 | Quantity | Baseline | Learned factor depends on | Small run that gives it | Runs |
 |---|---|---|---|---|
 | Front speed along a cable | the adiabatic formula (model 3) | current over critical current, field, temperature ahead, heat input | one cable with its neighbours, `QuenchAlong`, 1 m, a few ms | 60 to 100 |
-| Conductance cable to cable, per interface kind | insulation's k over its thickness | temperature, the two cables' state, heat input | cross-section model alone (uniform in z: cheap) | 30 to 50 per kind |
+| Conductance cable to cable, per interface kind | one lump through the insulation (3c; first: k over thickness) | temperature, the two cables' state, heat input | cross-section model alone (uniform in z: cheap) | 30 to 50 per kind |
 | Share of the cable's and insulation's capacity that takes part before ignition | all of it | current, field, heat input | the same runs | (same) |
 | Heater to coil: conductance and delay | strip, sheet and cable as lumps | heater power and time constant, current, field | cross-section model with a strip | 40 to 60 |
 | A heated section of finite length (the pattern) | the uniform strip | section length over the minimum propagating length | one period of strip on a few cables, `QuenchAlong` | 30 to 50 |
@@ -105,6 +105,69 @@ place every 0.25 ms: 312 samples of speed, 9.7 to 37.5 m/s. All 24 runs took 87 
   The speeds have about 2 % of sampling noise (the front's place is read on a grid). One coil, one conductor.
   The first Gaussian process tried (short length scales, almost no noise allowed) was worse than a constant
   factor: it fitted the sampling noise.
+
+## 3c. Second trial: turn to turn and under a heater (2026-12-19)
+
+Cross-section model of the invented coil (`StrandQuench`, which now takes `extra_loss` too). **Turn to turn**: one
+cable starts normal at 14 K; 4 currents (6 to 10.5 kA), 2 source cables (2.3 and 3.4 T at 10.5 kA), heat input
+0, 5 and 15 W/m on every cable; 24 runs, the neighbours' ignition after 3 to 19 ms. **Heater**: a strip on the
+narrow face of five cables behind 0.2 mm of polyimide; 4 currents, 30, 70 and 150 W/cm2 (tau 38.5 ms), the same
+three heat inputs; 36 runs, ignition after 3 to 16 ms. The coarse balance they are compared with: one temperature
+per cable, a strip lump, and m lumps through each insulation layer (m = 0: one conductance k/t, half the layer's
+capacity to each side, which is the baseline of section 3 and what the classical codes do).
+
+**What was wrong before: the full model itself.** Its default of 3 elements through the insulation is not
+converged. At 9 kA the heater delay is 3.45 / 8.40 / 9.80 / 10.25 ms with 1 / 3 / 6 / 12 elements and the
+turn-to-turn delay 5.00 / 8.90 / 9.55 / 9.70 ms: the default ignites 18 % and 8 % too early. Found because the
+coarse model with MORE lumps moved away from the "fine" runs. Both sets were rerun with 12 elements (about 2 % from
+converged by the sequence); the numbers below are against those. Every run of today with heaters, the LHC ones
+included, has this error in its delays (`docs/user/KNOWN_ISSUES.md`).
+
+**Delay error of the coarse balance without any factor** (rms, and range):
+
+| lumps through the insulation | turn to turn (22 runs) | heater (36 runs) |
+|---|---|---|
+| 0 (one conductance) | 39 %, -57 to -24 % | 58 %, -76 to -35 % |
+| 1 | 5.0 %, -10 to +2 % | 25 %, -37 to -13 % |
+| 2 | 2.1 %, -4 to +1 % | 13 %, -20 to -6 % |
+| 3 | 0.8 %, -2 to +1 % | 7.0 %, -11 to -3 % |
+
+**With one learned factor on the conductance** (the factor that matches each run's delay; predicted for runs not
+used by a Gaussian process in current, heat input and field or heater power; delay error rms / worst):
+
+| | factor's range | a third of the runs | outer currents | inner currents | no heat input |
+|---|---|---|---|---|---|
+| turn to turn, 0 lumps | 0.18 to 0.59 | 2.4 / 5 % | 1.6 / 3 % | 3.4 / 7 % | 7.0 / 15 % |
+| turn to turn, 1 lump | 0.65 to 1.02 | 0.8 / 2 % | 0.9 / 2 % | 1.2 / 3 % | 3.8 / 8 % |
+| heater, 0 lumps | 0.05 to 0.32 | 4.2 / 11 % | 1.9 / 4 % | 2.5 / 6 % | 8.6 / 15 % |
+| heater, 1 lump | 0.36 to 0.78 | 2.3 / 5 % | 1.4 / 2 % | 1.2 / 2 % | 5.7 / 9 % |
+
+A constant factor instead of the process: 8 to 18 % (0 lumps, turn to turn), 15 to 21 % (0 lumps, heater), 3 to
+5 % and 8 to 9 % with one lump.
+
+What this says:
+
+- **The baseline of section 3 was the wrong one.** With one conductance the "factor of order one, nearly
+  constant" is 0.05 to 0.6 and varies by a factor of three to six with current, power and heat input: the heat
+  takes a diffusion time through the sheet that a conductance does not have, and the factor has to stand in for
+  it. It can be learned (2 to 4 %), but it is then the model, not a correction. **The baseline becomes one lump
+  per insulation layer**; the factor is then 0.65 to 1.0 turn to turn and 0.36 to 0.78 under the heater, smooth,
+  and predicts runs not used to 1 to 2 %.
+- **Physics before learning**: turn to turn, three lumps with no factor at all are as good (0.8 %) as one lump
+  with a learned one. Under the heater they are not (7 %): the strip runs to 100 K and more across 0.2 mm, the
+  polyimide's conductivity changes tenfold through the sheet. The choice between lumps and a factor is a cost
+  question for the reduced model, and is open until its cost is measured.
+- **The heat input is the input the factor extrapolates worst in**: trained without it, 4 to 9 % with it (worst
+  8 to 15 %), against 1 to 2 % for the currents. It has to be in the training runs, as the owner said; it is not
+  recovered from the temperature it has produced.
+- **A two-factor fit (conductance and capacity share, section 3's "two-step fit") is not identifiable** from a
+  delay and a temperature history: with one lump it wandered to capacity shares of 2 to 500 with no better fit.
+  One factor per interface kind, on the conductance, is what the data support.
+- Cost: 60 runs in 10 minutes with the resolved insulation (5 with the default); the coarse balance takes 0.1 s
+  per run, the fits seconds.
+- **Limits.** One coil, one conductor, one sheet thickness, one heater time constant. Delays only: the
+  temperature of the strip is 9 to 18 % off in all coarse variants (not fitted). The Gaussian process's noise and
+  length scales were set by hand, not optimised. A finite heated section (the pattern) is not covered yet.
 
 ## 4. Why this is consistent where a table of delays is not
 

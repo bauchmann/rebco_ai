@@ -4331,3 +4331,12 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
 
 ## 0.0.1
 - Scaffold only. No solver is available yet.
+
+## Quench: the default of 3 elements through the insulation ignites too early
+
+`StrandQuench(n_layer=3)` (and `QuenchAlong`, which uses its heat model) is not converged through the polyimide:
+on the invented coil at 9 kA the delay of a quench heater behind 0.2 mm is 8.40 ms with 3 elements, 9.80 with 6
+and 10.25 with 12; from a normal cable to its neighbour through 0.22 mm 8.90, 9.55 and 9.70 ms. The default is
+18 % and 8 % early. Found 2026-12-19 while calibrating the reduced model
+(`docs/dev/QUENCH_REDUCED_MODEL.md` 3c). Until the default is changed, pass `n_layer=12` where a delay through
+insulation is the result; the cost in the cross-section model is about a factor of two.

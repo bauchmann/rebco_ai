@@ -219,6 +219,9 @@ class StrandQuench:
         self.interfaces = faces
         self.heat = HeatModel(p, blocks, interfaces=faces, robin=robin)
         self.stats = dict(steps=0, iterations=0)
+        # A heat input beside the field model's losses: None or W/m per cable of the heat model. For calibration runs
+        # (docs/dev/QUENCH_REDUCED_MODEL.md): it stands for coupling losses or conduction from outside, set directly.
+        self.extra_loss = None
 
     # -- the quenched conductor
     def _heat_turns(self, sd):
@@ -311,6 +314,8 @@ class StrandQuench:
             loss = np.bincount(self.cable, weights=em["P_if"], minlength=nc)  # the coupling currents' heat: per point,
             for c, (ix, _) in enumerate(sd.cables):  # and the interstrand currents' per cable
                 loss[self.cable[ix[0]]] += em["P_is"][c]
+            if self.extra_loss is not None:
+                loss = loss + self.extra_loss
             for b in self.heat.blocks[: self.n_cable_blocks]:  # the copper's conductivity sees the field
                 b.B = (np.bincount(self.cable, weights=Bm * self.share, minlength=nc) / np.bincount(self.cable, weights=self.share, minlength=nc))[b.el[:, 0] // 4]
 
