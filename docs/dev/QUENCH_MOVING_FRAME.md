@@ -156,6 +156,33 @@ A predicted front velocity would let a new front lock on sooner; it does nothing
 **Next for the step size**: the ignition. The tolerance (0.05 K, 2 %) is applied to a cable going from 7 K to
 20 K in a fraction of a millisecond, where the moment matters less than the heat. Not tried.
 
+## 3c. The step through an ignition: controlled by the heat (2026-12-19, owner: "worth trying")
+
+`Lines(T_heat=)`; in `QuenchAlong` T_heat = T0 + 20 K. The time step's error is measured on the ENTHALPY, against
+rtol times the heat taken up so far plus the heat it takes to reach T_heat; the temperature's error is only kept
+within ten of its tolerances. The owner's doubt, that something with larger temperature errors cannot be as
+accurate, was put to the 3 m quench (normal length at 30 ms, hot spot, resistance, heat, line steps):
+
+| step control | | | | | steps |
+|---|---|---|---|---|---|
+| temperature | 5.059 m | 35.21 K | 0.1444 mohm | 115.4 J | 219 |
+| enthalpy, to 24 K | 5.076 m | 35.22 K | 0.1449 mohm | 116.2 J | 109 |
+| enthalpy, to 54 K | 5.074 m | 35.22 K | 0.1449 mohm | 116.1 J | 112 |
+| enthalpy, to 24 K, cap 30 | 5.072 m | 35.23 K | 0.1447 mohm | 115.6 J | 107 |
+
+Half the steps, everything within 0.7 %, the tight-tolerance reference (5.065 m) between the two, and hardly
+any dependence on the scale. A cable that runs away from 7 K has almost no heat capacity: a kelvin of error
+there is an error of the heat that is lost in what follows, and the heat fixes the temperature once the
+capacity has grown. A first test on one line under a constant power did not show it (BDF2 on the enthalpy is
+exact there); the test is on a quench.
+
+**A frame across the turns** (owner: the propagation is two-dimensional and anisotropic). Each line has its own
+shift, so the ignition that travels along a neighbouring turn behind the main front is followed. The first
+ignition of each new turn is not: across turns the conductor is discrete, the smallest displacement is a whole
+turn, and the step is far shorter than the turn-to-turn time. What the transverse direction offers is a
+prediction (turn n + 1 does what turn n did, one delay later), for the solver's start and for the step control.
+Not built.
+
 ## 4. Against the rule "no parallel algorithm"
 
 Model 1 extends `thermal.lines` (a map and one term; d = 0 is the present code). Model 2 is a new, reduced

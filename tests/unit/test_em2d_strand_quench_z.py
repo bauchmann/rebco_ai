@@ -168,3 +168,22 @@ def test_the_block_per_cable_solver_gives_the_same_quench():
             assert n["block_lu"] > 10 and n.get("lu", 0) < 0.1 * n["block_lu"] + 2
     assert abs(res[0][3] / res[1][3] - 1) < 0.02 and np.allclose(res[0][:3], res[1][:3], rtol=1e-3, atol=0)
 
+
+def test_the_heat_decides_the_step_through_an_ignition():
+    """The lines' time step controlled by the error of the enthalpy (against the heat it takes to warm by 20 K;
+    the quench model's default) against the error of the temperature, on a spot that spreads for 6 ms and ignites
+    its neighbours: fewer line steps (under three quarters: a cable that runs away from 7 K has almost no heat
+    capacity, and an error of a kelvin there is an error of the heat that is lost in what follows), the same
+    normal zone, heat and resistance to 1 %. On a 3 m cable over 30 ms: 109 steps against 219, the normal zone
+    5.076 m against 5.059 m (tight-tolerance reference 5.065 m)."""
+    coil = _coil()
+    res = {}
+    for name, lines in (("heat", {}), ("temperature", dict(T_heat=None))):
+        qz = QuenchAlong(coil.dynamics(_net(), length=1.0, strands=(1, 6)), turn_length=1.0, order=None, lines=lines)
+        st = qz.start(0.0, hot=dict(turn=4, T=12.0, length=0.02))
+        for t in (2e-3, 4e-3, 6e-3):
+            st = qz.run([st["t"], t], state=st)[-1]
+        res[name] = (qz.lines.stats["steps"], st["normal_length"], st["H"], st["R_quench"][0])
+    assert res["heat"][0] < 0.75 * res["temperature"][0]
+    assert np.allclose(res["heat"][1:], res["temperature"][1:], rtol=0.01, atol=0)
+

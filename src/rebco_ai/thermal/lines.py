@@ -307,6 +307,12 @@ class Lines:
                solutions are compared with the new one where they came from, and an advective term accounts for
                the shift. A profile that only slides then costs no time error, and the step is limited by what
                changes otherwise. Heat is conserved as without it. False: the fixed frame
+    T_heat     None: the time step is controlled by the error of the temperature, atol + rtol |T - T_ref|. A
+               temperature: by the error of the ENTHALPY instead, against rtol times the heat taken up so far
+               plus the heat it takes to reach T_heat from T_ref; the temperature's error is then only kept
+               within ``T_cap`` times its tolerance. Where the heat capacity is small (a cable at a few kelvin
+               that runs away) a large error of the temperature is a small error of the heat, and it is the
+               heat that decides what the temperature will be once the capacity has grown
     z_uniform  True: nothing in the laws and the source depends on z itself. A line that is uniform along z and
                coupled to uniform lines only then stays uniform, and the error estimate leaves it out
     source     callable(t, z, T, line) -> (q, dq/dT) in W/m, or None
@@ -321,7 +327,7 @@ class Lines:
     T_floor    the laws are evaluated at max(T, T_floor): a first-order element may undershoot ahead of a steep rise"""
 
     def __init__(self, n_lines, z0, z1, enthalpy, conduct, couplings=(), source=None, links=(), T_ref=0.0, atol=1e-2, rtol=1e-2, p_max=6, h_min=0.0,
-                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0, blocks=None, moving=False):  # fmt: skip
+                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0, blocks=None, moving=False, T_heat=None, T_cap=10.0):  # fmt: skip
         self.n_lines, self.z0, self.z1 = int(n_lines), float(z0), float(z1)
         self.enthalpy, self.conduct, self.source = enthalpy, conduct, source
         self.links = [(np.atleast_1d(np.asarray(la, int)), np.atleast_1d(np.asarray(ea, int)), np.atleast_1d(np.asarray(lb, int)), np.atleast_1d(np.asarray(eb, int)), g) for la, ea, lb, eb, g in links]
@@ -333,6 +339,7 @@ class Lines:
         self.stats = dict(steps=0, solves=0, newton=0, passes=0, rejected=0)
         self.gmres_rtol = 1e-9
         self.moving = bool(moving)
+        self.T_heat, self.T_cap = T_heat, float(T_cap)
         self.blocks = None if blocks is None else np.asarray(blocks, int).copy()
         if self.blocks is not None and self.links:  # lines whose ends are linked are solved together: a link is as strong as the line
             from scipy.sparse.csgraph import connected_components
@@ -1043,7 +1050,14 @@ class Lines:
             err = dt**3 * (1 + w) ** 2 / (w * (1 + 2 * w)) * np.abs(dd[0])  # BDF2: the third derivative over 6 is the third divided difference
         else:
             err = dt * dt * np.abs(dd[0])  # Euler: y'' / 2 is the second
-        return float((err / (self.atol + self.rtol * np.abs(ys[0] - self.T_ref))).max())
+        ratio = err / (self.atol + self.rtol * np.abs(ys[0] - self.T_ref))
+        if self.T_heat is None:
+            return float(ratio.max())
+        H, c = self.enthalpy(self._clip(ys[0]), mesh.lv)
+        H0 = self.enthalpy(np.full(mesh.nv, float(self.T_ref)), mesh.lv)[0]
+        H1 = self.enthalpy(np.full(mesh.nv, float(self.T_heat)), mesh.lv)[0]
+        heat = err * c / np.maximum(self.rtol * (np.abs(H - H0) + (H1 - H0)), 1e-300)
+        return float(np.maximum(heat, ratio / self.T_cap).max())
 
     def run(self, st, t_end, dt, order=2, dt_max=np.inf, dt_min=0.0, adapt=True, record=None):
         """Steps to t_end with the step controlled by the local error (the first steps, which have no estimate, at dt).

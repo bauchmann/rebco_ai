@@ -181,3 +181,4 @@ def test_the_moving_frame_keeps_the_heat_and_lets_fronts_meet():
             st = L.run(st, 110.0, 0.5)
             assert np.abs(st["mesh"].eval(st["coef"], 0, z) - 1.0).max() < 1e-3 and st["hist"][0][3] is None
     assert np.abs(prof[True] - prof[False]).max() < 2e-3
+
