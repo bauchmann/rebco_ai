@@ -1175,3 +1175,18 @@ Added the same night, on the owner's instruction to go on without stopping for f
   capacitor unit, which is what `circuits.esc(n_coils=…)` builds and what the LHC case ran with. The units' numbers
   (20 mF, 1 kV, fired at 1 ms) remain the session's invention and are not a design.
 
+- **Addendum 2026-12-19, quench along the magnet: what the owner decided during the day.**
+  (1) The adaptivity along the magnet is a generic h-p algorithm driven by an error estimate, "not trying to guess what
+  is a quench front" (`thermal.lines`). (2) The copper-plated pattern of the heater strips "is important and SHOULD be
+  modelled"; uniform strips are not an acceptable stand-in for the LHC dipole. Two of four heater circuits firing is a
+  fault scenario, and is the case to run. (3) The start of a quench is a Gaussian temperature profile, about 1 cm above
+  12 K, three sigma about 8 cm. (4) Three models are to exist side by side, the user choosing: the full model with a
+  moving frame (built), a reduced model calibrated on small runs of the full one, and the analytical formula.
+  (5) Step control on enthalpy is to be tried (built: `T_heat`). (6) In the reduced model the heat input (coupling
+  losses, conduction from a heater or a neighbour) is an input of every calibrated factor.
+  (7) **The default of 3 elements through the insulation stays for now**, although it ignites 8 to 18 % early
+  (`docs/user/KNOWN_ISSUES.md`): "keep 3 for now but keep it in mind and bring it up again". Open; to be raised again
+  before any delay through insulation is quoted or compared with a measurement.
+  (8) No parallel algorithm where an existing one can be extended (relayed by the coordinating session): the reduced
+  model (`em2d.strand_quench_r.QuenchFronts`) is the full model's class on a fixed coarse mesh with tracked fronts,
+  with no stepper or solver of its own.

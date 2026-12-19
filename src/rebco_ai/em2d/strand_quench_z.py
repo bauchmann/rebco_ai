@@ -103,15 +103,23 @@ class QuenchAlong(StrandQuench):
             k = np.arange(4)  # the current leaves a at its far end and enters b at its near end, corner to corner
             la, lb = (4 * a[:, None] + k).ravel(), (4 * b[:, None] + k).ravel()
             links.append((la, np.repeat(np.where(sa > 0, 1, 0), 4), lb, np.repeat(np.where(sb > 0, 0, 1), 4), lambda Ta, Tb, la=la: parts["conduct"](0.5 * (Ta + Tb), la) / joint))
-        self._ctx = None
+        self._ctx, self._adapt_z = None, True
         blocks = np.arange(N)  # the four lines of a cable are one block of the solver; every other line its own
         blocks[: 4 * nc] = np.repeat(np.arange(nc), 4)
         self.lines = Lines(N, 0.0, self.turn_length, parts["enthalpy"], parts["conduct"], parts["couplings"], source=self._source, links=links,
                            T_ref=self.T0, atol=atol, rtol=rtol, p_max=p_max, h_min=h_min, T_floor=0.5 * self.T0, **{**dict(z_uniform=True, leap=2, eager=0.4, redo=3.0, blocks=blocks if block_solver else None, moving=True, T_heat=self.T0 + 20.0), **(lines or {})})  # fmt: skip
 
     # -- the Joule heat of a cable at any temperature
-    def _joule_at(self, I, T, c, Bm):
-        """W/m of the cables c (any shape, with T) at the windings' currents I and the points' field moduli Bm."""
+    def _normal(self, c, z, t):
+        """None, or per (cable, z) the pair (w, keep): the share in [0, 1] that is normal whatever its temperature (a
+        tracked front's hot side, ``QuenchFronts``) and a factor on the current-sharing heat of the rest; t None: at
+        the end of the step in hand."""
+        return
+
+    def _joule_at(self, I, T, c, Bm, normal=None):
+        """W/m of the cables c (any shape, with T) at the windings' currents I and the points' field moduli Bm.
+        normal: None, or (w, keep): the share w of each entry that carries no supercurrent, and the factor keep on
+        the current-sharing heat of the rest."""
         T, c = np.asarray(T, float), np.asarray(c, int)
         tw = self._twin[c]
         pts, on = self._pts[tw], self._pts_on[tw]  # (..., points per cable): those of the cable's twin
@@ -123,8 +131,13 @@ class QuenchAlong(StrandQuench):
             m = law == k
             if np.any(m):
                 Ic[m] = np.maximum(jc(np.maximum(Bm[pts[m]], 1e-3), Tp[m]), 0.0) * self._Asc_p[pts[m]]
-        E, _ = current_sharing(Ip, Ic, self.rho(Tp, self.rrr_c[c][..., None], Bm[pts]), np.maximum(self.A_cu[c][..., None] * self.share[pts], 1e-30), self.n_value)
-        return np.where(on, E * np.abs(Ip), 0.0).sum(axis=-1)
+        rho, A = self.rho(Tp, self.rrr_c[c][..., None], Bm[pts]), np.maximum(self.A_cu[c][..., None] * self.share[pts], 1e-30)
+        E, _ = current_sharing(Ip, Ic, rho, A, self.n_value)
+        P = np.where(on, E * np.abs(Ip), 0.0).sum(axis=-1)
+        if normal is None:
+            return P
+        w, keep = normal
+        return keep * (1.0 - w) * P + w * np.where(on, rho / A * Ip * Ip, 0.0).sum(axis=-1)
 
     def _source(self, t, z, T, ln):
         x = self._ctx
@@ -134,9 +147,10 @@ class QuenchAlong(StrandQuench):
         m = self._cable_line[ln]
         if np.any(m):
             c, Tm = ln[m] // 4, T[m]
-            P = self._joule_at(I, Tm, c, x["Bm"])
+            w = self._normal(c, z[m], t)
+            P = self._joule_at(I, Tm, c, x["Bm"], w)
             h = 1e-4 * np.maximum(Tm, 1.0)
-            dP = (self._joule_at(I, Tm + h, c, x["Bm"]) - P) / h
+            dP = (self._joule_at(I, Tm + h, c, x["Bm"], w) - P) / h
             q[m], dq[m] = (P + x["loss"][c]) * self._share_line[ln[m]], dP * self._share_line[ln[m]]
         for sh, pw, pat in zip(self._heater_share, self.heater_power(t), self._pattern, strict=True):
             q += pw * sh[ln] * (1.0 if pat is None else np.mod(z - pat[2], pat[1]) < pat[0])
@@ -151,15 +165,17 @@ class QuenchAlong(StrandQuench):
 
     def _R(self, I, quad, Bm):
         """ohm per winding: the integral of the cables' heat over z, over the current squared."""
-        c, w, T, _ = quad
+        c, w, T, z = quad
         I = np.asarray(I, float)
-        P = np.bincount(c, weights=w * self._joule_at(I, T, c, Bm), minlength=self.nc)
+        P = np.bincount(c, weights=w * self._joule_at(I, T, c, Bm, self._normal(c, z, None)), minlength=self.nc)
         return np.bincount(self._wc, weights=P, minlength=len(I)) / np.maximum(I * I, 1e-30)
 
     def _pack_z(self, em, ls, Bm, extra):
-        c, w, T, _ = quad = self._quad(ls)
+        c, w, T, z = quad = self._quad(ls)
         Iw = np.asarray(em["Iw"], float)
-        Pq = self._joule_at(Iw, T, c, Bm)
+        nw = self._normal(c, z, None)
+        Pq = self._joule_at(Iw, T, c, Bm, nw)
+        share = (Pq > 0) if nw is None else np.maximum(nw[0], nw[1] * (self._joule_at(Iw, T, c, Bm) > 0))  # of each point that is normal
         P = np.bincount(c, weights=w * Pq, minlength=self.nc)
         Tmean = np.bincount(c, weights=w * T, minlength=self.nc) / self.turn_length
         Tmax = np.full(self.nc, self.lines.T_floor)
@@ -171,7 +187,7 @@ class QuenchAlong(StrandQuench):
         return dict(em, lines=ls, T=Tm0, T_mean=np.bincount(tw, weights=Tmean, minlength=n0) / self._copies, T_all=Tmax, T_mean_all=Tmean, T_max=float(Tmax.max()),
                     P_joule=np.bincount(tw, weights=P, minlength=n0) / self._copies / self.sd.length,
                     R_quench=np.bincount(wc, weights=P, minlength=len(Iw)) / np.maximum(Iw * Iw, 1e-30),
-                    normal_length=float(np.bincount(c, weights=w * (Pq > 0), minlength=self.nc).sum()),
+                    normal_length=float(np.bincount(c, weights=w * share, minlength=self.nc).sum()),
                     H=self.lines.heat(ls) - self._H0, unknowns=mesh.ndof, quad=quad,
                     T_heaters=np.array([mesh.eval(ls["coef"], h["nodes"].ravel(), np.full(h["nodes"].size, 0.5 * self.turn_length)).mean() for h in self.heaters]), **extra)  # fmt: skip
 
@@ -284,7 +300,7 @@ class QuenchAlong(StrandQuench):
                     self.stats["replays"] = self.stats.get("replays", 0) + 1
             if ls is None:
                 traj = []
-                ls = self.lines.run(st["lines"], float(t1), min(st.get("dt_heat", 0.25 * dt), dt), order=2, record=lambda s, bath=bath, traj=traj: (traj.append(s), bath.append((s["t"], self._bath(s)))))
+                ls = self.lines.run(st["lines"], float(t1), min(st.get("dt_heat", 0.25 * dt), dt), order=2, adapt=self._adapt_z, record=lambda s, bath=bath, traj=traj: (traj.append(s), bath.append((s["t"], self._bath(s)))))
             new_quad = self._quad(ls)
             c, w, T, _ = new_quad
             Tm = np.bincount(c, weights=w * T, minlength=nc) / self.turn_length
