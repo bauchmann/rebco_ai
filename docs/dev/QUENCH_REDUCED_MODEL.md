@@ -197,6 +197,39 @@ What this says:
    a measurement yet; the full model's front speed without helium (34 m/s on the coil alone) is above the 15 to
    20 m/s reported.
 
+## 6b. The assembly against the full model (2026-12-19)
+
+`em2d.strand_quench_r.QuenchFronts` is the first assembly: the fronts are tracked (section 2), the cross-section
+is still the full heat model (4 nodes per cable, 3 elements through the insulation), and the speed factor is one
+number, 0.65, from section 3b. The learned conductance factor and the lumped insulation of section 3c are NOT in
+it yet. Invented coil of 88 cables, 1 m half-turns joined, 9 kA, a 3 cm spot, 10 segments per line.
+
+Case A, 20 mOhm dump (the dump decides the discharge). Normal length, reduced / full: 0.28 / 0.26 m at 5 ms,
+1.08 / 0.83 at 15 ms, 3.69 / 3.50 at 40 ms, 7.65 / 7.49 at 100 ms; 16 cables normal in both; 146 / 142 microohm;
+hot spot 33.9 / 32.3 K; 20 s against 115 s. With 5 segments 9.77 m at 100 ms, with 20 segments 6.77 m: the
+answer still moves by 10 % with the mesh.
+
+Case B, crowbar of 10 microohm and heaters on turns 40 to 49 fired at 10 ms (70 W/cm2), so the magnet protects
+itself. Reduced / full:
+
+| t (ms) | I (A) | R (mOhm) | normal length (m) | normal cables | hot spot (K) | run time (s) |
+|---|---|---|---|---|---|---|
+| 10 | 8999 / 8999 | 0.0142 / 0.0147 | 0.61 / 0.61 | 3 / 3 | 26.5 / 26.3 | 7 / 10 |
+| 20 | 8992 / 8992 | 0.289 / 0.299 | 11.6 / 12.0 | 21 / 31 | 32.3 / 31.7 | 16 / 125 |
+| 40 | 8884 / 8891 | 0.974 / 0.932 | 31.4 / 30.1 | 41 / 40 | 40.8 / 39.9 | 44 / 1374 |
+| 60 | 8668 / 8678 | 1.68 / 1.66 | 44.4 / 44.6 | 50 / 50 | 48.5 / 47.1 | 60 / 2253 |
+
+Resistance within 5 %, current within 10 A, hot spot within 1.4 K. At 20 ms the reduced model has 21 cables
+normal against 31 at nearly the same length: under the heaters it ignites whole segments, the full model a
+short piece of more cables. The reduced model went on to 574 A at 400 ms (88 cables, 85 m, 110 K) in 158 s on
+7876 unknowns. **The full model did not get past 60 ms**: it made no record between 38 min and 2 h 49 min of
+run time (up to 40 000 unknowns) and was stopped. So everything after 60 ms in case B is unchecked, the decay
+of the current and the final hot spot included, and the full model's stall on a coil that is normal over most
+of its length is an open problem of its own.
+
+Both models use 3 elements through the insulation, which ignites 8 to 18 % early (section 3c): the agreement
+above says nothing about that.
+
 ## 7. Against the rule "no parallel algorithm"
 
 - The lumps with conductances between them ARE a `thermal.fem.HeatModel` (nodes, `Links`, a nodal source):
