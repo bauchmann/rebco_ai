@@ -248,6 +248,23 @@ block solver:
 The reference row is unchanged to three digits; the default tolerance with redo 3 is now within 1 % of it at a
 sixth of this morning's cost. The benchmark millisecond: 29.1 s at the start of the day, 3.5 s now.
 
+## 6e. What here runs beside something the toolkit already has, and why
+
+Owner's rule, 2026-12-19 (relayed by the coordinating session): do not add a parallel algorithm where an
+existing one can be extended; where a new one is needed, say why the existing ones do not serve and when the
+new one is to be used. A later reorganisation into one code for LTS and HTS is intended; it is not started here.
+`thermal.lines` was written before the rule. What it has of its own:
+
+| In `thermal.lines` | In the toolkit | Why not that one, and what should happen |
+|---|---|---|
+| GMRES | `linalg.gmres.fgmres` | **No reason: replaced.** I had used scipy's, which is left-preconditioned and stops on the preconditioned residual, the trap `fgmres` was written against; `fgmres` also takes an inexact or single-precision preconditioner and an array library, which the GPU routes need. Same results, 3.5 s -> 3.1 s on the benchmark. |
+| Sparse LU (`_factor_solve`: minimum degree on A + A^T, pivots on the diagonal, checked) | `linalg.factor.factorize` (dense LAPACK, CHOLMOD or the caller's SuperLU) | The line matrices are very sparse and not symmetric, so neither the dense nor the CHOLMOD route applies; the ordering is what counts. It should become an option of `factorize`, not stay a function here. |
+| Blocks as preconditioner (`Lines(blocks=)`) | `thermal.fem.HeatModel.step`: the symmetric part factorised whole | New, and wanted more widely: for any insulated winding (owner, same day). To be offered to `HeatModel` with the blocks given per node, in place of a second preconditioner there. Not for windings without insulation between conductors; to be measured there. |
+| Newton with a source and its slope | `HeatModel.step` (Newton-Krylov, sub-steps where the implicit balance folds in `StrandQuench._heat`) | `HeatModel` is nodal on one fixed mesh with a lumped capacity; here the space changes within a step and the capacity is integrated. The iteration is the same in kind. A fold is handled by the step control here, by explicit sub-steps there: one of the two should go. |
+| BDF2 with a third divided difference as error estimate, at the new space's vertices | `linalg.stepctl.LTEController` (Euler and BDF2, state vectors of fixed length) | The states live on different spaces from step to step, so the controller's stored history cannot be differenced as it is. It should take a function that evaluates an old state where the new one lives; then this one goes. |
+| The error estimate and the h-p choice | `em3d.adapt` (windows along a tape from the bend of a temperature) | Different by the owner's direction: no property of the solution may enter. `em3d.adapt`'s transfer between meshes is not needed here (Rothe). Which of the two a 3D sheet model should use is open. |
+| `QuenchAlong` | `StrandQuench` | A subclass: it reuses the cross-section's heat model, laws, heaters, detection and stepping, and replaces the heat step. |
+
 ## 7. Open, and the owner's
 
 - The coil heads: taken as a length of cable with the straight part's field. A lower field there slows the

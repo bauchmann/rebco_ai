@@ -39,7 +39,9 @@ import numpy as np
 import scipy.sparse as sp
 from numba import njit
 from numpy.polynomial.legendre import leggauss as _leggauss
-from scipy.sparse.linalg import LinearOperator, gmres, splu
+from scipy.sparse.linalg import splu
+
+from ..linalg.gmres import fgmres
 
 leggauss = lru_cache(maxsize=None)(_leggauss)
 
@@ -550,14 +552,12 @@ class Lines:
         """Newton's iteration on one space. Without ``blocks`` the Jacobian is factorised once and the later
         iterations solve with the new Jacobian by GMRES with that factorisation as preconditioner (a new
         factorisation where GMRES does not get there). With ``blocks`` no Jacobian is factorised whole: GMRES with
-        the blocks' own factorisation, made once per solve; the whole factorisation only where that fails."""
+        the blocks' own factorisation, made once per solve; the whole factorisation only where that fails.
+        GMRES is the toolkit's flexible one (``linalg.gmres.fgmres``): it stops on the true residual, and its
+        preconditioner may be inexact or in single precision, which is what a GPU route needs."""
         coef, lu, pre = coef.copy(), None, None
         cache = terms[2] if len(terms) > 2 else {}
         count = [0]
-
-        def tick(_):
-            count[0] += 1
-
         for it in range(self.max_newton):
             R, J = self._assemble(mesh, coef, t, dt, alpha, terms)
             d = None
@@ -567,14 +567,16 @@ class Lines:
                     ln, zd = self._dof_line(mesh)
                     pre = self._block_solver(J, self.blocks[ln], zd, cache)
                     self.stats["block_lu"] = self.stats.get("block_lu", 0) + 1
-                d, info = gmres(J, -R, M=LinearOperator(J.shape, pre), rtol=self.gmres_rtol, atol=atol, restart=60, maxiter=2, callback=tick, callback_type="pr_norm")
-                if info != 0 or not np.all(np.isfinite(d)):
+                d, its, ok, _ = fgmres(lambda v, J=J: J @ v, pre, -R, eta=self.gmres_rtol, m=120, atol=atol)
+                count[0] += its
+                if not ok or not np.all(np.isfinite(d)):
                     d = None  # the blocks do not carry it: the whole matrix, below
                     self.stats["block_fail"] = self.stats.get("block_fail", 0) + 1
             elif lu is not None:
-                d, info = gmres(J, -R, M=LinearOperator(J.shape, lu.solve), rtol=self.gmres_rtol, atol=atol, restart=25, maxiter=1, callback=tick, callback_type="pr_norm")
+                d, its, ok, _ = fgmres(lambda v, J=J: J @ v, lu.solve, -R, eta=self.gmres_rtol, m=25, atol=atol)
+                count[0] += its
                 self.stats["gmres"] = self.stats.get("gmres", 0) + 1
-                if info != 0 or not np.all(np.isfinite(d)):
+                if not ok or not np.all(np.isfinite(d)):
                     d = None  # the old factorisation no longer serves
             if d is None:
                 lu, d = _factor_solve(J, -R)
@@ -680,8 +682,8 @@ class Lines:
             A.sort_indices()
             ln, zd = self._dof_line(fine)
             pre = self._block_solver(A, self.blocks[ln[F]], zd[F], {})
-            c, info = gmres(A, -R[F], M=LinearOperator(A.shape, pre), rtol=1e-5, atol=1e-12 * max(1.0, float(np.abs(R[F]).max())), restart=60, maxiter=2)
-            if info != 0 or not np.all(np.isfinite(c)):
+            c, _, ok, _ = fgmres(lambda v: A @ v, pre, -R[F], eta=1e-5, m=120, atol=1e-12 * max(1.0, float(np.abs(R[F]).max())))
+            if not ok or not np.all(np.isfinite(c)):
                 c = None
                 self.stats["block_fail"] = self.stats.get("block_fail", 0) + 1
         ref[F] += _factor_solve(A, -R[F])[1] if c is None else c
