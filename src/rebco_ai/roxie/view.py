@@ -83,6 +83,22 @@ def _aperture(magnet, corners, px, R_ref, nr=40, nphi=180, nmax=15):
                 cap=float(err[np.abs(z) <= 1.0 + 1e-9].max()))  # the largest value inside the reference radius
 
 
+def _load_lines(coil, B, blk, n=60):
+    """ROXIE's load-line plot: per block the straight line from the origin through its peak field at its current, and
+    the critical current of its cable against the field at the block's temperature. Curves with the field as abscissa."""
+    out = []
+    for g in sorted(set(blk.tolist())):
+        c, I, Bp = coil.conductor[g], abs(coil.current[g]), float(B[blk == g].max())
+        if c.jc is None or I == 0.0 or Bp <= 0.0:
+            continue
+        x = np.linspace(0.5 * Bp, 2.0 * Bp, n)  # around the working point: towards zero field the fits rise without bound
+        Ic = np.maximum(np.asarray(c.jc(x, c.T), float), 0.0) * c.area_sc
+        k = int(np.argmax(Ic < I * x / Bp)) or n - 1  # the first field at which the load line is above the critical current
+        out.append(dict(id=f"ic{g}", group="Load lines", name=f"Ic block {g}", unit="I (A)", xunit="B (T)", x=[float(v) for v in x], y=[float(v) for v in Ic]))
+        out.append(dict(id=f"ll{g}", group="Load lines", name=f"Load line block {g}", unit="I (A)", xunit="B (T)", x=[0.0, Bp, float(x[k])], y=[0.0, I, float(I * x[k] / Bp)]))
+    return out
+
+
 def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_ref=None):
     """Write the page for a ``RoxieMagnet`` or, without iron, a ``RoxieCoil``. Returns the path.
     self_field: as ``RoxieCoil.margins``, for the coil's field and margins; title: default the input's;
@@ -140,6 +156,7 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_re
     data["coil"]["fields"] = [[k, name, label] for k, name, label, _ in fields]
     data["coil"].update({k: _pack(v, "<f4") for k, _, _, v in fields})
     data["aper"] = _aperture(magnet, inside, px, R_ref)
+    data["curves"] = _load_lines(coil, g["B"], np.asarray(blk))
     if with_iron:
         yf = [("A", "Vector potential A", "A (Tm)", yoke["A"]), ("B", "Flux density |B|", "|B| flux density (T)", yoke["B"]),
               ("Bx", "Flux density Bx", "Bx (T)", yoke["Bxy"][:, 0]), ("By", "Flux density By", "By (T)", yoke["Bxy"][:, 1]),
@@ -152,13 +169,14 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_re
     return path
 
 
-def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=(0.0, 0.0), max_frames=160, shares=(1, 3, 5)):
+def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=(0.0, 0.0), max_frames=160, shares=(1, 3, 5), miits_fields=5):
     """Write the page for a transient: ``model`` of ``RoxieCoil.dynamics`` or ``RoxieMagnet.dynamics`` and the states
     it stepped through, or an ``em2d.strand_quench.StrandQuench`` and its states. Returns the path.
     With a ``circuits.Network`` the page also has the circuit that ran (every element with its current, every node with
     its potential, the switches' and diodes' states, at the time shown) and their curves; with a quench model the
     cables' temperatures and Joule heat on the cross-section and the hot spot, the quench resistance and voltage, the
-    MIITs and the heaters' temperatures as curves.
+    MIITs and the heaters' temperatures as curves, and the classical MIITs curves of every conductor (temperature
+    against the integral of I^2 dt) at ``miits_fields`` fields from none to the peak field of the run.
     The cross-section shows, per point of the model and per time, the magnetisation of the persistent, interfilament
     and interstrand currents and their sum (mu0 M in mT over the strands' area: modulus, components, or along the
     field), the field in the strands, the field of everything but the transport current, the interstrand currents and
@@ -284,7 +302,7 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
         curve("Quench", "Joule heat", "W", [sd.length * quench.nim * s["P_joule"].sum() for s in states])
         curve("Quench energies", "Enthalpy of coil and insulation", "J", [s["H"] for s in states])
         miits = np.r_[0.0, np.cumsum(0.5 * np.diff(t) * (np.array([s["Iw"][0] for s in states])[1:] ** 2 + np.array([s["Iw"][0] for s in states])[:-1] ** 2))]
-        curve("Quench", "MIITs", "MA\u00b2s", 1e-12 * miits)
+        curve("Quench", "MIITs", "MA\u00b2s", 1e-6 * miits)
         for k in range(len(quench.heaters)):
             curve("Quench", f"Heater {k + 1} temperature", "K", [s["T_heaters"][k] for s in states])
         if quench.heaters:
@@ -299,6 +317,17 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
     )  # fmt: skip
     if circuit is not None:
         data["circuit"] = circuit
+    if quench is not None:  # the classical hot-spot curves: temperature against the MIITs, from no field to the peak field
+        from ..em2d.strand_quench import miits
+
+        Tm = np.geomspace(quench.T0, 400.0, 80)
+        Bpk = max(float(np.hypot(s["B"][:, 0], s["B"][:, 1]).max()) for s in states)
+        for nm in sorted({coil.conductor[t_.group].name for t_ in sd.turns}):
+            k = next(j for j, t_ in enumerate(sd.turns) if coil.conductor[t_.group].name == nm)
+            for Bv in np.linspace(0.0, Bpk, miits_fields):
+                mi = miits(quench.A_cu[k], quench.A_sc[k], Bv, Tm, quench.rrr)
+                data["frames"]["curves"].append(dict(id=f"c{len(data['frames']['curves'])}", group="MIITs curves", name=f"{nm} at {Bv:.1f} T", unit="T (K)",
+                                                     xunit="MIITs (MA\u00b2s)", x=[float(v) for v in 1e-6 * mi], y=[float(v) for v in Tm]))  # fmt: skip
     page = Path(__file__).with_name("viewer.html").read_text()
     path = Path(path)
     path.write_text(page.replace("/*DATA*/null", json.dumps(data).replace("</", "<\\/")))

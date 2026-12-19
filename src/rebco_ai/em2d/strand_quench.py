@@ -35,7 +35,7 @@ from ..materials.thermal import SS316, Law
 from ..thermal.fem import Block, HeatModel, Robin
 from ..thermal.interface import Interface, edge_edge
 
-__all__ = ["CableLaw", "StrandQuench", "current_sharing"]
+__all__ = ["CableLaw", "StrandQuench", "current_sharing", "miits"]
 
 
 def current_sharing(I, Ic, rho, A_cu, n=None, Ec=1e-5):
@@ -59,6 +59,19 @@ def current_sharing(I, Ic, rho, A_cu, n=None, Ec=1e-5):
     E = 0.5 * (lo + hi)
     disc = np.where(live & (E > 0), Ic * (E / Ec) ** (1.0 / n) / (n * np.maximum(E, 1e-300)), 0.0)  # d I_sc / d E
     return E, 1.0 / (disc + 1.0 / r)
+
+
+def miits(A_cu, A_sc, B, T, rrr=100.0, superconductor="nbti", sources=None):
+    """The integral of I^2 dt (A^2 s) that takes an adiabatic cable from T[0] to each of the temperatures T (K, rising)
+    at the field B (T): A_cu times the integral of C(T) / rho(T, B) dT, with C the heat capacity per metre of its copper
+    (A_cu, m^2) and superconductor (A_sc, normal state) and rho the copper's resistivity. The classical hot-spot
+    curve: read the temperature at the MIITs of a discharge. Fits: ``materials.cryo`` (sources as ``StrandQuench``)."""
+    src = sources or {}
+    law = lambda m, p: cryo.fit(m, p, src.get((m, p)))
+    T = np.asarray(T, float)
+    Tq = np.geomspace(T[0], T[-1], 4001)
+    f = (A_cu * law("copper", "cv")(Tq) + A_sc * law(superconductor, "cv")(Tq, 0.0, superconducting=False)) * A_cu / law("copper", "rho")(Tq, rrr, B)
+    return np.interp(T, Tq, np.r_[0.0, np.cumsum(0.5 * (f[1:] + f[:-1]) * np.diff(Tq))])
 
 
 class CableLaw(Law):

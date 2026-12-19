@@ -142,3 +142,29 @@ def test_quench_page_with_its_circuit(tmp_path):
     names = {x["name"] for x in f["curves"]}
     assert {"Hot spot", "MIITs", "R quench magnet", "I magnet", "I dump", "V a", "E dump"} <= names and "T" in f["q"] and "pj" in f["q"]
     assert "function CK()" in page
+    # the classical hot-spot curves: temperature against MIITs, with an abscissa of their own
+    mc = [x for x in f["curves"] if x["group"] == "MIITs curves"]
+    assert len(mc) == 5 and all(x["xunit"].startswith("MIITs") and x["x"][0] == 0.0 and x["y"][-1] == 400.0 for x in mc)
+    assert 5.0 < mc[0]["x"][-1] < 200.0 and mc[-1]["x"][-1] < mc[0]["x"][-1]  # tens of MA^2 s to 400 K, fewer in a field
+
+
+def test_load_lines_in_the_static_page(tmp_path):
+    """ROXIE's load-line plot: per block the line from the origin through (peak field, current) and the critical
+    current of the block's cable against the field. The working point lies below the critical current at its field,
+    and the line is drawn on to where it crosses the critical curve."""
+    import warnings
+
+    from rebco_ai.roxie import read_coil, write_viewer
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "invented.data", DATA / "invented.cadata", jc_data="raw")
+    d = carried(write_viewer(coil, tmp_path / "s.html"))
+    by = {c["id"]: c for c in d["curves"]}
+    blocks = sorted(int(k[2:]) for k in by if k.startswith("ll"))
+    assert blocks and all(f"ic{b}" in by for b in blocks) and all(c["xunit"] == "B (T)" for c in by.values())
+    for b in blocks:
+        ll, ic = by[f"ll{b}"], by[f"ic{b}"]
+        assert ll["x"][0] == 0.0 and ll["y"][0] == 0.0 and abs(ll["y"][1] - abs(coil.current[b])) < 1e-9
+        assert np.interp(ll["x"][1], ic["x"], ic["y"]) > ll["y"][1]  # the margin: the working point is below the critical current
+        assert ll["y"][2] >= ll["y"][1] and np.all(np.diff(ic["y"]) <= 0)

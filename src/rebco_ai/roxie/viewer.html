@@ -111,7 +111,7 @@ const Y = D.yoke && { p: f32(D.yoke.p), tri: u32(D.yoke.tri), edge: u32(D.yoke.e
 for (const [k] of YF) Y[k] = f32(D.yoke[k]);
 const AP = D.aper && { p: f32(D.aper.p), tri: u32(D.aper.tri), err: f32(D.aper.err) };
 const G = (D.grids || []).map(g => ({ ...g, B: f32(g.B) }));
-const [PX, PY] = D.mirror, CUR = T ? T.curves : [], BY = Object.fromEntries(CUR.map(c => [c.id, c]));
+const [PX, PY] = D.mirror, CUR = T ? T.curves : (D.curves || []), BY = Object.fromEntries(CUR.map(c => [c.id, c]));
 let BMAX = 0; for (const g of G.slice(0, 1)) for (let i = 0; i < g.B.length; i += 2) BMAX = Math.max(BMAX, Math.hypot(g.B[i], g.B[i + 1]));
 
 /* per quantity: its name in the menu, its name above the scale (ROXIE's) */
@@ -500,7 +500,7 @@ function XS() {
 
 /* ================================================================ a graph: any curves at once, an axis per unit */
 function GR() {
-  const want = CUR.filter(c => c.group === "B3 of the magnetisation");
+  const want = CUR.filter(c => c.group === (T ? "B3 of the magnetisation" : "Load lines"));
   const S = { kind: "gr", name: `Graph ${PLOTS.filter(p => p.S.kind === "gr").length + 1}`, title: "", gx: "t", xlabel: "", grid: false, zero: true, dots: false, legend: "tl",
               square: true, sel: (want.length ? want : CUR.slice(0, 1)).map(c => c.id), names: {}, axes: {}, w: 1 };
   const host = el("div", { className: "pane gr" }), cc = el("canvas"); host.append(cc);
@@ -516,8 +516,12 @@ function GR() {
     if (!axes.length) { g2.textAlign = "center"; g2.fillText("Choose the curves of this graph under Curves", W / 2, H / 2); box = null; return; }
     let l = AXW + 8, t = S.title ? 40 : 18, w = W - l - 18 - AXW * Math.max(0, axes.length - 1), h = H - t - 46; if (w < 60 || h < 40) return;
     if (S.square) { const side = Math.min(w, h); l += (w - side) / 2; t += (h - side) / 2; w = h = side; }   /* ROXIE's graphs are square */
-    const xs = S.gx === "t" ? T.t : T.I, [x0, x1] = range(xs), X = v => l + (v - x0) / (x1 - x0) * w;
-    box = { l, w, x0, x1, xs };
+    /* curves with an abscissa of their own (load lines against the field, MIITs curves) are drawn against it, alone */
+    const own = axes.some(a => a.list.some(([c]) => c.x)), xu = own ? axes.map(a => a.list.find(([c]) => c.x)).find(q => q)[0].xunit : null;
+    if (own) for (const a of axes) a.list = a.list.filter(([c]) => c.x && c.xunit === xu);
+    const xs = own ? null : S.gx === "t" ? T.t : T.I, xof = c => c.x || xs;
+    const [x0, x1] = own ? range(axes.flatMap(a => a.list.flatMap(([c]) => c.x))) : range(xs), X = v => l + (v - x0) / (x1 - x0) * w;
+    box = own ? null : { l, w, x0, x1, xs };
     if (S.title) { g2.font = font(14); g2.textAlign = "center"; g2.fillText(S.title, l + w / 2, t - 22); g2.font = font(11); }
     /* the horizontal axis: ticks inside the frame, the grid only when asked for */
     const sx = nice(x1 - x0, Math.max(2, Math.floor(w / 90)));
@@ -527,7 +531,7 @@ function GR() {
       if (S.grid) { g2.strokeStyle = "#c8c8c8"; g2.beginPath(); g2.moveTo(u, t); g2.lineTo(u, t + h); g2.stroke(); g2.strokeStyle = "#000"; }
       g2.beginPath(); g2.moveTo(u, t + h); g2.lineTo(u, t + h - 6); g2.moveTo(u, t); g2.lineTo(u, t + 6); g2.stroke(); g2.fillText(fmt(v, sx), u, t + h + 6);
     }
-    g2.fillText(S.xlabel || (S.gx === "t" ? "t (s)" : "I (A)"), l + w / 2, t + h + 23);
+    g2.fillText(S.xlabel || (own ? xu : S.gx === "t" ? "t (s)" : "I (A)"), l + w / 2, t + h + 23);
     axes.forEach((a, k) => {
       const set = ax(a.unit); let lo = Infinity, hi = -Infinity; for (const [c] of a.list) { const [p, q] = range(c.y); lo = Math.min(lo, p); hi = Math.max(hi, q); }
       if (S.zero) { if (lo > 0) lo = 0; if (hi < 0) hi = 0; }
@@ -552,18 +556,19 @@ function GR() {
     g2.save(); g2.beginPath(); g2.rect(l, t - 2, w, h + 4); g2.clip();
     axes.forEach((a, k) => a.list.forEach(([c, j]) => {
       g2.strokeStyle = g2.fillStyle = LINES[j % LINES.length]; g2.lineWidth = 1.6; g2.lineJoin = "round"; g2.setLineDash(DASH[k % DASH.length]); g2.beginPath();
-      let pen = false; c.y.forEach((v, i) => { if (v === null) { pen = false; return; } pen ? g2.lineTo(X(xs[i]), a.Y(v)) : g2.moveTo(X(xs[i]), a.Y(v)); pen = true; }); g2.stroke(); g2.setLineDash([]);
-      if (S.dots) c.y.forEach((v, i) => { if (v !== null) { g2.beginPath(); g2.arc(X(xs[i]), a.Y(v), 1.9, 0, 7); g2.fill(); } });
+      const cx = xof(c); let pen = false; c.y.forEach((v, i) => { if (v === null) { pen = false; return; } pen ? g2.lineTo(X(cx[i]), a.Y(v)) : g2.moveTo(X(cx[i]), a.Y(v)); pen = true; }); g2.stroke(); g2.setLineDash([]);
+      if (S.dots) c.y.forEach((v, i) => { if (v !== null) { g2.beginPath(); g2.arc(X(cx[i]), a.Y(v), 1.9, 0, 7); g2.fill(); } });
     }));
     /* where the cross-section is: a line at its time, a mark on every curve */
+    if (own) { g2.restore(); } else {
     const xk = Math.round(X(xs[K])) + .5; g2.strokeStyle = "#000"; g2.globalAlpha = .55; g2.lineWidth = 1; g2.beginPath(); g2.moveTo(xk, t); g2.lineTo(xk, t + h); g2.stroke(); g2.globalAlpha = 1;
     axes.forEach(a => a.list.forEach(([c, j]) => { const v = c.y[K]; if (v === null) return; g2.fillStyle = "#fff"; g2.strokeStyle = LINES[j % LINES.length]; g2.lineWidth = 2; g2.beginPath(); g2.arc(X(xs[K]), a.Y(v), 4, 0, 7); g2.fill(); g2.stroke(); }));
-    g2.restore();
+    g2.restore(); }
     /* the key: every curve, its value now, its unit where there are several axes */
     if (S.legend !== "off") {
       const rows = []; axes.forEach((a, k) => a.list.forEach(([c, j]) => rows.push([c, j, k, a])));
       const lh = 16, fitn = Math.max(1, Math.floor((h - 16) / lh)), shown = rows.slice(0, fitn); g2.font = font(11);
-      const lab = ([c, , , a]) => `${label(c)}   ${c.y[K] === null ? "–" : c.y[K].toPrecision(4)}${axes.length > 1 ? " " + (ax(a.unit).label || a.unit).split(" at ")[0] : ""}`;
+      const lab = ([c, , , a]) => own ? label(c) : `${label(c)}   ${c.y[K] === null ? "–" : c.y[K].toPrecision(4)}${axes.length > 1 ? " " + (ax(a.unit).label || a.unit).split(" at ")[0] : ""}`;
       const bw = Math.min(w - 20, 46 + Math.max(...shown.map(q => g2.measureText(lab(q)).width))), bh = shown.length * lh + 8;
       const bx = S.legend[1] === "l" ? l + 10 : l + w - 10 - bw, by = S.legend[0] === "t" ? t + 10 : t + h - 10 - bh;
       g2.fillStyle = "rgba(255,255,255,.9)"; g2.strokeStyle = "#000"; g2.lineWidth = 1; g2.beginPath(); g2.rect(Math.round(bx) + .5, Math.round(by) + .5, bw, bh); g2.fill(); g2.stroke();
@@ -588,7 +593,7 @@ function GR() {
         field("Key", pick({ tl: "Top left", tr: "Top right", bl: "Bottom left", br: "Bottom right", off: "Hidden" }, S.legend, v => { S.legend = v; frame(); })),
         el("div", { className: "rowb" }, button("Save PNG", () => { frame(); save(cc, (S.title || S.name) + "_graph"); })));
     } else if (part === "axes") {
-      boxEl.append(el("h3", { textContent: "Axes" }), el("h4", { textContent: "Horizontal" }), field("Against", pick({ t: "Time", I: "Current" }, S.gx, v => { S.gx = v; frame(); })),
+      boxEl.append(el("h3", { textContent: "Axes" }), el("h4", { textContent: "Horizontal" }), ...(T ? [field("Against", pick({ t: "Time", I: "Current" }, S.gx, v => { S.gx = v; frame(); }))] : []),
         field("Name", textIn(S.xlabel, v => { S.xlabel = v; frame(); }, S.gx === "t" ? "t (s)" : "I (A)")), field("From zero", check(S.zero, v => { S.zero = v; frame(); })));
       (last.length ? last : groups()).forEach((a, k) => { const s = ax(a.unit), hint = i => a.auto ? fmt(a.auto[i], a.auto[2]) : "auto";
         boxEl.append(el("h4", { textContent: k === 0 ? "Left" : k === 1 ? "Right" : `Right, ${k}` }), field("Name", textIn(s.label, v => { s.label = v; frame(); }, a.unit)),
@@ -685,7 +690,7 @@ function tree() {
     box.append(top, ...p.parts().map(([k, name, on, sw]) => node(k, name, on, true, sw)));
   });
   const add = el("div", { id: "add" }, button("+ Cross-section", () => create(XS)));
-  if (T) add.append(button("+ Graph", () => create(GR)));
+  if (CUR.length) add.append(button("+ Graph", () => create(GR)));
   if (D.circuit) add.append(button("+ Circuit", () => create(CK)));
   if (PLOTS.length > 1) add.append(button("Remove", () => { const i = M.sel[0]; PLOTS.splice(i, 1); M.sel = [Math.max(0, i - 1), "plot"]; M.tab = Math.min(M.tab, PLOTS.length - 1); arrange(); }));
   box.append(add);
@@ -741,7 +746,7 @@ if (T) {
   });
 }
 if (D.title) document.title = D.title + " – ROXIEai";
-PLOTS.push(XS()); if (T) PLOTS.push(GR()); if (D.circuit) { PLOTS.push(CK()); PLOTS[PLOTS.length - 1].S.on = PLOTS.length < 3; if (M.mode === "rows" && PLOTS.length === 3) { PLOTS[2].S.on = false; } }
+PLOTS.push(XS()); if (T) PLOTS.push(GR()); else if (CUR.length) { PLOTS.push(GR()); PLOTS[1].S.on = false; } if (D.circuit) { PLOTS.push(CK()); PLOTS[PLOTS.length - 1].S.on = PLOTS.length < 3; if (M.mode === "rows" && PLOTS.length === 3) { PLOTS[2].S.on = false; } }
 arrange();
 if (T) setK(0); else PLOTS[0].frame();
 </script>

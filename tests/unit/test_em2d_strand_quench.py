@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from rebco_ai.circuits import Network, R, Winding
-from rebco_ai.em2d.strand_quench import CableLaw, StrandQuench, current_sharing
+from rebco_ai.em2d.strand_quench import CableLaw, StrandQuench, current_sharing, miits
 from rebco_ai.materials import cryo
 from rebco_ai.roxie import read_coil
 from rebco_ai.thermal.fem import Block, HeatModel
@@ -55,6 +55,8 @@ def test_hot_spot_of_one_cable_against_the_miits_integral():
         assert info["ok"]
         hist, T = (T, t_end / 300), Tn
     assert np.ptp(T) < 1e-6 * T.mean() and abs(T.mean() / 300.0 - 1) < 2e-3
+    # the same integral as a curve: the MIITs to 300 K are I^2 times that time
+    assert abs(miits(A_CU, a_sc, B, np.array([10.0, 300.0]), rrr)[1] / (I**2 * t_end) - 1) < 1e-3
 
 
 def test_a_coil_that_quenches_on_its_crowbar():
