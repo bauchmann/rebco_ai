@@ -277,6 +277,11 @@ class Lines:
                below, the step stands and the next one starts on the refined space (1: every step ends within
                the tolerance; 3 with ``space`` = 0.2 lets a step stand at 0.6 of the time step's tolerance and
                saves the second solve of nearly every step while a front runs)
+    blocks     per line, the number of the block it belongs to: lines that are tightly coupled (the four of one
+               cable) share one. Newton's linear systems are then solved by GMRES with the blocks solved exactly
+               and the couplings between blocks left to the iteration, and no matrix of all lines is factorised
+               (None: the whole matrix is). Each block is a narrow band along z, the blocks are independent of
+               each other, and the cost grows in proportion to the unknowns
     z_uniform  True: nothing in the laws and the source depends on z itself. A line that is uniform along z and
                coupled to uniform lines only then stays uniform, and the error estimate leaves it out
     source     callable(t, z, T, line) -> (q, dq/dT) in W/m, or None
@@ -291,7 +296,7 @@ class Lines:
     T_floor    the laws are evaluated at max(T, T_floor): a first-order element may undershoot ahead of a steep rise"""
 
     def __init__(self, n_lines, z0, z1, enthalpy, conduct, couplings=(), source=None, links=(), T_ref=0.0, atol=1e-2, rtol=1e-2, p_max=6, h_min=0.0,
-                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0):  # fmt: skip
+                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0, blocks=None):  # fmt: skip
         self.n_lines, self.z0, self.z1 = int(n_lines), float(z0), float(z1)
         self.enthalpy, self.conduct, self.source = enthalpy, conduct, source
         self.links = [(np.atleast_1d(np.asarray(la, int)), np.atleast_1d(np.asarray(ea, int)), np.atleast_1d(np.asarray(lb, int)), np.atleast_1d(np.asarray(eb, int)), g) for la, ea, lb, eb, g in links]
@@ -302,6 +307,14 @@ class Lines:
         self.newton_tol, self.max_newton, self.max_passes = newton_tol, max_newton, max_passes
         self.stats = dict(steps=0, solves=0, newton=0, passes=0, rejected=0)
         self.gmres_rtol = 1e-9
+        self.blocks = None if blocks is None else np.asarray(blocks, int).copy()
+        if self.blocks is not None and self.links:  # lines whose ends are linked are solved together: a link is as strong as the line
+            from scipy.sparse.csgraph import connected_components
+
+            nb = int(self.blocks.max()) + 1
+            i = np.concatenate([self.blocks[la] for la, _, _, _, _ in self.links])
+            j = np.concatenate([self.blocks[lb] for _, _, lb, _, _ in self.links])
+            self.blocks = connected_components(sp.coo_matrix((np.ones(len(i)), (i, j)), shape=(nb, nb)), directed=False)[1][self.blocks]
 
     # -- states
     def start(self, T, t=0.0, n=1, p=1, mesh=None):
@@ -503,16 +516,59 @@ class Lines:
         J = sp.csc_matrix((np.bincount(inv, weights=np.concatenate(vals), minlength=len(indices)), indices, indptr), shape=(n, n))
         return R, J
 
+    @staticmethod
+    def _dof_line(mesh):
+        """(line, z) of every unknown: a vertex's own place, a bubble's element's middle."""
+        line, z = np.empty(mesh.ndof, int), np.empty(mesh.ndof)
+        line[: mesh.nv], z[: mesh.nv] = mesh.lv, mesh.zv
+        line[mesh.nv :], z[mesh.nv :] = np.repeat(mesh.line, mesh.p - 1), np.repeat(0.5 * (mesh.a + mesh.b), mesh.p - 1)
+        return line, z
+
+    def _block_solver(self, J, blk, z, cache):
+        """The factorisation of J (CSC) without its entries between blocks (blk, z: the block and the place along z
+        of every unknown): every block solved exactly, independently of the others. The unknowns are taken block
+        after block and along z inside each, the lines of a block interleaved: each block is then a narrow band
+        and the factorisation fills nothing in (line after line inside a block it was four times slower than
+        factorising the whole matrix)."""
+        if "intra" not in cache:
+            col = np.repeat(np.arange(J.shape[0]), np.diff(J.indptr))
+            keep = np.flatnonzero(blk[J.indices] == blk[col])
+            order = np.lexsort((z, blk))  # a first order; the factorisation finds its own within the blocks
+            cache["intra"] = (keep, J.indices[keep], np.r_[0, np.cumsum(np.bincount(col[keep], minlength=J.shape[0]))].astype(np.int32), order)
+        keep, indices, indptr, order = cache["intra"]
+        B = sp.csc_matrix((J.data[keep], indices, indptr), shape=J.shape)[order][:, order].tocsc()
+        lu = splu(B, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.01, options=dict(SymmetricMode=True))
+        inv = np.empty_like(order)
+        inv[order] = np.arange(len(order))
+        return lambda r: lu.solve(r[order])[inv]
+
     def _newton(self, mesh, coef, t, dt, alpha, terms):
-        """Newton's iteration on one space. The Jacobian is factorised once; the later iterations solve with the new
-        Jacobian by GMRES with that factorisation as preconditioner (a few iterations where the Jacobian has moved
-        little, and a new factorisation where GMRES does not get there)."""
-        coef, lu = coef.copy(), None
+        """Newton's iteration on one space. Without ``blocks`` the Jacobian is factorised once and the later
+        iterations solve with the new Jacobian by GMRES with that factorisation as preconditioner (a new
+        factorisation where GMRES does not get there). With ``blocks`` no Jacobian is factorised whole: GMRES with
+        the blocks' own factorisation, made once per solve; the whole factorisation only where that fails."""
+        coef, lu, pre = coef.copy(), None, None
+        cache = terms[2] if len(terms) > 2 else {}
+        count = [0]
+
+        def tick(_):
+            count[0] += 1
+
         for it in range(self.max_newton):
             R, J = self._assemble(mesh, coef, t, dt, alpha, terms)
             d = None
-            if lu is not None:
-                d, info = gmres(J, -R, M=LinearOperator(J.shape, lu.solve), rtol=self.gmres_rtol, atol=1e-12 * max(1.0, float(np.abs(R).max())), restart=25, maxiter=1)
+            atol = 1e-12 * max(1.0, float(np.abs(R).max()))
+            if self.blocks is not None and lu is None:
+                if pre is None:
+                    ln, zd = self._dof_line(mesh)
+                    pre = self._block_solver(J, self.blocks[ln], zd, cache)
+                    self.stats["block_lu"] = self.stats.get("block_lu", 0) + 1
+                d, info = gmres(J, -R, M=LinearOperator(J.shape, pre), rtol=self.gmres_rtol, atol=atol, restart=60, maxiter=2, callback=tick, callback_type="pr_norm")
+                if info != 0 or not np.all(np.isfinite(d)):
+                    d = None  # the blocks do not carry it: the whole matrix, below
+                    self.stats["block_fail"] = self.stats.get("block_fail", 0) + 1
+            elif lu is not None:
+                d, info = gmres(J, -R, M=LinearOperator(J.shape, lu.solve), rtol=self.gmres_rtol, atol=atol, restart=25, maxiter=1, callback=tick, callback_type="pr_norm")
                 self.stats["gmres"] = self.stats.get("gmres", 0) + 1
                 if info != 0 or not np.all(np.isfinite(d)):
                     d = None  # the old factorisation no longer serves
@@ -526,7 +582,9 @@ class Lines:
             self.stats["newton"] += 1
             if big <= self.newton_tol * max(1.0, np.abs(coef).max()):
                 self.stats["solves"] += 1
+                self.stats["gmres_its"] = self.stats.get("gmres_its", 0) + count[0]
                 return coef
+        self.stats["gmres_its"] = self.stats.get("gmres_its", 0) + count[0]
         raise RuntimeError("the heat step's Newton iteration did not converge")
 
     # -- adaptivity
@@ -612,8 +670,17 @@ class Lines:
         er, ec = pos[er], pos[ec]
         k = (er >= 0) & (ec >= 0)
         A = sp.coo_matrix((ev[k], (er[k], ec[k])), shape=(len(F), len(F))).tocsc()
-        ref = cf.copy()
-        ref[F] += _factor_solve(A, -R[F])[1]
+        ref, c = cf.copy(), None
+        if self.blocks is not None:  # as Newton's systems: the blocks solved, the rest iterated (the estimate needs four digits)
+            A.sum_duplicates()
+            A.sort_indices()
+            ln, zd = self._dof_line(fine)
+            pre = self._block_solver(A, self.blocks[ln[F]], zd[F], {})
+            c, info = gmres(A, -R[F], M=LinearOperator(A.shape, pre), rtol=1e-5, atol=1e-12 * max(1.0, float(np.abs(R[F]).max())), restart=60, maxiter=2)
+            if info != 0 or not np.all(np.isfinite(c)):
+                c = None
+                self.stats["block_fail"] = self.stats.get("block_fail", 0) + 1
+        ref[F] += _factor_solve(A, -R[F])[1] if c is None else c
         # the estimate: what of the reference the present space cannot hold (its distance from its own projection)
         proj = fine.transfer(ref, mesh)
         x = np.array([-0.75, -0.5, -0.25, 0.25, 0.5, 0.75])

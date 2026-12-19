@@ -32,6 +32,8 @@ class QuenchAlong(StrandQuench):
     atol, rtol   K and a fraction of the rise above the start: the tolerance of the heat's time step
                  (``thermal.lines.Lines``; the space tolerance is its ``space`` times that)
     p_max, h_min the highest degree along z and the shortest element (m)
+    block_solver True: the lines' linear systems by GMRES with one block per cable (``Lines(blocks=)``); False: the
+                 whole matrix factorised
     lines        further keywords for ``Lines``
 
     A heater may have ``pattern=(heated, period, start)`` (m): its strip heats only where (z - start) mod period is
@@ -40,7 +42,7 @@ class QuenchAlong(StrandQuench):
     start, so that the jumps of the power are integrated exactly; the cables between two sections quench by
     propagation from them."""
 
-    def __init__(self, sd, turn_length=None, order="coil", joint=1e-3, atol=0.05, rtol=0.02, p_max=4, h_min=1e-3, lines=None, **kw):
+    def __init__(self, sd, turn_length=None, order="coil", joint=1e-3, atol=0.05, rtol=0.02, p_max=4, h_min=1e-3, lines=None, block_solver=True, **kw):
         # The heat model holds EVERY half-turn; the strand model may hold the symmetric part only (with its yoke).
         # Each cable of the heat model then has a twin among the modelled turns, whose field, current and coupling
         # loss it takes; the twin's magnetisation sees the mean temperature of its copies.
@@ -98,8 +100,10 @@ class QuenchAlong(StrandQuench):
             la, lb = (4 * a[:, None] + k).ravel(), (4 * b[:, None] + k).ravel()
             links.append((la, np.repeat(np.where(sa > 0, 1, 0), 4), lb, np.repeat(np.where(sb > 0, 0, 1), 4), lambda Ta, Tb, la=la: parts["conduct"](0.5 * (Ta + Tb), la) / joint))
         self._ctx = None
+        blocks = np.arange(N)  # the four lines of a cable are one block of the solver; every other line its own
+        blocks[: 4 * nc] = np.repeat(np.arange(nc), 4)
         self.lines = Lines(N, 0.0, self.turn_length, parts["enthalpy"], parts["conduct"], parts["couplings"], source=self._source, links=links,
-                           T_ref=self.T0, atol=atol, rtol=rtol, p_max=p_max, h_min=h_min, T_floor=0.5 * self.T0, **{**dict(z_uniform=True, leap=2, eager=0.4, redo=3.0), **(lines or {})})  # fmt: skip
+                           T_ref=self.T0, atol=atol, rtol=rtol, p_max=p_max, h_min=h_min, T_floor=0.5 * self.T0, **{**dict(z_uniform=True, leap=2, eager=0.4, redo=3.0, blocks=blocks if block_solver else None), **(lines or {})})  # fmt: skip
 
     # -- the Joule heat of a cable at any temperature
     def _joule_at(self, I, T, c, Bm):

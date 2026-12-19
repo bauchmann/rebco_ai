@@ -146,3 +146,23 @@ def test_the_field_model_may_keep_its_symmetry_and_its_yoke():
     assert res["whole"][3] == 88 and res["images"][3] == res["yoke"][3] == 22
     assert abs(res["images"][0] / res["whole"][0] - 1) < 0.03 and abs(res["images"][1] / res["whole"][1] - 1) < 0.03
     assert res["yoke"][2] > 1.3 * res["whole"][2] and res["yoke"][0] > 1.2 * res["whole"][0]
+
+
+def test_the_block_per_cable_solver_gives_the_same_quench():
+    """Newton's linear systems by GMRES with one block per cable (its four lines solved together along z, every other
+    line alone, the couplings between blocks iterated) against the whole matrix factorised: the same spot on the
+    invented coil after 3 ms, normal zone, heat and hot spot to 1e-6 (the meshes are the same; 1e-9 measured on a
+    larger case), with no factorisation of the whole matrix in more than nine solves of ten."""
+    coil = _coil()
+    res = []
+    for blocks in (True, False):
+        qz = QuenchAlong(coil.dynamics(_net(), length=0.3, strands=(1, 6)), turn_length=0.3, atol=0.2, rtol=0.05, block_solver=blocks)
+        st = qz.start(0.0, hot=dict(turn=4, T=12.0, length=0.02))
+        for t in (1e-3, 2e-3, 3e-3):
+            st = qz.run([st["t"], t], state=st)[-1]
+        res.append((st["normal_length"], st["H"], st["T_max"], st["unknowns"]))
+        if blocks:
+            n = qz.lines.stats
+            assert n["block_lu"] > 10 and n.get("lu", 0) < 0.1 * n["block_lu"] + 2
+    assert res[0][3] == res[1][3] and np.allclose(res[0][:3], res[1][:3], rtol=1e-6, atol=0)
+

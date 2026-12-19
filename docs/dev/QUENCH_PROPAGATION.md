@@ -207,6 +207,29 @@ Its measurements for what comes next:
   below float32's resolution, so state, enthalpy, residual and the convergence test must stay double.
 - What remains on the CPU: factorisation 22 %, material laws about 25 % (tables would remove most).
 
+## 6d. The estimate again, and a solver without a whole factorisation (2026-12-19, afternoon)
+
+**The estimate was wrong a third time** (owner, on 1000 elements on a line of the LHC run with uniform strips:
+"that's just wrong"). The lines were insulation lines between outer-layer cables at rest, 650 elements each at
+the shortest length; of 92 000 unknowns, 28 000 elements were on such lines and 11 000 on cables. The reference
+kept the present unknowns and freed only the added functions. An insulation line conducts nothing along z and
+follows its cables, so a cable's error of 0.03 K appeared on it as a sawtooth of that size between its kept
+vertices at ANY mesh size. The reference is now solved for all unknowns of the estimated lines, and the estimate
+is its distance from its own projection on the present space.
+
+**Blocks** (`Lines(blocks=)`, the quench model: one block per cable, cables whose ends are joined together).
+Newton's systems and the estimator's by GMRES with the blocks factorised and the couplings between blocks
+iterated; the whole matrix only where that does not converge. About 13 iterations per solve on the benchmark;
+the same results to all printed digits; 11.0 s -> 8.4 s there, and the factorisation is no longer in the
+profile's first lines (assembly and material laws are: 55 %). Two things on the way:
+- Line after line inside a block the factorisation was four times SLOWER than that of the whole matrix (fill
+  across the block's width); the blocks' own minimum-degree order removes it.
+- Joined half-turns in separate blocks: one solve in three fell back to the whole matrix. A joint is as strong
+  as the copper it joins; linked lines are one block now.
+This is the form both GPU routes need (independent banded blocks, matrix products, element sums): the cluster's
+in double precision for the whole step, the Mac Pro's in single precision for the blocks' solves only, with
+state, enthalpy, residual and convergence test in double (section 6c).
+
 ## 7. Open, and the owner's
 
 - The coil heads: taken as a length of cable with the straight part's field. A lower field there slows the
