@@ -138,7 +138,8 @@ class QuenchAlong(StrandQuench):
     # -- stepping
     def start(self, t=0.0, hot=None):
         """The state at rest. hot: dict(turn, T, length, z) (or a list of them): a piece of a cable that starts at the
-        temperature T over ``length`` (m) about ``z`` (default: the middle), with a smooth edge of a tenth of the length."""
+        temperature T over ``length`` (m) about ``z`` (default: the middle), with a smooth edge of a tenth of the length;
+        or, with ``sigma`` (m), a Gaussian of that standard deviation that is above T over ``length``."""
         self.sd.winding_R = None
         em = self.sd.start(t)
         ls = self.lines.start(self.T0, t)
@@ -149,7 +150,10 @@ class QuenchAlong(StrandQuench):
                 T = np.full(np.shape(z), self.T0)
                 for s in spots:
                     z0, half, edge = s.get("z", 0.5 * self.turn_length), 0.5 * s["length"], 0.1 * s["length"]
-                    bump = 0.5 * (np.tanh((z - z0 + half) / edge) - np.tanh((z - z0 - half) / edge))
+                    if "sigma" in s:  # a Gaussian that is at T at the ends of the length
+                        bump = np.exp((half**2 - (z - z0) ** 2) / (2.0 * s["sigma"] ** 2))
+                    else:
+                        bump = 0.5 * (np.tanh((z - z0 + half) / edge) - np.tanh((z - z0 - half) / edge))
                     T = T + (s["T"] - self.T0) * bump * (np.asarray(ln) // 4 == s["turn"]) * self._cable_line[ln]
                 return T
 
