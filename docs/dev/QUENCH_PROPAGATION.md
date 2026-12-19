@@ -155,6 +155,36 @@ ROXIE input); 0.075 mm of polyimide and 0.025 mm of glue to the coil; heater del
   about 1.6 million unknowns for some 10 ms, against 20 000 with uniform strips. In the present Python assembly
   that is days. It needs compiled assembly, or a model that uses the pattern's period, before it is run.
 
+## 6c. Speed (2026-12-19, after the owner chose "compile the assembly")
+
+The profile of the phase with many fronts said otherwise than the plan: 42 % in the sparse factorisation (redone
+at every Newton iteration), 18 % in the element sums, 10 % in sorting matrix entries. Compiling the sums alone
+gives 1.2. What was done, on the invented coil with a patterned strip (20 fronts, 1 ms of quench): 29.1 s -> 11.2 s.
+
+- One factorisation per solve; later Newton iterations by GMRES with it (a new one where GMRES fails).
+- The matrix pattern once per space.
+- `redo` = 3: a step whose estimate is within three space tolerances stands, and the next step starts on the
+  refined space. Passes per step 3.6 -> 1.7.
+- Coarsening only where the reference calls the element over-resolved (it had been undone by the next passes).
+- Newton gives up after 12 iterations.
+- numba for the two element matrix sums.
+
+**What `redo` costs.** Normal length (m) at 8.5 / 9 / 9.5 / 10 ms on that case:
+
+| tolerance (atol, rtol) | redo | | | | | wall |
+|---|---|---|---|---|---|---|
+| 0.05 K, 2 % | 1 | 0.338 | 0.753 | 1.034 | 1.285 | 92 s |
+| 0.05 K, 2 % | 3 | 0.306 | 0.722 | 1.012 | 1.261 | 46 s |
+| 0.2 K, 5 % | 1 | 0.243 | 0.621 | 0.989 | 1.252 | 26 s |
+| 0.2 K, 5 % | 3 | 0.000 | 0.332 | 0.782 | 1.098 | 10 s |
+
+The onset of the quench under a heater is what moves: 0.03 ms late with the default tolerance and redo 3,
+0.15 ms with the loose tolerance, 0.5 ms (6 %) with both loose. The default tolerance with redo 3 is the better
+buy; the loose tolerance should not be combined with it where a heater delay is what is asked.
+
+Still to do for speed: the sort for the matrix pattern (20 % now), the factorisation (28 %; a nested-dissection
+ordering is not in scipy), and the material laws as tables.
+
 ## 7. Open, and the owner's
 
 - The coil heads: taken as a length of cable with the straight part's field. A lower field there slows the
