@@ -103,7 +103,7 @@ class QuenchAlong(StrandQuench):
         blocks = np.arange(N)  # the four lines of a cable are one block of the solver; every other line its own
         blocks[: 4 * nc] = np.repeat(np.arange(nc), 4)
         self.lines = Lines(N, 0.0, self.turn_length, parts["enthalpy"], parts["conduct"], parts["couplings"], source=self._source, links=links,
-                           T_ref=self.T0, atol=atol, rtol=rtol, p_max=p_max, h_min=h_min, T_floor=0.5 * self.T0, **{**dict(z_uniform=True, leap=2, eager=0.4, redo=3.0, blocks=blocks if block_solver else None), **(lines or {})})  # fmt: skip
+                           T_ref=self.T0, atol=atol, rtol=rtol, p_max=p_max, h_min=h_min, T_floor=0.5 * self.T0, **{**dict(z_uniform=True, leap=2, eager=0.4, redo=3.0, blocks=blocks if block_solver else None, moving=True), **(lines or {})})  # fmt: skip
 
     # -- the Joule heat of a cable at any temperature
     def _joule_at(self, I, T, c, Bm):

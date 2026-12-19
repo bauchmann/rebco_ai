@@ -120,6 +120,42 @@ gave 34 m/s on the LHC dipole's coil alone where the paper measures 15 to 20 m/s
 typically within a factor of two. Quench-back works exactly as in model 2: through the bulk temperature, which
 also sits in the formula as T_0.
 
+## 3b. Model 1 as built (2026-12-19) and what it does on a quench
+
+`Lines(moving=True)`; on in `QuenchAlong`. As section 1, with two differences. The old solutions are integrated
+in their own coordinate x with the test functions at Y(x), where x now is: no Jacobian is needed, and the step
+tested with the constant holds the old heat for any shift. And the velocity is not the pointwise ratio of 1.2:
+numerator and denominator are smoothed along the line first (a least-squares velocity over a few elements),
+because the ratio of two small numbers in a profile's tails gave wild shifts and, at a tolerance of 1e-4,
+collapsed mesh and step.
+
+**Bistable front, t = 0 to 60, tolerance 1e-4**: 32 steps against 111; longest step 6.0 against 0.9; profile to
+4.7e-5 against 3.3e-3; front's place to 3e-4 against 0.019. The shift found is the exact speed times the step.
+
+**A quench in a 3 m cable of the invented coil, 30 ms** (normal length in m at 10 / 20 / 30 ms):
+
+| frame | tolerance | | | | line steps | wall |
+|---|---|---|---|---|---|---|
+| fixed | 0.05 K, 2 % | 0.522 | 2.332 | 5.442 | 328 | 102 s |
+| fixed | a quarter of that | 0.492 | 2.195 | 5.124 | 591 | 293 s |
+| moving | 0.05 K, 2 % | 0.485 | 2.168 | 5.059 | 219 | 95 s |
+| moving | a quarter of that | 0.484 | 2.170 | 5.065 | 351 | 802 s |
+
+The moving frame at the default tolerance has its own tight-tolerance result to three digits. The fixed frame
+at the default tolerance is 7 % high and at a quarter of it still 1 % high: its time error is the front's.
+At equal accuracy the moving frame takes a third of the steps or fewer. (The 802 s of the tight moving run was
+a mesh that could not coarsen behind the front: the fine mesh was carried forward from the mesh the last step
+USED, not from the one it left. Changed since.)
+
+**What limits the step now** (logged: where the time error is largest). Not the front. The neighbouring cables
+at the place the quench started, at 7 to 9 K, as they reach current sharing and run away (a kelvin per 100 us),
+and the insulation lines beside them. An ignition is a transient in time, not a motion; no frame removes it,
+and ignitions follow one another as the quench spreads from turn to turn. Typical step 170 us against 94 us.
+A predicted front velocity would let a new front lock on sooner; it does nothing for the ignition.
+
+**Next for the step size**: the ignition. The tolerance (0.05 K, 2 %) is applied to a cable going from 7 K to
+20 K in a fraction of a millisecond, where the moment matters less than the heat. Not tried.
+
 ## 4. Against the rule "no parallel algorithm"
 
 Model 1 extends `thermal.lines` (a map and one term; d = 0 is the present code). Model 2 is a new, reduced

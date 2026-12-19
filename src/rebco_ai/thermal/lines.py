@@ -945,10 +945,10 @@ class Lines:
         self.stats["shift"] = max(self.stats.get("shift", 0.0), float(np.abs(sv).max()))
         return out
 
-    def _carried(self, new, old, sh):
-        """``new`` refined where the fine elements of ``old`` arrive under the shift: the mesh is to be fine where the
-        profile will be, before the step's first solve."""
-        chain = [(old, sh)]
+    def _carried(self, new, old, sh, on):
+        """``new`` refined where the fine elements of ``old`` arrive under the shift (given on the mesh ``on``): the
+        mesh is to be fine where the profile will be, before the step's first solve."""
+        chain = [(on, sh)]
         mid, ya, yb = 0.5 * (old.a + old.b), self._fwd(chain, old.line, old.a + 0.0), self._fwd(chain, old.line, old.b + 0.0)
         moved = np.flatnonzero(np.abs(self._fwd(chain, old.line, mid) - mid) > 0.25 * (old.b - old.a))
         if not len(moved):
@@ -984,8 +984,8 @@ class Lines:
         if guess is not None:  # a space and a start that are given (``replay``)
             mesh, coef = guess[:2]
         else:
-            if sh is not None:
-                mesh = self._carried(mesh, st["mesh"], sh)
+            if sh is not None:  # from the mesh the last step left (coarsened where it could be), not from the one it used:
+                mesh = self._carried(mesh, mesh, sh, st["mesh"])  # else what was fine behind a front stays fine for ever
             # Newton starts from the old solution where it now is, and with a step behind from the straight line
             # through the last two, each where it now is
             start = self._project(olds[0], mesh)
