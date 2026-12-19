@@ -130,6 +130,31 @@ goes to 1 % of the current. Reported: the energy balance of the whole.
 - A thermal runaway of a cable takes steps of 20 to 40 microseconds (1 K per 20 us at its start): the cost of a
   run is the number of line steps, about 25 per millisecond of quench while a front runs.
 
+## 6b. Heater strips that heat in sections (owner, 2026-12-19: "important and SHOULD be modeled")
+
+Source: Rodriguez-Mateos et al., "Quench heater experiments on the LHC main superconducting magnets", EPAC 2000:
+the dipoles' strips are 25 um of steel, 15 mm wide, copper-plated over 400 mm of every 520 mm (120 mm heat);
+70 W/cm2 at the start with a circuit time constant of 77 ms (the power's is half of it, the 38.5 ms of the
+ROXIE input); 0.075 mm of polyimide and 0.025 mm of glue to the coil; heater delays measured at nominal current
+25 ms (high field) and 35 ms (low field), simulated 28 ms; propagation 15 to 20 m/s.
+
+- `heaters=[dict(..., pattern=(heated, period, start))]`: the strip's power is P0 where (z - start) mod period
+  < heated and zero elsewhere.
+- The strip's lines and those through its insulation conduct nothing along z, so their temperature JUMPS at a
+  section's end. `LineMesh(brk=)`: a line may have two unknowns at a breakpoint. Without it a continuous space
+  was refined without end at every section end (the first trial did not finish in ten minutes on five cables).
+- **The estimate was blind to it at first.** The reference was solved element by element with the neighbouring
+  lines held; the four lines of one cable, which its copper ties together, could then not move together, and the
+  variation along a cable under a patterned strip was estimated a hundred times too small. The cables' lines
+  kept one element each and the cable quenched at once and 6 ms late. The reference is now ONE sparse solve for
+  the added functions of all estimated lines.
+- Invented coil, five cables, two sections per metre, 9 kA: the cables under the sections are resistive at
+  about 10 ms and the normal zones then grow along the cables. With 20 fronts the model has 8900 unknowns and
+  takes 125 s for 4 ms.
+- **Not yet run on the LHC dipole.** 64 covered half-turns with 29 sections each are some 3700 fronts at once:
+  about 1.6 million unknowns for some 10 ms, against 20 000 with uniform strips. In the present Python assembly
+  that is days. It needs compiled assembly, or a model that uses the pattern's period, before it is run.
+
 ## 7. Open, and the owner's
 
 - The coil heads: taken as a length of cable with the straight part's field. A lower field there slows the

@@ -32,7 +32,13 @@ class QuenchAlong(StrandQuench):
     atol, rtol   K and a fraction of the rise above the start: the tolerance of the heat's time step
                  (``thermal.lines.Lines``; the space tolerance is its ``space`` times that)
     p_max, h_min the highest degree along z and the shortest element (m)
-    lines        further keywords for ``Lines``"""
+    lines        further keywords for ``Lines``
+
+    A heater may have ``pattern=(heated, period, start)`` (m): its strip heats only where (z - start) mod period is
+    below ``heated`` (steel that is copper-plated in between, as the LHC dipoles' strips: 0.12 m of 0.52 m), with
+    P0 the power density of the heated sections. The sections' ends are breakpoints of the strip's lines from the
+    start, so that the jumps of the power are integrated exactly; the cables between two sections quench by
+    propagation from them."""
 
     def __init__(self, sd, turn_length=None, order="coil", joint=1e-3, atol=0.05, rtol=0.02, p_max=4, h_min=1e-3, lines=None, **kw):
         super().__init__(sd, **kw)
@@ -47,6 +53,7 @@ class QuenchAlong(StrandQuench):
         self._share_line = np.zeros(N)
         self._share_line[: 4 * nc] = self.node_share.ravel()
         self._heater_share = [np.pad(h["share"], (0, N - len(h["share"]))) for h in self.heaters]
+        self._pattern = [k.get("pattern") for k in kw.get("heaters", ())]
         # the points of each cable, as a table (cables with fewer points are padded with weight zero)
         npc = np.bincount(self.cable, minlength=nc)
         self._pts = np.zeros((nc, npc.max()), int)
@@ -100,8 +107,8 @@ class QuenchAlong(StrandQuench):
             h = 1e-4 * np.maximum(Tm, 1.0)
             dP = (self._joule_at(I, Tm + h, c, x["Bm"]) - P) / h
             q[m], dq[m] = (P + x["loss"][c]) * self._share_line[ln[m]], dP * self._share_line[ln[m]]
-        for sh, pw in zip(self._heater_share, self.heater_power(t), strict=True):
-            q += pw * sh[ln]
+        for sh, pw, pat in zip(self._heater_share, self.heater_power(t), self._pattern, strict=True):
+            q += pw * sh[ln] * (1.0 if pat is None else np.mod(z - pat[2], pat[1]) < pat[0])
         Q, dQ = self._robin(T, ln)
         return q - Q, dq - dQ
 
@@ -135,6 +142,35 @@ class QuenchAlong(StrandQuench):
                     H=self.lines.heat(ls) - self._H0, unknowns=mesh.ndof, quad=quad,
                     T_heaters=np.array([mesh.eval(ls["coef"], h["nodes"].ravel(), np.full(h["nodes"].size, 0.5 * self.turn_length)).mean() for h in self.heaters]), **extra)  # fmt: skip
 
+    def _mesh0(self):
+        """One element per line. Under a patterned heater the strip's lines and those through its insulation are cut
+        at the ends of the heated sections and may jump there: they conduct nothing along z, so their temperature
+        follows the strip's power from one side of an end to the other at once. The cables' copper smooths it."""
+        from ..thermal.lines import LineMesh
+
+        N, L = self.heat.N, self.turn_length
+        cuts = {}
+        faces = [f for f in self.interfaces if f.name == "heater to coil"]
+        for h, pat, f in zip(self.heaters, self._pattern, faces, strict=True):
+            if pat is not None:
+                k = np.arange(np.floor(-pat[2] / pat[1]) - 1, np.ceil((L - pat[2]) / pat[1]) + 1)
+                z = np.unique(np.r_[0.0, L, pat[2] + k * pat[1], pat[2] + k * pat[1] + pat[0]])
+                z = z[(z >= 0.0) & (z <= L)]
+                z = z[np.r_[True, np.diff(z) > 1e-9 * L]]
+                for ln in np.r_[h["nodes"].ravel(), f.internal]:
+                    cuts[int(ln)] = z
+        if not cuts:
+            return None
+        line, a, b, brk = [], [], [], []
+        for ln in range(N):
+            z = cuts.get(ln, np.array([0.0, L]))
+            line.append(np.full(len(z) - 1, ln))
+            a.append(z[:-1])
+            b.append(z[1:])
+            brk.append(np.r_[False, np.ones(len(z) - 2, bool)])
+        line, a, b = np.concatenate(line), np.concatenate(a), np.concatenate(b)
+        return LineMesh(line, a, b, np.ones(len(a), int), np.zeros(len(a), int), np.zeros(len(a), np.int64), N, 0.0, L, brk=np.concatenate(brk))
+
     # -- stepping
     def start(self, t=0.0, hot=None):
         """The state at rest. hot: dict(turn, T, length, z) (or a list of them): a piece of a cable that starts at the
@@ -142,7 +178,7 @@ class QuenchAlong(StrandQuench):
         or, with ``sigma`` (m), a Gaussian of that standard deviation that is above T over ``length``."""
         self.sd.winding_R = None
         em = self.sd.start(t)
-        ls = self.lines.start(self.T0, t)
+        ls = self.lines.start(self.T0, t, mesh=self._mesh0())
         spots = [] if hot is None else ([hot] if isinstance(hot, dict) else list(hot))
         if spots:
 
@@ -158,7 +194,7 @@ class QuenchAlong(StrandQuench):
                 return T
 
             ls = self.lines.fit(dict(ls, coef=T_of(ls["mesh"].zv, ls["mesh"].lv)), T_of)
-        self._H0 = self.lines.heat(self.lines.start(self.T0, t))
+        self._H0 = self.lines.heat(self.lines.start(self.T0, t, mesh=self._mesh0()))
         Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
         return self._pack_z(em, ls, Bm, dict(E_heaters=0.0, E_bath=0.0))
 
@@ -211,7 +247,8 @@ class QuenchAlong(StrandQuench):
         self.stats["steps"] += 1
         tb, pb = np.array(bath).T
         Lh = self.turn_length
-        eh = st["E_heaters"] + 0.5 * dt * Lh / sd.length * float(sum(h["width"] * (a + b) for h, a, b in zip(self.heaters, self.heater_power(t0), self.heater_power(t1), strict=True)))
+        cover = [1.0 if pat is None else float(np.mean(np.mod(np.linspace(0.0, Lh, 20001) - pat[2], pat[1]) < pat[0])) for pat in self._pattern]  # heated share of the length
+        eh = st["E_heaters"] + 0.5 * dt * Lh / sd.length * float(sum(c * h["width"] * (a + b) for c, h, a, b in zip(cover, self.heaters, self.heater_power(t0), self.heater_power(t1), strict=True)))
         hist = ls["hist"]
         return self._pack_z(em, ls, Bm, dict(E_heaters=eh, E_bath=st["E_bath"] + float(np.trapezoid(pb, tb)), dt_heat=ls["t"] - hist[0][0] if hist else dt))
 

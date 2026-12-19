@@ -88,3 +88,30 @@ def test_a_quench_spreads_along_its_cable_and_round_the_ends(tmp_path):
             assert sum(c["group"] == "Temperature along the hottest cable" for c in f["curves"]) == 7 and max(by["t = 7.0 ms"]["y"]) > 20.0
             tot, W0 = np.array(by["Sum (should stay)"]["y"]), by["Field of the coil"]["y"][0]
             assert np.abs(tot - tot[0]).max() < 1e-3 * W0
+
+
+def test_a_heater_strip_that_heats_in_sections():
+    """A strip on five cables whose steel heats over 0.12 m of every 0.52 m (the copper-plated pattern of the LHC
+    dipoles' strips), no current, 12 ms. The strip's lines and those through its insulation conduct nothing along z
+    and jump at the sections' ends: the strip is at 134 K in a heated section and at the coil's 4.2 K between
+    (0.2 K asked), with a breakpoint at every end from the start. The pulse's energy is the strip's power over the
+    heated share of its length (0.12 / 0.52; 1e-3) and is found as heat (1e-3). The cables under a heated section
+    are warmer than between two (6.8 K against 4.3 K here): the scheme refines their lines for it, which it did not
+    while each line was corrected with its neighbours held (the four lines of a cable then looked uniform, and the
+    whole cable quenched at once, 6 ms late, in place of section by section)."""
+    coil = _coil()
+    pat = (0.12, 0.52, 0.2)
+    qz = QuenchAlong(coil.dynamics(_net(0.0), length=1.0, strands=(1, 6)), turn_length=1.04, order=None, atol=0.2, rtol=0.05,
+                     heaters=[dict(turns=[2, 3, 4, 5, 6], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385, t_fire=0.0, pattern=pat)])  # fmt: skip
+    st = qz.start(0.0)
+    m0, strip = st["lines"]["mesh"], int(qz.heaters[0]["nodes"][2, 0])
+    ends = m0.a[(m0.line == strip) & m0.brk]
+    assert np.allclose(ends, [0.2, 0.32, 0.72, 0.84]) and st["unknowns"] > 2 * qz.heat.N
+    st = qz.run([0.0, 1e-3, 4e-3, 8e-3, 12e-3], state=st)[-1]
+    m, c = st["lines"]["mesh"], st["lines"]["coef"]
+    Ts = m.eval(c, np.full(4, strip), np.array([0.1, 0.26, 0.5, 0.78]))
+    assert np.abs(Ts[[1, 3]] - Ts[1]).max() < 0.2 and 120.0 < Ts[1] < 150.0 and np.abs(Ts[[0, 2]] - qz.T0).max() < 0.2
+    E = 1.04 * qz.heaters[0]["width"] * 7e5 * 0.0385 * (1 - np.exp(-0.012 / 0.0385)) * 0.24 / 1.04
+    assert abs(1.0 * st["E_heaters"] / E - 1) < 1e-3 and abs(st["H"] / E - 1) < 1e-3
+    Tc = m.eval(c, np.full(4, 16), np.array([0.1, 0.26, 0.5, 0.78]))  # a corner of the middle cable
+    assert Tc[1] - Tc[0] > 1.5 and Tc[3] - Tc[2] > 1.5 and (m.line == 16).sum() > 8

@@ -17,9 +17,9 @@ the enthalpy), and the space of each step is its own. The old solutions are func
 mesh integrates them, so nothing is projected between meshes; the step's equation tested with the constant
 conserves the heat to the Newton tolerance and the quadrature's accuracy on any mesh.
 
-**Adaptivity: a local reference solution, and a competition of its projections.** After the step's Newton
-iteration, every element gets a reference solution: the step's equation solved on that element alone, cut in two
-and with the degree raised by one, its end values kept (a small dense solve per element, from the residual and
+**Adaptivity: a reference solution, and a competition of its projections.** After the step's Newton iteration a
+reference solution is made: the step's equation on the space with every element cut in two and its degree raised
+by one, solved for the added functions with the present unknowns kept (one sparse solve, from the residual and
 the Jacobian assembled once on that finer space). What the reference adds to the solution is the error estimate,
 in kelvin. An element is refined where that exceeds the tolerance ``atol + rtol |T - T_ref|``. How, is decided by
 projecting the reference on every candidate: the degree raised by one, or the element cut with any pair of
@@ -64,10 +64,13 @@ _LMAX = np.r_[1.0, 1.0, [np.abs(shapes(np.linspace(-1, 1, 2001), 24)[0][k]).max(
 
 class LineMesh:
     """The partitions of all lines. line, a, b, p: per element its line, its ends and its degree; lev, pos: how often
-    its base element was cut and where in it the element lies (siblings are 2m and 2m + 1 of one level)."""
+    its base element was cut and where in it the element lies (siblings are 2m and 2m + 1 of one level).
+    brk: per element, True where the field need not be continuous with the element before it on the line (two
+    unknowns at that point): for a line that conducts nothing along z under a source that jumps there."""
 
-    def __init__(self, line, a, b, p, lev, pos, n_lines, z0, z1):
+    def __init__(self, line, a, b, p, lev, pos, n_lines, z0, z1, brk=None):
         o = np.lexsort((a, line))
+        self.brk = np.zeros(len(o), bool) if brk is None else np.asarray(brk, bool)[o]
         self.line, self.a, self.b, self.p = np.asarray(line, int)[o], np.asarray(a, float)[o], np.asarray(b, float)[o], np.asarray(p, int)[o]
         self.lev, self.pos = np.asarray(lev, int)[o], np.asarray(pos, np.int64)[o]
         self.n_lines, self.z0, self.z1, self.S = int(n_lines), float(z0), float(z1), 2.0 * (float(z1) - float(z0))
@@ -75,14 +78,20 @@ class LineMesh:
         self.first = np.searchsorted(self.line, np.arange(self.n_lines + 1))  # the first element of each line
         if np.any(np.diff(self.first) < 1):
             raise ValueError("a line without elements")
-        self.v0 = np.arange(self.ne) + self.line  # vertex unknowns: line after line, in the order of z
-        self.nv = self.ne + self.n_lines
+        new = self.brk.copy()
+        new[self.first[:-1]] = True  # a line starts a piece, and so does a break
+        self.v0 = np.arange(self.ne) + np.cumsum(new) - 1  # vertex unknowns: piece after piece, in the order of z
+        self.nv = self.ne + int(new.sum())
         self.b0 = self.nv + np.r_[0, np.cumsum(self.p - 1)[:-1]]  # an element's first bubble
         self.ndof = self.nv + int((self.p - 1).sum())
         self.zv, self.lv = np.empty(self.nv), np.empty(self.nv, int)  # the vertices
         self.zv[self.v0 + 1], self.lv[self.v0 + 1] = self.b, self.line
         self.zv[self.v0], self.lv[self.v0] = self.a, self.line
         self.key = (self.zv - self.z0) + self.lv * self.S
+        self.ekey = (self.a - self.z0) + self.line * self.S
+        self.ve = np.empty(self.nv, int)  # the element a vertex is evaluated in
+        self.ve[self.v0 + 1] = np.arange(self.ne)
+        self.ve[self.v0] = np.arange(self.ne)
 
     @classmethod
     def uniform(cls, n_lines, z0, z1, n=1, p=1):
@@ -93,8 +102,8 @@ class LineMesh:
 
     def locate(self, line, z):
         """The element of each point (line, z)."""
-        k = np.searchsorted(self.key, (np.asarray(z, float) - self.z0) + np.asarray(line) * self.S, side="right") - 1
-        return np.clip(k - line, self.first[line], self.first[np.asarray(line) + 1] - 1)
+        k = np.searchsorted(self.ekey, (np.asarray(z, float) - self.z0) + np.asarray(line) * self.S, side="right") - 1
+        return np.clip(k, self.first[line], self.first[np.asarray(line) + 1] - 1)
 
     def basis(self, e, z, P=None):
         """(dofs, N, dN/dz), each (n, P + 1): the functions of element e[n] at z[n]. Above the element's degree the
@@ -107,17 +116,23 @@ class LineMesh:
         dofs = np.where(k < 2, self.v0[e][None, :] + k, self.b0[e][None, :] + k - 2)
         return np.where(on, dofs, 0).T, np.where(on, N, 0.0).T, np.where(on, dN * (2.0 / h), 0.0).T
 
-    def eval(self, coef, line, z, deriv=False):
-        """The field (or its derivative along z) at the points (line, z)."""
+    def eval(self, coef, line, z, deriv=False, inside=None):
+        """The field (or its derivative along z) at the points (line, z). inside: points that say on which side of a
+        breakpoint the value is taken (the element that holds them)."""
         line, z = np.broadcast_arrays(np.asarray(line, int), np.asarray(z, float))
-        e = self.locate(line.ravel(), z.ravel())
+        e = self.locate(line.ravel(), z.ravel() if inside is None else np.broadcast_to(inside, z.shape).ravel())
         d, N, dN = self.basis(e, z.ravel())
         return ((dN if deriv else N) * coef[d]).sum(axis=1).reshape(z.shape)
 
     def end(self, line, which):
         """The vertex unknown at the start (0) or the end (1) of a line (arrays)."""
         line, which = np.asarray(line), np.asarray(which)
-        return np.where(which == 0, self.first[line] + line, self.first[line + 1] + line)
+        return np.where(which == 0, self.v0[self.first[line]], self.v0[self.first[line + 1] - 1] + 1)
+
+    def at_vertices(self, coef, other):
+        """This field at the vertices of the mesh ``other``, each taken on the side of the element that owns it there."""
+        e = other.ve
+        return self.eval(coef, other.lv, other.zv, inside=other.zv + 1e-6 * (0.5 * (other.a[e] + other.b[e]) - other.zv))
 
     def pieces(self, *others):
         """(line, za, zb): every line cut at its own breakpoints and at those of the other meshes."""
@@ -137,28 +152,29 @@ class LineMesh:
         if merge is not None and len(merge):
             m = np.asarray(merge, int)
             keep[m], keep[m + 1] = False, False
-            parts.append((line[m], a[m], b[m + 1], np.maximum(p[m], p[m + 1]), lev[m] - 1, pos[m] // 2))
+            parts.append((line[m], a[m], b[m + 1], np.maximum(p[m], p[m + 1]), lev[m] - 1, pos[m] // 2, self.brk[m]))
         if cut is not None and len(cut):
             c = np.asarray(cut, int)
             pc = np.column_stack([p[c], p[c]]) if child_p is None else np.asarray(child_p, int).reshape(-1, 2)
             c, pc = c[keep[c]], pc[keep[c]]
             keep[c] = False
             mid = 0.5 * (a[c] + b[c])
-            parts += [(line[c], a[c], mid, pc[:, 0], lev[c] + 1, 2 * pos[c]), (line[c], mid, b[c], pc[:, 1], lev[c] + 1, 2 * pos[c] + 1)]
-        parts.append((line[keep], a[keep], b[keep], p[keep], lev[keep], pos[keep]))
-        return LineMesh(*[np.concatenate([q[k] for q in parts]) for k in range(6)], self.n_lines, self.z0, self.z1)
+            parts += [(line[c], a[c], mid, pc[:, 0], lev[c] + 1, 2 * pos[c], self.brk[c]), (line[c], mid, b[c], pc[:, 1], lev[c] + 1, 2 * pos[c] + 1, np.zeros(len(c), bool))]
+        parts.append((line[keep], a[keep], b[keep], p[keep], lev[keep], pos[keep], self.brk[keep]))
+        q = [np.concatenate([x[k] for x in parts]) for k in range(7)]
+        return LineMesh(*q[:6], self.n_lines, self.z0, self.z1, brk=q[6])
 
     def siblings(self):
         """The first elements of the pairs that one cut made."""
         e = np.arange(self.ne - 1)
-        ok = (self.line[e] == self.line[e + 1]) & (self.lev[e] > 0) & (self.lev[e] == self.lev[e + 1]) & (self.pos[e] % 2 == 0) & (self.pos[e + 1] == self.pos[e] + 1)
+        ok = (self.line[e] == self.line[e + 1]) & ~self.brk[e + 1] & (self.lev[e] > 0) & (self.lev[e] == self.lev[e + 1]) & (self.pos[e] % 2 == 0) & (self.pos[e + 1] == self.pos[e] + 1)
         return e[ok & np.isclose(self.b[e], self.a[e + 1])]
 
     def transfer(self, coef, new):
         """The field on the mesh ``new``: its values at the new vertices and, per new element, the bubbles that fit its
         derivative best. Exact where the new space holds the field (a cut, a higher degree)."""
         out = np.zeros(new.ndof)
-        out[: new.nv] = self.eval(coef, new.lv, new.zv)
+        out[: new.nv] = self.at_vertices(coef, new)
         if new.ndof > new.nv:
             ln, za, zb = new.pieces(self)
             e = new.locate(ln, 0.5 * (za + zb))
@@ -312,8 +328,8 @@ class Lines:
                 continue
             nodes = nodes[which]
             n, k = nodes.shape
-            cnt = (mesh.first[nodes + 1] - mesh.first[nodes] + 1).ravel()  # vertices of each (coupling, slot)
-            start = (mesh.first[nodes] + nodes).ravel()
+            start = mesh.v0[mesh.first[nodes]].ravel()
+            cnt = mesh.v0[mesh.first[nodes + 1] - 1].ravel() + 2 - start  # vertices of each (coupling, slot)
             idx = np.repeat(start - np.r_[0, np.cumsum(cnt)[:-1]], cnt) + np.arange(cnt.sum())
             j = np.repeat(np.repeat(np.arange(n), k), cnt)
             u = np.unique((mesh.zv[idx] - mesh.z0) + j * mesh.S)
@@ -474,18 +490,26 @@ class Lines:
         mask = act if self.z_uniform else None
         R, J, Jm = self._assemble(fine, cf, t, dt, alpha, (self._line_terms(fine, olds, mask), self._coupling_terms(fine, mask)), split=True)
         J = J.tocsr()
-        rate = np.abs(coef[: mesh.nv] - olds[0][0].eval(olds[0][1], mesh.lv, mesh.zv)) / dt
+        rate = np.abs(coef[: mesh.nv] - olds[0][0].at_vertices(olds[0][1], mesh)) / dt
         rise = np.abs(coef[: mesh.nv] - self.T_ref)
         tau = np.maximum(rise[mesh.v0], rise[mesh.v0 + 1]) / np.maximum(np.maximum(rate[mesh.v0], rate[mesh.v0 + 1]), 1e-300)
         scale = dt / np.clip(tau, dt, 1e9 * dt) - 1.0  # J + scale Jm has the capacity over tau
-        ref = cf.copy()
+        # The finer functions of all elements are solved for TOGETHER (the coarse unknowns kept). Element by element,
+        # each line was corrected with its neighbours held: lines that are tightly coupled (the four of one cable,
+        # through its copper) could then not move together, and a variation they share was estimated a hundred
+        # times too small (the heated sections of a patterned heater went unseen by the cables under them).
+        ref, sets = cf.copy(), []
         for p in np.unique(mesh.p[el]):
             e = el[mesh.p[el] == p]
-            S = np.column_stack([fine.v0[kids[e, 0]] + 1] + [fine.b0[kids[e, s]] + k for s in (0, 1) for k in range(p)])
-            m = S.shape[1]
-            ix = (np.repeat(S, m, axis=1).ravel(), np.tile(S, (1, m)).ravel())
-            A = np.asarray(J[ix]).reshape(len(e), m, m) + scale[e, None, None] * np.asarray(Jm[ix]).reshape(len(e), m, m)
-            c = np.linalg.solve(A, -R[S][:, :, None])[:, :, 0]
+            sets.append((e, p, np.column_stack([fine.v0[kids[e, 0]] + 1] + [fine.b0[kids[e, s]] + k for s in (0, 1) for k in range(p)])))
+        F = np.concatenate([S.ravel() for _, _, S in sets])
+        rows = np.concatenate([np.repeat(scale[e], S.shape[1]) for e, _, S in sets])
+        A = (J[F][:, F] + sp.diags(rows) @ Jm[F][:, F]).tocsc()
+        c_all = splu(A).solve(-R[F])
+        k0 = 0
+        for e, p, S in sets:
+            c = c_all[k0 : k0 + S.size].reshape(S.shape)
+            k0 += S.size
             ref[S] += c
             amp[e] = (np.abs(c) * np.r_[1.0, np.tile(_LMAX[2 : p + 2], 2)]).max(axis=1)
         return fine, ref, amp, kids
@@ -634,7 +658,7 @@ class Lines:
         if len(h) < need:
             return float("nan")
         ts = np.array([st["t"]] + [x[0] for x in h[:need]])
-        ys = [st["coef"][: mesh.nv]] + [m.eval(c, mesh.lv, mesh.zv) for _, m, c in h[:need]]
+        ys = [st["coef"][: mesh.nv]] + [m.at_vertices(c, mesh) for _, m, c in h[:need]]
         dd = list(ys)
         for lvl in range(1, need + 1):
             dd = [(dd[i] - dd[i + 1]) / (ts[i] - ts[i + lvl]) for i in range(len(dd) - 1)]
