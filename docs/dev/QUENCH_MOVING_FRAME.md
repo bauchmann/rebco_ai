@@ -1,0 +1,135 @@
+# Quench fronts without short time steps: three models
+
+2026-12-19. Written before anything is built (D46), for the owner's agreement. Owner's direction of the same
+day: implement the moving frame (model 1); offer the tabulated front (model 2) as an alternative the user can
+choose; the analytical formula (model 3) may be had as well. Generic for insulated windings: tape, wire, cable.
+
+## 0. The problem
+
+A quench front in a long conductor is a travelling wave: a profile that slides along at a velocity v. At a fixed
+z the temperature rises by tens of kelvin while the front passes, which takes its width over its speed: 3 mm at
+30 m/s is 0.1 ms. A time step that is accurate at fixed z is a fraction of that. `thermal.lines` takes 40 us
+steps for as long as a front runs anywhere (LHC dipole, 2026-12-19: 12 line steps per half millisecond, for the
+whole discharge). No solver and no hardware changes that count.
+
+## 1. Model 1: the time derivative along the moving profile (full equations)
+
+### 1.1 The step
+
+Per line, d(z) is the distance by which the profile at z has moved during the step (zero where nothing travels).
+The old solution is compared with the new one not at the same z but where it came from:
+
+    X(z) = z - d(z),      J(z) = 1 - d'(z)  > 0,      w(z) = d(z) / dt.
+
+The step's equation, implicit Euler, tested with psi (the terms of `thermal.lines` unchanged otherwise):
+
+    int [ H(T_new(z)) - J(z) H(T_old(X(z))) ] psi dz / dt  +  int w H(T_new) dpsi/dz dz
+        + int kappa dT_new/dz dpsi/dz dz  +  couplings  -  int q psi dz  =  0.
+
+- **It is the same equation.** With w the derivative along the moving point is D_t H = dH/dt + w dH/dz; the
+  second integral is that advective term, integrated by parts (w = 0 at the ends).
+- **Heat is conserved exactly**, as now. With psi = 1 the advective term vanishes and the first is
+  int H(T_new) dz - int H(T_old(x)) dx, by the change of variable x = X(z): that is what J is for.
+- **A profile that only slides costs no time error.** If T_old(X(z)) = T_new(z), the first term is zero and what
+  remains is the equation of the steady travelling wave. The step is then limited by what really changes: the
+  current, the neighbours, the profile's own slow growth. That is milliseconds where the fixed frame needs tens
+  of microseconds.
+- **BDF2**: the solution two steps back is pulled back through both steps' maps, with the product of their J.
+- **d = 0 is today's scheme**, term by term.
+
+### 1.2 Where d comes from: no formula, no front detection
+
+The velocity with which the level sets of the solution moved over the last step:
+
+    w(z) = - (dT/dt) (dT/dz) / ((dT/dz)^2 + eps^2),
+
+evaluated on the last two solutions, smoothed over a few elements, and limited so that |d'| <= 1/2 (X stays
+one-to-one). It is zero where the profile is flat or does not move, it has the right sign for fronts running
+either way, and it goes to zero between two fronts that meet. eps is the tolerance over the element length.
+Nothing in it knows what a quench is; it is the same for any structure that travels. An analytical velocity
+(model 3) is used only for the very first step of a front, where there is no history, and may be left out.
+
+d need not be exact. What it misses stays in the first term as a genuine change in time, which the implicit
+step integrates and the error control sees; a poor d costs step size, not correctness.
+
+### 1.3 What else changes in `thermal.lines`
+
+- The old solutions are evaluated at X(z) with the weight J. For exact integrals (and with them exact
+  conservation) the pieces are cut where X maps onto the old meshes' breakpoints; d is piecewise linear on a
+  few knots per line, so X is inverted in closed form.
+- One more term in residual and Jacobian (the advective one).
+- The time step's error estimate takes its divided differences along the map (T_new(z), T_old(X(z)), ...).
+- **The mesh must be fine where the profile will be, not where it was.** The refinement pattern is carried
+  with d before the step's first solve: where the old mesh was fine at x, the new one starts at least as fine
+  at x + d. The reference solution then corrects it as now.
+- Coupled lines each have their own d. The couplings are between lines at the same z at the new time and are
+  untouched.
+- The error estimate in space, the h-p choice and the block solver are unchanged.
+
+### 1.4 Tests that land with it
+
+- The bistable front (exact speed and profile): the same front position and error as now with a tenth of the
+  steps or fewer; heat conserved to the present accuracy; two fronts running into each other merge as in the
+  fixed frame.
+- A front whose speed changes during the run (a source that ramps): the step shrinks and recovers, the result
+  agrees with the fixed frame at tight tolerance.
+- d forced to zero: the present results to rounding.
+- The quench benchmarks of `test_em2d_strand_quench_z.py` against their fixed-frame values.
+
+### 1.5 What could go wrong, said now
+
+- Conservation rests on integrating the pulled-back old solution exactly; a sloppy cut of the pieces would
+  lose it silently. It gets its own test.
+- With a time step of milliseconds the front crosses many elements per step. The carried mesh must be good
+  enough that the first solve converges; if not, the step is halved as now.
+- The fields (current, coupling loss) are still exchanged once per outer step. Longer heat steps do not make
+  that exchange less frequent than the physics needs.
+
+## 2. Model 2: tracked fronts with a tabulated travelling wave (reduced)
+
+A separate, much cheaper model for the user to choose where it serves: studies over many cases, first sizing.
+
+- **Per cable**: a bulk temperature per segment along z (one segment, or one per heated and unheated section of
+  a patterned strip), and a list of normal zones [z_a, z_b] with their ages.
+- **The table**: for the conductor's laws, the travelling wave is solved once in one dimension with
+  `thermal.lines` itself for a grid of (current, field, temperature ahead): its speed v and the temperature
+  behind it as a function of time since the front passed. The same laws, no formula.
+- **The step**: every front moves by v dt; the temperature behind follows the tabulated history (or the
+  adiabatic hot-spot integral with the present current, which is the classical form); the winding's resistance
+  is the sum over the normal zones.
+- **Heat between cables**: from the bulk temperatures and the normal zones' temperatures through the
+  cross-section's conductances, per segment. A neighbour's segment that reaches current sharing over part of
+  its length gets a new normal zone there.
+
+**Quench-back in this model.** The coupling losses come from the 2D field model per metre of cable and heat
+the BULK temperature of every segment that is still superconducting, as they do in the cross-section model.
+Two things follow. The front speed rises as the temperature ahead rises (the table has it as an argument; in
+the formula the margin T_s - T_0 shrinks). And when a segment's bulk temperature reaches current sharing, the
+whole segment turns normal at once and its fronts end. Quench-back is thus the bulk temperature crossing the
+threshold, not a front; it needs no propagation. Heaters act the same way on the segments they cover.
+
+**What it cannot do**: a front that is slowed or sped up by its neighbours other than through the bulk
+temperature; the shape of the front; anything shorter than a segment. Its error is measured against model 1.
+
+## 3. Model 3: the analytical velocity
+
+The adiabatic formula v = (J / (gamma C)) sqrt(rho k / (T_s - T_0)) and its relatives, with the laws at the
+front's temperature. Offered as (a) the first guess of d in model 1, (b) a check printed beside the computed
+speed, (c) the speed of model 2 where no table has been made. Not for numbers: on 2026-12-19 the full model
+gave 34 m/s on the LHC dipole's coil alone where the paper measures 15 to 20 m/s, and the formulas are
+typically within a factor of two. Quench-back works exactly as in model 2: through the bulk temperature, which
+also sits in the formula as T_0.
+
+## 4. Against the rule "no parallel algorithm"
+
+Model 1 extends `thermal.lines` (a map and one term; d = 0 is the present code). Model 2 is a new, reduced
+model: it uses `thermal.lines` to make its table, the cross-section's heat model for the exchange between
+cables, and `StrandQuench`'s circuit, laws, heaters and detection; what is new is the bookkeeping of zones. It
+is for the situation "many cases, fronts not of interest in themselves", model 1 for "the answer".
+
+## 5. For the owner to agree or change
+
+1. The step of 1.1 and the velocity of 1.2 (level-set velocity from the solution itself, analytical value only
+   as a first guess).
+2. Model 2 with a computed table rather than a formula as its default, and segments as its resolution along z.
+3. The order: model 1 first, with its tests; then model 2 measured against it.
