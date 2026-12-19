@@ -133,7 +133,7 @@ class StrandQuench:
         if sd.net is None:
             raise ValueError("the strand model must be driven by a circuits.Network")
         self.sd, self.n_value, self.tol, self.max_iter = sd, n_value, tol, max_iter
-        coil, turns = sd.coil, sd.turns
+        coil, turns = sd.coil, self._heat_turns(sd)  # the cables of the heat model: the modelled turns first
         src = sources or {}
         law = lambda m, p: cryo.fit(m, p, src.get((m, p)))
         self.rho, self.rrr = law("copper", "rho"), float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
@@ -221,6 +221,9 @@ class StrandQuench:
         self.stats = dict(steps=0, iterations=0)
 
     # -- the quenched conductor
+    def _heat_turns(self, sd):
+        return sd.turns
+
     def _fields(self, I, T, B):
         """Per point: E (V/m) and its own current's modulus, for the windings' currents I, the cables' temperatures T
         and the points' field moduli B."""

@@ -399,7 +399,7 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
         if "normal_length" in states[0]:  # a quench along the magnet: how far it has run, on how many unknowns, and the hottest cable's profile
             curve("Quench along the magnet", "Normal zone, all cables", "m", [s["normal_length"] for s in states])
             curve("Quench along the magnet", "Unknowns of the heat model", "", [s["unknowns"] for s in states])
-            c = int(np.argmax(states[-1]["T"]))
+            c = int(np.argmax(states[-1].get("T_all", states[-1]["T"])))  # among all cables of the heat model
             zz = np.linspace(0.0, quench.turn_length, 1201)
             pick = np.unique(np.linspace(0, len(states) - 1, 9).round().astype(int))[1:]
             for k in pick:

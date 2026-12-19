@@ -41,9 +41,30 @@ class QuenchAlong(StrandQuench):
     propagation from them."""
 
     def __init__(self, sd, turn_length=None, order="coil", joint=1e-3, atol=0.05, rtol=0.02, p_max=4, h_min=1e-3, lines=None, **kw):
+        # The heat model holds EVERY half-turn; the strand model may hold the symmetric part only (with its yoke).
+        # Each cable of the heat model then has a twin among the modelled turns, whose field, current and coupling
+        # loss it takes; the twin's magnetisation sees the mean temperature of its copies.
+        n0, maps = len(sd.turns), sd.ops.images.maps
+        self._n0, self._copies = n0, len(maps)
+        if len(maps) == 1:
+            self._full, self._twin, self._of_coil = list(sd.turns), np.arange(n0), np.arange(n0)
+        else:
+            from scipy.spatial import cKDTree
+
+            ct = sd.coil.turns
+            cen = np.array([t.corners().mean(axis=0) for t in sd.turns])
+            d, j = cKDTree(np.concatenate([cen @ np.array([[a, b], [c, e]]).T for a, b, c, e, _ in maps])).query(np.array([t.corners().mean(axis=0) for t in ct]))
+            if len(ct) != n0 * len(maps) or d.max() > 1e-4 or len(set(j.tolist())) != len(ct):
+                raise ValueError("the coil's turns are not the modelled turns and their images, one each")
+            first = np.full(n0, -1)
+            first[j[j < n0]] = np.flatnonzero(j < n0)
+            rest = np.flatnonzero(j >= n0)
+            self._full = list(sd.turns) + [ct[k] for k in rest]
+            self._twin = np.r_[np.arange(n0), j[rest] % n0]
+            self._of_coil = np.empty(len(ct), int)
+            self._of_coil[first], self._of_coil[rest] = np.arange(n0), n0 + np.arange(len(rest))
+            kw = dict(kw, heaters=[dict(h, turns=self._of_coil[np.asarray(h["turns"], int)]) for h in kw.get("heaters", ())])
         super().__init__(sd, **kw)
-        if self.nim != 1:
-            raise ValueError("a quench that starts in one place has no symmetry: the strand model must hold every turn (no images)")
         self.turn_length = float(turn_length if turn_length is not None else sd.length)
         nc, N = self.nc, self.heat.N
         parts = from_heat_model(self.heat, along=range(self.n_cable_blocks))
@@ -55,21 +76,22 @@ class QuenchAlong(StrandQuench):
         self._heater_share = [np.pad(h["share"], (0, N - len(h["share"]))) for h in self.heaters]
         self._pattern = [k.get("pattern") for k in kw.get("heaters", ())]
         # the points of each cable, as a table (cables with fewer points are padded with weight zero)
-        npc = np.bincount(self.cable, minlength=nc)
-        self._pts = np.zeros((nc, npc.max()), int)
-        self._pts_on = np.zeros((nc, npc.max()), bool)
-        for c in range(nc):
+        npc = np.bincount(self.cable, minlength=n0)
+        self._pts = np.zeros((n0, npc.max()), int)
+        self._pts_on = np.zeros((n0, npc.max()), bool)
+        for c in range(n0):
             ix = np.flatnonzero(self.cable == c)
             self._pts[c, : len(ix)], self._pts_on[c, : len(ix)] = ix, True
         self._law_of = np.full(sd.N, -1)
         for k, (_, m) in enumerate(self._jc):
             self._law_of[m] = k
+        self._wc = self.winding[self._pts[self._twin, 0]]  # the winding of every cable
         links = []
         if isinstance(order, str) and order == "coil":
             order = sd.coil.electrical_order() if hasattr(sd.coil, "electrical_order") and len(sd.coil.turns) == nc else None
         if order is not None:
-            seq, sign = np.asarray(order[0], int), np.asarray(order[1], float)
-            wc = self.winding[self._pts[:, 0]]
+            seq, sign = self._of_coil[np.asarray(order[0], int)], np.asarray(order[1], float)
+            wc = self._wc
             ok = wc[seq[:-1]] == wc[seq[1:]]
             a, b, sa, sb = seq[:-1][ok], seq[1:][ok], sign[:-1][ok], sign[1:][ok]
             k = np.arange(4)  # the current leaves a at its far end and enters b at its near end, corner to corner
@@ -83,7 +105,8 @@ class QuenchAlong(StrandQuench):
     def _joule_at(self, I, T, c, Bm):
         """W/m of the cables c (any shape, with T) at the windings' currents I and the points' field moduli Bm."""
         T, c = np.asarray(T, float), np.asarray(c, int)
-        pts, on = self._pts[c], self._pts_on[c]  # (..., points per cable)
+        tw = self._twin[c]
+        pts, on = self._pts[tw], self._pts_on[tw]  # (..., points per cable): those of the cable's twin
         Tp = np.broadcast_to(T[..., None], pts.shape)
         Ip = np.where(on, I[self.winding[pts]] * self.share[pts], 0.0)
         Ic = np.zeros(pts.shape)
@@ -123,8 +146,7 @@ class QuenchAlong(StrandQuench):
         c, w, T, _ = quad
         I = np.asarray(I, float)
         P = np.bincount(c, weights=w * self._joule_at(I, T, c, Bm), minlength=self.nc)
-        wc = self.winding[self._pts[:, 0]]
-        return np.bincount(wc, weights=P, minlength=len(I)) / np.maximum(I * I, 1e-30)
+        return np.bincount(self._wc, weights=P, minlength=len(I)) / np.maximum(I * I, 1e-30)
 
     def _pack_z(self, em, ls, Bm, extra):
         c, w, T, _ = quad = self._quad(ls)
@@ -134,9 +156,12 @@ class QuenchAlong(StrandQuench):
         Tmean = np.bincount(c, weights=w * T, minlength=self.nc) / self.turn_length
         Tmax = np.full(self.nc, self.lines.T_floor)
         np.maximum.at(Tmax, c, T)
-        wc = self.winding[self._pts[:, 0]]
+        wc, tw, n0 = self._wc, self._twin, self._n0
         mesh = ls["mesh"]
-        return dict(em, lines=ls, T=Tmax, T_mean=Tmean, T_max=float(Tmax.max()), P_joule=P / self.sd.length,
+        Tm0 = np.full(n0, self.lines.T_floor)  # per modelled turn: the hottest of its copies, and means over them
+        np.maximum.at(Tm0, tw, Tmax)
+        return dict(em, lines=ls, T=Tm0, T_mean=np.bincount(tw, weights=Tmean, minlength=n0) / self._copies, T_all=Tmax, T_mean_all=Tmean, T_max=float(Tmax.max()),
+                    P_joule=np.bincount(tw, weights=P, minlength=n0) / self._copies / self.sd.length,
                     R_quench=np.bincount(wc, weights=P, minlength=len(Iw)) / np.maximum(Iw * Iw, 1e-30),
                     normal_length=float(np.bincount(c, weights=w * (Pq > 0), minlength=self.nc).sum()),
                     H=self.lines.heat(ls) - self._H0, unknowns=mesh.ndof, quad=quad,
@@ -173,7 +198,8 @@ class QuenchAlong(StrandQuench):
 
     # -- stepping
     def start(self, t=0.0, hot=None):
-        """The state at rest. hot: dict(turn, T, length, z) (or a list of them): a piece of a cable that starts at the
+        """The state at rest. hot: dict(turn, T, length, z) (or a list of them; turn: an index into the coil's turns, which
+        are the modelled turns where the strand model has no images): a piece of a cable that starts at the
         temperature T over ``length`` (m) about ``z`` (default: the middle), with a smooth edge of a tenth of the length;
         or, with ``sigma`` (m), a Gaussian of that standard deviation that is above T over ``length``."""
         self.sd.winding_R = None
@@ -190,7 +216,7 @@ class QuenchAlong(StrandQuench):
                         bump = np.exp((half**2 - (z - z0) ** 2) / (2.0 * s["sigma"] ** 2))
                     else:
                         bump = 0.5 * (np.tanh((z - z0 + half) / edge) - np.tanh((z - z0 - half) / edge))
-                    T = T + (s["T"] - self.T0) * bump * (np.asarray(ln) // 4 == s["turn"]) * self._cable_line[ln]
+                    T = T + (s["T"] - self.T0) * bump * (np.asarray(ln) // 4 == self._of_coil[s["turn"]]) * self._cable_line[ln]
                 return T
 
             ls = self.lines.fit(dict(ls, coef=T_of(ls["mesh"].zv, ls["mesh"].lv)), T_of)
@@ -204,23 +230,26 @@ class QuenchAlong(StrandQuench):
         control asks for, with the windings' currents interpolated between the two field states."""
         sd, nc, t0 = self.sd, self.nc, st["t"]
         dt = float(t1) - t0
-        quad, Tmean, Tmax = st["quad"], st["T_mean"].copy(), st["T"].copy()
+        quad, Tmean, Tmax = st["quad"], st["T_mean_all"].copy(), st["T_all"].copy()
+        tw, n0 = self._twin, self._n0
         Bm = np.hypot(st["B"][:, 0], st["B"][:, 1])
-        drop = ("lines", "T", "T_mean", "T_max", "P_joule", "R_quench", "H", "E_heaters", "E_bath", "T_heaters", "normal_length", "unknowns", "quad", "dt_heat")
+        drop = ("lines", "T", "T_mean", "T_max", "P_joule", "R_quench", "H", "E_heaters", "E_bath", "T_heaters", "normal_length", "unknowns", "quad", "dt_heat", "T_all", "T_mean_all")
         em0 = {k: v for k, v in st.items() if k not in drop}
         I0 = np.asarray(st["Iw"], float)
         ls, ran = None, None
         for _ in range(self.max_iter):
             sd.winding_R = lambda t, I, quad=quad, Bm=Bm: self._R(I, quad, Bm)
-            sd.T_points = Tmean[self.cable]
+            Tm0 = np.bincount(tw, weights=Tmean, minlength=n0) / self._copies  # a modelled turn sees the mean of its copies
+            sd.T_points = Tm0[self.cable]
             if sd.pc is not None:
-                sd.pc.T = Tmean[self.cable]
+                sd.pc.T = Tm0[self.cable]
             em = sd.step(em0, t1, order)
             Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
-            loss = np.bincount(self.cable, weights=em["P_if"], minlength=nc)
+            loss = np.bincount(self.cable, weights=em["P_if"], minlength=n0)
             for c, (ix, _) in enumerate(sd.cables):
                 loss[self.cable[ix[0]]] += em["P_is"][c]
-            Bc = np.bincount(self.cable, weights=Bm * self.share, minlength=nc) / np.bincount(self.cable, weights=self.share, minlength=nc)
+            loss = loss[tw]
+            Bc = (np.bincount(self.cable, weights=Bm * self.share, minlength=n0) / np.bincount(self.cable, weights=self.share, minlength=n0))[tw]
             for b in self.heat.blocks[: self.n_cable_blocks]:
                 b.B = Bc[b.el[:, 0] // 4]
             self._ctx = dict(t0=t0, t1=float(t1), I0=I0, I1=np.asarray(em["Iw"], float), Bm=Bm, loss=loss)
@@ -251,6 +280,17 @@ class QuenchAlong(StrandQuench):
         eh = st["E_heaters"] + 0.5 * dt * Lh / sd.length * float(sum(c * h["width"] * (a + b) for c, h, a, b in zip(cover, self.heaters, self.heater_power(t0), self.heater_power(t1), strict=True)))
         hist = ls["hist"]
         return self._pack_z(em, ls, Bm, dict(E_heaters=eh, E_bath=st["E_bath"] + float(np.trapezoid(pb, tb)), dt_heat=ls["t"] - hist[0][0] if hist else dt))
+
+    def _heat_turns(self, sd):
+        return self._full
+
+    def turn_voltages(self, st0, st1):
+        """As ``StrandQuench.turn_voltages``, per modelled turn (its copies' mean where the strand model has images)."""
+        nc, self.nc, self.nim = self.nc, self._n0, self._copies
+        try:
+            return super().turn_voltages(st0, st1)
+        finally:
+            self.nc = nc
 
     def _joule_scale(self, I):
         """W/m: the heat of the largest winding current in a cable's copper at 10 K, to measure a loss against."""
