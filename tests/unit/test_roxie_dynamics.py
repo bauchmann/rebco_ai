@@ -164,6 +164,7 @@ def test_network_with_the_yoke_in_the_loop():
     once as a ``circuits.Network``. The yoke sees the transport current as the model's sheets in the first and as the
     points' line currents in the second (which is what lets it see several windings): the currents agree to 1e-5
     (2e-7 measured) over a discharge that loses a quarter of the current."""
+    pytest.importorskip("gmsh")
     from rebco_ai.circuits import Network, R, Winding
     from rebco_ai.em2d.strands import Circuit
 
