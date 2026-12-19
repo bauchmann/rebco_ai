@@ -1171,4 +1171,7 @@ Added the same night, on the owner's instruction to go on without stopping for f
   (`docs/dev/LTS_QUENCH.md`): points that stand for several strands are uniformly magnetised cells, and copper windings
   can be added to a ROXIE coil. **Not decided by the owner, taken by the session and open:** how the ESC coils are
   connected (one capacitor unit per coil, all fired together), and their numbers (20 mF, 1 kV), which are invented.
+- **Addendum 2026-12-19, later: "One unit each".** The owner's answer on the connection: each ESC coil has its own
+  capacitor unit, which is what `circuits.esc(n_coils=…)` builds and what the LHC case ran with. The units' numbers
+  (20 mF, 1 kV, fired at 1 ms) remain the session's invention and are not a design.
 
