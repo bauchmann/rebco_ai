@@ -640,7 +640,8 @@ def test_transport_current_up_to_saturation_starts_from_the_tangent_prediction()
         assert ss.stats["newton"] - before <= 6
         if k == 4:
             Q5 = ss.Q
-    assert Q5 == pytest.approx(4.2112e-6, rel=1e-4)
+    # 4.2112e-6 up to 0.117.2, when the left-handed layer carried its current the other way (KNOWN_ISSUES 0.118.0)
+    assert Q5 == pytest.approx(4.2169e-6, rel=1e-4)
     assert ss.stats["newton"] <= 60 and ss.stats["predictor"] == 20 and ss.stats["cell_fail"] == 0  # measured: 51
     assert len(ss.trace) == ss.stats["newton"] and all(lam == 1.0 for *_, lam, _ in ss.trace)  # no step halved
     assert model.strand_currents(x).sum() == pytest.approx(cur(100.0)[0], rel=1e-9)

@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.117.2"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.118.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -587,7 +587,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   with its own current: `currents=lambda t: np.array([...])`, one per strand. `parallel="all"` (or groups of
   tape numbers, or `mesh.joined(...)` on any endless mesh) joins strands at the cable's ends: one voltage per
   period, `currents=` then has one entry per group, and `model.strand_currents(x)` tells how they share it.
-  Strands in contact (`contacts=`) must be joined.
+  Strands in contact (`contacts=`) must be joined. A POSITIVE strand current runs towards -z, against
+  `info["direction"]`, in both hands (both hands alike since 0.118.0: before, joined layers of opposite hand
+  carried NO net current; `KNOWN_ISSUES.md`, 0.118.0).
 - **Mesh across the width:** grade it towards the edges for a loss below full penetration,
   `xe = graded_nodes(w, w / 64, 1.4) - w / 2` (`rebco_ai.em3d.mesh`): 12 uniform cells across were 25 % low and 24
   cells 7 % low on a 4 mm tape at 21 mT, where 16 to 20 graded cells are within 1 to 3 %.

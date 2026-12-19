@@ -76,7 +76,9 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
     """ntape tapes on a core of radius R (lengths in metres), one turn per ``pitch`` along z. Each tape: nfil
     filaments of width wf separated by grooves of width wg, cf and cg elements across each; ns elements along
     the tape per pitch. bridges: None, or per tape a list of (s_start, length) along the tape. helicity -1:
-    the mirror image (y -> -y) with the triangles turned over, so that the normals still point outwards.
+    the mirror image (y -> -y), its nodes numbered from the other edge of the tape so that the normals still point
+    outwards and a strand current of one sign runs the same way along z in both hands (0.118.0). The sign: a POSITIVE
+    strand current runs AGAINST ``direction``, towards -z (as the research code's; not changed).
     regions: "material" (0: filaments and bridges, 1: grooves, the same for every tape) or "tape" (tape k has the
     regions 2 k and 2 k + 1): a contact is between two REGIONS, so a contact between two tapes needs the second
     (``contacts=[dict(regions=(2 * i + a, 2 * j + b), ...) for a in (0, 1) for b in (0, 1)]``), and every region its law.
@@ -107,6 +109,13 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
         if nfil != 1 or un.ndim != 1 or len(un) < 2 or np.any(np.diff(un) <= 0.0) or abs(un[0] + W / 2) > 1e-9 * W or abs(un[-1] - W / 2) > 1e-9 * W:
             raise ValueError("helical_tapes: columns= needs nfil=1 and increasing boundaries from -wf / 2 to wf / 2")
         colmat = np.zeros(len(un) - 1, int)
+    if helicity < 0:
+        # The mirror image turns the triangles over. Numbering the nodes across the tape from the OTHER edge turns
+        # them back, so that the normals point outwards, and it moves the rim (the edge where T = 0: the loop with
+        # the lowest node number) to the other edge with them: a positive strand current then runs the same way
+        # along z in both hands. Up to 0.117.2 the triangles' corners were swapped instead, which kept the rim and
+        # reversed the current: joined layers of opposite hand carried no net current (KNOWN_ISSUES 0.118.0).
+        un, colmat = un[::-1], colmat[::-1]
     Nu, S = len(un), npitch * Sp
     nodes, tris, region, tape_of_tri, xis, merge = [], [], [], [], [], []
     across, across_width, station = [], [], []
@@ -139,7 +148,7 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
                 tape_of_tri += [k, k]
         merge += [[idx(i, Ns), idx(i, 0)] for i in range(Nu)]
         across.append(np.tile(np.repeat(0.5 * (un[1:] + un[:-1]), 2), Ns))
-        across_width.append(np.tile(np.repeat(np.diff(un), 2), Ns))
+        across_width.append(np.tile(np.repeat(np.abs(np.diff(un)), 2), Ns))
         station.append(nst + np.repeat(np.arange(Ns), 2 * (Nu - 1)))
         nst += Ns
         ng += (Ns + 1) * Nu
@@ -148,7 +157,6 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
     direction = np.column_stack([tp * sa, np.full(len(tp), ca)])
     if helicity < 0:
         nodes[:, 1] *= -1.0
-        tris = tris[:, [0, 2, 1]]
         direction[:, 1] *= -1.0
     if regions not in ("material", "tape"):
         raise ValueError("helical_tapes: regions is \"material\" or \"tape\"")

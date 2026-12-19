@@ -1804,6 +1804,11 @@ columns and groups (three frequencies, 360 steps each) 146 s on an M5 Pro, 141 s
 steps: 0.1 s on an M5 Pro after compilation (2.8 s the first time); the 2D solver on the same case 0.2 to 0.3 s.
 There is no old code to compare with.
 
+**0.118.0** (left-handed tapes numbered from the other edge): the same mesh size and operators, so no change of cost
+is expected; not timed apart (the two two-layer reference tests ran in 127 s together on two threads of a loaded
+machine). The timing of 2026-11-27 for two layers of opposite helicity against the research code is of the faulty case
+in both codes, which a timing can live with.
+
 **The cells' and rows' small systems without LAPACK (0.117.2; M5 Pro, 19 steps, seconds, before and after).** 576 rows of
 five filaments with 16 elements: 3.36 and 2.86 on one thread, 0.60 and 0.47 on eight; with 32 elements 13.5 and 17.0,
 2.13 and 2.60 (slower on the Mac, whose LAPACK uses its matrix unit; 3.1 and 2.8 in a Linux container on the same

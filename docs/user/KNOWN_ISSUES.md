@@ -4,6 +4,49 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.118.0 (layers of opposite hand carried the transport current in opposite directions: joined, the cable had NO net current)
+
+**Found by the cable project** (2026-12-19). `cables.helical_tapes(helicity=-1)`, and with it every second layer of
+`helical_layers(alternate=True)`, was the right-handed tape mirrored with its triangles' corners swapped. That kept the
+normals outwards and the rim on the same edge, and so reversed the direction a strand current of one sign runs along the
+cable. With `parallel="all"` the joined terminal holds the SIGNED sum:
+
+| 1000 A asked for, layers of six tapes 50 um apart, no field | axial current per layer, up to 0.117.2 | 0.118.0 | field at 20 mm (a wire: 10.00 mT) |
+|---|---|---|---|
+| two layers, same hand | -447 / -553 A | the same | 10.00 mT |
+| two layers, alternating | -500 / +500 A | -498 / -502 A | 0.00, now 10.00 mT |
+| three layers, alternating | -435 / +500 / -65 A | -3 / -498 / -499 A | 0.00, now 10.00 mT |
+| two layers, alternating, not joined, 1000 A a tape | -6000 / +6000 A | -6000 / -6000 A | 0.00, now 119.9 mT |
+
+**Who is affected: every run with transport current in layers of alternating hand, from the first version with
+`helical_layers` to 0.117.2**, resolved or as a striated sheet, joined or not. The two share the generator, so their
+agreement did not show it. The research code's `corcN.corc_layer_mesh` builds the same mesh (our port reproduced its
+joined two-layer case to 1e-7, fault included: that test now builds the old mesh itself and says so). Field-only runs
+with JOINED layers are affected too, to a smaller degree: the constraint on the layers' currents was the wrong sum.
+One hand, or layers that are not joined and carry no current: not affected.
+
+**The fix.** A left-handed tape's nodes are numbered from the other edge of the tape: the mirror image then has its
+normals outwards without the swap, and the rim moves to the other edge, so that a current of one sign runs the same
+way in both hands. Nothing else changes; `info["across"]`, `station` and `direction` are as before. A unit test asks
+the layers' axial currents, their sum and the field outside for the five cases of the table.
+
+**How much it changes a loss: little where the field makes the loss, unknown where the current does.**
+- Two layers of three tapes, field to 5 mu0 Kc with 0.6 Ic (the reference test), resolved: 1.4513e-5 and 3.7922e-5 J
+  before, 1.4523e-5 and 3.7923e-5 after (+0.07 %, +0.003 %). The sheet moves alike; its tests' numbers are updated.
+- Two layers of two tapes, 1.2 Ic with a field (a unit test's first five steps): 4.2112e-6 to 4.2169e-6 J, +0.13 %.
+- Three layers of six, field to 1.07 mu0 Kc with 0.16 Ic, constant Kc, over a down and an up ramp: resolved (four
+  elements per filament) 1.93655e-2 to 1.93732e-2 J, +0.04 %; rows 1.86261e-2 to 1.86659e-2, +0.21 %.
+- NOT measured: a cable at a low applied field and a high current, where the layers' self field is the largest field
+  there is, and anything that adds the cable's own field to another one (a field with a gradient, a neighbouring turn).
+  There the old results had the layers' fields cancelling. Rerun them.
+
+**It is not the three-layer gap of 0.117.2.** With the current the right way the sheet with rows is 3.65 % low against the
+resolved model on three layers (constant Kc; 3.8 % before). That stays open.
+
+**The sign, unchanged and now written down:** a POSITIVE strand current runs towards -z, AGAINST `info["direction"]`
+(one hand always did). It matters when the cable's field is added to another. Turning it round would change the sign
+of every existing run's current and field, so it is left for the owner to decide.
+
 ## 0.117.2 (no threaded BLAS inside the striated sheet's parallel loops; what close neighbours do to the sheet; `rim_columns`)
 
 **A crash on a cluster, not reproduced here, its likely cause removed.** Two jobs of the cable project with `rows=`
@@ -79,7 +122,8 @@ eight elements per filament in the resolved one, so that neither time steps nor 
 
    So it is not the neighbouring layer, not the next but one, not the Kc law in two layers, not the time steps. Left to
    look at: currents between three layers joined at the cable's ends, and the mesh of the resolved reference with three
-   layers. Until this is settled do not quote
+   layers. (All runs of this entry with layers of alternating hand had the fault of 0.118.0; rerun without it, three
+   layers with constant Kc are 3.65 % low instead of 3.8 %.) Until this is settled do not quote
    the striated sheet's loss at a field near mu0 Kc for three layers or more. At high field, where the filaments are
    saturated, the cable project finds +0.8 % (13 T, three layers, single cells).
 
