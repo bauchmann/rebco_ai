@@ -87,6 +87,9 @@ step integrates and the error control sees; a poor d costs step size, not correc
 
 ## 2. Model 2: tracked fronts with a tabulated travelling wave (reduced)
 
+**Superseded the same day by `QUENCH_REDUCED_MODEL.md`**: a coarse heat balance whose few effective parameters
+are calibrated on small runs, in place of a table of speeds and delays. What follows is the first form.
+
 A separate, much cheaper model for the user to choose where it serves: studies over many cases, first sizing.
 
 - **Per cable**: a bulk temperature per segment along z (one segment, or one per heated and unheated section of
