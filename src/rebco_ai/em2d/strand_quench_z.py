@@ -226,7 +226,7 @@ class QuenchAlong(StrandQuench):
             self._ctx = dict(t0=t0, t1=float(t1), I0=I0, I1=np.asarray(em["Iw"], float), Bm=Bm, loss=loss)
             if ran is not None:  # the fields with the new temperatures are those the lines were stepped with: done
                 dI = np.abs(self._ctx["I1"] - ran["I1"]).max() / max(np.abs(ran["I1"]).max(), 1e-30)
-                dP = np.abs(loss - ran["loss"]).max() / max(np.abs(loss).max(), self._joule_scale(ran["I1"]))
+                dP = np.abs(loss - ran["loss"]).max() / max(np.abs(loss).max(), self._joule_scale(ran["I1"]), 1e-30)
                 if max(dI, dP, np.abs(Bm - ran["Bm"]).max() / max(Bm.max(), 1e-30)) <= self.tol:
                     break
             ran = self._ctx
