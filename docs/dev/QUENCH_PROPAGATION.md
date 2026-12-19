@@ -182,8 +182,30 @@ The onset of the quench under a heater is what moves: 0.03 ms late with the defa
 0.15 ms with the loose tolerance, 0.5 ms (6 %) with both loose. The default tolerance with redo 3 is the better
 buy; the loose tolerance should not be combined with it where a heater delay is what is asked.
 
-Still to do for speed: the sort for the matrix pattern (20 % now), the factorisation (28 %; a nested-dissection
-ordering is not in scipy), and the material laws as tables.
+**An independent review for speed** (an agent with the code and no conclusions of mine, at the owner's
+suggestion) found four more things, prototyped two, and they are in: 11.2 s -> 5.2 s on the same millisecond,
+with the same normal length to six digits.
+
+- The whole run of the lines was repeated inside an outer step whenever the second field solve differed by more
+  than `tol` (1e-5), which changed the cables by 1e-4 K: 48 % of the time on the profiled step. `Lines.replay`
+  redoes the first run's steps on its spaces without the estimate, Newton started from its solutions (a ninth of
+  the cost); a full run again only where a replayed step's time error is too large.
+- The factorisation with minimum degree on A + A^T and the pivots kept on the diagonal: a third of COLAMD's fill
+  and time here (I had tried the ordering without the symmetric mode, which is ten times SLOWER, and dropped it).
+  A residual check falls back to the default.
+- The estimator sorted a matrix pattern it used once; its matrix is built from the raw entries now.
+- The old solutions' enthalpy was evaluated at every Newton iteration.
+
+Its measurements for what comes next:
+- At the present sizes (8 to 10 thousand unknowns, 470 thousand matrix entries per assembly) a GPU does not
+  pay. At the 1.6 million unknowns of the LHC dipole with patterned strips it would, for the laws and element
+  sums, but only together with a solver that needs no global factorisation.
+- Such a solver: GMRES with one block per cable (its four lines together, every other line alone) takes 10
+  iterations on a sampled Jacobian; a block per line 54; point Jacobi 191. Measured on one matrix, not built.
+- Single precision (the Mac Pro's GPUs): sound as the preconditioner only. A float32 factorisation under a
+  double residual converges in 4 GMRES iterations; but 8 % of the quadrature points have an enthalpy change
+  below float32's resolution, so state, enthalpy, residual and the convergence test must stay double.
+- What remains on the CPU: factorisation 22 %, material laws about 25 % (tables would remove most).
 
 ## 7. Open, and the owner's
 

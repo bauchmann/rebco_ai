@@ -77,6 +77,37 @@ def _coupling_blocks(w, G, N):
                                     out[i, a * m + u, b * m + v] += gu * N[i, q, b, v]
     return out
 
+@njit(cache=True)
+def _positions(rows, cols, indptr, indices):
+    """Where each entry (row, col) lies in a CSC pattern with sorted indices (a search within its column)."""
+    out = np.empty(len(rows), np.int64)
+    for i in range(len(rows)):
+        lo, hi, r = indptr[cols[i]], indptr[cols[i] + 1], rows[i]
+        while hi - lo > 1:
+            mid = (lo + hi) >> 1
+            if indices[mid] <= r:
+                lo = mid
+            else:
+                hi = mid
+        out[i] = lo
+    return out
+
+
+def _factor_solve(A, b):
+    """(LU, A^-1 b). The step's matrices have a symmetric pattern and a strong diagonal: minimum degree on A + A^T
+    with the pivots kept on the diagonal (a third of COLAMD's fill here). Where that fails or is inaccurate, the
+    default (COLAMD with partial pivoting)."""
+    try:
+        lu = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.01, options=dict(SymmetricMode=True))
+        x = lu.solve(b)
+        if np.all(np.isfinite(x)) and np.abs(A @ x - b).max() <= 1e-8 * max(np.abs(b).max(), 1e-300):
+            return lu, x
+    except RuntimeError:
+        pass
+    lu = splu(A)
+    return lu, lu.solve(b)
+
+
 __all__ = ["LineMesh", "Lines", "from_heat_model", "shapes"]
 
 
@@ -270,6 +301,7 @@ class Lines:
         self.space = float(space)
         self.newton_tol, self.max_newton, self.max_passes = newton_tol, max_newton, max_passes
         self.stats = dict(steps=0, solves=0, newton=0, passes=0, rejected=0)
+        self.gmres_rtol = 1e-9
 
     # -- states
     def start(self, T, t=0.0, n=1, p=1, mesh=None):
@@ -403,9 +435,12 @@ class Lines:
             ln = np.broadcast_to(q["line"][:, None], T.shape)
             Tc = self._clip(T)
             H, c = self.enthalpy(Tc, ln)
-            f = alpha[0] * H / dt
-            for a, To in zip(alpha[1:], q["old"], strict=False):
-                f = f + a * self.enthalpy(self._clip(To), ln)[0] / dt
+            if q.get("fold_of") != (alpha, dt):  # the old solutions' enthalpy: once per set of terms, not per iteration
+                fo = np.zeros(T.shape)
+                for a, To in zip(alpha[1:], q["old"], strict=False):
+                    fo = fo + a * self.enthalpy(self._clip(To), ln)[0] / dt
+                q["fold_of"], q["fold"] = (alpha, dt), fo
+            f = alpha[0] * H / dt + q["fold"]
             m = alpha[0] * c / dt
             if self.source is not None:
                 s, ds = self.source(t, q["z"], Tc, ln)
@@ -456,14 +491,16 @@ class Lines:
             cols.append(np.concatenate([i, j, i, j]))
             vals.append(np.concatenate([di, dj, -di, -dj]))
         n = mesh.ndof
+        if split:  # the entries as they are: the caller builds what it needs of them, once
+            return R, np.concatenate(rows), np.concatenate(cols), np.concatenate(vals), np.concatenate(mass)
         if "pattern" not in cache:  # where each entry goes in the matrix: the same for every Newton iteration on these terms
-            uk, inv = np.unique(np.concatenate(cols) * n + np.concatenate(rows), return_inverse=True)
-            cache["pattern"] = ((uk % n).astype(np.int32), np.r_[0, np.cumsum(np.bincount(uk // n, minlength=n))].astype(np.int32), inv)
+            r, c = np.concatenate(rows), np.concatenate(cols)
+            P = sp.coo_matrix((np.ones(len(r), np.int8), (r, c)), shape=(n, n)).tocsc()  # a counting sort, not a comparison sort
+            P.sum_duplicates()
+            P.sort_indices()
+            cache["pattern"] = (P.indices, P.indptr, _positions(r, c, P.indptr, P.indices))
         indices, indptr, inv = cache["pattern"]
         J = sp.csc_matrix((np.bincount(inv, weights=np.concatenate(vals), minlength=len(indices)), indices, indptr), shape=(n, n))
-        if split:
-            n = len(mass)
-            return R, J, sp.coo_matrix((np.concatenate(mass), (np.concatenate(rows[:n]), np.concatenate(cols[:n]))), shape=(mesh.ndof, mesh.ndof)).tocsr()
         return R, J
 
     def _newton(self, mesh, coef, t, dt, alpha, terms):
@@ -475,13 +512,12 @@ class Lines:
             R, J = self._assemble(mesh, coef, t, dt, alpha, terms)
             d = None
             if lu is not None:
-                d, info = gmres(J, -R, M=LinearOperator(J.shape, lu.solve), rtol=1e-9, atol=1e-12 * max(1.0, float(np.abs(R).max())), restart=25, maxiter=1)
+                d, info = gmres(J, -R, M=LinearOperator(J.shape, lu.solve), rtol=self.gmres_rtol, atol=1e-12 * max(1.0, float(np.abs(R).max())), restart=25, maxiter=1)
                 self.stats["gmres"] = self.stats.get("gmres", 0) + 1
                 if info != 0 or not np.all(np.isfinite(d)):
                     d = None  # the old factorisation no longer serves
             if d is None:
-                lu = splu(J)
-                d = lu.solve(-R)
+                lu, d = _factor_solve(J, -R)
                 self.stats["lu"] = self.stats.get("lu", 0) + 1
             if not np.all(np.isfinite(d)):
                 raise RuntimeError("the heat step's Newton iteration left the numbers")
@@ -544,8 +580,7 @@ class Lines:
         fine = fine.refined(dp=dp)  # the same elements in the same order
         cf = mesh.transfer(coef, fine)
         mask = act if self.z_uniform else None
-        R, J, Jm = self._assemble(fine, cf, t, dt, alpha, (self._line_terms(fine, olds, mask), self._coupling_terms(fine, mask), {}), split=True)
-        J = J.tocsr()
+        R, er, ec, ev, em = self._assemble(fine, cf, t, dt, alpha, (self._line_terms(fine, olds, mask), self._coupling_terms(fine, mask), {}), split=True)
         rate = np.abs(coef[: mesh.nv] - olds[0][0].at_vertices(olds[0][1], mesh)) / dt
         rise = np.abs(coef[: mesh.nv] - self.T_ref)
         tau = np.maximum(rise[mesh.v0], rise[mesh.v0 + 1]) / np.maximum(np.maximum(rate[mesh.v0], rate[mesh.v0 + 1]), 1e-300)
@@ -559,9 +594,15 @@ class Lines:
             e = el[mesh.p[el] == p]
             sets.append((e, p, np.column_stack([fine.v0[kids[e, 0]] + 1] + [fine.b0[kids[e, s]] + k for s in (0, 1) for k in range(p)])))
         F = np.concatenate([S.ravel() for _, _, S in sets])
-        rows = np.concatenate([np.repeat(scale[e], S.shape[1]) for e, _, S in sets])
-        A = (J[F][:, F] + sp.diags(rows) @ Jm[F][:, F]).tocsc()
-        c_all = splu(A).solve(-R[F])
+        rowscale = np.concatenate([np.repeat(scale[e], S.shape[1]) for e, _, S in sets])
+        # the matrix of the added functions alone, straight from the entries (the capacity's are the first len(em))
+        pos = np.full(fine.ndof, -1)
+        pos[F] = np.arange(len(F))
+        er, ec = pos[er], pos[ec]
+        ev[: len(em)] += rowscale[er[: len(em)]] * em
+        k = (er >= 0) & (ec >= 0)
+        A = sp.coo_matrix((ev[k], (er[k], ec[k])), shape=(len(F), len(F))).tocsc()
+        c_all = _factor_solve(A, -R[F])[1]
         k0 = 0
         for e, p, S in sets:
             c = c_all[k0 : k0 + S.size].reshape(S.shape)
@@ -676,7 +717,21 @@ class Lines:
         return new, worst
 
     # -- stepping
-    def step(self, st, t1, order=2, adapt=True):
+    def replay(self, st, states, order=2, record=None):
+        """The steps of an earlier run from the state st again: at the same times and on the same spaces, without the
+        error estimate, Newton started from the earlier solutions. For a run that is repeated with laws or sources
+        that have changed a little (the iteration between heat and fields)."""
+        for s in states:
+            st = self.step(st, s["t"], order, adapt=False, guess=(s["mesh"], s["coef"]))
+            st["space"] = s["space"]
+            if "mesh_next" in s:
+                st["mesh_next"] = s["mesh_next"]
+            self.stats["replayed"] = self.stats.get("replayed", 0) + 1
+            if record is not None:
+                record(st)
+        return st
+
+    def step(self, st, t1, order=2, adapt=True, guess=None):
         """The state at t1. order 2 is BDF2 once there is a step behind (else implicit Euler). With ``adapt`` the
         space is changed until no candidate exceeds the tolerance. The new state has ``lte``: the time
         discretisation's local error over the tolerance (nan until there are enough steps behind), and ``space``:
@@ -689,9 +744,11 @@ class Lines:
         else:
             alpha, olds = (1.0, -1.0), [(st["mesh"], st["coef"])]
         mesh, coef, worst, later = st.get("mesh_next", st["mesh"]), st["coef"], float("nan"), None
-        if mesh is not st["mesh"]:  # the mesh the last step found it could do with
+        if guess is not None:  # a space and a start that are given (``replay``)
+            mesh, coef = guess
+        elif mesh is not st["mesh"]:  # the mesh the last step found it could do with
             coef = st["mesh"].transfer(coef, mesh)
-        if hist:  # start Newton from the straight line through the last two solutions
+        if hist and guess is None:  # start Newton from the straight line through the last two solutions
             c0 = hist[0][2] if hist[0][1] is mesh else hist[0][1].transfer(hist[0][2], mesh)
             coef = coef + dt / (st["t"] - hist[0][0]) * (coef - c0)
         for k in range(self.max_passes):

@@ -236,7 +236,7 @@ class QuenchAlong(StrandQuench):
         drop = ("lines", "T", "T_mean", "T_max", "P_joule", "R_quench", "H", "E_heaters", "E_bath", "T_heaters", "normal_length", "unknowns", "quad", "dt_heat", "T_all", "T_mean_all")
         em0 = {k: v for k, v in st.items() if k not in drop}
         I0 = np.asarray(st["Iw"], float)
-        ls, ran = None, None
+        ls, ran, traj = None, None, None
         for _ in range(self.max_iter):
             sd.winding_R = lambda t, I, quad=quad, Bm=Bm: self._R(I, quad, Bm)
             Tm0 = np.bincount(tw, weights=Tmean, minlength=n0) / self._copies  # a modelled turn sees the mean of its copies
@@ -260,7 +260,23 @@ class QuenchAlong(StrandQuench):
                     break
             ran = self._ctx
             bath = [(t0, self._bath(st["lines"]))]
-            ls = self.lines.run(st["lines"], float(t1), min(st.get("dt_heat", 0.25 * dt), dt), order=2, record=lambda s, bath=bath: bath.append((s["t"], self._bath(s))))
+            ls = None
+            if traj:  # the lines again with the new fields: the first run's steps and spaces (``Lines.replay``)
+                again = []
+                try:
+                    ls = self.lines.replay(st["lines"], traj, order=2, record=lambda s, bath=bath, again=again: (again.append(s), bath.append((s["t"], self._bath(s)))))
+                    if any(np.isfinite(s["lte"]) and s["lte"] > 1.5 for s in again):
+                        ls = None  # the fields have changed too much for the first run's steps
+                except RuntimeError:
+                    ls = None
+                if ls is None:
+                    del bath[1:]
+                else:
+                    traj = again
+                    self.stats["replays"] = self.stats.get("replays", 0) + 1
+            if ls is None:
+                traj = []
+                ls = self.lines.run(st["lines"], float(t1), min(st.get("dt_heat", 0.25 * dt), dt), order=2, record=lambda s, bath=bath, traj=traj: (traj.append(s), bath.append((s["t"], self._bath(s)))))
             new_quad = self._quad(ls)
             c, w, T, _ = new_quad
             Tm = np.bincount(c, weights=w * T, minlength=nc) / self.turn_length
