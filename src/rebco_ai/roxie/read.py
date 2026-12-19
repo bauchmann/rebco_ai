@@ -105,6 +105,7 @@ class RoxieCoil:
     lself: bool = False  # the input's LSELF: the strands' self field
     iron_options: dict = field(default_factory=dict)  # scale (m per unit of the .iron file), mirror_x, mirror_y, design
     title: str = ""
+    quench: dict = field(default_factory=dict)  # the input's quench tables, as ``quench_inputs`` reads them; empty without any
     winding: dict = field(default_factory=dict)  # layers: the blocks of every block group, in the LAYER table's order; reversed: the blocks with a negative number of conductors; copies: {block: copies the symmetry made}; rrr
 
     def strands(self, primary=False):
@@ -144,6 +145,47 @@ class RoxieCoil:
         factor 1), ``I0`` (the largest block current of the input: ``linkage`` is per ampere of that times the factor),
         ``block``, ``turn`` and ``per_point`` (strands per point)."""
         return _dynamics(self, self.turns, None, current, **kw)
+
+    def quench_inputs(self):
+        """What the input's quench tables say, in the arguments of ``em2d.strand_quench.StrandQuench``:
+
+          heaters        for ``StrandQuench(heaters=...)``: covered turns, face, steel thickness, insulation to the coil
+                         and to the bath, P0 and tau (HEATDEF, HEATPOW, HEATINS); heaters with a power of 1 W/m^2 or
+                         less are ROXIE's way of switching one off and are left out
+          heater_delays  {index in ``heaters``: delay after the validation (s)}, for ``protect(heaters=...)``
+          detection      dict(threshold, validation) (DETECT)
+          dump           (resistance in ohm, delay after the validation in s), or None (DUMPR)
+          series_inductance  H in series with the magnet (RLSERIE), or 0
+          length         the magnetic length (MAGMLE; MAGLEN where that is missing), or None
+          start          the turn where the quench starts (QUENCH), or None
+          tuning         ROXIE's factors on the heat transfer (HETR...), as given: they are fits of ROXIE's lumped model
+                         to measurements, reported here and applied nowhere
+        Conductor numbers are ROXIE's, which are the indices of ``turns`` plus one. The covered face is a code 1 to 4 in
+        ROXIE, the edge from corner k to corner k + 1 of its conductor; taken here as 1 inner, 2 next, 3 outer,
+        4 previous, of which only 3 is confirmed (the LHC dipole's heaters, which lie on the outer radius)."""
+        q = self.quench
+        if not q:
+            return {}
+        face = {1: "inner", 2: "next", 3: "outer", 4: "previous"}
+        row = lambda table, kind: [r for r in q.get(table, []) if r["type"] == kind]
+        first = lambda table, kind: (row(table, kind) or [None])[0]
+        defs = {int(r["c1"]): r for r in row("QUENCHP", "HEATDEF")}
+        power = {int(h): r for r in row("QUENCHP", "HEATPOW") for h in np.atleast_1d(r["c7"])}
+        sheet = {int(h): r for r in row("QUENCHP", "HEATINS") for h in np.atleast_1d(r["c7"])}
+        heaters, delays = [], {}
+        for no, r in sorted(defs.items()):
+            pw, ins = power.get(no), sheet.get(no)
+            if pw is None or ins is None or float(pw["c1"]) <= 1.0:
+                continue
+            delays[len(heaters)] = float(pw["c3"])
+            heaters.append(dict(turns=[int(k) - 1 for k in np.atleast_1d(r["c7"])], face=face[int(r["c5"])], thickness=float(r["c3"]),
+                                insulation=float(ins["c1"]), bath_insulation=float(ins["c3"]) or None, P0=float(pw["c1"]), tau=float(pw["c2"]), number=no))  # fmt: skip
+        det, dump, ser, st = first("QUENCHP", "DETECT"), first("QUENCHEN", "DUMPR"), first("QUENCHEN", "RLSERIE"), first("QUENCHG", "QUENCH")
+        length = first("QUENCHG", "MAGMLE") or first("QUENCHG", "MAGLEN")
+        return dict(heaters=heaters, heater_delays=delays, detection=None if det is None else dict(threshold=float(det["c1"]), validation=float(det["c2"])),
+                    dump=None if dump is None else (float(dump["c1"]), float(dump["c2"])), series_inductance=0.0 if ser is None else float(ser["c1"]),
+                    length=None if length is None else float(length["c1"]), start=None if st is None or int(st["c2"]) < 1 else int(st["c2"]) - 1,
+                    tuning=[dict(type=r["type"], value=float(r["c3"]), heaters=[int(h) for h in np.atleast_1d(r["c2"])]) for r in q.get("QUENCHTM", [])])  # fmt: skip
 
     def electrical_order(self):
         """(order, direction): the turns of the cross-section in the order the current passes them, as indices into
@@ -548,4 +590,5 @@ def read_coil(data, cadata, jc_data="not stated", correction=None):
         iron.update(scale=1e-3 if int(io["scale"]) == 1 else 1.0, mirror_x=plane[int(io["yzplane"])], mirror_y=plane[int(io["zxplane"])])
     return RoxieCoil(first + copies, len(first), {no: float(b["current"]) for no, b in blocks.items()}, {no: (int(b["n1"]), int(b["n2"])) for no, b in blocks.items()},
                      {no: cond[b["condname"]] for no, b in blocks.items()}, sorted(set(not_read)), bool(f.options.get("LSELF")), iron, (f.comment or "").strip(),
+                     {k: rows(k) for k in ("QUENCHG", "QUENCHEN", "QUENCHTM", "QUENCHP", "QUENCHS") if rows(k)},
                      dict(layers=[list(lay["blocks"]) for lay in rows("LAYER")] if f.options.get("LAYER") else [], reversed=[no for no, b in blocks.items() if int(b["nco"]) < 0], copies=ncopy, rrr=rrr))  # fmt: skip

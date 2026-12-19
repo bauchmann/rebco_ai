@@ -128,3 +128,38 @@ def test_electrical_order_of_one_coil_groups(tmp_path):
         warnings.simplefilter("ignore")
         plain = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
     assert np.allclose(plain.turns[21].corners(), coil.turns[21].corners(), atol=1e-15)
+
+
+def test_quench_tables_of_the_input(tmp_path):
+    """ROXIE's quench tables as the arguments of the quench model: heaters with their covered conductors (ROXIE counts
+    from 1), face, steel, sheets and pulse; the heater switched off by a power of 1 W/m^2 is left out; detection, dump,
+    series inductance, magnetic length and the conductor where the quench starts; the tuning factors reported as given.
+    The numbers are invented, the layout is that of an LHC dipole input."""
+    import warnings
+
+    text = (DATA / "yoke.data").read_text()
+    tables = {
+        "QUENCHG 0\n": "QUENCHG 3\n      1     QUENCH            0            5            1 \n      2     MAGLEN         3.20            0            0 \n      3     MAGMLE         3.00            0            0 \n     no       type           c1           c2           c3 \n",
+        "QUENCHEN 0\n": "QUENCHEN 2\n      1    RLSERIE          0.5            0            0            0 \n      2      DUMPR         0.05        0.004            0            0 \n     no       type           c1           c2           c3           c4 \n",
+        "QUENCHTM 0\n": "QUENCHTM 1\n      1     HETRQC         0.43            0     5 1 / \n     no       type           c3           c4    c1 c2 \n",
+        "QUENCHP 0\n": "QUENCHP 6\n      1     DETECT          0.1         0.01            0            0            0     0 0 / \n"
+        "      2    HEATDEF            1          0.3      2.5e-05            1            3     4 3 4 5 6 / \n      3    HEATDEF            2          0.3      2.5e-05            1            3     4 10 11 / \n"
+        "      4    HEATPOW       700000       0.0385        0.005            0            0     5 1 / \n      5    HEATPOW            1       0.0385        0.005            0            0     5 2 / \n"
+        "      6    HEATINS     0.000195            1       0.0005            1            0     5 1 2 / \n     no       type           c1           c2           c3           c4           c5    c6 c7 \n",
+    }
+    for a, b in tables.items():
+        assert a in text
+        text = text.replace(a, b)
+    (tmp_path / "q.data").write_text(text)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(tmp_path / "q.data", DATA / "invented.cadata", jc_data="raw")
+        plain = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    assert plain.quench_inputs() == {}
+    q = coil.quench_inputs()
+    assert len(q["heaters"]) == 1 and q["heater_delays"] == {0: 0.005}
+    h = q["heaters"][0]
+    assert h["turns"] == [2, 3, 4, 5] and h["face"] == "outer" and h["thickness"] == 2.5e-5 and h["insulation"] == 0.000195 and h["bath_insulation"] == 0.0005
+    assert h["P0"] == 7e5 and h["tau"] == 0.0385
+    assert q["detection"] == dict(threshold=0.1, validation=0.01) and q["dump"] == (0.05, 0.004) and q["series_inductance"] == 0.5
+    assert q["length"] == 3.0 and q["start"] == 4 and q["tuning"][0]["type"] == "HETRQC" and q["tuning"][0]["value"] == 0.43
