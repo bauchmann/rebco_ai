@@ -36,6 +36,10 @@ class QuenchAlong(StrandQuench):
                  whole matrix factorised
     lines        further keywords for ``Lines``
 
+    ``extra_loss`` (attribute; None or W/m per cable of the heat model, uniform along z) is a heat input beside the
+    field model's coupling losses: for a source the field model does not have, and to set the heat input of a
+    calibration run.
+
     A heater may have ``pattern=(heated, period, start)`` (m): its strip heats only where (z - start) mod period is
     below ``heated`` (steel that is copper-plated in between, as the LHC dipoles' strips: 0.12 m of 0.52 m), with
     P0 the power density of the heated sections. The sections' ends are breakpoints of the strip's lines from the
@@ -100,6 +104,7 @@ class QuenchAlong(StrandQuench):
             la, lb = (4 * a[:, None] + k).ravel(), (4 * b[:, None] + k).ravel()
             links.append((la, np.repeat(np.where(sa > 0, 1, 0), 4), lb, np.repeat(np.where(sb > 0, 0, 1), 4), lambda Ta, Tb, la=la: parts["conduct"](0.5 * (Ta + Tb), la) / joint))
         self._ctx = None
+        self.extra_loss = None  # W/m per cable of the heat model, added to the field model's losses (see the class text)
         blocks = np.arange(N)  # the four lines of a cable are one block of the solver; every other line its own
         blocks[: 4 * nc] = np.repeat(np.arange(nc), 4)
         self.lines = Lines(N, 0.0, self.turn_length, parts["enthalpy"], parts["conduct"], parts["couplings"], source=self._source, links=links,
@@ -252,7 +257,7 @@ class QuenchAlong(StrandQuench):
             loss = np.bincount(self.cable, weights=em["P_if"], minlength=n0)
             for c, (ix, _) in enumerate(sd.cables):
                 loss[self.cable[ix[0]]] += em["P_is"][c]
-            loss = loss[tw]
+            loss = loss[tw] if self.extra_loss is None else loss[tw] + self.extra_loss
             Bc = (np.bincount(self.cable, weights=Bm * self.share, minlength=n0) / np.bincount(self.cable, weights=self.share, minlength=n0))[tw]
             for b in self.heat.blocks[: self.n_cable_blocks]:
                 b.B = Bc[b.el[:, 0] // 4]

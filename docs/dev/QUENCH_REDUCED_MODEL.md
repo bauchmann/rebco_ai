@@ -46,11 +46,18 @@ copper's resistivity in field), so the factor is smooth and nearly constant, and
 
 | Quantity | Baseline | Learned factor depends on | Small run that gives it | Runs |
 |---|---|---|---|---|
-| Front speed along a cable | the adiabatic formula (model 3) | current over critical current, field, temperature ahead | one cable with its neighbours, `QuenchAlong`, 1 m, a few ms | 60 to 100 |
-| Conductance cable to cable, per interface kind | insulation's k over its thickness | temperature, and the two cables' state | cross-section model alone (uniform in z: cheap) | 30 to 50 per kind |
-| Share of the cable's and insulation's capacity that takes part before ignition | all of it | current, field, how fast it is heated | the same runs | (same) |
+| Front speed along a cable | the adiabatic formula (model 3) | current over critical current, field, temperature ahead, heat input | one cable with its neighbours, `QuenchAlong`, 1 m, a few ms | 60 to 100 |
+| Conductance cable to cable, per interface kind | insulation's k over its thickness | temperature, the two cables' state, heat input | cross-section model alone (uniform in z: cheap) | 30 to 50 per kind |
+| Share of the cable's and insulation's capacity that takes part before ignition | all of it | current, field, heat input | the same runs | (same) |
 | Heater to coil: conductance and delay | strip, sheet and cable as lumps | heater power and time constant, current, field | cross-section model with a strip | 40 to 60 |
 | A heated section of finite length (the pattern) | the uniform strip | section length over the minimum propagating length | one period of strip on a few cables, `QuenchAlong` | 30 to 50 |
+
+**The heat input is an input of every factor** (owner, 2026-12-19: it was missing from the first form of this
+table). It is the power per metre that a lump receives from outside its own Joule heat: the coupling losses of
+the field model, and conduction from a heater or a normal neighbour. It matters apart from the temperature it
+has produced so far: a cable that is being heated has a gradient through its insulation and across its strands
+that a cable at the same mean temperature at rest has not, and a front runs into material whose temperature is
+still rising. In the small runs it is set directly (`QuenchAlong.extra_loss`, W/m per cable).
 
 Some 200 to 300 small runs for one conductor in one magnet's insulation scheme, each seconds to a few minutes,
 most of them cross-section runs. They parallelise trivially (the cluster).
@@ -67,6 +74,37 @@ the model is run with the factors at their uncertainty's ends.
 that the coarse heat balance reproduces the fine model's ignition time AND the source cable's temperature
 history in each small run. A factor that fits one and not the other is a sign that the coarse model lacks
 something, and is reported as such.
+
+## 3b. First trial: the front speed (2026-12-19, owner: "let's try it out")
+
+Invented coil, 1 m half-turns, a spot in one cable; 24 small runs of `QuenchAlong` (4 currents from 6 to
+10.5 kA, 2 cables at 2.2 and 4.1 T per 10.5 kA, heat input 0, 2 and 6 W/m on the cable), 5 ms each, the front's
+place every 0.25 ms: 312 samples of speed, 9.7 to 37.5 m/s. All 24 runs took 87 s.
+
+- **The formula alone is 57 % off** (rms): the speeds are 0.55 to 0.76 of it. But the factor is smooth: it
+  rises slowly with the current (0.57 at 6 kA, 0.71 at 10.5 kA), is a little lower at the lower field, and a
+  little higher with heat input. The formula carries the factor of four in speed.
+- **Predicting runs that were not used** (whole runs left out, speed error rms / worst):
+
+| | constant factor | linear in the inputs | Gaussian process | GP on the speed, no formula |
+|---|---|---|---|---|
+| leave one run out | 8.5 / 17 % | 4.1 / 11 % | 4.3 / 10 % | 14 / 24 % |
+| trained at 6 and 10.5 kA, predicting 7.5 and 9 kA | 4.2 / 9 % | 2.8 / 5 % | 5.2 / 10 % | 15 / 25 % |
+| trained at 7.5 and 9 kA, predicting 6 and 10.5 kA | 11 / 17 % | 5.9 / 11 % | 6.2 / 11 % | 24 / 36 % |
+| trained on one cable, predicting the other field | 8.7 / 18 % | 6.2 / 12 % | 6.2 / 12 % | 20 / 28 % |
+| trained without heat input, predicting with it | 8.3 / 17 % | 424 / 926 % | 4.8 / 14 % | 17 / 35 % |
+| trained on FOUR runs | 7.9 / 19 % | 4.9 / 12 % | 5.1 / 12 % | 19 / 34 % |
+
+- **Baseline times a learned factor works**: about 5 % in speed from four runs, where learning the speed
+  itself is three to four times worse from all of them.
+- **The Gaussian process earns its place where the data do not cover an input**: trained without heat input,
+  the linear fit has no information on that input and extrapolates wildly; the process falls back to what it
+  knows.
+- **Limits of this trial.** The front speed only. The heat input reached 6 W/m, which warmed the cable ahead
+  by 0.6 K in 5 ms: its effect beyond the temperature ahead is weak in these data and not separated from it.
+  The speeds have about 2 % of sampling noise (the front's place is read on a grid). One coil, one conductor.
+  The first Gaussian process tried (short length scales, almost no noise allowed) was worse than a constant
+  factor: it fitted the sampling noise.
 
 ## 4. Why this is consistent where a table of delays is not
 
