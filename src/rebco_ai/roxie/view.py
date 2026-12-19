@@ -154,7 +154,11 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_re
 
 def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=(0.0, 0.0), max_frames=160, shares=(1, 3, 5)):
     """Write the page for a transient: ``model`` of ``RoxieCoil.dynamics`` or ``RoxieMagnet.dynamics`` and the states
-    it stepped through. Returns the path.
+    it stepped through, or an ``em2d.strand_quench.StrandQuench`` and its states. Returns the path.
+    With a ``circuits.Network`` the page also has the circuit that ran (every element with its current, every node with
+    its potential, the switches' and diodes' states, at the time shown) and their curves; with a quench model the
+    cables' temperatures and Joule heat on the cross-section and the hot spot, the quench resistance and voltage, the
+    MIITs and the heaters' temperatures as curves.
     The cross-section shows, per point of the model and per time, the magnetisation of the persistent, interfilament
     and interstrand currents and their sum (mu0 M in mT over the strands' area: modulus, components, or along the
     field), the field in the strands, the field of everything but the transport current, the interstrand currents and
@@ -171,7 +175,9 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
 
     if len(states) > max_frames:
         states = [states[k] for k in np.unique(np.linspace(0, len(states) - 1, max_frames).round().astype(int))]
-    sd, coil = model, model.coil
+    quench = model if hasattr(model, "sd") else None  # an ``em2d.strand_quench.StrandQuench``: its strand model, and more to show
+    sd = model.sd if quench is not None else model
+    coil, net = sd.coil, getattr(sd, "net", None)
     part = replace(coil, turns=sd.turns, primary=len(sd.turns), n={**coil.n, **sd.points})
     cells = part.cells()
     if len(cells) != sd.N:
@@ -203,6 +209,10 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
         i=scalar("Interstrand current", "I-ISCC (A)", [s["i"] / sd.per_point for s in states], True),
         p=scalar("Interfilament loss", "P-IFCC (mW/m per strand)", [1e3 * s["P_if"] / sd.per_point for s in states], False),
     )  # fmt: skip
+    if quench is not None:
+        Tp = np.array([s["T"][quench.cable] for s in states])
+        q = dict(T=scalar("Temperature", "T (K)", Tp, False), **q)
+        q["pj"] = scalar("Joule heat", "P-Joule (W/m per cable)", [s["P_joule"][quench.cable] for s in states], False)
     if shares:
         hp = [sd.harmonics(s, R_ref, max(shares), origin, per_point=True) for s in states]
         for n in shares:
@@ -220,7 +230,7 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
             if max(np.abs(y).max() for y in ys) > 1e-9:
                 for nm, y in zip(("persistent", "interfilament", "interstrand", "sum"), [*ys, sum(ys)], strict=True):
                     curve(f"{tag}{n} of the magnetisation", f"{tag}{n} {nm}", f"mT at {1e3 * R_ref:g} mm", y)
-    if sd.iron is None:  # the transport current's multipoles are the coil's, in proportion: relative multipoles as ROXIE's
+    if sd.iron is None and (net is None or len(net.windings) == 1):  # the transport current's multipoles are the coil's, in proportion: relative multipoles as ROXIE's
         C0 = np.asarray(coil.harmonics(R_ref, origin[0], origin[1], 7))
         tot = np.array([C0 * s["I"] / sd.I0 + sum(x.values()) for s, x in zip(states, h, strict=True)])
         N = int(np.abs(C0).argmax())
@@ -237,11 +247,48 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
     for nm, k in (("interfilament", "E_if"), ("interstrand", "E_is"), ("persistent (work)", "E_pc")):
         curve("Energies", f"E {nm}", "J/m", [nim * s[k] for s in states])
     psi = np.array([sd.linkage(s) for s in states])
-    dI = np.diff(cur)
-    Ld = np.where(np.abs(dI) > 1e-9 * max(np.abs(cur).max(), 1e-30), 1e3 * np.diff(psi) / np.where(dI == 0, 1.0, dI), np.nan)
-    curve("Circuit", "Differential inductance", "mH/m", np.r_[Ld[:1], Ld])  # no value where the current stands
-    curve("Circuit", "Flux linkage", "Wb/m", psi)
-    curve("Circuit", "Current", "A", cur)
+    circuit = None
+    if net is None:
+        dI = np.diff(cur)
+        Ld = np.where(np.abs(dI) > 1e-9 * max(np.abs(cur).max(), 1e-30), 1e3 * np.diff(psi) / np.where(dI == 0, 1.0, dI), np.nan)
+        curve("Circuit", "Differential inductance", "mH/m", np.r_[Ld[:1], Ld])  # no value where the current stands
+        curve("Circuit", "Flux linkage", "Wb/m", psi)
+        curve("Circuit", "Current", "A", cur)
+    else:  # the network: its windings' currents and fluxes, every element's current, every node's potential
+        rec = [s.get("circuit") for s in states]
+        of = lambda key, name: [float("nan") if r is None else float(r[key].get(name, np.nan)) for r in rec]
+        for k, w in enumerate(net.windings):
+            curve("Circuit", f"I {w.name}", "A", [s["Iw"][k] for s in states])
+            curve("Circuit", f"Flux linkage {w.name}", "Wb/m", psi[:, k])
+            curve("Circuit", f"Inductive voltage {w.name}", "V", [np.atleast_1d(s["U"])[k] for s in states])
+        rows = net.netlist()
+        wn = {w.name: k for k, w in enumerate(net.windings)}
+        cur_of = {r["name"]: ([float(s["Iw"][wn[r["name"]]]) for s in states] if r["name"] in wn else of("I", r["name"])) for r in rows}
+        for r in rows:
+            if r["kind"] not in ("Winding", "C"):
+                curve("Circuit elements", f"I {r['name']}", "A", cur_of[r["name"]])
+            if r["kind"] in ("R", "Switch", "Diode"):
+                curve("Circuit energies", f"E {r['name']}", "J", [float("nan") if x is None else float(x["energy"].get(r["name"], 0.0)) for x in rec])
+        for n in net.nodes:
+            curve("Node potentials", f"V {n}", "V", of("V", n))
+        by = {e.name: e for e in net.elements}
+        state = {r["name"]: ([bool(by[r["name"]].is_closed(v)) for v in t] if r["kind"] == "Switch" else
+                             [bool(x is not None and x["on"].get(r["name"], False)) for x in rec] if r["kind"] == "Diode" else None) for r in rows}  # fmt: skip
+        circuit = dict(elements=rows, nodes=["0", *net.nodes], I={k: num(v) for k, v in cur_of.items()}, V={n: num(of("V", n)) for n in net.nodes},
+                       state={k: v for k, v in state.items() if v is not None})  # fmt: skip
+    if quench is not None:
+        curve("Quench", "Hot spot", "K", [s["T_max"] for s in states])
+        for k, w in enumerate(net.windings):
+            curve("Quench", f"R quench {w.name}", "ohm", [s["R_quench"][k] for s in states])
+            curve("Quench", f"Resistive voltage {w.name}", "V", [s["R_quench"][k] * s["Iw"][k] for s in states])
+        curve("Quench", "Joule heat", "W", [sd.length * quench.nim * s["P_joule"].sum() for s in states])
+        curve("Quench energies", "Enthalpy of coil and insulation", "J", [s["H"] for s in states])
+        miits = np.r_[0.0, np.cumsum(0.5 * np.diff(t) * (np.array([s["Iw"][0] for s in states])[1:] ** 2 + np.array([s["Iw"][0] for s in states])[:-1] ** 2))]
+        curve("Quench", "MIITs", "MA\u00b2s", 1e-12 * miits)
+        for k in range(len(quench.heaters)):
+            curve("Quench", f"Heater {k + 1} temperature", "K", [s["T_heaters"][k] for s in states])
+        if quench.heaters:
+            curve("Quench energies", "Heaters", "J", [sd.length * s.get("E_heaters", 0.0) for s in states])
     data = dict(
         title=title if title is not None else coil.title, date=datetime.datetime.now().strftime("%y/%m/%d  %H:%M"),
         note=f"rebco_ai {__version__}, {sd.N} points and {nim - 1} images, {len(states)} times" + (", in the yoke" if sd.iron is not None else ", no iron"),
@@ -250,6 +297,8 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
                   outline=_pack(1e3 * np.array([t_.corners() for t_ in sd.turns]), "<f4")),
         frames=dict(t=[float(v) for v in t], I=[float(v) for v in cur], q=q, curves=curves),
     )  # fmt: skip
+    if circuit is not None:
+        data["circuit"] = circuit
     page = Path(__file__).with_name("viewer.html").read_text()
     path = Path(path)
     path.write_text(page.replace("/*DATA*/null", json.dumps(data).replace("</", "<\\/")))

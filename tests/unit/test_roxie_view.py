@@ -114,3 +114,31 @@ def test_field_quality_of_the_aperture(tmp_path):
     z = (p[k, 0] + 1j * p[k, 1]) / 0.02
     ref = 1e4 * abs(sum(C[n] * z**n for n in range(1, 15))) / abs(C[0])
     assert d["main"] == 1 and abs(err[k] / ref - 1) < 1e-4 and d["cap"] > 0
+
+
+def test_quench_page_with_its_circuit(tmp_path):
+    """The page of a quench run holds the cables' temperatures per time, the hot spot, the MIITs and the quench
+    resistance as curves, and the circuit that ran: every element with its nodes and its current per time, every node's
+    potential, and the switches' states (the dump switch is closed before the detection is validated and open after)."""
+    import json
+    import warnings
+
+    from rebco_ai.circuits import energy_extraction
+    from rebco_ai.em2d.strand_quench import StrandQuench
+    from rebco_ai.roxie import read_coil, write_transient_viewer
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    sd = coil.dynamics(energy_extraction(0.03, None, 8000.0), length=2.0, strands=(1, 6))
+    q = StrandQuench(sd, n_value=30).protect(0.1, validation=0.002, switches=dict(converter_switch=("open", 0.0), dump_switch=("open", 0.0)))
+    out = q.run(np.r_[0, np.geomspace(1e-4, 0.02, 10)], hot={4: 15.0})
+    page = write_transient_viewer(q, out, tmp_path / "q.html", shares=()).read_text()
+    d = json.loads(page.split("const D = ", 1)[1].split(";\n", 1)[0])
+    c, f = d["circuit"], d["frames"]
+    assert [e["kind"] for e in c["elements"]].count("Winding") == 1 and c["nodes"][0] == "0" and set(c["V"]) == set(c["nodes"][1:])
+    assert c["state"]["dump_switch"][0] is True and c["state"]["dump_switch"][-1] is False
+    assert abs(c["I"]["magnet"][0] - 8000.0) < 1e-6 and abs(c["I"]["dump"][-1] / out[-1]["Iw"][0] - 1) < 1e-3  # after the switch the dump carries it
+    names = {x["name"] for x in f["curves"]}
+    assert {"Hot spot", "MIITs", "R quench magnet", "I magnet", "I dump", "V a", "E dump"} <= names and "T" in f["q"] and "pj" in f["q"]
+    assert "function CK()" in page

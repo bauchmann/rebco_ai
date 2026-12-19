@@ -59,7 +59,7 @@
   #panes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   #panes.cols { flex-direction: row; }
   .pane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
-  .pane.xs { touch-action: none; cursor: grab; } .pane.xs.drag { cursor: grabbing; } .pane.gr { cursor: crosshair; touch-action: none; }
+  .pane.ck { cursor: default; } .pane.xs { touch-action: none; cursor: grab; } .pane.xs.drag { cursor: grabbing; } .pane.gr { cursor: crosshair; touch-action: none; }
   .pane.sel::after { content: ""; position: absolute; inset: 0; border: 1px solid #9aa1ab; pointer-events: none; }
   .pane canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .bar { flex: none; background: var(--line); height: 5px; cursor: row-resize; touch-action: none; } #panes.cols .bar { height: auto; width: 5px; cursor: col-resize; }
@@ -610,6 +610,58 @@ function GR() {
   return { S, host, frame, parts, settings };
 }
 
+/* ================================================================ the circuit that ran: every node a rail, every element a rung */
+function CK() {
+  const S = { kind: "ck", name: `Circuit ${PLOTS.filter(p => p.S.kind === "ck").length + 1}`, title: "Circuit", values: true, w: .8 };
+  const host = el("div", { className: "pane ck" }), cc = el("canvas"); host.append(cc);
+  const g = cc.getContext("2d"), X = D.circuit;
+  let W = 0, H = 0, R = 1;
+  const eng = (v, unit) => { if (v === null || !isFinite(v)) return "–"; const a = Math.abs(v); const [f, p] = a >= 1e3 ? [1e-3, "k"] : a >= 1 || a === 0 ? [1, ""] : a >= 1e-3 ? [1e3, "m"] : a >= 1e-6 ? [1e6, "µ"] : [1e9, "n"]; return (v * f).toPrecision(4) + " " + p + unit; };
+  function symbol(kind, x, y, on) {                     /* drawn 46 wide about (x, y), along the rung */
+    g.beginPath();
+    if (kind === "R") { g.moveTo(x - 23, y); for (let i = 0; i < 6; i++) g.lineTo(x - 19 + i * 7.6, y + (i % 2 ? 6 : -6)); g.lineTo(x + 23, y); g.stroke(); }
+    else if (kind === "C") { g.moveTo(x - 23, y); g.lineTo(x - 4, y); g.moveTo(x - 4, y - 10); g.lineTo(x - 4, y + 10); g.moveTo(x + 4, y - 10); g.lineTo(x + 4, y + 10); g.moveTo(x + 4, y); g.lineTo(x + 23, y); g.stroke(); }
+    else if (kind === "L" || kind === "Winding") { g.lineWidth = kind === "Winding" ? 2.4 : 1.2; g.moveTo(x - 23, y); for (let i = 0; i < 4; i++) g.arc(x - 17.25 + i * 11.5, y, 5.75, Math.PI, 0); g.stroke(); g.lineWidth = 1.2; }
+    else if (kind === "V") { g.arc(x, y, 11, 0, 7); g.moveTo(x - 23, y); g.lineTo(x - 11, y); g.moveTo(x + 11, y); g.lineTo(x + 23, y); g.stroke(); g.fillStyle = "#000"; g.font = font(11); g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("+", x - 5, y); g.fillText("–", x + 5, y); }
+    else if (kind === "Switch") { g.moveTo(x - 23, y); g.lineTo(x - 10, y); g.moveTo(x + 10, y); g.lineTo(x + 23, y); g.moveTo(x - 10, y); g.lineTo(x + 10, on ? y : y - 11); g.stroke(); g.beginPath(); g.arc(x - 10, y, 2, 0, 7); g.arc(x + 10, y, 2, 0, 7); g.fill(); }
+    else if (kind === "Diode") { g.moveTo(x - 23, y); g.lineTo(x - 7, y); g.moveTo(x + 7, y); g.lineTo(x + 23, y); g.moveTo(x + 7, y - 9); g.lineTo(x + 7, y + 9); g.stroke(); g.beginPath(); g.moveTo(x - 7, y - 9); g.lineTo(x + 7, y); g.lineTo(x - 7, y + 9); g.closePath(); on ? g.fill() : g.stroke(); }
+  }
+  function frame() {
+    if (!W || !H) return;
+    g.setTransform(R, 0, 0, R, 0, 0); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+    const n = X.nodes.length, m = X.elements.length, l = Math.min(70, .12 * W), r = Math.max(110, Math.min(250, .45 * W)), top = 74, xs = i => l + (W - l - r) * (n > 1 ? i / (n - 1) : 0), dy = Math.max(26, Math.min(54, (H - top - 30) / Math.max(m, 1)));
+    g.fillStyle = BLUE; g.font = font(17); g.textAlign = "left"; g.textBaseline = "alphabetic"; g.fillText(S.title, 22, 27);
+    g.strokeStyle = g.fillStyle = "#000"; g.lineWidth = 1.2;
+    X.nodes.forEach((name, i) => {                      /* the rails */
+      const x = Math.round(xs(i)) + .5; g.beginPath(); g.moveTo(x, top - 8); g.lineTo(x, top + m * dy - dy / 2 + 8); g.stroke();
+      g.font = font(12); g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillText(name === "0" ? "0 (ground)" : name, x, top - 28);
+      if (S.values && name !== "0") { g.font = font(10.5, "normal"); g.fillText(eng(X.V[name][K], "V"), x, top - 14); }
+    });
+    X.elements.forEach((e, k) => {                      /* the rungs: from the rail of n1 to that of n2, the symbol in the middle */
+      const y = Math.round(top + k * dy) + .5, a = xs(X.nodes.indexOf(e.n1)), b = xs(X.nodes.indexOf(e.n2)), x = (a + b) / 2, st = X.state[e.name];
+      g.strokeStyle = g.fillStyle = "#000"; g.lineWidth = 1.2; g.beginPath(); g.moveTo(a, y); g.lineTo(x - 23 * Math.sign(b - a || 1), y); g.moveTo(x + 23 * Math.sign(b - a || 1), y); g.lineTo(b, y); g.stroke();
+      for (const u of [a, b]) { g.beginPath(); g.arc(u, y, 2.6, 0, 7); g.fill(); }
+      symbol(e.kind, x, y, st ? st[K] : false);
+      const i = X.I[e.name] ? X.I[e.name][K] : null, tx = l + (W - l - r) + 26;
+      g.font = font(12); g.textAlign = "left"; g.textBaseline = "middle"; g.fillStyle = "#000"; g.fillText(e.name, tx, y - (S.values ? 7 : 0), 110);
+      g.font = font(10.5, "normal"); g.fillStyle = "#444"; g.fillText(e.value, tx + 112, y - (S.values ? 7 : 0), r - 140);
+      if (S.values && i !== null) {                     /* its current now, counted from n1 to n2, with an arrow that way */
+        g.fillStyle = BLUE; g.font = font(11); g.fillText(eng(i, "A") + (st ? (st[K] ? (e.kind === "Switch" ? "   closed" : "   conducting") : (e.kind === "Switch" ? "   open" : "   blocking")) : ""), tx, y + 8);
+        if (Math.abs(i) > 0) { const d = Math.sign(b - a || 1) * Math.sign(i), ux = x - 36 * Math.sign(b - a || 1); g.beginPath(); g.moveTo(ux + 6 * d, y); g.lineTo(ux - 4 * d, y - 4.5); g.lineTo(ux - 4 * d, y + 4.5); g.closePath(); g.fill(); }
+      }
+    });
+    logo(g, 22, H - 12, 15);
+  }
+  new ResizeObserver(() => { W = host.clientWidth; H = host.clientHeight; R = window.devicePixelRatio || 1; cc.width = Math.round(W * R); cc.height = Math.round(H * R); frame(); }).observe(host);
+  const parts = () => [];
+  function settings(part, box) {
+    box.append(el("h3", { textContent: S.name }), field("Name", textIn(S.name, v => { S.name = v; tree(); tabs(); })), field("Title", textIn(S.title, v => { S.title = v; frame(); })),
+      field("Values", check(S.values, v => { S.values = v; frame(); })), el("div", { className: "rowb" }, button("Save PNG", () => { frame(); save(cc, S.title + "_circuit"); })),
+      el("p", { style: "color: var(--dim); margin: 10px 0 0", textContent: "Every node is a vertical rail, every element a rung from its first node to its second. Currents are counted from the first node to the second; the arrow shows which way the current runs at the time shown. Windings are drawn bold: their voltage comes from the field model." }));
+  }
+  return { S, host, frame, parts, settings };
+}
+
 /* ================================================================ the tree, the settings, the display */
 const field = (label, control) => el("label", { className: "f" }, el("span", { textContent: label, title: label }), control);
 const two = (a, b) => el("div", { className: "two" }, a, b);
@@ -624,7 +676,7 @@ function tree() {
   const box = $("tree"); box.textContent = ""; box.append(el("div", { className: "head", textContent: "Results" }));
   PLOTS.forEach((p, i) => {
     const node = (part, label, on, kid, sw) => {
-      const e = el("div", { className: "node" + (kid ? " kid" : "") + (M.sel[0] === i && M.sel[1] === part ? " on" : "") + (on ? "" : " off"), onclick: () => select(i, part) }, el("span", { className: "mark", textContent: kid ? "" : p.S.kind === "xs" ? "▦" : "∿" }), el("span", { className: "grow", textContent: label }));
+      const e = el("div", { className: "node" + (kid ? " kid" : "") + (M.sel[0] === i && M.sel[1] === part ? " on" : "") + (on ? "" : " off"), onclick: () => select(i, part) }, el("span", { className: "mark", textContent: kid ? "" : p.S.kind === "xs" ? "▦" : p.S.kind === "ck" ? "⏚" : "∿" }), el("span", { className: "grow", textContent: label }));
       if (sw) { const c = check(on, () => { p.toggle(part); tree(); }); c.onclick = ev => ev.stopPropagation(); c.title = "Shown or not"; e.append(c); }
       return e;
     };
@@ -634,6 +686,7 @@ function tree() {
   });
   const add = el("div", { id: "add" }, button("+ Cross-section", () => create(XS)));
   if (T) add.append(button("+ Graph", () => create(GR)));
+  if (D.circuit) add.append(button("+ Circuit", () => create(CK)));
   if (PLOTS.length > 1) add.append(button("Remove", () => { const i = M.sel[0]; PLOTS.splice(i, 1); M.sel = [Math.max(0, i - 1), "plot"]; M.tab = Math.min(M.tab, PLOTS.length - 1); arrange(); }));
   box.append(add);
 }
@@ -688,7 +741,7 @@ if (T) {
   });
 }
 if (D.title) document.title = D.title + " – ROXIEai";
-PLOTS.push(XS()); if (T) PLOTS.push(GR());
+PLOTS.push(XS()); if (T) PLOTS.push(GR()); if (D.circuit) { PLOTS.push(CK()); PLOTS[PLOTS.length - 1].S.on = PLOTS.length < 3; if (M.mode === "rows" && PLOTS.length === 3) { PLOTS[2].S.on = false; } }
 arrange();
 if (T) setK(0); else PLOTS[0].frame();
 </script>
