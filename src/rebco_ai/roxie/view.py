@@ -169,7 +169,47 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_re
     return path
 
 
-def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=(0.0, 0.0), max_frames=160, shares=(1, 3, 5), miits_fields=5):
+def _ground(quench, states, order=None):
+    """(V per cable and state, {winding: peak per state}): the potential to ground along every winding of a quench
+    model's network. A winding starts at its first node's potential and loses each cable's voltage
+    (``StrandQuench.turn_voltages``) in the order the current passes them: ``order[name]`` (modelled cables), else
+    the coil's ``electrical_order`` where it covers the winding, else the cables' own order. A cable's value is the
+    mean of its two ends; where images stand for several cables, the copy furthest from ground. The peak is over
+    every cable end of the winding."""
+    sd, net = quench.sd, quench.sd.net
+    wc = quench.winding[np.unique(quench.cable, return_index=True)[1]]
+    cen = np.array([t.corners().mean(axis=0) for t in sd.turns])
+    seq = {}
+    for k, w in enumerate(net.windings):
+        mine = np.flatnonzero(wc == k)
+        if order is not None and w.name in order:
+            seq[k] = np.asarray(order[w.name], int)
+            continue
+        got = []
+        if hasattr(sd.coil, "electrical_order"):  # the coil's turns, copies included, each found among the modelled cables' images
+            from scipy.spatial import cKDTree
+
+            img = np.concatenate([cen @ np.array([[a, b], [c, d]]).T for a, b, c, d, _ in sd.ops.images.maps])
+            tree = cKDTree(img)
+            for kt in sd.coil.electrical_order()[0]:
+                d, j = tree.query(sd.coil.turns[kt].corners().mean(axis=0))
+                if d < 1e-6 and wc[j % len(cen)] == k:
+                    got.append(j % len(cen))
+        seq[k] = np.array(got if len(got) >= len(mine) else mine, int)
+    V, peak = np.zeros((len(states), quench.nc)), {w.name: np.zeros(len(states)) for w in net.windings}
+    for s in range(1, len(states)):
+        u, rec = quench.turn_voltages(states[s - 1], states[s]), states[s].get("circuit")
+        for k, w in enumerate(net.windings):
+            v0 = 0.0 if rec is None else float(rec["V"].get(w.n1, 0.0))
+            ends = v0 - np.r_[0.0, np.cumsum(u[seq[k]])]
+            mid = 0.5 * (ends[1:] + ends[:-1])
+            for j in np.argsort(np.abs(mid)):  # the copy furthest from ground is written last
+                V[s, seq[k][j]] = mid[j]
+            peak[w.name][s] = np.abs(ends).max()
+    return V, peak
+
+
+def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=(0.0, 0.0), max_frames=160, shares=(1, 3, 5), miits_fields=5, order=None):
     """Write the page for a transient: ``model`` of ``RoxieCoil.dynamics`` or ``RoxieMagnet.dynamics`` and the states
     it stepped through, or an ``em2d.strand_quench.StrandQuench`` and its states. Returns the path.
     With a ``circuits.Network`` the page also has the circuit that ran (every element with its current, every node with
@@ -186,14 +226,21 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
     the relative multipoles b_n, a_n in units of 1e-4 of it (transport current and magnetisation together).
     shares: for these n, what each point (with its images) adds to B_n through its magnetisation and interstrand
     current, as a quantity on the cross-section: which strands make a multipole.
-    max_frames: more states than this are thinned evenly."""
+    max_frames: more states than this are thinned evenly.
+    order: for a quench model with a network, {winding name: its modelled cables in the order the current passes
+    them}, for the voltage to ground on the cross-section and its peak as a curve (``_ground`` says what is taken
+    where it is not given)."""
     from dataclasses import replace
 
     from .. import __version__
 
-    if len(states) > max_frames:
-        states = [states[k] for k in np.unique(np.linspace(0, len(states) - 1, max_frames).round().astype(int))]
     quench = model if hasattr(model, "sd") else None  # an ``em2d.strand_quench.StrandQuench``: its strand model, and more to show
+    ground = _ground(quench, states, order) if quench is not None and getattr(quench.sd, "net", None) is not None else None  # needs every step
+    if len(states) > max_frames:
+        keep = np.unique(np.linspace(0, len(states) - 1, max_frames).round().astype(int))
+        states = [states[k] for k in keep]
+        if ground is not None:
+            ground = ground[0][keep], {k: v[keep] for k, v in ground[1].items()}
     sd = model.sd if quench is not None else model
     coil, net = sd.coil, getattr(sd, "net", None)
     part = replace(coil, turns=sd.turns, primary=len(sd.turns), n={**coil.n, **sd.points})
@@ -231,6 +278,8 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
         Tp = np.array([s["T"][quench.cable] for s in states])
         q = dict(T=scalar("Temperature", "T (K)", Tp, False), **q)
         q["pj"] = scalar("Joule heat", "P-Joule (W/m per cable)", [s["P_joule"][quench.cable] for s in states], False)
+        if ground is not None:
+            q["vg"] = scalar("Voltage to ground", "U-ground (V)", ground[0][:, quench.cable], True)
     if shares:
         hp = [sd.harmonics(s, R_ref, max(shares), origin, per_point=True) for s in states]
         for n in shares:
@@ -300,6 +349,8 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
             curve("Quench", f"R quench {w.name}", "ohm", [s["R_quench"][k] for s in states])
             curve("Quench", f"Resistive voltage {w.name}", "V", [s["R_quench"][k] * s["Iw"][k] for s in states])
         curve("Quench", "Joule heat", "W", [sd.length * quench.nim * s["P_joule"].sum() for s in states])
+        for nm, y in (ground[1] if ground is not None else {}).items():
+            curve("Voltage to ground", f"Peak voltage to ground {nm}", "V", y)
         curve("Quench energies", "Enthalpy of coil and insulation", "J", [s["H"] for s in states])
         miits = np.r_[0.0, np.cumsum(0.5 * np.diff(t) * (np.array([s["Iw"][0] for s in states])[1:] ** 2 + np.array([s["Iw"][0] for s in states])[:-1] ** 2))]
         curve("Quench", "MIITs", "MA\u00b2s", 1e-6 * miits)

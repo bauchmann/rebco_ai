@@ -214,3 +214,13 @@ def test_a_copper_winding_beside_the_coil():
     found = W(s) - W(out[0]) + s["H"] + sum(s["circuit"]["energy"].values())
     assert abs(found / (0.5 * Cap * U0**2) - 1) < 0.02
     assert s["T"][len(coil.turns) :].max() > 20.0 > s["T"][: len(coil.turns)].max() > 4.2  # the wires warm, and the coil a little through the insulation
+    # The voltage to ground: the cables' voltages add up to each winding's terminal voltage of the network (the
+    # resistive part is exact, the inductive shares are scaled to the solver's own rate: 1e-6 asked), and the wires'
+    # peak to ground is the capacitor's voltage when it is closed onto them (1 %).
+    from rebco_ai.roxie.view import _ground
+
+    u = q.turn_voltages(out[k - 1], out[k])
+    V = out[k]["circuit"]["V"]
+    assert abs(u[len(coil.turns) :].sum() / V["e1"] - 1) < 1e-6 and abs(u[: len(coil.turns)].sum() - V["a"]) < 1e-6 * abs(V["e1"])
+    Vg, peak = _ground(q, out)
+    assert Vg.shape == (len(out), q.nc) and abs(peak["esc1"].max() / U0 - 1) < 0.01 and peak["magnet"].max() < 0.1 * U0

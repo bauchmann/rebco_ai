@@ -243,6 +243,23 @@ class StrandQuench:
         P = np.bincount(self.winding, weights=E * Ip, minlength=len(I))
         return self.sd.length * self.nim * P / np.maximum(I * I, 1e-30)
 
+    def turn_voltages(self, st0, st1):
+        """V per modelled cable at the state ``st1`` that followed ``st0``: the drop of the potential along the
+        winding's current over the magnet's length, resistive (its Joule heat over the current) plus inductive (its
+        share of the winding's flux linkage, d/dt). The inductive shares come from the difference of the two states'
+        vector potentials and are scaled so that each winding's sum is the solver's own inductive voltage ``U`` (the
+        difference is first order in time, the solver's rate second). One copy of each cable: its images have the same."""
+        sd, dt = self.sd, st1["t"] - st0["t"]
+        W = np.atleast_2d(sd.weights)
+        Iw, U = np.asarray(st1["Iw"], float), np.atleast_1d(np.asarray(st1["U"], float))
+        wc = self.winding[np.unique(self.cable, return_index=True)[1]]
+        ind = np.bincount(self.cable, weights=(W * (st1["A"] - st0["A"])).sum(axis=0) / dt, minlength=self.nc) * sd.length / self.nim
+        tot = np.bincount(wc, weights=ind, minlength=len(Iw)) * self.nim
+        ind *= np.where(np.abs(tot) > 1e-12 * max(np.abs(U).max(), 1e-30), U / np.where(tot == 0, 1.0, tot), 0.0)[wc]
+        Ic = Iw[wc]
+        res = sd.length * st1["P_joule"] * Ic / np.maximum(Ic * Ic, 1e-30)
+        return res + ind
+
     def heater_power(self, t):
         """W/m^2 of each heater's strip at time t."""
         out = []
