@@ -170,6 +170,65 @@ def test_sheet_with_rows_compressed_gives_the_dense_result():
     assert comp.stats["gmres_failures"] == 0 and comp.stats["gmres"] <= 6 * comp.stats["newton"]
 
 
+def test_gmres_goes_on_from_where_it_stopped():
+    """The Krylov step of the striated sheet when GMRES runs out of iterations (0.119.1, the cable project's
+    request 14: rows= on a cable of 21 layers at the start of a plateau). It goes on for the residual that is left
+    and adds the two corrections; until 0.119.1 it factorised again and started from zero, so the iterations done
+    were lost, and a run in which the preconditioner needs more than m iterations failed on every system. The
+    case: the finite tape of five filaments above with m = 3, where a system needs 3 iterations on average and up to 6. Asked:
+    restarts happen, no failure, and loss and moment are those of m = 200 to 1e-5 (measured 3e-9 and 1e-10; the
+    tolerance of the linear solves is 1e-7 at best). The factorisations: no more than with m = 200 plus one per
+    restart of a factorisation that was not new."""
+    from rebco_ai.em3d import Model3D
+    from rebco_ai.em3d.striated import StriatedSheet
+
+    nf, wf, g, _, _, macro, rows = _five_filaments(periodic=False, L=3e-3, stations=8)
+    Bf = lambda t: np.array([0.0, 0.0, MU0 * KC * np.sin(2 * np.pi * t)])
+    out = []
+    for m in (200, 3):
+        ss = StriatedSheet(Model3D(macro, LAW, compress=dict(tol=1e-8)), TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, rows=rows)
+        ss.krylov["m"] = m
+        ss.run(Bf, 0.25, 0.01)
+        out.append(ss)
+    full, short = out
+    print(short.Q / full.Q - 1, short.moment()[2] / full.moment()[2] - 1, full.stats, short.stats)
+    assert full.stats.get("gmres_restarts", 0) == 0 and short.stats["gmres_restarts"] > 0
+    assert short.stats["gmres_failures"] == 0
+    assert short.Q == pytest.approx(full.Q, rel=1e-5) and short.moment()[2] == pytest.approx(full.moment()[2], rel=1e-5)
+    assert short.stats["factorisations"] <= full.stats["factorisations"] + short.stats["gmres_restarts"]
+
+
+def test_rows_preconditioner_that_is_not_positive_definite():
+    """With rows= the preconditioner's matrix (near inductance minus the rows' 2D potential plus the rows' tangent)
+    was not positive definite on a cable of 21 layers where the rows are inductive, and was then a poor
+    preconditioner (0.119.1, the cable project's request 14). The sheet now tries the Cholesky factorisation with
+    less and less of the potential taken out and keeps the first that goes through; with none that does, the LU of
+    the matrix without the potential. No small case shows the cable's matrix, so this tests the search and its
+    end, not the gain: the finite tape of five filaments with the near inductance replaced by -30 times itself,
+    which no share repairs. Asked: with the true near inductance the whole potential is taken out and the
+    factorisation is a Cholesky one; with the false one the search ends at share 0 with an LU, GMRES still
+    solves every system (measured 305 iterations against 109), and loss and moment are those of the true run to
+    1e-5 (measured 3e-9 and 2e-10: a preconditioner changes the iteration counts, not the solution)."""
+    from rebco_ai.em3d import Model3D
+    from rebco_ai.em3d.striated import StriatedSheet
+
+    nf, wf, g, _, _, macro, rows = _five_filaments(periodic=False, L=3e-3, stations=8)
+    Bf = lambda t: np.array([0.0, 0.0, MU0 * KC * np.sin(2 * np.pi * t)])
+    out = []
+    for scale in (1.0, -30.0):
+        model = Model3D(macro, LAW, compress=dict(tol=1e-8))
+        model.Mn = (scale * model.Mn).tocsr()
+        ss = StriatedSheet(model, TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, rows=rows)
+        ss.run(Bf, 0.25, 0.01)
+        out.append(ss)
+    true, false = out
+    print(false.Q / true.Q - 1, false.moment()[2] / true.moment()[2] - 1, true.stats["gmres"], false.stats["gmres"])
+    assert true.stats["pc_potential_share"] == 1.0 and true._lu[0].kind == "cholesky"
+    assert false.stats["pc_potential_share"] == 0.0 and false._lu[0].kind == "lu"
+    assert false.stats["gmres_failures"] == 0 and false.stats["gmres"] > true.stats["gmres"]
+    assert false.Q == pytest.approx(true.Q, rel=1e-5) and false.moment()[2] == pytest.approx(true.moment()[2], rel=1e-5)
+
+
 def test_rows_refuse_what_they_do_not_hold():
     """Columns that cross from one filament into the next (``edge_columns``' interior columns), groups= beside
     rows=, a TapeCell without rows=: refused with a sentence, not computed wrongly."""

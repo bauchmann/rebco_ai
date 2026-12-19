@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.119.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.119.1"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -609,6 +609,8 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   filament. The filaments of a station are solved together: within 1 % of the resolved tape where the single
   cells are 3 to 20 % off. Kc given, or the model's law with `Kc=None` (0.117.1); no `groups=`, no `index=`. The cells cost 2 to 5 times the single
   cells' (five to ten filaments); the default without `rows=` is unchanged (`KNOWN_ISSUES.md`, 0.117.0).
+  On many layers install CHOLMOD (`rebco_ai[cholmod]`): the preconditioner needs it to stay positive definite on a
+  plateau, and GMRES there still costs about twice what single cells cost (`KNOWN_ISSUES.md`, 0.119.1).
   Not for long STRAIGHT tapes stacked closer than about half a filament's period, with or without `rows=`: 2 to 60 %
   high, or no convergence. Two helical layers are within 2.5 %; three at a field near mu0 Kc are 5 % low, not explained. Tapes side by side: take the columns of `striated.rim_columns(wf, wg, nfil)` (as `columns=`),
   without them 3 % low (`KNOWN_ISSUES.md`, 0.117.2).

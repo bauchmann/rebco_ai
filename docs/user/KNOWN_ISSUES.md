@@ -4,6 +4,71 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.119.1 (`StriatedSheet(rows=)` on a cable of many layers: GMRES failed and factorised on every system at the start of a plateau)
+
+**Reported by the cable project** (its request 14, 2026-12-19): a cable of 21 layers with `rows=`, 17 027 unknowns,
+0.118.0. Where the step fell from 11 s to 1 s at the start of a plateau, ten steps took 9934 s (single cells: 590 s),
+with 72 GMRES failures and 104 factorisations; one first step took 30 Newton iterations and 12 400 GMRES. The ramps
+cost what single cells cost.
+
+**Reproduced** on the same cable at half the resolution along the tapes (21 120 triangles, 8579 unknowns, a ramp of
+four steps to full field and current, then a plateau, `pc_factor=0.5`, BDF2). GMRES per step on a plateau of steps
+of 1 s, old: 88, 152, 279, 491, 644, 1130, 1373, 1591, 2000, 2000, with 5 failures a step at the end and 4 to 5
+factorisations a step. Single cells on the same run: 79, 96, 99.
+
+**What was wrong: three things in the sheet's Krylov step, none of which shows while the preconditioner is good.**
+- *With `rows=` the preconditioner's matrix was not positive definite where the rows are inductive* (a plateau, and
+  there the BDF2 steps above all). It is the near inductance minus the rows' 2D potential, plus the rows' tangent.
+  Not definite, it went to SuperLU and was a poor preconditioner: on a plateau whose step doubles every second
+  step, 290 to 500 GMRES on each second step where the definite matrix of the step before needed 115 to 160. Now the
+  Cholesky factorisation is tried with less and less of the potential taken out (a fifth less each time, from the
+  share that held last time plus a fifth) and the first that goes through is kept: a share of 0.8 was enough on
+  every such step, 178 to 191 GMRES. `stats["pc_potential_share"]` is the last share (1 where nothing had to give).
+  It needs CHOLMOD (`pip install "rebco_ai[cholmod]"`) wherever the matrix is factorised sparse; without it nothing
+  can tell, and the matrix goes to SuperLU as before.
+- *A factorisation was replaced as soon as GMRES needed more than 60 iterations with it.* On this plateau a new one
+  needs more than 60, and each new one was worse than the one before (the point above). So every Newton system paid
+  a factorisation and got a poorer preconditioner. Now a factorisation is replaced when GMRES needs more than 60
+  iterations AND 1.6 times what it needed when it was new (the rule of the compressed 2D and 3D models).
+- *When GMRES ran out of its `krylov["m"]` = 200 iterations it factorised and started again from zero.* The 200
+  iterations were thrown away, also where the factorisation was new and nothing could change. Now it goes on once
+  for the residual that is left, with a new factorisation only if the old one was not of this state
+  (`stats["gmres_restarts"]` counts these; `stats["gmres_failures"]` what is still not solved after it).
+
+Also, with `rows=` the matrix is made symmetric before it is factorised (the rows' tangent and the potential were
+symmetric to a few 1e-4 only), so that it can go to CHOLMOD at all: the same GMRES counts as SuperLU gave.
+
+**Measured, new against old** (the coarse cable above, M5 Pro, 8 threads; the loss equal to the ten digits printed in
+every pair):
+
+| ten plateau steps | GMRES | factorisations | failures |
+|---|---|---|---|
+| steps of 1 s | 1971 against 9748 | 2 against 36 | 0 against 18 |
+| 1, 1, 2, 2, 4, 4, 8, 8, 16, 16 s | 1540 against 2217 | 10 against 25 | 0 against 0 |
+
+The plateau of steps of 1 s took 127 s against 804 s. On the doubling plateau a BDF2 step took 21 to 23 s against 33
+to 48 s; the whole of it was not timed on a quiet machine. On the ramp nothing changes (the same counts).
+
+**What is NOT repaired: with `rows=` GMRES needs about twice the iterations of single cells on a plateau** (45 per
+Newton system against 25 on the coarse cable), and WHY the matrix loses definiteness is not known. What was measured,
+on two to six layers of the same cable:
+- near inductance minus the rows' 2D potential is negative by itself (-5e-7 against +9e-10 on two layers), and the
+  rows' tangent, which holds the rows' own inductance, makes the sum positive. But a single tape stays definite
+  even with NO near inductance, so the margin is lost between tapes, not inside one;
+- the whole inductance in place of the near one, or `pc_factor=2`, gives the same counts where the matrix is definite;
+- the 2D potential left in altogether, or taken out only on the near pattern, is worse where the matrix is definite;
+- the scale of the field rows is not it: factors from 0.01 to 1000 move the count by a tenth;
+- on the dense Jacobian of a plateau step of three layers, what brings 83 to 101 iterations down to 21 is the term by
+  which the rows' MOMENTS answer to the macro currents (through the whole inductance; 3e-4 of the block in norm),
+  with the coupling to the cells' field as a triangular block. Neither alone helps, and with the near inductance in
+  place of the whole one it is 76. No sparse form of it has been found. That would be a new preconditioner
+  (DECISIONS D59), not a setting; it is open.
+
+**For you, with `rows=` on many layers:** install CHOLMOD on the machine that runs the job, and read
+`stats["gmres"] / stats["newton"]`, `stats["factorisations"]`, `stats["gmres_restarts"]`, `stats["factor_kind"]`
+(`CholmodFactor`) and `stats["pc_potential_share"]` in the report. The full cable at 42 240 triangles has not been
+run with this version.
+
 ## 0.119.0 (a positive strand current runs towards +z: the sign of every 3D transport current is turned round)
 
 **Decided by the owner** (2026-12-19, D58). Up to 0.118.0 a positive transport current of an endless strand, or of a
