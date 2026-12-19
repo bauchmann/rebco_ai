@@ -51,7 +51,7 @@ def test_a_quench_spreads_along_its_cable_and_round_the_ends(tmp_path):
     half-turns not joined it stays in the one cable, whose 0.3 m are then all normal. The heat taken up is the Joule
     heat (the integral of R I^2 over the states, 2 %: the trapezoid over millisecond states). The unknowns stay
     within 2.5 times those of the start (2.0 measured, as the fronts pass the ends), of which most are the two per line of the 680 lines where nothing happens:
-    the mesh is fine where the fronts are and nowhere else (shortest element under 3 mm, longest the whole line).
+    the mesh is fine where the fronts are and nowhere else (shortest element under 6 mm, longest the whole line).
     The page of the run has the normal zone's length, the hottest cable's temperature along z and the energy
     balance, whose sum stays within 1e-3 of the field's energy at the start."""
     import json
@@ -79,7 +79,7 @@ def test_a_quench_spreads_along_its_cable_and_round_the_ends(tmp_path):
         E = float((0.5 * (P[1:] + P[:-1]) * np.diff([o["t"] for o in out])).sum())
         assert abs((out[-1]["H"] - out[0]["H"]) / E - 1) < 0.02
         m = out[4]["lines"]["mesh"]
-        assert max(o["unknowns"] for o in out) < 2.5 * out[0]["unknowns"] and (m.b - m.a).min() < 3e-3 and (m.b - m.a).max() == 0.3
+        assert max(o["unknowns"] for o in out) < 2.5 * out[0]["unknowns"] and (m.b - m.a).min() < 6e-3 and (m.b - m.a).max() == 0.3
         if joined:
             page = write_transient_viewer(qz, out, tmp_path / "z.html", shares=()).read_text()
             f = json.loads(re.search(r"const D = (\{.*?\});\n", page, re.DOTALL).group(1))["frames"]

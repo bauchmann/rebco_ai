@@ -457,7 +457,11 @@ class Lines:
             m = alpha[0] * c / dt
             if self.source is not None:
                 s, ds = self.source(t, q["z"], Tc, ln)
-                f, m = f - s, m - ds
+                # For the reference (split) a source that GROWS with the temperature is left out of the operator. The
+                # reference has the capacity over the solution's time scale, not the step's; where the source
+                # outruns that capacity (a thermal runaway) the operator has no equilibrium to describe, turns
+                # indefinite, and gave estimates of 160 tolerances that no refinement could bring down.
+                f, m = f - s, m - (np.minimum(ds, 0.0) if split else ds)
             kap = self.conduct(Tc, ln)
             eps = 1e-6 * np.maximum(np.abs(Tc), 1.0)
             dkap = (self.conduct(Tc + eps, ln) - kap) / eps

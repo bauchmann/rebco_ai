@@ -230,6 +230,24 @@ This is the form both GPU routes need (independent banded blocks, matrix product
 in double precision for the whole step, the Mac Pro's in single precision for the blocks' solves only, with
 state, enthalpy, residual and convergence test in double (section 6c).
 
+**The estimate, a fourth time: thermal runaway.** In the LHC run a heartbeat inside the steps showed estimates
+of up to 160 tolerances that refinement could not reduce, every step using all its passes, from the moment the
+heaters' cables ran away. The reference has the capacity over the solution's time scale, not the step's; where
+the source grows with the temperature faster than that capacity takes up, the operator has no equilibrium to
+describe and turns indefinite. A source's destabilising slope is now left out of the reference's operator (the
+residual keeps it). On the patterned-strip benchmark, normal length (m) at 8.5 / 9 / 9.5 / 10 ms, with the
+block solver:
+
+| tolerance (atol, rtol) | redo | | | | | wall, before -> now |
+|---|---|---|---|---|---|---|
+| 0.05 K, 2 % | 1 | 0.336 | 0.754 | 1.035 | 1.286 | 92 -> 41 s |
+| 0.05 K, 2 % | 3 | 0.333 | 0.751 | 1.034 | 1.293 | 46 -> 15 s |
+| 0.2 K, 5 % | 1 | 0.259 | 0.650 | 1.034 | 1.321 | 26 -> 8 s |
+| 0.2 K, 5 % | 3 | 0.012 | 0.408 | 0.924 | 1.205 | 10 -> 7 s |
+
+The reference row is unchanged to three digits; the default tolerance with redo 3 is now within 1 % of it at a
+sixth of this morning's cost. The benchmark millisecond: 29.1 s at the start of the day, 3.5 s now.
+
 ## 7. Open, and the owner's
 
 - The coil heads: taken as a length of cable with the straight part's field. A lower field there slows the
