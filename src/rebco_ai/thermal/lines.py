@@ -37,10 +37,45 @@ from functools import lru_cache
 
 import numpy as np
 import scipy.sparse as sp
+from numba import njit
 from numpy.polynomial.legendre import leggauss as _leggauss
-from scipy.sparse.linalg import splu
+from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 leggauss = lru_cache(maxsize=None)(_leggauss)
+
+
+@njit(cache=True)
+def _line_blocks(wm, wk, wd, N, dN):
+    """Per piece the element matrix sum_q wm N N^T + wk dN dN^T + wd dN N^T (weights (s, q), functions (s, q, m))."""
+    s, nq, m = N.shape
+    out = np.zeros((s, m, m))
+    for i in range(s):
+        for q in range(nq):
+            a, b, c = wm[i, q], wk[i, q], wd[i, q]
+            for u in range(m):
+                nu, du = N[i, q, u], dN[i, q, u]
+                for v in range(m):
+                    out[i, u, v] += (a * nu + c * du) * N[i, q, v] + b * du * dN[i, q, v]
+    return out
+
+
+@njit(cache=True)
+def _coupling_blocks(w, G, N):
+    """Per piece the matrix sum_q w N_a G_ab N_b^T over the k lines of a coupling: (s, k m, k m)."""
+    s, nq, k, m = N.shape
+    out = np.zeros((s, k * m, k * m))
+    for i in range(s):
+        for q in range(nq):
+            for a in range(k):
+                for b in range(k):
+                    g = w[i, q] * G[i, q, a, b]
+                    if g != 0.0:
+                        for u in range(m):
+                            gu = g * N[i, q, a, u]
+                            if gu != 0.0:
+                                for v in range(m):
+                                    out[i, a * m + u, b * m + v] += gu * N[i, q, b, v]
+    return out
 
 __all__ = ["LineMesh", "Lines", "from_heat_model", "shapes"]
 
@@ -207,6 +242,10 @@ class Lines:
     eager      when a pass refines at all, it refines every element whose estimate exceeds this fraction of the
                tolerance (1: only those over it). Lines that are coupled need refining one after the other, a
                pass each; below 1 saves passes for a few more unknowns
+    redo       a step is solved again on the refined space only where its estimate exceeds this many tolerances;
+               below, the step stands and the next one starts on the refined space (1: every step ends within
+               the tolerance; 3 with ``space`` = 0.2 lets a step stand at 0.6 of the time step's tolerance and
+               saves the second solve of nearly every step while a front runs)
     z_uniform  True: nothing in the laws and the source depends on z itself. A line that is uniform along z and
                coupled to uniform lines only then stays uniform, and the error estimate leaves it out
     source     callable(t, z, T, line) -> (q, dq/dT) in W/m, or None
@@ -221,12 +260,12 @@ class Lines:
     T_floor    the laws are evaluated at max(T, T_floor): a first-order element may undershoot ahead of a steep rise"""
 
     def __init__(self, n_lines, z0, z1, enthalpy, conduct, couplings=(), source=None, links=(), T_ref=0.0, atol=1e-2, rtol=1e-2, p_max=6, h_min=0.0,
-                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=30, max_passes=8, z_uniform=False, leap=0, eager=1.0):  # fmt: skip
+                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0):  # fmt: skip
         self.n_lines, self.z0, self.z1 = int(n_lines), float(z0), float(z1)
         self.enthalpy, self.conduct, self.source = enthalpy, conduct, source
         self.links = [(np.atleast_1d(np.asarray(la, int)), np.atleast_1d(np.asarray(ea, int)), np.atleast_1d(np.asarray(lb, int)), np.atleast_1d(np.asarray(eb, int)), g) for la, ea, lb, eb, g in links]
         self.couplings = [(np.asarray(c[0], int), c[1], len(c) > 2 and c[2] == "mean") for c in couplings]
-        self.z_uniform, self.leap, self.eager = bool(z_uniform), int(leap), float(eager)
+        self.z_uniform, self.leap, self.eager, self.redo = bool(z_uniform), int(leap), float(eager), float(redo)
         self.T_ref, self.atol, self.rtol, self.p_max, self.h_min, self.coarsen, self.T_floor = T_ref, atol, rtol, int(p_max), float(h_min), coarsen, T_floor
         self.space = float(space)
         self.newton_tol, self.max_newton, self.max_passes = newton_tol, max_newton, max_passes
@@ -353,7 +392,8 @@ class Lines:
     def _assemble(self, mesh, coef, t, dt, alpha, terms, split=False):
         """(R, J) of the step: alpha[0] H(T) + sum alpha[k] H(T_old k), over dt, and the rest at the new time.
         split: also the capacity's part of J alone (alpha[0] C / dt)."""
-        lines, coup = terms
+        lines, coup = terms[:2]
+        cache = terms[2] if len(terms) > 2 else {}
         R = np.zeros(mesh.ndof)
         rows, cols, vals, mass = [], [], [], []
         for q in lines:
@@ -374,8 +414,7 @@ class Lines:
             eps = 1e-6 * np.maximum(np.abs(Tc), 1.0)
             dkap = (self.conduct(Tc + eps, ln) - kap) / eps
             np.add.at(R, q["d"], np.einsum("sq,sqm->sm", q["w"] * f, q["N"]) + np.einsum("sq,sqm->sm", q["w"] * kap * dT, q["dN"]))
-            Je = (np.einsum("sq,sqm,sqn->smn", q["w"] * m, q["N"], q["N"]) + np.einsum("sq,sqm,sqn->smn", q["w"] * kap, q["dN"], q["dN"])
-                  + np.einsum("sq,sqm,sqn->smn", q["w"] * dkap * dT, q["dN"], q["N"]))  # fmt: skip
+            Je = _line_blocks(q["w"] * m, q["w"] * kap, q["w"] * dkap * dT, q["N"], q["dN"])
             rows.append(np.repeat(q["d"][:, :, None], q["d"].shape[1], axis=2).ravel())
             cols.append(np.repeat(q["d"][:, None, :], q["d"].shape[1], axis=1).ravel())
             vals.append(Je.ravel())
@@ -398,7 +437,7 @@ class Lines:
                 Tp[:, c] += eps
                 dflux[:, :, :, c] = np.einsum("sqab,sqb->sqa", G(Tp, jq).reshape(s, nq, k, k) - Gv, Tn) / eps.reshape(s, nq, 1)
             np.add.at(R, q["d"], np.einsum("sq,sqa,sqam->sam", q["w"], flux, q["N"]))
-            Je = np.einsum("sq,sqab,sqam,sqbn->sambn", q["w"], Gv + dflux, q["N"], q["N"]).reshape(s, k * m, k * m)
+            Je = _coupling_blocks(q["w"], Gv + dflux, q["N"])
             dd = q["d"].reshape(s, k * m)
             rows.append(np.repeat(dd[:, :, None], k * m, axis=2).ravel())
             cols.append(np.repeat(dd[:, None, :], k * m, axis=1).ravel())
@@ -416,17 +455,34 @@ class Lines:
             rows.append(np.concatenate([i, i, j, j]))
             cols.append(np.concatenate([i, j, i, j]))
             vals.append(np.concatenate([di, dj, -di, -dj]))
-        J = sp.coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(mesh.ndof, mesh.ndof)).tocsc()
+        n = mesh.ndof
+        if "pattern" not in cache:  # where each entry goes in the matrix: the same for every Newton iteration on these terms
+            uk, inv = np.unique(np.concatenate(cols) * n + np.concatenate(rows), return_inverse=True)
+            cache["pattern"] = ((uk % n).astype(np.int32), np.r_[0, np.cumsum(np.bincount(uk // n, minlength=n))].astype(np.int32), inv)
+        indices, indptr, inv = cache["pattern"]
+        J = sp.csc_matrix((np.bincount(inv, weights=np.concatenate(vals), minlength=len(indices)), indices, indptr), shape=(n, n))
         if split:
             n = len(mass)
             return R, J, sp.coo_matrix((np.concatenate(mass), (np.concatenate(rows[:n]), np.concatenate(cols[:n]))), shape=(mesh.ndof, mesh.ndof)).tocsr()
         return R, J
 
     def _newton(self, mesh, coef, t, dt, alpha, terms):
-        coef = coef.copy()
+        """Newton's iteration on one space. The Jacobian is factorised once; the later iterations solve with the new
+        Jacobian by GMRES with that factorisation as preconditioner (a few iterations where the Jacobian has moved
+        little, and a new factorisation where GMRES does not get there)."""
+        coef, lu = coef.copy(), None
         for it in range(self.max_newton):
             R, J = self._assemble(mesh, coef, t, dt, alpha, terms)
-            d = splu(J).solve(-R)
+            d = None
+            if lu is not None:
+                d, info = gmres(J, -R, M=LinearOperator(J.shape, lu.solve), rtol=1e-9, atol=1e-12 * max(1.0, float(np.abs(R).max())), restart=25, maxiter=1)
+                self.stats["gmres"] = self.stats.get("gmres", 0) + 1
+                if info != 0 or not np.all(np.isfinite(d)):
+                    d = None  # the old factorisation no longer serves
+            if d is None:
+                lu = splu(J)
+                d = lu.solve(-R)
+                self.stats["lu"] = self.stats.get("lu", 0) + 1
             if not np.all(np.isfinite(d)):
                 raise RuntimeError("the heat step's Newton iteration left the numbers")
             big = np.abs(d).max()
@@ -488,7 +544,7 @@ class Lines:
         fine = fine.refined(dp=dp)  # the same elements in the same order
         cf = mesh.transfer(coef, fine)
         mask = act if self.z_uniform else None
-        R, J, Jm = self._assemble(fine, cf, t, dt, alpha, (self._line_terms(fine, olds, mask), self._coupling_terms(fine, mask)), split=True)
+        R, J, Jm = self._assemble(fine, cf, t, dt, alpha, (self._line_terms(fine, olds, mask), self._coupling_terms(fine, mask), {}), split=True)
         J = J.tocsr()
         rate = np.abs(coef[: mesh.nv] - olds[0][0].at_vertices(olds[0][1], mesh)) / dt
         rise = np.abs(coef[: mesh.nv] - self.T_ref)
@@ -576,9 +632,13 @@ class Lines:
         cut, cp, dp = self._choose(mesh, fine, ref, np.flatnonzero(need), kids)
         merge = np.zeros(0, int)
         if may_coarsen:
+            # Coarsened is only where the reference itself says the element is finer than needed (it adds less than
+            # ``coarsen`` of the tolerance), and the parent loses as little. By what the parent loses alone, a
+            # step's first pass took out hundreds of unknowns that its next three passes put back.
             low = self.coarsen * tol
+            calm = amp < low
             sib = mesh.siblings()
-            sib = sib[~need[sib] & ~need[sib + 1]]
+            sib = sib[calm[sib] & calm[sib + 1]]
             if len(sib):  # what the parent would lose
                 par = mesh.refined(merge=sib)
                 cpar = mesh.transfer(coef, par)
@@ -590,10 +650,13 @@ class Lines:
             top = np.zeros(mesh.ne)
             hi = mesh.p > 1
             top[hi] = np.abs(coef[mesh.b0[hi] + mesh.p[hi] - 2]) * _LMAX[mesh.p[hi]]
-            drop = hi & ~need & (top < low)
+            drop = hi & calm & (top < low)
             drop[merge], drop[merge + 1] = False, False
             dp = dp - drop.astype(int)
-        worst = float((amp / tol).max())
+        # the largest estimate among the elements that can still be refined: one at the shortest length and the highest
+        # degree is as good as this space gets, and must not send the step round again
+        worst = float(np.where(able, amp / tol, 0.0).max())
+        self.stats["limit"] = max(self.stats.get("limit", 0.0), float(np.where(able, 0.0, amp / tol).max()))
         self._refines = bool(len(cut) or np.any(dp > 0))
         if not (len(cut) or np.any(dp) or len(merge)):
             return None, worst
@@ -632,7 +695,7 @@ class Lines:
             c0 = hist[0][2] if hist[0][1] is mesh else hist[0][1].transfer(hist[0][2], mesh)
             coef = coef + dt / (st["t"] - hist[0][0]) * (coef - c0)
         for k in range(self.max_passes):
-            terms = (self._line_terms(mesh, olds), self._coupling_terms(mesh))
+            terms = (self._line_terms(mesh, olds), self._coupling_terms(mesh), {})
             coef = self._newton(mesh, coef, t1, dt, alpha, terms)
             self.stats["passes"] += 1
             if not adapt:
@@ -640,7 +703,9 @@ class Lines:
             new, worst = self._adapt(mesh, coef, t1, dt, alpha, olds, may_coarsen=k == 0)
             if new is None:
                 break
-            if not self._refines:  # nothing to add, something to drop: the solution stands, and the next step starts on the smaller space
+            if not self._refines or worst <= self.redo:
+                # Nothing to add and something to drop, or the estimate is within ``redo`` tolerances: the solution
+                # stands, and the next step starts on the new space.
                 later = new
                 break
             mesh, coef = new, mesh.transfer(coef, new)
