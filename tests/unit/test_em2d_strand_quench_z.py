@@ -82,7 +82,7 @@ def test_a_quench_spreads_along_its_cable_and_round_the_ends(tmp_path):
         assert max(o["unknowns"] for o in out) < 2.5 * out[0]["unknowns"] and (m.b - m.a).min() < 3e-3 and (m.b - m.a).max() == 0.3
         if joined:
             page = write_transient_viewer(qz, out, tmp_path / "z.html", shares=()).read_text()
-            f = json.loads(re.search(r"const D = (\{.*?\});\n", page, re.S).group(1))["frames"]
+            f = json.loads(re.search(r"const D = (\{.*?\});\n", page, re.DOTALL).group(1))["frames"]
             by = {c["name"]: c for c in f["curves"]}
             assert {"Normal zone, all cables", "Sum (should stay)", "Field of the coil", "Heat in the coil"} <= set(by)
             assert sum(c["group"] == "Temperature along the hottest cable" for c in f["curves"]) == 7 and max(by["t = 7.0 ms"]["y"]) > 20.0
