@@ -1,0 +1,125 @@
+"""Heat on coupled lines with an h-p mesh per line (``thermal.lines``): the space, the competition between cutting
+and raising the degree, heat conservation, lines with different meshes."""
+
+import numpy as np
+
+from rebco_ai.thermal.lines import LineMesh, Lines, shapes
+
+ONE = lambda T, ln: (T, np.ones_like(T))  # enthalpy of a unit capacity
+K1 = lambda T, ln: np.ones_like(T)
+
+
+def test_the_lobatto_functions_and_a_transfer_that_loses_nothing():
+    """The bubbles vanish at the ends and their derivatives are orthonormal (1e-13). A field carried to a mesh that
+    holds it (elements cut, degrees raised) is the same function (1e-13); carried back to the parent mesh it is the
+    field again, because the parent held it."""
+    x, w = np.polynomial.legendre.leggauss(12)
+    dN = shapes(x, 8)[1]
+    assert np.abs(shapes(np.array([-1.0, 1.0]), 8)[0][2:]).max() < 1e-14
+    assert np.abs((dN[2:, None, :] * dN[None, 2:, :] * w).sum(axis=2) - np.eye(7)).max() < 1e-13
+    m = LineMesh.uniform(3, 0.0, 2.0, n=2, p=4)
+    c = np.random.default_rng(1).normal(size=m.ndof)
+    fine = m.refined(cut=[0, 3], dp=np.array([0, 1, 0, 0, 2, 0]))
+    z = np.linspace(0.0, 2.0, 41)
+    ln = np.repeat(np.arange(3), len(z))
+    zz = np.tile(z, 3)
+    cf = m.transfer(c, fine)
+    assert fine.ndof > m.ndof and np.abs(fine.eval(cf, ln, zz) - m.eval(c, ln, zz)).max() < 1e-13
+    back = fine.refined(merge=fine.siblings(), dp=-np.array([0, 0, 1, 0, 0, 0, 2, 0]))
+    assert np.array_equal(back.p, m.p) and np.abs(back.eval(fine.transfer(cf, back), ln, zz) - m.eval(c, ln, zz)).max() < 1e-12
+
+
+def test_a_smooth_field_gets_degree_and_a_kink_gets_cuts():
+    """u_t = u_zz + q on (0, 1), adiabatic ends, to its steady shape. With q = cos(pi z) scaled so that u -> cos(pi z)
+    the scheme raises the degree: every element has degree 3 or more, 25 unknowns in all, and the error is below the
+    tolerance (1e-4 asked of the space; 1.2e-5 found), where h alone needs more than three times the unknowns. (The
+    first, short steps cut the two elements twice; a mesh of two elements of degree 6 would do with 13, and the
+    scheme does not find it: it merges siblings only into a parent of their own degree.) With a source that jumps at
+    z = 0.37 the field's second derivative jumps there: the shortest elements are the ones at the jump, and they are
+    at least 8 times shorter than the longest."""
+    kw = dict(atol=1e-4, rtol=0.0, p_max=8)
+    L = Lines(1, 0.0, 1.0, ONE, K1, source=lambda t, z, T, ln: (np.pi**2 * np.cos(np.pi * z), np.zeros_like(T)), **kw)
+    st = L.run(L.start(0.0, n=2), 3.0, 1e-3, order=1, dt_max=0.5)
+    m = st["mesh"]
+    z = np.linspace(0, 1, 201)
+    assert m.p.min() >= 3 and m.ndof <= 25 and np.abs(m.eval(st["coef"], 0, z) - np.cos(np.pi * z)).max() < 1e-4
+    L1 = Lines(1, 0.0, 1.0, ONE, K1, source=lambda t, z, T, ln: (np.pi**2 * np.cos(np.pi * z), np.zeros_like(T)), atol=1e-4, rtol=0.0, p_max=1)
+    assert L1.run(L1.start(0.0, n=2), 3.0, 1e-3, order=1, dt_max=0.5)["mesh"].ndof > 3 * m.ndof
+    jump = lambda t, z, T, ln: (np.where(z < 0.37, 63.0, -37.0), np.zeros_like(T))  # mean zero: a steady state exists
+    L = Lines(1, 0.0, 1.0, ONE, K1, source=jump, **kw)
+    st = L.run(L.start(0.0, n=2), 3.0, 1e-3, order=1, dt_max=0.5)
+    m = st["mesh"]
+    h = m.b - m.a
+    at = np.flatnonzero((m.a <= 0.37) & (m.b >= 0.37))
+    assert h[at].min() == h.min() and h.max() >= 8 * h.min()
+
+
+def test_a_travelling_front_is_followed():
+    """The bistable equation u_t = u_zz + u (1 - u)(u - a) has the front u = 1 / (1 + exp((z - z0 - c t) / sqrt 2))
+    with c = (1 - 2a) / sqrt 2. From t = 0 to 60 on (0, 100), a = 1/4, tolerance 1e-4: the front has run 21.2 and
+    is found within 0.03 of where it should be (0.02 measured, h-p and h-only alike), and the unknowns stay few:
+    with h alone the mesh that was fine where the front started is coarse there at the end, and the shortest
+    element lies at the front. h-p needs a seventh of the unknowns of h alone for the same error (49 against 343 at the end)."""
+    a = 0.25
+    c = (1 - 2 * a) / np.sqrt(2)
+    ex = lambda z, t: 1 / (1 + np.exp((z - 20 - c * t) / np.sqrt(2)))
+    src = lambda t, z, T, ln: (T * (1 - T) * (T - a), 2 * T - 3 * T * T - a + 2 * a * T)
+    n = {}
+    for p_max in (1, 6):
+        L = Lines(1, 0.0, 100.0, ONE, K1, source=src, atol=1e-4, rtol=0.0, p_max=p_max)
+        st = L.fit(L.start(lambda z, ln: ex(z, 0.0), n=4), lambda z, ln: ex(z, 0.0))
+        st = L.run(st, 60.0, 0.01)
+        m = st["mesh"]
+        z = np.linspace(0, 100, 4001)
+        u = m.eval(st["coef"], 0, z)
+        front = np.interp(0.5, u[::-1], z[::-1])
+        assert abs(front - (20 + 60 * c)) < 0.03 and np.abs(u - ex(z, 60.0)).max() < 5e-3
+        k = (m.b - m.a).argmin()
+        at_start, at_front = m.locate(np.array([0, 0]), np.array([20.0, front]))
+        assert p_max > 1 or (m.a[k] - 8 < front < m.b[k] + 8 and (m.b - m.a)[at_start] >= 2 * (m.b - m.a)[at_front])
+        n[p_max] = m.ndof
+    assert n[6] < 0.2 * n[1] and n[1] < 400
+
+
+def test_heat_is_conserved_through_every_change_of_mesh():
+    """Capacity T^3 (enthalpy T^4 / 4), conductance 1 + T, a hot bump that spreads between adiabatic ends: the mesh
+    is refined and coarsened on the way (both happen), and the heat stays what it was to 1e-6 (the quadrature of the
+    enthalpy; 2e-8 measured). Two lines with ends linked by a large conductance and a bump on the first: the heat
+    crosses the link and the sum is kept alike."""
+    enth = lambda T, ln: (0.25 * T**4, T**3)
+    bump = lambda z, ln: 2.0 + 6.0 * np.exp(-(((z - 0.85) / 0.03) ** 2)) * (ln == 0)
+    for links in ((), [(0, 1, 1, 0, lambda Ta, Tb: 50.0)]):
+        L = Lines(2 if links else 1, 0.0, 1.0, enth, lambda T, ln: 1.0 + T, links=links, T_ref=2.0, atol=1e-3, rtol=1e-3, p_max=5)
+        st = L.fit(L.start(bump, n=4), bump)
+        H0, n0, seen = L.heat(st), st["mesh"].ndof, []
+        st = L.run(st, 0.02, 1e-6, record=lambda s: seen.append(s["mesh"].ndof))
+        assert max(seen) > n0 > 0 and seen[-1] < 0.6 * max(seen)
+        assert abs(L.heat(st) / H0 - 1) < 1e-6
+        if links:
+            m = st["mesh"]
+            assert m.eval(st["coef"], 1, 0.02) > 2.05
+
+
+def test_lines_with_different_meshes_exchange_heat():
+    """Three lines coupled in a chain by a conductance that grows with the temperature, a source on a short piece of
+    the first. Each line gets the mesh it needs (the first the most unknowns, the third the fewest), and the result
+    agrees with the same problem on one fine mesh shared by all (400 elements of degree 2, no adaptivity) to 0.05 K
+    of a rise of 10 K (0.024 measured with a tolerance of 2 mK per step in space and time: the steps' errors add up).
+    Without the source the coupled lines keep their heat (1e-9)."""
+    G = lambda T, j: (0.5 + 0.1 * T.mean(axis=1))[:, None, None] * np.array([[1.0, -1.0], [-1.0, 1.0]]) * 40.0
+    src = lambda t, z, T, ln: (np.where((ln == 0) & (np.abs(z - 0.5) < 0.05), 400.0, 0.0), np.zeros_like(T))
+    kw = dict(couplings=[(np.array([[0, 1], [1, 2]]), G)], T_ref=1.0)
+    L = Lines(3, 0.0, 1.0, ONE, lambda T, ln: 0.02 * np.ones_like(T), source=src, atol=2e-3, rtol=0.0, p_max=6, **kw)
+    st = L.run(L.start(1.0, n=2), 0.05, 1e-4)
+    m = st["mesh"]
+    n = [m.first[k + 1] - m.first[k] + (m.p[m.first[k] : m.first[k + 1]] - 1).sum() for k in range(3)]
+    assert n[0] > n[1] > n[2]
+    R = Lines(3, 0.0, 1.0, ONE, lambda T, ln: 0.02 * np.ones_like(T), source=src, atol=1e-5, rtol=0.0, **kw)
+    ref = R.run(R.start(1.0, n=400, p=2), 0.05, 1e-4, adapt=False)
+    z = np.tile(np.linspace(0, 1, 301), 3)
+    ln = np.repeat(np.arange(3), 301)
+    assert np.abs(m.eval(st["coef"], ln, z) - ref["mesh"].eval(ref["coef"], ln, z)).max() < 0.05
+    Q = Lines(3, 0.0, 1.0, ONE, lambda T, ln: 0.02 * np.ones_like(T), atol=2e-3, rtol=0.0, **kw)
+    s0 = Q.fit(Q.start(lambda z, ln: 1.0 + (ln == 0) * np.exp(-(((z - 0.5) / 0.05) ** 2)), n=4), lambda z, ln: 1.0 + (ln == 0) * np.exp(-(((z - 0.5) / 0.05) ** 2)))
+    s1 = Q.run(s0, 0.02, 1e-4)
+    assert abs(Q.heat(s1) / Q.heat(s0) - 1) < 1e-9
