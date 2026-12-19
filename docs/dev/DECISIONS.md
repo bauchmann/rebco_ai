@@ -1033,3 +1033,21 @@ want clustered post-processing".
   approximating it: macro columns that cross from one filament into the next (`edge_columns`' interior
   columns), and the model's Kc(B) law (a given Kc only). Both are extensions, not changes of what is built.
   (The law was added in 0.117.1, asked by the cable project the same day.)
+
+## D58. A positive strand current runs towards +z, along the strand's direction (2026-12-19, the owner)
+
+- **The owner's words:** "positive current should go in +z-direction, no worries about changing cases".
+- **What was there.** On every endless strand of `em3d` a positive transport current ran AGAINST the strand's
+  direction: towards -y on `rect_mesh(periodic=True)`, towards -z on the helical, stacked, Roebel and transposed
+  cables of `em3d.cables` (measured on each, 2026-12-19). Inherited from the research code, never written down
+  before 0.118.0, and found when the cable project compared a cable's field with a wire's.
+- **Why it was asked and not just done.** Turning it round changes the sign of the current and of its field in
+  every existing 3D run with a transport current (D46: a default that changes published results is the owner's).
+- **Built as (0.119.0).** One place, the mesh: a terminal's current I is the stream function T = -I on the
+  strand's second edge (it was +I), and the shares of joined strands likewise. With K = grad T x n a positive
+  current then runs along n x a, a pointing across the strand from its rim to its terminal. No generator and no
+  model code changes; currents, strand currents and voltages keep their meaning (V I is still the power fed in).
+- **What changes for a run:** a run with `currents=I` is the run of 0.118.0 with `-I`. Alone, or with a field that
+  has no preferred sense along the strand, the loss is the same. With a field ALONG a helical cable, a field
+  gradient, a source coil in the same circuit or a neighbouring conductor, the two differ, and the new one is
+  what the sign says.

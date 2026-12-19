@@ -1804,6 +1804,10 @@ columns and groups (three frequencies, 360 steps each) 146 s on an M5 Pro, 141 s
 steps: 0.1 s on an M5 Pro after compilation (2.8 s the first time); the 2D solver on the same case 0.2 to 0.3 s.
 There is no old code to compare with.
 
+**0.119.0** (the sign of a strand's current, D58): one sign in the mesh's map from unknowns to nodes; the same
+operators and the same number of unknowns, so no change of cost is expected; not timed apart (the unit suite ran
+in 896 s on one thread of an M5 Pro with the change, as before it).
+
 **0.118.0** (left-handed tapes numbered from the other edge): the same mesh size and operators, so no change of cost
 is expected; not timed apart (the two two-layer reference tests ran in 127 s together on two threads of a loaded
 machine). The timing of 2026-11-27 for two layers of opposite helicity against the research code is of the faulty case

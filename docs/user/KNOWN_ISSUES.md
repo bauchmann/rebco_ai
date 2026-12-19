@@ -4,6 +4,40 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.119.0 (a positive strand current runs towards +z: the sign of every 3D transport current is turned round)
+
+**Decided by the owner** (2026-12-19, D58). Up to 0.118.0 a positive transport current of an endless strand, or of a
+strip with open ends, ran AGAINST the strand's direction: towards -y on `rect_mesh(periodic=True)` and
+`rect_mesh(open_ends=True)`, towards -z on the helical, stacked, Roebel and transposed cables of `em3d.cables`
+(measured on each). It now runs ALONG it: towards +y, towards +z, along `info["direction"]`.
+
+**What changes for you: `currents=I` in 0.119.0 is `currents=-I` in 0.118.0.** That is all of it.
+- The current density, the stream function `T` in the records and the field of the transport current change sign.
+- `I` in the records, `terminal_currents`, `strand_currents` and `V` keep their meaning: what was asked for, each
+  strand's share of it with the same sign, and the voltage whose product with `I` is the power fed in.
+- **A loss does not change** where nothing else gives the strand a sense: a current alone, or with a field across the
+  cable. Checked: every unit test that pins a loss with transport current passes unchanged, and so do the five
+  reference tests of the striated sheet, two of them helical layers with current in a field across.
+- **A result does change** where something else has a sense along the strand, because the current is now the other way
+  against it: a field ALONG a helical cable (it adds to one layer's own axial field and subtracts from the next), a
+  field gradient, a neighbouring conductor or source coil with its own current, an electrode-fed part of the same
+  model, a network that puts a strand in series with something else. Those runs are not wrong in 0.118.0, they are of
+  the opposite current; rerun them, or turn the sign of what you compared with.
+- Electrodes are as they were (current in at the driven electrode, out at the ground). A strip fed through a terminal
+  and the same strip fed from an electrode at y = 0 to one at y = L now carry the same current density, sign included
+  (a unit test; they were opposite).
+
+**Where the sign lives.** In the mesh, one place: a strand's current I is the stream function T = -I on its second
+edge (it was +I). With K = grad T x n a positive current runs along n x a, a pointing across the strand from its rim
+to its terminal. For a mesh of your own (`SurfaceMesh(merge=)`): the rim is the boundary loop of largest extent, the
+first of equals, and `model.K(x)` shows the direction.
+
+**Against the research code** (`surfT`, `corcN`): its positive current is ours negative. The comparison tests feed
+ours the reversed current and still agree to 1e-7.
+
+**A state `x` kept from 0.118.0** with a transport current holds the current in the old sense: do not continue a run
+from it with 0.119.0; start again.
+
 ## 0.118.0 (layers of opposite hand carried the transport current in opposite directions: joined, the cable had NO net current)
 
 **Found by the cable project** (2026-12-19). `cables.helical_tapes(helicity=-1)`, and with it every second layer of
@@ -43,9 +77,9 @@ the layers' axial currents, their sum and the field outside for the five cases o
 **It is not the three-layer gap of 0.117.2.** With the current the right way the sheet with rows is 3.65 % low against the
 resolved model on three layers (constant Kc; 3.8 % before). That stays open.
 
-**The sign, unchanged and now written down:** a POSITIVE strand current runs towards -z, AGAINST `info["direction"]`
-(one hand always did). It matters when the cable's field is added to another. Turning it round would change the sign
-of every existing run's current and field, so it is left for the owner to decide.
+**The sign, unchanged in this version and written down:** a POSITIVE strand current runs towards -z, AGAINST
+`info["direction"]` (one hand always did). It matters when the cable's field is added to another. Turned round in
+0.119.0, by the owner's decision (D58).
 
 ## 0.117.2 (no threaded BLAS inside the striated sheet's parallel loops; what close neighbours do to the sheet; `rim_columns`)
 
@@ -3194,7 +3228,8 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
 - **Strips with open ends**: `rect_mesh(..., open_ends=True)` (or `SurfaceMesh(open_ends=)`) lets the current
   through the two end edges; the long edges are the rim and a terminal, as on an endless strip, and
   `run(currents=)` feeds it. No psi, no V: a quarter of the unknowns of two electrodes. A positive terminal
-  current flows towards -y on a sheet with normal +z (T rises from the rim to the terminal). Against
+  current flows towards -y on a sheet with normal +z (T rises from the rim to the terminal; towards +y since
+  0.119.0). Against
   electrodes on a superconducting strip: voltage 2e-4, energy 1e-4, loss 0.3 % (the two feeds differ within
   a few elements of the ends). **This closes the gap of 0.37.0 on the normal-zone case**: 723 unknowns
   instead of 3117, 1.5 s instead of 2.7 s (research code 2.0 s), the same front to all digits.

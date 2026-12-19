@@ -10,8 +10,8 @@ is a circle of radius R or a stadium (two half circles joined by flats of length
 After S_p = sqrt(pitch^2 + perimeter^2) along the tape it is back at the same place on the perimeter, one pitch
 further along z. The mesh covers ``npitch`` pitches; its nodes at the end are identified with those at the start
 (a seam), so that with ``linalg.hmat_point.periodic_images(info["period"], K, axis=2)`` the model is the endless
-cable. Each tape is then a sheet with two edges: one is its rim (T = 0), the other a terminal whose value is the
-tape's transport current (zero unless driven).
+cable. Each tape is then a sheet with two edges: one is its rim (T = 0), the other the terminal of the tape's
+transport current (zero unless driven; positive towards +z in every generator of this module, 0.119.0).
 
 Across a tape: filaments and grooves, each with its own node lines. Regions: 0 the filaments, 1 the grooves (give
 the grooves an ohmic law for a copper-plated striated tape, or the filaments' law for a tape that is not
@@ -78,7 +78,7 @@ def helical_tapes(R, pitch, ntape, nfil, wf, wg, cf=6, cg=1, ns=48, npitch=1, br
     the tape per pitch. bridges: None, or per tape a list of (s_start, length) along the tape. helicity -1:
     the mirror image (y -> -y), its nodes numbered from the other edge of the tape so that the normals still point
     outwards and a strand current of one sign runs the same way along z in both hands (0.118.0). The sign: a POSITIVE
-    strand current runs AGAINST ``direction``, towards -z (as the research code's; not changed).
+    strand current runs ALONG ``direction``, towards +z (0.119.0, D58; the other way up to 0.118.0 and in the research code).
     regions: "material" (0: filaments and bridges, 1: grooves, the same for every tape) or "tape" (tape k has the
     regions 2 k and 2 k + 1): a contact is between two REGIONS, so a contact between two tapes needs the second
     (``contacts=[dict(regions=(2 * i + a, 2 * j + b), ...) for a in (0, 1) for b in (0, 1)]``), and every region its law.

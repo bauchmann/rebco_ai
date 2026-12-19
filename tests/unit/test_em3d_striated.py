@@ -530,7 +530,7 @@ def test_transport_current_runs_and_how_far_it_is_off():
     ss.run(Bf, 1.0, 0.01, currents=cur)
     Tr = ref["T"][: 9 * nf + 1]
     grooves = np.array([Tr[0]] + [0.5 * (Tr[9 * k - 1] + Tr[9 * k]) for k in range(1, nf)] + [Tr[9 * nf - 1]])
-    Im, Ir = np.diff((mm.Q @ ss.x)[: nf + 1]), np.diff(grooves)
+    Im, Ir = -np.diff((mm.Q @ ss.x)[: nf + 1]), -np.diff(grooves)  # T falls across the tape for a positive current (0.119.0, D58)
     assert Im.sum() == pytest.approx(cur(1.0)[0], rel=1e-9) and Ir.sum() == pytest.approx(cur(1.0)[0], rel=1e-9)
     assert np.abs(Im - Ir).max() < 0.06 * Ir.max()
     assert 1.0 < ss.Q / ref["Q"] < 1.3

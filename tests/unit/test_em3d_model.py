@@ -215,7 +215,7 @@ def test_periodic_cell_is_the_strip_written_out():
     x = np.random.default_rng(0).normal(size=cell.ndof)
     Tc = (cell.Q @ x).reshape(ny + 1, 7)
     np.testing.assert_allclose(Tc[0], Tc[-1])  # the seam: one value at both ends of the period
-    assert np.all(Tc[:, 0] == 0.0) and np.all(Tc[:, -1] == x[-1])  # rim, and the terminal's current
+    assert np.all(Tc[:, 0] == 0.0) and np.all(Tc[:, -1] == -x[-1])  # rim, and the terminal: T = -I (0.119.0, D58)
     yc = (operators.inductance_dense(cell, Pc) @ Tc.ravel()).reshape(ny + 1, 7)
     yc[0] += yc[-1]  # the seam node's test function has a half on either side
     Tl = np.vstack([Tc[:-1]] * (2 * K + 1) + [Tc[-1:]]).ravel()
@@ -244,10 +244,11 @@ def test_endless_strip_against_the_2d_solver():
         assert r3["Q"] / L == pytest.approx(r2["Q"], rel=0.02) and r3["I"][0] == pytest.approx(cur(r3["t"])[0])
         assert r3["Wsrc"] + r3["Wext"] == pytest.approx(r3["Q"] + r3["W"] + r3["Dnum"], rel=1e-9)
     assert o3[0]["V"][0] > 0.0 and o3[1]["V"][0] < 0.2 * o3[0]["V"][0]  # the voltage of the ramp is inductive
-    # the current flows along (grad T) x n = -y for T rising with x, and spreads from the edges inwards
+    # a positive current flows towards +y (T = -I on the terminal, falling with x: (grad T) x n = +y; 0.119.0, D58;
+    # towards -y before), and spreads from the edges inwards
     K3 = m3.mesh.current_density(o3[0]["T"])
     # (the triangles' diagonals alternate, so the mesh is not the same at every y: 1 % of Kc flows across)
-    assert np.all(K3[:, 1] <= 1e-9 * Kc) and np.abs(K3[:, 0]).max() < 0.02 * Kc and m3.terminal_currents(o3[0]["x"])[0] == pytest.approx(64.0)
+    assert np.all(K3[:, 1] >= -1e-9 * Kc) and K3[:, 1].max() > 0.5 * Kc and np.abs(K3[:, 0]).max() < 0.02 * Kc and m3.terminal_currents(o3[0]["x"])[0] == pytest.approx(64.0)
     o3b = m3.run(lambda t: np.array([0.0, 0.0, 0.03 * min(t, 1.0)]), 1.0, record=[1.0], dt_max=0.02, scheme="euler")[-1]
     assert o3b["Q"] / L == pytest.approx(o2b["Q"], rel=0.01) and abs(o3b["I"][0]) == 0.0
     # the moment per length of an endless strip is int T dx: the periodic formula has all of it, 1/2 int r x K half
