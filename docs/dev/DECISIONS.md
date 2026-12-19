@@ -1051,3 +1051,15 @@ want clustered post-processing".
   has no preferred sense along the strand, the loss is the same. With a field ALONG a helical cable, a field
   gradient, a source coil in the same circuit or a neighbouring conductor, the two differ, and the new one is
   what the sign says.
+
+## D59. No parallel algorithm where an existing one can be extended (2026-12-19, the owner, through the coordinating session)
+
+- **The rule, as relayed:** do not add a parallel algorithm where an existing one can be extended.
+- **Why.** Later, once the 2D electromagnetism with 3D thermal quench of the low-temperature branch is stable and
+  fast, the owner wants ONE code for low- and high-temperature superconductors, with little duplication and a clear
+  recipe of which solver, preconditioner and time stepper is used in which situation and why. That reorganisation is
+  NOT started now, and nothing already built is removed or reworked for it.
+- **What it means for a change here.** Before adding a time stepper, a nonlinear solver, a linear solver or a
+  preconditioner: check whether an existing one can be extended or reused, and prefer that. Where a new one is
+  really needed, write down (here or in the design note) why the existing ones do not serve and in which situation
+  the new one is to be used.
