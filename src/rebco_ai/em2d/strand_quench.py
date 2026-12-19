@@ -289,21 +289,24 @@ class StrandQuench:
             for b in self.heat.blocks[: self.n_cable_blocks]:  # the copper's conductivity sees the field
                 b.B = (np.bincount(self.cable, weights=Bm * self.share, minlength=nc) / np.bincount(self.cable, weights=self.share, minlength=nc))[b.el[:, 0] // 4]
 
-            def source(Tn, Iw=Iw, Bm=Bm, loss=loss):  # a cable's heat to its four nodes by their shares of its volume
-                Tc = self.cable_T(Tn)
-                P = self.joule(Iw, Tc, Bm)
-                h = 1e-4 * np.maximum(Tc, 1.0)
-                dP = (self.joule(Iw, Tc + h, Bm) - P) / h
+            def source(Tn, Iw=Iw, Bm=Bm, loss=loss):
+                # A cable's heat goes to its four nodes by their shares of its volume. Each node takes the Joule heat the
+                # cable would have at THAT node's temperature: the nodes of a cable are within millikelvins of each other
+                # (its copper), and the source is then a function of each node's own temperature, with an exact
+                # diagonal slope. With the heat of the cable's mean temperature the slope has terms between the nodes,
+                # which the heat model's Newton does not get, and at the onset of a quench it then does not converge.
+                Tq = Tn[: 4 * nc].reshape(nc, 4)
+                h = 1e-4 * np.maximum(Tq, 1.0)
                 q, dq = np.zeros(self.heat.N), np.zeros(self.heat.N)
-                q[: 4 * nc], dq[: 4 * nc] = ((P + loss)[:, None] * self.node_share).ravel(), (dP[:, None] * self.node_share).ravel()  # the slope as if the cable's nodes moved together: they nearly do
+                P = np.column_stack([self.joule(Iw, Tq[:, k], Bm) for k in range(4)])
+                dP = (np.column_stack([self.joule(Iw, Tq[:, k] + h[:, k], Bm) for k in range(4)]) - P) / h
+                q[: 4 * nc], dq[: 4 * nc] = ((P + loss[:, None]) * self.node_share).ravel(), (dP * self.node_share).ravel()
                 return q, dq
 
             F = np.zeros(self.heat.N)
             for h, pw in zip(self.heaters, self.heater_power(t1), strict=True):
                 F[: len(h["share"])] += pw * h["share"]
-            Tn, info = self.heat.step(st["Tn"], dt, F=F, qfun=source, commit=False, prev=st.get("heat_prev") if order == 2 else None)
-            if not info["ok"]:
-                raise RuntimeError(f"the heat step did not converge at t = {t1:g} s")
+            Tn = self._heat(st["Tn"], dt, F, source, st.get("heat_prev") if order == 2 else None, t1)
             Tc = self.cable_T(Tn)
             self.stats["iterations"] += 1
             done = np.abs(Tc - T).max() <= self.tol * Tc.max()
@@ -317,6 +320,35 @@ class StrandQuench:
         # the heaters' energy per metre of magnet, all copies (trapezoid)
         new["E_heaters"] = st.get("E_heaters", 0.0) + 0.5 * dt * self.nim * float(sum(h["width"] * (a + b) for h, a, b in zip(self.heaters, self.heater_power(st["t"]), self.heater_power(t1), strict=True)))
         return new
+
+    def _heat(self, Tn, dt, F, source, prev, t1):
+        """The heat step over dt. Implicit in everything where that converges (second order with ``prev``). Where it
+        does not, it is the onset of a quench: the Joule heat of a cable rises from nothing to all within a kelvin
+        or two, the implicit balance over the step then has a fold (the heat grows faster with temperature than the
+        heat capacity over the step takes up) and Newton has nothing to converge to near the old state. The step
+        is then made in sub-steps with the Joule heat of each sub-step's START (conduction and heat capacities stay
+        implicit), short enough that no node moves by more than 0.5 K + 5 % in one: a growing heat source is not
+        a stability problem for an explicit source, only an accuracy one, which the limit on the rise controls.
+        Only the heat is sub-stepped; currents and fields are the field step's. ``stats["heat_substeps"]`` counts."""
+        T1, info = self.heat.step(Tn, dt, F=F, qfun=source, commit=False, prev=prev, maxit=15)
+        if info["ok"]:
+            return T1
+        T, t, h = Tn, 0.0, 0.25 * dt
+        while t < dt * (1.0 - 1e-12):
+            h = min(h, dt - t)
+            q0 = source(T)[0]
+            Ta, info = self.heat.step(T, h, F=F + q0, commit=False, maxit=30)
+            move, lim = np.abs(Ta - T), 0.5 + 0.05 * T
+            if (not info["ok"] or np.any(move > lim)) and h > 1e-7 * dt:
+                h *= 0.5
+                continue
+            if not info["ok"]:
+                raise RuntimeError(f"the heat step did not converge at t = {t1:g} s, down to {h:.3g} s")
+            T, t = Ta, t + h
+            self.stats["heat_substeps"] = self.stats.get("heat_substeps", 0) + 1
+            if np.all(move < 0.3 * lim):
+                h *= 2.0
+        return T
 
     def run(self, times, state=None, order=2, hot=None):
         """The states at ``times`` (the first is the start unless ``state`` is given)."""
