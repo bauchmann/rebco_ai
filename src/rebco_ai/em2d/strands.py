@@ -566,7 +566,7 @@ class StrandDynamics:
         self.gmres_rtol, self.gmres_m = gmres_rtol, gmres_m
         self.linear = pc is None and not callable(self.tau)
         self.dense_newton = 300  # points up to which a nonlinear problem refactors a dense Jacobian in every iteration
-        self._lu = self._Kd = self._Kloc = None
+        self._lu = self._Kd = self._Kloc = self._own_cell = None
         self.stats = dict(steps=0, newton=0, gmres=0, gmres_fail=0, rejected=0, stalled=0)
 
     # -- the local laws
@@ -680,7 +680,17 @@ class StrandDynamics:
             for ix, _ in self.cables:
                 b2 = np.column_stack([2 * ix, 2 * ix + 1]).ravel()
                 self._Kloc.append(np.block([[o._mm.block(o._k_mm, b2, b2), o._bi.block(o._k_bi, b2, ix)], [o._am.block(o._k_am, ix, b2), o._k_ai(ix, ix)]]))
-        Pb = np.linalg.inv(np.eye(2)[None] - self._sf[:, None, None] * D)
+        own = self._sf[:, None, None] * np.eye(2)[None]
+        if o._mm.near is not None:  # cells: their own mean field, the 2 x 2 blocks on the near field's diagonal
+            if self._own_cell is None:
+                d = sp.bsr_matrix(o._mm.near, blocksize=(2, 2))
+                self._own_cell = np.zeros((N, 2, 2))
+                for r in range(N):
+                    j = np.flatnonzero(d.indices[d.indptr[r] : d.indptr[r + 1]] == r)
+                    if len(j):
+                        self._own_cell[r] = d.data[d.indptr[r] + j[0]]
+            own = own + self._own_cell
+        Pb = np.linalg.inv(np.eye(2)[None] - own @ D)
         Pc = []
         for (ix, Tl), Kl in zip(self.cables, self._Kloc, strict=True):
             n = len(ix)

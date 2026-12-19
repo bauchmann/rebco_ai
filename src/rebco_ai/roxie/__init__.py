@@ -6,7 +6,7 @@ A translation and nothing else (DECISIONS D58): no physics here, and nothing in 
 
 from .errors import RoxieNotSupported
 from .iron import IronGeometry, read_bhdata, read_iron
-from .read import RoxieCoil, RoxieMagnet, read_cadata, read_coil
+from .read import RoxieCoil, RoxieMagnet, copper_wire, read_cadata, read_coil
 from .view import write_transient_viewer, write_viewer
 
-__all__ = ["IronGeometry", "RoxieCoil", "RoxieMagnet", "RoxieNotSupported", "read_bhdata", "read_cadata", "read_coil", "read_iron", "write_transient_viewer", "write_viewer"]
+__all__ = ["IronGeometry", "RoxieCoil", "RoxieMagnet", "RoxieNotSupported", "copper_wire", "read_bhdata", "read_cadata", "read_coil", "read_iron", "write_transient_viewer", "write_viewer"]

@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 import numba as nb
 import numpy as np
 
-__all__ = ["CableEnvelope", "Turn", "cos_theta_block", "line_field", "line_harmonics", "sheets_of"]
+__all__ = ["CableEnvelope", "Turn", "arc_layer", "cos_theta_block", "line_field", "line_harmonics", "sheets_of"]
 
 
 @dataclass(frozen=True)
@@ -131,6 +131,20 @@ def _touch(p, d, e1, e2, t, radius):
     if foot >= t:
         return end_on_circle(p + t * e2)
     return s
+
+
+def arc_layer(cable, radius, phi0, phi1, turns=None, group=0, sign=1.0):
+    """A single layer of wires side by side on a cylinder: the insulated inner edges on the radius ``radius`` (m), the
+    wires' mid-planes radial, from the angle phi0 to phi1 (rad, phi1 > phi0), touching at the inner radius.
+    turns: how many (default: as many as fit); they start at phi0. ``cable.width`` is the wire's radial size and its
+    thickness the azimuthal one. The turns come in rising angle, each one's "next" face towards the following."""
+    r = radius + cable.ins_width
+    pitch = 2.0 * np.arcsin(0.5 * (cable.t_inner + 2.0 * cable.ins_thick) / radius)
+    n = int(np.floor((phi1 - phi0) / pitch + 1e-9)) if turns is None else int(turns)
+    if n < 1 or n * pitch > phi1 - phi0 + 1e-9:
+        raise ValueError(f"{n} wires of pitch {np.degrees(pitch):.3f} deg do not fit between the angles given")
+    phi = phi0 + (np.arange(n) + 0.5) * pitch
+    return [Turn(cable, float(r * np.cos(f)), float(r * np.sin(f)), float(f), group, sign) for f in phi]
 
 
 def cos_theta_block(cable, turns, radius, phi, alpha, group=0, sign=1.0):

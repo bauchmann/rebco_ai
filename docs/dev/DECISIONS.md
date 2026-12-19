@@ -1167,4 +1167,8 @@ Added the same night, on the owner's instruction to go on without stopping for f
   program such as SPICE is for later (`Network.spice` writes the netlist). The first ESC use case is the LHC dipole
   with copper coils on its outer diameter, as on MQXFS9; it needs normal-conducting windings in the cross-section.
   Separate meshes for heat and fields, as started for REBCO, are the way into the extruded and 3D models.
+- **Addendum 2026-12-19, morning: "reduced strands first, then ESC".** The owner's order of work. Both are done
+  (`docs/dev/LTS_QUENCH.md`): points that stand for several strands are uniformly magnetised cells, and copper windings
+  can be added to a ROXIE coil. **Not decided by the owner, taken by the session and open:** how the ESC coils are
+  connected (one capacitor unit per coil, all fired together), and their numbers (20 mF, 1 kV), which are invented.
 

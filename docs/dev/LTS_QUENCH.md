@@ -58,7 +58,7 @@ was not, and that version was removed.
 
 Not yet: reading ROXIE's quench tables into these arguments (the heaters' covered conductors, pulse and sheets, the
 detection and the dump are given by hand; ROXIE's face codes are not decoded); helium in the cable and a bath on the
-coil; normal-conducting windings in the cross-section (ESC coils of copper, as on MQXFS9); the comparison with ROXIE's
+coil; the comparison with ROXIE's
 own quench output; propagation along the magnet (step 2). `Conduction(order=2)` has no test of its own.
 
 **The reduced strand model in fast transients: repaired 2026-12-19.** With fewer points than strands the coupled
@@ -82,6 +82,32 @@ invented coil, discharge with tau = 2 ms, second order: interfilament loss again
 Left: with INTERSTRAND currents, cells wider than three cable thicknesses still blow up in a fast discharge (1 x 2
 points on the test coil) and are refused: the currents are still lines with a geometric mean distance. The repair of
 that is the same idea for the currents (uniform current density per cell, Galerkin).
+
+**Normal-conducting windings in the cross-section: ESC coils of copper (2026-12-19).** A copper wire is a `Conductor`
+without superconductor (`roxie.copper_wire`); `coils.arc_layer` lays a single layer of such wires on a cylinder, and
+`RoxieCoil.with_winding(turns, conductor)` adds them to a coil as one more block, which carries no current in the input
+(static field, harmonics and margins unchanged) and its winding's current as a section of a `circuits.Network`. In the
+strand model a wire is one point and a uniformly magnetised rectangle (wires side by side are closer than a round wire
+of their area is wide: as round "strands" the first ESC run failed at the firing instant, the reduced model's disease
+again); its eddy currents are an interfilament-like moment with tau = mu0 (w^2 + t^2) / (48 rho) (the mean of the two
+directions; with `filament_twist` given). In the quench model it is resistive at any current with its own RRR, a block of
+the heat model like a cable, with its enamel turn to turn and the distance found to the coil's outer face as polyimide.
+Test on the invented coil: resistance against the copper fit 1e-9, flux of the shorted coil kept to 3e-5, the
+capacitor's energy found to 0.9 % (80 steps).
+
+*LHC dipole with four invented ESC coils (a script on private data, not a test).* As on MQXFS9 (A. Haziot, HFM Forum,
+26 November 2026): one coil per pole, a single layer of 2.1 x 1.05 mm enamelled wire on the outer layer's outside,
+0.25 mm from the insulated coil, from the mid-plane to the pole of the outer layer, the go side on one side of the
+pole and the return on the other: 49 turns per side here. Per metre: L of the dipole 6.05 mH, of one ESC coil 2.00 mH,
+each coupled to the dipole with 1.84 mH (k = 0.53). The connection is mine and open: each ESC coil on a unit of its
+own (`circuits.esc`, 20 mF at 1 kV, all fired at 1 ms; these numbers are invented, not a design), the dipole on its
+crowbar, no heaters, no dump. 14.24 m, 11 850 A, 1 x 5 points per cable, persistent and interfilament currents with
+their temperatures, coil alone: the ESC currents reach 1257 A at 15 ms, the dipole loses 1650 A in those 15 ms by
+flux conservation, its first cables are resistive at 2.5 ms (interfilament loss), every block follows; 19.7 MIITs and
+a hot spot of 106 K at 0.5 s (with 1 kA still flowing), the copper coils 96 K. With heaters and dump the same magnet
+had 28.3 MIITs and 202 K (above), but that case starts from a quench in one cable, and this one from none.
+Page: `LHC_MB_ESC.html`. 230 s of wall clock, of which the field solves 89 000 GMRES iterations: the touching wires
+make the local preconditioner poor (392 points that are in no cable).
 
 Also wanted by the owner: ROXIE's load-line plot per block and the classical MIITs curves (both in the pages now).
 
@@ -145,10 +171,8 @@ field model; the rest of the network is its Thevenin equivalent at the windings 
 `spice()` for another program; presets for energy extraction and CLIQ; tested against closed forms with lumped
 windings), with an ESC preset, and joined to `StrandDynamics`: the windings' currents are unknowns of the field step
 (`RoxieCoil.dynamics(network, sections=...)`; a CLIQ discharge on a cross-section equals the same network on its lumped
-inductances to 1e-6, and with interfilament currents the energy book closes to 3 % of the capacitor's energy). Still to
-do: normal-conducting windings in the cross-section (ESC coils of copper, as on MQXFS9: the owner's use case is the LHC
-dipole with such coils on its outer diameter), the yoke with several windings, detection events, the circuit view in
-the pages. The text below is the design it follows.
+inductances to 1e-6, and with interfilament currents the energy book closes to 3 % of the capacitor's energy). All of
+it is built by 2026-12-19, the copper windings last (next paragraph). The text below is the design it follows.
 
 `em2d.strands.Circuit` has one loop. It becomes a small network solved with the fields:
 

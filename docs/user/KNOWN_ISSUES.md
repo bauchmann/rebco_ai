@@ -4303,6 +4303,11 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   cell's geometric mean distance for their own potential. With interstrand currents, cells more than three times as
   wide as the cable is thick are therefore still refused (1 x 2 points on the test coil blow up in the fast discharge);
   without interstrand currents any number of points runs. `cells=False` gives the old point kernels.
+- **Copper windings beside a coil (`RoxieCoil.with_winding`, `roxie.copper_wire`) are one point per wire**: no skin
+  effect inside the wire beyond one eddy-current moment with a single time constant (the mean of the two directions
+  of a rectangle), the wire's line current at its centre with the self-inductance of a round wire of the same area.
+  A field solve with many touching wires needs many GMRES iterations (144 per Newton iteration on the LHC dipole with
+  392 wires): the local preconditioner knows cables, and these points are in none.
 - **Inputs with mirror symmetry cannot split a winding between its poles** in a network of several windings
   (`circuits.Network`): the mirrored half is the same model points. Read the whole coil for CLIQ between poles.
 

@@ -26,7 +26,7 @@ from ..materials.lts import NbTi, check_self_field
 from ..materials.provenance import Source
 from .errors import RoxieNotSupported
 
-__all__ = ["Conductor", "RoxieCoil", "RoxieMagnet", "read_cadata", "read_coil"]
+__all__ = ["Conductor", "RoxieCoil", "RoxieMagnet", "copper_wire", "read_cadata", "read_coil"]
 
 
 @dataclass(frozen=True)
@@ -42,11 +42,30 @@ class Conductor:
     T: float
     jc: object  # a law of ``materials.lts``, the cable's degradation included; None without a fit
     degradation: float  # fraction
+    rrr: float | None = None  # of this conductor's copper, where it is not the coil's
+
+    @property
+    def normal(self):
+        """No superconductor in it: a copper wire (cu_sc infinite)."""
+        return not np.isfinite(self.cu_sc)
 
     @property
     def area_sc(self):
         """Superconductor in the cable (m^2)."""
-        return self.strands * 0.25 * np.pi * self.strand_diameter**2 / (1.0 + self.cu_sc)
+        return 0.0 if self.normal else self.strands * 0.25 * np.pi * self.strand_diameter**2 / (1.0 + self.cu_sc)
+
+    @property
+    def area_cu(self):
+        """Copper in the cable (m^2)."""
+        return self.strands * 0.25 * np.pi * self.strand_diameter**2 - self.area_sc
+
+
+def copper_wire(name, width, thickness, insulation=0.0, T=1.9, rrr=100.0):
+    """A solid rectangular copper wire as a ``Conductor``, for normal-conducting windings beside a coil (the coils of an
+    ESC discharge): ``width`` x ``thickness`` bare (m), ``insulation`` on every face. One point of a strand model, a
+    round wire of the same area to the field model; no superconductor, so it is resistive at any current."""
+    d = float(np.sqrt(4.0 * width * thickness / np.pi))
+    return Conductor(name, CableEnvelope(float(width), float(thickness), float(thickness), float(insulation), float(insulation)), 1, d, np.inf, 0.0, float(T), None, 0.0, float(rrr))
 
 
 def _table(path, keyword):
@@ -147,6 +166,18 @@ class RoxieCoil:
         factor 1), ``I0`` (the largest block current of the input: ``linkage`` is per ampere of that times the factor),
         ``block``, ``turn`` and ``per_point`` (strands per point)."""
         return _dynamics(self, self.turns, None, current, **kw)
+
+    def with_winding(self, turns, conductor, points=(1, 1)):
+        """(coil, indices): the coil with one more block of ``turns`` (``coils.cross_section.Turn``, e.g. of
+        ``arc_layer``; their ``group`` is replaced by the new block's number and their ``sign`` kept) of ``conductor``,
+        and the new turns' indices among the coil's turns, for the ``sections`` of ``dynamics``. The block carries no
+        current in the input (the static field, harmonics and margins are unchanged); as a section of a network's
+        winding every turn carries the winding's current times its sign. For windings that are not in the ROXIE
+        input: the normal-conducting coils of an ESC discharge."""
+        g = max(self.n) + 1
+        new = [replace(t, group=g) for t in turns]
+        coil = replace(self, turns=list(self.turns) + new, current={**self.current, g: 0.0}, n={**self.n, g: tuple(points)}, conductor={**self.conductor, g: conductor})
+        return coil, list(range(len(self.turns), len(self.turns) + len(new)))
 
     def quench_inputs(self):
         """What the input's quench tables say, in the arguments of ``em2d.strand_quench.StrandQuench``:
@@ -409,17 +440,18 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
     )
 
     per = lambda v, b: v[b] if isinstance(v, dict) else v
-    pts, cur, rad, blk, trn, cables, taus, area, cell, gmd, scale, poly = [], [], [], [], [], [], [], [], [], [], [], []
+    pts, cur, rad, blk, trn, cables, taus, area, cell, gmd, scale, poly, amp = [], [], [], [], [], [], [], [], [], [], [], [], []
     k0 = 0
     for j, t in enumerate(turns):
         n1r, n2r = coil.n[t.group]
-        n1, n2 = (n1r, n2r) if strands is None else per(strands, t.group)
+        n1, n2 = (n1r, n2r) if strands is None or coil.conductor[t.group].normal else per(strands, t.group)
         whole = (n1, n2) == (n1r, n2r)
         p = t.points(n1, n2).reshape(-1, 2)
         n, cd = len(p), coil.conductor[t.group]
         k = n1r * n2r / n  # strands per point
         pts.append(p)
         cur.append(np.full(n, t.sign * coil.current[t.group] / n))
+        amp.append(np.full(n, t.sign / n))  # per ampere in the turn
         rad.append(np.full(n, 0.5 * cd.strand_diameter))
         area.append(np.full(n, k * 0.25 * np.pi * cd.strand_diameter**2))
         scale.append(np.full(n, k))
@@ -431,7 +463,8 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
             # moments are no longer point moments to each other, and the system turns singular at small time steps.
             raise RoxieNotSupported(f"strands = ({n1}, {n2}) leaves cells {1e3 * w / n2:.1f} mm wide in a cable {1e3 * h:.1f} mm thick: take at least {int(np.ceil(w / (3 * h)))} points across the width")
         cell.append(np.full(n, w * h / n))
-        poly.append(np.full((n, 4, 2), np.nan) if whole else t.cells(n1, n2).reshape(-1, 4, 2))
+        # a solid wire is its own rectangle: side by side, wires are closer than a round wire of their area is wide
+        poly.append(np.full((n, 4, 2), np.nan) if whole and not cd.normal else t.cells(n1, n2).reshape(-1, 4, 2))
         gmd.append(np.full(n, 0.5 * cd.strand_diameter * np.exp(-0.25) if whole else 0.2235 * (w / n2 + h / n1)))
         if tau is not None and not callable(tau):
             taus.append(np.full(n, per(tau, t.group)))
@@ -455,19 +488,20 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         from ..materials.persistent import FilamentMagnetisation
 
         cs = coil.conductor
-        if any(cs[g].jc is None for g in set(b)):
+        sc = {g for g in set(b) if not cs[g].normal}
+        if any(cs[g].jc is None for g in sc):
             raise RoxieNotSupported("persistent currents need a critical-current fit for every block")
-        if len({cs[g].T for g in set(b)}) > 1:
+        if len({cs[g].T for g in sc}) > 1:
             raise RoxieNotSupported("persistent currents with blocks at different temperatures")
 
         def jc(B, T):
-            out = np.zeros(len(B))
-            for g in set(b):
+            out = np.zeros(len(B))  # nothing in a normal-conducting block
+            for g in sc:
                 out[b == g] = cs[g].jc(B[b == g], T if np.ndim(T) == 0 else np.asarray(T)[b == g])
             return out
 
         rf = np.array([0.5 * cs[g].filament_diameter for g in b])
-        pc = FilamentMagnetisation(jc, cs[b[0]].T, rf, scale * np.array([cs[g].area_sc / cs[g].strands for g in b]))
+        pc = FilamentMagnetisation(jc, cs[min(sc)].T, np.maximum(rf, 1e-9), scale * np.array([cs[g].area_sc / cs[g].strands for g in b]))
     poly = np.concatenate(poly)
     ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress, gmd=np.concatenate(gmd), cells=poly if cells and np.isfinite(poly).any() else None)
     B0, A0 = ops.B_of_i(cur0), ops.A_of_i(cur0)
@@ -479,9 +513,14 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
 
         if tau is not None:
             raise ValueError("give the interfilament time constant (tau) or the filaments' twist pitch, not both")
-        rho_cu, lp = cryo.fit("copper", "rho"), np.array([per(filament_twist, g) for g in b], float)
-        r3 = float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
-        tau_all = lambda B, T: fill * (4e-7 * np.pi) * (lp / (2 * np.pi)) ** 2 / (2.0 * rho_cu(T, r3, B))
+        cs = coil.conductor
+        rho_cu, lp = cryo.fit("copper", "rho"), np.array([0.0 if cs[g].normal else per(filament_twist, g) for g in b], float)
+        r0 = float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
+        r3 = np.array([cs[g].rrr or r0 for g in b])
+        # A solid copper wire w x t: its eddy currents in a transverse field have tau = mu0 t^2 / (24 rho) for the field
+        # along w and mu0 w^2 / (24 rho) along t; one value here, their mean.
+        a2 = np.array([(cs[g].cable.width ** 2 + cs[g].cable.t_inner ** 2) / 48.0 if cs[g].normal else 0.0 for g in b])
+        tau_all = lambda B, T: (4e-7 * np.pi) * (fill * (lp / (2 * np.pi)) ** 2 / 2.0 + a2) / rho_cu(T, r3, B)
     if isinstance(current, Network):  # per winding: the field of one ampere in its turns, and their shares of its flux
         names = [w.name for w in current.windings]
         if sections is None and len(names) == 1:
@@ -489,14 +528,15 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         if sections is None or set(sections) != set(names):
             raise ValueError(f"sections: the turns (indices into the modelled turns) of each of the network's windings {names}")
         which = np.concatenate(trn)
-        share = [np.where(np.isin(which, list(sections[n])), cur0 / I0, 0.0) for n in names]
+        per_amp = np.where(np.array([coil.current[g] for g in b]) == 0.0, np.concatenate(amp), cur0 / I0)  # a block without current in the input carries its winding's
+        share = [np.where(np.isin(which, list(sections[n])), per_amp, 0.0) for n in names]
         unit, weights = [(ops.B_of_i(c), ops.A_of_i(c)) for c in share], len(ops.images) * np.array(share)
     sd = StrandDynamics(ops, unit=unit, drive=current, I_unit=I0, area=np.concatenate(area), tau=tau_all, cables=cables,
                         pc=pc, iron=None if iron is None else iron(ops), cell_area=np.concatenate(cell), weights=weights, **kw)  # fmt: skip
     sd.currents0, sd.block, sd.turn, sd.I0, sd.per_point = cur0, b, np.concatenate(trn), I0, scale
     sd.coil, sd.turns, sd.current = coil, list(turns), current
     sd.T_points = np.array([coil.conductor[g].T for g in b], float)  # until a thermal model says otherwise
-    sd.points = {g: ((coil.n[g]) if strands is None else per(strands, g)) for g in set(b)}
+    sd.points = {g: ((coil.n[g]) if strands is None or coil.conductor[g].normal else per(strands, g)) for g in set(b)}
     return sd
 
 

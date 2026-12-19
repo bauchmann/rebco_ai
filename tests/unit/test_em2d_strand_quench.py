@@ -172,3 +172,45 @@ def test_detection_validation_and_protection():
     q0, _, out0 = run(False)
     assert q0.detection["t_valid"] is None and not np.isfinite(q0.heaters[0]["t_fire"])
     assert out0[-1]["T_max"] > 3 * s["T_max"] and out0[-1]["Iw"][0] > 0.3 * 8000.0
+
+
+def test_a_copper_winding_beside_the_coil():
+    """A normal-conducting winding added to the cross-section (``arc_layer`` of ``copper_wire``, ``RoxieCoil.with_winding``):
+    a single layer of 2 x 1 mm wires on the outside of the invented coil, on a capacitor (the ESC circuit), the coil
+    short-circuited. The input's static field is unchanged (the new block has no current of its own). The wires touch
+    at their insulation. The winding's resistance is the copper fit's at each wire's temperature and field over its
+    cross-section (1e-9). The shorted superconducting coil keeps its flux: its current falls by M / L times the
+    winding's (1e-3 asked, 3e-5 measured). The capacitor's energy is found as heat, in the circuit's elements and in
+    the field: 2 % asked with 80 steps (0.9 % measured; 5 % with 40)."""
+    from rebco_ai.circuits import esc
+    from rebco_ai.coils import arc_layer
+    from rebco_ai.roxie import copper_wire
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    c = np.concatenate([t.corners(True) for t in coil.turns])
+    wire = copper_wire("wire", 2e-3, 1e-3, insulation=0.05e-3, T=4.2, rrr=80.0)
+    go = arc_layer(wire.cable, np.hypot(c[:, 0], c[:, 1]).max() + 0.2e-3, np.radians(5), np.radians(50))
+    a, b = go[0].corners(True), go[1].corners(True)
+    assert len(go) == 40 and np.linalg.norm(a[3] - b[0]) < 1e-7 and np.linalg.norm(a[2] - b[1]) > 1e-5  # touching at the inner radius, fanned
+    coil2, idx = coil.with_winding(go + [t.mapped((-1.0, 0.0, 0.0, 1.0, -1.0)) for t in go], wire)
+    assert np.allclose(coil2.harmonics(0.01), coil.harmonics(0.01), rtol=0, atol=0)
+    I0, length, Cap, U0 = 5000.0, 2.0, 5e-3, 400.0
+    net = esc(C_esc=Cap, U0=U0, t_fire=0.0, I0=I0, n_coils=1, V_crowbar=0.0, R_crowbar=1e-7)
+    sd = coil2.dynamics(net, length=length, strands=(1, 6), sections=dict(magnet=range(len(coil.turns)), esc1=idx))
+    q = StrandQuench(sd, n_layer=2)
+    out = q.run(np.r_[0, np.geomspace(1e-4, 0.1, 80)])
+    s = out[-1]
+    assert [f.name for f in q.interfaces] == ["turn to turn, CONA", "turn to turn, wire", "block to block"]
+    m = np.isin(sd.turn, idx)
+    rho = cryo.fit("copper", "rho")(s["T"][sd.turn[m]], 80.0, np.hypot(*s["B"][m].T))
+    assert s["R_quench"][0] == 0.0 and abs(s["R_quench"][1] / (length * rho.sum() / 2e-6) - 1) < 1e-9
+    L = np.array([[sd.weights[i] @ sd.units[j][1] for j in range(2)] for i in range(2)])
+    Im, Ie = (np.array([o["Iw"][k] for o in out]) for k in (0, 1))
+    k = np.abs(Ie).argmax()
+    assert abs(Ie[k]) > 500.0 and abs((Im[k] - I0) / (-L[0, 1] / L[0, 0] * Ie[k]) - 1) < 1e-3
+    W = lambda o: 0.5 * length * float(o["Iw"] @ sd.linkage(o))
+    found = W(s) - W(out[0]) + s["H"] + sum(s["circuit"]["energy"].values())
+    assert abs(found / (0.5 * Cap * U0**2) - 1) < 0.02
+    assert s["T"][len(coil.turns) :].max() > 20.0 > s["T"][: len(coil.turns)].max() > 4.2  # the wires warm, and the coil a little through the insulation

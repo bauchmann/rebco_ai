@@ -140,14 +140,20 @@ class StrandQuench:
         cond = [coil.conductor[t.group] for t in turns]
         nc = self.nc = len(turns)
         self.T0 = float(T0 if T0 is not None else cond[0].T)
-        a_strand = np.array([np.pi * c.strand_diameter**2 / 4 for c in cond])
-        self.A_cu = np.array([c.strands for c in cond]) * a_strand * np.array([c.cu_sc / (1 + c.cu_sc) for c in cond])
+        self.A_cu = np.array([c.area_cu for c in cond])
         self.A_sc = np.array([c.area_sc for c in cond])
+        self.rrr_c = np.array([c.rrr or self.rrr for c in cond])  # per cable: a normal-conducting winding has its own copper
         # per point of the strand model: its cable, its share of the cable, its winding
         self.cable = np.asarray(sd.turn, int)
         self.share = np.asarray(sd.per_point, float) / np.array([cond[k].strands for k in self.cable])
         self.winding = np.abs(sd.weights).argmax(axis=0)
-        self.jc = [c.jc for c in cond]
+        # the points of each critical-current law (one per conductor of the input; none for a normal conductor)
+        laws = {}
+        for k, c in enumerate(cond):
+            if not c.normal:
+                laws.setdefault(id(c.jc), (c.jc, []))[1].append(k)
+        self._jc = [(jc, np.flatnonzero(np.isin(self.cable, ks))) for jc, ks in laws.values()]
+        self._Asc_p = self.A_sc[self.cable] * self.share
         self.nim = len(sd.ops.images)
 
         # heat: four nodes and two triangles per cable; one law per conductor of the input
@@ -165,7 +171,7 @@ class StrandQuench:
         for nm in names:
             ks = np.array([k for k in range(nc) if cond[k].name == nm])
             f_cu, f_sc = float((self.A_cu[ks] / area[ks]).mean()), float((self.A_sc[ks] / area[ks]).mean())
-            cable_law = CableLaw([(cv_cu, f_cu), (lambda T: cv_sc(T, 0.0, superconducting=False), f_sc)], f_cu, k_cu, self.rrr, name=f"cable {nm}")
+            cable_law = CableLaw([(cv_cu, f_cu), (lambda T: cv_sc(T, 0.0, superconducting=False), f_sc)], f_cu, k_cu, float(self.rrr_c[ks[0]]), name=f"cable {nm}")
             blocks.append(Block(np.vstack([quad[ks] + [0, 1, 2], quad[ks] + [0, 2, 3]]), cable_law, name=f"cable {nm}"))
         # the edges: (0, 1) the broad face towards the previous turn, (2, 3) towards the next; (1, 2) the outer narrow
         # face, (3, 0) the inner one. A turn's "next" and "outer" faces look for the "previous" and "inner" of others.
@@ -221,10 +227,9 @@ class StrandQuench:
         Ip = I[self.winding] * self.share
         Tp = T[self.cable]
         Ic = np.zeros(len(Ip))
-        for k in np.unique(self.cable):
-            m = self.cable == k
-            Ic[m] = np.maximum(self.jc[k](np.maximum(B[m], 1e-3), float(T[k])), 0.0) * self.A_sc[k] * self.share[m]  # the fits diverge at zero field
-        E, _ = current_sharing(Ip, Ic, self.rho(Tp, self.rrr, B), self.A_cu[self.cable] * self.share, self.n_value)
+        for jc, m in self._jc:
+            Ic[m] = np.maximum(jc(np.maximum(B[m], 1e-3), Tp[m]), 0.0) * self._Asc_p[m]  # the fits diverge at zero field
+        E, _ = current_sharing(Ip, Ic, self.rho(Tp, self.rrr_c[self.cable], B), self.A_cu[self.cable] * self.share, self.n_value)
         return E, np.abs(Ip)
 
     def joule(self, I, T, B):
