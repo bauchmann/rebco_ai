@@ -51,7 +51,9 @@
   .chips { display: flex; flex-wrap: wrap; gap: 5px; }
   .chip { border: 1px solid var(--ctl-line); border-radius: 999px; padding: 2px 9px; background: var(--ctl); color: var(--fg); font: inherit; cursor: pointer; }
   .chip:hover { background: var(--hover); } .chip.on { background: var(--on); border-color: transparent; color: var(--on-fg); }
-  .grp { margin: 9px 0 4px; font-weight: 600; cursor: pointer; } .grp small { font-weight: 400; color: var(--dim); margin-left: 5px; }
+  .grp { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; padding: 5px 4px; font-weight: 600; cursor: pointer; border-top: 1px solid var(--ctl-line); user-select: none; } .grp small { font-weight: 400; color: var(--dim); margin-left: 5px; }
+  .grp:hover { background: var(--hover); } .grp .caret { width: 10px; color: var(--dim); transition: transform .12s; } .grp.open .caret { transform: rotate(90deg); } .grp .grow, .opt .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .grp .sw, .opt .sw { transform: scale(.82); }
+  .pick { display: flex; flex-direction: column; margin: 0 0 6px 16px; } .opt { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 5px; cursor: pointer; } .opt:hover { background: var(--hover); }
   #disp { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   #tabs { display: none; gap: 2px; padding: 5px 8px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
   #tabs button { border: 1px solid var(--line); border-bottom: 0; border-radius: 7px 7px 0 0; background: var(--panel); color: var(--dim); font: inherit; padding: 5px 12px; cursor: pointer; }
@@ -603,12 +605,20 @@ function GR() {
       const again = () => { frame(); tree(); refresh(); };
       if (S.sel.length) { boxEl.append(el("h4", { textContent: "In the graph: name in the key" })); for (const id of S.sel) boxEl.append(field(BY[id].name, textIn(S.names[id] || "", v => { S.names[id] = v; frame(); }, BY[id].name))); boxEl.append(el("div", { className: "rowb" }, button("Clear", () => { S.sel = []; again(); }))); }
       boxEl.append(el("h4", { textContent: "Available" }));
+      S.open = S.open || {};
       for (const g of [...new Set(CUR.map(c => c.group))]) {
-        const mine = CUR.filter(c => c.group === g), row = el("div", { className: "chips" });
-        const head = el("div", { className: "grp", textContent: g, title: "Click to take or drop all of them" }, el("small", { textContent: [...new Set(mine.map(c => c.unit))].join(", ") }));
-        head.onclick = () => { const all = mine.every(c => S.sel.includes(c.id)); S.sel = S.sel.filter(id => !mine.some(c => c.id === id)); if (!all) S.sel.push(...mine.map(c => c.id)); again(); };
-        for (const c of mine) row.append(el("button", { className: "chip" + (S.sel.includes(c.id) ? " on" : ""), textContent: c.name, onclick: () => { S.sel = S.sel.includes(c.id) ? S.sel.filter(i => i !== c.id) : [...S.sel, c.id]; again(); } }));
-        boxEl.append(head, row);
+        const mine = CUR.filter(c => c.group === g), n = mine.filter(c => S.sel.includes(c.id)).length;
+        const open = S.open[g] !== undefined ? S.open[g] : n > 0;
+        const all = check(n === mine.length, () => { S.sel = S.sel.filter(id => !mine.some(c => c.id === id)); if (n < mine.length) S.sel.push(...mine.map(c => c.id)); again(); });
+        all.title = "All of them, or none"; all.onclick = ev => ev.stopPropagation();
+        const head = el("div", { className: "grp" + (open ? " open" : ""), title: "Click to open or close" }, el("span", { className: "caret", textContent: "\u25B8" }),
+          el("span", { className: "grow", textContent: g }, el("small", { textContent: [...new Set(mine.map(c => c.unit))].join(", ") })), el("small", { className: "cnt", textContent: n ? n + " of " + mine.length : "" }), all);
+        head.onclick = () => { S.open[g] = !open; refresh(); };
+        boxEl.append(head);
+        if (!open) continue;
+        const list = el("div", { className: "pick" });
+        for (const c of mine) list.append(el("label", { className: "opt" }, el("span", { className: "grow", textContent: c.name }), check(S.sel.includes(c.id), () => { S.sel = S.sel.includes(c.id) ? S.sel.filter(i => i !== c.id) : [...S.sel, c.id]; again(); })));
+        boxEl.append(list);
       }
     }
   }

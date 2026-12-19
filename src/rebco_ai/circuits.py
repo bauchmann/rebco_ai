@@ -275,6 +275,8 @@ class Network:
         for e in self.elements:
             d = v(e.n1) - v(e.n2)
             if isinstance(e, C):
+                if dt is not None:  # from n1 to n2, by the voltage's change over the step (first order: for the record only)
+                    out["I"][e.name] = float(e.value * (d - st["vc"][e.name][0]) / dt)
                 st["vc"][e.name] = [d, st["vc"][e.name][0]]
             elif isinstance(e, (R, Switch, Diode)):
                 if isinstance(e, R):

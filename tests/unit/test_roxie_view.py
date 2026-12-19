@@ -140,7 +140,7 @@ def test_quench_page_with_its_circuit(tmp_path):
     assert c["state"]["dump_switch"][0] is True and c["state"]["dump_switch"][-1] is False
     assert abs(c["I"]["magnet"][0] - 8000.0) < 1e-6 and abs(c["I"]["dump"][-1] / out[-1]["Iw"][0] - 1) < 1e-3  # after the switch the dump carries it
     names = {x["name"] for x in f["curves"]}
-    assert {"Hot spot", "MIITs", "R quench magnet", "I magnet", "I dump", "V a", "E dump"} <= names and "T" in f["q"] and "pj" in f["q"]
+    assert {"Hot spot", "MIITs", "R quench magnet", "I magnet (coil)", "I dump", "V a", "E dump", "P Joule", "P total", "E total"} <= names and "T" in f["q"] and "pj" in f["q"]
     assert "function CK()" in page
     # the classical hot-spot curves: temperature against MIITs, with an abscissa of their own
     mc = [x for x in f["curves"] if x["group"] == "MIITs curves"]

@@ -309,10 +309,21 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
                 y = np.where(ok, 1e4 * part_(tot[:, n - 1]) / np.where(ok, main, 1.0), np.nan)
                 if n != N + 1 and np.nanmax(np.abs(y), initial=0.0) > 1e-6:
                     curve("Relative multipoles", f"{tag}{n}", f"units of 1e-4 at {1e3 * R_ref:g} mm", y)
-    for nm, k in (("interfilament", "P_if"), ("interstrand", "P_is")):
-        curve("Coupling loss", f"P {nm}", "W/m", [nim * s[k].sum() for s in states])
-    for nm, k in (("interfilament", "E_if"), ("interstrand", "E_is"), ("persistent (work)", "E_pc")):
-        curve("Energies", f"E {nm}", "J/m", [nim * s[k] for s in states])
+    # the coil's dynamic losses: per metre for a prescribed current, of the whole magnet where a network gives it a length
+    Lm, per = (float(sd.length), "") if net is not None else (1.0, "/m")
+    P = {nm: Lm * nim * np.array([s[k].sum() for s in states]) for nm, k in (("interfilament", "P_if"), ("interstrand", "P_is"))}
+    E = {nm: Lm * nim * np.array([s[k] for s in states]) for nm, k in (("interfilament", "E_if"), ("interstrand", "E_is"), ("persistent (work)", "E_pc"))}
+    if quench is not None:
+        P["Joule"] = Lm * quench.nim * np.array([s["P_joule"].sum() for s in states])
+        E["Joule"] = np.r_[0.0, np.cumsum(0.5 * np.diff(t) * (P["Joule"][1:] + P["Joule"][:-1]))]  # trapezoid over the states shown
+    for nm, y in P.items():
+        curve("Coil losses", f"P {nm}", "W" + per, y)
+    curve("Coil losses", "P coupling currents" if quench is not None else "P total", "W" + per, P["interfilament"] + P["interstrand"])
+    if quench is not None:
+        curve("Coil losses", "P total", "W" + per, sum(P.values()))
+    for nm, y in E.items():
+        curve("Coil loss energies", f"E {nm}", "J" + per, y)
+    curve("Coil loss energies", "E total", "J" + per, sum(E.values()))
     psi = np.array([sd.linkage(s) for s in states])
     circuit = None
     if net is None:
@@ -324,16 +335,17 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
     else:  # the network: its windings' currents and fluxes, every element's current, every node's potential
         rec = [s.get("circuit") for s in states]
         of = lambda key, name: [float("nan") if r is None else float(r[key].get(name, np.nan)) for r in rec]
+        for k, w in enumerate(net.windings):  # the coil's parts first: one current with heaters or a dump, several with CLIQ or ESC
+            curve("Branch currents", f"I {w.name} (coil)", "A", [s["Iw"][k] for s in states])
         for k, w in enumerate(net.windings):
-            curve("Circuit", f"I {w.name}", "A", [s["Iw"][k] for s in states])
             curve("Circuit", f"Flux linkage {w.name}", "Wb/m", psi[:, k])
             curve("Circuit", f"Inductive voltage {w.name}", "V", [np.atleast_1d(s["U"])[k] for s in states])
         rows = net.netlist()
         wn = {w.name: k for k, w in enumerate(net.windings)}
         cur_of = {r["name"]: ([float(s["Iw"][wn[r["name"]]]) for s in states] if r["name"] in wn else of("I", r["name"])) for r in rows}
         for r in rows:
-            if r["kind"] not in ("Winding", "C"):
-                curve("Circuit elements", f"I {r['name']}", "A", cur_of[r["name"]])
+            if r["kind"] != "Winding":
+                curve("Branch currents", f"I {r['name']}", "A", cur_of[r["name"]])
             if r["kind"] in ("R", "Switch", "Diode"):
                 curve("Circuit energies", f"E {r['name']}", "J", [float("nan") if x is None else float(x["energy"].get(r["name"], 0.0)) for x in rec])
         for n in net.nodes:
@@ -348,7 +360,6 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
         for k, w in enumerate(net.windings):
             curve("Quench", f"R quench {w.name}", "ohm", [s["R_quench"][k] for s in states])
             curve("Quench", f"Resistive voltage {w.name}", "V", [s["R_quench"][k] * s["Iw"][k] for s in states])
-        curve("Quench", "Joule heat", "W", [sd.length * quench.nim * s["P_joule"].sum() for s in states])
         for nm, y in (ground[1] if ground is not None else {}).items():
             curve("Voltage to ground", f"Peak voltage to ground {nm}", "V", y)
         curve("Quench energies", "Enthalpy of coil and insulation", "J", [s["H"] for s in states])
