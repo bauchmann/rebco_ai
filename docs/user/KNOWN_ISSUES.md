@@ -4,6 +4,23 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## Quench along the magnet (`em2d.strand_quench_z.QuenchAlong`, `thermal.lines`)
+
+- **The field does not vary along the magnet.** The coil heads are straight cable in the cross-section's field
+  with the cross-section's neighbours; a lower field there would slow the quench round the head.
+- **Magnetisation and coupling currents see each cable's mean temperature along z**, not the local one.
+- **No helium, no heat along the insulation or along the heater strips; heaters are uniform along z** (the
+  copper-plated pattern of the LHC strips is not resolved).
+- **The strand model must hold every turn** (no symmetry images): a quench that starts in one place has none.
+- **A source that jumps at a z that is not a breakpoint is integrated badly** (20 % of its power on the first
+  step of a test): Gauss points do not see a jump inside an element, and dyadic cuts only approach it. Put the
+  jump on a breakpoint of the starting mesh.
+- **First-order elements with a consistent capacity can undershoot** ahead of a steep rise (about 1 % of the
+  rise in the tests). The laws are evaluated at `max(T, T_floor)`.
+- **The scheme does not find the mesh with fewest unknowns for a smooth field**: siblings are merged only into
+  a parent of their own degree, so early cuts stay (25 unknowns where 13 would do, on the cosine of the tests).
+- **Heat is conserved to the quadrature of the enthalpy**, not to round-off: 1e-11 measured with c_v = T^3.
+
 ## 0.117.2 (no threaded BLAS inside the striated sheet's parallel loops; what close neighbours do to the sheet; `rim_columns`)
 
 **A crash on a cluster, not reproduced here, its likely cause removed.** Two jobs of the cable project with `rows=`

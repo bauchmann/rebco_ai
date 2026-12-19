@@ -49,36 +49,53 @@ turn has a few hundred unknowns on that turn's lines and two per line elsewhere.
   transfer is booked: the old solution is a function that is evaluated where the new mesh integrates it
   (Rothe's method: time first, then a space per step).
 
-## 3. The algorithm: local residual competition
+## 3. The algorithm, as built (`thermal.lines`)
 
-After a step's Newton iteration has converged on the present space, the residual of the step's equation is
-tested against functions that are NOT in the space. Every element of every line offers candidates:
+After a step's Newton iteration has converged on the present space, every element gets a **local reference
+solution**: the equation solved on that element alone, cut in two and with the degree raised by one, its end
+values kept. Residual and Jacobian come from one assembly on that finer space; the solve is a small dense one per
+element. What the reference adds to the solution is the error estimate, in kelvin.
 
-- **p**: the next Lobatto function of the element (one unknown);
-- **h**: the element cut in two with its degree kept (the hat at the midpoint and the children's bubbles in
-  place of the parent's: p unknowns).
+1. **Refine** where the estimate exceeds the tolerance. How, is decided by projecting the reference on every
+   candidate (H1 seminorm, end values kept, which in 1D is a sum of squares of Lobatto coefficients): the degree
+   raised by one, or the element cut with any pair of degrees for the halves that adds at least one unknown.
+   The largest drop of the projection error per added unknown wins. This is Demkowicz's automatic h-p scheme in
+   its one-dimensional form, with an element-wise reference in place of a global fine solve.
+2. **Coarsen** where a function carries less than a tenth of the tolerance: the top Lobatto function is dropped,
+   two siblings that their parent represents to that accuracy are merged. A step that only coarsens keeps its
+   solution; the next step starts on the smaller space (no pass is spent on it, and no heat is moved by a
+   projection).
+3. **Repeat** the step on the new space until no estimate is over the tolerance.
 
-For a candidate set S the local problem J_SS c = r_S (the step's Jacobian restricted to S, the residual on S)
-gives what the candidate would add. Two numbers follow: the temperature it adds (max |c|, in kelvin), and the
-drop of the step's energy functional, r_S . c. The scheme
+No quantity of the physics enters: no front, no current-sharing temperature, no bend of a profile.
 
-1. **refines** where a candidate adds more than the tolerance, tol = atol + rtol (T - T_bath): on each such
-   element the candidate with the larger drop per added unknown is taken, h or p;
-2. **coarsens** where what a function carries is below a fraction of the tolerance: the top Lobatto function
-   of an element is dropped; two sibling elements whose union is represented to that accuracy by the parent
-   are merged;
-3. **repeats** the step on the new space until no candidate is above the tolerance (a few passes; the mesh of
-   the last step is the start).
+Four things were found by running it, and are part of the method now:
 
-No quantity of the physics enters: no front, no current-sharing temperature, no bend of a profile. A kink in
-the source gets h because cutting pays more there than a higher degree; the smooth precursor ahead of a front
-and the hot zone behind it get p for the same reason. The tolerance is a temperature, the same kind of number
-as the time integrator's, and the time step is controlled as before (BDF2 with its local error estimate).
+- **The first rule chosen was wrong.** Comparing "next Lobatto function" with "cut at equal degree" by their
+  drop of the step's energy per unknown raised the degree to 7 at a kink before it cut: the comparison is
+  short-sighted where the convergence in p is algebraic. The projection competition, which offers cuts with
+  LOWER degrees at equal cost, cuts there.
+- **The estimate must not be the error of one step.** With the step's own operator (capacity over dt) the
+  reference measures what one step's increment lacks, and that falls with the step. A feature that grows slowly
+  was then never refined for, however wrong the solution had become; when a long step finally showed it, the
+  correction looked like a time error and the step control stalled. The operator of the local problem now has
+  the capacity over the solution's own time scale in the element, tau = |T - T_ref| / |dT/dt|: what the finer
+  functions would hold had they been there while the solution became what it is.
+- **Space and time tolerances cannot be equal.** The time step's error is a divided difference of solutions on
+  different meshes and sees their differences: with equal tolerances half the steps were rejected (545 of
+  1067 on a test). The space tolerance is `space` = 0.2 of the step's.
+- **Coupled lines refine one after the other.** A line that is refined makes its neighbours in the
+  cross-section non-uniform, which shows in the next pass. Two options cut the passes: `eager` (a pass that
+  refines takes along every element over that fraction of the tolerance) and `leap` (several cuts at once
+  where the estimate is far over the tolerance). The quench model uses 0.4 and 2; the defaults are off.
 
-**h alone or h-p?** In one dimension h-p costs nothing extra in the structure (no constraints between
-neighbours), and the choice is made per element by the competition, so an h-only scheme is the special case
-`p_max = 1` of the same code. Both are run on the test cases and the numbers reported; if p does not pay on a
-quench front, `p_max` is the knob and the note will say so.
+With `z_uniform` (nothing in laws and source depends on z itself) lines that are uniform and coupled to uniform
+lines only are left out of the estimate: in a magnet with one quenching turn that is all but some fifty of
+three thousand.
+
+**h alone or h-p?** `p_max = 1` is the h-only scheme of the same code. On the bistable front (exact speed and
+profile) at a tolerance of 1e-4: h-p 47 unknowns, h alone 343, the same error (the time step's). On the LHC
+dipole's quench front the scheme uses degrees up to 4 with elements of 1 to 2 mm at the fronts.
 
 ## 4. Tests that land with it
 
@@ -98,7 +115,22 @@ to the detection threshold of 100 mV, which must hold for 20 ms; then the heater
 quench the outer layer; the current's fall drives coupling losses that quench the rest (quench-back); the run
 goes to 1 % of the current. Reported: the energy balance of the whole.
 
-## 6. Open, and the owner's
+## 6. As built (`em2d.strand_quench_z.QuenchAlong`)
+
+- Every node of the cross-section's heat model is a line (`thermal.lines.from_heat_model`): 3072 for the LHC
+  dipole's 320 half-turns with the insulation resolved in three layers.
+- The half-turns are joined end to end in the electrical order through 1 mm of their own copper. Each line has
+  the length `turn_length`: the heads are straight cable in the cross-section's field with the cross-section's
+  neighbours.
+- Field and heat are iterated per step as in step 1; the lines take their own steps inside (BDF2 with error
+  control), with the windings' currents interpolated between the two field states. Where the second field
+  solve changes nothing the lines are not stepped again.
+- Persistent currents and interfilament time constants see each cable's MEAN temperature along z.
+- The symmetry is gone: the strand model must hold every turn.
+- A thermal runaway of a cable takes steps of 20 to 40 microseconds (1 K per 20 us at its start): the cost of a
+  run is the number of line steps, about 25 per millisecond of quench while a front runs.
+
+## 7. Open, and the owner's
 
 - The coil heads: taken as a length of cable with the straight part's field. A lower field there slows the
   quench round the head; the 2D field model has nothing better to offer.

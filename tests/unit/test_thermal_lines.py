@@ -88,7 +88,7 @@ def test_heat_is_conserved_through_every_change_of_mesh():
     crosses the link and the sum is kept alike."""
     enth = lambda T, ln: (0.25 * T**4, T**3)
     bump = lambda z, ln: 2.0 + 6.0 * np.exp(-(((z - 0.85) / 0.03) ** 2)) * (ln == 0)
-    for links in ((), [(0, 1, 1, 0, lambda Ta, Tb: 50.0)]):
+    for links in ((), [(0, 1, 1, 0, lambda Ta, Tb: 50.0 + 0.0 * Ta)]):
         L = Lines(2 if links else 1, 0.0, 1.0, enth, lambda T, ln: 1.0 + T, links=links, T_ref=2.0, atol=1e-3, rtol=1e-3, p_max=5)
         st = L.fit(L.start(bump, n=4), bump)
         H0, n0, seen = L.heat(st), st["mesh"].ndof, []

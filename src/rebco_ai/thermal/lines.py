@@ -42,7 +42,7 @@ from scipy.sparse.linalg import splu
 
 leggauss = lru_cache(maxsize=None)(_leggauss)
 
-__all__ = ["LineMesh", "Lines", "shapes"]
+__all__ = ["LineMesh", "Lines", "from_heat_model", "shapes"]
 
 
 def shapes(xi, P):
@@ -115,8 +115,9 @@ class LineMesh:
         return ((dN if deriv else N) * coef[d]).sum(axis=1).reshape(z.shape)
 
     def end(self, line, which):
-        """The vertex unknown at the start (0) or the end (1) of a line."""
-        return self.first[line] + line if which == 0 else self.first[line + 1] + line
+        """The vertex unknown at the start (0) or the end (1) of a line (arrays)."""
+        line, which = np.asarray(line), np.asarray(which)
+        return np.where(which == 0, self.first[line] + line, self.first[line + 1] + line)
 
     def pieces(self, *others):
         """(line, za, zb): every line cut at its own breakpoints and at those of the other meshes."""
@@ -181,9 +182,20 @@ class Lines:
     enthalpy   callable(T, line) -> (H, dH/dT): J/m and J/(m K), arrays like T
     conduct    callable(T, line) -> W m / K along the line (0 for a line that conducts nothing along z)
     couplings  list of (nodes (n, k) of line numbers, G) with G: callable(T (m, k), which (m,)) -> (m, k, k), the
-               conductance matrices in W / (m K) of the couplings ``which`` at the temperatures T of their k lines
+               conductance matrices in W / (m K) of the couplings ``which`` at the temperatures T of their k lines;
+               a third entry "mean" says that G depends on the mean of the k temperatures only (one evaluation for
+               its slope in place of k)
+    leap       further cuts of an element in one pass where its estimate is far over the tolerance (0: one cut per
+               pass, and a pass per level; 2 saves passes where a front enters coarse elements, and over-refines a
+               smooth field whose first estimate is large: 37 unknowns in place of 25 on the cosine of the tests)
+    eager      when a pass refines at all, it refines every element whose estimate exceeds this fraction of the
+               tolerance (1: only those over it). Lines that are coupled need refining one after the other, a
+               pass each; below 1 saves passes for a few more unknowns
+    z_uniform  True: nothing in the laws and the source depends on z itself. A line that is uniform along z and
+               coupled to uniform lines only then stays uniform, and the error estimate leaves it out
     source     callable(t, z, T, line) -> (q, dq/dT) in W/m, or None
-    links      list of (line a, end a, line b, end b, g) with ends 0 (start) or 1 and g: callable(Ta, Tb) -> W/K
+    links      list of (line a, end a, line b, end b, g): arrays of equal length with ends 0 (start) or 1, and
+               g: callable(Ta, Tb) -> W/K of each link (arrays), a conductance between the two line ends
     T_ref      the temperature the tolerance's relative part is measured from (the bath)
     atol, rtol the tolerance of a time step: atol + rtol |T - T_ref|, in kelvin
     space      the tolerance in space as a fraction of that. Below one, because the time step's error is estimated
@@ -193,10 +205,12 @@ class Lines:
     T_floor    the laws are evaluated at max(T, T_floor): a first-order element may undershoot ahead of a steep rise"""
 
     def __init__(self, n_lines, z0, z1, enthalpy, conduct, couplings=(), source=None, links=(), T_ref=0.0, atol=1e-2, rtol=1e-2, p_max=6, h_min=0.0,
-                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-8, max_newton=30, max_passes=8):  # fmt: skip
+                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=30, max_passes=8, z_uniform=False, leap=0, eager=1.0):  # fmt: skip
         self.n_lines, self.z0, self.z1 = int(n_lines), float(z0), float(z1)
-        self.enthalpy, self.conduct, self.source, self.links = enthalpy, conduct, source, list(links)
-        self.couplings = [(np.asarray(nd, int), G) for nd, G in couplings]
+        self.enthalpy, self.conduct, self.source = enthalpy, conduct, source
+        self.links = [(np.atleast_1d(np.asarray(la, int)), np.atleast_1d(np.asarray(ea, int)), np.atleast_1d(np.asarray(lb, int)), np.atleast_1d(np.asarray(eb, int)), g) for la, ea, lb, eb, g in links]
+        self.couplings = [(np.asarray(c[0], int), c[1], len(c) > 2 and c[2] == "mean") for c in couplings]
+        self.z_uniform, self.leap, self.eager = bool(z_uniform), int(leap), float(eager)
         self.T_ref, self.atol, self.rtol, self.p_max, self.h_min, self.coarsen, self.T_floor = T_ref, atol, rtol, int(p_max), float(h_min), coarsen, T_floor
         self.space = float(space)
         self.newton_tol, self.max_newton, self.max_passes = newton_tol, max_newton, max_passes
@@ -237,8 +251,31 @@ class Lines:
 
     def heat(self, st):
         """J: the integral of the enthalpy over all lines."""
-        g = self._line_terms(st["mesh"], [])
-        return float(sum((q["w"] * self.enthalpy(self._clip(np.einsum("sqm,sm->sq", q["N"], st["coef"][q["d"]])), q["line"][:, None])[0]).sum() for q in g))
+        return float(self.integrate(st, lambda z, T, ln: self.enthalpy(self._clip(T), ln)[0]).sum())
+
+    def integrate(self, st, f, lines=None):
+        """Per line: the integral over z of f(z, T, line) (arrays (pieces, points)); ``lines``: a mask of the lines wanted."""
+        out = np.zeros(self.n_lines)
+        for q in self._line_terms(st["mesh"], []):
+            m = np.ones(len(q["line"]), bool) if lines is None else lines[q["line"]]
+            if np.any(m):
+                T = np.einsum("sqm,sm->sq", q["N"][m], st["coef"][q["d"][m]])
+                ln = np.broadcast_to(q["line"][m][:, None], T.shape)
+                np.add.at(out, q["line"][m], (q["w"][m] * f(q["z"][m], T, ln)).sum(axis=1))
+        return out
+
+    def points(self, st, lines=None):
+        """(line, z, T, weight), flat: the quadrature points of the state's mesh, for integrals that are evaluated often."""
+        ln, z, T, w = [], [], [], []
+        for q in self._line_terms(st["mesh"], []):
+            m = np.ones(len(q["line"]), bool) if lines is None else lines[q["line"]]
+            if np.any(m):
+                Tq = np.einsum("sqm,sm->sq", q["N"][m], st["coef"][q["d"][m]])
+                ln.append(np.broadcast_to(q["line"][m][:, None], Tq.shape).ravel())
+                z.append(q["z"][m].ravel())
+                T.append(Tq.ravel())
+                w.append(q["w"][m].ravel())
+        return tuple(np.concatenate(x) for x in (ln, z, T, w))
 
     def unknowns(self, st):
         return st["mesh"].ndof
@@ -247,9 +284,11 @@ class Lines:
         return np.maximum(T, self.T_floor)
 
     # -- quadrature: everything that does not depend on the solution, per mesh
-    def _line_terms(self, mesh, olds):
-        """Per degree: the points of every line element, cut at the old meshes' breakpoints."""
+    def _line_terms(self, mesh, olds, lines=None):
+        """Per degree: the points of every line element (of the lines in the mask ``lines``), cut at the old meshes' breakpoints."""
         ln, za, zb = mesh.pieces(*[m for m, _ in olds])
+        if lines is not None:
+            ln, za, zb = ln[lines[ln]], za[lines[ln]], zb[lines[ln]]
         e = mesh.locate(ln, 0.5 * (za + zb))
         out = []
         for p in np.unique(mesh.p[e]):
@@ -263,10 +302,15 @@ class Lines:
                             old=[m.eval(c, ln[s][:, None], z) for m, c in olds]))  # fmt: skip
         return out
 
-    def _coupling_terms(self, mesh):
-        """Per coupling group and number of points: the points on the union of the breakpoints of each coupling's lines."""
+    def _coupling_terms(self, mesh, lines=None):
+        """Per coupling group and number of points: the points on the union of the breakpoints of each coupling's lines
+        (the couplings that touch a line of the mask ``lines``)."""
         out = []
-        for g, (nodes, _) in enumerate(self.couplings):
+        for g, (nodes, _, _) in enumerate(self.couplings):
+            which = np.arange(len(nodes)) if lines is None else np.flatnonzero(lines[nodes].any(axis=1))
+            if not len(which):
+                continue
+            nodes = nodes[which]
             n, k = nodes.shape
             cnt = (mesh.first[nodes + 1] - mesh.first[nodes] + 1).ravel()  # vertices of each (coupling, slot)
             start = (mesh.first[nodes] + nodes).ravel()
@@ -286,15 +330,16 @@ class Lines:
                 es = np.repeat(el[s][:, None, :], len(x), axis=1)  # (s, q, k)
                 d, N, _ = mesh.basis(es.ravel(), np.repeat(z[:, :, None], k, axis=2).ravel(), int(p))
                 sh = (len(s), len(x), k, int(p) + 1)
-                out.append(dict(g=g, j=jj[s], w=0.5 * (zb[s] - za[s])[:, None] * w, d=d.reshape(sh)[:, 0], N=N.reshape(sh)))
+                out.append(dict(g=g, j=which[jj[s]], w=0.5 * (zb[s] - za[s])[:, None] * w, d=d.reshape(sh)[:, 0], N=N.reshape(sh)))
         return out
 
     # -- the step's equation
-    def _assemble(self, mesh, coef, t, dt, alpha, terms):
-        """(R, J) of the step: alpha[0] H(T) + sum alpha[k] H(T_old k), over dt, and the rest at the new time."""
+    def _assemble(self, mesh, coef, t, dt, alpha, terms, split=False):
+        """(R, J) of the step: alpha[0] H(T) + sum alpha[k] H(T_old k), over dt, and the rest at the new time.
+        split: also the capacity's part of J alone (alpha[0] C / dt)."""
         lines, coup = terms
         R = np.zeros(mesh.ndof)
-        rows, cols, vals = [], [], []
+        rows, cols, vals, mass = [], [], [], []
         for q in lines:
             cd = coef[q["d"]]
             T = np.einsum("sqm,sm->sq", q["N"], cd)
@@ -318,15 +363,20 @@ class Lines:
             rows.append(np.repeat(q["d"][:, :, None], q["d"].shape[1], axis=2).ravel())
             cols.append(np.repeat(q["d"][:, None, :], q["d"].shape[1], axis=1).ravel())
             vals.append(Je.ravel())
+            if split:
+                mass.append(np.einsum("sq,sqm,sqn->smn", q["w"] * alpha[0] * c / dt, q["N"], q["N"]).ravel())
         for q in coup:
-            G = self.couplings[q["g"]][1]
+            G, by_mean = self.couplings[q["g"]][1:]
             s, nq, k, m = q["N"].shape
             Tn = np.einsum("sqkm,skm->sqk", q["N"], coef[q["d"]])
             Tc, jq = self._clip(Tn).reshape(-1, k), np.repeat(q["j"], nq)
             Gv = G(Tc, jq).reshape(s, nq, k, k)
             flux = np.einsum("sqab,sqb->sqa", Gv, Tn)
             dflux = np.empty((s, nq, k, k))  # d flux_a / d T_c, the conductances' own slope
-            for c in range(k):
+            if by_mean:
+                eps = 1e-6 * np.maximum(np.abs(Tc).max(axis=1), 1.0)
+                dflux[:] = (np.einsum("sqab,sqb->sqa", G(Tc + eps[:, None], jq).reshape(s, nq, k, k) - Gv, Tn) / (k * eps.reshape(s, nq, 1)))[:, :, :, None]
+            for c in range(0 if by_mean else k):
                 eps = 1e-6 * np.maximum(np.abs(Tc[:, c]), 1.0)
                 Tp = Tc.copy()
                 Tp[:, c] += eps
@@ -339,13 +389,21 @@ class Lines:
             vals.append(Je.ravel())
         for la, ea, lb, eb, g in self.links:
             i, j = mesh.end(la, ea), mesh.end(lb, eb)
-            gv = float(g(max(coef[i], self.T_floor), max(coef[j], self.T_floor)))
-            R[i] += gv * (coef[i] - coef[j])
-            R[j] += gv * (coef[j] - coef[i])
-            rows.append(np.array([i, i, j, j]))
-            cols.append(np.array([i, j, j, i]))
-            vals.append(gv * np.array([1.0, -1.0, 1.0, -1.0]))
+            Ti, Tj = np.maximum(coef[i], self.T_floor), np.maximum(coef[j], self.T_floor)
+            gv = np.asarray(g(Ti, Tj), float)
+            eps = 1e-6 * np.maximum(np.abs(Ti), 1.0)
+            dgi, dgj = (np.asarray(g(Ti + eps, Tj), float) - gv) / eps, (np.asarray(g(Ti, Tj + eps), float) - gv) / eps
+            f = gv * (coef[i] - coef[j])
+            np.add.at(R, i, f)
+            np.add.at(R, j, -f)
+            di, dj = gv + dgi * (coef[i] - coef[j]), -gv + dgj * (coef[i] - coef[j])  # d f / d T_i, d f / d T_j
+            rows.append(np.concatenate([i, i, j, j]))
+            cols.append(np.concatenate([i, j, i, j]))
+            vals.append(np.concatenate([di, dj, -di, -dj]))
         J = sp.coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(mesh.ndof, mesh.ndof)).tocsc()
+        if split:
+            n = len(mass)
+            return R, J, sp.coo_matrix((np.concatenate(mass), (np.concatenate(rows[:n]), np.concatenate(cols[:n]))), shape=(mesh.ndof, mesh.ndof)).tocsr()
         return R, J
 
     def _newton(self, mesh, coef, t, dt, alpha, terms):
@@ -369,26 +427,68 @@ class Lines:
         v = np.abs(coef[: mesh.nv] - self.T_ref)
         return self.space * (self.atol + self.rtol * np.maximum(v[mesh.v0], v[mesh.v0 + 1]))
 
+    def _active(self, mesh, coef, olds):
+        """The lines the error estimate looks at: all, or with ``z_uniform`` those that are not uniform along z (now or
+        in the old solutions) and the lines coupled or linked to them."""
+        if not self.z_uniform:
+            return np.ones(self.n_lines, bool)
+        act = np.zeros(self.n_lines, bool)
+        for m, c in [(mesh, coef), *olds]:
+            v = c[: m.nv]
+            lo, hi = np.full(self.n_lines, np.inf), np.full(self.n_lines, -np.inf)
+            np.minimum.at(lo, m.lv, v)
+            np.maximum.at(hi, m.lv, v)
+            act |= (hi - lo > 1e-9 * (1.0 + np.abs(hi))) | (np.diff(m.first) > 1)
+            act[m.line[m.p > 1]] = True
+        near = act.copy()
+        for nodes, _, _ in self.couplings:
+            near[nodes[act[nodes].any(axis=1)]] = True
+        for la, ea, lb, eb, _ in self.links:
+            d = np.abs(coef[mesh.end(la, ea)] - coef[mesh.end(lb, eb)]) > 1e-9 * (1.0 + np.abs(coef[mesh.end(la, ea)]))
+            hot = d | act[la] | act[lb]
+            near[la[hot]], near[lb[hot]] = True, True
+        return near
+
     def _reference(self, mesh, coef, t, dt, alpha, olds):
-        """Per element the local reference solution: the step's equation solved on the element cut in two with the
-        degree raised by one, the element's end values kept. Returns the fine mesh, the reference's coefficients on
-        it, and per element the temperature the reference adds to the present solution (K)."""
-        fine = mesh.refined(cut=np.arange(mesh.ne))
-        fine = fine.refined(dp=np.ones(fine.ne, int))
+        """Per element the local reference solution: the equation solved on the element cut in two with the degree
+        raised by one, the element's end values kept. Returns the fine mesh, the reference's coefficients on it, per
+        element the temperature the reference adds to the present solution (K), and its two children in the fine mesh.
+        The residual is the step's. The operator is the step's with the capacity over the solution's own time scale
+        in the element, tau = |T - T_ref| / |dT/dt| (at least the step), in place of the step: what the finer
+        functions would hold had they been there while the solution became what it is. With the step itself the
+        estimate is the error of one step's increment and falls with the step, so a feature that grows slowly was
+        never refined for, however wrong the solution had become."""
+        act = self._active(mesh, coef, olds)
+        el = np.flatnonzero(act[mesh.line])
+        kids = np.full((mesh.ne, 2), -1)
+        amp = np.zeros(mesh.ne)
+        if not len(el):
+            return mesh, coef, amp, kids
+        fine = mesh.refined(cut=el)
+        h = mesh.b[el] - mesh.a[el]
+        kids[el, 0], kids[el, 1] = fine.locate(mesh.line[el], mesh.a[el] + 0.25 * h), fine.locate(mesh.line[el], mesh.a[el] + 0.75 * h)
+        dp = np.zeros(fine.ne, int)
+        dp[kids[el].ravel()] = 1
+        fine = fine.refined(dp=dp)  # the same elements in the same order
         cf = mesh.transfer(coef, fine)
-        R, J = self._assemble(fine, cf, t, dt, alpha, (self._line_terms(fine, olds), self._coupling_terms(fine)))
+        mask = act if self.z_uniform else None
+        R, J, Jm = self._assemble(fine, cf, t, dt, alpha, (self._line_terms(fine, olds, mask), self._coupling_terms(fine, mask)), split=True)
         J = J.tocsr()
-        ref, amp = cf.copy(), np.zeros(mesh.ne)
-        for p in np.unique(mesh.p):
-            e = np.flatnonzero(mesh.p == p)
-            left = 2 * e  # the children of element e are 2e and 2e + 1
-            S = np.column_stack([fine.v0[left] + 1] + [fine.b0[left + s] + k for s in (0, 1) for k in range(p)])
+        rate = np.abs(coef[: mesh.nv] - olds[0][0].eval(olds[0][1], mesh.lv, mesh.zv)) / dt
+        rise = np.abs(coef[: mesh.nv] - self.T_ref)
+        tau = np.maximum(rise[mesh.v0], rise[mesh.v0 + 1]) / np.maximum(np.maximum(rate[mesh.v0], rate[mesh.v0 + 1]), 1e-300)
+        scale = dt / np.clip(tau, dt, 1e9 * dt) - 1.0  # J + scale Jm has the capacity over tau
+        ref = cf.copy()
+        for p in np.unique(mesh.p[el]):
+            e = el[mesh.p[el] == p]
+            S = np.column_stack([fine.v0[kids[e, 0]] + 1] + [fine.b0[kids[e, s]] + k for s in (0, 1) for k in range(p)])
             m = S.shape[1]
-            A = np.asarray(J[np.repeat(S, m, axis=1).ravel(), np.tile(S, (1, m)).ravel()]).reshape(len(e), m, m)
+            ix = (np.repeat(S, m, axis=1).ravel(), np.tile(S, (1, m)).ravel())
+            A = np.asarray(J[ix]).reshape(len(e), m, m) + scale[e, None, None] * np.asarray(Jm[ix]).reshape(len(e), m, m)
             c = np.linalg.solve(A, -R[S][:, :, None])[:, :, 0]
             ref[S] += c
             amp[e] = (np.abs(c) * np.r_[1.0, np.tile(_LMAX[2 : p + 2], 2)]).max(axis=1)
-        return fine, ref, amp
+        return fine, ref, amp, kids
 
     @staticmethod
     def _parent_map(p):
@@ -402,7 +502,7 @@ class Lines:
             out.append(np.einsum("kq,jq,q->kj", dpar[2:], dch, w))
         return out
 
-    def _choose(self, mesh, fine, ref, need):
+    def _choose(self, mesh, fine, ref, need, kids):
         """For the elements ``need``: what to do, by the competition of projections of the reference solution (H1
         seminorm, end values kept). Candidates: the degree raised by one; the element cut with any degrees (pl, pr)
         of the children that add at least one unknown. The largest drop of the projection error per added unknown
@@ -411,7 +511,7 @@ class Lines:
         cut, cp = [], []
         for p in np.unique(mesh.p[need]):
             e = need[mesh.p[need] == p]
-            L, Rr = 2 * e, 2 * e + 1
+            L, Rr = kids[e, 0], kids[e, 1]
             h = mesh.b[e] - mesh.a[e]
             uA, uM, uB = ref[fine.v0[L]], ref[fine.v0[L] + 1], ref[fine.v0[Rr] + 1]
             cL = ref[fine.b0[L][:, None] + np.arange(p)]  # degrees 2 .. p + 1
@@ -443,11 +543,13 @@ class Lines:
 
     def _adapt(self, mesh, coef, t, dt, alpha, olds, may_coarsen):
         """(new mesh or None, largest error estimate over its tolerance): one pass."""
-        fine, ref, amp = self._reference(mesh, coef, t, dt, alpha, olds)
+        fine, ref, amp, kids = self._reference(mesh, coef, t, dt, alpha, olds)
         tol = self._tol(mesh, coef)
         able = (mesh.p < self.p_max) | ((mesh.b - mesh.a) > 2.0 * self.h_min)
         need = (amp > tol) & able
-        cut, cp, dp = self._choose(mesh, fine, ref, np.flatnonzero(need))
+        if np.any(need):  # a pass that refines takes along what is close to needing it
+            need = (amp > self.eager * tol) & able
+        cut, cp, dp = self._choose(mesh, fine, ref, np.flatnonzero(need), kids)
         merge = np.zeros(0, int)
         if may_coarsen:
             low = self.coarsen * tol
@@ -468,9 +570,23 @@ class Lines:
             drop[merge], drop[merge + 1] = False, False
             dp = dp - drop.astype(int)
         worst = float((amp / tol).max())
+        self._refines = bool(len(cut) or np.any(dp > 0))
         if not (len(cut) or np.any(dp) or len(merge)):
             return None, worst
-        return mesh.refined(cut=cut, child_p=cp, dp=dp, merge=merge), worst
+        new = mesh.refined(cut=cut, child_p=cp, dp=dp, merge=merge)
+        # Where the estimate is far over the tolerance one cut is not enough: with an error like h^(p + 1) it takes
+        # log2(estimate / tolerance) / (p + 1) of them. With ``leap`` up to that many more are made now, in place of one per pass.
+        more = np.clip(np.ceil(np.log2(np.maximum(amp[cut] / tol[cut], 1.0)) / (cp.max(axis=1) + 1)).astype(int) - 1, 0, self.leap) if len(cut) else np.zeros(0, int)
+        ln, c, w = mesh.line[cut], 0.5 * (mesh.a[cut] + mesh.b[cut]), 0.25 * (mesh.b[cut] - mesh.a[cut])
+        while np.any(more > 0):
+            k = more > 0
+            ln, c, w, more = np.repeat(ln[k], 2), (c[k][:, None] + w[k][:, None] * np.array([-1.0, 1.0])).ravel(), np.repeat(0.5 * w[k], 2), np.repeat(more[k] - 1, 2)
+            e = new.locate(ln, c)
+            e = e[(new.b[e] - new.a[e]) > 2.0 * self.h_min]
+            if not len(e):
+                break
+            new = new.refined(cut=e)
+        return new, worst
 
     # -- stepping
     def step(self, st, t1, order=2, adapt=True):
@@ -485,7 +601,12 @@ class Lines:
             alpha, olds = ((1 + 2 * w) / (1 + w), -(1 + w), w * w / (1 + w)), [(st["mesh"], st["coef"]), (hist[0][1], hist[0][2])]
         else:
             alpha, olds = (1.0, -1.0), [(st["mesh"], st["coef"])]
-        mesh, coef, worst = st["mesh"], st["coef"], float("nan")
+        mesh, coef, worst, later = st.get("mesh_next", st["mesh"]), st["coef"], float("nan"), None
+        if mesh is not st["mesh"]:  # the mesh the last step found it could do with
+            coef = st["mesh"].transfer(coef, mesh)
+        if hist:  # start Newton from the straight line through the last two solutions
+            c0 = hist[0][2] if hist[0][1] is mesh else hist[0][1].transfer(hist[0][2], mesh)
+            coef = coef + dt / (st["t"] - hist[0][0]) * (coef - c0)
         for k in range(self.max_passes):
             terms = (self._line_terms(mesh, olds), self._coupling_terms(mesh))
             coef = self._newton(mesh, coef, t1, dt, alpha, terms)
@@ -495,10 +616,15 @@ class Lines:
             new, worst = self._adapt(mesh, coef, t1, dt, alpha, olds, may_coarsen=k == 0)
             if new is None:
                 break
+            if not self._refines:  # nothing to add, something to drop: the solution stands, and the next step starts on the smaller space
+                later = new
+                break
             mesh, coef = new, mesh.transfer(coef, new)
         self.stats["steps"] += 1
         new = dict(t=float(t1), mesh=mesh, coef=coef, hist=[(st["t"], st["mesh"], st["coef"]), *hist[:2]])
         new["lte"], new["space"] = self._lte(new, alpha), worst  # both over their tolerance
+        if later is not None:
+            new["mesh_next"] = later
         return new
 
     def _lte(self, st, alpha):
@@ -543,3 +669,85 @@ class Lines:
             if np.isfinite(e):
                 dt *= min(2.0, max(0.3, 0.9 * max(e, 1e-10) ** (-1.0 / k)))
         return st
+
+
+def from_heat_model(heat, along=()):
+    """A cross-section ``HeatModel`` (2D, per metre) as the arguments of ``Lines``: every node becomes a line along z.
+
+    Returns dict(enthalpy, conduct, couplings, robin):
+      enthalpy, conduct, couplings   as ``Lines`` takes them. The capacity is the model's lumped one (blocks and
+                                     resolved layers); the blocks numbered in ``along`` conduct along z with their
+                                     law's k(T, B) over their nodes' shares of the cross-section, the others do not;
+                                     every element of a block, every pair of an interface and every link is a coupling.
+      robin(T, line) -> (Q, dQ/dT)   W/m leaving a line through the model's Robin boundaries, to subtract from the source.
+    The blocks' fields ``B`` are read when the functions are called, so an electromagnetic coupling may change them."""
+    N = heat.N
+    cap = []
+    for b in heat.blocks:
+        w = np.zeros(N)
+        w[b.nodes] = b.lv
+        cap.append((w, b.law))
+    for f in heat.ifaces:
+        if f.cap:
+            w = np.zeros(N)
+            w[f.cap_nodes] = f.cap_w
+            cap.append((w, f.layer[1]))
+
+    def enthalpy(T, ln):
+        H, c = np.zeros(np.shape(T)), np.zeros(np.shape(T))
+        for w, law in cap:
+            ww = w[ln]
+            m = ww > 0
+            if np.any(m):
+                H[m] += ww[m] * law.h(T[m])
+                c[m] += ww[m] * law.cv(T[m])
+        return H, c
+
+    zb = [(heat.blocks[k], np.zeros(N)) for k in along]
+    for b, w in zb:
+        w[b.nodes] = b.lv
+    cnt = [np.maximum(np.bincount(b.el.ravel(), minlength=N), 1) for b, _ in zb]
+
+    def conduct(T, ln):
+        kap = np.zeros(np.shape(T))
+        for (b, w), n in zip(zb, cnt, strict=True):
+            ww = w[ln]
+            m = ww > 0
+            if np.any(m):
+                Bn = np.bincount(b.el.ravel(), weights=np.repeat(b.B, b.m), minlength=N) / n  # the nodes' field: their elements' mean
+                kap[m] += ww[m] * b.law.k(T[m], Bn[ln[m]])
+        return kap
+
+    couplings = []
+    for b in heat.blocks:
+        if b.Sa is not None:
+            raise ValueError("a block with an axis of anisotropy cannot be extruded yet")
+        couplings.append((b.el, lambda Tn, j, b=b: b.law.k(Tn.mean(axis=1), b.B[j])[:, None, None] * b.S[j], "mean"))
+    for f in heat.ifaces:
+        for nd, M, tf, rf in f.groups:
+            couplings.append((nd, lambda Tn, j, f=f, M=M, tf=tf, rf=rf: f._h(Tn.mean(axis=1), tf, rf)[:, None, None] * M[j], "mean"))
+    pair = np.array([[1.0, -1.0], [-1.0, 1.0]])
+    for lk in heat.links:
+        if callable(lk.G):
+            couplings.append((np.column_stack([lk.i, lk.j]), lambda Tn, j, lk=lk: np.asarray(lk.G(Tn.mean(axis=1)), float)[:, None, None] * pair, "mean"))
+        else:
+            couplings.append((np.column_stack([lk.i, lk.j]), lambda Tn, j, lk=lk: np.broadcast_to(lk.G, lk.i.shape)[j][:, None, None] * pair))
+    rob = []
+    for r in heat.robin:
+        a = np.zeros(N)
+        np.add.at(a, r.nodes, np.broadcast_to(r.area, r.nodes.shape))
+        rob.append((a, r.h, r.T_ext))
+
+    def robin(T, ln):
+        Q, dQ = np.zeros(np.shape(T)), np.zeros(np.shape(T))
+        for a, h, T_ext in rob:
+            aa = a[ln]
+            m = aa > 0
+            if np.any(m):
+                hv = h(T[m]) if callable(h) else np.full(m.sum(), float(h))
+                dh = (h(T[m] + 1e-4) - h(T[m] - 1e-4)) / 2e-4 if callable(h) else 0.0
+                Q[m] += aa[m] * hv * (T[m] - T_ext)
+                dQ[m] += aa[m] * (hv + dh * (T[m] - T_ext))
+        return Q, dQ
+
+    return dict(enthalpy=enthalpy, conduct=conduct, couplings=couplings, robin=robin)

@@ -1,0 +1,220 @@
+"""A quench that travels along the magnet: the cross-section's quench model (``strand_quench.StrandQuench``) with a
+temperature that varies along z. Every node of the cross-section's heat model is a line along the magnet with an
+h-p mesh of its own (``thermal.lines``); the fields stay those of the cross-section. ``docs/dev/QUENCH_PROPAGATION.md``.
+
+What varies along z: the temperatures, the Joule heat and with it each winding's resistance. What does not: the
+field, the coupling currents and the magnetisation (those see each cable's mean temperature), the heaters (their
+strips are uniform along z), the coupling losses (the same at every z).
+
+The winding is one conductor: at the ends each half-turn continues into the next one of the electrical order.
+Each half-turn's line has the length ``turn_length``, the straight part and its share of the coil heads, which
+are treated as straight cable in the cross-section's field with the cross-section's neighbours.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ..thermal.lines import Lines, from_heat_model
+from .strand_quench import StrandQuench, current_sharing
+
+__all__ = ["QuenchAlong"]
+
+
+class QuenchAlong(StrandQuench):
+    """sd and the keywords of ``StrandQuench``, and:
+
+    turn_length  m of cable per half-turn (default: the strand model's length). The windings' resistance and heat are
+                 integrated over it; the inductive voltage is the cross-section's over the strand model's length.
+    order        the half-turns in the order the current passes them and the sign of the current in each
+                 (default: the coil's ``electrical_order``); None or absent: the half-turns are not joined at the ends
+    joint        m: consecutive half-turns are joined at their ends through this length of their own copper
+    atol, rtol   K and a fraction of the rise above the start: the tolerance of the heat's time step
+                 (``thermal.lines.Lines``; the space tolerance is its ``space`` times that)
+    p_max, h_min the highest degree along z and the shortest element (m)
+    lines        further keywords for ``Lines``"""
+
+    def __init__(self, sd, turn_length=None, order="coil", joint=1e-3, atol=0.05, rtol=0.02, p_max=4, h_min=1e-3, lines=None, **kw):
+        super().__init__(sd, **kw)
+        if self.nim != 1:
+            raise ValueError("a quench that starts in one place has no symmetry: the strand model must hold every turn (no images)")
+        self.turn_length = float(turn_length if turn_length is not None else sd.length)
+        nc, N = self.nc, self.heat.N
+        parts = from_heat_model(self.heat, along=range(self.n_cable_blocks))
+        self._robin = parts["robin"]
+        self._cable_line = np.zeros(N, bool)
+        self._cable_line[: 4 * nc] = True
+        self._share_line = np.zeros(N)
+        self._share_line[: 4 * nc] = self.node_share.ravel()
+        self._heater_share = [np.pad(h["share"], (0, N - len(h["share"]))) for h in self.heaters]
+        # the points of each cable, as a table (cables with fewer points are padded with weight zero)
+        npc = np.bincount(self.cable, minlength=nc)
+        self._pts = np.zeros((nc, npc.max()), int)
+        self._pts_on = np.zeros((nc, npc.max()), bool)
+        for c in range(nc):
+            ix = np.flatnonzero(self.cable == c)
+            self._pts[c, : len(ix)], self._pts_on[c, : len(ix)] = ix, True
+        self._law_of = np.full(sd.N, -1)
+        for k, (_, m) in enumerate(self._jc):
+            self._law_of[m] = k
+        links = []
+        if isinstance(order, str) and order == "coil":
+            order = sd.coil.electrical_order() if hasattr(sd.coil, "electrical_order") and len(sd.coil.turns) == nc else None
+        if order is not None:
+            seq, sign = np.asarray(order[0], int), np.asarray(order[1], float)
+            wc = self.winding[self._pts[:, 0]]
+            ok = wc[seq[:-1]] == wc[seq[1:]]
+            a, b, sa, sb = seq[:-1][ok], seq[1:][ok], sign[:-1][ok], sign[1:][ok]
+            k = np.arange(4)  # the current leaves a at its far end and enters b at its near end, corner to corner
+            la, lb = (4 * a[:, None] + k).ravel(), (4 * b[:, None] + k).ravel()
+            links.append((la, np.repeat(np.where(sa > 0, 1, 0), 4), lb, np.repeat(np.where(sb > 0, 0, 1), 4), lambda Ta, Tb, la=la: parts["conduct"](0.5 * (Ta + Tb), la) / joint))
+        self._ctx = None
+        self.lines = Lines(N, 0.0, self.turn_length, parts["enthalpy"], parts["conduct"], parts["couplings"], source=self._source, links=links,
+                           T_ref=self.T0, atol=atol, rtol=rtol, p_max=p_max, h_min=h_min, T_floor=0.5 * self.T0, **{**dict(z_uniform=True, leap=2, eager=0.4), **(lines or {})})  # fmt: skip
+
+    # -- the Joule heat of a cable at any temperature
+    def _joule_at(self, I, T, c, Bm):
+        """W/m of the cables c (any shape, with T) at the windings' currents I and the points' field moduli Bm."""
+        T, c = np.asarray(T, float), np.asarray(c, int)
+        pts, on = self._pts[c], self._pts_on[c]  # (..., points per cable)
+        Tp = np.broadcast_to(T[..., None], pts.shape)
+        Ip = np.where(on, I[self.winding[pts]] * self.share[pts], 0.0)
+        Ic = np.zeros(pts.shape)
+        law = np.where(on, self._law_of[pts], -1)
+        for k, (jc, _) in enumerate(self._jc):
+            m = law == k
+            if np.any(m):
+                Ic[m] = np.maximum(jc(np.maximum(Bm[pts[m]], 1e-3), Tp[m]), 0.0) * self._Asc_p[pts[m]]
+        E, _ = current_sharing(Ip, Ic, self.rho(Tp, self.rrr_c[c][..., None], Bm[pts]), np.maximum(self.A_cu[c][..., None] * self.share[pts], 1e-30), self.n_value)
+        return np.where(on, E * np.abs(Ip), 0.0).sum(axis=-1)
+
+    def _source(self, t, z, T, ln):
+        x = self._ctx
+        f = min(max((t - x["t0"]) / (x["t1"] - x["t0"]), 0.0), 1.0)
+        I = x["I0"] + f * (x["I1"] - x["I0"])
+        q, dq = np.zeros(T.shape), np.zeros(T.shape)
+        m = self._cable_line[ln]
+        if np.any(m):
+            c, Tm = ln[m] // 4, T[m]
+            P = self._joule_at(I, Tm, c, x["Bm"])
+            h = 1e-4 * np.maximum(Tm, 1.0)
+            dP = (self._joule_at(I, Tm + h, c, x["Bm"]) - P) / h
+            q[m], dq[m] = (P + x["loss"][c]) * self._share_line[ln[m]], dP * self._share_line[ln[m]]
+        for sh, pw in zip(self._heater_share, self.heater_power(t), strict=True):
+            q += pw * sh[ln]
+        Q, dQ = self._robin(T, ln)
+        return q - Q, dq - dQ
+
+    # -- what the fields need of the lines, and the records
+    def _quad(self, ls):
+        """The cables' quadrature points of a line state: (cable, weight x node share, T, z)."""
+        ln, z, T, w = self.lines.points(ls, self._cable_line)
+        return ln // 4, w * self._share_line[ln], np.maximum(T, self.lines.T_floor), z
+
+    def _R(self, I, quad, Bm):
+        """ohm per winding: the integral of the cables' heat over z, over the current squared."""
+        c, w, T, _ = quad
+        I = np.asarray(I, float)
+        P = np.bincount(c, weights=w * self._joule_at(I, T, c, Bm), minlength=self.nc)
+        wc = self.winding[self._pts[:, 0]]
+        return np.bincount(wc, weights=P, minlength=len(I)) / np.maximum(I * I, 1e-30)
+
+    def _pack_z(self, em, ls, Bm, extra):
+        c, w, T, _ = quad = self._quad(ls)
+        Iw = np.asarray(em["Iw"], float)
+        Pq = self._joule_at(Iw, T, c, Bm)
+        P = np.bincount(c, weights=w * Pq, minlength=self.nc)
+        Tmean = np.bincount(c, weights=w * T, minlength=self.nc) / self.turn_length
+        Tmax = np.full(self.nc, self.lines.T_floor)
+        np.maximum.at(Tmax, c, T)
+        wc = self.winding[self._pts[:, 0]]
+        mesh = ls["mesh"]
+        return dict(em, lines=ls, T=Tmax, T_mean=Tmean, T_max=float(Tmax.max()), P_joule=P / self.sd.length,
+                    R_quench=np.bincount(wc, weights=P, minlength=len(Iw)) / np.maximum(Iw * Iw, 1e-30),
+                    normal_length=float(np.bincount(c, weights=w * (Pq > 0), minlength=self.nc).sum()),
+                    H=self.lines.heat(ls) - self._H0, unknowns=mesh.ndof, quad=quad,
+                    T_heaters=np.array([mesh.eval(ls["coef"], h["nodes"].ravel(), np.full(h["nodes"].size, 0.5 * self.turn_length)).mean() for h in self.heaters]), **extra)  # fmt: skip
+
+    # -- stepping
+    def start(self, t=0.0, hot=None):
+        """The state at rest. hot: dict(turn, T, length, z) (or a list of them): a piece of a cable that starts at the
+        temperature T over ``length`` (m) about ``z`` (default: the middle), with a smooth edge of a tenth of the length."""
+        self.sd.winding_R = None
+        em = self.sd.start(t)
+        ls = self.lines.start(self.T0, t)
+        spots = [] if hot is None else ([hot] if isinstance(hot, dict) else list(hot))
+        if spots:
+
+            def T_of(z, ln):
+                T = np.full(np.shape(z), self.T0)
+                for s in spots:
+                    z0, half, edge = s.get("z", 0.5 * self.turn_length), 0.5 * s["length"], 0.1 * s["length"]
+                    bump = 0.5 * (np.tanh((z - z0 + half) / edge) - np.tanh((z - z0 - half) / edge))
+                    T = T + (s["T"] - self.T0) * bump * (np.asarray(ln) // 4 == s["turn"]) * self._cable_line[ln]
+                return T
+
+            ls = self.lines.fit(dict(ls, coef=T_of(ls["mesh"].zv, ls["mesh"].lv)), T_of)
+        self._H0 = self.lines.heat(self.lines.start(self.T0, t))
+        Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
+        return self._pack_z(em, ls, Bm, dict(E_heaters=0.0, E_bath=0.0))
+
+    def step(self, st, t1, order=2):
+        """The state at t1: the field step and the lines' steps over the same interval, iterated until the cables'
+        mean and highest temperatures agree to ``tol``. The lines take as many steps of their own as their error
+        control asks for, with the windings' currents interpolated between the two field states."""
+        sd, nc, t0 = self.sd, self.nc, st["t"]
+        dt = float(t1) - t0
+        quad, Tmean, Tmax = st["quad"], st["T_mean"].copy(), st["T"].copy()
+        Bm = np.hypot(st["B"][:, 0], st["B"][:, 1])
+        drop = ("lines", "T", "T_mean", "T_max", "P_joule", "R_quench", "H", "E_heaters", "E_bath", "T_heaters", "normal_length", "unknowns", "quad", "dt_heat")
+        em0 = {k: v for k, v in st.items() if k not in drop}
+        I0 = np.asarray(st["Iw"], float)
+        ls, ran = None, None
+        for _ in range(self.max_iter):
+            sd.winding_R = lambda t, I, quad=quad, Bm=Bm: self._R(I, quad, Bm)
+            sd.T_points = Tmean[self.cable]
+            if sd.pc is not None:
+                sd.pc.T = Tmean[self.cable]
+            em = sd.step(em0, t1, order)
+            Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
+            loss = np.bincount(self.cable, weights=em["P_if"], minlength=nc)
+            for c, (ix, _) in enumerate(sd.cables):
+                loss[self.cable[ix[0]]] += em["P_is"][c]
+            Bc = np.bincount(self.cable, weights=Bm * self.share, minlength=nc) / np.bincount(self.cable, weights=self.share, minlength=nc)
+            for b in self.heat.blocks[: self.n_cable_blocks]:
+                b.B = Bc[b.el[:, 0] // 4]
+            self._ctx = dict(t0=t0, t1=float(t1), I0=I0, I1=np.asarray(em["Iw"], float), Bm=Bm, loss=loss)
+            if ran is not None:  # the fields with the new temperatures are those the lines were stepped with: done
+                dI = np.abs(self._ctx["I1"] - ran["I1"]).max() / max(np.abs(ran["I1"]).max(), 1e-30)
+                dP = np.abs(loss - ran["loss"]).max() / max(np.abs(loss).max(), self._joule_scale(ran["I1"]))
+                if max(dI, dP, np.abs(Bm - ran["Bm"]).max() / max(Bm.max(), 1e-30)) <= self.tol:
+                    break
+            ran = self._ctx
+            bath = [(t0, self._bath(st["lines"]))]
+            ls = self.lines.run(st["lines"], float(t1), min(st.get("dt_heat", 0.25 * dt), dt), order=2, record=lambda s, bath=bath: bath.append((s["t"], self._bath(s))))
+            new_quad = self._quad(ls)
+            c, w, T, _ = new_quad
+            Tm = np.bincount(c, weights=w * T, minlength=nc) / self.turn_length
+            Tx = np.full(nc, self.lines.T_floor)
+            np.maximum.at(Tx, c, T)
+            self.stats["iterations"] += 1
+            done = max(np.abs(Tm - Tmean).max(), np.abs(Tx - Tmax).max()) <= self.tol * Tx.max()
+            quad, Tmean, Tmax = new_quad, Tm, Tx
+            if done:
+                break
+        else:
+            raise RuntimeError(f"heat and fields did not agree in {self.max_iter} iterations at t = {t1:g} s")
+        self.stats["steps"] += 1
+        tb, pb = np.array(bath).T
+        Lh = self.turn_length
+        eh = st["E_heaters"] + 0.5 * dt * Lh / sd.length * float(sum(h["width"] * (a + b) for h, a, b in zip(self.heaters, self.heater_power(t0), self.heater_power(t1), strict=True)))
+        hist = ls["hist"]
+        return self._pack_z(em, ls, Bm, dict(E_heaters=eh, E_bath=st["E_bath"] + float(np.trapezoid(pb, tb)), dt_heat=ls["t"] - hist[0][0] if hist else dt))
+
+    def _joule_scale(self, I):
+        """W/m: the heat of the largest winding current in a cable's copper at 10 K, to measure a loss against."""
+        return float(np.abs(I).max() ** 2 * self.rho(10.0, self.rrr, 0.0) / self.A_cu.max())
+
+    def _bath(self, ls):
+        """W leaving through the Robin boundaries."""
+        return float(self.lines.integrate(ls, lambda z, T, ln: self._robin(np.maximum(T, self.lines.T_floor), ln)[0]).sum())

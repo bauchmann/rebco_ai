@@ -1,0 +1,75 @@
+"""A quench that travels along the magnet (``em2d.strand_quench_z.QuenchAlong``): the cross-section's quench model with
+every node of its heat model a line along z on an h-p mesh of its own."""
+
+import warnings
+from pathlib import Path
+
+import numpy as np
+
+from rebco_ai.circuits import Network, R, Winding
+from rebco_ai.em2d.strand_quench import StrandQuench
+from rebco_ai.em2d.strand_quench_z import QuenchAlong
+from rebco_ai.roxie import read_coil
+
+DATA = Path(__file__).parent / "data" / "roxie"
+
+
+def _coil():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+
+
+def _net(I0=9000.0):
+    return Network([Winding("magnet", "a", "0", I0), R("crowbar", "0", "a", 1e-5)])
+
+
+def test_uniform_along_z_it_is_the_cross_section_model():
+    """Heaters on five cables of the invented coil at 9 kA, the half-turns not joined at their ends: nothing varies
+    along z, every line keeps its one element, and up to the onset of the quench the heat taken up, the heaters'
+    and the cables' temperatures are those of ``StrandQuench`` (1e-3, 1e-3 and 0.03 K asked; the cables' differ by
+    the consistent capacity along z against the lumped one of the cross-section and by the time steps).
+    After the onset the two differ by their time integration: at 30 ms the cross-section model with these 16
+    steps has R = 0.238 mohm and H = 404 J/m, with 256 steps 0.265 and 423, the lines (which choose their own steps
+    inside each) 0.277 and 428. Not asserted: it takes a minute."""
+    coil = _coil()
+    kw = dict(heaters=[dict(turns=[2, 3, 4, 5, 6], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385, t_fire=0.0)])
+    times = np.r_[0, np.geomspace(1e-4, 0.03, 16)][:13]
+    a = StrandQuench(coil.dynamics(_net(), length=1.0, strands=(1, 6)), **kw).run(times)[-1]
+    qz = QuenchAlong(coil.dynamics(_net(), length=1.0, strands=(1, 6)), order=None, **kw)
+    b = qz.run(times)[-1]
+    assert b["unknowns"] == 2 * qz.heat.N and b["lines"]["mesh"].p.max() == 1
+    assert abs(b["H"] / a["H"] - 1) < 1e-3 and abs(b["T_heaters"][0] / a["T_heaters"][0] - 1) < 1e-3
+    assert np.abs(b["T_mean"] - a["T"]).max() < 0.03 and a["R_quench"][0] == b["R_quench"][0] == 0.0
+    assert abs(b["E_heaters"] / a["E_heaters"] - 1) < 1e-12
+
+
+def test_a_quench_spreads_along_its_cable_and_round_the_ends():
+    """20 mm of one cable at 12 K, 9 kA, half-turns of 0.3 m. The normal zone grows at a steady 54 m/s (two fronts;
+    each millisecond's growth within 20 % of the mean), in that cable alone until the fronts reach its ends at about
+    5 ms; then it is in the two half-turns the current passes before and after it, and in no other. With the
+    half-turns not joined it stays in the one cable, whose 0.3 m are then all normal. The heat taken up is the Joule
+    heat (the integral of R I^2 over the states, 2 %: the trapezoid over millisecond states). The unknowns stay
+    within 2.5 times those of the start (2.0 measured, as the fronts pass the ends), of which most are the two per line of the 680 lines where nothing happens:
+    the mesh is fine where the fronts are and nowhere else (shortest element under 3 mm, longest the whole line)."""
+    coil = _coil()
+    order, _ = coil.electrical_order()
+    k = int(np.flatnonzero(order == 4)[0])
+    for joined in (True, False):
+        qz = QuenchAlong(coil.dynamics(_net(), length=0.3, strands=(1, 6)), turn_length=0.3, order="coil" if joined else None, atol=0.2, rtol=0.05)
+        st = qz.start(0.0, hot=dict(turn=4, T=12.0, length=0.02))
+        out = [st]
+        for t in np.linspace(0, 0.007, 8)[1:]:
+            out.append(qz.run([out[-1]["t"], t], state=out[-1])[-1])
+        n = np.array([o["normal_length"] for o in out])
+        grow = np.diff(n[:5])
+        assert 0.045 < grow.mean() < 0.065 and np.abs(grow / grow.mean() - 1).max() < 0.2
+        assert all(np.flatnonzero(o["T"] > 8.0).tolist() == [4] for o in out[:5])
+        hot = set(np.flatnonzero(out[-1]["T"] > 8.0).tolist())
+        assert hot == ({4, int(order[k - 1]), int(order[k + 1])} if joined else {4})
+        assert joined or abs(n[-1] - 0.3) < 1e-3
+        P = np.array([0.3 * o["P_joule"].sum() for o in out])
+        E = float((0.5 * (P[1:] + P[:-1]) * np.diff([o["t"] for o in out])).sum())
+        assert abs((out[-1]["H"] - out[0]["H"]) / E - 1) < 0.02
+        m = out[4]["lines"]["mesh"]
+        assert max(o["unknowns"] for o in out) < 2.5 * out[0]["unknowns"] and (m.b - m.a).min() < 3e-3 and (m.b - m.a).max() == 0.3
