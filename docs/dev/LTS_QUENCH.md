@@ -72,6 +72,27 @@ of the moment-to-field operator for pairs closer than a few cell sizes, symmetri
 
 Also wanted by the owner: ROXIE's load-line plot per block and the classical MIITs curves (both in the pages now).
 
+**First run on a real magnet (2026-12-19, a script on private data, not a test).** The LHC main dipole's quench input
+(`MB_heaters.data`: 11 850 A, quench in conductor 25, detection validated after 10 ms, two heater circuits of 32
+conductors with 7e5 W/m^2 and 38.5 ms fired 5 ms later, 0.15 ohm after 11 ms behind 15.6 H of the sector, a cold diode
+across the magnet), with every strand (8960 points, compressed operators), persistent and interfilament currents with
+their temperatures, coil alone (no yoke), 14.24 m, 95 output steps to 0.6 s: 488 s of wall clock.
+
+| | ROXIE 2014 (its output beside the input) | this model |
+|---|---|---|
+| Validation of the detection | 10.03 ms | 10.1 ms |
+| MIITs | 29.61 | 28.29 |
+| Hot spot | 243.3 K | 200.7 K |
+
+Not like for like, and the agreement in the MIITs must not be read as a validation: ROXIE propagates the quench along
+the magnet from a short initial zone and uses tuning factors on its heat transfer (0.43 heater to coil, 20 turn to turn,
+2 along the cable), has the yoke, and lumps the insulation; this model quenches conductor 25 along the whole magnet at
+once (more resistance early), resolves the insulation, has no tuning and no yoke. The hot spot here is in the cable that
+starts the quench; what limits it is the heaters' delay through 0.195 mm of polyimide, which is in both models.
+Where the time went: 240 field steps (646 Newton iterations, 21 384 GMRES iterations on the compressed operators) and
+3955 heat sub-steps at the onsets. Two field steps near the end did not converge in 30 Newton iterations and were
+halved (residual 1e-5 T at 0.5 kA: the persistent currents' law at low field; to be looked at).
+
 ## 2. Heat
 
 - **Points.** The same points as the strand model: every strand, or n x m per cable (`RoxieCoil.dynamics(strands=)`).
