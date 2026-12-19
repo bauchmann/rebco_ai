@@ -44,14 +44,21 @@ def test_uniform_along_z_it_is_the_cross_section_model():
     assert abs(b["E_heaters"] / a["E_heaters"] - 1) < 1e-12
 
 
-def test_a_quench_spreads_along_its_cable_and_round_the_ends():
+def test_a_quench_spreads_along_its_cable_and_round_the_ends(tmp_path):
     """20 mm of one cable at 12 K, 9 kA, half-turns of 0.3 m. The normal zone grows at a steady 54 m/s (two fronts;
     each millisecond's growth within 20 % of the mean), in that cable alone until the fronts reach its ends at about
     5 ms; then it is in the two half-turns the current passes before and after it, and in no other. With the
     half-turns not joined it stays in the one cable, whose 0.3 m are then all normal. The heat taken up is the Joule
     heat (the integral of R I^2 over the states, 2 %: the trapezoid over millisecond states). The unknowns stay
     within 2.5 times those of the start (2.0 measured, as the fronts pass the ends), of which most are the two per line of the 680 lines where nothing happens:
-    the mesh is fine where the fronts are and nowhere else (shortest element under 3 mm, longest the whole line)."""
+    the mesh is fine where the fronts are and nowhere else (shortest element under 3 mm, longest the whole line).
+    The page of the run has the normal zone's length, the hottest cable's temperature along z and the energy
+    balance, whose sum stays within 1e-3 of the field's energy at the start."""
+    import json
+    import re
+
+    from rebco_ai.roxie import write_transient_viewer
+
     coil = _coil()
     order, _ = coil.electrical_order()
     k = int(np.flatnonzero(order == 4)[0])
@@ -73,3 +80,11 @@ def test_a_quench_spreads_along_its_cable_and_round_the_ends():
         assert abs((out[-1]["H"] - out[0]["H"]) / E - 1) < 0.02
         m = out[4]["lines"]["mesh"]
         assert max(o["unknowns"] for o in out) < 2.5 * out[0]["unknowns"] and (m.b - m.a).min() < 3e-3 and (m.b - m.a).max() == 0.3
+        if joined:
+            page = write_transient_viewer(qz, out, tmp_path / "z.html", shares=()).read_text()
+            f = json.loads(re.search(r"const D = (\{.*?\});\n", page, re.S).group(1))["frames"]
+            by = {c["name"]: c for c in f["curves"]}
+            assert {"Normal zone, all cables", "Sum (should stay)", "Field of the coil", "Heat in the coil"} <= set(by)
+            assert sum(c["group"] == "Temperature along the hottest cable" for c in f["curves"]) == 7 and max(by["t = 7.0 ms"]["y"]) > 20.0
+            tot, W0 = np.array(by["Sum (should stay)"]["y"]), by["Field of the coil"]["y"][0]
+            assert np.abs(tot - tot[0]).max() < 1e-3 * W0

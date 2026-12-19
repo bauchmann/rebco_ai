@@ -285,7 +285,7 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
         for n in shares:
             q[f"s{n}"] = scalar(f"Share of B{n}", f"B{n} per strand (\u03bcT)", [1e6 * sum(x[k][:, n - 1].real for k in x) / sd.per_point for x in hp], True)
     h = [sd.harmonics(s, R_ref, 7, origin) for s in states]
-    curves = []
+    curves, data_profiles = [], []
     num = lambda a: [float(v) if np.isfinite(v) else None for v in a]
 
     def curve(group, name, unit, y):
@@ -369,6 +369,43 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
             curve("Quench", f"Heater {k + 1} temperature", "K", [s["T_heaters"][k] for s in states])
         if quench.heaters:
             curve("Quench energies", "Heaters", "J", [sd.length * s.get("E_heaters", 0.0) for s in states])
+        # the energy balance: what the field and the circuit's stores hold, what the circuit's elements have dissipated,
+        # and the coil's heat less what the heaters brought and plus what left to the bath; their sum should stay
+        from ..circuits import C as _C
+        from ..circuits import L as _L
+
+        rec = [s.get("circuit") for s in states]
+        bal = {"Field of the coil": 0.5 * sd.length * np.array([float(np.asarray(s["Iw"], float) @ np.atleast_1d(sd.linkage(s))) for s in states])}
+        for e in net.elements:
+            if isinstance(e, _L):
+                bal[f"Inductor {e.name}"] = 0.5 * e.value * np.array([e.i0 if r is None else r["I"].get(e.name, np.nan) for r in rec]) ** 2
+            elif isinstance(e, _C):
+                v = lambda r, n: 0.0 if n == "0" else r["V"].get(n, np.nan)
+                bal[f"Capacitor {e.name}"] = 0.5 * e.value * np.array([e.v0 if r is None else v(r, e.n1) - v(r, e.n2) for r in rec]) ** 2
+        diss = np.array([0.0 if r is None else float(sum(r["energy"].values())) for r in rec])
+        bal["Dissipated in the circuit"] = diss
+        heat = np.array([s["H"] for s in states]) - states[0]["H"]
+        gone = np.array([s.get("E_bath", 0.0) for s in states])
+        fed = sd.length * np.array([s.get("E_heaters", 0.0) for s in states])
+        bal["Heat in the coil"] = heat
+        if np.any(gone):
+            bal["Heat to the bath"] = gone
+        if np.any(fed):
+            bal["Brought by the heaters"] = -fed
+        for nm, y in bal.items():
+            curve("Energy balance", nm, "J", y)
+        tot = sum(bal.values())
+        curve("Energy balance", "Sum (should stay)", "J", tot)
+        if "normal_length" in states[0]:  # a quench along the magnet: how far it has run, on how many unknowns, and the hottest cable's profile
+            curve("Quench along the magnet", "Normal zone, all cables", "m", [s["normal_length"] for s in states])
+            curve("Quench along the magnet", "Unknowns of the heat model", "", [s["unknowns"] for s in states])
+            c = int(np.argmax(states[-1]["T"]))
+            zz = np.linspace(0.0, quench.turn_length, 1201)
+            pick = np.unique(np.linspace(0, len(states) - 1, 9).round().astype(int))[1:]
+            for k in pick:
+                ls = states[k]["lines"]
+                data_profiles.append(dict(group="Temperature along the hottest cable", name=f"t = {1e3 * states[k]['t']:.1f} ms", unit="T (K)", xunit="z (m)",
+                                          x=[float(v) for v in zz], y=[float(v) for v in ls["mesh"].eval(ls["coef"], np.full(len(zz), 4 * c), zz)]))  # fmt: skip
     data = dict(
         title=title if title is not None else coil.title, date=datetime.datetime.now().strftime("%y/%m/%d  %H:%M"),
         note=f"rebco_ai {__version__}, {sd.N} points and {nim - 1} images, {len(states)} times" + (", in the yoke" if sd.iron is not None else ", no iron"),
@@ -377,6 +414,8 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
                   outline=_pack(1e3 * np.array([t_.corners() for t_ in sd.turns]), "<f4")),
         frames=dict(t=[float(v) for v in t], I=[float(v) for v in cur], q=q, curves=curves),
     )  # fmt: skip
+    for c in data_profiles:
+        data["frames"]["curves"].append(dict(id=f"c{len(data['frames']['curves'])}", **c))
     if circuit is not None:
         data["circuit"] = circuit
     if quench is not None:  # the classical hot-spot curves: temperature against the MIITs, from no field to the peak field
