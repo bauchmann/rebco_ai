@@ -127,7 +127,7 @@ class RoxieCoil:
         current times the factor) an unknown; or a ``circuits.Network``, whose windings' currents (A) are then unknowns
         of every step, with ``sections`` = {winding name: the turns in it, as indices into the modelled turns} (not
         needed for a single winding), ``length`` (m) of the magnet and ``winding_R`` (ohm per winding, or
-        callable(t, I)): energy extraction, CLIQ, ESC. Not yet with a yoke in the loop.
+        callable(t, I)): energy extraction, CLIQ, ESC.
         tau: interfilament time constant of a free strand (s), one value, {block: value} or callable(|B|) or
         callable(|B|, T); or, in its place, filament_twist: the filaments' twist pitch (m, one value or {block: value}),
         from which tau = fill mu0 (l / 2 pi)^2 / (2 rho_Cu(T, RRR, B)) with the copper fit of ``materials.cryo`` (ROXIE's
@@ -141,6 +141,8 @@ class RoxieCoil:
         ``StrandOperators``. strands: (n1, n2) or {block: (n1, n2)} for fewer points per cable than the input's strands:
         each point then stands for several strands, with their total magnetisation, the cable's network projected onto
         the points (``project_conductance``) and the cell's own inductance, so that far fields and losses stay right.
+        The points are then uniformly magnetised cells of the cable to each other (``StrandOperators(cells=...)``;
+        cells=False for point dipoles, which blow up in fast transients).
         Further keywords go to ``StrandDynamics``. The model carries ``currents0`` (the points' transport currents at
         factor 1), ``I0`` (the largest block current of the input: ``linkage`` is per ampere of that times the factor),
         ``block``, ``turn`` and ``per_point`` (strands per point)."""
@@ -395,7 +397,7 @@ def _symmetric_part(coil):
     return [t for t, k in zip(coil.turns, keep, strict=True) if k], Images(terms)
 
 
-def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, filament_twist=None, fill=0.5, rrr=None, **kw):
+def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, filament_twist=None, fill=0.5, rrr=None, cells=True, **kw):
     from ..circuits import Network
     from ..em2d.strands import (
         StrandDynamics,
@@ -407,7 +409,7 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
     )
 
     per = lambda v, b: v[b] if isinstance(v, dict) else v
-    pts, cur, rad, blk, trn, cables, taus, area, cell, gmd, scale = [], [], [], [], [], [], [], [], [], [], []
+    pts, cur, rad, blk, trn, cables, taus, area, cell, gmd, scale, poly = [], [], [], [], [], [], [], [], [], [], [], []
     k0 = 0
     for j, t in enumerate(turns):
         n1r, n2r = coil.n[t.group]
@@ -424,11 +426,12 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         blk.append(np.full(n, t.group))
         trn.append(np.full(n, j))
         w, h = t.cable.width, 0.5 * (t.cable.t_inner + t.cable.t_outer)
-        if not whole and w / n2 > 3.0 * h:
+        if not whole and w / n2 > 3.0 * h and not (cells and not (Rc is not None and per(Rc, t.group))):
             # Found on the LHC dipole with 2 x 2 points: the cells are then 7.5 mm wide and stacked 2 mm apart, their
             # moments are no longer point moments to each other, and the system turns singular at small time steps.
             raise RoxieNotSupported(f"strands = ({n1}, {n2}) leaves cells {1e3 * w / n2:.1f} mm wide in a cable {1e3 * h:.1f} mm thick: take at least {int(np.ceil(w / (3 * h)))} points across the width")
         cell.append(np.full(n, w * h / n))
+        poly.append(np.full((n, 4, 2), np.nan) if whole else t.cells(n1, n2).reshape(-1, 4, 2))
         gmd.append(np.full(n, 0.5 * cd.strand_diameter * np.exp(-0.25) if whole else 0.2235 * (w / n2 + h / n1)))
         if tau is not None and not callable(tau):
             taus.append(np.full(n, per(tau, t.group)))
@@ -465,7 +468,8 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
 
         rf = np.array([0.5 * cs[g].filament_diameter for g in b])
         pc = FilamentMagnetisation(jc, cs[b[0]].T, rf, scale * np.array([cs[g].area_sc / cs[g].strands for g in b]))
-    ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress, gmd=np.concatenate(gmd))
+    poly = np.concatenate(poly)
+    ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress, gmd=np.concatenate(gmd), cells=poly if cells and np.isfinite(poly).any() else None)
     B0, A0 = ops.B_of_i(cur0), ops.A_of_i(cur0)
     I0 = max(abs(v) for v in coil.current.values())
     unit, weights = (B0, A0), len(ops.images) * cur0 / I0

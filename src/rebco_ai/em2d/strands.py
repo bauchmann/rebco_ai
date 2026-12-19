@@ -41,11 +41,13 @@ import copy
 import inspect
 
 import numpy as np
+import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from scipy.linalg import lu_factor, lu_solve
+from scipy.spatial import cKDTree
 
 from ..circuits import Network, bdf
-from ..kernels.log2d import Images
+from ..kernels.log2d import Images, seg_potential, seg_seg
 from ..linalg.gmres import fgmres
 from ..linalg.hmat import KernelHMatrix
 
@@ -105,24 +107,37 @@ def reduced_conductance(T, drives):
 
 
 class _Op:
-    """A matrix, dense or compressed, with one product."""
+    """A matrix, dense or compressed, with one product. near: a sparse matrix added to it (the cells' near field)."""
 
-    def __init__(self, n_rows, n_cols, X, Y, kernel, compress):
+    def __init__(self, n_rows, n_cols, X, Y, kernel, compress, near=None):
         self.shape = (n_rows, n_cols)
+        self.near = near
         if compress is None:
             self.dense, self.h = kernel(np.arange(n_rows), np.arange(n_cols)), None
+            if near is not None:
+                self.dense = self.dense + near.toarray()
         else:
             self.dense, self.h = None, KernelHMatrix(X, kernel, Y=Y, **compress)
 
     def __call__(self, v):
-        return self.dense @ v if self.h is None else self.h.apply(np.ascontiguousarray(v, float))
+        if self.h is None:
+            return self.dense @ v
+        out = self.h.apply(np.ascontiguousarray(v, float))
+        return out if self.near is None else out + self.near @ v
 
     def to_dense(self):
-        return self.dense if self.h is None else self.h.to_dense()
+        if self.h is None:
+            return self.dense
+        return self.h.to_dense() if self.near is None else self.h.to_dense() + self.near.toarray()
+
+    def block(self, kernel, I, J):
+        """The entries (I, J), the near field included."""
+        out = kernel(I, J)
+        return out if self.near is None else out + self.near[np.asarray(I)][:, np.asarray(J)].toarray()
 
     @property
     def nbytes(self):
-        return self.dense.nbytes if self.h is None else self.h.nbytes
+        return (self.dense.nbytes if self.h is None else self.h.nbytes) + (0 if self.near is None else self.near.data.nbytes)
 
 
 class StrandOperators:
@@ -133,6 +148,13 @@ class StrandOperators:
     dict(tol=1e-8). The tolerance is that of each admissible block, relative.
     own: sources closer than this (m) to a strand's centre are its own and left out of the sums (an image of a strand
     that lies on a symmetry line falls on the strand itself).
+    cells: (N, k, 2) or None: for points that stand for several strands, the polygon of the cable they cover, corners
+    counter-clockwise (rows of NaN for points that are single strands). Such a point's moment is a uniform magnetisation
+    of its cell: for pairs closer than ``near`` times the larger cell's diameter, and for the cell itself, B <- m is the
+    mean over the target cell of the field of the source cell's edge currents (closed form, symmetric), B <- i the mean
+    over the cell of a line current's field and A <- m its transpose. Then B <- m is a positive operator again, which
+    point dipoles closer to each other than the size of what they stand for are not (a growing mode in fast transients).
+    ``cell_area`` (N,) holds the cells' areas, NaN where there is none.
 
     Products, with m and B as (N, 2) and i and A as (N,):
         B_of_m(m), B_of_i(i), A_of_m(m), A_of_i(i)
@@ -140,7 +162,7 @@ class StrandOperators:
     where ``gmd`` (N,) is given: the self inductance that a model with few line currents per cable must carry. B_of_m does not
     include the strand's own mu0 M / 2: ``self_B`` (N,) is that factor per unit moment, mu0 / (2 pi radius^2)."""
 
-    def __init__(self, xy, radius, images=None, compress=None, own=1e-8, gmd=None):
+    def __init__(self, xy, radius, images=None, compress=None, own=1e-8, gmd=None, cells=None, near=4.0):
         self.xy = np.ascontiguousarray(np.asarray(xy, float).reshape(-1, 2))
         self.N = N = len(self.xy)
         self.radius = np.broadcast_to(np.asarray(radius, float), N).copy()
@@ -156,10 +178,82 @@ class StrandOperators:
             self._self_A = -_C * np.log(np.broadcast_to(np.asarray(gmd, float), N))
         X2 = np.repeat(self.xy, 2, axis=0)
         self.compress = None if compress is None else dict(compress)
-        self._mm = _Op(2 * N, 2 * N, X2, None, self._k_mm, self.compress)
-        self._bi = _Op(2 * N, N, X2, self.xy, self._k_bi, self.compress)
-        self._am = _Op(N, 2 * N, self.xy, X2, self._k_am, self.compress)
+        self.cell_area = np.full(N, np.nan)
+        nmm = nbi = nam = None
+        if cells is not None:
+            nmm, nbi, nam = self._cell_near(np.asarray(cells, float).reshape(N, -1, 2), float(near))
+        self._mm = _Op(2 * N, 2 * N, X2, None, self._k_mm, self.compress, nmm)
+        self._bi = _Op(2 * N, N, X2, self.xy, self._k_bi, self.compress, nbi)
+        self._am = _Op(N, 2 * N, self.xy, X2, self._k_am, self.compress, nam)
         self._ai = _Op(N, N, self.xy, None, self._k_ai, self.compress)
+
+    def _cell_near(self, cells, near):
+        """Sparse corrections of B <- m, B <- i and A <- m for points that are cells: the kernels of uniformly
+        magnetised polygons in place of the point kernels, for pairs closer than ``near`` times the larger cell."""
+        N = self.N
+        has = np.isfinite(cells).all(axis=(1, 2))
+        ix = np.flatnonzero(has)
+        P = cells[ix]
+        nxt = np.roll(P, -1, axis=1)
+        area = 0.5 * (P[:, :, 0] * nxt[:, :, 1] - nxt[:, :, 0] * P[:, :, 1]).sum(axis=1)
+        if np.any(area <= 0.0):
+            raise ValueError("cells: polygons with their corners counter-clockwise")
+        self.cell_area[ix] = area
+        size = np.sqrt(((P[:, :, None, :] - P[:, None, :, :]) ** 2).sum(axis=3)).max(axis=(1, 2))
+        ctr = self.xy[ix]
+        tree = cKDTree(ctr)
+        t0 = nxt - P
+        tan = t0 / np.linalg.norm(t0, axis=2)[:, :, None]  # (n, k, 2) unit tangents, counter-clockwise
+        acc = {k: ([], [], []) for k in ("mm", "bi", "am")}
+
+        def put(k, r, c, v):
+            acc[k][0].append(np.asarray(r).ravel()), acc[k][1].append(np.asarray(c).ravel()), acc[k][2].append(np.asarray(v).ravel())
+
+        for L, sg, Lm in self._maps:
+            Q = P @ L.T  # the sources' polygons under the map
+            flip = np.sign(np.linalg.det(L))
+            qc = ctr @ L.T
+            pairs = tree.query_ball_point(qc, near * size.max())
+            s = np.repeat(np.arange(len(ix)), [len(p) for p in pairs])
+            t = np.concatenate([np.asarray(p, int) for p in pairs]) if len(s) else np.zeros(0, int)
+            d = np.linalg.norm(ctr[t] - qc[s], axis=1)
+            keep = d < near * np.maximum(size[t], size[s])
+            ident = np.allclose(L, np.eye(2))
+            own = d * d <= self._own2
+            if not ident:
+                keep &= ~own  # an image that falls on the cell itself is the cell
+            s, t, d, own = s[keep], t[keep], d[keep], own[keep]
+            if not len(s):
+                continue
+            Qn = np.roll(Q, -1, axis=1)
+            ts = flip * (Qn - Q) / np.linalg.norm(Qn - Q, axis=2)[:, :, None]  # tangents of the mapped polygon in its counter-clockwise sense
+            # cell to cell: mean over the target of the field of the source's edge currents
+            G = seg_seg(P[t][:, :, None, 0], P[t][:, :, None, 1], nxt[t][:, :, None, 0], nxt[t][:, :, None, 1],
+                        Q[s][:, None, :, 0], Q[s][:, None, :, 1], Qn[s][:, None, :, 0], Qn[s][:, None, :, 1])  # fmt: skip
+            mt = np.einsum("pjx,xc->pjc", ts[s], Lm)  # m' . t_j per unit m_c
+            val = MU0 * np.einsum("pie,pij,pjc->pec", tan[t], G, mt) / (area[t] * area[s])[:, None, None]
+            # a line current at the source's centre: its field's mean over the target cell, and A_z at a centre of a cell's moment
+            gt = seg_potential(qc[s][:, None, 0], qc[s][:, None, 1], P[t][:, :, 0], P[t][:, :, 1], nxt[t][:, :, 0], nxt[t][:, :, 1])
+            vb = -MU0 * sg * np.einsum("pie,pi->pe", tan[t], gt) / area[t][:, None]
+            gs = seg_potential(ctr[t][:, None, 0], ctr[t][:, None, 1], Q[s][:, :, 0], Q[s][:, :, 1], Qn[s][:, :, 0], Qn[s][:, :, 1])
+            va = -MU0 * np.einsum("pjc,pj->pc", mt, gs) / area[s][:, None]
+            # less the point kernels that the operators already hold
+            dx, dy = ctr[t, 0] - qc[s, 0], ctr[t, 1] - qc[s, 1]
+            r2 = np.where(own, 1.0, d * d)
+            far = (~own).astype(float)
+            txx, txy = far * (dx * dx - dy * dy) / (r2 * r2), far * 2.0 * dx * dy / (r2 * r2)
+            val[:, 0, :] -= _C * (txx[:, None] * Lm[0][None, :] + txy[:, None] * Lm[1][None, :])
+            val[:, 1, :] -= _C * (txy[:, None] * Lm[0][None, :] - txx[:, None] * Lm[1][None, :])
+            vb[:, 0] -= _C * sg * far * (-dy) / r2
+            vb[:, 1] -= _C * sg * far * dx / r2
+            va -= _C * far[:, None] * (dy[:, None] * Lm[0][None, :] - dx[:, None] * Lm[1][None, :]) / r2[:, None]
+            T, S = ix[t], ix[s]
+            e, c = np.arange(2)[None, :, None], np.arange(2)[None, None, :]
+            put("mm", 2 * T[:, None, None] + e + 0 * c, 2 * S[:, None, None] + c + 0 * e, val)
+            put("bi", 2 * T[:, None] + np.arange(2)[None, :], S[:, None] + 0 * np.arange(2)[None, :], vb)
+            put("am", T[:, None] + 0 * np.arange(2)[None, :], 2 * S[:, None] + np.arange(2)[None, :], va)
+        mk = lambda k, shape: sp.csr_matrix((np.concatenate(acc[k][2]), (np.concatenate(acc[k][0]), np.concatenate(acc[k][1]))), shape=shape) if acc[k][0] else None
+        return mk("mm", (2 * N, 2 * N)), mk("bi", (2 * N, N)), mk("am", (N, 2 * N))
 
     # -- kernels: blocks for index sets, strand s and component c of a doubled index being s = k // 2, c = k % 2
     def _pairs(self, r, c, at=None):
@@ -446,6 +540,14 @@ class StrandDynamics:
         self.weights = None if weights is None else np.asarray(weights, float)
         self._sf = MU0 / (2.0 * self.area)  # own field per unit moment of the strands' magnetisation: mu0 M / 2
         self._sc = np.zeros(N) if cell_area is None else MU0 / np.broadcast_to(np.asarray(cell_area, float), N)
+        cell = np.isfinite(ops.cell_area)
+        if cell.any():
+            # Points that are cells of the operators: the cell's own mean field, mu0 (1 - N) M_cell with its demagnetising
+            # factors, is in B <- m. Of the strands' moments a strand sees its own mu0 M / 2 and the others' field in the
+            # smeared cell less that of the round hole it sits in (Lorentz), mu0 M_cell / 2. Of the interstrand moment,
+            # which is edge currents of the cell, nothing is left to add.
+            self._sf[cell] -= MU0 / (2.0 * ops.cell_area[cell])
+            self._sc[cell] = 0.0
         self.cables = []  # (ix, Tl): Tl (3n, 3n) maps the rates of z = (Bx_1, By_1, .., A_1 .. A_n) to -(mx_1, my_1, .., i_1 ..)
         for ix, T in cables:
             ix, T = np.asarray(ix, int), np.asarray(T, float)
@@ -577,7 +679,7 @@ class StrandDynamics:
             self._Kloc = []
             for ix, _ in self.cables:
                 b2 = np.column_stack([2 * ix, 2 * ix + 1]).ravel()
-                self._Kloc.append(np.block([[o._k_mm(b2, b2), o._k_bi(b2, ix)], [o._k_am(ix, b2), o._k_ai(ix, ix)]]))
+                self._Kloc.append(np.block([[o._mm.block(o._k_mm, b2, b2), o._bi.block(o._k_bi, b2, ix)], [o._am.block(o._k_am, ix, b2), o._k_ai(ix, ix)]]))
         Pb = np.linalg.inv(np.eye(2)[None] - self._sf[:, None, None] * D)
         Pc = []
         for (ix, Tl), Kl in zip(self.cables, self._Kloc, strict=True):

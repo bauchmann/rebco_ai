@@ -61,14 +61,27 @@ detection and the dump are given by hand; ROXIE's face codes are not decoded); h
 coil; normal-conducting windings in the cross-section (ESC coils of copper, as on MQXFS9); the comparison with ROXIE's
 own quench output; propagation along the magnet (step 2). `Conduction(order=2)` has no test of its own.
 
-**The blocker for fast transients on real magnets: the reduced strand model.** With fewer points than strands the
-coupled system has a growing mode when the interfilament time constant is long against the step
-(`docs/user/KNOWN_ISSUES.md`); a quench steps at 0.1 ms, and the LHC dipole with 1 x 5 points per cable fails at its
-first step. Every strand works (8960 points for the two-in-one dipole without symmetry, compressed operators) but is
-slow. The repair, not made yet: a point that stands for several strands is a uniformly magnetised CELL, and the field
-it makes in a neighbouring cell is the mean over that cell of the field of its edge currents, not that of a point
-dipole at its centre; the self term then has the cell's demagnetising factors in place of 1/2. A near-field correction
-of the moment-to-field operator for pairs closer than a few cell sizes, symmetric by reciprocity.
+**The reduced strand model in fast transients: repaired 2026-12-19.** With fewer points than strands the coupled
+system had a growing mode when the interfilament time constant is long against the step; the LHC dipole with 1 x 5
+points per cable failed at its first quench step. Cause: a point's moment stood for several strands but acted on its
+neighbours as a point dipole, closer than the size of what it stands for. Now such a point is a uniformly magnetised
+CELL of the cable (`StrandOperators(cells=...)`, on by default in `RoxieCoil.dynamics(strands=...)`):
+
+- cell to cell, for pairs closer than four cell diameters and for the cell itself, B <- m is the mean over the target
+  cell of the field of the source cell's edge currents: sixteen closed-form segment-pair integrals
+  (`kernels.log2d.seg_seg`), symmetric, images included. The cell's own term carries its demagnetising factors.
+- of the strands' moments a strand sees its own mu0 M / 2 plus the smeared cell's field less that of the round hole
+  it sits in (Lorentz), so the local term is mu0 m (1 / (2 A_strands) - 1 / (2 A_cell)); the interstrand moment is the
+  cell's edge currents and has no local term left.
+- B <- i is the mean over the cell of a line current's field, A <- m its transpose. The line currents stay lines.
+
+B <- m is then a positive operator (the energy of a magnetised body), whatever the cells' shape. Measured on the
+invented coil, discharge with tau = 2 ms, second order: interfilament loss against every strand 0.5 % (2 x 6), 0.6 %
+(1 x 6), 1.3 % (1 x 4), 5 % (1 x 2), 21 % (1 point per cable). LHC dipole quench (the run below) with 1 x 5 points:
+28.32 MIITs and 201.6 K against 28.29 and 200.7 K with every strand, 292 s against 488 s.
+Left: with INTERSTRAND currents, cells wider than three cable thicknesses still blow up in a fast discharge (1 x 2
+points on the test coil) and are refused: the currents are still lines with a geometric mean distance. The repair of
+that is the same idea for the currents (uniform current density per cell, Galerkin).
 
 Also wanted by the owner: ROXIE's load-line plot per block and the classical MIITs curves (both in the pages now).
 

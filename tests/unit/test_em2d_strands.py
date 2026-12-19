@@ -166,3 +166,51 @@ def test_a_discharge_through_a_resistor():
     left = 0.5 * L * Ic[-1] ** 2
     assert abs((heat + length * (out[-1]["E_if"] + out[-1]["E_is"]) + left) / (0.5 * L * I0**2) - 1) < 0.01
     assert length * (out[-1]["E_if"] + out[-1]["E_is"]) > 0.01 * 0.5 * L * I0**2  # 1.8 % here
+
+
+def test_points_that_are_cells():
+    """Points that stand for a piece of cable: uniformly magnetised polygons to each other where they are close.
+    A square's own mean field is mu0 M / 2 and any cell's two demagnetising factors add up to one (rounding: closed
+    forms). Cell to cell against the mean of point dipoles on 60 x 61 sample points, 1e-3 asked (7e-5 measured: the
+    sampling). The mean field of a line current over a cell is the transpose of the potential of the cell's moment at
+    the line (rounding). A pair farther than ``near`` cell sizes keeps its point kernel, and the compressed operator
+    gives the dense one's products."""
+
+    def rect(c, a, b, ang=0.0):
+        co, si = np.cos(ang), np.sin(ang)
+        return np.array([[-a / 2, -b / 2], [a / 2, -b / 2], [a / 2, b / 2], [-a / 2, b / 2]]) @ np.array([[co, si], [-si, co]]) + c
+
+    def samp(c, n):
+        u = (np.arange(n) + 0.5) / n
+        U, V = (x[..., None] for x in np.meshgrid(u, u))
+        return ((1 - U) * (1 - V) * c[0] + U * (1 - V) * c[1] + U * V * c[2] + (1 - U) * V * c[3]).reshape(-1, 2)
+
+    xy = np.array([[0.0, 0.0], [3e-3, 0.5e-3], [40e-3, 10e-3]])
+    cells = np.array([rect(xy[0], 2e-3, 2e-3), rect(xy[1], 3e-3, 1e-3, 0.3), rect(xy[2], 3e-3, 1e-3, 0.3)])
+    o = StrandOperators(xy, 1e-3, cells=cells)
+    ar, M, Bi, Am = o.cell_area, o._mm.to_dense(), o._bi.to_dense(), o._am.to_dense()
+    assert np.allclose(ar, [4e-6, 3e-6, 3e-6], rtol=1e-12)
+    assert np.allclose(M[:2, :2] * ar[0] / MU0, 0.5 * np.eye(2), atol=1e-12)
+    ev = np.linalg.eigvalsh(M[2:4, 2:4]) * ar[1] / MU0
+    assert abs(ev.sum() - 1) < 1e-12 and 0.2 < ev.min() < 0.3  # 3 : 1, the smaller factor across the long side
+    assert np.allclose(M[2:4, 0:2], M[0:2, 2:4].T, rtol=1e-12, atol=0)
+    ps, pt = samp(cells[0], 60), samp(cells[1], 61)
+    d = pt[:, None, :] - ps[None, :, :]
+    r2 = (d**2).sum(-1)
+    txx, txy = ((d[..., 0] ** 2 - d[..., 1] ** 2) / r2**2).mean(), (2 * d[..., 0] * d[..., 1] / r2**2).mean()
+    ref = MU0 / (2 * np.pi) * np.array([[txx, txy], [txy, -txx]])
+    assert np.abs(M[2:4, 0:2] - ref).max() < 1e-3 * np.abs(ref).max()
+    d1 = pt - xy[0]
+    refb = MU0 / (2 * np.pi) * np.array([(-d1[:, 1] / (d1**2).sum(-1)).mean(), (d1[:, 0] / (d1**2).sum(-1)).mean()])
+    assert np.abs(Bi[2:4, 0] - refb).max() < 1e-3 * np.abs(refb).max()
+    assert np.allclose(Bi[2:4, 0], Am[0, 2:4], rtol=1e-12, atol=0)
+    assert o._mm.near[4:6, 0:2].nnz == 0 and o._mm.near[0:2, 4:6].nnz == 0
+    rng = np.random.default_rng(1)
+    xy = rng.uniform(0, 0.05, (300, 2))
+    cells = np.array([rect(p, 1.5e-3, 1e-3, a) for p, a in zip(xy, rng.uniform(0, 3, 300), strict=True)])
+    im = Images.quarter_odd()
+    od, oc = (StrandOperators(xy + 1e-3, 5e-4, images=im, cells=cells + 1e-3, compress=c) for c in (None, dict(tol=1e-9)))
+    m, i = rng.normal(size=(300, 2)), rng.normal(size=300)
+    for f, v in (("B_of_m", m), ("B_of_i", i), ("A_of_m", m)):
+        a, b = getattr(od, f)(v), getattr(oc, f)(v)
+        assert np.abs(a - b).max() < 1e-7 * np.abs(a).max()

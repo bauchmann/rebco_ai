@@ -104,6 +104,14 @@ class Turn:
         L = self.layers(n_layers)
         return L[:, None, 0] + s[None, :, None] * (L[:, None, 1] - L[:, None, 0])
 
+    def cells(self, n_layers, n_across):
+        """(n_layers, n_across, 4, 2): the quadrilaterals of the bare cable that ``points`` are the centres of, corners
+        counter-clockwise."""
+        ue = np.arange(n_across + 1) / n_across * self.cable.width
+        f = 2.0 * np.arange(n_layers + 1) / n_layers - 1.0
+        g = self.to_global(ue[None, :], f[:, None] * self.cable.half(ue)[None, :])  # (n_layers + 1, n_across + 1, 2)
+        return np.stack([g[:-1, :-1], g[:-1, 1:], g[1:, 1:], g[1:, :-1]], axis=2)
+
 
 def _touch(p, d, e1, e2, t, radius):
     """How far (s) an edge of length t moves along d until it lies against the circle from outside: its first end at

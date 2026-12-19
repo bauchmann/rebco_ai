@@ -97,6 +97,29 @@ def test_fewer_points_than_strands_keep_losses_and_inductance(coil):
         _dynamics(coil, quad, im, ramp, strands=(1, 1), **KW)
 
 
+def test_few_points_per_cable_in_a_fast_transient(coil):
+    """A ramp in 20 ms with an interfilament time constant of 2 ms, second order, 40 steps: where the points of a
+    reduced model acted on each other as point dipoles, 1 x 4 points per cable blew up in a discharge through a
+    resistor (Newton fails near step 38; kept here as the reason for the cells; the current is every strand's to 3e-4). As uniformly magnetised cells they run, and the interfilament loss is that of
+    every strand within 2 % for 1 x 4 (1.3 % measured) and 6 % for 1 x 2 points (5.4 %). A quadrant of cells with
+    its images is the whole coil of cells (1e-6: the dense solves), which is the test of the mirrored cells."""
+    quad, im = _symmetric_part(coil)
+    fast = lambda t: min(t / 0.02, 1.0)
+    ts = np.linspace(0, 0.02, 41)
+    E = {}
+    for st in (None, (1, 4), (1, 2)):
+        E[st] = _dynamics(coil, quad, im, fast, strands=st, tau=2e-3).run(ts, order=2)[-1]["E_if"].sum()
+    assert abs(E[(1, 4)] / E[None] - 1) < 0.02 and abs(E[(1, 2)] / E[None] - 1) < 0.06
+    whole = coil.dynamics(fast, strands=(1, 4), tau=2e-3).run(ts, order=2)[-1]["E_if"].sum()
+    assert abs(4 * E[(1, 4)] / whole - 1) < 1e-6
+    from rebco_ai.em2d.strands import Circuit
+
+    dump = lambda **kw: coil.dynamics(Circuit(2.0, R=0.05, I_start=5000.0), strands=(1, 4), tau=2e-3, **kw).run(ts, order=2)[-1]
+    assert abs(dump()["I"] / 3130.0 - 1) < 1e-3  # every strand: 3129.998 A (20 s, not run here)
+    with pytest.raises(RuntimeError):
+        dump(cells=False)
+
+
 def test_network_with_the_field_model():
     """The windings of a network as unknowns of the field step. Without magnetisation or coupling currents the coil is
     a set of coupled inductors, M_st = length x w_s . A of one ampere in winding t, so a CLIQ discharge across one of
