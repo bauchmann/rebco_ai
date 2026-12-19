@@ -95,6 +95,23 @@ def _positions(rows, cols, indptr, indices):
     return out
 
 
+@njit(cache=True)
+def _limit_shift(s, z, lv, frac):
+    """A shift per vertex made zero at the ends of every line and nowhere steeper than ``frac`` (in place)."""
+    n = len(s)
+    for i in range(n):
+        if i == 0 or lv[i] != lv[i - 1] or i == n - 1 or lv[i + 1] != lv[i]:
+            s[i] = 0.0
+    for i in range(1, n):
+        if lv[i] == lv[i - 1]:
+            lim = frac * (z[i] - z[i - 1])
+            s[i] = min(max(s[i], s[i - 1] - lim), s[i - 1] + lim)
+    for i in range(n - 2, -1, -1):
+        if lv[i] == lv[i + 1]:
+            lim = frac * (z[i + 1] - z[i])
+            s[i] = min(max(s[i], s[i + 1] - lim), s[i + 1] + lim)
+
+
 def _factor_solve(A, b):
     """(LU, A^-1 b). The step's matrices have a symmetric pattern and a strong diagonal: minimum degree on A + A^T
     with the pivots kept on the diagonal (a third of COLAMD's fill here). Where that fails or is inaccurate, the
@@ -202,9 +219,10 @@ class LineMesh:
         e = other.ve
         return self.eval(coef, other.lv, other.zv, inside=other.zv + 1e-6 * (0.5 * (other.a[e] + other.b[e]) - other.zv))
 
-    def pieces(self, *others):
-        """(line, za, zb): every line cut at its own breakpoints and at those of the other meshes."""
-        u = np.unique(np.concatenate([self.key, *[m.key for m in others]]))
+    def pieces(self, *others, keys=()):
+        """(line, za, zb): every line cut at its own breakpoints, at those of the other meshes and at further points
+        given as ``keys`` ((z - z0) + line S)."""
+        u = np.unique(np.concatenate([self.key, *[m.key for m in others], *keys]))
         a, b = u[:-1], u[1:]
         ln = np.floor((a + 1e-9 * self.S) / self.S).astype(int)
         ok = (b - a > 1e-12 * self.S) & (b - ln * self.S <= 0.5 * self.S * (1 + 1e-9))
@@ -284,6 +302,11 @@ class Lines:
                and the couplings between blocks left to the iteration, and no matrix of all lines is factorised
                (None: the whole matrix is). Each block is a narrow band along z, the blocks are independent of
                each other, and the cost grows in proportion to the unknowns
+    moving     True: the time derivative is taken along the solution's own motion (``docs/dev/QUENCH_MOVING_FRAME.md``).
+               Per line a shift d(z) is found from the velocity of the level sets over the last step; the old
+               solutions are compared with the new one where they came from, and an advective term accounts for
+               the shift. A profile that only slides then costs no time error, and the step is limited by what
+               changes otherwise. Heat is conserved as without it. False: the fixed frame
     z_uniform  True: nothing in the laws and the source depends on z itself. A line that is uniform along z and
                coupled to uniform lines only then stays uniform, and the error estimate leaves it out
     source     callable(t, z, T, line) -> (q, dq/dT) in W/m, or None
@@ -298,7 +321,7 @@ class Lines:
     T_floor    the laws are evaluated at max(T, T_floor): a first-order element may undershoot ahead of a steep rise"""
 
     def __init__(self, n_lines, z0, z1, enthalpy, conduct, couplings=(), source=None, links=(), T_ref=0.0, atol=1e-2, rtol=1e-2, p_max=6, h_min=0.0,
-                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0, blocks=None):  # fmt: skip
+                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0, blocks=None, moving=False):  # fmt: skip
         self.n_lines, self.z0, self.z1 = int(n_lines), float(z0), float(z1)
         self.enthalpy, self.conduct, self.source = enthalpy, conduct, source
         self.links = [(np.atleast_1d(np.asarray(la, int)), np.atleast_1d(np.asarray(ea, int)), np.atleast_1d(np.asarray(lb, int)), np.atleast_1d(np.asarray(eb, int)), g) for la, ea, lb, eb, g in links]
@@ -309,6 +332,7 @@ class Lines:
         self.newton_tol, self.max_newton, self.max_passes = newton_tol, max_newton, max_passes
         self.stats = dict(steps=0, solves=0, newton=0, passes=0, rejected=0)
         self.gmres_rtol = 1e-9
+        self.moving = bool(moving)
         self.blocks = None if blocks is None else np.asarray(blocks, int).copy()
         if self.blocks is not None and self.links:  # lines whose ends are linked are solved together: a link is as strong as the line
             from scipy.sparse.csgraph import connected_components
@@ -386,12 +410,71 @@ class Lines:
         return np.maximum(T, self.T_floor)
 
     # -- quadrature: everything that does not depend on the solution, per mesh
-    def _line_terms(self, mesh, olds, lines=None):
-        """Per degree: the points of every line element (of the lines in the mask ``lines``), cut at the old meshes' breakpoints."""
-        ln, za, zb = mesh.pieces(*[m for m, _ in olds])
+    # -- the moving frame: maps between an old solution's coordinate x and the present one
+    @staticmethod
+    def _fwd(chain, line, x):
+        """Where the point x of an old solution is now: the shifts of the steps since, one after the other."""
+        for m, sh in chain:
+            x = x + m.eval(sh, line, x)
+        return x
+
+    @staticmethod
+    def _inv(chain, line, y):
+        """Where the point that is at y now was in the old solution (the shifts are piecewise linear and one-to-one)."""
+        line = np.asarray(line)
+        for m, sh in reversed(chain):
+            y = np.interp((y - m.z0) + line * m.S, (m.zv + sh[: m.nv] - m.z0) + m.lv * m.S, m.zv)
+        return y
+
+    def _pulled(self, old, mesh):
+        """An old solution at the vertices of ``mesh``, each taken where its point came from."""
+        mo, co, chain = old
+        if not chain:
+            return mo.at_vertices(co, mesh)
+        e = mesh.ve
+        zin = mesh.zv + 1e-6 * (0.5 * (mesh.a[e] + mesh.b[e]) - mesh.zv)
+        return mo.eval(co, mesh.lv, self._inv(chain, mesh.lv, mesh.zv), inside=self._inv(chain, mesh.lv, zin))
+
+    def _old_force(self, mesh, olds, alpha, dt, lines=None):
+        """The old solutions' part of the step's residual: sum_k alpha_k int H(T_k(x)) psi(Y_k(x)) dx / dt, integrated
+        in each old solution's own coordinate x, with Y_k where x is now. Tested with the constant it is the old
+        heat exactly, whatever the shifts: that is the conservation. Constant during Newton's iteration."""
+        F = np.zeros(mesh.ndof)
+        for a, (mo, co, chain) in zip(alpha[1:], olds, strict=False):
+            keys = [((self._inv(chain, mesh.lv, mesh.zv) - mesh.z0) + mesh.lv * mesh.S)]
+            for j in range(1, len(chain)):  # the knots of the later shifts, in this solution's coordinate
+                mj = chain[j][0]
+                keys.append((self._inv(chain[:j], mj.lv, mj.zv) - mesh.z0) + mj.lv * mesh.S)
+            ln, xa, xb = mo.pieces(keys=keys)
+            if lines is not None:
+                k = lines[ln]
+                ln, xa, xb = ln[k], xa[k], xb[k]
+            if not len(ln):
+                continue
+            e = mesh.locate(ln, self._fwd(chain, ln, 0.5 * (xa + xb)))
+            for p in np.unique(mesh.p[e]):
+                sl = np.flatnonzero(mesh.p[e] == p)
+                g, w = leggauss(int(max(p, mo.p.max())) + 2)
+                x = 0.5 * (xa[sl] + xb[sl])[:, None] + 0.5 * (xb[sl] - xa[sl])[:, None] * g
+                lb = np.broadcast_to(ln[sl][:, None], x.shape)
+                H = self.enthalpy(self._clip(mo.eval(co, lb, x, inside=np.broadcast_to(0.5 * (xa[sl] + xb[sl])[:, None], x.shape))), lb)[0]
+                d, N, _ = mesh.basis(np.repeat(e[sl], len(g)), self._fwd(chain, lb.ravel(), x.ravel()), int(p))
+                np.add.at(F, d, ((0.5 * (xb[sl] - xa[sl])[:, None] * w * H).ravel() * (a / dt))[:, None] * N)
+        return F
+
+    def _terms(self, mesh, olds, alpha, dt, lines=None):
+        """Everything of a step on one space that does not depend on the new solution."""
+        return (self._line_terms(mesh, olds, lines, alpha, dt), self._coupling_terms(mesh, lines), dict(Fold=self._old_force(mesh, olds, alpha, dt, lines)))
+
+    # -- quadrature: everything that does not depend on the solution, per mesh
+    def _line_terms(self, mesh, olds, lines=None, alpha=None, dt=None):
+        """Per degree: the points of every line element (of the lines in the mask ``lines``). With shifts, also the
+        velocity of the frame at the points: the time derivative, by the step's formula, of where each point was."""
+        ln, za, zb = mesh.pieces()
         if lines is not None:
             ln, za, zb = ln[lines[ln]], za[lines[ln]], zb[lines[ln]]
         e = mesh.locate(ln, 0.5 * (za + zb))
+        moved = alpha is not None and any(chain for _, _, chain in olds)
         out = []
         for p in np.unique(mesh.p[e]):
             s = np.flatnonzero(mesh.p[e] == p)
@@ -400,8 +483,11 @@ class Lines:
             es = np.repeat(e[s], len(x))
             d, N, dN = mesh.basis(es, z.ravel(), int(p))
             sh = (len(s), len(x), int(p) + 1)
-            out.append(dict(line=ln[s], z=z, w=0.5 * (zb[s] - za[s])[:, None] * w, d=d.reshape(sh)[:, 0], N=N.reshape(sh), dN=dN.reshape(sh),
-                            old=[m.eval(c, ln[s][:, None], z) for m, c in olds]))  # fmt: skip
+            q = dict(line=ln[s], z=z, w=0.5 * (zb[s] - za[s])[:, None] * w, d=d.reshape(sh)[:, 0], N=N.reshape(sh), dN=dN.reshape(sh))
+            if moved:
+                lb = np.broadcast_to(ln[s][:, None], z.shape)
+                q["wadv"] = (alpha[0] * z + sum(a * self._inv(chain, lb.ravel(), z.ravel()).reshape(z.shape) for a, (_, _, chain) in zip(alpha[1:], olds, strict=False))) / dt
+            out.append(q)
         return out
 
     def _coupling_terms(self, mesh, lines=None):
@@ -441,7 +527,7 @@ class Lines:
         split: also the capacity's part of J alone (alpha[0] C / dt)."""
         lines, coup = terms[:2]
         cache = terms[2] if len(terms) > 2 else {}
-        R = np.zeros(mesh.ndof)
+        R = cache["Fold"].copy() if "Fold" in cache else np.zeros(mesh.ndof)
         rows, cols, vals, mass = [], [], [], []
         for q in lines:
             cd = coef[q["d"]]
@@ -450,12 +536,7 @@ class Lines:
             ln = np.broadcast_to(q["line"][:, None], T.shape)
             Tc = self._clip(T)
             H, c = self.enthalpy(Tc, ln)
-            if q.get("fold_of") != (alpha, dt):  # the old solutions' enthalpy: once per set of terms, not per iteration
-                fo = np.zeros(T.shape)
-                for a, To in zip(alpha[1:], q["old"], strict=False):
-                    fo = fo + a * self.enthalpy(self._clip(To), ln)[0] / dt
-                q["fold_of"], q["fold"] = (alpha, dt), fo
-            f = alpha[0] * H / dt + q["fold"]
+            f = alpha[0] * H / dt  # the old solutions' part is the vector Fold of the terms
             m = alpha[0] * c / dt
             if self.source is not None:
                 s, ds = self.source(t, q["z"], Tc, ln)
@@ -467,8 +548,9 @@ class Lines:
             kap = self.conduct(Tc, ln)
             eps = 1e-6 * np.maximum(np.abs(Tc), 1.0)
             dkap = (self.conduct(Tc + eps, ln) - kap) / eps
-            np.add.at(R, q["d"], np.einsum("sq,sqm->sm", q["w"] * f, q["N"]) + np.einsum("sq,sqm->sm", q["w"] * kap * dT, q["dN"]))
-            Je = _line_blocks(q["w"] * m, q["w"] * kap, q["w"] * dkap * dT, q["N"], q["dN"])
+            adv = q["w"] * q["wadv"] if "wadv" in q else 0.0  # the frame's motion: int w H dpsi/dz
+            np.add.at(R, q["d"], np.einsum("sq,sqm->sm", q["w"] * f, q["N"]) + np.einsum("sq,sqm->sm", q["w"] * kap * dT + adv * H, q["dN"]))
+            Je = _line_blocks(q["w"] * m, q["w"] * kap, q["w"] * dkap * dT + adv * c, q["N"], q["dN"])
             rows.append(np.repeat(q["d"][:, :, None], q["d"].shape[1], axis=2).ravel())
             cols.append(np.repeat(q["d"][:, None, :], q["d"].shape[1], axis=1).ravel())
             vals.append(Je.ravel())
@@ -605,7 +687,7 @@ class Lines:
         if not self.z_uniform:
             return np.ones(self.n_lines, bool)
         act = np.zeros(self.n_lines, bool)
-        for m, c in [(mesh, coef), *olds]:
+        for m, c in [(mesh, coef), *[(o[0], o[1]) for o in olds]]:
             v = c[: m.nv]
             lo, hi = np.full(self.n_lines, np.inf), np.full(self.n_lines, -np.inf)
             np.minimum.at(lo, m.lv, v)
@@ -644,8 +726,8 @@ class Lines:
         fine = fine.refined(dp=dp)  # the same elements in the same order
         cf = mesh.transfer(coef, fine)
         mask = act if self.z_uniform else None
-        R, er, ec, ev, em = self._assemble(fine, cf, t, dt, alpha, (self._line_terms(fine, olds, mask), self._coupling_terms(fine, mask), {}), split=True)
-        rate = np.abs(coef[: mesh.nv] - olds[0][0].at_vertices(olds[0][1], mesh)) / dt
+        R, er, ec, ev, em = self._assemble(fine, cf, t, dt, alpha, self._terms(fine, olds, alpha, dt, mask), split=True)
+        rate = np.abs(coef[: mesh.nv] - self._pulled(olds[0], mesh)) / dt
         rise = np.abs(coef[: mesh.nv] - self.T_ref)
         tau = np.maximum(rise[mesh.v0], rise[mesh.v0 + 1]) / np.maximum(np.maximum(rate[mesh.v0], rate[mesh.v0 + 1]), 1e-300)
         scale = dt / np.clip(tau, dt, 1e9 * dt) - 1.0  # J + scale Jm has the capacity over tau
@@ -802,11 +884,11 @@ class Lines:
 
     # -- stepping
     def replay(self, st, states, order=2, record=None):
-        """The steps of an earlier run from the state st again: at the same times and on the same spaces, without the
-        error estimate, Newton started from the earlier solutions. For a run that is repeated with laws or sources
-        that have changed a little (the iteration between heat and fields)."""
+        """The steps of an earlier run from the state st again: at the same times, on the same spaces and with the
+        same shifts, without the error estimate, Newton started from the earlier solutions. For a run that is
+        repeated with laws or sources that have changed a little (the iteration between heat and fields)."""
         for s in states:
-            st = self.step(st, s["t"], order, adapt=False, guess=(s["mesh"], s["coef"]))
+            st = self.step(st, s["t"], order, adapt=False, guess=(s["mesh"], s["coef"], s["hist"][0][3]))
             st["space"] = s["space"]
             if "mesh_next" in s:
                 st["mesh_next"] = s["mesh_next"]
@@ -815,6 +897,74 @@ class Lines:
                 record(st)
         return st
 
+    def _shift(self, st, dt):
+        """The shift of the coming step, per vertex of the state's mesh (None: no motion): the velocity of the level
+        sets over the last step, w = -(dT/dt)(dT/dz) / ((dT/dz)^2 + eps^2), times dt. dT/dt at a fixed place is the
+        change along the last step's frame less that frame's own velocity times the slope; eps is the tolerance
+        over the element length, so that a slope within the tolerance moves nothing. Zero at the ends of a line
+        and at its breaks, and nowhere steeper than a half (the map stays one-to-one)."""
+        mesh, coef, hist = st["mesh"], st["coef"], st["hist"]
+        if not hist:
+            return None
+        t0, m0, c0, s0 = hist[0]
+        dtp = st["t"] - t0
+        chain = [(m0, s0)] if s0 is not None else []
+        T = coef[: mesh.nv]
+        X = self._inv(chain, mesh.lv, mesh.zv)
+        DtT = (T - self._pulled((m0, c0, chain), mesh)) / dtp
+        h = mesh.b - mesh.a
+        slope = (T[mesh.v0 + 1] - T[mesh.v0]) / h
+        Tz, hv, cnt = np.zeros(mesh.nv), np.zeros(mesh.nv), np.zeros(mesh.nv)
+        for v in (mesh.v0, mesh.v0 + 1):
+            np.add.at(Tz, v, slope)
+            np.add.at(hv, v, h)
+            np.add.at(cnt, v, 1.0)
+        Tz, hv = Tz / cnt, hv / cnt
+        eps = 3.0 * (self.atol + self.rtol * np.abs(T - self.T_ref)) / hv
+        # numerator and denominator are each smoothed along the line before they are divided (a least-squares
+        # velocity over a few elements, as in optical flow): the steep part of a profile then sets the velocity
+        # of its flat ends too. Point by point, the ratio of two small numbers in the tails gave wild shifts,
+        # and at a tolerance of 1e-4 the mesh and the step collapsed (50 000 unknowns, steps of 1e-8).
+        num, den = (mesh.zv - X) / dtp * Tz * Tz - DtT * Tz, Tz * Tz + eps * eps
+        inner = np.ones(mesh.nv, bool)
+        inner[[0, -1]] = False
+        inner[1:] &= mesh.lv[1:] == mesh.lv[:-1]
+        inner[:-1] &= mesh.lv[:-1] == mesh.lv[1:]
+        k = np.flatnonzero(inner)
+        for _ in range(6):
+            for arr in (num, den):
+                arr[k] = 0.25 * arr[k - 1] + 0.5 * arr[k] + 0.25 * arr[k + 1]
+        sv = num / den * dt
+        sv[mesh.v0[mesh.brk]] = 0.0
+        sv[mesh.v0[mesh.brk] - 1] = 0.0
+        _limit_shift(sv, mesh.zv, mesh.lv, 0.5)
+        if np.abs(sv).max() < 1e-3 * h.min():
+            return None
+        out = np.zeros(mesh.ndof)
+        out[: mesh.nv] = sv
+        self.stats["shift"] = max(self.stats.get("shift", 0.0), float(np.abs(sv).max()))
+        return out
+
+    def _carried(self, new, old, sh):
+        """``new`` refined where the fine elements of ``old`` arrive under the shift: the mesh is to be fine where the
+        profile will be, before the step's first solve."""
+        chain = [(old, sh)]
+        mid, ya, yb = 0.5 * (old.a + old.b), self._fwd(chain, old.line, old.a + 0.0), self._fwd(chain, old.line, old.b + 0.0)
+        moved = np.flatnonzero(np.abs(self._fwd(chain, old.line, mid) - mid) > 0.25 * (old.b - old.a))
+        if not len(moved):
+            return new
+        ym, hi = 0.5 * (ya + yb)[moved], (yb - ya)[moved]
+        for _ in range(24):
+            e = new.locate(old.line[moved], ym)
+            cut = np.unique(e[((new.b - new.a)[e] > 1.5 * hi) & ((new.b - new.a)[e] > 2.0 * self.h_min)])
+            if not len(cut):
+                break
+            new = new.refined(cut=cut)
+        e = new.locate(old.line[moved], ym)
+        want = new.p.copy()
+        np.maximum.at(want, e, old.p[moved])
+        return new.refined(dp=want - new.p) if np.any(want > new.p) else new
+
     def step(self, st, t1, order=2, adapt=True, guess=None):
         """The state at t1. order 2 is BDF2 once there is a step behind (else implicit Euler). With ``adapt`` the
         space is changed until no candidate exceeds the tolerance. The new state has ``lte``: the time
@@ -822,21 +972,26 @@ class Lines:
         the largest error estimate in space over its tolerance, of the last pass that estimated."""
         dt = float(t1) - st["t"]
         hist = st["hist"]
+        sh = guess[2] if guess is not None else (self._shift(st, dt) if self.moving else None)
+        now = [(st["mesh"], sh)] if sh is not None else []
         if order == 2 and hist:
             w = dt / (st["t"] - hist[0][0])
-            alpha, olds = ((1 + 2 * w) / (1 + w), -(1 + w), w * w / (1 + w)), [(st["mesh"], st["coef"]), (hist[0][1], hist[0][2])]
+            before = [(hist[0][1], hist[0][3])] if hist[0][3] is not None else []
+            alpha, olds = ((1 + 2 * w) / (1 + w), -(1 + w), w * w / (1 + w)), [(st["mesh"], st["coef"], now), (hist[0][1], hist[0][2], before + now)]
         else:
-            alpha, olds = (1.0, -1.0), [(st["mesh"], st["coef"])]
+            alpha, olds = (1.0, -1.0), [(st["mesh"], st["coef"], now)]
         mesh, coef, worst, later = st.get("mesh_next", st["mesh"]), st["coef"], float("nan"), None
         if guess is not None:  # a space and a start that are given (``replay``)
-            mesh, coef = guess
-        elif mesh is not st["mesh"]:  # the mesh the last step found it could do with
-            coef = st["mesh"].transfer(coef, mesh)
-        if hist and guess is None:  # start Newton from the straight line through the last two solutions
-            c0 = hist[0][2] if hist[0][1] is mesh else hist[0][1].transfer(hist[0][2], mesh)
-            coef = coef + dt / (st["t"] - hist[0][0]) * (coef - c0)
+            mesh, coef = guess[:2]
+        else:
+            if sh is not None:
+                mesh = self._carried(mesh, st["mesh"], sh)
+            # Newton starts from the old solution where it now is, and with a step behind from the straight line
+            # through the last two, each where it now is
+            start = self._project(olds[0], mesh)
+            coef = start + dt / (st["t"] - hist[0][0]) * (start - self._project(olds[1] if len(olds) > 1 else (hist[0][1], hist[0][2], ([(hist[0][1], hist[0][3])] if hist[0][3] is not None else []) + now), mesh)) if hist else start
         for k in range(self.max_passes):
-            terms = (self._line_terms(mesh, olds), self._coupling_terms(mesh), {})
+            terms = self._terms(mesh, olds, alpha, dt)
             coef = self._newton(mesh, coef, t1, dt, alpha, terms)
             self.stats["passes"] += 1
             if not adapt:
@@ -851,27 +1006,41 @@ class Lines:
                 break
             mesh, coef = new, mesh.transfer(coef, new)
         self.stats["steps"] += 1
-        new = dict(t=float(t1), mesh=mesh, coef=coef, hist=[(st["t"], st["mesh"], st["coef"]), *hist[:2]])
+        new = dict(t=float(t1), mesh=mesh, coef=coef, hist=[(st["t"], st["mesh"], st["coef"], sh), *hist[:2]])
         new["lte"], new["space"] = self._lte(new, alpha), worst  # both over their tolerance
         if later is not None:
             new["mesh_next"] = later
         return new
 
+    def _project(self, old, mesh):
+        """An old solution on ``mesh``, where it now is: the fixed frame's transfer, or with shifts its values at the
+        vertices (the bubbles left out: a start for Newton, no more)."""
+        mo, co, chain = old
+        if not chain:
+            return co if mo is mesh else mo.transfer(co, mesh)
+        out = np.zeros(mesh.ndof)
+        out[: mesh.nv] = self._pulled(old, mesh)
+        return out
+
     def _lte(self, st, alpha):
-        """The local error of the last step over the tolerance, from divided differences at the new vertices."""
+        """The local error of the last step over the tolerance, from divided differences at the new vertices, each
+        old solution taken where its point came from."""
         mesh, h = st["mesh"], st["hist"]
         need = 3 if len(alpha) == 3 else 2
         if len(h) < need:
             return float("nan")
         ts = np.array([st["t"]] + [x[0] for x in h[:need]])
-        ys = [st["coef"][: mesh.nv]] + [m.at_vertices(c, mesh) for _, m, c in h[:need]]
+        ys, chain = [st["coef"][: mesh.nv]], []
+        for _, m, c, sh in h[:need]:
+            chain = ([(m, sh)] if sh is not None else []) + chain
+            ys.append(self._pulled((m, c, chain), mesh))
         dd = list(ys)
         for lvl in range(1, need + 1):
             dd = [(dd[i] - dd[i + 1]) / (ts[i] - ts[i + lvl]) for i in range(len(dd) - 1)]
         dt = ts[0] - ts[1]
         if need == 3:
             w = dt / (ts[1] - ts[2])
-            err = dt**3 * (1 + w) ** 2 / (w * (1 + 2 * w)) * np.abs(dd[0])  # BDF2: y''' / 6 is the third divided difference
+            err = dt**3 * (1 + w) ** 2 / (w * (1 + 2 * w)) * np.abs(dd[0])  # BDF2: the third derivative over 6 is the third divided difference
         else:
             err = dt * dt * np.abs(dd[0])  # Euler: y'' / 2 is the second
         return float((err / (self.atol + self.rtol * np.abs(ys[0] - self.T_ref))).max())

@@ -123,3 +123,61 @@ def test_lines_with_different_meshes_exchange_heat():
     s0 = Q.fit(Q.start(lambda z, ln: 1.0 + (ln == 0) * np.exp(-(((z - 0.5) / 0.05) ** 2)), n=4), lambda z, ln: 1.0 + (ln == 0) * np.exp(-(((z - 0.5) / 0.05) ** 2)))
     s1 = Q.run(s0, 0.02, 1e-4)
     assert abs(Q.heat(s1) / Q.heat(s0) - 1) < 1e-9
+
+
+def _bistable(**kw):
+    a = 0.25
+    src = lambda t, z, T, ln: (T * (1 - T) * (T - a), 2 * T - 3 * T * T - a + 2 * a * T)
+    return Lines(1, 0.0, 100.0, ONE, K1, source=src, rtol=0.0, p_max=6, **kw), (1 - 2 * a) / np.sqrt(2)
+
+
+def test_the_moving_frame_takes_long_steps_along_a_front():
+    """The bistable front from t = 0 to 60 with the time derivative taken along the solution's own motion
+    (``moving``). The shift is found from the level sets' velocity; at the end it is the exact speed times the
+    step (3 %). At a tolerance of 1e-4 the run takes 32 steps where the fixed frame takes 111 (under 45 asked), the
+    last steps six times longer, and it is more accurate, not less: the profile to 5e-5 against 3e-3 and the
+    front's place to 3e-4 against 0.02 (1e-4 and 2e-3 asked), because a profile that only slides has no time
+    error in its own frame."""
+    ex = lambda z, t, c: 1 / (1 + np.exp((z - 20 - c * t) / np.sqrt(2)))
+    res = {}
+    for moving in (False, True):
+        L, c = _bistable(atol=1e-4, moving=moving)
+        st = L.fit(L.start(lambda z, ln: ex(z, 0.0, c), n=4), lambda z, ln: ex(z, 0.0, c))
+        ts = []
+        st = L.run(st, 60.0, 0.01, record=lambda s: ts.append(s["t"]))
+        z = np.linspace(0, 100, 4001)
+        u = st["mesh"].eval(st["coef"], 0, z)
+        res[moving] = (L.stats["steps"], np.abs(u - ex(z, 60.0, c)).max(), abs(np.interp(0.5, u[::-1], z[::-1]) - (20 + 60 * c)), np.diff(ts).max(), st)
+    assert res[True][0] < 45 and res[True][0] < 0.5 * res[False][0] and res[True][3] > 4 * res[False][3]
+    assert res[True][1] < 1e-4 and res[True][2] < 2e-3 and res[True][1] < 0.1 * res[False][1]
+    t, _, _, sh = res[True][4]["hist"][0]
+    assert abs(np.abs(sh).max() / (c * (60.0 - t)) - 1) < 0.03
+
+
+def test_the_moving_frame_keeps_the_heat_and_lets_fronts_meet():
+    """With the shift the old solution is integrated in its own coordinate, so the step tested with the constant
+    holds the old heat whatever the shift: the spreading bump of capacity T^3 keeps its heat to 1e-6 with
+    ``moving`` as without (its flanks move, and shifts are made). Two bistable fronts that run towards each other
+    from 20 and 80 meet at 50: at t = 70, before they meet, the moving frame's profile is the fixed frame's at a
+    tolerance a hundred times tighter to 2e-3 (ten times tighter, the fixed frame itself is 3e-3 off), with both fronts shifted in opposite senses; at t = 110 the two have
+    merged and the line is at 1 throughout (1e-3), with no shift left."""
+    enth = lambda T, ln: (0.25 * T**4, T**3)
+    bump = lambda z, ln: 2.0 + 6.0 * np.exp(-(((z - 0.5) / 0.03) ** 2))
+    L = Lines(1, 0.0, 1.0, enth, lambda T, ln: 1.0 + T, T_ref=2.0, atol=1e-3, rtol=1e-3, p_max=5, moving=True)
+    st = L.fit(L.start(bump, n=4), bump)
+    H0 = L.heat(st)
+    st = L.run(st, 0.02, 1e-6)
+    assert L.stats.get("shift", 0.0) > 0.0 and abs(L.heat(st) / H0 - 1) < 1e-6
+    two = lambda z, ln: 1 / (1 + np.exp((z - 20) / np.sqrt(2))) + 1 / (1 + np.exp((80 - z) / np.sqrt(2)))
+    z = np.linspace(0, 100, 2001)
+    prof = {}
+    for moving, tol in ((True, 1e-3), (False, 1e-5)):
+        L, c = _bistable(atol=tol, moving=moving)
+        st = L.run(L.fit(L.start(two, n=4), two), 70.0, 0.01)
+        prof[moving] = st["mesh"].eval(st["coef"], 0, z)
+        if moving:
+            sh = st["hist"][0][3]
+            assert sh.max() > 0.5 * c * (70.0 - st["hist"][0][0]) and sh.min() < -0.5 * c * (70.0 - st["hist"][0][0])
+            st = L.run(st, 110.0, 0.5)
+            assert np.abs(st["mesh"].eval(st["coef"], 0, z) - 1.0).max() < 1e-3 and st["hist"][0][3] is None
+    assert np.abs(prof[True] - prof[False]).max() < 2e-3
