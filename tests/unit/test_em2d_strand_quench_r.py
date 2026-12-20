@@ -138,3 +138,81 @@ def test_the_lumped_cross_section_keeps_the_heat():
     assert sorted(np.maximum(seen["a"], seen["b"]).tolist()) == [40, 41, 42, 43, 44] and np.all(np.minimum(seen["a"], seen["b"]) == -1)
     assert np.allclose(seen["I"], 9000.0, rtol=1e-3) and np.all(seen["P0"] == 7e5) and np.all((seen["power"] > 0.8 * 7e5) & (seen["power"] < 7e5))
     np.testing.assert_allclose(sf["T_heaters"], sn["T_heaters"], rtol=2e-3)
+
+
+def test_a_patterned_heater_quenches_section_by_section(tmp_path):
+    """A strip on five cables whose steel heats over 0.12 m of every 0.52 m (the LHC dipoles' copper-plated strips),
+    9 kA, 1.04 m half-turns, 3 lumps through the insulation. The ends of the heated sections are nodes of every
+    line; the plated stretches between them are cut to at most a half-turn over ``segments`` (here 4).
+
+    - The mesh: nodes at 0, 0.2, 0.32, 0.52, 0.72, 0.84, 1.04 m; the strip's lines may jump at the four ends.
+    - Before anything is normal the heat found is the strip's power over the heated share of its length (1e-3).
+    - The covered cables turn normal under the heated sections first, two stretches each, centred on them (1 cm).
+    - The fronts then run into the plated stretches. Against ``QuenchAlong`` with the adaptive mesh and 6 elements
+      through the insulation (175 s; this model 4 s): the normal length at 20 ms is 5.14 against 5.09 m and the
+      quench resistance 0.130 against 0.128 mohm (10 % asked: finer meshes of the reduced model scatter by that,
+      with 8, 16 and 32 segments 4.25, 4.91, 4.94 m, and the first cable ignites between 9.5 and 13 ms where the
+      full model has 9.5 ms).
+    - The page in three dimensions holds what it shows: a temperature and a normal share per time, half-turn and
+      node, and the strip's temperature on both sides of every node."""
+    import base64
+    import json
+    import re
+
+    from rebco_ai.roxie import write_quench_3d_viewer
+
+    coil = _coil()
+    pat = (0.12, 0.52, 0.2)
+    q = QuenchFronts(_sd(coil, Rd=1e-5), turn_length=1.04, order=None, segments=4, lumps=3, speed_factor=0.65,
+                     heaters=[dict(turns=[40, 41, 42, 43, 44], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385, t_fire=0.0, pattern=pat)])  # fmt: skip
+    assert np.allclose(q._zn, [0.0, 0.2, 0.32, 0.52, 0.72, 0.84, 1.04])
+    st = q.start(0.0)
+    m0, strip = st["lines"]["mesh"], int(q._heater_lines[0][2])
+    assert np.allclose(m0.a[(m0.line == strip) & m0.brk], [0.2, 0.32, 0.72, 0.84]) and not m0.brk[m0.line == 0].any()
+    out, first = [st], None
+    for t in np.arange(0.5e-3, 20.01e-3, 0.5e-3):
+        st = q.run([st["t"], t], state=st)[-1]
+        out.append(st)
+        if first is None and st["normal_length"] > 0:
+            first = st
+        if first is None:
+            E = q.heaters[0]["width"] * 7e5 * 0.0385 * (1 - np.exp(-t / 0.0385)) * 0.24
+            assert abs(st["E_heaters"] / E - 1) < 1e-3 and abs(st["H"] / E - 1) < 1e-3
+    assert 8e-3 < first["t"] < 14e-3
+    lit = [c for c in range(q.nc) if len(first["fronts"]["per"][c])]
+    assert sorted(lit) == sorted(int(q._of_coil[k]) for k in (40, 41, 42, 43, 44))
+    for c in lit:
+        mids = [0.5 * (a + b) for a, b, _, _ in first["fronts"]["per"][c]]
+        assert len(mids) == 2 and abs(mids[0] - 0.26) < 0.01 and abs(mids[1] - 0.78) < 0.01
+    assert abs(st["normal_length"] / 5.09 - 1) < 0.10 and abs(st["R_quench"][0] / 1.283e-4 - 1) < 0.10
+
+    page = write_quench_3d_viewer(q, out, tmp_path / "quench3d.html", title="a patterned heater", max_frames=10)
+    d = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', page.read_text(encoding="utf-8"), re.DOTALL).group(1))
+    nf, nz = len(d["t"]), len(d["z"])
+    assert nf == 10 and nz == 7 and len(d["cables"]) == q.nc == 88 and [x["label"] for x in d["quantities"]] == ["Temperature", "Normal share"]
+    T = np.frombuffer(base64.b64decode(d["quantities"][0]["data"]), "<u2").reshape(nf, q.nc, nz) * 0.02
+    w = np.frombuffer(base64.b64decode(d["quantities"][1]["data"]), "u1").reshape(nf, q.nc, nz) / 255.0
+    c = lit[2]
+    assert abs(T[0] - q.T0).max() < 0.02 and T[-1, c, 1:3].min() > 15.0 and w[-1, c, 1:3].min() > 0.99 and w[0].max() == 0.0
+    hd = d["heaters"][0]
+    Th = np.frombuffer(base64.b64decode(hd["data"]), "<u2").reshape(nf, 5, nz - 1, 2) * 0.02
+    assert len(hd["pieces"]) == 5 and hd["pattern"] == list(pat) and Th[-1, :, 1].min() > 100.0 and Th[-1, :, 0].max() < 20.0  # heated; and plated beside it, warmed only by the cable under it (9 K)
+    assert [x["label"] for x in d["curves"]][:2] == ["Current", "Hot spot"] and len(d["curves"][0]["y"]) == nf
+
+
+def test_one_period_of_a_pattern_repeated():
+    """``repeat``: one period of a heater strip's pattern, its ends symmetry planes, counted as many times as it
+    repeats along the half-turn. Two periods modelled (1.04 m) against one counted twice (0.52 m, repeat 2), 9 kA,
+    half-turns not joined: the heater energy is the same (1e-3), and the quench resistance, the normal length and
+    the heat agree to 4 % at 16 ms (measured 1.9, 2.2 and 2.5 %: where two fronts meet in the longer model, one
+    front meets its mirror plane in the shorter, and the smear of a front's step is handled at an end, not at a
+    meeting), with half the unknowns."""
+    coil = _coil()
+    res = []
+    for L, rep in ((1.04, 1.0), (0.52, 2.0)):
+        q = QuenchFronts(_sd(coil, Rd=1e-5), turn_length=L, repeat=rep, order=None, segments=round(4 * L / 1.04), lumps=3, speed_factor=0.65,
+                         heaters=[dict(turns=[40, 41, 42, 43, 44], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385, t_fire=0.0, pattern=(0.12, 0.52, 0.2))])  # fmt: skip
+        st = q.run(np.arange(0.0, 16.01e-3, 0.5e-3))[-1]
+        res.append((st["R_quench"][0], st["normal_length"], st["H"], st["E_heaters"], st["unknowns"]))
+    a, b = np.array(res)
+    assert a[0] > 5e-5 and np.abs(b[:3] / a[:3] - 1).max() < 0.04 and abs(b[3] / a[3] - 1) < 1e-3 and b[4] < 0.6 * a[4]

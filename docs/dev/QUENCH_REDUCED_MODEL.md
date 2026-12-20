@@ -293,6 +293,52 @@ The factors of the 1-lump run were set by hand for this current and heater power
 **The default is 6 elements since 2026-12-20** (owner's decision, `docs/dev/DECISIONS.md`). Everything in this
 document called "the default" or "the full model" was run with 3, the default at the time.
 
+## 6d. Heater strips that heat in sections, one period of them, and the page in 3D (2026-12-20)
+
+**The pattern.** `QuenchFronts` ignored a heater's `pattern`: its mesh was uniform and the strip heated over its
+whole length. Now the ends of the heated sections are nodes of every line, the plated stretches between them are
+cut to at most a half-turn over `segments`, and the strip's lines may jump at the ends as in `QuenchAlong`. A heated
+section turns normal as a whole and starts fronts into the plated stretches on both sides.
+
+Invented coil, 9 kA, strip on five cables heating 0.12 m of every 0.52 m, 1.04 m half-turns, 3 lumps, against
+`QuenchAlong` (adaptive, 6 elements through the insulation, 175 s to 20 ms):
+
+| | first cable normal (ms) | normal length (m) at 12 / 14 / 16 / 20 ms | R at 20 ms (mohm) | wall time to 40 ms |
+|---|---|---|---|---|
+| full model | 9.5 to 10 | 1.45 / 2.37 / 3.28 / 5.09 | 0.128 | (175 s to 20 ms) |
+| reduced, 4 segments (7 nodes) | 12 to 14 | 0 / 2.31 / 3.10 / 5.14 | 0.130 | 4 s |
+| reduced, 8 segments | 10 to 12 | 1.66 / 2.77 / 3.23 / 4.25 | 0.109 | 7 s |
+| reduced, 16 segments | below 10 | 2.38 / 3.25 / 4.11 / 4.91 | 0.128 | 11 s |
+| reduced, 32 segments | below 10 | 1.54 / 2.43 / 3.28 / 4.94 | 0.127 | 19 s |
+
+Not monotone in the mesh: where the nodes fall relative to a section's ends moves the ignition by up to 3 ms and
+the normal length at a given time by up to 15 %. 32 segments (3 cm) follow the full model within 6 % from 12 ms on.
+The front speed factor (0.65) was calibrated on this conductor; nothing here calibrates it for another.
+
+**One period (`QuenchAlong(repeat=)`).** What repeats along the magnet can be modelled once: `turn_length` one
+period of the pattern, `order=None`, the ends symmetry planes, and `repeat` = half-turn length over period on the
+quench resistance, the Joule heat and the energies. Against two periods modelled: heater energy 1e-3, resistance,
+normal length and heat 1.9 to 2.5 % at 16 ms (a front meets its mirror plane in place of the front from the next
+section). A quench that starts at one place is not in such a model. The owner's reason for it (2026-12-20): along
+the magnet only the heating stations need the third dimension; the spot where the quench starts adds a little
+resistance and its temperature follows from the current alone.
+
+**What the first magnet-size runs found (LHC dipole in its yoke, 1.9 K, 11.85 kA, all cable eddy currents).**
+- Whole half-turns with 29 periods each: 320 half-turns, 144 elements, 279 000 unknowns, and 4 to 8 minutes of
+  wall time per 2 ms. Not usable; the one-period model has 5 elements and 9 000 unknowns.
+- **The time step of the lines collapses while sections ignite**: about 1500 steps of 1 µs per 1.4 ms, a quarter
+  of them rejected, for the 6 ms it takes the covered cables to turn normal (10 minutes of the run); before and
+  after, 2 to 50 steps per output step. Loosening the error tolerance tenfold or the cap on the temperature error
+  changes nothing, so it is not the error control. Not understood; the same model on the invented coil at 4.2 K
+  does not do it. Open.
+- Two faults of the field step were in the way first and are corrected: see `docs/user/KNOWN_ISSUES.md`,
+  "A magnet at constant current on its crowbar".
+
+**The page in three dimensions** (`roxie.write_quench_3d_viewer`): every half-turn a bar with the cable's
+cross-section, coloured by temperature or normal share along z; the strips on the faces they cover, heated sections
+by temperature, plated stretches in copper; time slider and movie, a cut at any z, the length drawn compressed, the
+elements, and current, hot spot, resistive voltage, resistance and normal length as curves. Own WebGL, no library.
+
 ## 7. Against the rule "no parallel algorithm"
 
 - The lumps with conductances between them ARE a `thermal.fem.HeatModel` (nodes, `Links`, a nodal source):

@@ -15,7 +15,7 @@ from ..coils import line_field
 from ..em2d.fieldmap import locate
 from ..materials.bh import MU0
 
-__all__ = ["write_transient_viewer", "write_viewer"]
+__all__ = ["write_quench_3d_viewer", "write_transient_viewer", "write_viewer"]
 
 
 def _pack(a, kind):
@@ -432,4 +432,97 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
     page = Path(__file__).with_name("viewer.html").read_text()
     path = Path(path)
     path.write_text(page.replace("/*DATA*/null", json.dumps(data).replace("</", "<\\/")))
+    return path
+
+
+def write_quench_3d_viewer(model, states, path, title=None, max_frames=120, points=200):
+    """Write the page that shows a quench model along the magnet in three dimensions: ``model`` an
+    ``em2d.strand_quench_z.QuenchAlong`` or its reduced form ``QuenchFronts``, and the states it stepped through.
+    Returns the path.
+
+    Every half-turn of the heat model is a bar with the cable's cross-section, coloured by its temperature along z
+    (the mean over the cable's lines; in the reduced model the mean of a segment, which is below the hot spot) or, for
+    ``QuenchFronts``, by the share that is normal; the heater strips lie on the faces they cover, their heated
+    sections coloured by the strip's temperature and what is copper-plated between them in copper. The page has the
+    time slider and a movie, a cut through the magnet at any z, the length drawn compressed (a magnet is some hundred
+    times longer than wide), the elements along z, and the current, the resistive voltage, the quench resistance,
+    the hot spot and the normal length as curves with the detection marked.
+    The temperatures are read at the nodes of the reduced model's mesh, or for the adaptive model at ``points``
+    places along z and the ends of the heated sections. max_frames: more states than this are thinned evenly."""
+    import base64
+
+    from .. import __version__
+
+    q = model
+    if len(states) > max_frames:
+        states = [states[k] for k in np.unique(np.linspace(0, len(states) - 1, max_frames).round().astype(int))]
+    L, nc = q.turn_length, q.nc
+    fronts = "fronts" in states[0]
+    if hasattr(q, "_zn"):
+        z = np.asarray(q._zn, float)
+    else:
+        z = [np.linspace(0.0, L, points + 1)]
+        for pat in q._pattern:
+            if pat is not None:
+                k = np.arange(np.floor(-pat[2] / pat[1]) - 1, np.ceil((L - pat[2]) / pat[1]) + 1)
+                z.append(np.r_[pat[2] + k * pat[1], pat[2] + k * pat[1] + pat[0]])
+        z = np.unique(np.concatenate(z))
+        z = z[(z >= 0.0) & (z <= L)]
+        z = z[np.r_[True, np.diff(z) > 1e-9 * L]]
+    nz, eps = len(z), 1e-7 * L
+    ln, sh = q._cable_lines, q._share_line  # (cables, k)
+    k = ln.shape[1]
+    lines = np.broadcast_to(ln[:, None, :], (nc, nz, k)).ravel()
+    zz = np.broadcast_to(z[None, :, None], (nc, nz, k)).ravel()
+    T = np.empty((len(states), nc, nz))
+    for f, s in enumerate(states):
+        m, c = s["lines"]["mesh"], s["lines"]["coef"]
+        T[f] = (m.eval(c, lines, zz).reshape(nc, nz, k) * sh[ln][:, None, :]).sum(axis=2)
+    pack = lambda a, kind: base64.b64encode(np.ascontiguousarray(a, kind).tobytes()).decode()
+    quant = lambda a, step: np.clip(np.round(np.asarray(a) / step), 0, 65535)
+    Tmax = float(max(np.nanmax(np.r_[s["T_max"], T[f].max()]) for f, s in enumerate(states)))
+    qty = [dict(label="Temperature", unit="K", bits=16, step=0.02, offset=0.0, lo=round(float(q.T0), 2), hi=float(np.ceil(max(Tmax, q.T0 + 1.0))), log=True, data=pack(quant(T, 0.02), "<u2"))]
+    if fronts:
+        cc, zc = np.repeat(np.arange(nc), nz), np.tile(z, nc)
+        w = np.array([q._shares(s["fronts"]["tab"], 0.0, cc, zc)[0].reshape(nc, nz) for s in states])
+        qty.append(dict(label="Normal share", unit="", bits=8, step=1.0 / 255.0, offset=0.0, lo=0.0, hi=1.0, log=False, data=pack(np.round(255.0 * np.clip(w, 0.0, 1.0)), "u1")))
+    P = np.asarray(q.heat.p)[:, :2]
+    heaters = []
+    for h, hl, pat in zip(q.heaters, q._heater_lines, q._pattern, strict=True):
+        nodes = np.asarray(h["nodes"])
+        hl = np.asarray(hl).reshape(len(nodes), -1)
+        ends = P[nodes]  # (pieces, 2, 2)
+        cen = P[: 4 * nc].reshape(nc, 4, 2).mean(axis=1)
+        mid = cen[np.argmin(np.linalg.norm(0.5 * (ends[:, 0] + ends[:, 1])[:, None, :] - cen[None, :, :], axis=2), axis=1)]  # the cable under each piece
+        t = ends[:, 1] - ends[:, 0]
+        n = np.column_stack([t[:, 1], -t[:, 0]]) / np.maximum(np.hypot(t[:, 0], t[:, 1]), 1e-30)[:, None]
+        n *= np.sign(((0.5 * (ends[:, 0] + ends[:, 1]) - mid) * n).sum(axis=1))[:, None]
+        ze = np.column_stack([z[:-1] + eps, z[1:] - eps])  # both ends of every element: a strip's lines may jump at a node
+        li = np.broadcast_to(hl[:, None, None, :], (len(nodes), nz - 1, 2, hl.shape[1])).ravel()
+        zi = np.broadcast_to(ze[None, :, :, None], (len(nodes), nz - 1, 2, hl.shape[1])).ravel()
+        Th = np.array([s["lines"]["mesh"].eval(s["lines"]["coef"], li, zi).reshape(len(nodes), nz - 1, 2, -1).mean(axis=3) for s in states])
+        heaters.append(dict(pieces=np.round(np.column_stack([ends[:, 0], ends[:, 1], 4e-4 * n]), 6).tolist(), pattern=None if pat is None else [float(x) for x in pat], data=pack(quant(Th, 0.02), "<u2")))
+        qty[0]["hi"] = float(np.ceil(max(qty[0]["hi"], Th.max())))
+    t = np.array([s["t"] for s in states])
+    Iw = np.array([np.atleast_1d(s["Iw"])[0] for s in states])
+    Rq = np.array([np.atleast_1d(s["R_quench"])[0] for s in states])
+    hot = np.array([np.nanmax(np.r_[s["T_max"], np.nan if "T_hot" not in s else np.nanmax(np.r_[s["T_hot"], -np.inf])]) for s in states])
+    num = lambda a: [None if not np.isfinite(v) else float(v) for v in np.asarray(a, float)]
+    curves = [dict(label="Current", short="I", unit="A", y=num(Iw)), dict(label="Hot spot", short="hot spot", unit="K", y=num(hot)),
+              dict(label="Resistive voltage", unit="V", y=num(Rq * Iw)), dict(label="Quench resistance", unit="mohm", y=num(1e3 * Rq)),
+              dict(label="Normal length, all half-turns", unit="m", y=num([s["normal_length"] for s in states]))]  # fmt: skip
+    if len(q.heaters):
+        curves.append(dict(label="Heater strips, hottest", unit="K", y=num([np.max(s["T_heaters"]) for s in states])))
+    events, d = [], getattr(q, "detection", None)
+    if d is not None:
+        events += [dict(t=float(d[key]), label=lab) for key, lab in (("t_detect", "detected"), ("t_valid", "validated")) if d.get(key) is not None]
+    events += [dict(t=float(h["t_fire"]), label="heaters fire") for h in q.heaters[:1] if np.isfinite(h["t_fire"]) and t[0] < h["t_fire"] <= t[-1]]
+    notes = [f"{nc} half-turns of {L:g} m, {nz - 1} places along each; {len(states)} times.",
+             "The reduced model: a segment's temperature is its mean; the hot spot is followed separately (curve)." if fronts else "The adaptive model, read at fixed places along z.",
+             "Drag: turn. Shift and drag: move. Wheel: zoom.", f"rebco_ai {__version__}"]  # fmt: skip
+    data = dict(title=title or "quench along the magnet", z=np.round(z, 6).tolist(), cables=[np.round(tn.corners(), 6).ravel().tolist() for tn in q._full], t=t.tolist(), quantities=qty, heaters=heaters,
+                curves=curves, events=events, notes=notes)  # fmt: skip
+    page = (Path(__file__).parent / "viewer3d.html").read_text(encoding="utf-8").replace("/*DATA*/", json.dumps(data).replace("</", "<\\/"))
+    path = Path(path)
+    path.write_text(page, encoding="utf-8")
     return path

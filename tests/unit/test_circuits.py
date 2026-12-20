@@ -149,3 +149,19 @@ def test_a_network_closes_the_circuits_of_a_sheet_model():
     t, I = np.array([o["t"] for o in out]), np.array([o["I"][1] for o in out])
     k = int(np.abs(I[: len(I) // 2]).argmax())
     assert abs(t[k] / (0.25 * period) - 1) < 0.02 and abs(abs(I[k]) / (U0 * np.sqrt(Cc / L1)) - 1) < 0.05
+
+
+def test_diodes_start_as_the_windings_currents_leave_them():
+    """A magnet at current on its crowbar diode: the diode conducts from the start. It used to start blocking, and
+    the first step of a field model had to push the magnet's current through 1e9 ohm before the diode could be
+    opened; with a saturating yoke in the loop that step did not converge (LHC dipole at 11.85 kA, 2026-12-20).
+    Without current the diode blocks as before, and a diode against the current stays blocking."""
+    from rebco_ai.circuits import Diode
+
+    make = lambda i0, a="0", b="x": Network([Winding("magnet", "a", "0", i0), Diode("crowbar", a, b, 0.7), R("crowbar_r", "x", "a", 0.5e-3)])
+    assert make(11850.0).state["on"] == {"crowbar": True}
+    assert make(0.0).state["on"] == {"crowbar": False}
+    assert make(11850.0, "x", "0").state["on"] == {"crowbar": False}
+    net = make(100.0)
+    U0, Z, _ = net.thevenin(1e-3, bdf(1e-3))
+    assert abs(U0[0] + 0.7) < 1e-9 and abs(Z[0, 0] - (0.5e-3 + 1e-6)) < 1e-9  # the winding sees the threshold and the two resistances

@@ -36,6 +36,12 @@ class QuenchAlong(StrandQuench):
                  whole matrix factorised
     lines        further keywords for ``Lines``
 
+    repeat       the modelled stretch of ``turn_length`` is one of this many equal stretches of every half-turn (a
+                 number, not necessarily whole): the quench resistance, the Joule heat and the energies count that
+                 many times. For what repeats along the magnet: one period of a heater strip's pattern, with
+                 ``order=None`` and the ends as symmetry planes, in place of the 29 periods of an LHC dipole. A
+                 quench that starts at one place is then not in the model
+
     ``extra_loss`` (attribute; None or W/m per cable of the heat model, uniform along z) is a heat input beside the
     field model's coupling losses: for a source the field model does not have, and to set the heat input of a
     calibration run.
@@ -46,7 +52,7 @@ class QuenchAlong(StrandQuench):
     start, so that the jumps of the power are integrated exactly; the cables between two sections quench by
     propagation from them."""
 
-    def __init__(self, sd, turn_length=None, order="coil", joint=1e-3, atol=0.05, rtol=0.02, p_max=4, h_min=1e-3, lines=None, block_solver=True, **kw):
+    def __init__(self, sd, turn_length=None, order="coil", joint=1e-3, atol=0.05, rtol=0.02, p_max=4, h_min=1e-3, lines=None, block_solver=True, repeat=1.0, **kw):
         # The heat model holds EVERY half-turn; the strand model may hold the symmetric part only (with its yoke).
         # Each cable of the heat model then has a twin among the modelled turns, whose field, current and coupling
         # loss it takes; the twin's magnetisation sees the mean temperature of its copies.
@@ -72,6 +78,7 @@ class QuenchAlong(StrandQuench):
             kw = dict(kw, heaters=[dict(h, turns=self._of_coil[np.asarray(h["turns"], int)]) for h in kw.get("heaters", ())])
         super().__init__(sd, **kw)
         self.turn_length = float(turn_length if turn_length is not None else sd.length)
+        self.repeat = float(repeat)
         nc = self.nc
         parts = self._section()
         N = self._nl = int(parts["N"])
@@ -192,7 +199,7 @@ class QuenchAlong(StrandQuench):
         """ohm per winding: the integral of the cables' heat over z, over the current squared."""
         c, w, T, z = quad
         I = np.asarray(I, float)
-        P = np.bincount(c, weights=w * self._joule_at(I, T, c, Bm, self._normal(c, z, None)), minlength=self.nc)
+        P = self.repeat * np.bincount(c, weights=w * self._joule_at(I, T, c, Bm, self._normal(c, z, None)), minlength=self.nc)
         return np.bincount(self._wc, weights=P, minlength=len(I)) / np.maximum(I * I, 1e-30)
 
     def _pack_z(self, em, ls, Bm, extra):
@@ -201,7 +208,7 @@ class QuenchAlong(StrandQuench):
         nw = self._normal(c, z, None)
         Pq = self._joule_at(Iw, T, c, Bm, nw)
         share = (Pq > 0) if nw is None else np.maximum(nw[0], nw[1] * (self._joule_at(Iw, T, c, Bm) > 0))  # of each point that is normal
-        P = np.bincount(c, weights=w * Pq, minlength=self.nc)
+        P = self.repeat * np.bincount(c, weights=w * Pq, minlength=self.nc)
         Tmean = np.bincount(c, weights=w * T, minlength=self.nc) / self.turn_length
         Tmax = np.full(self.nc, self.lines.T_floor)
         np.maximum.at(Tmax, c, T)
@@ -212,8 +219,8 @@ class QuenchAlong(StrandQuench):
         return dict(em, lines=ls, T=Tm0, T_mean=np.bincount(tw, weights=Tmean, minlength=n0) / self._copies, T_all=Tmax, T_mean_all=Tmean, T_max=float(Tmax.max()),
                     P_joule=np.bincount(tw, weights=P, minlength=n0) / self._copies / self.sd.length,
                     R_quench=np.bincount(wc, weights=P, minlength=len(Iw)) / np.maximum(Iw * Iw, 1e-30),
-                    normal_length=float(np.bincount(c, weights=w * share, minlength=self.nc).sum()),
-                    H=self.lines.heat(ls) - self._H0, unknowns=mesh.ndof, quad=quad,
+                    normal_length=self.repeat * float(np.bincount(c, weights=w * share, minlength=self.nc).sum()),
+                    H=self.repeat * (self.lines.heat(ls) - self._H0), unknowns=mesh.ndof, quad=quad,
                     T_heaters=np.array([mesh.eval(ls["coef"], h, np.full(h.size, 0.5 * self.turn_length)).mean() for h in self._heater_lines]), **extra)  # fmt: skip
 
     def _mesh0(self):
@@ -340,9 +347,9 @@ class QuenchAlong(StrandQuench):
         tb, pb = np.array(bath).T
         Lh = self.turn_length
         cover = [1.0 if pat is None else float(np.mean(np.mod(np.linspace(0.0, Lh, 20001) - pat[2], pat[1]) < pat[0])) for pat in self._pattern]  # heated share of the length
-        eh = st["E_heaters"] + 0.5 * dt * Lh / sd.length * float(sum(c * h["width"] * (a + b) for c, h, a, b in zip(cover, self.heaters, self.heater_power(t0), self.heater_power(t1), strict=True)))
+        eh = st["E_heaters"] + self.repeat * 0.5 * dt * Lh / sd.length * float(sum(c * h["width"] * (a + b) for c, h, a, b in zip(cover, self.heaters, self.heater_power(t0), self.heater_power(t1), strict=True)))
         hist = ls["hist"]
-        return self._pack_z(em, ls, Bm, dict(E_heaters=eh, E_bath=st["E_bath"] + float(np.trapezoid(pb, tb)), dt_heat=ls["t"] - hist[0][0] if hist else dt))
+        return self._pack_z(em, ls, Bm, dict(E_heaters=eh, E_bath=st["E_bath"] + self.repeat * float(np.trapezoid(pb, tb)), dt_heat=ls["t"] - hist[0][0] if hist else dt))
 
     def _heat_turns(self, sd):
         return self._full

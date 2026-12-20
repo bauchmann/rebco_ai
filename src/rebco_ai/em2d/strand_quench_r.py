@@ -14,6 +14,8 @@ adds no stepper and no solver, only the stretches and their speeds.
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 
 from .strand_quench_z import QuenchAlong
@@ -24,7 +26,10 @@ __all__ = ["QuenchFronts"]
 class QuenchFronts(QuenchAlong):
     """sd and the keywords of ``QuenchAlong`` (its ``p_max`` and ``h_min`` have no effect), and:
 
-    segments      elements along a half-turn (all lines; linear, fixed)
+    segments      elements along a half-turn (all lines; linear, fixed). Under heaters with a ``pattern`` the ends
+                  of the heated sections are nodes as well, on every line, and what lies between them is cut into
+                  elements no longer than a half-turn over ``segments``: a heated section then quenches as a whole
+                  and starts fronts into the plated stretches on both sides
     speed_factor  the front speed over the adiabatic formula's: a number, or callable(dict(cable, I, B, T_ahead,
                   T_cs, T_c, loss)) -> array, the arrays per front (cable: of the heat model; I: A in the cable; B: T,
                   the cable's mean; T_ahead: K three segments ahead of the front, beyond its own heat; loss: W/m of heat input from the field
@@ -62,7 +67,18 @@ class QuenchFronts(QuenchAlong):
         super().__init__(sd, **dict(kw, lines=lines))
         self.segments, self.speed_factor = int(segments), speed_factor
         self._adapt_z = False
-        self._seg = self.turn_length / self.segments
+        L, z = self.turn_length, [np.array([0.0, self.turn_length])]
+        for pat in self._pattern:
+            if pat is not None:
+                k = np.arange(np.floor(-pat[2] / pat[1]) - 1, np.ceil((L - pat[2]) / pat[1]) + 1)
+                z.append(np.r_[pat[2] + k * pat[1], pat[2] + k * pat[1] + pat[0]])
+        z = np.unique(np.concatenate(z))
+        z = z[(z >= 0.0) & (z <= L)]
+        z = z[np.r_[True, np.diff(z) > 1e-9 * L]]
+        self._edges = z  # the ends of the heated sections (and of the half-turn)
+        self._zn = np.concatenate([np.linspace(a, b, int(np.ceil((b - a) / (L / self.segments) - 1e-9)) + 1)[:-1] for a, b in itertools.pairwise(z)] + [[L]])
+        self._zm, self._hw = 0.5 * (self._zn[1:] + self._zn[:-1]), 0.5 * np.diff(self._zn)
+        self._seg = float(2.0 * self._hw.max())
         self.smear = float(smear if smear is not None else self._seg)
         self._guard = 0.5 * self.smear + 1.5 * self._seg  # ahead of a front: the smear and the elements that hold it
         self._law_c = [None] * self.nc
@@ -81,7 +97,17 @@ class QuenchFronts(QuenchAlong):
     def _mesh0(self):
         from ..thermal.lines import LineMesh
 
-        return LineMesh.uniform(self._nl, 0.0, self.turn_length, n=self.segments, p=1)
+        z, N = self._zn, self._nl
+        n = len(z) - 1
+        brk = np.zeros((N, n), bool)  # a strip's lines jump at the ends of its heated sections, as in ``QuenchAlong``
+        for pat, cut in zip(self._pattern, self._heater_cut, strict=True):
+            if pat is not None and len(cut):
+                x = np.mod(z[:-1] - pat[2], pat[1])
+                at = (np.minimum(x, pat[1] - x) < 1e-9 * self.turn_length) | (np.abs(x - pat[0]) < 1e-9 * self.turn_length)
+                at[0] = False
+                brk[np.asarray(cut, int)] |= at
+        return LineMesh(np.repeat(np.arange(N), n), np.tile(z[:-1], N), np.tile(z[1:], N), np.ones(n * N, int), np.zeros(n * N, int), np.zeros(n * N, np.int64), N, 0.0, self.turn_length,
+                        brk=brk.ravel() if brk.any() else None)  # fmt: skip
 
     # -- the reduced cross-section
     def _section(self):
@@ -273,16 +299,17 @@ class QuenchFronts(QuenchAlong):
         """The stretches at t1: moved with their speeds, passed through the joints, merged, joined by the segments
         that have reached current sharing by their temperature; and the speeds for the next step."""
         L, seg, nc = self.turn_length, self._seg, self.nc
+        ns = len(self._zm)
         dt = t1 - fr["t"]
         per = [[[a - va * dt, b + vb * dt] for a, b, va, vb in p] for p in fr["per"]]
-        zm = (np.arange(self.segments) + 0.5) * seg  # segments warmed to current sharing
-        cc = np.repeat(np.arange(nc), self.segments)
+        zm, hw = self._zm, self._hw  # segments warmed to current sharing
+        cc = np.repeat(np.arange(nc), ns)
         moved = self._pack_fronts(t1, [[[a, b, 0.0, 0.0] for a, b in p] for p in per])["tab"]
         zt = np.tile(zm, nc)
         inside = ((zt[:, None] >= moved[cc][:, :, 0]) & (zt[:, None] <= moved[cc][:, :, 1])).any(axis=1)  # a front is passing it
         on = ((self._joule_at(I, self._cable_T(ls, cc, zt), cc, Bm) > 0) & (self._shares(moved, 0.0, cc, zt)[1] > 0) & ~inside).reshape(nc, -1)
         for c, k in zip(*np.nonzero(on), strict=True):
-            per[c].append([zm[k] - 0.5 * seg, zm[k] + 0.5 * seg])
+            per[c].append([zm[k] - hw[k], zm[k] + hw[k]])
         for c in range(nc):  # through the joints: a stretch that has reached an end starts one in the next half-turn
             for a, b in list(per[c]):
                 for end, there in ((0, a <= 0.0), (1, b >= L)):

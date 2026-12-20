@@ -762,7 +762,8 @@ class StrandDynamics:
                 Rv = circ.resistance(t1, Ic)
                 parts = (U, Rv * Ic, circ.L * (a * Ic + sch[3] * self.I_unit), -circ.V(t1))
                 rc = sum(parts)
-                size = max(size, abs(rc) / (self.rtol * max(abs(v) for v in parts) + 1e-12))
+                terms = max(abs(v) for v in parts) if not a else max(*(abs(v) for v in parts), abs(U - (self.circuit.length if self.circuit is not None else 1.0) * (w @ sch[2])))  # as for a network, below
+                size = max(size, abs(rc) / (self.rtol * terms + 1e-12))
             if size <= 1.0:
                 break
             if it >= 4 and size <= 10.0 and size > 0.5 * last:  # stalled within ten times the tolerance: the magnetisation
@@ -836,7 +837,12 @@ class StrandDynamics:
                 if free:
                     parts = np.array([U, Rv * f, -U0, Z @ f])
                     rc = parts.sum(axis=0)
-                    size = max(size, np.abs(rc).max() / (self.rtol * np.abs(parts).max() + 1e-12))
+                    # against the largest term of the rows as they are assembled: the inductive voltage is the difference
+                    # of the flux now and the history over the step, and at a current that hardly changes (a magnet on
+                    # its crowbar before anything happens) the two cancel to nothing; measured against their difference
+                    # the row's round-off never passed, and every step was halved until none was left
+                    terms = np.abs(parts).max() if not a else max(np.abs(parts).max(), np.abs(self.length * a * (W @ A)).max())
+                    size = max(size, np.abs(rc).max() / (self.rtol * terms + 1e-12))
                 if size <= 1.0:
                     break
                 if it >= 4 and size <= 10.0 and size > 0.5 * last:

@@ -192,10 +192,28 @@ class Network:
 
     # -- state
     def start(self):
-        """The state at rest before the first step: capacitor voltages, inductor currents, diodes off."""
+        """The state at rest before the first step: capacitor voltages, inductor currents, and the diodes as the
+        windings' starting currents leave them (conducting where a winding's current has no other way: a magnet at
+        current on its crowbar diode). With the diodes all blocking, the first step of a field model had to push the
+        magnet's current through a blocked diode before it could open it: 1e9 ohm, which a saturating yoke does not
+        survive."""
         self.state = dict(t=None, vc={e.name: [e.v0, e.v0] for e in self.elements if isinstance(e, C)},
                           il={e.name: [e.i0, e.i0] for e in self.elements if isinstance(e, L)},
                           on={e.name: False for e in self.elements if isinstance(e, Diode)}, energy={})  # fmt: skip
+        on, I0 = self.state["on"], np.array([float(getattr(w, "i0", 0.0) or 0.0) for w in self.windings])
+        if on and np.any(I0 != 0.0):  # a DC estimate: capacitors hold no current, inductors no voltage
+            for _ in range(2 * len(on) + 2):
+                A, b, B, _S = self._system(0.0, (0.0, 0.0, 0.0), on)
+                try:
+                    new = self.diodes(np.linalg.solve(A, b + B @ I0), on)
+                except np.linalg.LinAlgError:
+                    break
+                if new == on:
+                    break
+                on = new
+            else:
+                on = {k: False for k in on}  # no settled set: as before
+            self.state["on"] = on
         return self.state
 
     def _index(self, n):

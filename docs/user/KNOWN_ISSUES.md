@@ -4332,6 +4332,36 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
 ## 0.0.1
 - Scaffold only. No solver is available yet.
 
+## A magnet at constant current on its crowbar: two faults of the field step (corrected 2026-12-20)
+
+Both stopped the first step of any network model with a yoke whose magnet sits at current before something happens.
+
+- **The circuit rows could not converge.** Their residual was measured against the largest of the winding's
+  inductive voltage, its resistive voltage and the network's terms. At a current that hardly changes the inductive
+  voltage is the small difference of the flux now and the history over the step, so the measure was nearly zero and
+  the row's round-off (1e-10 V) never passed it: "Newton did not converge", the step halved, again, down to
+  microseconds. Seen with CLIQ before it fires and with a crowbar; `rtol=1e-6` hid it. The residual is now measured
+  against the flux term itself. Results that converged before are unchanged (the measure only became larger).
+- **Diodes started blocking.** `Network.start` set every diode off, so the first solve had to drive the magnet's
+  current through 1e9 ohm before the diode could be switched on. Without iron that solve is linear and passed
+  unnoticed; with a saturating yoke it did not converge. Diodes now start as a DC estimate with the windings'
+  starting currents leaves them.
+
+Any earlier run with a diode crowbar and a yoke that did complete is not affected: it had found the same state after
+its first step.
+
+## Quench along the magnet: the time step collapses while heater sections ignite at 1.9 K (open)
+
+`QuenchFronts` with patterned heaters on an LHC-size dipole at 1.9 K takes steps of a microsecond for the few
+milliseconds in which the covered cables turn normal (`docs/dev/QUENCH_REDUCED_MODEL.md` 6d). The answer is not in
+doubt (the steps are accepted ones), the wall time is: ten minutes for that phase with 9 000 unknowns. Not seen on
+the invented coil at 4.2 K. `StrandQuench` (uniform along the magnet) does not have it.
+
+## Quench: `E_heaters` of the model along the magnet is per metre of magnet (found 2026-12-20, not changed)
+
+`QuenchAlong` books the heaters' energy divided by the field model's `length`, while `H` is in joules. With
+`length=1` (every test) the two agree; with another length compare `E_heaters * length` with `H`.
+
 ## Quench: 3 elements through the insulation ignite too early (the default is 6 since 2026-12-20)
 
 **Changed 2026-12-20, by the owner's decision: the default is `n_layer=6`.** Six elements are within 2 to 3 % of

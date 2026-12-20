@@ -1195,3 +1195,15 @@ Added the same night, on the owner's instruction to go on without stopping for f
   magnet (3.1 times the unknowns), 6 cost 1.2 to 1.4 times and are within 2 to 3 % of 12 in the delay, where 3 are
   8 to 18 % early. `StrandQuench(n_layer=6)`, and with it `QuenchAlong` and `QuenchFronts(lumps=None)`. Results
   before this date that did not pass `n_layer` were made with 3.
+- **Addendum 2026-12-20, later: where the third dimension is needed.** The owner: "we need the 3D only for the
+  heating stations. For EE, CLIQ and ESC the 3D thermal model adds almost no information, only the initial hot
+  spot, which adds a tiny bit to the coil resistance; otherwise a hot spot can also be computed in a pure 2D model."
+  So: the heater-pattern model along the magnet (with iron and all cable eddy currents) and a 3D page for it;
+  energy extraction, CLIQ and ESC with `StrandQuench`, uniform along the magnet. Taken by the session from this,
+  not said by the owner: one period of the pattern stands for the half-turn (`QuenchAlong(repeat=)`), and the time
+  of the validated detection comes from a separate run with the spot alone.
+- **Addendum 2026-12-20: CLIQ on the LHC dipole follows E. Ravaioli's thesis** (Twente 2015, section 5.3.1; the
+  owner pointed to it): the taps are at the joints between poles and apertures, and of aperture to aperture, one
+  unit pole to pole and two units pole to pole only the last protects the magnet within safe voltage and
+  capacitance. A split between inner and outer layer, which a session ran first because it keeps the yoke model's
+  symmetry, has no taps on this magnet.
