@@ -32,6 +32,20 @@ class QuenchFronts(QuenchAlong):
                   (0.55 to 0.76 on the invented coil of the tests; QUENCH_REDUCED_MODEL.md 3b).
     smear         m over which a front's step in the heat is spread so that the coarse quadrature sees it (default:
                   a segment); the normal length is kept exactly
+    lumps         None: the cross-section of ``QuenchAlong`` (four lines per cable, ``n_layer`` elements through the
+                  insulation per node of a face). A number m: the reduced cross-section, one line per cable, one per
+                  piece of heater strip, and m lumps through the insulation of each pair of cables that face each
+                  other and of each cable under a strip (a lump holds its slice's heat capacity at the slice's
+                  middle; m = 0: one conductance, half the capacity to each side). Not ``n_layer``'s discretisation:
+                  on the invented coil 3 lumps give the delay through the insulation to 1 % turn to turn and 7 %
+                  under a heater, where 3 elements are 8 and 18 % early (QUENCH_REDUCED_MODEL.md 3c)
+    conductance_factor  with ``lumps``: on the conductances through the insulation. A number, or {interface name:
+                  number or callable} with the names "turn to turn", "block to block", "heater to coil" (absent: 1).
+                  A callable gets dict(a, b, I, B, loss, power, P0), arrays per pair of facing lines: the two
+                  cables (-1: a strip), A, T and W/m as means over the pair's cables at the start of the step, and
+                  the strip's power density now and at its start (W/m^2; 0 between cables), and returns the
+                  factors. Calibrate it with small runs of ``StrandQuench`` with the insulation resolved: with one
+                  lump 0.65 to 1.0 turn to turn and 0.36 to 0.78 under a heater on the invented coil
 
     The formula: v = J / C * sqrt(rho k / (T_s - T_ahead)) with J the current over the bare cable's area, C its
     heat capacity at the mean of T_s and T_ahead, rho k of its copper at T_s, and T_s the mean of current-sharing
@@ -42,8 +56,9 @@ class QuenchFronts(QuenchAlong):
     (K per cable: the adiabatic temperature of the place that turned normal first, from the cable's own heat since
     then; NaN before). The coarse temperature of a segment is its mean and is below the hot spot."""
 
-    def __init__(self, sd, segments=8, speed_factor=1.0, smear=None, **kw):
+    def __init__(self, sd, segments=8, speed_factor=1.0, smear=None, lumps=None, conductance_factor=1.0, **kw):
         lines = dict(kw.pop("lines", None) or {}, moving=False)
+        self.lumps, self.conductance_factor = None if lumps is None else int(lumps), conductance_factor
         super().__init__(sd, **dict(kw, lines=lines))
         self.segments, self.speed_factor = int(segments), speed_factor
         self._adapt_z = False
@@ -58,14 +73,129 @@ class QuenchFronts(QuenchAlong):
         self._area = np.array([tri(*t.corners()[[0, 1, 2]]) + tri(*t.corners()[[0, 2, 3]]) for t in self._full])
         self._joined = {}  # (cable, end) -> (cable, end) through the joints
         for la, ea, lb, eb, _ in self.lines.links:
-            for a, x, b, y in zip(la[::4] // 4, ea[::4], lb[::4] // 4, eb[::4], strict=True):
+            k = self._cable_lines.shape[1]
+            for a, x, b, y in zip(self._line_cable[la[::k]], ea[::k], self._line_cable[lb[::k]], eb[::k], strict=True):
                 self._joined[(int(a), int(x))], self._joined[(int(b), int(y))] = (int(b), int(y)), (int(a), int(x))
         self._fr = None
 
     def _mesh0(self):
         from ..thermal.lines import LineMesh
 
-        return LineMesh.uniform(self.heat.N, 0.0, self.turn_length, n=self.segments, p=1)
+        return LineMesh.uniform(self._nl, 0.0, self.turn_length, n=self.segments, p=1)
+
+    # -- the reduced cross-section
+    def _section(self):
+        if self.lumps is None:
+            return super()._section()
+        from ..thermal.lines import robin_lines
+
+        heat, nc, m, ncb = self.heat, self.nc, self.lumps, self.n_cable_blocks
+        tri = lambda a, b, c: 0.5 * abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        area = np.array([tri(*t.corners()[[0, 1, 2]]) + tri(*t.corners()[[0, 2, 3]]) for t in self._full])
+        line = np.full(heat.N, -1)  # of each node of the heat model that has one: its cable or its piece of strip
+        line[: 4 * nc] = np.arange(4 * nc) // 4
+        n, cap, along, strips = nc, [], [], []
+        for b in heat.blocks[:ncb]:
+            ks = np.unique(b.el[:, 0] // 4)
+            cap.append((ks, area[ks], b.law))
+            along.append((ks, area[ks], b.law))
+        for h, b in zip(self.heaters, heat.blocks[ncb:], strict=True):
+            length = h["share"][h["nodes"]].sum(axis=1)  # m of strip on each covered cable
+            ln = n + np.arange(len(length))
+            n += len(length)
+            line[h["nodes"]] = ln[:, None]
+            cap.append((ln, b.weight * length, b.law))
+            strips.append((ln, length))
+        cut, edges, pairs, hk = [list(ln) for ln, _ in strips], [], [], 0
+        for f in self.interfaces:
+            t, law = f.layer
+            key, inv = np.unique(np.column_stack([line[f.na[:, 0]], line[f.nb[:, 0]]]), axis=0, return_inverse=True)
+            heater = hk if f.name == "heater to coil" else -1
+            hk += heater >= 0
+            for (i, j), w in zip(key, np.bincount(inv.ravel(), weights=f.area, minlength=len(key)), strict=True):
+                p = len(pairs)
+                pairs.append((f.name, int(i), int(j), heater))
+                if m == 0:
+                    cap.append(([i, j], [0.5 * w * t] * 2, law))
+                    edges.append((i, j, w / t, p, law))
+                    continue
+                d, prev = t / m, i
+                for k in range(m):
+                    cap.append(([n], [w * d], law))
+                    edges.append((prev, n, w / (0.5 * d if k == 0 else d), p, law))
+                    if heater >= 0:
+                        cut[heater].append(n)
+                    prev, n = n, n + 1
+                edges.append((prev, j, w / (0.5 * d), p, law))
+        N = n
+
+        def weights(rows):
+            out = {}
+            for ln, w, law in rows:
+                np.add.at(out.setdefault(id(law), (np.zeros(N), law))[0], np.asarray(ln, int), w)
+            return list(out.values())
+
+        cap, along = weights(cap), weights(along)
+        Bl = np.zeros(N)  # the cables' field, for the copper's conductivity
+        self._pairs = pairs
+        self._gf = np.ones(len(pairs))
+        self._factors(None)
+
+        def enthalpy(T, ln):
+            H, c = np.zeros(np.shape(T)), np.zeros(np.shape(T))
+            for w, law in cap:
+                ww = w[ln]
+                on = ww > 0
+                if np.any(on):
+                    H[on] += ww[on] * law.h(T[on])
+                    c[on] += ww[on] * law.cv(T[on])
+            return H, c
+
+        def conduct(T, ln):
+            kap = np.zeros(np.shape(T))
+            for w, law in along:
+                ww = w[ln]
+                on = ww > 0
+                if np.any(on):
+                    kap[on] += ww[on] * law.k(T[on], Bl[ln[on]])
+            return kap
+
+        one = np.array([[1.0, -1.0], [-1.0, 1.0]])
+        couplings = []
+        for law in {id(e[4]): e[4] for e in edges}.values():
+            es = [e for e in edges if e[4] is law]
+            c, p = np.array([e[2] for e in es]), np.array([e[3] for e in es])
+            couplings.append((np.array([[e[0], e[1]] for e in es]), lambda Tn, j, c=c, p=p, law=law: (self._gf[p[j]] * c[j] * law.k(Tn.mean(axis=1)))[:, None, None] * one, "mean"))
+        rob = []
+        for r in heat.robin:
+            a = np.zeros(N)
+            np.add.at(a, line[r.nodes], np.broadcast_to(r.area, r.nodes.shape))
+            rob.append((a, r.h, r.T_ext))
+        share = []
+        for ln, length in strips:
+            w = np.zeros(N)
+            w[ln] = length
+            share.append(w)
+        return dict(N=N, enthalpy=enthalpy, conduct=conduct, couplings=couplings, robin=robin_lines(rob), cable_lines=np.arange(nc)[:, None], share=np.ones((nc, 1)),
+                    set_B=lambda Bc: Bl.__setitem__(slice(0, nc), Bc), heater_share=share, heater_lines=[ln for ln, _ in strips], heater_cut=[np.array(c, int) for c in cut])  # fmt: skip
+
+    def _factors(self, x):
+        """The conductance factors of the pairs; x None: before the first step (a callable's are one until then),
+        else dict(I, B, loss per cable, t)."""
+        spec = self.conductance_factor
+        names = sorted({p[0] for p in self._pairs})
+        for nm in names:
+            f = spec.get(nm, 1.0) if isinstance(spec, dict) else spec
+            ix = np.array([k for k, p in enumerate(self._pairs) if p[0] == nm])
+            if not callable(f):
+                self._gf[ix] = float(f)
+            elif x is not None:
+                a, b = (np.array([self._pairs[k][s] for k in ix]) for s in (1, 2))
+                a, b = np.where(a < self.nc, a, -1), np.where(b < self.nc, b, -1)
+                hk = np.array([self._pairs[k][3] for k in ix])
+                mean = lambda v, a=a, b=b: np.where(a < 0, v[b], np.where(b < 0, v[a], 0.5 * (v[a] + v[b])))
+                pw, P0 = np.r_[self.heater_power(x["t"]), 0.0], np.r_[[h["P0"] for h in self.heaters], 0.0]
+                self._gf[ix] = np.asarray(f(dict(a=a, b=b, I=mean(x["I"]), B=mean(x["B"]), loss=mean(x["loss"]), power=pw[hk], P0=P0[hk])), float)
 
     # -- the normal stretches
     def _pack_fronts(self, t, per):
@@ -101,9 +231,9 @@ class QuenchFronts(QuenchAlong):
 
     def _cable_T(self, ls, c, z):
         c, z = np.broadcast_arrays(np.asarray(c, int), np.asarray(z, float))
-        ln = 4 * c[..., None] + np.arange(4)
+        ln = self._cable_lines[c]
         T = ls["mesh"].eval(ls["coef"], ln, np.broadcast_to(z[..., None], ln.shape))
-        return np.maximum((T * self.node_share[c]).sum(axis=-1), self.lines.T_floor)
+        return np.maximum((T * self._share_line[ln]).sum(axis=-1), self.lines.T_floor)
 
     def _thresholds(self, I, c, Bm):
         """Current-sharing and critical temperature of the cables c: where the heat sets in, and where it is all of
@@ -217,6 +347,10 @@ class QuenchFronts(QuenchAlong):
 
     def step(self, st, t1, order=2):
         self._fr = st["fronts"]
+        if self.lumps is not None:
+            I0, B0 = np.asarray(st["Iw"], float), self._cable_B(np.hypot(st["B"][:, 0], st["B"][:, 1]))
+            loss = self._ctx["loss"] if self._ctx is not None else (np.zeros(self.nc) if self.extra_loss is None else np.asarray(self.extra_loss, float))
+            self._factors(dict(I=np.abs(I0[self._wc]), B=B0, loss=loss, t=float(t1)))
         new = super().step(st, t1, order)
         I, Bm = np.asarray(new["Iw"], float), np.hypot(new["B"][:, 0], new["B"][:, 1])
         fr = self._update_fronts(self._fr, new["lines"], I, Bm, self._cable_B(Bm), self._ctx["loss"], float(t1))

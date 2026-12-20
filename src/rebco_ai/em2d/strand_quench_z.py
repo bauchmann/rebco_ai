@@ -72,14 +72,17 @@ class QuenchAlong(StrandQuench):
             kw = dict(kw, heaters=[dict(h, turns=self._of_coil[np.asarray(h["turns"], int)]) for h in kw.get("heaters", ())])
         super().__init__(sd, **kw)
         self.turn_length = float(turn_length if turn_length is not None else sd.length)
-        nc, N = self.nc, self.heat.N
-        parts = from_heat_model(self.heat, along=range(self.n_cable_blocks))
-        self._robin = parts["robin"]
-        self._cable_line = np.zeros(N, bool)
-        self._cable_line[: 4 * nc] = True
+        nc = self.nc
+        parts = self._section()
+        N = self._nl = int(parts["N"])
+        self._robin, self._set_B = parts["robin"], parts["set_B"]
+        self._cable_lines = np.asarray(parts["cable_lines"], int)  # (cables, lines of each)
+        self._line_cable = np.full(N, -1)
+        self._line_cable[self._cable_lines] = np.arange(nc)[:, None]
+        self._cable_line = self._line_cable >= 0
         self._share_line = np.zeros(N)
-        self._share_line[: 4 * nc] = self.node_share.ravel()
-        self._heater_share = [np.pad(h["share"], (0, N - len(h["share"]))) for h in self.heaters]
+        self._share_line[self._cable_lines] = parts["share"]
+        self._heater_share, self._heater_lines, self._heater_cut = parts["heater_share"], parts["heater_lines"], parts["heater_cut"]
         self._pattern = [k.get("pattern") for k in kw.get("heaters", ())]
         # the points of each cable, as a table (cables with fewer points are padded with weight zero)
         npc = np.bincount(self.cable, minlength=n0)
@@ -100,14 +103,36 @@ class QuenchAlong(StrandQuench):
             wc = self._wc
             ok = wc[seq[:-1]] == wc[seq[1:]]
             a, b, sa, sb = seq[:-1][ok], seq[1:][ok], sign[:-1][ok], sign[1:][ok]
-            k = np.arange(4)  # the current leaves a at its far end and enters b at its near end, corner to corner
-            la, lb = (4 * a[:, None] + k).ravel(), (4 * b[:, None] + k).ravel()
-            links.append((la, np.repeat(np.where(sa > 0, 1, 0), 4), lb, np.repeat(np.where(sb > 0, 0, 1), 4), lambda Ta, Tb, la=la: parts["conduct"](0.5 * (Ta + Tb), la) / joint))
+            k = self._cable_lines.shape[1]  # the current leaves a at its far end and enters b at its near end, corner to corner
+            la, lb = self._cable_lines[a].ravel(), self._cable_lines[b].ravel()
+            links.append((la, np.repeat(np.where(sa > 0, 1, 0), k), lb, np.repeat(np.where(sb > 0, 0, 1), k), lambda Ta, Tb, la=la: parts["conduct"](0.5 * (Ta + Tb), la) / joint))
         self._ctx, self._adapt_z = None, True
-        blocks = np.arange(N)  # the four lines of a cable are one block of the solver; every other line its own
-        blocks[: 4 * nc] = np.repeat(np.arange(nc), 4)
+        blocks = nc + np.arange(N)  # the lines of a cable are one block of the solver; every other line its own
+        blocks[self._cable_line] = self._line_cable[self._cable_line]
+        blocks = np.unique(blocks, return_inverse=True)[1]
         self.lines = Lines(N, 0.0, self.turn_length, parts["enthalpy"], parts["conduct"], parts["couplings"], source=self._source, links=links,
                            T_ref=self.T0, atol=atol, rtol=rtol, p_max=p_max, h_min=h_min, T_floor=0.5 * self.T0, **{**dict(z_uniform=True, leap=2, eager=0.4, redo=3.0, blocks=blocks if block_solver else None, moving=True, T_heat=self.T0 + 20.0), **(lines or {})})  # fmt: skip
+
+    # -- the cross-section as lines
+    def _section(self):
+        """The cross-section's heat model as what ``Lines`` takes: dict(N, enthalpy, conduct, couplings, robin) as
+        ``thermal.lines.from_heat_model`` gives them, and cable_lines (cables, k): the lines of each cable; share
+        (cables, k): their shares of the cable; heater_share: per heater, m of its strip per line; heater_lines: per
+        heater its strip's lines; heater_cut: per heater the lines that are cut at the ends of a pattern's heated
+        sections (strip and sheet); set_B(B per cable): the field for the copper's conductivity. Here: every node
+        of the heat model is a line, four per cable."""
+        heat, nc = self.heat, self.nc
+        parts = from_heat_model(heat, along=range(self.n_cable_blocks))
+        faces = [f for f in self.interfaces if f.name == "heater to coil"]
+
+        def set_B(Bc):
+            for b in heat.blocks[: self.n_cable_blocks]:
+                b.B = Bc[b.el[:, 0] // 4]
+
+        return dict(parts, N=heat.N, cable_lines=np.arange(4 * nc).reshape(nc, 4), share=self.node_share, set_B=set_B,
+                    heater_share=[np.pad(h["share"], (0, heat.N - len(h["share"]))) for h in self.heaters],
+                    heater_lines=[h["nodes"].ravel() for h in self.heaters],
+                    heater_cut=[np.r_[h["nodes"].ravel(), f.internal] for h, f in zip(self.heaters, faces, strict=True)])  # fmt: skip
 
     # -- the Joule heat of a cable at any temperature
     def _normal(self, c, z, t):
@@ -146,7 +171,7 @@ class QuenchAlong(StrandQuench):
         q, dq = np.zeros(T.shape), np.zeros(T.shape)
         m = self._cable_line[ln]
         if np.any(m):
-            c, Tm = ln[m] // 4, T[m]
+            c, Tm = self._line_cable[ln[m]], T[m]
             w = self._normal(c, z[m], t)
             P = self._joule_at(I, Tm, c, x["Bm"], w)
             h = 1e-4 * np.maximum(Tm, 1.0)
@@ -161,7 +186,7 @@ class QuenchAlong(StrandQuench):
     def _quad(self, ls):
         """The cables' quadrature points of a line state: (cable, weight x node share, T, z)."""
         ln, z, T, w = self.lines.points(ls, self._cable_line)
-        return ln // 4, w * self._share_line[ln], np.maximum(T, self.lines.T_floor), z
+        return self._line_cable[ln], w * self._share_line[ln], np.maximum(T, self.lines.T_floor), z
 
     def _R(self, I, quad, Bm):
         """ohm per winding: the integral of the cables' heat over z, over the current squared."""
@@ -189,7 +214,7 @@ class QuenchAlong(StrandQuench):
                     R_quench=np.bincount(wc, weights=P, minlength=len(Iw)) / np.maximum(Iw * Iw, 1e-30),
                     normal_length=float(np.bincount(c, weights=w * share, minlength=self.nc).sum()),
                     H=self.lines.heat(ls) - self._H0, unknowns=mesh.ndof, quad=quad,
-                    T_heaters=np.array([mesh.eval(ls["coef"], h["nodes"].ravel(), np.full(h["nodes"].size, 0.5 * self.turn_length)).mean() for h in self.heaters]), **extra)  # fmt: skip
+                    T_heaters=np.array([mesh.eval(ls["coef"], h, np.full(h.size, 0.5 * self.turn_length)).mean() for h in self._heater_lines]), **extra)  # fmt: skip
 
     def _mesh0(self):
         """One element per line. Under a patterned heater the strip's lines and those through its insulation are cut
@@ -197,16 +222,15 @@ class QuenchAlong(StrandQuench):
         follows the strip's power from one side of an end to the other at once. The cables' copper smooths it."""
         from ..thermal.lines import LineMesh
 
-        N, L = self.heat.N, self.turn_length
+        N, L = self._nl, self.turn_length
         cuts = {}
-        faces = [f for f in self.interfaces if f.name == "heater to coil"]
-        for h, pat, f in zip(self.heaters, self._pattern, faces, strict=True):
+        for pat, cut in zip(self._pattern, self._heater_cut, strict=True):
             if pat is not None:
                 k = np.arange(np.floor(-pat[2] / pat[1]) - 1, np.ceil((L - pat[2]) / pat[1]) + 1)
                 z = np.unique(np.r_[0.0, L, pat[2] + k * pat[1], pat[2] + k * pat[1] + pat[0]])
                 z = z[(z >= 0.0) & (z <= L)]
                 z = z[np.r_[True, np.diff(z) > 1e-9 * L]]
-                for ln in np.r_[h["nodes"].ravel(), f.internal]:
+                for ln in cut:
                     cuts[int(ln)] = z
         if not cuts:
             return None
@@ -240,7 +264,7 @@ class QuenchAlong(StrandQuench):
                         bump = np.exp((half**2 - (z - z0) ** 2) / (2.0 * s["sigma"] ** 2))
                     else:
                         bump = 0.5 * (np.tanh((z - z0 + half) / edge) - np.tanh((z - z0 - half) / edge))
-                    T = T + (s["T"] - self.T0) * bump * (np.asarray(ln) // 4 == self._of_coil[s["turn"]]) * self._cable_line[ln]
+                    T = T + (s["T"] - self.T0) * bump * (self._line_cable[np.asarray(ln)] == self._of_coil[s["turn"]])
                 return T
 
             ls = self.lines.fit(dict(ls, coef=T_of(ls["mesh"].zv, ls["mesh"].lv)), T_of)
@@ -274,8 +298,7 @@ class QuenchAlong(StrandQuench):
                 loss[self.cable[ix[0]]] += em["P_is"][c]
             loss = loss[tw] if self.extra_loss is None else loss[tw] + self.extra_loss
             Bc = (np.bincount(self.cable, weights=Bm * self.share, minlength=n0) / np.bincount(self.cable, weights=self.share, minlength=n0))[tw]
-            for b in self.heat.blocks[: self.n_cable_blocks]:
-                b.B = Bc[b.el[:, 0] // 4]
+            self._set_B(Bc)
             self._ctx = dict(t0=t0, t1=float(t1), I0=I0, I1=np.asarray(em["Iw"], float), Bm=Bm, loss=loss)
             if ran is not None:  # the fields with the new temperatures are those the lines were stepped with: done
                 dI = np.abs(self._ctx["I1"] - ran["I1"]).max() / max(np.abs(ran["I1"]).max(), 1e-30)

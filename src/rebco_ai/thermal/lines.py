@@ -1098,6 +1098,25 @@ class Lines:
         return st
 
 
+def robin_lines(rows):
+    """rows: [(area per line (m^2 per m of line), h: W/(m^2 K) or callable(T), T_ext)] -> callable(T, line) ->
+    (Q, dQ/dT): W/m leaving each line to the outside, and its slope."""
+
+    def robin(T, ln):
+        Q, dQ = np.zeros(np.shape(T)), np.zeros(np.shape(T))
+        for a, h, T_ext in rows:
+            aa = a[ln]
+            m = aa > 0
+            if np.any(m):
+                hv = h(T[m]) if callable(h) else np.full(m.sum(), float(h))
+                dh = (h(T[m] + 1e-4) - h(T[m] - 1e-4)) / 2e-4 if callable(h) else 0.0
+                Q[m] += aa[m] * hv * (T[m] - T_ext)
+                dQ[m] += aa[m] * (hv + dh * (T[m] - T_ext))
+        return Q, dQ
+
+    return robin
+
+
 def from_heat_model(heat, along=()):
     """A cross-section ``HeatModel`` (2D, per metre) as the arguments of ``Lines``: every node becomes a line along z.
 
@@ -1164,17 +1183,6 @@ def from_heat_model(heat, along=()):
         a = np.zeros(N)
         np.add.at(a, r.nodes, np.broadcast_to(r.area, r.nodes.shape))
         rob.append((a, r.h, r.T_ext))
-
-    def robin(T, ln):
-        Q, dQ = np.zeros(np.shape(T)), np.zeros(np.shape(T))
-        for a, h, T_ext in rob:
-            aa = a[ln]
-            m = aa > 0
-            if np.any(m):
-                hv = h(T[m]) if callable(h) else np.full(m.sum(), float(h))
-                dh = (h(T[m] + 1e-4) - h(T[m] - 1e-4)) / 2e-4 if callable(h) else 0.0
-                Q[m] += aa[m] * hv * (T[m] - T_ext)
-                dQ[m] += aa[m] * (hv + dh * (T[m] - T_ext))
-        return Q, dQ
+    robin = robin_lines(rob)
 
     return dict(enthalpy=enthalpy, conduct=conduct, couplings=couplings, robin=robin)

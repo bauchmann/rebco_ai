@@ -4339,4 +4339,7 @@ on the invented coil at 9 kA the delay of a quench heater behind 0.2 mm is 8.40 
 and 10.25 with 12; from a normal cable to its neighbour through 0.22 mm 8.90, 9.55 and 9.70 ms. The default is
 18 % and 8 % early. Found 2026-12-19 while calibrating the reduced model
 (`docs/dev/QUENCH_REDUCED_MODEL.md` 3c). Until the default is changed, pass `n_layer=12` where a delay through
-insulation is the result; the cost in the cross-section model is about a factor of two.
+insulation is the result; the cost in the cross-section model is about a factor of two. The reduced model along the
+magnet has its own discretisation of the insulation, `QuenchFronts(lumps=3)`, which is within 1 % turn to turn
+and 7 % under a heater on the same coil (`docs/dev/QUENCH_REDUCED_MODEL.md` 6c); its default, `lumps=None`, is
+still this heat model with its 3 elements.

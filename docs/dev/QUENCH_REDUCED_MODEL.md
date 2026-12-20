@@ -201,8 +201,8 @@ What this says:
 
 `em2d.strand_quench_r.QuenchFronts` is the first assembly: the fronts are tracked (section 2), the cross-section
 is still the full heat model (4 nodes per cable, 3 elements through the insulation), and the speed factor is one
-number, 0.65, from section 3b. The learned conductance factor and the lumped insulation of section 3c are NOT in
-it yet. Invented coil of 88 cables, 1 m half-turns joined, 9 kA, a 3 cm spot, 10 segments per line.
+number, 0.65, from section 3b. The learned conductance factor and the lumped insulation of section 3c were NOT in
+it yet (they are since 2026-12-20: section 6c). Invented coil of 88 cables, 1 m half-turns joined, 9 kA, a 3 cm spot, 10 segments per line.
 
 Case A, 20 mOhm dump (the dump decides the discharge). Normal length, reduced / full: 0.28 / 0.26 m at 5 ms,
 1.08 / 0.83 at 15 ms, 3.69 / 3.50 at 40 ms, 7.65 / 7.49 at 100 ms; 16 cables normal in both; 146 / 142 microohm;
@@ -239,6 +239,56 @@ fix; up to 60 ms it differs from the run before it in the last digit only, and t
 
 Both models use 3 elements through the insulation, which ignites 8 to 18 % early (section 3c): the agreement
 above says nothing about that.
+
+## 6c. The reduced cross-section in the assembly (2026-12-20)
+
+`QuenchFronts(lumps=m, conductance_factor=...)`: one line per cable, one per piece of heater strip, m lumps
+through the insulation of each pair of facing cables and of each cable under a strip (the coarse balance of
+section 3c, now on the lines), and a factor on the conductances per interface kind, a number or a function of
+the pair's current, field, heat input and heater power. `lumps=None` is the cross-section as before. The
+cross-section is one method of `QuenchAlong` now (`_section`); the lines, their solver and their stepping are
+untouched. The conductance factor is given by the caller: the Gaussian process that would supply it is not in
+the toolkit (section 8, item 3 is still open), so the runs below use numbers.
+
+**Delay through the insulation, uniform along z, 9 kA** (ms on a grid of 0.1 ms; against 12 elements through
+the insulation, converged to about 2 %):
+
+| cross-section | lines per cable | turn to turn | under the heater (70 W/cm2) |
+|---|---|---|---|
+| 4 nodes per cable, 12 elements | 23 | 10.5 | 10.1 |
+| 4 nodes per cable, 3 elements (the default) | 7.5 | 9.75 | 8.25 |
+| 0 lumps | 1 | 6.0 | 3.75 |
+| 1 lump | 1.9 | 10.25 | 7.5 |
+| 3 lumps | 3.6 | 10.4 | 9.5 |
+| 1 lump, factors 0.95 and 0.68 | 1.9 | 10.4 (interpolated) | 10.1 (interpolated) |
+
+Three lumps are closer to the converged delay than the default's three elements, with half the lines:
+a lump holds its slice's capacity at the slice's middle, an element's node at its end.
+
+**Case B again** (section 6b; reduced with the reduced cross-section / reduced with 4 nodes and 3 elements /
+full with 3 elements):
+
+| t (ms) | I (A) | R (mOhm) | normal length (m) | normal cables | hottest T (K) |
+|---|---|---|---|---|---|
+| 20 | 8994 / 8992 / 8992 | 0.260 / 0.289 / 0.300 | 9.8 / 11.6 / 12.0 | 15 / 21 / 31 | 32.3 / 32.3 / 31.7 |
+| 30 | 8953 / 8951 / 8954 | 0.662 / 0.630 / 0.578 | 23.2 / 22.1 / 20.1 | 34 / 35 / 34 | 36.8 / 36.8 / 36.0 |
+| 60 | 8670 / 8668 / 8678 | 1.67 / 1.68 / 1.66 | 44.1 / 44.4 / 44.7 | 50 / 50 / 50 | 48.5 / 48.5 / 47.1 |
+| 100 | 7898 / 7889 / 7899 | 3.43 / 3.44 / 3.44 | 55.2 / 55.7 / 56.3 | 57 / 58 / 59 | 64.3 / 64.2 / 61.6 |
+| 200 | 4415 / 4400 / 4427 | 9.00 / 9.05 / 8.95 | 69.0 / 71.6 / 67.8 | 74 / 79 / 75 | 98.6 / 98.3 / 92.1 |
+| 300 | 1684 / 1669 / 1694 | 11.2 / 11.2 / 11.2 | 78.7 / 83.2 / 78.2 | 84 / 88 / 85 | 109.3 / 108.9 / 101.1 |
+| 430 | 422 / 416 / 425 | 11.5 / 11.6 / 11.5 | 82.6 / 85.6 / 82.1 | 87 / 88 / 87 | 110.9 / 110.5 / 102.1 |
+
+With 3 lumps and no factor: 51 s against 158 s and 2916 s (3916 unknowns against 7876 and up to 44 000),
+12.58 MIITs against 12.55 and 12.61. With 1 lump and the factors 0.95 and 0.68: 49 s, 2024 unknowns, 12.45
+MIITs, within 1 % of the 3-lump run in current and 3 % in resistance after 30 ms; the run time is no longer the
+lines' but the field step's and the bookkeeping's, so one lump buys nothing over three here.
+
+What this does and does not show. The reduced cross-section costs a third and stays within the reduced
+model's distance from the full one (current within 12 A now, resistance within 5 % after 60 ms). It ignites
+the heated cables later than both others at 20 ms, as it should: its delays are the converged ones, the other
+two models' are 18 % early. **That part is not validated by this table**: the full model with 12 elements has
+not been run on case B (hours), only the uniform delays above. The hot spot is unchanged (8 K high, adiabatic).
+The factors of the 1-lump run were set by hand for this current and heater power, not by a fit.
 
 ## 7. Against the rule "no parallel algorithm"
 

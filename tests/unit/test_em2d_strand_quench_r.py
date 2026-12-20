@@ -74,3 +74,67 @@ def test_the_speed_factor_and_the_joints():
     assert len(s["fronts"]["per"][o]) == 1
     a, b = s["fronts"]["per"][o][0][:2]
     assert (a == 0.0) if end == 0 else (b == 1.0)
+
+
+def _delay(coil, kind, t_end=13e-3, dt=0.25e-3, **kw):
+    """ms until the neighbours of a cable that is normal over all its length ("tt"), or the cables under a heater
+    fired at 0, carry Joule heat; the model, and its last state."""
+    heaters = [dict(turns=[40, 41, 42, 43, 44], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385)] if kind == "heater" else []
+    q = QuenchFronts(_sd(coil, Rd=1e-5), turn_length=1.0, segments=2, order=None, speed_factor=0.65, heaters=heaters, **kw)
+    st = q.start(0.0, hot=None if kind == "heater" else dict(turn=28, length=2.0))
+    for t in np.arange(dt, t_end, dt):
+        st = q.run([st["t"], t], state=st)[-1]
+        if (st["P_joule"] > 0).sum() >= (5 if kind == "heater" else 3):
+            return 1e3 * t, q, st
+    return np.inf, q, st
+
+
+def test_the_lumped_cross_section_against_the_resolved_insulation():
+    """Uniform along z, 9 kA: the delay through the insulation with the reduced cross-section (one line per cable,
+    lumps through each layer) against ``QuenchAlong``'s with 12 elements through the insulation (converged to
+    about 2 %; QUENCH_REDUCED_MODEL.md 3c), read on a grid of 0.25 ms.
+
+    - Turn to turn (a cable normal over all its length, its two neighbours ignite): 3 lumps within 4 % (measured:
+      10.5 against 10.5 ms; a grid step is 2.4 %), with 948 unknowns against 6072.
+    - Under a heater (70 W/cm2 behind 0.2 mm): 3 lumps within 10 % (measured: 9.5 against 10.25 ms: the strip is
+      at 100 K and more and the polyimide's conductivity changes tenfold through the sheet).
+    - One conductance without a lump is far early (measured: 6.0 ms turn to turn): the sheet's diffusion time is
+      what the lumps are for.
+    - One lump is 25 % early under the heater (7.5 ms); with the conductance factor 0.68 it is within 5 % (the
+      factor that small runs calibrate; here set by hand for this current and power).
+    - One line per cable and strip, and one per lump: the unknowns are 3 per line on 2 elements."""
+    coil = _coil()
+    t12, q12, _ = _delay(coil, "tt", n_layer=12)
+    t3, q3, s3 = _delay(coil, "tt", lumps=3)
+    t0, _, _ = _delay(coil, "tt", lumps=0)
+    assert abs(t3 / t12 - 1) < 0.04 and t0 < 0.7 * t12
+    pairs = len(q3._pairs)
+    assert q3.lines.n_lines == q3.nc + 3 * pairs and s3["unknowns"] == 3 * q3.lines.n_lines < 0.2 * 3 * q12.lines.n_lines
+    h12, _, _ = _delay(coil, "heater", n_layer=12)
+    h3, qh, _ = _delay(coil, "heater", lumps=3)
+    h1, _, _ = _delay(coil, "heater", lumps=1)
+    hf, _, _ = _delay(coil, "heater", lumps=1, conductance_factor={"heater to coil": 0.68})
+    assert abs(h3 / h12 - 1) < 0.10 and h1 < 0.8 * h12 and abs(hf / h12 - 1) < 0.05
+    assert qh.lines.n_lines == qh.nc + 5 + 3 * len(qh._pairs)
+
+
+def test_the_lumped_cross_section_keeps_the_heat():
+    """Before anything is normal, the heat in the lumped cross-section (cables, lumps and strips) is what the
+    heater has put in: to 1e-3 after 5 ms (the coupling losses of a current that hardly changes are nothing;
+    measured: 2e-5). And a conductance factor given as a function gets the pairs' cables, current, field, heat
+    input and the strip's power, and steps as the number it returns."""
+    coil = _coil()
+    _, _, st = _delay(coil, "heater", t_end=5.1e-3, dt=1e-3, lumps=1)
+    assert st["E_heaters"] > 1.0 and abs(st["H"] / st["E_heaters"] - 1) < 1e-3
+    seen = {}
+
+    def factor(x):
+        seen.update(x)
+        return np.full(len(x["a"]), 0.68)
+
+    _, _, sf = _delay(coil, "heater", t_end=5.1e-3, dt=1e-3, lumps=1, conductance_factor={"heater to coil": factor})
+    _, _, sn = _delay(coil, "heater", t_end=5.1e-3, dt=1e-3, lumps=1, conductance_factor={"heater to coil": 0.68})
+    assert set(seen) == {"a", "b", "I", "B", "loss", "power", "P0"}
+    assert sorted(np.maximum(seen["a"], seen["b"]).tolist()) == [40, 41, 42, 43, 44] and np.all(np.minimum(seen["a"], seen["b"]) == -1)
+    assert np.allclose(seen["I"], 9000.0, rtol=1e-3) and np.all(seen["P0"] == 7e5) and np.all((seen["power"] > 0.8 * 7e5) & (seen["power"] < 7e5))
+    np.testing.assert_allclose(sf["T_heaters"], sn["T_heaters"], rtol=2e-3)
