@@ -212,20 +212,30 @@ answer still moves by 10 % with the mesh.
 Case B, crowbar of 10 microohm and heaters on turns 40 to 49 fired at 10 ms (70 W/cm2), so the magnet protects
 itself. Reduced / full:
 
-| t (ms) | I (A) | R (mOhm) | normal length (m) | normal cables | hot spot (K) | run time (s) |
+| t (ms) | I (A) | R (mOhm) | normal length (m) | normal cables | hottest T (K) | run time (s) |
 |---|---|---|---|---|---|---|
-| 10 | 8999 / 8999 | 0.0142 / 0.0147 | 0.61 / 0.61 | 3 / 3 | 26.5 / 26.3 | 7 / 10 |
-| 20 | 8992 / 8992 | 0.289 / 0.299 | 11.6 / 12.0 | 21 / 31 | 32.3 / 31.7 | 16 / 125 |
-| 40 | 8884 / 8891 | 0.974 / 0.932 | 31.4 / 30.1 | 41 / 40 | 40.8 / 39.9 | 44 / 1374 |
-| 60 | 8668 / 8678 | 1.68 / 1.66 | 44.4 / 44.6 | 50 / 50 | 48.5 / 47.1 | 60 / 2253 |
+| 10 | 8999 / 8999 | 0.0142 / 0.0147 | 0.61 / 0.61 | 3 / 3 | 26.5 / 26.3 | 7 / 9 |
+| 20 | 8992 / 8992 | 0.289 / 0.300 | 11.6 / 12.0 | 21 / 31 | 32.3 / 31.7 | 16 / 78 |
+| 40 | 8884 / 8891 | 0.974 / 0.934 | 31.4 / 30.2 | 41 / 40 | 40.8 / 39.9 | 44 / 456 |
+| 60 | 8668 / 8678 | 1.68 / 1.66 | 44.4 / 44.7 | 50 / 50 | 48.5 / 47.1 | 60 / 1107 |
+| 100 | 7889 / 7899 | 3.44 / 3.44 | 55.7 / 56.3 | 58 / 59 | 64.2 / 61.6 | 87 / 1986 |
+| 200 | 4400 / 4427 | 9.05 / 8.95 | 71.6 / 67.8 | 79 / 75 | 98.3 / 92.1 | 137 / 2593 |
+| 300 | 1669 / 1694 | 11.2 / 11.2 | 83.2 / 78.2 | 88 / 85 | 108.9 / 101.1 | 155 / 2856 |
+| 430 | 416 / 425 | 11.6 / 11.5 | 85.6 / 82.1 | 88 / 87 | 110.5 / 102.1 | 158 / 2916 |
 
-Resistance within 5 %, current within 10 A, hot spot within 1.4 K. At 20 ms the reduced model has 21 cables
-normal against 31 at nearly the same length: under the heaters it ignites whole segments, the full model a
-short piece of more cables. The reduced model went on to 574 A at 400 ms (88 cables, 85 m, 110 K) in 158 s on
-7876 unknowns. **The full model did not get past 60 ms**: it made no record between 38 min and 2 h 49 min of
-run time (up to 40 000 unknowns) and was stopped. So everything after 60 ms in case B is unchecked, the decay
-of the current and the final hot spot included, and the full model's stall on a coil that is normal over most
-of its length is an open problem of its own.
+Over the whole discharge (to 5 % of the current): current within 27 A (0.3 % of 9 kA), resistance within 5 %,
+12.55 against 12.61 MIITs, 18 times faster (158 s against 2916 s; 7876 unknowns against up to 44 000). The
+hottest temperature is 8 K high at the end (110.5 against 102.1 K): the reduced model's hot spot is an
+adiabatic integral, the full model's conducts along the cable. It is on the safe side and it is the largest
+difference found. At 20 ms the reduced model has 21 cables normal against 31 at nearly the same length: under
+the heaters it ignites whole segments, the full model a short piece of more cables. Late in the discharge the
+reduced model has 4 to 5 m more normal (the last cables). The full model's energy balance closes to 0.1 %
+(43 646 J stored and 489 J from the heaters; 43 966 J in the coil, 123 J in the crowbar, 98 J still stored).
+
+The first attempt at this comparison did not finish: the full model fell to steps of 1e-8 s at 73.46 ms.
+The cause was in the moving frame (`_limit_shift` did not hold the shift at zero at the end of a line, so a
+front running into a joint moved the frame through it), fixed in 9655d78. The table is from the run after the
+fix; up to 60 ms it differs from the run before it in the last digit only, and takes half the time.
 
 Both models use 3 elements through the insulation, which ignites 8 to 18 % early (section 3c): the agreement
 above says nothing about that.
