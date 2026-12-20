@@ -290,6 +290,9 @@ two models' are 18 % early. **That part is not validated by this table**: the fu
 not been run on case B (hours), only the uniform delays above. The hot spot is unchanged (8 K high, adiabatic).
 The factors of the 1-lump run were set by hand for this current and heater power, not by a fit.
 
+**The default is 6 elements since 2026-12-20** (owner's decision, `docs/dev/DECISIONS.md`). Everything in this
+document called "the default" or "the full model" was run with 3, the default at the time.
+
 ## 7. Against the rule "no parallel algorithm"
 
 - The lumps with conductances between them ARE a `thermal.fem.HeatModel` (nodes, `Links`, a nodal source):

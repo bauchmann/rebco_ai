@@ -111,7 +111,7 @@ def test_quench_heaters():
     delay = []
     for ins in (0.2e-3, 0.4e-3):
         q = model(9000.0, ins)
-        out = q.run(np.r_[0, np.geomspace(1e-4, 0.03, 16)])
+        out = q.run(np.r_[0, np.geomspace(1e-4, 0.05, 20)])  # to 50 ms: the 0.4 mm sheet takes 31 ms with the default 6 elements (26 with 3)
         delay.append(next(o["t"] for o in out if o["P_joule"].sum() > 10.0))
         hot = np.flatnonzero(out[-1]["T"] > 20.0)
         assert set(cov) <= set(hot) and out[-1]["Iw"][0] < 9000.0

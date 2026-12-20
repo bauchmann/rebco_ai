@@ -140,7 +140,7 @@ halved (residual 1e-5 T at 0.5 kA: the persistent currents' law at low field; to
 - **Inside a cable** the points are tied by a conductance from the strands' copper across the cable (default: so large that
   the cable is isothermal within a time step; a number can be given). With one point per cable this is ROXIE's model.
 - **Between cables**: the polyimide of both cables and what lies between them, as a `thermal.interface.Interface` with
-  `n_layer` nodes through the thickness (default 3) and its own heat capacity. ROXIE and LEDET lump the insulation's
+  `n_layer` nodes through the thickness (default 6 since 2026-12-20; 3 before, which ignites 8 to 18 % early) and its own heat capacity. ROXIE and LEDET lump the insulation's
   capacity into the turn and take the conductance at the mean temperature; with `n_layer = 0` and `lumped=True` we
   reproduce that for comparisons.
 - **Heaters**: a steel strip with its own temperature and heat capacity, an insulation sheet to the coil and one to the

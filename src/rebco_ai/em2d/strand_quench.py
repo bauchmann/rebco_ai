@@ -111,7 +111,8 @@ class StrandQuench:
 
     T0            K, the coil's temperature at the start (default: the input's)
     rrr           of the copper (default: the input's design variable RRR, else 100)
-    n_layer       elements through the insulation between two cables (1: one conductance, the capacity half to each side)
+    n_layer       elements through the insulation between two cables (1: one conductance, the capacity half to each side).
+                  The default 6 is within 2 to 3 % of 12 in the delay through the layer; 3 ignites 8 to 18 % early
     n_value       None: the copper carries what exceeds the critical current; a number: the power law beside it
     superconductor "nbti" or "nb3sn", for the heat capacity (its normal state: the difference below Tc is a few per
                   cent of the cable's enthalpy to 20 K and nothing above)
@@ -128,7 +129,7 @@ class StrandQuench:
                   bath_insulation (m) and T_bath (K), optional: the sheet on the strip's other side and what is behind
                   it. Every covered cable has its own piece of strip: no heat runs along the strip from cable to cable."""
 
-    def __init__(self, sd, T0=None, rrr=None, n_layer=3, n_value=None, superconductor="nbti", sources=None, between=None, tol=1e-5, max_iter=25,
+    def __init__(self, sd, T0=None, rrr=None, n_layer=6, n_value=None, superconductor="nbti", sources=None, between=None, tol=1e-5, max_iter=25,
                  heaters=()):  # fmt: skip
         if sd.net is None:
             raise ValueError("the strand model must be driven by a circuits.Network")

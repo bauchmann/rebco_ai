@@ -1190,3 +1190,8 @@ Added the same night, on the owner's instruction to go on without stopping for f
   (8) No parallel algorithm where an existing one can be extended (relayed by the coordinating session): the reduced
   model (`em2d.strand_quench_r.QuenchFronts`) is the full model's class on a fixed coarse mesh with tracked fronts,
   with no stepper or solver of its own.
+- **Addendum 2026-12-20: 6 elements through the insulation are the default** ("make 6 the default"), closing item
+  (7) above. The owner asked what 12 cost against 3: 1.6 to 1.9 times the wall time on the case uniform along the
+  magnet (3.1 times the unknowns), 6 cost 1.2 to 1.4 times and are within 2 to 3 % of 12 in the delay, where 3 are
+  8 to 18 % early. `StrandQuench(n_layer=6)`, and with it `QuenchAlong` and `QuenchFronts(lumps=None)`. Results
+  before this date that did not pass `n_layer` were made with 3.
