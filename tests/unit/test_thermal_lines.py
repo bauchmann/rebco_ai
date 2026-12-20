@@ -182,3 +182,21 @@ def test_the_moving_frame_keeps_the_heat_and_lets_fronts_meet():
             assert np.abs(st["mesh"].eval(st["coef"], 0, z) - 1.0).max() < 1e-3 and st["hist"][0][3] is None
     assert np.abs(prof[True] - prof[False]).max() < 2e-3
 
+
+
+def test_the_frame_does_not_move_through_the_end_of_a_line():
+    """A shift that is large right up to the end of a line stays zero AT the end, and no steeper than the limit.
+    Until 2026-12-20 the last vertex took the shift of the one before it less the limit: a front that ran into a
+    joint moved the frame through the end, and a quench of 88 cables stalled at steps of 1e-8 s."""
+    from rebco_ai.thermal.lines import _limit_shift
+
+    z = np.r_[np.linspace(0.0, 1.0, 9) ** 0.5, np.linspace(0.0, 1.0, 5)]
+    lv = np.r_[np.zeros(9, int), np.ones(5, int)]
+    s = np.full(14, 0.2)  # everywhere far above what the elements allow
+    _limit_shift(s, z, lv, 0.5)
+    for line in (0, 1):
+        m = lv == line
+        assert s[m][0] == 0.0 and s[m][-1] == 0.0  # exact: the ends are set, not computed
+        assert np.all(np.abs(np.diff(s[m])) <= 0.5 * np.diff(z[m]) * (1 + 1e-12))  # the limit, to rounding
+    # the short line: the limit from both ends (0.5 x 0.25), the given shift in the middle; arithmetic, so to rounding
+    np.testing.assert_allclose(s[lv == 1], [0.0, 0.125, 0.2, 0.125, 0.0], rtol=1e-12, atol=0.0)

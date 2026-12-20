@@ -97,19 +97,33 @@ def _positions(rows, cols, indptr, indices):
 
 @njit(cache=True)
 def _limit_shift(s, z, lv, frac):
-    """A shift per vertex made zero at the ends of every line and nowhere steeper than ``frac`` (in place)."""
+    """A shift per vertex made zero at the ends of every line and nowhere steeper than ``frac`` (in place).
+
+    The ends are held: the sweeps limit every other vertex against its neighbours and never an end against its
+    own. (Until 2026-12-20 the forward sweep limited the last vertex of a line against the one before it, which
+    made it s - lim and not zero wherever the shift next to the end was larger than the limit: the frame then
+    moved through the end of the line, the old solutions were read beyond it, and the last element's solution
+    oscillated more with every degree it was given, until Newton failed at any step.)"""
     n = len(s)
+    end = np.zeros(n, np.bool_)
     for i in range(n):
         if i == 0 or lv[i] != lv[i - 1] or i == n - 1 or lv[i + 1] != lv[i]:
+            end[i] = True
             s[i] = 0.0
-    for i in range(1, n):
-        if lv[i] == lv[i - 1]:
-            lim = frac * (z[i] - z[i - 1])
-            s[i] = min(max(s[i], s[i - 1] - lim), s[i - 1] + lim)
-    for i in range(n - 2, -1, -1):
-        if lv[i] == lv[i + 1]:
-            lim = frac * (z[i + 1] - z[i])
-            s[i] = min(max(s[i], s[i + 1] - lim), s[i + 1] + lim)
+    for _ in range(4):  # one round is exact unless a sweep lifts a value; the rounds after it settle that
+        moved = False
+        for i in range(1, n):
+            if lv[i] == lv[i - 1] and not end[i]:
+                lim = frac * (z[i] - z[i - 1])
+                v = min(max(s[i], s[i - 1] - lim), s[i - 1] + lim)
+                moved, s[i] = moved or v != s[i], v
+        for i in range(n - 2, -1, -1):
+            if lv[i] == lv[i + 1] and not end[i]:
+                lim = frac * (z[i + 1] - z[i])
+                v = min(max(s[i], s[i + 1] - lim), s[i + 1] + lim)
+                moved, s[i] = moved or v != s[i], v
+        if not moved:
+            break
 
 
 def _factor_solve(A, b):
