@@ -87,7 +87,7 @@ $("time").max = nf - 1;
 // ---- WebGL
 const cv = $("gl"), gl = cv.getContext("webgl", { antialias: true });
 const VS = `attribute vec3 p; attribute vec2 n; attribute float v; uniform mat4 M; uniform mat3 N; uniform float zs; varying float val; varying float sh; varying float zz;
-void main() { val = v; zz = p.z; vec3 nn = normalize(N * vec3(n, 0.0)); sh = 0.62 + 0.38 * abs(nn.z); gl_Position = M * vec4(p.xy, p.z * zs, 1.0); }`;
+void main() { val = v; zz = p.z; sh = 1.0; if (dot(n, n) > 0.25) { vec3 nn = normalize(N * vec3(n, 0.0)); sh = 0.62 + 0.38 * abs(nn.z); } gl_Position = M * vec4(p.xy, p.z * zs, 1.0); }`;
 const FS = `precision mediump float; uniform vec3 pal[19]; uniform float cut; uniform float plain; uniform vec3 col; varying float val; varying float sh; varying float zz;
 void main() { if (zz > cut) discard; vec3 c = col; if (plain < 0.5) { if (val < -0.5) c = vec3(0.72, 0.45, 0.20); else { int k = int(clamp(floor(val * 19.0), 0.0, 18.0)); for (int i = 0; i < 19; i++) if (i == k) c = pal[i]; } }
 gl_FragColor = vec4(c * sh, 1.0); }`;
