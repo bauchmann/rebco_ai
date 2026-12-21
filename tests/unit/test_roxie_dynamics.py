@@ -177,3 +177,32 @@ def test_network_with_the_yoke_in_the_loop():
     net = m.dynamics(Network([Winding("magnet", "a", "0", I0), R("dump", "0", "a", 0.02)]), length=2.0, strands=(1, 6), tau=2e-4).run(t, order=2)
     Ia, Ib = np.array([o["I"] for o in one]), np.array([o["Iw"][0] for o in net])
     assert Ia[-1] < 0.8 * I0 and np.abs(Ia - Ib).max() < 1e-5 * I0
+
+
+def test_the_yoke_unfolded_across_a_symmetry_line():
+    """``with_iron(unfold="y")`` mirrors the yoke across y = 0 and models the turns on both sides. The iron's field at
+    points on both sides is the folded model's: 1e-6 of the largest asked (the same triangles and their images, so
+    only the iteration's stopping differs). The two poles as two windings, each a loop of its own with half the
+    dump resistance, discharge as the folded magnet's single winding: 1e-5 of the current (as the test above)."""
+    pytest.importorskip("gmsh")
+    from rebco_ai.circuits import Network, R, Winding
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+        kw = dict(h=6e-3, per_element=4, half_circles="in")
+        m, u = coil.with_iron(DATA / "yoke.iron", DATA / "yoke.bhdata", **kw), coil.with_iron(DATA / "yoke.iron", DATA / "yoke.bhdata", unfold="y", **kw)
+    assert coil.iron_options["mirror_y"] and len(u.turns) == 2 * len(m.turns)
+    mid = np.array([t.to_global(0.5 * t.cable.width, 0.0) for t in u.turns])
+    at = np.vstack([mid[::7], [[0.0, 0.0], [0.01, 0.005], [0.01, -0.005]]])
+    a, b = np.array(m.reaction(at)), np.array(u.reaction(at))
+    assert np.abs(a).max() > 0.05 and np.abs(a - b).max() < 1e-6 * np.abs(a).max()
+    with pytest.raises(ValueError, match="not a symmetry line"):
+        u.coil.with_iron(u.iron.mesh, u.iron.bh, unfold="y")
+    I0, t = 8000.0, np.linspace(0, 0.02, 6)
+    one = m.dynamics(Network([Winding("magnet", "a", "0", I0), R("dump", "0", "a", 0.02)]), length=2.0, strands=(1, 6), tau=2e-4).run(t, order=2)
+    upper = [k for k in range(len(mid)) if mid[k, 1] > 0]
+    net = Network([Winding("up", "a", "0", I0), R("dump_up", "0", "a", 0.01), Winding("low", "b", "0", I0), R("dump_low", "0", "b", 0.01)])
+    two = u.dynamics(net, length=2.0, strands=(1, 6), tau=2e-4, sections=dict(up=upper, low=[k for k in range(len(mid)) if mid[k, 1] < 0])).run(t, order=2)
+    Ia, Ib = np.array([o["Iw"][0] for o in one]), np.array([o["Iw"] for o in two])
+    assert Ia[-1] < 0.95 * I0 and np.abs(Ib - Ia[:, None]).max() < 1e-5 * I0

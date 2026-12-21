@@ -1061,6 +1061,10 @@ m = magnet.margins(self_field="none")              # the load line is straight t
 magnet.scale_current(0.1).harmonics(R_ref=17e-3, x0=97e-3)
 ```
 
+- **Giving up a symmetry line:** `coil.with_iron(..., unfold="y")` (or `"x"`, `"xy"`) mirrors the yoke across that line and
+  makes the turns on both sides the model's own. For what the symmetry forbids: the two poles of a dipole as two
+  windings of a network (a CLIQ unit from pole to pole), given to `dynamics` as `sections`. The static field is unchanged;
+  the cost is that of twice the turns and iron per line.
 - **Mesh:** `per_element` edges per element where the file has `Lmesh` (ROXIE's are quadratic, these linear: 2 at least),
   at most `h` elsewhere. Halve both and compare. An LHC dipole at 6.8 kA: b2 moved by 0.3 units and b3 by 0.02 from h = 10 to 5 mm.
 - **An arc whose two points lie on a diameter** can be either half circle, and in ROXIE the choice hangs on rounding. Say it:

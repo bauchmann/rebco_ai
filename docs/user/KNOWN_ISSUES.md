@@ -21,6 +21,15 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   a parent of their own degree, so early cuts stay (25 unknowns where 13 would do, on the cosine of the tests).
 - **Heat is conserved to the quadrature of the enthalpy**, not to round-off: 1e-11 measured with c_v = T^3.
 
+## Strand model with a network (`em2d.strands.StrandDynamics`, `circuits.Network`)
+
+- **Two windings in series through a node that nothing else is connected to: the field step's Newton iteration
+  can fail** ("Newton did not converge in 30 iterations"), with the iteration count rising from step to step first
+  (10, 4, 14, then failure on a discharge of the invented magnet's two poles in series, yoke unfolded). The same
+  message appears before a CLIQ unit fires, when its switch is open and the tap carries nothing; `StrandQuench`
+  halves the step and goes on, `StrandDynamics.run` stops. Cause not found; suspected: the two currents are equal
+  only through the network's rows. Workaround: one winding for turns in series, or a loop per winding.
+
 ## 0.117.2 (no threaded BLAS inside the striated sheet's parallel loops; what close neighbours do to the sheet; `rim_columns`)
 
 **A crash on a cluster, not reproduced here, its likely cause removed.** Two jobs of the cable project with `rows=`

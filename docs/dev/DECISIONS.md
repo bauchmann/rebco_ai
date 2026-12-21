@@ -1207,3 +1207,8 @@ Added the same night, on the owner's instruction to go on without stopping for f
   unit pole to pole and two units pole to pole only the last protects the magnet within safe voltage and
   capacitance. A split between inner and outer layer, which a session ran first because it keeps the yoke model's
   symmetry, has no taps on this magnet.
+- **Addendum 2026-12-21: unfolding the yoke is an option of the ROXIE magnet.** The owner: "put the unfolding into
+  the toolkit". `RoxieCoil.with_iron(unfold="x" | "y" | "xy")` mirrors the input's yoke mesh across the line and joins
+  the halves (`IronMesh.merge(weld=True)`); the coil's symmetric part then keeps both sides. Chosen by the session:
+  an option of `with_iron`, not a change of the input's symmetry flags by hand, because the mesh of the input's part
+  must be mirrored with it.

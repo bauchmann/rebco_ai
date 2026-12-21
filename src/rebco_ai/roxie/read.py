@@ -267,11 +267,15 @@ class RoxieCoil:
         p, cur, _ = self.strands()
         return line_harmonics(p - np.array([x0, y0]), cur, R_ref, nmax=nmax)
 
-    def with_iron(self, iron, curves, h=None, per_element=2, half_circles="roxie", **kw):
+    def with_iron(self, iron, curves, h=None, per_element=2, half_circles="roxie", unfold="", **kw):
         """The coil in its yoke, ``RoxieMagnet``. iron: the path of the .iron file, or an ``IronGeometry``, or an
         ``IronMesh`` of one's own with the region numbers of ``curves``; curves: the path of the .bhdata file, {material name:
         law}, or for an ``IronMesh`` {region: law}. The unit of length, the symmetry lines and the design variables are those of
-        the .data file. h, per_element: how fine, as ``IronGeometry.mesh``; half_circles: as ``read_iron``; kw: for ``em2d.iron.Iron``."""
+        the .data file. h, per_element: how fine, as ``IronGeometry.mesh``; half_circles: as ``read_iron``; kw: for ``em2d.iron.Iron``.
+        unfold: "x", "y" or "xy": the symmetry lines (x = 0, y = 0) to give up. The yoke of the input is mirrored across
+        them and joined, and the turns on both sides are the model's own: for what the symmetry forbids, as the two poles
+        of a dipole carrying different currents (a CLIQ unit from pole to pole), where ``dynamics`` needs both as
+        ``sections``. The static field is the folded model's; the cost is that of twice the turns and iron per line."""
         from .iron import IronGeometry, read_bhdata, read_iron
 
         o = self.iron_options
@@ -281,7 +285,13 @@ class RoxieCoil:
             if not isinstance(curves, dict):
                 curves = read_bhdata(curves, iron.materials)
             iron, curves = iron.mesh(h, per_element, o["mirror_x"], o["mirror_y"]), iron.laws(curves)
-        return RoxieMagnet(self, iron, curves, **kw)
+        coil = self
+        for c in unfold:
+            if c not in "xy" or not coil.iron_options[f"mirror_{c}"]:
+                raise ValueError(f"unfold={unfold!r}: {c} = 0 is not a symmetry line of the input (unfold takes 'x', 'y' or 'xy')")
+            iron = _unfold(iron, "xy".index(c), coil.iron_options["mirror_y" if c == "x" else "mirror_x"])
+            coil = replace(coil, iron_options=dict(coil.iron_options, **{f"mirror_{c}": 0}))
+        return RoxieMagnet(coil, iron, curves, **kw)
 
     def cells(self, every=True):
         """(k, 4, 2): the corners of every strand's cell, the cable cut into n1 x n2 cells, in the order of ``strands``."""
@@ -415,6 +425,17 @@ class RoxieMagnet:
         """As ``RoxieCoil.margins``, the iron's field included. The load line is the straight one through this working point:
         with saturating iron the real one bends, so near the limit solve at the current in question (``scale_current``)."""
         return self._scaled().margins(self_field, extra_field=self.reaction, every=every)
+
+
+def _unfold(mesh, c, parity_other):
+    """The iron mesh and its mirror image across the line (x = 0 for c = 0, y = 0 for c = 1), joined along it. Nodes stay
+    held only on the other line, if the potential is odd there (``parity_other`` < 0)."""
+    from ..em2d.iron import IronMesh
+
+    tol = 1e-9 * float(np.ptp(mesh.p, axis=0).max())
+    held = mesh.dir_nodes[np.abs(mesh.p[mesh.dir_nodes, 1 - c]) <= tol] if parity_other < 0 else []
+    s = np.where(np.arange(2) == c, -1.0, 1.0)
+    return IronMesh.merge([IronMesh(mesh.p, mesh.tri, mesh.iface, held, region=mesh.region), IronMesh(mesh.p * s, mesh.tri[:, ::-1], mesh.iface, held, region=mesh.region)], weld=True)
 
 
 def _symmetric_part(coil):
