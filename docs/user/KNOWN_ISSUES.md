@@ -23,12 +23,15 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## Strand model with a network (`em2d.strands.StrandDynamics`, `circuits.Network`)
 
-- **Two windings in series through a node that nothing else is connected to: the field step's Newton iteration
-  can fail** ("Newton did not converge in 30 iterations"), with the iteration count rising from step to step first
-  (10, 4, 14, then failure on a discharge of the invented magnet's two poles in series, yoke unfolded). The same
-  message appears before a CLIQ unit fires, when its switch is open and the tap carries nothing; `StrandQuench`
-  halves the step and goes on, `StrandDynamics.run` stops. Cause not found; suspected: the two currents are equal
-  only through the network's rows. Workaround: one winding for turns in series, or a loop per winding.
+- **FIXED 2026-12-22 (after `23d599d`): two windings in series through a node that nothing else is connected to.**
+  The field step's Newton iteration could fail ("Newton did not converge in 30 iterations"). Cause: round-off. The
+  network was reduced to its equivalent at the windings' terminals, u = U0 - Z I; the joint is held only by `gmin`
+  = 1e-12 S, so Z had entries of 1e12 ohm and Z I carried up to 1 V of round-off at 8 kA, against rows to be met to
+  4e-6 V. A step passed when the rounding happened to cancel. The nodes' potentials are now unknowns solved with the
+  currents (`Network.solve_with`), as the sheet models always did (`NetworkRows`). `LumpedWindings` had the same
+  error silently: 2e-5 of the current and 1 V at the joint on a test discharge. Through an open switch (1e9 ohm: a
+  CLIQ tap before the unit fires) the same error is 1000 times smaller: some steps took twice the iterations. The
+  "Newton did not converge" seen before firing in one CLIQ run of a large magnet fits it, but that run was not repeated.
 
 ## 0.117.2 (no threaded BLAS inside the striated sheet's parallel loops; what close neighbours do to the sheet; `rim_columns`)
 

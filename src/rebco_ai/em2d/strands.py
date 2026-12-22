@@ -811,9 +811,9 @@ class StrandDynamics:
         """Newton for the state at t1 with the windings' currents f (A) unknown (coef: of ``circuits.bdf``, for the
         network's capacitors and inductors) or, where f is given, prescribed (the start). The windings' rows are
 
-            length x d(w_s . A)/dt + R_s I_s = U0_s - sum_t Z_st I_t,
+            length x d(w_s . A)/dt + R_s I_s = V(n1) - V(n2),
 
-        the right-hand side the network's equivalent at its terminals for this step. The diodes' states are found by
+        and the nodes' potentials are unknowns too, with the network's nodal equations as their rows. The diodes' states are found by
         repeating the solve until they agree with the solution. Returns the state and the network's solution."""
         Bp, Ap = self._prescribed(t1)
         W, a, nw, net = self.weights, sch[0], len(self.units), self.net
@@ -823,7 +823,9 @@ class StrandDynamics:
         on, x = dict(net.state["on"]), None
         for _trial in range(20):
             if free:
-                U0, Z, back = net.thevenin(t1, coef, on)
+                sys = net._system(t1, coef, on)
+                NA, Nb, NB, NS = sys
+                x = np.linalg.solve(NA, Nb + NB @ f)  # a start only: the iterations solve for x with the currents
             B, A = st["B"] + (Bp + np.tensordot(f, UB, 1) - st["Bs"]), st["A"] + (Ap + f @ UA - st["As"])
             last = np.inf
             for it in range(self.max_newton + 1):
@@ -835,7 +837,7 @@ class StrandDynamics:
                 U = self.length * (a * (W @ A) + (W @ sch[2] if a else 0.0))  # the windings' inductive voltages
                 Rv = self._winding_R(t1, f)
                 if free:
-                    parts = np.array([U, Rv * f, -U0, Z @ f])
+                    parts = np.array([U, Rv * f, -(NS.T @ x)])
                     rc = parts.sum(axis=0)
                     # against the largest term of the rows as they are assembled: the inductive voltage is the difference
                     # of the flux now and the history over the step, and at a current that hardly changes (a magnet on
@@ -843,6 +845,8 @@ class StrandDynamics:
                     # the row's round-off never passed, and every step was halved until none was left
                     terms = np.abs(parts).max() if not a else max(np.abs(parts).max(), np.abs(self.length * a * (W @ A)).max())
                     size = max(size, np.abs(rc).max() / (self.rtol * terms + 1e-12))
+                    rn = np.abs(NA @ x - Nb - NB @ f)  # the nodal equations (linear), each against its own terms
+                    size = max(size, (rn / (self.rtol * (np.abs(NA) @ np.abs(x) + np.abs(Nb) + np.abs(NB) @ np.abs(f)) + 1e-12)).max())
                 if size <= 1.0:
                     break
                 if it >= 4 and size <= 10.0 and size > 0.5 * last:
@@ -860,9 +864,9 @@ class StrandDynamics:
                         cols = [(cb + tb, ca + ta) for (cb, ca), (tb, ta) in zip(cols, (self.iron.tangent(zero, self.shares[k]) for k in range(nw)), strict=True)]
                     Y = [self._lin(cb, ca, s["D"], a, atol * max(np.abs(cb).max(), 1e-30) / max(np.abs(rB).max(), 1e-30), t1) for cb, ca in cols]
                     h = 1e-6 * np.maximum(np.abs(f), 1.0)
-                    E = np.diag(Rv + (self._winding_R(t1, f + h) - Rv) / h * f) + Z
+                    E = np.diag(Rv + (self._winding_R(t1, f + h) - Rv) / h * f)
                     row = self.length * a
-                    df = np.linalg.solve(E + row * np.column_stack([W @ y[1] for y in Y]), -rc - row * (W @ dA))
+                    df, x = net.solve_with(sys, E + row * np.column_stack([W @ y[1] for y in Y]), -U - Rv * f - row * (W @ dA), f)
                     for k in range(nw):
                         dB, dA = dB + df[k] * Y[k][0], dA + df[k] * Y[k][1]
                     f = f + df
@@ -870,7 +874,6 @@ class StrandDynamics:
                 self.stats["newton"] += 1
             if not free:
                 break
-            x = back(f)
             new_on = net.diodes(x, on)
             if new_on == on:
                 break

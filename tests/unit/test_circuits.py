@@ -79,6 +79,17 @@ def test_cliq_on_two_coupled_halves():
     assert np.sign(I[k, 0] - I0) == -np.sign(I[k, 1] - I0)
 
 
+def test_two_windings_in_series_through_a_bare_node():
+    """Two coupled halves in series, their joint connected to nothing else, are one winding of L = sum(M). Exact, so the
+    tolerances are for round-off: 1e-12 of the current, 1e-8 V at the joint (7e-15 and 2e-10 V measured). With the
+    nodes' potentials eliminated they were 2e-5 and 1 V: 8 kA times the round-off of the 1e12 ohm that ``gmin`` is."""
+    M, I0, t = np.array([[8e-3, 3e-3], [3e-3, 8e-3]]), 8000.0, np.linspace(0, 0.02, 21)
+    two = LumpedWindings(M).run(Network([Winding("up", "a", "tap", I0), Winding("low", "tap", "0", I0), R("dump", "0", "a", 0.02)]), t)
+    one = LumpedWindings([[M.sum()]]).run(Network([Winding("m", "a", "0", I0), R("dump", "0", "a", 0.02)]), t)
+    assert max(np.abs(p["Iw"] - q["Iw"][0]).max() for p, q in zip(two, one, strict=True)) < 1e-12 * I0
+    assert max(abs(p["V"]["tap"] - 0.5 * q["V"]["a"]) for p, q in zip(two[1:], one[1:], strict=True)) < 1e-8
+
+
 def test_diode_blocks_and_conducts():
     """A sine source on a resistor through a diode: the current is the positive half wave minus the threshold."""
     net = Network([V("s", "a", "0", lambda t: 10.0 * np.sin(2 * np.pi * t)), Diode("d", "a", "b", vf=0.7, r_on=1e-3), R("r", "b", "0", 2.0), Winding("w", "b", "0")])

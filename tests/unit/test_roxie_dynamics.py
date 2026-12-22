@@ -183,7 +183,9 @@ def test_the_yoke_unfolded_across_a_symmetry_line():
     """``with_iron(unfold="y")`` mirrors the yoke across y = 0 and models the turns on both sides. The iron's field at
     points on both sides is the folded model's: 1e-6 of the largest asked (the same triangles and their images, so
     only the iteration's stopping differs). The two poles as two windings, each a loop of its own with half the
-    dump resistance, discharge as the folded magnet's single winding: 1e-5 of the current (as the test above)."""
+    dump resistance or in series through a node that nothing else is on, discharge as the folded magnet's single
+    winding: 1e-5 of the current (as the test above). In series Newton has at most 8 iterations a step (2 to 4
+    measured): with the nodes' potentials eliminated the circuit's rows were round-off and it failed in the 4th step."""
     pytest.importorskip("gmsh")
     from rebco_ai.circuits import Network, R, Winding
 
@@ -203,6 +205,11 @@ def test_the_yoke_unfolded_across_a_symmetry_line():
     one = m.dynamics(Network([Winding("magnet", "a", "0", I0), R("dump", "0", "a", 0.02)]), length=2.0, strands=(1, 6), tau=2e-4).run(t, order=2)
     upper = [k for k in range(len(mid)) if mid[k, 1] > 0]
     net = Network([Winding("up", "a", "0", I0), R("dump_up", "0", "a", 0.01), Winding("low", "b", "0", I0), R("dump_low", "0", "b", 0.01)])
-    two = u.dynamics(net, length=2.0, strands=(1, 6), tau=2e-4, sections=dict(up=upper, low=[k for k in range(len(mid)) if mid[k, 1] < 0])).run(t, order=2)
-    Ia, Ib = np.array([o["Iw"][0] for o in one]), np.array([o["Iw"] for o in two])
-    assert Ia[-1] < 0.95 * I0 and np.abs(Ib - Ia[:, None]).max() < 1e-5 * I0
+    series = Network([Winding("up", "a", "tap", I0), Winding("low", "tap", "0", I0), R("dump", "0", "a", 0.02)])
+    Ia = np.array([o["Iw"][0] for o in one])
+    assert Ia[-1] < 0.95 * I0
+    for n in (net, series):
+        sd = u.dynamics(n, length=2.0, strands=(1, 6), tau=2e-4, sections=dict(up=upper, low=[k for k in range(len(mid)) if mid[k, 1] < 0]))
+        two = sd.run(t, order=2)
+        assert np.abs(np.array([o["Iw"] for o in two]) - Ia[:, None]).max() < 1e-5 * I0
+    assert sd.stats["newton"] <= 8 * (len(t) - 1)

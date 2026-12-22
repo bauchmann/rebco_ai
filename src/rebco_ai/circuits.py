@@ -6,13 +6,14 @@ of turns in series: it carries the current I from its first node to its second a
 
     V(n1) - V(n2) = u = R_quench I + length x d(flux linkage)/dt,
 
-which only the field model knows. For the field model the rest of the network is, at every time step, a linear
-relation between the windings' voltages and currents (its Thevenin equivalent at the windings' terminals),
+which only the field model knows. The windings' currents and the network's own unknowns x (the nodes' potentials,
+the currents of inductors and sources) join the field equations with one row per winding and the nodal equations,
 
-    u = U0 - Z I,           U0 (n_w,), Z (n_w, n_w),
+    u = S^T x,              A x = b + B I,
 
-so the windings' currents join the field equations as n_w unknowns with n_w rows, solved together: nothing of the
-circuit is lagged behind the field. Capacitors and inductors are stepped with the same implicit rule as the field
+solved together (``Network.solve_with``): nothing of the circuit is lagged behind the field. x is NOT eliminated: at
+a node between two windings that nothing else holds, only ``gmin`` does, the equivalent u = U0 - Z I has entries of
+1/gmin = 1e12 ohm, and Z I is a volt of round-off at 8 kA. Capacitors and inductors are stepped with the same implicit rule as the field
 (``bdf`` gives its coefficients: backward Euler or the variable-step BDF2). Switches change at given times, which
 the caller must put among the times stepped to; diodes are ideal with a threshold and are found by repeating the step
 until every diode's state agrees with its current or voltage.
@@ -266,9 +267,23 @@ class Network:
                     S[p, k] += sg
         return A, b, B, S
 
+    @staticmethod
+    def solve_with(system, J, r, I0=0.0):
+        """(dI, x): the windings' rows J dI - S^T x = r together with the nodal equations A x = b + B (I0 + dI) of
+        ``system`` = (A, b, B, S), in one solve. The currents' difference at a node with only windings on it is then a
+        row of its own, not a difference of two large voltages."""
+        A, b, B, S = system
+        nw = B.shape[1]
+        K = np.block([[np.asarray(J, float), -S.T], [-B, A]])
+        rhs = np.concatenate([r, b + B @ np.broadcast_to(np.asarray(I0, float), nw)])
+        big = np.abs(K).max(axis=1)  # the rows' units and conductances (1e-12 to 1e6 S) differ: equilibrated
+        y = np.linalg.solve(K / big[:, None], rhs / big)
+        return y[:nw], y[nw:]
+
     def thevenin(self, t, coef, on=None):
         """(U0, Z, solve): the windings' voltages are U0 - Z I at the time t for the step with the coefficients ``coef``
-        (of ``bdf``); solve(I) gives the nodes' potentials and branch currents for the windings' currents I."""
+        (of ``bdf``); solve(I) gives the nodes' potentials and branch currents for the windings' currents I. For
+        inspection: a time step uses ``solve_with``, since Z I loses its digits where Z is large (module docstring)."""
         A, b, B, S = self._system(t, coef, self.state["on"] if on is None else on)
         X = np.linalg.solve(A, np.column_stack([b, B]))
         return S.T @ X[:, 0], -S.T @ X[:, 1:], lambda I: X[:, 0] + X[:, 1:] @ np.asarray(I, float)
@@ -462,10 +477,8 @@ class LumpedWindings:
             coef = bdf(dt, dt_prev, order)
             on = dict(net.state["on"])
             for _ in range(20):  # until the diodes' states agree with the solution
-                U0, Z, solve = net.thevenin(t1, coef, on)
                 Rw = np.diag(np.broadcast_to(np.asarray(self.Rw(t1, I[0]) if callable(self.Rw) else self.Rw, float), (nw,)))
-                In = np.linalg.solve(Rw + coef[0] * self.M + Z, U0 - self.M @ (coef[1] * I[0] + coef[2] * I[1]))
-                x = solve(In)
+                In, x = net.solve_with(net._system(t1, coef, on), Rw + coef[0] * self.M, -self.M @ (coef[1] * I[0] + coef[2] * I[1]))
                 new = net.diodes(x, on)
                 if new == on:
                     break
