@@ -414,3 +414,44 @@ def test_a_contact_that_warms_with_its_turn_follows_the_coupled_ode():
     net = TurnLadder(1, [0], R, I_T=lambda t: 0.0, T0=T0)
     r0 = m.run_circuit(net, t_end, state=st, record=[t_end], dt0=t_end / 200, growth=1.0, scheme="euler")[-1]
     assert r0["I"][0] == pytest.approx(r["I"][0], rel=1e-12) and net.R[0] == R0
+
+
+def test_newton_cap_measures_the_superconductors_share():
+    """A quenched tape carries its current in the copper, thousands of Kc: the cut of a Newton update to 2 Kc
+    must not count the copper's share. Reported by a session that uses the package, 2026-12-23: one stabilised turn
+    with Kc = 0.3 A/m at 55 kA/m, a resistor switched in at 1 ms, steps of 0.5 ms: 5642 Newton iterations and 103
+    steps for 12, because every update was cut to 2 Kc and the steps that failed were halved.
+    Tolerances: the counts are bounds with a margin (measured 25 iterations, 12 steps; the copper alone 30);
+    the current against the copper sheet alone to 1e-3 (measured 3.1e-4: what 0.3 A/m of superconductor adds)."""
+    from rebco_ai.em2d.circuit import Diagonal
+    from rebco_ai.materials.sheet import Ohmic, OhmicT, PowerLaw
+
+    W, I0, cu = 0.012, 660.0, 120e-6
+
+    def run(law, ne=1):
+        S = [Sheet((-W / 2, 0.100), (W / 2, 0.100), law, 0, ne=ne), Sheet((-W / 2, 0.101), (W / 2, 0.101), Ohmic(1e-14), 1, ne=1)]
+        m = Model2D(S, [dict(circuit=0, weight=-1.0), dict(circuit=0, weight=-1.0)], metric="axi")
+        net = Diagonal({0: (0.0, 1.0, -I0)}, 1)
+
+        def switch(state):
+            net.rows_of[0] = (1.0, 2e-4, 0.0)
+
+        rec = m.run_circuit(net, 6e-3, state=dict(x=m.uniform_state(np.array([I0])), u=np.zeros(2), I=np.array([I0])),
+                            events={1e-3: switch}, dt0=5e-4, dt_max=5e-4, record_all=True)  # fmt: skip
+        return m, m.stats["newton"], len(rec) - 1, rec[-1]["I"][0]
+
+    _, _, steps_cu, I_cu = run(OhmicT.copper(cu, 100.0, 90.0))
+    m, n, steps, I = run(Stabilised(KcConst(0.3), 25.0, cu, 100.0, 90.0))
+    assert steps == steps_cu == 12
+    assert n <= 40
+    assert abs(I / I_cu - 1.0) < 1e-3
+    # the measure itself: all of an update below Kc, none of it where the copper carries the current, and all
+    # of it on a law without a conductance in parallel
+    dK = np.full(m.Ne, 10.0 * m.kc[0])
+    _, dE = m.Efield(np.full(m.Ne, 0.2 * m.kc[0]))
+    assert m._cap_ratio(dK, dE) == pytest.approx(10.0, rel=1e-6)
+    _, dE = m.Efield(np.full(m.Ne, 1e5 * m.kc[0]))
+    assert m._cap_ratio(dK, dE) < 1e-3
+    mp = run(PowerLaw(KcConst(1e5), 25.0))[0]
+    _, dE = mp.Efield(np.full(mp.Ne, 1.2e5))
+    assert mp._cap_ratio(np.full(mp.Ne, 3e5), dE) == pytest.approx(3.0, rel=1e-12)
