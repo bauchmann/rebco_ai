@@ -200,3 +200,24 @@ def test_the_frame_does_not_move_through_the_end_of_a_line():
         assert np.all(np.abs(np.diff(s[m])) <= 0.5 * np.diff(z[m]) * (1 + 1e-12))  # the limit, to rounding
     # the short line: the limit from both ends (0.5 x 0.25), the given shift in the middle; arithmetic, so to rounding
     np.testing.assert_allclose(s[lv == 1], [0.0, 0.125, 0.2, 0.125, 0.0], rtol=1e-12, atol=0.0)
+
+
+def test_newtons_matrix_belongs_to_the_residual_below_the_floor():
+    """Lines whose laws all depend on the temperature (capacity T^3, conduction, source, a coupling, a link), at a state
+    with nodes and bubbles on both sides of ``T_floor``: the matrix is the residual's derivative by central
+    differences, 1e-5 of its largest entry (the laws' own slopes are one-sided differences of 1e-6; 2e-8 measured).
+    With the enthalpy held constant below the floor and its capacity left in the matrix, they differed by 7 %."""
+    one = np.array([[1.0, -1.0], [-1.0, 1.0]])
+    for kind, G in (("mean", lambda Tn, j: Tn.mean(axis=1)[:, None, None] ** 2 * one), ("own", lambda Tn, j: (Tn[:, 0] * Tn[:, 1] ** 2)[:, None, None] * one)):
+        L = Lines(2, 0.0, 1.0, lambda T, ln: (0.25 * T**4, T**3), lambda T, ln: 0.1 * T, [(np.array([[0, 1]]), G, *(["mean"] if kind == "mean" else []))],
+                  source=lambda t, z, T, ln: (T**2, 2 * T), links=[(np.array([0]), np.array([1]), np.array([1]), np.array([0]), lambda Ta, Tb: 0.3 * Ta * Tb)], T_floor=1.0)  # fmt: skip
+        mesh = LineMesh.uniform(2, 0.0, 1.0, n=3, p=2)
+        coef = np.random.default_rng(3).uniform(-2.0, 4.0, mesh.ndof)
+        olds, alpha, dt = [(mesh, np.full(mesh.ndof, 0.5), [])], (1.0, -1.0), 0.1
+        terms = L._terms(mesh, olds, alpha, dt)
+        J = L._assemble(mesh, coef, 0.0, dt, alpha, terms)[1].toarray()
+        h, D = 1e-6, np.empty_like(J)
+        for k in range(mesh.ndof):
+            e = h * (np.arange(mesh.ndof) == k)
+            D[:, k] = (L._assemble(mesh, coef + e, 0.0, dt, alpha, terms)[0] - L._assemble(mesh, coef - e, 0.0, dt, alpha, terms)[0]) / (2 * h)
+        assert (coef[: mesh.nv] < 1.0).any() and (coef[: mesh.nv] > 1.0).any() and np.abs(J - D).max() < 1e-5 * np.abs(D).max()

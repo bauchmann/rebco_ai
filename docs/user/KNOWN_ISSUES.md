@@ -15,8 +15,13 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **A source that jumps at a z that is not a breakpoint is integrated badly** (20 % of its power on the first
   step of a test): Gauss points do not see a jump inside an element, and dyadic cuts only approach it. Put the
   jump on a breakpoint of the starting mesh.
-- **First-order elements with a consistent capacity can undershoot** ahead of a steep rise (about 1 % of the
-  rise in the tests). The laws are evaluated at `max(T, T_floor)`.
+- **First-order elements with a consistent capacity can undershoot** ahead of a steep rise: about 1 % of the
+  rise in the tests, where the mesh adapts, but far more on the fixed 0.1 m segments of `QuenchFronts`: beside a
+  heated section at 1.9 K, nodes fell to 1 K and some to -5.7 K, and the heated ones are too warm for it, so a section
+  ignites too early (all covered cables of a large dipole normal after 15.5 ms; 17.1 ms with every integral taken at
+  the nodes, which cannot undershoot). Open: to be changed together with the calibration at 1.9 K. Below `T_floor`
+  the enthalpy goes on along its tangent and the other laws are constant (since 2026-12-23; before, the enthalpy was
+  constant too while Newton's matrix kept the capacity, and the time step collapsed to a microsecond).
 - **The scheme does not find the mesh with fewest unknowns for a smooth field**: siblings are merged only into
   a parent of their own degree, so early cuts stay (25 unknowns where 13 would do, on the cosine of the tests).
 - **Heat is conserved to the quadrature of the enthalpy**, not to round-off: 1e-11 measured with c_v = T^3.

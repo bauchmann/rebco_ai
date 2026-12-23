@@ -329,8 +329,18 @@ resistance and its temperature follows from the current alone.
 - **The time step of the lines collapses while sections ignite**: about 1500 steps of 1 µs per 1.4 ms, a quarter
   of them rejected, for the 6 ms it takes the covered cables to turn normal (10 minutes of the run); before and
   after, 2 to 50 steps per output step. Loosening the error tolerance tenfold or the cap on the temperature error
-  changes nothing, so it is not the error control. Not understood; the same model on the invented coil at 4.2 K
-  does not do it. Open.
+  changes nothing, so it is not the error control. **Understood and corrected 2026-12-23.** Of the rejections after
+  the first ignition 221 were Newton failures and 1 the error control's; in 213 the node that did not settle was
+  below the temperature floor (0.95 K), some below 0 K. The unheated nodes beside a heated section undershoot (0.1 m
+  elements, consistent capacity), and below the floor the residual had a constant enthalpy while the matrix kept the
+  capacity: the iteration gained 8 % a time and gave up after 12, the step was cut to a quarter, twice doubled, cut
+  again. With the enthalpy continued along its tangent (`Lines._heat`): 201 steps and 29 s from 10.6 to 20.6 ms after
+  firing. The result moves too, since a node below the floor now holds its deficit of heat: at 12.8 ms 276 m normal
+  against 253 m, 5.5 against 5.0 mohm. Heater runs of this model made before are off by that order at ignition.
+- **The undershoot itself is still there, and it flatters the model.** With every integral taken at the nodes no node
+  falls below the bath, but the covered cables are all normal after 17.1 ms instead of 15.5, and 14.5 ms after firing
+  342 m are normal against 521 m with the undershoot and 522 m in the full model. Part of the agreement with the full
+  model is this error. To be changed with the calibration at 1.9 K, not alone.
 - Two faults of the field step were in the way first and are corrected: see `docs/user/KNOWN_ISSUES.md`,
   "A magnet at constant current on its crowbar".
 

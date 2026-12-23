@@ -338,7 +338,9 @@ class Lines:
                from solutions on different meshes and sees their differences: with equal tolerances every change
                of mesh looked like a time error of 3 to 5 tolerances and half the steps were rejected
     p_max      the highest degree (1: h only);  h_min: no element shorter than this;  coarsen: see the module
-    T_floor    the laws are evaluated at max(T, T_floor): a first-order element may undershoot ahead of a steep rise"""
+    T_floor    the laws are evaluated at max(T, T_floor): a first-order element may undershoot ahead of a steep rise.
+               Below it the enthalpy goes on along its tangent and the other laws are constant, so that the
+               residual and Newton's matrix belong together there (``_heat``)"""
 
     def __init__(self, n_lines, z0, z1, enthalpy, conduct, couplings=(), source=None, links=(), T_ref=0.0, atol=1e-2, rtol=1e-2, p_max=6, h_min=0.0,
                  coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0, blocks=None, moving=False, T_heat=None, T_cap=10.0):  # fmt: skip
@@ -398,7 +400,7 @@ class Lines:
 
     def heat(self, st):
         """J: the integral of the enthalpy over all lines."""
-        return float(self.integrate(st, lambda z, T, ln: self.enthalpy(self._clip(T), ln)[0]).sum())
+        return float(self.integrate(st, lambda z, T, ln: self._heat(T, ln)[0]).sum())
 
     def integrate(self, st, f, lines=None):
         """Per line: the integral over z of f(z, T, line) (arrays (pieces, points)); ``lines``: a mask of the lines wanted."""
@@ -429,6 +431,14 @@ class Lines:
 
     def _clip(self, T):
         return np.maximum(T, self.T_floor)
+
+    def _heat(self, T, ln):
+        """(H, c) at any T: the law's down to the floor, along its tangent below. Held constant below the floor, with
+        the capacity still in Newton's matrix, the enthalpy gave a node that undershot nothing to hold it and an
+        iteration that gained 8 % a time: the step was cut until it stood at a microsecond."""
+        Tc = self._clip(T)
+        H, c = self.enthalpy(Tc, ln)
+        return H + c * (T - Tc), c
 
     # -- quadrature: everything that does not depend on the solution, per mesh
     # -- the moving frame: maps between an old solution's coordinate x and the present one
@@ -478,7 +488,7 @@ class Lines:
                 g, w = leggauss(int(max(p, mo.p.max())) + 2)
                 x = 0.5 * (xa[sl] + xb[sl])[:, None] + 0.5 * (xb[sl] - xa[sl])[:, None] * g
                 lb = np.broadcast_to(ln[sl][:, None], x.shape)
-                H = self.enthalpy(self._clip(mo.eval(co, lb, x, inside=np.broadcast_to(0.5 * (xa[sl] + xb[sl])[:, None], x.shape))), lb)[0]
+                H = self._heat(mo.eval(co, lb, x, inside=np.broadcast_to(0.5 * (xa[sl] + xb[sl])[:, None], x.shape)), lb)[0]
                 d, N, _ = mesh.basis(np.repeat(e[sl], len(g)), self._fwd(chain, lb.ravel(), x.ravel()), int(p))
                 np.add.at(F, d, ((0.5 * (xb[sl] - xa[sl])[:, None] * w * H).ravel() * (a / dt))[:, None] * N)
         return F
@@ -556,11 +566,13 @@ class Lines:
             dT = np.einsum("sqm,sm->sq", q["dN"], cd)
             ln = np.broadcast_to(q["line"][:, None], T.shape)
             Tc = self._clip(T)
-            H, c = self.enthalpy(Tc, ln)
+            above = T >= Tc  # below the floor the laws other than the enthalpy are constant: no slope
+            H, c = self._heat(T, ln)
             f = alpha[0] * H / dt  # the old solutions' part is the vector Fold of the terms
             m = alpha[0] * c / dt
             if self.source is not None:
                 s, ds = self.source(t, q["z"], Tc, ln)
+                ds = ds * above
                 # For the reference (split) a source that GROWS with the temperature is left out of the operator. The
                 # reference has the capacity over the solution's time scale, not the step's; where the source
                 # outruns that capacity (a thermal runaway) the operator has no equilibrium to describe, turns
@@ -568,7 +580,7 @@ class Lines:
                 f, m = f - s, m - (np.minimum(ds, 0.0) if split else ds)
             kap = self.conduct(Tc, ln)
             eps = 1e-6 * np.maximum(np.abs(Tc), 1.0)
-            dkap = (self.conduct(Tc + eps, ln) - kap) / eps
+            dkap = (self.conduct(Tc + eps, ln) - kap) / eps * above
             adv = q["w"] * q["wadv"] if "wadv" in q else 0.0  # the frame's motion: int w H dpsi/dz
             np.add.at(R, q["d"], np.einsum("sq,sqm->sm", q["w"] * f, q["N"]) + np.einsum("sq,sqm->sm", q["w"] * kap * dT + adv * H, q["dN"]))
             Je = _line_blocks(q["w"] * m, q["w"] * kap, q["w"] * dkap * dT + adv * c, q["N"], q["dN"])
@@ -593,6 +605,7 @@ class Lines:
                 Tp = Tc.copy()
                 Tp[:, c] += eps
                 dflux[:, :, :, c] = np.einsum("sqab,sqb->sqa", G(Tp, jq).reshape(s, nq, k, k) - Gv, Tn) / eps.reshape(s, nq, 1)
+            dflux *= (Tn >= Tc.reshape(s, nq, k))[:, :, None, :]
             np.add.at(R, q["d"], np.einsum("sq,sqa,sqam->sam", q["w"], flux, q["N"]))
             Je = _coupling_blocks(q["w"], Gv + dflux, q["N"])
             dd = q["d"].reshape(s, k * m)
@@ -604,7 +617,8 @@ class Lines:
             Ti, Tj = np.maximum(coef[i], self.T_floor), np.maximum(coef[j], self.T_floor)
             gv = np.asarray(g(Ti, Tj), float)
             eps = 1e-6 * np.maximum(np.abs(Ti), 1.0)
-            dgi, dgj = (np.asarray(g(Ti + eps, Tj), float) - gv) / eps, (np.asarray(g(Ti, Tj + eps), float) - gv) / eps
+            dgi = (np.asarray(g(Ti + eps, Tj), float) - gv) / eps * (coef[i] >= Ti)
+            dgj = (np.asarray(g(Ti, Tj + eps), float) - gv) / eps * (coef[j] >= Tj)
             f = gv * (coef[i] - coef[j])
             np.add.at(R, i, f)
             np.add.at(R, j, -f)
@@ -1067,7 +1081,7 @@ class Lines:
         ratio = err / (self.atol + self.rtol * np.abs(ys[0] - self.T_ref))
         if self.T_heat is None:
             return float(ratio.max())
-        H, c = self.enthalpy(self._clip(ys[0]), mesh.lv)
+        H, c = self._heat(ys[0], mesh.lv)
         H0 = self.enthalpy(np.full(mesh.nv, float(self.T_ref)), mesh.lv)[0]
         H1 = self.enthalpy(np.full(mesh.nv, float(self.T_heat)), mesh.lv)[0]
         heat = err * c / np.maximum(self.rtol * (np.abs(H - H0) + (H1 - H0)), 1e-300)
