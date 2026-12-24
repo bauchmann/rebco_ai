@@ -404,6 +404,12 @@ currents, normal length in m and resistance in mohm at the time after firing):
 
 Within 4 % from 12.5 ms on. With the constant 0.65 and 19 nodes it was within 6 % (550 m at 14.5 ms).
 
+**The whole discharge** of the same case hardly depends on all this: every cable normal at 173 ms, half the current at
+259 ms, 29.6 MIITs (before the change 173 ms, 260 ms, 29.7). What the ignition gains or loses in the first
+milliseconds is small against the time the uncovered cables take. The model's own hot spot is the covered cable that
+turned normal first: 162 K. It is hotter than a cable of the inner layer at the peak field with the same MIITs (121 K)
+because it has less copper: quote the hot spot per conductor, not from the MIITs of the inner one alone.
+
 **Case B of section 6b again** (invented coil, heaters uniform along z, factor 0.65): at the nodes, 10 / 20 / 30 segments: 12.68 / 12.73 /
 12.77 MIITs against 12.61 of the full model; the current is within 32 / 56 / 75 A of it, the resistance at 60 ms 1.61 / 1.60 /
 1.57 against 1.66 mohm. With the constant factor the fronts are slow where the temperature ahead has risen; not recalibrated.
