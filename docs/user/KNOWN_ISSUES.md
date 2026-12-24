@@ -4071,8 +4071,8 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   the self term on an edge that ends on the axis (1.3e-4 off, which shifted the state of a ball by 1.5e-5).
   Results with a yoke that stays a few edge lengths from the axis and from the conductor agree to 1e-8.
 - **A sheet inside the iron is refused.** The research code computed such a model and returned numbers.
-- **`IronMesh.from_gmsh` is not tested here** (no gmsh in the test environment); it is the research code's
-  reader unchanged.
+- **gmsh is held below 5** (extras `mesh` and `dev`): 5.0 (2026-12-18) is AGPL-3.0-or-later where 4.15 is
+  GPL-2.0-or-later, and nothing here has been run with it.
 - **`energy_total` is not meaningful with an applied field**, whose sources are outside the model.
 - **Circuits with iron** (`run_circuit` with an `iron=` model) are covered by one consistency test only.
 - **Speed with iron is the research code's algorithm**: one sparse factorisation of the coupled FEM-BEM matrix

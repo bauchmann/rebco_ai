@@ -1090,6 +1090,12 @@ used, because that has always been a problem in Roxy, that you depended on the r
   dipole because of a 0.2 % contraction.
 - **Decided here, for the owner to overrule:** mirrored lines are mirrored geometrically; meshed air (BHair) is left to the
   boundary elements; macros of m4 other than include() are refused.
+- **Addendum 2026-12-24: gmsh is the standard mesher and part of the test environment.** The owner, on tests with a yoke
+  that CI skipped because its image has no gmsh: "is gmsh your standard way of producing 2D and 3D meshes? if so, add
+  it". It is, for iron outlines in 2D; volumes come as nodes and tetrahedra from outside. gmsh is now in the `dev` extra,
+  and CI imports it as a step of its own, so that its absence fails and is not a skipped test. **Taken by the session,
+  for the owner to overrule:** below version 5, because 5.0 (2026-12-18) moved from GPL-2.0-or-later to
+  AGPL-3.0-or-later.
 
 ## D61. LTS dynamic effects: one coupled Newton solve over strands, with the yoke in it (2026-12-18, B. Auchmann)
 

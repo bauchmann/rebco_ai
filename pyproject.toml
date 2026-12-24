@@ -22,9 +22,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "openpyxl>=3.1", "roxie-api>=0.4.6"]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff>=0.6", "openpyxl>=3.1", "roxie-api>=0.4.6", "gmsh>=4.15,<5"]
 fit = ["openpyxl>=3.1"]  # reading the RRI workbooks, to fit new Ic laws
-mesh = ["gmsh"]
+# gmsh is the standard mesher (D60, addendum 2026-12-24). Below 5: gmsh 5.0 changed its licence from GPL-2.0-or-later
+# to AGPL-3.0-or-later, and nothing here has been run with it
+mesh = ["gmsh>=4.15,<5"]
 roxie = ["roxie-api>=0.4.6"]  # reading ROXIE input files (rebco_ai.roxie, D58)
 cholmod = ["cholespy>=2.2"]  # CHOLMOD for sparse SPD factorisations (linalg.factor, D40); SuperLU without it
 # The in-process binding of Project-Rat's MLFMM (ext/rat, DECISIONS D34 point 4) is not part of the wheel: it is

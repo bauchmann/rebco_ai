@@ -576,6 +576,28 @@ def test_structured_meshes():
     assert len(axi_ball_mesh(0.3, 4, 8, half=True).dir_nodes) == 4
 
 
+def test_a_yoke_meshed_with_gmsh():
+    """The HTS14 benchmark's quarter yoke drawn and meshed by gmsh and read by ``IronMesh.from_gmsh``. No node numbers
+    or counts: they change with gmsh's version (4.15.2 makes 1198 nodes, the shipped mesh has 1200)."""
+    pytest.importorskip("gmsh")
+    from rebco_ai.benchmarks import hts14
+
+    me, Y = hts14.yoke_mesh_gmsh(), hts14.YOKE
+    r, height = Y["rounding"], Y["cut_top"] - Y["cut_bottom"]
+    X = me.p[me.tri]
+    d1, d2 = X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]
+    area = 0.5 * np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]).sum()
+    length = np.linalg.norm(me.p[me.iface[:, 1]] - me.p[me.iface[:, 0]], axis=1).sum()
+    # chords of 16 mm on the arc of 350 mm and of 4 mm on the corners of 10 mm: 3.4e-4 and 2.9e-4 short
+    assert area == pytest.approx(np.pi * Y["R"] ** 2 / 4 - Y["cut_x"] * height + 2 * (1 - np.pi / 4) * r**2, rel=5e-4)
+    assert length == pytest.approx(np.pi * Y["R"] / 2 + 2 * (Y["cut_x"] - r) + height - 2 * r + np.pi * r, rel=5e-4)
+    on_axis = np.abs(me.p).min(axis=1) < 1e-12
+    np.testing.assert_array_equal(np.sort(np.unique(me.dir_nodes)), np.flatnonzero(on_axis))
+    mid = 0.5 * (me.p[me.iface[:, 0]] + me.p[me.iface[:, 1]])
+    outer = np.hypot(*mid.T) > 0.9 * Y["R"]
+    assert np.all(np.einsum("ij,ij->i", me.n, mid)[outer] < 0.0)  # normals point from the air into the iron
+
+
 def test_run_report_describes_the_iron(tmp_path):
     m = quarter_model()
     with RunReport("iron_test", purpose="sheets in a saturating shell", path=tmp_path / "iron.html") as rep:

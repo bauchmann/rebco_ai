@@ -1052,7 +1052,7 @@ A pair that does not match warns. The load line is straight: with saturating iro
 
 ### Its yoke, from the .iron file
 
-Needs gmsh too (extra `mesh`). Files included with `include()` are looked for beside the file that names them.
+Needs gmsh too (extra `mesh`; also in `dev`). Files included with `include()` are looked for beside the file that names them.
 
 ```python
 magnet = coil.with_iron("magnet.iron", "roxie.bhdata", h=5e-3, per_element=4)

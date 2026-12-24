@@ -192,7 +192,7 @@ def test_the_yoke_unfolded_across_a_symmetry_line():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
-        kw = dict(h=6e-3, per_element=4, half_circles="in")
+        kw = dict(h=20e-3, per_element=2, half_circles="in")  # coarse: the folded model on the same mesh is the reference
         m, u = coil.with_iron(DATA / "yoke.iron", DATA / "yoke.bhdata", **kw), coil.with_iron(DATA / "yoke.iron", DATA / "yoke.bhdata", unfold="y", **kw)
     assert coil.iron_options["mirror_y"] and len(u.turns) == 2 * len(m.turns)
     mid = np.array([t.to_global(0.5 * t.cable.width, 0.0) for t in u.turns])
