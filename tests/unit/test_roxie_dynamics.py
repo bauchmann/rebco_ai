@@ -100,7 +100,10 @@ def test_fewer_points_than_strands_keep_losses_and_inductance(coil):
 def test_few_points_per_cable_in_a_fast_transient(coil):
     """A ramp in 20 ms with an interfilament time constant of 2 ms, second order, 40 steps: where the points of a
     reduced model acted on each other as point dipoles, 1 x 4 points per cable blew up in a discharge through a
-    resistor (Newton fails near step 38; kept here as the reason for the cells; the current is every strand's to 3e-4). As uniformly magnetised cells they run, and the interfilament loss is that of
+    resistor, kept here as the reason for the cells: the current grows about sixfold a step, 5 kA to 5.4 MA in 12
+    steps, the same to 2e-7 when the start is changed by as much. (Newton gives up near step 38, at 1e25 A, but when is
+    round-off's choice: a CI runner went through all 40 steps, so the growth is asked for and not the failure.) As
+    uniformly magnetised cells they run: the current is every strand's to 3e-4, and the interfilament loss that of
     every strand within 2 % for 1 x 4 (1.3 % measured) and 6 % for 1 x 2 points (5.4 %). A quadrant of cells with
     its images is the whole coil of cells (1e-6: the dense solves), which is the test of the mirrored cells."""
     quad, im = _symmetric_part(coil)
@@ -114,10 +117,9 @@ def test_few_points_per_cable_in_a_fast_transient(coil):
     assert abs(4 * E[(1, 4)] / whole - 1) < 1e-6
     from rebco_ai.em2d.strands import Circuit
 
-    dump = lambda **kw: coil.dynamics(Circuit(2.0, R=0.05, I_start=5000.0), strands=(1, 4), tau=2e-3, **kw).run(ts, order=2)[-1]
-    assert abs(dump()["I"] / 3130.0 - 1) < 1e-3  # every strand: 3129.998 A (20 s, not run here)
-    with pytest.raises(RuntimeError):
-        dump(cells=False)
+    dump = lambda **kw: coil.dynamics(Circuit(2.0, R=0.05, I_start=5000.0), strands=(1, 4), tau=2e-3, **kw)
+    assert abs(dump().run(ts, order=2)[-1]["I"] / 3130.0 - 1) < 1e-3  # every strand: 3129.998 A (20 s, not run here)
+    assert dump(cells=False).run(ts[:13], order=2)[-1]["I"] > 100 * 5000.0  # 1074 times measured
 
 
 def test_network_with_the_field_model():
