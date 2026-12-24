@@ -338,12 +338,19 @@ class Lines:
                from solutions on different meshes and sees their differences: with equal tolerances every change
                of mesh looked like a time error of 3 to 5 tolerances and half the steps were rejected
     p_max      the highest degree (1: h only);  h_min: no element shorter than this;  coarsen: see the module
+    nodal      True: on first-order elements every integral is taken at the elements' ends (the trapezoid rule: the
+               capacity, the couplings and the sources are lumped at the nodes). For lines that share ONE FIXED mesh
+               that is coarse against what happens on it: the consistent capacity lets a node beside a steep rise fall
+               below its surroundings (from 1.9 K to below 0 K beside a heated section, on elements of 0.1 m), which
+               this rule does not. A node then holds half of each element beside it, so a source that ends at a node
+               also heats the half element behind the end: put a short element there. Not with ``moving``, and the
+               steps must be taken with ``adapt=False``: between different meshes the rule does not conserve the heat
     T_floor    the laws are evaluated at max(T, T_floor): a first-order element may undershoot ahead of a steep rise.
                Below it the enthalpy goes on along its tangent and the other laws are constant, so that the
                residual and Newton's matrix belong together there (``_heat``)"""
 
     def __init__(self, n_lines, z0, z1, enthalpy, conduct, couplings=(), source=None, links=(), T_ref=0.0, atol=1e-2, rtol=1e-2, p_max=6, h_min=0.0,
-                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0, blocks=None, moving=False, T_heat=None, T_cap=10.0):  # fmt: skip
+                 coarsen=0.1, space=0.2, T_floor=-np.inf, newton_tol=1e-6, max_newton=12, max_passes=8, z_uniform=False, leap=0, eager=1.0, redo=1.0, blocks=None, moving=False, T_heat=None, T_cap=10.0, nodal=False):  # fmt: skip
         self.n_lines, self.z0, self.z1 = int(n_lines), float(z0), float(z1)
         self.enthalpy, self.conduct, self.source = enthalpy, conduct, source
         self.links = [(np.atleast_1d(np.asarray(la, int)), np.atleast_1d(np.asarray(ea, int)), np.atleast_1d(np.asarray(lb, int)), np.atleast_1d(np.asarray(eb, int)), g) for la, ea, lb, eb, g in links]
@@ -354,7 +361,9 @@ class Lines:
         self.newton_tol, self.max_newton, self.max_passes = newton_tol, max_newton, max_passes
         self.stats = dict(steps=0, solves=0, newton=0, passes=0, rejected=0)
         self.gmres_rtol = 1e-9
-        self.moving = bool(moving)
+        self.moving, self.nodal = bool(moving), bool(nodal)
+        if self.nodal and self.moving:
+            raise ValueError("nodal: a fixed mesh in the fixed frame only (moving=False)")
         self.T_heat, self.T_cap = T_heat, float(T_cap)
         self.blocks = None if blocks is None else np.asarray(blocks, int).copy()
         if self.blocks is not None and self.links:  # lines whose ends are linked are solved together: a link is as strong as the line
@@ -440,7 +449,10 @@ class Lines:
         H, c = self.enthalpy(Tc, ln)
         return H + c * (T - Tc), c
 
-    # -- quadrature: everything that does not depend on the solution, per mesh
+    def _rule(self, p):
+        """The points and weights on (-1, 1) for an element of degree p."""
+        return (np.array([-1.0, 1.0]), np.array([1.0, 1.0])) if self.nodal and p == 1 else leggauss(int(p) + 2)
+
     # -- the moving frame: maps between an old solution's coordinate x and the present one
     @staticmethod
     def _fwd(chain, line, x):
@@ -485,7 +497,7 @@ class Lines:
             e = mesh.locate(ln, self._fwd(chain, ln, 0.5 * (xa + xb)))
             for p in np.unique(mesh.p[e]):
                 sl = np.flatnonzero(mesh.p[e] == p)
-                g, w = leggauss(int(max(p, mo.p.max())) + 2)
+                g, w = self._rule(max(p, mo.p.max()))
                 x = 0.5 * (xa[sl] + xb[sl])[:, None] + 0.5 * (xb[sl] - xa[sl])[:, None] * g
                 lb = np.broadcast_to(ln[sl][:, None], x.shape)
                 H = self._heat(mo.eval(co, lb, x, inside=np.broadcast_to(0.5 * (xa[sl] + xb[sl])[:, None], x.shape)), lb)[0]
@@ -509,11 +521,13 @@ class Lines:
         out = []
         for p in np.unique(mesh.p[e]):
             s = np.flatnonzero(mesh.p[e] == p)
-            x, w = leggauss(int(p) + 2)
+            x, w = self._rule(p)
             z = 0.5 * (za[s] + zb[s])[:, None] + 0.5 * (zb[s] - za[s])[:, None] * x
             es = np.repeat(e[s], len(x))
             d, N, dN = mesh.basis(es, z.ravel(), int(p))
             sh = (len(s), len(x), int(p) + 1)
+            if self.nodal and p == 1:  # the source is asked on the element's side of its ends: it may jump there
+                z = z - 0.5e-6 * (zb[s] - za[s])[:, None] * x
             q = dict(line=ln[s], z=z, w=0.5 * (zb[s] - za[s])[:, None] * w, d=d.reshape(sh)[:, 0], N=N.reshape(sh), dN=dN.reshape(sh))
             if moved:
                 lb = np.broadcast_to(ln[s][:, None], z.shape)
@@ -544,7 +558,7 @@ class Lines:
             P = mesh.p[el].max(axis=1)
             for p in np.unique(P):
                 s = np.flatnonzero(P == p)
-                x, w = leggauss(int(p) + 2)
+                x, w = self._rule(p)
                 z = 0.5 * (za[s] + zb[s])[:, None] + 0.5 * (zb[s] - za[s])[:, None] * x
                 es = np.repeat(el[s][:, None, :], len(x), axis=1)  # (s, q, k)
                 d, N, _ = mesh.basis(es.ravel(), np.repeat(z[:, :, None], k, axis=2).ravel(), int(p))
@@ -1005,6 +1019,8 @@ class Lines:
         space is changed until no candidate exceeds the tolerance. The new state has ``lte``: the time
         discretisation's local error over the tolerance (nan until there are enough steps behind), and ``space``:
         the largest error estimate in space over its tolerance, of the last pass that estimated."""
+        if self.nodal and adapt:
+            raise ValueError("nodal: a fixed mesh only (adapt=False)")
         dt = float(t1) - st["t"]
         hist = st["hist"]
         sh = guess[2] if guess is not None else (self._shift(st, dt) if self.moving else None)

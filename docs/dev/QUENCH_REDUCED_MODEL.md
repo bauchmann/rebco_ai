@@ -340,7 +340,7 @@ resistance and its temperature follows from the current alone.
 - **The undershoot itself is still there, and it flatters the model.** With every integral taken at the nodes no node
   falls below the bath, but the covered cables are all normal after 17.1 ms instead of 15.5, and 14.5 ms after firing
   342 m are normal against 521 m with the undershoot and 522 m in the full model. Part of the agreement with the full
-  model is this error. To be changed with the calibration at 1.9 K, not alone.
+  model is this error. To be changed with the calibration at 1.9 K, not alone. **Done 2026-12-24: section 6e.**
 - Two faults of the field step were in the way first and are corrected: see `docs/user/KNOWN_ISSUES.md`,
   "A magnet at constant current on its crowbar".
 
@@ -348,6 +348,68 @@ resistance and its temperature follows from the current alone.
 cross-section, coloured by temperature or normal share along z; the strips on the faces they cover, heated sections
 by temperature, plated stretches in copper; time slider and movie, a cut at any z, the length drawn compressed, the
 elements, and current, hot spot, resistive voltage, resistance and normal length as curves. Own WebGL, no library.
+
+## 6e. The integrals at the nodes, the mesh that needs, and the calibration at 1.9 K (2026-12-24)
+
+**What was wrong before.** Two errors of the coarse mesh that partly cancelled. With Gauss points the nodes beside a
+heated section fell below the bath (to -5.7 K at 1.9 K) and the heated nodes were too warm for it: early. And a section
+of 0.12 m beside elements of 0.1 m is not resolved at all: late. The scatter of section 6d ("not monotone in the
+mesh", up to 15 %) was these two, not where the nodes fall. Section 6d's conclusion that the undershoot fix "delays
+ignition" was right about the 6-node mesh and wrong as a statement about the model.
+
+**Now**: `Lines(nodal=True)`, used by `QuenchFronts`: on first-order elements every integral at the elements' ends (an
+extension of `Lines`' quadrature, no new solver). No node falls below the bath. A node at a section's end then warms
+half of the cold element beside it as well, so that element must be short: the default mesh has no element longer
+than a quarter of the shortest heated section (`segments=None`).
+
+Invented coil, one period of the pattern, against `QuenchAlong` (section 6d; its first cable at 9.5 to 10 ms):
+
+| nodes on 0.52 m | first cable (ms) | normal length (m) at 12 / 14 / 16 / 20 ms |
+|---|---|---|
+| full model | 9.5 to 10 | 1.45 / 2.37 / 3.28 / 5.09 |
+| 6, Gauss points (before) | 11.5 | 1.63 / 2.77 / 3.51 / 5.20 (lowest temperature -1.6 K) |
+| 6, at the nodes | 12.5 | 0 / 2.20 / 2.78 / 4.41 |
+| 11 | 10.0 | 1.94 / 2.81 / 3.74 / 5.20 |
+| 19 | 10.0 | 1.49 / 2.36 / 3.21 / 4.93 |
+| 20 (the default) | 10.0 | 1.57 / 2.63 / 3.28 / 4.97 |
+| 35 | 10.0 | 1.52 / 2.37 / 3.27 / 4.93 |
+
+A short element on the outside of each end only (5 to 40 mm, the rest coarse) helps the ignition and not what follows
+(4 % short to 28 % long at 16 ms): the fronts leave the short element at once and the smear is as long as the longest element.
+
+**Calibration at 1.9 K, on small runs of the full model** (the dipole's coil without its yoke, constant current):
+
+- *The delay under the heater needs no factor.* Uniform along z, 3 lumps against `QuenchAlong` with 6 elements through
+  the insulation: 8 covered cables, 11.85 and 6 kA, delays of 10 to 18 ms, all equal to one step of the 0.25 ms grid. (With 12
+  elements the full model is 0.25 to 0.5 ms later, with 6 lumps the reduced one is 0.5 to 1 ms later: both are 2 to 4 % early.)
+- *The front speed factor is not a constant.* 24 runs (6, 9, 11.85 kA; two cables of each layer, 0.9 to 7.0 T; 0 and 30
+  W/m of heat input, which brings the temperature ahead to 3.5 to 5.3 K): 0.42 to 0.77. It rises with the current and
+  with the temperature ahead, which the formula does not carry strongly enough. **f = 0.500 - 0.027 T_cs + 0.71 T_ahead / T_s**
+  (T_s the mean of current-sharing and critical temperature) fits all to 3.6 % rms, 7 % worst; with a current, a
+  cable or the heat input left out of the fit, those runs are predicted to 4.7, 4.1 and 5.2 % rms. A constant: 20 %
+  rms, 46 % worst. In the inputs current or field in place of T_cs the fit is as good and does not extrapolate in the heat
+  input (19 to 43 %). The coefficients are this conductor's; the inputs are clipped to the range of the runs.
+
+**Against the full model, which the calibration did not see** (the dipole in its yoke, one period, all cable eddy
+currents, normal length in m and resistance in mohm at the time after firing):
+
+| ms | full | 6 nodes, Gauss (before) | 6 nodes, at the nodes | 20 nodes, calibrated | 35 nodes, calibrated |
+|---|---|---|---|---|---|
+| first / all 16 covered cables normal | 9.0 to 9.5 / 12.5 | 11.7 / 15.5 | 12.5 / 16.5 | 9.5 / 13.0 | 9.5 / 12.5 |
+| 12.5 | 292, 6.7 | 221, 4.3 | 51, 0.5 | 285, 6.8 | 300, 7.1 |
+| 14.5 | 522, 12.4 | 521, 12.4 | 341, 7.3 | 503, 12.1 | 527, 12.7 |
+| 17.5 | 814, 19.6 | 837, 20.1 | 686, 16.5 | 811, 19.7 | 822, 19.9 |
+| 20.5 | 1014, 25.1 | 1062, 26.5 | 893, 21.8 | 1005, 25.1 | - |
+| 23.5 | 1076, 27.8 | 1076, 27.9 | 1069, 27.1 | 1073, 27.8 | - |
+
+Within 4 % from 12.5 ms on. With the constant 0.65 and 19 nodes it was within 6 % (550 m at 14.5 ms).
+
+**Case B of section 6b again** (invented coil, heaters uniform along z, factor 0.65): at the nodes, 10 / 20 / 30 segments: 12.68 / 12.73 /
+12.77 MIITs against 12.61 of the full model; the current is within 32 / 56 / 75 A of it, the resistance at 60 ms 1.61 / 1.60 /
+1.57 against 1.66 mohm. With the constant factor the fronts are slow where the temperature ahead has risen; not recalibrated.
+
+**Not covered.** Another conductor, or heat input beyond the runs' range; the factor in the late discharge, where the
+current is below 6 kA (clipped); fronts under a heater, whose surroundings warm while they run. No measurement yet.
 
 ## 7. Against the rule "no parallel algorithm"
 

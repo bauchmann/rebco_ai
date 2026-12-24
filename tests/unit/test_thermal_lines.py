@@ -2,6 +2,7 @@
 and raising the degree, heat conservation, lines with different meshes."""
 
 import numpy as np
+import pytest
 
 from rebco_ai.thermal.lines import LineMesh, Lines, shapes
 
@@ -221,3 +222,35 @@ def test_newtons_matrix_belongs_to_the_residual_below_the_floor():
             e = h * (np.arange(mesh.ndof) == k)
             D[:, k] = (L._assemble(mesh, coef + e, 0.0, dt, alpha, terms)[0] - L._assemble(mesh, coef - e, 0.0, dt, alpha, terms)[0]) / (2 * h)
         assert (coef[: mesh.nv] < 1.0).any() and (coef[: mesh.nv] > 1.0).any() and np.abs(J - D).max() < 1e-5 * np.abs(D).max()
+
+
+def test_integrals_at_the_nodes_do_not_undershoot():
+    """Two coupled lines at 1.9 K with the capacity of a metal there (T + T^3), first-order elements of 0.1 m, one
+    line heated over the middle 0.12 m only (the ends of the source are nodes): 20 steps of implicit Euler.
+
+    - With the integrals at the nodes no node is below 1.9 K at any time (1e-6 K: Newton's tolerance). With Gauss points the nodes beside the
+      heated section fall far below it (measured: to -0.43 K): that is what the rule is for, and the test would say
+      so if the case stopped showing it.
+    - The heat found is the heat put in with either rule (1e-9: the source is constant and jumps at nodes).
+    - A mesh that changes, or a moving frame, is refused: the rule does not conserve the heat between meshes."""
+    one = np.array([[1.0, -1.0], [-1.0, 1.0]])
+    z = np.array([0.0, 0.1, 0.2, 0.32, 0.42, 0.52])
+    n = len(z) - 1
+    mesh = LineMesh(np.repeat([0, 1], n), np.tile(z[:-1], 2), np.tile(z[1:], 2), np.ones(2 * n, int), np.zeros(2 * n, int), np.zeros(2 * n, int), 2, 0.0, 0.52)
+    q = lambda t, z, T, ln: (np.where((ln == 0) & (z > 0.2) & (z < 0.32), 20.0, 0.0), np.zeros(np.shape(T)))
+    low = {}
+    for nodal in (True, False):
+        L = Lines(2, 0.0, 0.52, lambda T, ln: (1e-3 * (T**2 / 2 + T**4 / 4), 1e-3 * (T + T**3)), lambda T, ln: np.full(np.shape(T), 1e-5), [(np.array([[0, 1]]), lambda Tn, j: np.full((len(Tn), 1, 1), 0.02) * one)],
+                  source=q, T_ref=1.9, T_floor=0.95, nodal=nodal)  # fmt: skip
+        st = L.start(1.9, mesh=mesh)
+        H0, low[nodal] = L.heat(st), np.inf
+        for k in range(1, 21):
+            st = L.step(st, 5e-4 * k, order=1, adapt=False)
+            low[nodal] = min(low[nodal], st["coef"].min())
+        assert abs((L.heat(st) - H0) / (20.0 * 0.12 * 0.01) - 1) < 1e-9 and st["coef"].max() > 4.0
+    assert low[True] > 1.9 - 1e-6 and low[False] < 1.0, low
+    L = Lines(2, 0.0, 0.52, lambda T, ln: (T, np.ones(np.shape(T))), lambda T, ln: np.ones(np.shape(T)), nodal=True)
+    with pytest.raises(ValueError, match="adapt=False"):
+        L.step(L.start(1.9, mesh=mesh), 1e-3)
+    with pytest.raises(ValueError, match="moving=False"):
+        Lines(1, 0.0, 1.0, lambda T, ln: (T, 1.0), lambda T, ln: 1.0, nodal=True, moving=True)

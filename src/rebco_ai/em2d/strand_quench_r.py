@@ -2,8 +2,8 @@
 mesh along z, with the quench fronts tracked instead of resolved.
 
 A front along a cable is a few millimetres wide, and resolving it is what the full model spends its unknowns and
-its time steps on. Here every line has the same few linear elements (segments of centimetres to decimetres), and
-each cable carries a list of normal stretches [a, b] whose ends move with a front speed that is given: the
+its time steps on. Here every line has the same few linear elements (segments of centimetres to decimetres),
+integrated at their ends so that no temperature undershoots, and each cable carries a list of normal stretches [a, b] whose ends move with a front speed that is given: the
 adiabatic formula times a factor, which is what small runs of the full model calibrate. Inside a stretch the
 conductor's heat is that of the normal state whatever the coarse temperature says; outside it is the
 current-sharing heat at the coarse temperature, so a segment that is warmed to current sharing through the
@@ -28,13 +28,17 @@ class QuenchFronts(QuenchAlong):
 
     segments      elements along a half-turn (all lines; linear, fixed). Under heaters with a ``pattern`` the ends
                   of the heated sections are nodes as well, on every line, and what lies between them is cut into
-                  elements no longer than a half-turn over ``segments``: a heated section then quenches as a whole
-                  and starts fronts into the plated stretches on both sides
+                  elements no longer than a half-turn over ``segments``. None (the default): elements no longer than
+                  an eighth of the half-turn and a quarter of the shortest heated section. The integrals are taken at
+                  the nodes (``Lines(nodal=True)``), so the node at a section's end also has to warm half of the cold
+                  element beside it: with that element as long as the section a dipole's cables turned normal 3 to 4 ms
+                  late, with a quarter of it at the full model's time (QUENCH_REDUCED_MODEL.md 6e)
     speed_factor  the front speed over the adiabatic formula's: a number, or callable(dict(cable, I, B, T_ahead,
                   T_cs, T_c, loss)) -> array, the arrays per front (cable: of the heat model; I: A in the cable; B: T,
                   the cable's mean; T_ahead: K three segments ahead of the front, beyond its own heat; loss: W/m of heat input from the field
                   model and ``extra_loss``). Calibrate it with small runs of ``QuenchAlong`` on the same conductor
-                  (0.55 to 0.76 on the invented coil of the tests; QUENCH_REDUCED_MODEL.md 3b).
+                  (0.55 to 0.76 on the invented coil of the tests, QUENCH_REDUCED_MODEL.md 3b; 0.42 to 0.77 on a
+                  dipole at 1.9 K, rising with the current and with T_ahead: 6e has a form that fits it to 4 %)
     smear         m over which a front's step in the heat is spread so that the coarse quadrature sees it (default:
                   a segment); the normal length is kept exactly
     lumps         None: the cross-section of ``QuenchAlong`` (four lines per cable, ``n_layer`` elements through the
@@ -61,10 +65,12 @@ class QuenchFronts(QuenchAlong):
     (K per cable: the adiabatic temperature of the place that turned normal first, from the cable's own heat since
     then; NaN before). The coarse temperature of a segment is its mean and is below the hot spot."""
 
-    def __init__(self, sd, segments=8, speed_factor=1.0, smear=None, lumps=None, conductance_factor=1.0, **kw):
-        lines = dict(kw.pop("lines", None) or {}, moving=False)
+    def __init__(self, sd, segments=None, speed_factor=1.0, smear=None, lumps=None, conductance_factor=1.0, **kw):
+        lines = {"nodal": True, **(kw.pop("lines", None) or {}), "moving": False}
         self.lumps, self.conductance_factor = None if lumps is None else int(lumps), conductance_factor
         super().__init__(sd, **dict(kw, lines=lines))
+        if segments is None:
+            segments = max(8, *(int(np.ceil(4.0 * self.turn_length / pat[0] - 1e-9)) for pat in self._pattern if pat is not None), 0)
         self.segments, self.speed_factor = int(segments), speed_factor
         self._adapt_z = False
         L, z = self.turn_length, [np.array([0.0, self.turn_length])]

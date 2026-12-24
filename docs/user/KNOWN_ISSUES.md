@@ -16,10 +16,12 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   step of a test): Gauss points do not see a jump inside an element, and dyadic cuts only approach it. Put the
   jump on a breakpoint of the starting mesh.
 - **First-order elements with a consistent capacity can undershoot** ahead of a steep rise: about 1 % of the
-  rise in the tests, where the mesh adapts, but far more on the fixed 0.1 m segments of `QuenchFronts`: beside a
-  heated section at 1.9 K, nodes fell to 1 K and some to -5.7 K, and the heated ones are too warm for it, so a section
-  ignites too early (all covered cables of a large dipole normal after 15.5 ms; 17.1 ms with every integral taken at
-  the nodes, which cannot undershoot). Open: to be changed together with the calibration at 1.9 K. Below `T_floor`
+  rise in the tests, where the mesh adapts, but far more on a fixed coarse mesh: beside a heated section at 1.9 K the
+  0.1 m segments of `QuenchFronts` fell to -5.7 K. **Changed 2026-12-24**: `Lines(nodal=True)` takes the integrals at the
+  nodes and does not undershoot; `QuenchFronts` uses it, with elements no longer than a quarter of a heated section
+  by default. If you pass `segments` with a patterned heater, keep to that: with elements as long as the section it
+  turns normal 3 to 4 ms late. Results of `QuenchFronts` with patterned heaters from before have an ignition that
+  depends on the mesh (up to 3 ms, 15 % in normal length). Below `T_floor`
   the enthalpy goes on along its tangent and the other laws are constant (since 2026-12-23; before, the enthalpy was
   constant too while Newton's matrix kept the capacity, and the time step collapsed to a microsecond).
 - **The scheme does not find the mesh with fewest unknowns for a smooth field**: siblings are merged only into
@@ -4367,12 +4369,19 @@ Both stopped the first step of any network model with a yoke whose magnet sits a
 Any earlier run with a diode crowbar and a yoke that did complete is not affected: it had found the same state after
 its first step.
 
-## Quench along the magnet: the time step collapses while heater sections ignite at 1.9 K (open)
+## Quench along the magnet: the time step collapsed while heater sections ignite at 1.9 K (corrected 2026-12-23)
 
-`QuenchFronts` with patterned heaters on an LHC-size dipole at 1.9 K takes steps of a microsecond for the few
-milliseconds in which the covered cables turn normal (`docs/dev/QUENCH_REDUCED_MODEL.md` 6d). The answer is not in
-doubt (the steps are accepted ones), the wall time is: ten minutes for that phase with 9 000 unknowns. Not seen on
-the invented coil at 4.2 K. `StrandQuench` (uniform along the magnet) does not have it.
+`QuenchFronts` with patterned heaters on an LHC-size dipole at 1.9 K took steps of a microsecond for the few
+milliseconds in which the covered cables turn normal: Newton's matrix did not belong to the residual on nodes that
+had undershot below the temperature floor (`docs/dev/QUENCH_REDUCED_MODEL.md` 6d). Corrected; since 2026-12-24 no node
+undershoots in this model.
+
+## Quench fronts: the speed factor is the conductor's, and not a constant (2026-12-24)
+
+`QuenchFronts(speed_factor=)` multiplies an adiabatic formula. On two conductors small runs of `QuenchAlong` gave 0.42
+to 0.77, rising with the current and with the temperature ahead of the front; a constant is up to 50 % off at half the
+nominal current. Give a function (`docs/dev/QUENCH_REDUCED_MODEL.md` 6e has the form that fitted, with its error) and
+calibrate its coefficients on your own conductor. The default of 1 is the bare formula and is too fast.
 
 ## Quench: `E_heaters` of the model along the magnet is per metre of magnet (found 2026-12-20, not changed)
 

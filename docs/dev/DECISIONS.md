@@ -1218,3 +1218,8 @@ Added the same night, on the owner's instruction to go on without stopping for f
   the halves (`IronMesh.merge(weld=True)`); the coil's symmetric part then keeps both sides. Chosen by the session:
   an option of `with_iron`, not a change of the input's symmetry flags by hand, because the mesh of the input's part
   must be mirrored with it.
+- **Addendum 2026-12-24: the reduced quench model's undershoot is corrected together with its calibration at 1.9 K**
+  (proposed by the session, the owner: "ok, start it"). Chosen by the session: the rule is an option of the existing
+  `thermal.lines.Lines` (`nodal=True`), not a second solver; `QuenchFronts` has it on by default, with a default mesh of
+  at most a quarter of a heated section; the speed factor's coefficients for the dipole stay with the private data,
+  the toolkit's documents give the form and its error (`docs/dev/QUENCH_REDUCED_MODEL.md` 6e).
