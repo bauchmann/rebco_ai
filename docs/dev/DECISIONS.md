@@ -1063,3 +1063,28 @@ want clustered post-processing".
   preconditioner: check whether an existing one can be extended or reused, and prefer that. Where a new one is
   really needed, write down (here or in the design note) why the existing ones do not serve and in which situation
   the new one is to be used.
+
+## D60. One code for low- and high-temperature superconductors: the reorganisation is started, in seven steps (2026-12-25, the owner, through the coordinating session)
+
+- **The owner's words, as relayed:** "we have finished work on 2D LTS electrodyanmic simulations, 2D quench, and
+  2+1 D quench. time to refactor the code / folder structure. ... make sure the code base is in one block. no
+  roxie_ai or LTS subfolder. only different conductor and cable types and different physics linked to that."
+  Approved: "Start steps 0 and 1" of the plan below. This is the reorganisation D59 announced and held back.
+- **The plan, in the agreed order.**
+  0. Merge the low-temperature branch (`roxie-lts`) into master with NO file moves, and release.
+  1. One table of all algorithms (`ALGORITHMS.md`): every time stepper, nonlinear solver, linear solver,
+     preconditioner and compression scheme and the switches between them; where it lives, in which situation it is
+     used and why; duplicates marked with what should happen to each. No code changes in this step.
+  2. File moves only. Old import paths are kept, with a warning, for two releases.
+  3. Duplicates removed one at a time, each with its tests and its timing.
+  4. A common conductor interface.
+  5. Documentation.
+  6. The name.
+- **What is started and what is not.** Steps 0 and 1 are. Steps 2 onwards are NOT: no file is moved or renamed yet.
+- **Why this order.** The merge without moves keeps every test and timing comparable with the two branches as they
+  were; the table says what is duplicated before anything is touched; moves and removals are separate so that a
+  change in a result can only come from a removal, never from a move.
+- **Who.** The session that owns master does the merge and the table. The low-temperature session closes its
+  branch and writes its own table (`ALGORITHMS_LTS.md`), which is folded into the one table after the merge.
+- **Side branches.** They are listed with their state (merged, superseded, unmerged work); none is deleted without
+  the owner's word.
