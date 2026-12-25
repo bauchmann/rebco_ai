@@ -9,8 +9,8 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **The field does not vary along the magnet.** The coil heads are straight cable in the cross-section's field
   with the cross-section's neighbours; a lower field there would slow the quench round the head.
 - **Magnetisation and coupling currents see each cable's mean temperature along z**, not the local one.
-- **No helium, no heat along the insulation or along the heater strips; heaters are uniform along z** (the
-  copper-plated pattern of the LHC strips is not resolved).
+- **No helium, no heat along the insulation or along the heater strips.** A strip's plated pattern is a heater that
+  heats in sections (`pattern`); without it a heater is uniform along z.
 - **The strand model must hold every turn** (no symmetry images): a quench that starts in one place has none.
 - **A source that jumps at a z that is not a breakpoint is integrated badly** (20 % of its power on the first
   step of a test): Gauss points do not see a jump inside an element, and dyadic cuts only approach it. Put the
@@ -39,6 +39,148 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   error silently: 2e-5 of the current and 1 V at the joint on a test discharge. Through an open switch (1e9 ohm: a
   CLIQ tap before the unit fires) the same error is 1000 times smaller: some steps took twice the iterations. The
   "Newton did not converge" seen before firing in one CLIQ run of a large magnet fits it, but that run was not repeated.
+
+## 0.119.1 (`StriatedSheet(rows=)` on a cable of many layers: GMRES failed and factorised on every system at the start of a plateau)
+
+**Reported by the cable project** (its request 14, 2026-12-19): a cable of 21 layers with `rows=`, 17 027 unknowns,
+0.118.0. Where the step fell from 11 s to 1 s at the start of a plateau, ten steps took 9934 s (single cells: 590 s),
+with 72 GMRES failures and 104 factorisations; one first step took 30 Newton iterations and 12 400 GMRES. The ramps
+cost what single cells cost.
+
+**Reproduced** on the same cable at half the resolution along the tapes (21 120 triangles, 8579 unknowns, a ramp of
+four steps to full field and current, then a plateau, `pc_factor=0.5`, BDF2). GMRES per step on a plateau of steps
+of 1 s, old: 88, 152, 279, 491, 644, 1130, 1373, 1591, 2000, 2000, with 5 failures a step at the end and 4 to 5
+factorisations a step. Single cells on the same run: 79, 96, 99.
+
+**What was wrong: three things in the sheet's Krylov step, none of which shows while the preconditioner is good.**
+- *With `rows=` the preconditioner's matrix was not positive definite where the rows are inductive* (a plateau, and
+  there the BDF2 steps above all). It is the near inductance minus the rows' 2D potential, plus the rows' tangent.
+  Not definite, it went to SuperLU and was a poor preconditioner: on a plateau whose step doubles every second
+  step, 290 to 500 GMRES on each second step where the definite matrix of the step before needed 115 to 160. Now the
+  Cholesky factorisation is tried with less and less of the potential taken out (a fifth less each time, from the
+  share that held last time plus a fifth) and the first that goes through is kept: a share of 0.8 was enough on
+  every such step, 178 to 191 GMRES. `stats["pc_potential_share"]` is the last share (1 where nothing had to give).
+  It needs CHOLMOD (`pip install "rebco_ai[cholmod]"`) wherever the matrix is factorised sparse; without it nothing
+  can tell, and the matrix goes to SuperLU as before.
+- *A factorisation was replaced as soon as GMRES needed more than 60 iterations with it.* On this plateau a new one
+  needs more than 60, and each new one was worse than the one before (the point above). So every Newton system paid
+  a factorisation and got a poorer preconditioner. Now a factorisation is replaced when GMRES needs more than 60
+  iterations AND 1.6 times what it needed when it was new (the rule of the compressed 2D and 3D models).
+- *When GMRES ran out of its `krylov["m"]` = 200 iterations it factorised and started again from zero.* The 200
+  iterations were thrown away, also where the factorisation was new and nothing could change. Now it goes on once
+  for the residual that is left, with a new factorisation only if the old one was not of this state
+  (`stats["gmres_restarts"]` counts these; `stats["gmres_failures"]` what is still not solved after it).
+
+Also, with `rows=` the matrix is made symmetric before it is factorised (the rows' tangent and the potential were
+symmetric to a few 1e-4 only), so that it can go to CHOLMOD at all: the same GMRES counts as SuperLU gave.
+
+**Measured, new against old** (the coarse cable above, M5 Pro, 8 threads; the loss equal to the ten digits printed in
+every pair):
+
+| ten plateau steps | GMRES | factorisations | failures |
+|---|---|---|---|
+| steps of 1 s | 1971 against 9748 | 2 against 36 | 0 against 18 |
+| 1, 1, 2, 2, 4, 4, 8, 8, 16, 16 s | 1540 against 2217 | 10 against 25 | 0 against 0 |
+
+The plateau of steps of 1 s took 127 s against 804 s. On the doubling plateau a BDF2 step took 21 to 23 s against 33
+to 48 s; the whole of it was not timed on a quiet machine. On the ramp nothing changes (the same counts).
+
+**What is NOT repaired: with `rows=` GMRES needs about twice the iterations of single cells on a plateau** (45 per
+Newton system against 25 on the coarse cable), and WHY the matrix loses definiteness is not known. What was measured,
+on two to six layers of the same cable:
+- near inductance minus the rows' 2D potential is negative by itself (-5e-7 against +9e-10 on two layers), and the
+  rows' tangent, which holds the rows' own inductance, makes the sum positive. But a single tape stays definite
+  even with NO near inductance, so the margin is lost between tapes, not inside one;
+- the whole inductance in place of the near one, or `pc_factor=2`, gives the same counts where the matrix is definite;
+- the 2D potential left in altogether, or taken out only on the near pattern, is worse where the matrix is definite;
+- the scale of the field rows is not it: factors from 0.01 to 1000 move the count by a tenth;
+- on the dense Jacobian of a plateau step of three layers, what brings 83 to 101 iterations down to 21 is the term by
+  which the rows' MOMENTS answer to the macro currents (through the whole inductance; 3e-4 of the block in norm),
+  with the coupling to the cells' field as a triangular block. Neither alone helps, and with the near inductance in
+  place of the whole one it is 76. No sparse form of it has been found. That would be a new preconditioner
+  (DECISIONS D59), not a setting; it is open.
+
+**For you, with `rows=` on many layers:** install CHOLMOD on the machine that runs the job, and read
+`stats["gmres"] / stats["newton"]`, `stats["factorisations"]`, `stats["gmres_restarts"]`, `stats["factor_kind"]`
+(`CholmodFactor`) and `stats["pc_potential_share"]` in the report. The full cable at 42 240 triangles has not been
+run with this version.
+
+## 0.119.0 (a positive strand current runs towards +z: the sign of every 3D transport current is turned round)
+
+**Decided by the owner** (2026-12-19, D58). Up to 0.118.0 a positive transport current of an endless strand, or of a
+strip with open ends, ran AGAINST the strand's direction: towards -y on `rect_mesh(periodic=True)` and
+`rect_mesh(open_ends=True)`, towards -z on the helical, stacked, Roebel and transposed cables of `em3d.cables`
+(measured on each). It now runs ALONG it: towards +y, towards +z, along `info["direction"]`.
+
+**What changes for you: `currents=I` in 0.119.0 is `currents=-I` in 0.118.0.** That is all of it.
+- The current density, the stream function `T` in the records and the field of the transport current change sign.
+- `I` in the records, `terminal_currents`, `strand_currents` and `V` keep their meaning: what was asked for, each
+  strand's share of it with the same sign, and the voltage whose product with `I` is the power fed in.
+- **A loss does not change** where nothing else gives the strand a sense: a current alone, or with a field across the
+  cable. Checked: every unit test that pins a loss with transport current passes unchanged, and so do the five
+  reference tests of the striated sheet, two of them helical layers with current in a field across.
+- **A result does change** where something else has a sense along the strand, because the current is now the other way
+  against it: a field ALONG a helical cable (it adds to one layer's own axial field and subtracts from the next), a
+  field gradient, a neighbouring conductor or source coil with its own current, an electrode-fed part of the same
+  model, a network that puts a strand in series with something else. Those runs are not wrong in 0.118.0, they are of
+  the opposite current; rerun them, or turn the sign of what you compared with.
+- Electrodes are as they were (current in at the driven electrode, out at the ground). A strip fed through a terminal
+  and the same strip fed from an electrode at y = 0 to one at y = L now carry the same current density, sign included
+  (a unit test; they were opposite).
+
+**Where the sign lives.** In the mesh, one place: a strand's current I is the stream function T = -I on its second
+edge (it was +I). With K = grad T x n a positive current runs along n x a, a pointing across the strand from its rim
+to its terminal. For a mesh of your own (`SurfaceMesh(merge=)`): the rim is the boundary loop of largest extent, the
+first of equals, and `model.K(x)` shows the direction.
+
+**Against the research code** (`surfT`, `corcN`): its positive current is ours negative. The comparison tests feed
+ours the reversed current and still agree to 1e-7.
+
+**A state `x` kept from 0.118.0** with a transport current holds the current in the old sense: do not continue a run
+from it with 0.119.0; start again.
+
+## 0.118.0 (layers of opposite hand carried the transport current in opposite directions: joined, the cable had NO net current)
+
+**Found by the cable project** (2026-12-19). `cables.helical_tapes(helicity=-1)`, and with it every second layer of
+`helical_layers(alternate=True)`, was the right-handed tape mirrored with its triangles' corners swapped. That kept the
+normals outwards and the rim on the same edge, and so reversed the direction a strand current of one sign runs along the
+cable. With `parallel="all"` the joined terminal holds the SIGNED sum:
+
+| 1000 A asked for, layers of six tapes 50 um apart, no field | axial current per layer, up to 0.117.2 | 0.118.0 | field at 20 mm (a wire: 10.00 mT) |
+|---|---|---|---|
+| two layers, same hand | -447 / -553 A | the same | 10.00 mT |
+| two layers, alternating | -500 / +500 A | -498 / -502 A | 0.00, now 10.00 mT |
+| three layers, alternating | -435 / +500 / -65 A | -3 / -498 / -499 A | 0.00, now 10.00 mT |
+| two layers, alternating, not joined, 1000 A a tape | -6000 / +6000 A | -6000 / -6000 A | 0.00, now 119.9 mT |
+
+**Who is affected: every run with transport current in layers of alternating hand, from the first version with
+`helical_layers` to 0.117.2**, resolved or as a striated sheet, joined or not. The two share the generator, so their
+agreement did not show it. The research code's `corcN.corc_layer_mesh` builds the same mesh (our port reproduced its
+joined two-layer case to 1e-7, fault included: that test now builds the old mesh itself and says so). Field-only runs
+with JOINED layers are affected too, to a smaller degree: the constraint on the layers' currents was the wrong sum.
+One hand, or layers that are not joined and carry no current: not affected.
+
+**The fix.** A left-handed tape's nodes are numbered from the other edge of the tape: the mirror image then has its
+normals outwards without the swap, and the rim moves to the other edge, so that a current of one sign runs the same
+way in both hands. Nothing else changes; `info["across"]`, `station` and `direction` are as before. A unit test asks
+the layers' axial currents, their sum and the field outside for the five cases of the table.
+
+**How much it changes a loss: little where the field makes the loss, unknown where the current does.**
+- Two layers of three tapes, field to 5 mu0 Kc with 0.6 Ic (the reference test), resolved: 1.4513e-5 and 3.7922e-5 J
+  before, 1.4523e-5 and 3.7923e-5 after (+0.07 %, +0.003 %). The sheet moves alike; its tests' numbers are updated.
+- Two layers of two tapes, 1.2 Ic with a field (a unit test's first five steps): 4.2112e-6 to 4.2169e-6 J, +0.13 %.
+- Three layers of six, field to 1.07 mu0 Kc with 0.16 Ic, constant Kc, over a down and an up ramp: resolved (four
+  elements per filament) 1.93655e-2 to 1.93732e-2 J, +0.04 %; rows 1.86261e-2 to 1.86659e-2, +0.21 %.
+- NOT measured: a cable at a low applied field and a high current, where the layers' self field is the largest field
+  there is, and anything that adds the cable's own field to another one (a field with a gradient, a neighbouring turn).
+  There the old results had the layers' fields cancelling. Rerun them.
+
+**It is not the three-layer gap of 0.117.2.** With the current the right way the sheet with rows is 3.65 % low against the
+resolved model on three layers (constant Kc; 3.8 % before). That stays open.
+
+**The sign, unchanged in this version and written down:** a POSITIVE strand current runs towards -z, AGAINST
+`info["direction"]` (one hand always did). It matters when the cable's field is added to another. Turned round in
+0.119.0, by the owner's decision (D58).
 
 ## 0.117.2 (no threaded BLAS inside the striated sheet's parallel loops; what close neighbours do to the sheet; `rim_columns`)
 
@@ -115,7 +257,8 @@ eight elements per filament in the resolved one, so that neither time steps nor 
 
    So it is not the neighbouring layer, not the next but one, not the Kc law in two layers, not the time steps. Left to
    look at: currents between three layers joined at the cable's ends, and the mesh of the resolved reference with three
-   layers. Until this is settled do not quote
+   layers. (All runs of this entry with layers of alternating hand had the fault of 0.118.0; rerun without it, three
+   layers with constant Kc are 3.65 % low instead of 3.8 %.) Until this is settled do not quote
    the striated sheet's loss at a field near mu0 Kc for three layers or more. At high field, where the filaments are
    saturated, the cable project finds +0.8 % (13 T, three layers, single cells).
 
@@ -3186,7 +3329,8 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
 - **Strips with open ends**: `rect_mesh(..., open_ends=True)` (or `SurfaceMesh(open_ends=)`) lets the current
   through the two end edges; the long edges are the rim and a terminal, as on an endless strip, and
   `run(currents=)` feeds it. No psi, no V: a quarter of the unknowns of two electrodes. A positive terminal
-  current flows towards -y on a sheet with normal +z (T rises from the rim to the terminal). Against
+  current flows towards -y on a sheet with normal +z (T rises from the rim to the terminal; towards +y since
+  0.119.0). Against
   electrodes on a superconducting strip: voltage 2e-4, energy 1e-4, loss 0.3 % (the two feeds differ within
   a few elements of the ends). **This closes the gap of 0.37.0 on the normal-zone case**: 723 unknowns
   instead of 3117, 1.5 s instead of 2.7 s (research code 2.0 s), the same front to all digits.

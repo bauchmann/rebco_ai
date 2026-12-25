@@ -9,10 +9,14 @@ each triangle. div K = 0 by construction; no current crosses a boundary edge if 
                        a hole      closed in space: its value is an unknown (the current circulating around
                                    the hole, driven by the flux through it), or
                        a terminal  closed only through a periodic seam (the second edge of an endless
-                                   strip): its value is the transport current, which is prescribed.
+                                   strip): the transport current I, which is prescribed, is T = -I on it.
+                                   A POSITIVE current then runs along n x a, a pointing across the strip
+                                   from the rim to the terminal: +y on ``rect_mesh``, towards +z along
+                                   every strand of ``em3d.cables`` (0.119.0, D58; T = +I and the other way
+                                   up to 0.118.0).
     joined strands   ``parallel`` lists groups of terminals whose strands are joined at both ends of an
                      endless cable: they share the voltage per period, and only the sum of their currents is
-                     prescribed. All but the last strand of a group get their current as an unknown (T on
+                     prescribed. All but the last strand of a group get their current as an unknown (-T on
                      their second edge, with the opposite value added on the last strand's), and the last
                      strand's loop stays the terminal that carries the group's total. Nothing else changes:
                      the equation of such an unknown is the difference of two strands' voltages. (The research
@@ -23,7 +27,7 @@ each triangle. div K = 0 by construction; no current crosses a boundary edge if 
     open ends        ``open_ends`` marks boundary nodes where T is left free: current crosses the edge there
                      (the two ends of a strip that is fed from end to end), and the edge is an equipotential.
                      What remains of the rim falls into arcs: T is zero on the first and the others are
-                     terminals, their value the current that passes between that arc and the first.
+                     terminals, the current that passes between that arc and the first (T = -I, as above).
     regions          an integer per triangle, mapped to a sheet law by the model.
 
 Ported from ``striation/surfT.py`` (``SurfaceMesh``, ``rect_mesh``); holes and terminals as loops with one
@@ -216,12 +220,15 @@ class SurfaceMesh:
         for j, k in enumerate(self.shared):
             lp, last = self.strands[k], self.strands[last_of[k]]
             c = self.n_int + self.n_holes + j
-            rr, cc, vv = [*rr, lp, last], [*cc, np.full(len(lp), c), np.full(len(last), c)], [*vv, np.ones(len(lp)), -np.ones(len(last))]
+            rr, cc, vv = [*rr, lp, last], [*cc, np.full(len(lp), c), np.full(len(last), c)], [*vv, -np.ones(len(lp)), np.ones(len(last))]
+        # A strand's current I is T = -I on its loop (0.119.0, D58): with K = grad T x n a POSITIVE current then runs
+        # along n x a, a pointing across the strand from its rim to its loop, which is +y on ``rect_mesh`` and along
+        # ``direction`` (towards +z) on every cable of ``em3d.cables``. Until 0.118.0 T = +I: the other way.
         for j, lp in enumerate(self.terminals):
-            rr, cc, vv = [*rr, lp], [*cc, np.full(len(lp), self.nfree + j)], [*vv, np.ones(len(lp))]
+            rr, cc, vv = [*rr, lp], [*cc, np.full(len(lp), self.nfree + j)], [*vv, -np.ones(len(lp))]
         Qrep = sp.csr_matrix((np.concatenate(vv), (np.concatenate(rr).astype(int), np.concatenate(cc).astype(int))), shape=(self.N, self.ndof))
         self.Q = self.tie_rows(Qrep[rep].tocsr())  # T_nodes = Q x
-        self.Qstrand = Qrep[[int(lp[0]) for lp in self.strands]].tocsr() if self.strands else sp.csr_matrix((0, self.ndof))  # strand currents = Qstrand x
+        self.Qstrand = -Qrep[[int(lp[0]) for lp in self.strands]].tocsr() if self.strands else sp.csr_matrix((0, self.ndof))  # strand currents = Qstrand x
 
     def tie_rows(self, A):
         """A map from unknowns to nodal values (rows: the mesh's nodes first) with the rows of the tied centres
@@ -272,7 +279,7 @@ def rect_mesh(xe, ye, transform=None, region=None, periodic=False, open_ends=Fal
     the sheet). Nodes are numbered j * len(xe) + i.
     periodic=True: one period of an endless strip along y. The nodes at the last y are identified with those at
     the first (a seam), so the two long edges are separate loops: x = xe[0] is the rim, x = xe[-1] the terminal
-    whose value is the transport current. The number of cells along y must be even (the diagonals alternate).
+    of the transport current, positive towards +y. The number of cells along y must be even (the diagonals alternate).
     open_ends=True: a strip fed from end to end. The edges at the first and the last y let the current through
     (T is free there and each is an equipotential); x = xe[0] is the rim and x = xe[-1] the terminal, as on the
     endless strip, with no psi and no V needed: a third of the unknowns of two electrodes.

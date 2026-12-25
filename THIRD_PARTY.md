@@ -55,7 +55,7 @@ Linked, not copied: an optional dependency (`pip install rebco_ai[cholmod]`). ch
 BSD-3-Clause; the wheel bundles SuiteSparse's CHOLMOD, whose Core and Cholesky modules are LGPL-2.1-or-later, and
 METIS (Apache-2.0). All compatible with GPL-3.0-or-later. Without it the code uses SuperLU, as before.
 
-## roxie-api (`src/rebco_ai/roxie`, optional, D58)
+## roxie-api (`src/rebco_ai/roxie`, optional, D60)
 
 Linked, not copied: an optional dependency (`pip install rebco_ai[roxie]`), CERN's MIT-licensed parser of ROXIE's file
 formats. ROXIE itself is CERN's and licensed separately: nothing of it is in this repository. The values in

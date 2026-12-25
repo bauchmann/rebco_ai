@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
-from rebco_ai.em3d.cables import helical_layers
-from rebco_ai.em3d.mesh import join_meshes
+from rebco_ai.em3d.cables import helical_layers, helical_tapes
+from rebco_ai.em3d.mesh import SurfaceMesh, join_meshes
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import Ohmic, PowerLaw
@@ -27,7 +27,8 @@ def two_strips(x1=-3e-3, w1=2e-3, x2=2e-3, w2=3e-3, n=6, parallel="all", z2=0.0)
 
 def test_joined_strands_in_the_unknown_map():
     """Two strands joined: the first one's current is an unknown, placed after the interior nodes; its column
-    is +1 on that strand's second edge and -1 on the last strand's, whose loop is the one terminal left."""
+    is -1 on that strand's second edge and +1 on the last strand's, whose loop is the one terminal left (a strand's
+    current I is T = -I on its second edge: positive along the strand, 0.119.0, D58)."""
     free, mesh = two_strips(parallel=None), two_strips()
     assert (free.n_terminals, free.n_shared, len(free.strands)) == (2, 0, 2) and free.terminal_strands == [[0], [1]]
     assert (mesh.n_terminals, mesh.n_shared, mesh.nfree) == (1, 1, free.nfree + 1) and mesh.terminal_strands == [[0, 1]]
@@ -35,7 +36,7 @@ def test_joined_strands_in_the_unknown_map():
     x = np.zeros(mesh.ndof)
     x[mesh.n_int], x[-1] = 2.0, 5.0  # 2 A in the first strand of 5 A in all
     T = mesh.Q @ x
-    assert np.allclose(T[mesh.strands[0]], 2.0) and np.allclose(T[mesh.strands[1]], 3.0)
+    assert np.allclose(T[mesh.strands[0]], -2.0) and np.allclose(T[mesh.strands[1]], -3.0)
     np.testing.assert_allclose(mesh.Qstrand @ x, [2.0, 3.0])
     assert mesh.info()["strands_joined"] == [[0, 1]] and two_strips(parallel=[[1, 0]]).terminal_strands == [[1, 0]]
     with pytest.raises(ValueError, match="distinct terminal numbers"):
@@ -117,9 +118,24 @@ def test_joined_tapes_of_a_cable_match_the_research_code(name):
     layer of three striated tapes, and two layers of two tapes with opposite helicity, against the research
     code's ``surfT_pc.StrandProblem(connection="parallel")`` on the same mesh (``data/make_em3d_strand_reference.py``,
     tolerances tightened): the stream function at the end of a period, the loss, the tapes' currents through the
-    period and the voltage per period."""
+    period and the voltage per period.
+    The research code's positive current is T = +I on a strand's second edge, ours T = -I since 0.119.0 (D58): its
+    run is ours with the current reversed, and its strand currents and voltage are ours with the other sign."""
     c, g = REF["cases"][name], REF["geo"]
     mesh, info = helical_layers(g["R"], g["p"], c["counts"], g["nfil"], g["wf"], g["wg"], dr=g["dr"], phase=g["phase"], cf=g["cf"], cg=1, ns=g["ns"], parallel="all")
+    if len(c["counts"]) > 1:
+        # The research code's mesh of a left-handed layer: the right-handed one mirrored and its triangles' corners
+        # swapped. There a strand current of one sign runs the OTHER way along z than in the right-handed layer, so
+        # the joined cable's two layers carry opposite currents: its fault, ours up to 0.117.2 (KNOWN_ISSUES 0.118.0).
+        # Rebuilt here because the comparison is of the operators on the same mesh, which it still is.
+        parts = []
+        for i, nt in enumerate(c["counts"]):
+            part, _ = helical_tapes(g["R"] + i * g["dr"], g["p"], nt, g["nfil"], g["wf"], g["wg"], cf=g["cf"], cg=1, ns=g["ns"], phase0=g["phase"] * i)
+            if i % 2:
+                p_ = part.p * np.array([1.0, -1.0, 1.0])
+                part = SurfaceMesh(p_, part.t[:, [0, 2, 1]], part.region, merge=part.merge)
+            parts.append(part)
+        mesh = join_meshes(parts).joined("all")
     assert np.abs(mesh.p - np.array(c["p"])).max() < 1e-12 * g["p"] and np.array_equal(mesh.t, np.array(c["t"]))
     n = sum(c["counts"])
     assert (len(mesh.strands), mesh.n_shared, mesh.n_terminals) == (n, n - 1, 1) and [lay["helicity"] for lay in info["layers"]] == [1, -1][: len(c["counts"])]
@@ -128,13 +144,13 @@ def test_joined_tapes_of_a_cable_match_the_research_code(name):
     rec = np.array(c["rec"])
     got = []
     r = m.run(lambda t: np.array([MU0 * REF["Hm"] * np.sin(2 * np.pi * t), 0.0, 0.0]), 1.0, record=[1.0], dt_max=1.0 / REF["steps"], scheme="euler", dt_corner=False,
-              currents=lambda t: np.array([REF["I0"] * np.sin(2 * np.pi * t)]), callback=lambda mod, x, t: got.append((t, *mod.strand_currents(x))))[-1]  # fmt: skip
+              currents=lambda t: np.array([-REF["I0"] * np.sin(2 * np.pi * t)]), callback=lambda mod, x, t: got.append((t, *(-mod.strand_currents(x)))))[-1]  # fmt: skip
     got = np.array(got)
     assert len(got) == REF["steps"] and np.allclose(got[:, 0], rec[:, 0])
     assert np.max(np.abs(r["T"] - np.array(c["T"]))) < 1e-7 * np.abs(c["T"]).max()
     np.testing.assert_allclose(got[:, 1:], rec[:, 3:], rtol=0, atol=1e-7 * REF["I0"])
     assert r["Qtr"] / MU0 == pytest.approx(rec[-1, 1], rel=1e-7)
-    assert r["V"][0] / MU0 == pytest.approx(rec[-1, 2], rel=1e-6)
+    assert -r["V"][0] / MU0 == pytest.approx(rec[-1, 2], rel=1e-6)
     assert m.nrej == 0 and m.stats["gmres_failures"] == 0
 
 
@@ -217,3 +233,33 @@ def test_joined_strands_in_contact_bypass_a_resistive_stretch():
     assert weak["V"][0] == pytest.approx(r0["V"][0], rel=1e-4)
     with pytest.raises(ValueError, match="not joined"):
         Model3D(stacked(parallel=None), laws, images=img, contacts=[(0, 2, rho_c), (1, 2, rho_c)])
+
+
+@pytest.mark.parametrize("counts, alternate, parallel", [([6], False, "all"), ([6, 6], False, "all"), ([6, 6], True, "all"), ([6, 6, 6], True, "all"), ([6, 6], True, None)])
+def test_layers_of_either_hand_carry_the_transport_current_the_same_way(counts, alternate, parallel):
+    """Found by the cable project on 2026-12-19: up to 0.117.2 a left-handed layer carried a strand current of one
+    sign the OTHER way along the cable than a right-handed one, and layers joined at the cable's ends
+    (``parallel="all"``) then held the signed sum: 1000 A asked for gave -500 and +500 A in two layers, -435, +500 and
+    -65 A in three, and no field outside. The resolved model and the striated sheet shared it, so their agreement did
+    not show it; the research code has it too.
+
+    1000 A ramped into layers of six tapes 50 um apart, no applied field. Asked: every layer's axial current has the
+    sign of the total; the layers' sum is the current asked for to 1e-6; the field at 20 mm from the axis is that
+    of a wire, mu0 I / (2 pi r), to 1e-3 (the tapes' helix adds an axial field outside that falls off with the pitch;
+    measured 2e-5); the normals point outwards in both hands; a positive current runs along ``direction``, towards
+    +z (0.119.0, D58: the other way before)."""
+    R0, pitch, I = 2.7975e-3, 20.73e-3, 1000.0
+    mesh, info = helical_layers(R0, pitch, counts, 1, 2e-3, 0.0, dr=5e-5, phase=0.37, alternate=alternate, parallel=parallel, cf=3, ns=16)
+    m = Model3D(mesh, PowerLaw(KcConst(3e5), n=30.0), images=periodic_images(pitch, 30, axis=2), self_field=False)
+    m.run(None, 10.0, currents=lambda t: np.full(m.nt, I * t / 10.0), dt_max=5.0)
+    x, lay = m.last["x"], info["layer_of_tri"]
+    K, total = m.K(x), I * m.nt
+    axial = np.array([(mesh.area * K[:, 2])[lay == i].sum() / pitch for i in range(len(counts))])
+    assert np.all(axial > 0.0) and axial.sum() == pytest.approx(total, rel=1e-6)
+    assert np.all(mesh.area * np.sum(K * info["direction"], axis=1) >= 0.0) or parallel is not None
+    B = np.asarray(m.field_at(x, np.array([[0.02, 0.0, 0.5 * pitch]])))[0]
+    assert B[1] == pytest.approx(MU0 * total / (2 * np.pi * 0.02), rel=1e-3) and abs(B[0]) < 1e-3 * abs(B[1])
+    radial = mesh.cent * np.array([1.0, 1.0, 0.0])
+    assert np.all(np.sum(mesh.n * radial, axis=1) > 0.0)
+    if alternate:
+        assert [la["helicity"] for la in info["layers"]] == [1, -1, 1][: len(counts)]

@@ -530,7 +530,7 @@ def test_transport_current_runs_and_how_far_it_is_off():
     ss.run(Bf, 1.0, 0.01, currents=cur)
     Tr = ref["T"][: 9 * nf + 1]
     grooves = np.array([Tr[0]] + [0.5 * (Tr[9 * k - 1] + Tr[9 * k]) for k in range(1, nf)] + [Tr[9 * nf - 1]])
-    Im, Ir = np.diff((mm.Q @ ss.x)[: nf + 1]), np.diff(grooves)
+    Im, Ir = -np.diff((mm.Q @ ss.x)[: nf + 1]), -np.diff(grooves)  # T falls across the tape for a positive current (0.119.0, D58)
     assert Im.sum() == pytest.approx(cur(1.0)[0], rel=1e-9) and Ir.sum() == pytest.approx(cur(1.0)[0], rel=1e-9)
     assert np.abs(Im - Ir).max() < 0.06 * Ir.max()
     assert 1.0 < ss.Q / ref["Q"] < 1.3
@@ -640,7 +640,8 @@ def test_transport_current_up_to_saturation_starts_from_the_tangent_prediction()
         assert ss.stats["newton"] - before <= 6
         if k == 4:
             Q5 = ss.Q
-    assert Q5 == pytest.approx(4.2112e-6, rel=1e-4)
+    # 4.2112e-6 up to 0.117.2, when the left-handed layer carried its current the other way (KNOWN_ISSUES 0.118.0)
+    assert Q5 == pytest.approx(4.2169e-6, rel=1e-4)
     assert ss.stats["newton"] <= 60 and ss.stats["predictor"] == 20 and ss.stats["cell_fail"] == 0  # measured: 51
     assert len(ss.trace) == ss.stats["newton"] and all(lam == 1.0 for *_, lam, _ in ss.trace)  # no step halved
     assert model.strand_currents(x).sum() == pytest.approx(cur(100.0)[0], rel=1e-9)

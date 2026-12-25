@@ -1641,7 +1641,8 @@ class Model3D:
         return self._Qstrand @ x
 
     def terminal_currents(self, x):
-        """Transport current of each terminal (A): the value of T on it. It flows along (grad T) x n."""
+        """Transport current of each terminal (A): T = -I on it. Positive along n x a, a from the rim to the terminal
+        across the strand (``em3d.mesh``): +y on ``rect_mesh``, towards +z on the cables of ``em3d.cables``."""
         return x[self.N :].copy()
 
     def record(self, x, t, B, books, V=None):

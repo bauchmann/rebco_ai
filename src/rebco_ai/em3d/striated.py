@@ -31,7 +31,7 @@ import time
 import numba as nb
 import numpy as np
 
-from ..linalg.factor import factorize
+from ..linalg.factor import CholmodFactor, factorize, have_cholmod, use_dense
 
 MU0 = 4e-7 * np.pi
 
@@ -671,7 +671,7 @@ class StriatedSheet:
         # (as until 0.113.0, and wherever the model has a second potential or a volume conductor)
         self.normal_field = dict(tol=1e-5, leaf=32)
         self._nf = None
-        self._lu = None
+        self._lu, self._pc_share = None, 1.0
         self.x_eff = np.zeros(self.Nd)
         self.Bn = np.zeros(m.Ne)
         self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0, seconds=dict(field=0.0, inductance=0.0, cells=0.0, kc=0.0, precond=0.0, factor=0.0))
@@ -976,8 +976,9 @@ class StriatedSheet:
     def _krylov_step(self, dt, r1, r2, s1, s2, sens, rho_y, Ky, eta=None):
         """The Newton correction (dx, dBn) by flexible GMRES on the products: the rows scaled by the residuals'
         own scales, preconditioned from the right by a sparse LU of M_near / dt + the law's tangent on the macro
-        unknowns and by the identity on the cells' field. The LU is kept while GMRES needs fewer than 60
-        iterations with it."""
+        unknowns and by the identity on the cells' field. The LU is kept until GMRES needs more than 60
+        iterations with it and 1.6 times what it needed when it was new; where GMRES runs out of its m iterations
+        it goes on once for the residual that is left (0.119.1)."""
         import scipy.sparse as sp
         import scipy.sparse.linalg as spla
 
@@ -997,16 +998,44 @@ class StriatedSheet:
             # the symmetric part of the law's tangent: the cross terms between the two current directions are
             # left to GMRES, the crossing current's own (Ky dRy/dKy >= 0) is in
             if self.rows is not None:
-                Jl = (Gy.T @ sp.diags(A) @ sens.matrix(0, 0) @ Gy + Gs.T @ sp.diags(A * rho_y) @ Gs + Gs.T @ sp.diags(A * Ky) @ sens.matrix(2, 2) @ Gs - self._Uw[:, :N] / dt).tocsc()
+                # the rows' tangent and the 2D potential taken out are symmetric to a few 1e-4 only (the rows'
+                # blocks with the triangles' areas, the strips' mean potential): their symmetric part, so that
+                # the matrix can go to CHOLMOD. Unsymmetric (until 0.119.1) it went to SuperLU every time, for
+                # the same GMRES counts.
+                Jr = Gy.T @ sp.diags(A) @ sens.matrix(0, 0) @ Gy - self._Uw[:, :N] / dt
+                Jl = (0.5 * (Jr + Jr.T) + Gs.T @ sp.diags(A * rho_y) @ Gs + Gs.T @ sp.diags(A * Ky) @ sens.matrix(2, 2) @ Gs).tocsc()
             else:
                 Jl = (Gy.T @ sp.diags(A * sens[:, 0]) @ Gyc + Gs.T @ sp.diags(A * rho_y) @ Gs + Gs.T @ sp.diags(A * Ky * sens[:, 8]) @ Gsc).tocsc()
             if self.Avg is not None and self.within:
                 Jl = (Jl + Gy.T @ sp.diags(A * self._rho_within(dt)) @ self.Dev @ Gy).tocsc()
             A_ = (model.Mn / dt + Jl).tocsc()
+            if self.rows is not None and (have_cholmod() or use_dense(N, A_.nnz, 8)):
+                # With rows= this matrix was NOT positive definite on a cable of 21 layers where the rows are
+                # inductive (a plateau, BDF2 steps): it went to SuperLU and was a poor preconditioner, 290 to 500
+                # GMRES a step where the definite one of the step before needed 130 (0.119.1, the cable project's
+                # request 14). With less of the rows' 2D potential taken out it is definite again and good (180 to
+                # 190): the Cholesky factorisation is tried with the share that held last time plus a fifth, then
+                # a fifth less each time; with none that holds, the LU without the potential. WHY the matrix
+                # loses definiteness there is not known: near inductance minus potential is negative by itself
+                # (-5e-7 against +9e-10 on two layers), but on a single tape the rows' tangent alone carries it
+                # even with no near inductance at all. (Without CHOLMOD on the sparse route nothing can tell,
+                # and the matrix goes to SuperLU as it is.)
+                U = self._Uw[:, :N]
+                U = (0.5 * (U + U.T) / dt).tocsc()
+                share = min(1.0, round(self._pc_share + 0.2, 1))
+                while True:
+                    At = A_ if share == 1.0 else (A_ + (1.0 - share) * U).tocsc()
+                    f = self._timed("factor", factorize, At, (lambda At=At: spla.splu(At)) if share <= 0.0 else (lambda: None), spd=True, cholmod=True)
+                    if isinstance(f, CholmodFactor) or getattr(f, "kind", "") == "cholesky" or share <= 0.0:
+                        break
+                    share = max(0.0, round(share - 0.2, 1))
+                self._pc_share = self.stats["pc_potential_share"] = share
+                self._lu = [f, dt, None]
+            else:
+                self._lu = [self._timed("factor", factorize, A_, lambda: spla.splu(A_), spd=True, cholmod=True), dt, None]
             # dense LAPACK where the near field is dense enough; on the sparse route CHOLMOD where it is installed and
             # the matrix is symmetric positive definite (the near inductance over dt plus the law's tangent is
             # symmetric; where it is not definite, SuperLU as before). 0.95.0.
-            self._lu = (self._timed("factor", factorize, A_, lambda: spla.splu(A_), spd=True, cholmod=True), dt)
             self.stats["factor_kind"] = type(self._lu[0]).__name__
             self.stats["factorisations"] += 1
 
@@ -1015,18 +1044,42 @@ class StriatedSheet:
         rhs = -np.concatenate([r1 / s1, r2 / s2])
         eta = self.krylov["eta"] if eta is None else float(eta)
         pre = lambda v: np.concatenate([self._timed("precond", self._lu[0].solve, s1 * v[:N]), s2 * v[N:]])
-        y, its, ok, _ = fgmres(op, pre, rhs, eta, self.krylov["m"], atol=1e-13 * np.linalg.norm(rhs) + 1e-300)
+        nb = float(np.linalg.norm(rhs))
+        atol = 1e-13 * nb + 1e-300
+        fresh = self._lu[2] is None
+        y, its, ok, _ = fgmres(op, pre, rhs, eta, self.krylov["m"], atol=atol)
         self.stats["gmres"] += its
-        if not ok or its > 60:
-            factor()
-            if not ok:
-                y, its, ok, _ = fgmres(op, pre, rhs, eta, self.krylov["m"], atol=1e-13 * np.linalg.norm(rhs) + 1e-300)
+        if fresh:
+            self._lu[2] = its  # what a factorisation of this very state needs: the measure of a stale one
+        # A factorisation is retired when GMRES needs more than 60 iterations with it AND 1.6 times what it needed
+        # when it was new. Until 0.119.1 the rule was 60 alone: where a new factorisation itself needs more than 60
+        # (rows= on a cable of 21 layers at the start of a plateau, the cable project's request 14), every Newton
+        # system paid a factorisation that could not help, 104 of them in 140 steps.
+        stale = not fresh and its > max(60.0, 1.6 * self._lu[2])
+        if not ok:
+            # GMRES goes on from where it stopped, for the residual that is left (a restart), with a new
+            # factorisation if the old one was not of this state. Until 0.119.1 it started again from zero after a
+            # factorisation: the m iterations already done were thrown away, also where the factorisation was new.
+            if not fresh:
+                factor()
+            res = rhs - op(y)
+            nr = float(np.linalg.norm(res))
+            if np.isfinite(nr) and nr > max(eta * nb, atol):
+                y2, its, ok, _ = fgmres(op, pre, res, eta * nb / nr, self.krylov["m"], atol=atol)
                 self.stats["gmres"] += its
+                self.stats["gmres_restarts"] = self.stats.get("gmres_restarts", 0) + 1
+                y = y + y2
+                if not fresh:
+                    self._lu[2] = its if ok else self.krylov["m"]
+            else:
+                ok = bool(np.isfinite(nr))
+        elif stale:
+            factor()
         if not ok:
             self.stats["gmres_failures"] += 1
             import warnings
 
-            warnings.warn(f"StriatedSheet: GMRES did not reach {eta:g} in {self.krylov['m']} iterations; the Newton correction is inexact.", stacklevel=3)
+            warnings.warn(f"StriatedSheet: GMRES did not reach {eta:g} in 2 x {self.krylov['m']} iterations; the Newton correction is inexact.", stacklevel=3)
         return y
 
     def run(self, B, t_end, dt, currents=None):

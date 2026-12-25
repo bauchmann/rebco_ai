@@ -1804,6 +1804,25 @@ columns and groups (three frequencies, 360 steps each) 146 s on an M5 Pro, 141 s
 steps: 0.1 s on an M5 Pro after compilation (2.8 s the first time); the 2D solver on the same case 0.2 to 0.3 s.
 There is no old code to compare with.
 
+**0.119.1** (the striated sheet's Krylov step with `rows=`: a preconditioner kept positive definite, when a
+factorisation is replaced, and GMRES going on from its residual). A cable of 21 layers with `rows=`, 21 120
+triangles, 8579 unknowns, compressed, `pc_factor=0.5`, BDF2, M5 Pro, 8 threads. A ramp of four steps: 205 s against
+234 s (the same GMRES counts; CHOLMOD in place of SuperLU). Ten plateau steps of 1 s: **127 s against 804 s** (1971
+GMRES and 2 factorisations against 9748 and 36, no failure against 18). Ten plateau steps of 1, 1, 2, 2, ... 16, 16 s:
+1540 GMRES and 10 factorisations against 2217 and 25; a BDF2 step 21 to 23 s against 33 to 48 s, of which about 5 s
+are the Cholesky attempt that fails before the one that holds; the whole not timed on a quiet machine. The loss
+equal to ten digits in each pair. Six layers (5760 triangles), where none of the old rules bit: the same counts and
+loss, 21.5 s against 23.3 s for eleven steps. KNOWN_ISSUES 0.119.1 for what is left.
+
+**0.119.0** (the sign of a strand's current, D58): one sign in the mesh's map from unknowns to nodes; the same
+operators and the same number of unknowns, so no change of cost is expected; not timed apart (the unit suite ran
+in 896 s on one thread of an M5 Pro with the change, as before it).
+
+**0.118.0** (left-handed tapes numbered from the other edge): the same mesh size and operators, so no change of cost
+is expected; not timed apart (the two two-layer reference tests ran in 127 s together on two threads of a loaded
+machine). The timing of 2026-11-27 for two layers of opposite helicity against the research code is of the faulty case
+in both codes, which a timing can live with.
+
 **The cells' and rows' small systems without LAPACK (0.117.2; M5 Pro, 19 steps, seconds, before and after).** 576 rows of
 five filaments with 16 elements: 3.36 and 2.86 on one thread, 0.60 and 0.47 on eight; with 32 elements 13.5 and 17.0,
 2.13 and 2.60 (slower on the Mac, whose LAPACK uses its matrix unit; 3.1 and 2.8 in a Linux container on the same

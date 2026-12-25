@@ -37,7 +37,7 @@ def test_ohmic_strip_through_a_terminal_is_ohms_law():
     r = m.run(None, 0.05, breakpoints=[5e-3], record=[0.05], dt_max=5e-3, currents=lambda t: np.array([I0 * min(t / 5e-3, 1.0)]), scheme="euler")[-1]
     K = m.K(r["x"])
     assert r["V"][0] == pytest.approx(I0 * Rs * L / W, rel=1e-9)
-    np.testing.assert_allclose(K, np.tile([0.0, -I0 / W, 0.0], (len(K), 1)), atol=1e-8 * I0 / W)  # T rises from the rim to the terminal
+    np.testing.assert_allclose(K, np.tile([0.0, I0 / W, 0.0], (len(K), 1)), atol=1e-8 * I0 / W)  # a positive current runs towards +y (0.119.0, D58): T falls from the rim to the terminal
     assert abs((r["Wsrc"] - r["Q"] - r["W"] - r["Dnum"]) / r["Wsrc"]) < 1e-10
 
 
@@ -58,4 +58,4 @@ def test_terminal_and_electrodes_feed_a_superconducting_strip_alike():
     for a, b in zip(re, rt, strict=True):
         assert b["W"] == pytest.approx(a["W"], rel=5e-4) and b["Q"] == pytest.approx(a["Q"], rel=0.02)
         mid = np.abs(mt.mesh.cent[:, 1] - L / 2) < L / 2 - 4e-3  # away from the ends, where the two feeds differ
-        np.testing.assert_allclose(mt.K(b["x"])[mid], -me.K(a["x"])[mid], atol=0.03 * 2e4)  # the same currents, the terminal's sign
+        np.testing.assert_allclose(mt.K(b["x"])[mid], me.K(a["x"])[mid], atol=0.03 * 2e4)  # the same currents, sign included: in at y = 0, out at y = L (0.119.0, D58)

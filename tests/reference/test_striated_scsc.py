@@ -113,12 +113,15 @@ def test_two_helical_layers_with_transport_current():
     transport current to 0.6 Ic together in 100 s, 100 implicit Euler steps. The case that exposed the wrong
     filament direction on helical meshes (0.86.0): before, the sheet lost 6.6e-5 and 4.4e-4 J per period here.
 
-    The reference is the resolved model with EIGHT elements per filament (12 672 triangles, run on 2026-11-30,
-    86 s): 1.4513e-5 J per period at half the ramp and 3.7922e-5 at its end. It is not recomputed here. With TWO
-    elements per filament the resolved model gives 1.4061e-5 and 3.0964e-5: 3 % and 18 % low, which is the
-    resolution the cable project's references of case D have. Without transport current two elements are enough
-    (1.2710e-5 and 2.7962e-5 against 1.2863e-5 and 2.8201e-5 with eight).
-    The sheet (1440 triangles): measured 1.4510e-5 and 3.8717e-5, -0.02 % and +2.1 %; asked 3 % and 5 %."""
+    The reference is the resolved model with EIGHT elements per filament (12 672 triangles, run on 2026-12-19 with
+    0.118.0): 1.4523e-5 J per period at half the ramp and 3.7923e-5 at its end. It is not recomputed here. Up to
+    0.117.2 the left-handed layer carried its current the other way, in the reference and in the sheet alike, and
+    the cable no net current (KNOWN_ISSUES 0.118.0); the numbers were then 1.4513e-5 and 3.7922e-5, 0.07 % and
+    0.003 % away: at 5 mu0 Kc this case is the field's. With TWO elements per filament the resolved model gives
+    1.4075e-5 and 3.0991e-5: 3 % and 18 % low, which is the resolution the cable project's references of case D
+    have. Without transport current two elements are enough (1.2710e-5 and 2.7962e-5 against 1.2863e-5 and
+    2.8201e-5 with eight).
+    The sheet (1440 triangles): measured 1.4526e-5 and 3.8845e-5, +0.02 % and +2.4 %; asked 3 % and 5 %."""
     from rebco_ai.em3d import MU0
     from rebco_ai.em3d.cables import helical_layers
 
@@ -132,10 +135,13 @@ def test_two_helical_layers_with_transport_current():
     Bf = lambda t: np.array([5.0 * MU0 * KC * t / ts, 0.0, 0.0])
     cur = lambda t: np.array([0.6 * Ic * min(t / ts, 1.0)])
     ss.run(Bf, 0.5 * ts, ts / 100, currents=cur)
-    assert ss.Q == pytest.approx(1.4513e-5, rel=0.03)
+    assert ss.Q == pytest.approx(1.4523e-5, rel=0.03)
     ss.run(Bf, ts, ts / 100, currents=cur)
     assert ss.stats["cell_fail"] == 0
-    assert ss.Q == pytest.approx(3.7922e-5, rel=0.05)
+    assert ss.Q == pytest.approx(3.7923e-5, rel=0.05)
+    # the six tapes share the cable's current and all carry it the same way
+    I = model.strand_currents(ss.x)
+    assert I.sum() == pytest.approx(cur(ts)[0], rel=1e-9) and np.all(I > 0.0)
 
 
 @pytest.mark.reference
@@ -145,8 +151,8 @@ def test_two_helical_layers_with_transport_current_and_rows():
     helix what the macro model keeps is the curvature, the twist, the other tapes and the other layer, so this is
     the test of the split where it is not trivial (on a straight endless tape nothing is left of it).
 
-    Same reference (resolved, eight elements per filament: 1.4513e-5 and 3.7922e-5 J per period). Measured
-    1.4465e-5 and 3.8554e-5, -0.33 % and +1.67 % (single cells: -0.02 % and +2.10 %); asked 3 % and 5 % of the
+    Same reference (resolved, eight elements per filament: 1.4523e-5 and 3.7923e-5 J per period). Measured
+    1.4474e-5 and 3.8569e-5, -0.34 % and +1.70 % (single cells: +0.02 % and +2.43 %); asked 3 % and 5 % of the
     reference as above, and 1 % of what was measured, so that a change of the split shows. 29 s on an M5 Pro,
     145 Newton iterations where the single cells take 200."""
     from rebco_ai.em3d import MU0
@@ -163,10 +169,10 @@ def test_two_helical_layers_with_transport_current_and_rows():
     Bf = lambda t: np.array([5.0 * MU0 * KC * t / ts, 0.0, 0.0])
     cur = lambda t: np.array([0.6 * Ic * min(t / ts, 1.0)])
     ss.run(Bf, 0.5 * ts, ts / 100, currents=cur)
-    assert ss.Q == pytest.approx(1.4513e-5, rel=0.03) and ss.Q == pytest.approx(1.4465e-5, rel=0.01)
+    assert ss.Q == pytest.approx(1.4523e-5, rel=0.03) and ss.Q == pytest.approx(1.4474e-5, rel=0.01)
     ss.run(Bf, ts, ts / 100, currents=cur)
     assert ss.stats["cell_fail"] == 0
-    assert ss.Q == pytest.approx(3.7922e-5, rel=0.05) and ss.Q == pytest.approx(3.8554e-5, rel=0.01)
+    assert ss.Q == pytest.approx(3.7923e-5, rel=0.05) and ss.Q == pytest.approx(3.8569e-5, rel=0.01)
 
 
 @pytest.mark.reference

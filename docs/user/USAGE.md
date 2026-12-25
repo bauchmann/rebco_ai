@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.117.2"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.119.1"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -587,7 +587,11 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   with its own current: `currents=lambda t: np.array([...])`, one per strand. `parallel="all"` (or groups of
   tape numbers, or `mesh.joined(...)` on any endless mesh) joins strands at the cable's ends: one voltage per
   period, `currents=` then has one entry per group, and `model.strand_currents(x)` tells how they share it.
-  Strands in contact (`contacts=`) must be joined.
+  Strands in contact (`contacts=`) must be joined. **A POSITIVE strand current runs towards +z, along
+  `info["direction"]`**, in every cable of `em3d.cables`, and towards +y on `rect_mesh(periodic=True)` or
+  `(open_ends=True)` (since 0.119.0; up to 0.118.0 the other way: a run of before is the run of now with the
+  current's sign turned, `KNOWN_ISSUES.md`, 0.119.0). Both hands alike since 0.118.0: before, joined layers of
+  opposite hand carried NO net current.
 - **Mesh across the width:** grade it towards the edges for a loss below full penetration,
   `xe = graded_nodes(w, w / 64, 1.4) - w / 2` (`rebco_ai.em3d.mesh`): 12 uniform cells across were 25 % low and 24
   cells 7 % low on a 4 mm tape at 21 mT, where 16 to 20 graded cells are within 1 to 3 %.
@@ -605,6 +609,8 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   filament. The filaments of a station are solved together: within 1 % of the resolved tape where the single
   cells are 3 to 20 % off. Kc given, or the model's law with `Kc=None` (0.117.1); no `groups=`, no `index=`. The cells cost 2 to 5 times the single
   cells' (five to ten filaments); the default without `rows=` is unchanged (`KNOWN_ISSUES.md`, 0.117.0).
+  On many layers install CHOLMOD (`rebco_ai[cholmod]`): the preconditioner needs it to stay positive definite on a
+  plateau, and GMRES there still costs about twice what single cells cost (`KNOWN_ISSUES.md`, 0.119.1).
   Not for long STRAIGHT tapes stacked closer than about half a filament's period, with or without `rows=`: 2 to 60 %
   high, or no convergence. Two helical layers are within 2.5 %; three at a field near mu0 Kc are 5 % low, not explained. Tapes side by side: take the columns of `striated.rim_columns(wf, wg, nfil)` (as `columns=`),
   without them 3 % low (`KNOWN_ISSUES.md`, 0.117.2).
@@ -1046,7 +1052,7 @@ print(m["B"].max(), 100 * m["load_line"].max(), m["dT"].min())
 ```
 
 **Ask whether the critical-current data were corrected for the strand's self field, and say it** (`jc_data`,
-`correction`; DECISIONS D59). Raw data go with `self_field="none"`, which is also ROXIE's default. Corrected data need the
+`correction`; DECISIONS D61). Raw data go with `self_field="none"`, which is also ROXIE's default. Corrected data need the
 self field put back by the same rule: "strand" (at the strand's radius), a radius in m, or "cell" (ROXIE with LSELF=T).
 A pair that does not match warns. The load line is straight: with saturating iron it is not.
 

@@ -1034,7 +1034,40 @@ want clustered post-processing".
   columns), and the model's Kc(B) law (a given Kc only). Both are extensions, not changes of what is built.
   (The law was added in 0.117.1, asked by the cable project the same day.)
 
-## D58. Low-temperature superconductors and coil geometry are in scope; ROXIE compatibility is a subpackage (2026-12-17, B. Auchmann)
+## D58. A positive strand current runs towards +z, along the strand's direction (2026-12-19, the owner)
+
+- **The owner's words:** "positive current should go in +z-direction, no worries about changing cases".
+- **What was there.** On every endless strand of `em3d` a positive transport current ran AGAINST the strand's
+  direction: towards -y on `rect_mesh(periodic=True)`, towards -z on the helical, stacked, Roebel and transposed
+  cables of `em3d.cables` (measured on each, 2026-12-19). Inherited from the research code, never written down
+  before 0.118.0, and found when the cable project compared a cable's field with a wire's.
+- **Why it was asked and not just done.** Turning it round changes the sign of the current and of its field in
+  every existing 3D run with a transport current (D46: a default that changes published results is the owner's).
+- **Built as (0.119.0).** One place, the mesh: a terminal's current I is the stream function T = -I on the
+  strand's second edge (it was +I), and the shares of joined strands likewise. With K = grad T x n a positive
+  current then runs along n x a, a pointing across the strand from its rim to its terminal. No generator and no
+  model code changes; currents, strand currents and voltages keep their meaning (V I is still the power fed in).
+- **What changes for a run:** a run with `currents=I` is the run of 0.118.0 with `-I`. Alone, or with a field that
+  has no preferred sense along the strand, the loss is the same. With a field ALONG a helical cable, a field
+  gradient, a source coil in the same circuit or a neighbouring conductor, the two differ, and the new one is
+  what the sign says.
+
+## D59. No parallel algorithm where an existing one can be extended (2026-12-19, the owner, through the coordinating session)
+
+- **The rule, as relayed:** do not add a parallel algorithm where an existing one can be extended.
+- **Why.** Later, once the 2D electromagnetism with 3D thermal quench of the low-temperature branch is stable and
+  fast, the owner wants ONE code for low- and high-temperature superconductors, with little duplication and a clear
+  recipe of which solver, preconditioner and time stepper is used in which situation and why. That reorganisation is
+  NOT started now, and nothing already built is removed or reworked for it.
+- **What it means for a change here.** Before adding a time stepper, a nonlinear solver, a linear solver or a
+  preconditioner: check whether an existing one can be extended or reused, and prefer that. Where a new one is
+  really needed, write down (here or in the design note) why the existing ones do not serve and in which situation
+  the new one is to be used.
+
+(D60 to D63 were written on the branch `roxie-lts` as D58 to D61 and renumbered when it was brought together with
+`master` on 2026-12-25, where D58 and D59 had been given out and released. Commit messages of that branch say the old numbers.)
+
+## D60. Low-temperature superconductors and coil geometry are in scope; ROXIE compatibility is a subpackage (2026-12-17, B. Auchmann)
 
 The owner: "most is really going into rebco AI"; the ROXIE part "is just a submodule of that allows to load a Roxy
 input file and produce Roxy-like outputs. But all the physics descriptions, the JC fits, the relevant heat
@@ -1055,7 +1088,7 @@ stay in rebco AI." The name stays, although the scope is now superconducting mag
   currents are `Model2D(source_only=True)`; the symmetry of a 2m-pole magnet is `Images.sector(2 m, mirror=1)`. A layer
   of a Rutherford cable is a sheet to them, as a tape is.
 
-## D59. The strand's self field: never added silently, and by the rule the data were corrected with (2026-12-17, B. Auchmann)
+## D61. The strand's self field: never added silently, and by the rule the data were corrected with (2026-12-17, B. Auchmann)
 
 The owner: "We always need to clarify whether measurements that we got are self-field corrected or not. And if they are
 self-field corrected, then we have to use a compatible model ... so that we add the self-field again in the same way that
@@ -1073,7 +1106,7 @@ This is D26 for strands.
   0.1 K in the temperature margin. Between the rules 0.2 points.
 - **Corrected here:** the Nb-Ti sets of Bottura's paper were labelled raw; the paper does not say, so they are "not stated".
 
-## D60. ROXIE yokes are read from the .iron description; a half circle's side is the user's choice (2026-12-17, B. Auchmann)
+## D62. ROXIE yokes are read from the .iron description; a half circle's side is the user's choice (2026-12-17, B. Auchmann)
 
 The owner: an HMO file (ROXIE's finished mesh) is easy to read and "we don't need a feature for that. But producing an iron
 description from a .iron file, that is really important." And, on arcs whose two points lie on a diameter: "include an
@@ -1097,7 +1130,7 @@ used, because that has always been a problem in Roxy, that you depended on the r
   for the owner to overrule:** below version 5, because 5.0 (2026-12-18) moved from GPL-2.0-or-later to
   AGPL-3.0-or-later.
 
-## D61. LTS dynamic effects: one coupled Newton solve over strands, with the yoke in it (2026-12-18, B. Auchmann)
+## D63. LTS dynamic effects: one coupled Newton solve over strands, with the yoke in it (2026-12-18, B. Auchmann)
 
 Decided by the owner on 2026-12-18, in this order:
 - **Persistent currents**: ROXIE's filament model with its full history dependence, and nothing else; solved by Newton
