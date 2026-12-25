@@ -1804,6 +1804,14 @@ columns and groups (three frequencies, 360 steps each) 146 s on an M5 Pro, 141 s
 steps: 0.1 s on an M5 Pro after compilation (2.8 s the first time); the 2D solver on the same case 0.2 to 0.3 s.
 There is no old code to compare with.
 
+**0.120.0** (the low-temperature branch merged, no file moved: is anything that 0.119.2 had slower?). Same machine
+(MacBook Pro M5 Pro), one numba thread, the same day. The 2D reference tests (the stack and the block-coil magnet
+with its yoke, 13 tests, which go through `em2d.iron` and `em2d.quench`, both changed by the merge): 169 s against
+205 s on 0.119.2, the same 13 passing; the first ramp with screening currents alone 145 s. The 0.119.2 run had
+other work on the machine beside it, so this says "not slower", not "faster". The unit suite in a clean clone: 1248
+tests in 1323 s against 1100 in 1213 s, that is 148 more tests for 110 s. The 3D reference tests and the lxplus
+benchmarks were not timed for the merge: it changes no 3D module.
+
 **0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
 turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
 against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s
