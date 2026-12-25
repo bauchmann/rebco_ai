@@ -4,6 +4,34 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.120.0 (the low-temperature branch is merged: strands, ROXIE input, quench in the cross-section and along the magnet)
+
+**What this release is.** Step 0 of the reorganisation into one code (DECISIONS D60): the low-temperature branch
+merged into master as it was, with NO file moved or renamed. New: `em2d.strands`, `em2d.strand_quench`,
+`em2d.strand_quench_r`, `em2d.strand_quench_z`, `em2d.outline`, `circuits`, `coils`, `roxie`, `thermal.lines`,
+`materials.lts`, `materials.cryo`, `materials.persistent`; the decisions D61 to D64; the entries below this one,
+which have no version number because they were written on the branch (all of them are in 0.120.0).
+
+**What the merge changes for a run that worked in 0.119.2.** `em2d.circuit` now re-exports `circuits` (the same
+classes under both names); `em2d.iron`, `em2d.quench`, `thermal.fem`, `materials.copper` and `materials.thermal`
+gained options. The reference tests of 0.119.2 pass unchanged (see `docs/dev/PERFORMANCE.md`, 0.120.0, for the
+timing). The extras `roxie` (roxie-api) and `mesh` (gmsh, held below version 5: gmsh 5 changed its licence to
+AGPL-3.0-or-later and nothing here has been run with it; the owner's decision) are new.
+
+**Carried by the merge and NOT verified:**
+
+- No quench model has been compared with a measurement.
+- `QuenchFronts`: the front speed needs a calibration per conductor (entry below).
+- `QuenchAlong`: `E_heaters` is per metre of magnet while `H` is in joules (entry below).
+- The reference tests do not cover the new modules; their tests are unit tests.
+
+**Not a property of the solver, but of the folders:** the layout still has a `roxie` subpackage and separate
+low-temperature modules. D60 steps 2 to 6 (moves, duplicates, a common conductor interface, documentation, the
+name) are not started. `docs/dev/ALGORITHMS.md` lists what exists twice.
+
+**Removed:** a 144-byte array `J_parts.npy` at the top of the repository, debug output committed by mistake in
+0.119.1.
+
 ## Quench along the magnet (`em2d.strand_quench_z.QuenchAlong`, `thermal.lines`)
 
 - **The field does not vary along the magnet.** The coil heads are straight cable in the cross-section's field
