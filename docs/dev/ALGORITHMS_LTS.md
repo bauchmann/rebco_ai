@@ -1,7 +1,7 @@
 # Algorithms of the low-temperature modules
 
 2026-12-25, written on the branch `roxie-lts` as its part of the table of all algorithms (`ALGORITHMS.md`, step 1 of the
-reorganisation into one code; rule: DECISIONS D59). It says what each module uses, what the toolkit already has, why not
+reorganisation into one code; rules: DECISIONS D59 and D60). It says what each module uses, what the toolkit already has, why not
 that one, and what should happen. Nothing here has been changed for this list. Line numbers are those of this commit.
 
 In the last column: **join** = a duplicate, to be removed; **extend** = the toolkit's own should learn this, then this one
@@ -30,7 +30,7 @@ goes; **keep** = a different task; **open** = needs a measurement or the owner f
 | `_solve_gmres` (:674): `fgmres`, block preconditioner (one 2 x 2 per strand, one dense LU per cable with its network) | `linalg.gmres.fgmres`: used. Preconditioner: `Model2D`'s near field | The near field of point dipoles is not what is stiff; the cable's own network is. **keep** the blocks. They are the same idea as `Lines(blocks=)`: one block-diagonal preconditioner in `linalg` with the blocks' index sets given would serve both. **extend**. |
 | `_Op`: dense, or `linalg.hmat.KernelHMatrix` | the same class | Used as it is. No GPU route (`PointHMatrix`, `linalg.device`) is connected. **open**. |
 | `run_adaptive` (:957) with `linalg.stepctl.LTEController` | the same class | Used, but `ctl.atol` is rewritten before every estimate to get a tolerance relative to the largest value of a block. **extend** the controller by that norm. |
-| BDF2 coefficients in `step` (:920) and, for the network, from `circuits.bdf` | the same formula in `em2d/model.py`:778, `em3d/volume.py`:794, `thermal/fem.py`:374, `thermal/lines.py`:1031, `linalg/stepctl.py`:87 | One formula in seven places (`em3d/model.py` calls `Model2D`'s). **join** into `linalg.stepctl`. |
+| BDF2 coefficients in `step` (:920) and, for the network, from `circuits.bdf` | the same formula in `em2d/model.py`:801, `em3d/volume.py`:794, `thermal/fem.py`:374, `thermal/lines.py`:1031, `linalg/stepctl.py`:87 | One formula in seven places (`em3d/model.py` calls `Model2D`'s). **join** into `linalg.stepctl`. |
 | `IronCoupling._newton` (:390): Newton on the iron with an aged factorisation and **scipy's `gmres`** (:408), written as right-preconditioned by hand | `linalg.gmres.fgmres` | No reason: `fgmres` is right-preconditioned and stops on the true residual, which is what the hand-written form imitates. **join**. |
 | `IronCoupling`: the iron solved in every residual, its answer to a change (`tangent`) one back-solve per product | `Model2D(iron=)`: the iron solved in every residual too (`Iron.solve`, damped, a factorisation per iteration), its answer as a low-rank matrix (`Iron.linearization`) | The same scheme with the same `Iron`; two ways to do its two parts. The strands' are cheaper where the yoke is large (one factorisation serves many steps). The sheets could take them. **join**, after a measurement on a sheet case. |
 

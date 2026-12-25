@@ -1064,10 +1064,35 @@ want clustered post-processing".
   really needed, write down (here or in the design note) why the existing ones do not serve and in which situation
   the new one is to be used.
 
-(D60 to D63 were written on the branch `roxie-lts` as D58 to D61 and renumbered when it was brought together with
-`master` on 2026-12-25, where D58 and D59 had been given out and released. Commit messages of that branch say the old numbers.)
+## D60. One code for low- and high-temperature superconductors: the reorganisation is started, in seven steps (2026-12-25, the owner, through the coordinating session)
 
-## D60. Low-temperature superconductors and coil geometry are in scope; ROXIE compatibility is a subpackage (2026-12-17, B. Auchmann)
+- **The owner's words, as relayed:** "we have finished work on 2D LTS electrodyanmic simulations, 2D quench, and
+  2+1 D quench. time to refactor the code / folder structure. ... make sure the code base is in one block. no
+  roxie_ai or LTS subfolder. only different conductor and cable types and different physics linked to that."
+  Approved: "Start steps 0 and 1" of the plan below. This is the reorganisation D59 announced and held back.
+- **The plan, in the agreed order.**
+  0. Merge the low-temperature branch (`roxie-lts`) into master with NO file moves, and release.
+  1. One table of all algorithms (`ALGORITHMS.md`): every time stepper, nonlinear solver, linear solver,
+     preconditioner and compression scheme and the switches between them; where it lives, in which situation it is
+     used and why; duplicates marked with what should happen to each. No code changes in this step.
+  2. File moves only. Old import paths are kept, with a warning, for two releases.
+  3. Duplicates removed one at a time, each with its tests and its timing.
+  4. A common conductor interface.
+  5. Documentation.
+  6. The name.
+- **What is started and what is not.** Steps 0 and 1 are. Steps 2 onwards are NOT: no file is moved or renamed yet.
+- **Why this order.** The merge without moves keeps every test and timing comparable with the two branches as they
+  were; the table says what is duplicated before anything is touched; moves and removals are separate so that a
+  change in a result can only come from a removal, never from a move.
+- **Who.** The session that owns master does the merge and the table. The low-temperature session closes its
+  branch and writes its own table (`ALGORITHMS_LTS.md`), which is folded into the one table after the merge.
+- **Side branches.** They are listed with their state (merged, superseded, unmerged work); none is deleted without
+  the owner's word.
+
+(D61 to D64 were written on the branch `roxie-lts` as D58 to D61 and renumbered when it was brought together with
+`master` on 2026-12-25, where D58 to D60 had been given out. Commit messages of that branch say the old numbers.)
+
+## D61. Low-temperature superconductors and coil geometry are in scope; ROXIE compatibility is a subpackage (2026-12-17, B. Auchmann)
 
 The owner: "most is really going into rebco AI"; the ROXIE part "is just a submodule of that allows to load a Roxy
 input file and produce Roxy-like outputs. But all the physics descriptions, the JC fits, the relevant heat
@@ -1088,7 +1113,7 @@ stay in rebco AI." The name stays, although the scope is now superconducting mag
   currents are `Model2D(source_only=True)`; the symmetry of a 2m-pole magnet is `Images.sector(2 m, mirror=1)`. A layer
   of a Rutherford cable is a sheet to them, as a tape is.
 
-## D61. The strand's self field: never added silently, and by the rule the data were corrected with (2026-12-17, B. Auchmann)
+## D62. The strand's self field: never added silently, and by the rule the data were corrected with (2026-12-17, B. Auchmann)
 
 The owner: "We always need to clarify whether measurements that we got are self-field corrected or not. And if they are
 self-field corrected, then we have to use a compatible model ... so that we add the self-field again in the same way that
@@ -1106,7 +1131,7 @@ This is D26 for strands.
   0.1 K in the temperature margin. Between the rules 0.2 points.
 - **Corrected here:** the Nb-Ti sets of Bottura's paper were labelled raw; the paper does not say, so they are "not stated".
 
-## D62. ROXIE yokes are read from the .iron description; a half circle's side is the user's choice (2026-12-17, B. Auchmann)
+## D63. ROXIE yokes are read from the .iron description; a half circle's side is the user's choice (2026-12-17, B. Auchmann)
 
 The owner: an HMO file (ROXIE's finished mesh) is easy to read and "we don't need a feature for that. But producing an iron
 description from a .iron file, that is really important." And, on arcs whose two points lie on a diameter: "include an
@@ -1130,7 +1155,7 @@ used, because that has always been a problem in Roxy, that you depended on the r
   for the owner to overrule:** below version 5, because 5.0 (2026-12-18) moved from GPL-2.0-or-later to
   AGPL-3.0-or-later.
 
-## D63. LTS dynamic effects: one coupled Newton solve over strands, with the yoke in it (2026-12-18, B. Auchmann)
+## D64. LTS dynamic effects: one coupled Newton solve over strands, with the yoke in it (2026-12-18, B. Auchmann)
 
 Decided by the owner on 2026-12-18, in this order:
 - **Persistent currents**: ROXIE's filament model with its full history dependence, and nothing else; solved by Newton

@@ -1804,6 +1804,12 @@ columns and groups (three frequencies, 360 steps each) 146 s on an M5 Pro, 141 s
 steps: 0.1 s on an M5 Pro after compilation (2.8 s the first time); the 2D solver on the same case 0.2 to 0.3 s.
 There is no old code to compare with.
 
+**0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
+turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
+against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s
+against 1.3 s. A tape of 20 elements driven through twice its critical current and back: 69 against 71 iterations.
+Runs without a parallel conductance are unchanged. KNOWN_ISSUES 0.119.2. There is no old code to compare with.
+
 **0.119.1** (the striated sheet's Krylov step with `rows=`: a preconditioner kept positive definite, when a
 factorisation is replaced, and GMRES going on from its residual). A cable of 21 layers with `rows=`, 21 120
 triangles, 8579 unknowns, compressed, `pc_factor=0.5`, BDF2, M5 Pro, 8 threads. A ramp of four steps: 205 s against

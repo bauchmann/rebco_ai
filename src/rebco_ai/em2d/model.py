@@ -370,7 +370,7 @@ class Model2D:
         self.law_elems = {key: np.concatenate(v) for key, v in self.law_elems.items()}
         self.law_of = {id(sh.law): sh.law for sh in sheets}
         self.kc = np.ones(self.Ne)
-        self.pl_mask = np.zeros(self.Ne, bool)  # power-law elements (Newton step cap |dK| <= 2 Kc)
+        self.pl_mask = np.zeros(self.Ne, bool)  # power-law elements (Newton step cap: ``_cap_ratio``)
         for k, sh in enumerate(sheets):
             if hasattr(sh.law, "n") or isinstance(sh.law, _sheet.PowerLaw):
                 self.pl_mask[self.esheet == k] = True
@@ -519,6 +519,29 @@ class Model2D:
                 self.aux[el] = law.aux(Bt[el], Bn[el], T)
         return np.max(np.abs(self.kc - kc_old) / np.abs(kc_old))
 
+    def _cap_ratio(self, dK, dE):
+        """The largest change of a power-law element's SUPERCONDUCTOR current in a Newton update dK, in units of
+        its Kc; the update is cut so that this is at most 2.
+
+        The cut protects the power law: an element taken far beyond Kc has a field that is too large by many
+        decades, and comes back in about n ln(K / Kc) iterations. On a law with a conductance g in parallel
+        (``PowerLawCu``, ``Stabilised``) the update divides: with dE/dK the law's slope at the state the update
+        starts from, the share g dE/dK goes into the conductor in parallel and 1 - g dE/dK into the
+        superconductor. Only the second is measured. Until 0.119.2 the whole of dK was: a quenched tape, whose
+        copper rightly carries thousands of Kc, then advanced by 2 Kc per iteration. Without a parallel
+        conductance the share is 1 and nothing has changed."""
+        m = self.pl_mask
+        if not m.any():
+            return 0.0
+        g = np.zeros(self.Ne)
+        for key, el in self.law_elems.items():
+            law = self.law_of[key]
+            g[el] = self.aux[el] if hasattr(law, "aux") else getattr(law, "g_cu", 0.0)
+        share = np.ones(self.Ne)
+        par = g > 0.0
+        share[par] = np.clip(1.0 - g[par] * dE[par], 0.0, 1.0)
+        return np.max((np.abs(dK) * share)[m] / self.kc[m], initial=0.0)
+
     def Efield(self, K):
         E = np.empty(self.Ne)
         dE = np.empty(self.Ne)
@@ -611,7 +634,7 @@ class Model2D:
                     nN += 1
                     r1, dE, iron_state = res(x, u)
                     break
-                ratio = np.max(np.abs(Dx @ dx)[self.pl_mask] / self.kc[self.pl_mask], initial=0.0)
+                ratio = self._cap_ratio(Dx @ dx, dE)
                 lam = 1.0 if ratio < 2.0 else 2.0 / ratio
                 for ls in range(12):
                     xt = x + lam * dx
@@ -722,7 +745,7 @@ class Model2D:
                 nN += 1
                 r1, r2, r3, J3, dE, iron_state = res(x, u, I, z)
                 break
-            ratio = np.max(np.abs(Dx @ dx)[self.pl_mask] / self.kc[self.pl_mask], initial=0.0)
+            ratio = self._cap_ratio(Dx @ dx, dE)
             lam = 1.0 if ratio < 2.0 else 2.0 / ratio
             lin_open = np.max(np.abs(r2), initial=0.0) > thr2 or np.max(np.abs(r3), initial=0.0) > thr3
             for ls in range(12):

@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.119.1"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.119.2"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -1052,7 +1052,7 @@ print(m["B"].max(), 100 * m["load_line"].max(), m["dT"].min())
 ```
 
 **Ask whether the critical-current data were corrected for the strand's self field, and say it** (`jc_data`,
-`correction`; DECISIONS D61). Raw data go with `self_field="none"`, which is also ROXIE's default. Corrected data need the
+`correction`; DECISIONS D62). Raw data go with `self_field="none"`, which is also ROXIE's default. Corrected data need the
 self field put back by the same rule: "strand" (at the strand's radius), a radius in m, or "cell" (ROXIE with LSELF=T).
 A pair that does not match warns. The load line is straight: with saturating iron it is not.
 

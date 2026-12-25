@@ -1,7 +1,7 @@
 # Quench of LTS magnets: design of the 2D model (step 1 of 3)
 
 Status 2026-12-18: design, nothing built but the material fits (`materials/cryo.py`, `docs/dev/CRYO_MATERIALS.md`).
-The owner's outline is DECISIONS D63, addendum of 2026-12-18 evening. What ROXIE reads and does is in the private notes
+The owner's outline is DECISIONS D64, addendum of 2026-12-18 evening. What ROXIE reads and does is in the private notes
 `rebco_ai_private_data/roxie_runs/quench_notes/NOTES.md` (source lines, tables, example inputs).
 
 ## 1. What the model is

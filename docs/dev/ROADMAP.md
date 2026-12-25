@@ -275,7 +275,7 @@ the day left open. The cable project has its own session (`rebco_cable`, D24), s
       pass without a retry; `tests/unit/test_em3d_newton.py` has the failure in small; KNOWN_ISSUES and PERFORMANCE have
       the counts. The 18 iterations per step of T² in the toolkit's own scheme: a third of the steps fall back for
       want of dKc/dx (N4 b), and the small triangles cost the primal iteration 11 against a stack's 4 to 8: NOT changed.
-      Open: the networks' step (`step_net`) still has the cut to 2 Kc and no primal-dual path.) The Newton
+      Open: the networks' step (`step_net`) still has the cut to 2 Kc and no primal-dual path. Since 0.119.2 the cut in `Model2D` measures the superconductor's share of an update, so a quenched stabilised sheet is no longer held by it (a second reason, reported 2026-12-23); the open point as written stands.) The Newton
       iteration stalls when a few elements have a Kc far below the rest. Case: `rebco_cable` `t2_ladder`, res 0.5 (6912
       triangles), 20 mT, 150 steps, implicit Euler through `Model3D.step`, Kc held per step from an emulated point-source
       self field, which reaches 3.2 T on notch-wall triangles of 1.4e-10 m^2 (Kc 1.4 kA/m against 50 kA/m elsewhere). In

@@ -40,6 +40,51 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   CLIQ tap before the unit fires) the same error is 1000 times smaller: some steps took twice the iterations. The
   "Newton did not converge" seen before firing in one CLIQ run of a large magnet fits it, but that run was not repeated.
 
+## 0.119.2 (`Model2D`: a quenched stabilised sheet advanced by 2 Kc per Newton iteration)
+
+**Reported by a session that uses the package** (2026-12-23, on 0.98.0 and 0.99.0; unchanged up to 0.119.1). A
+Newton update of `Model2D` is cut so that no power-law element changes by more than 2 Kc. The cut counted the whole
+sheet current of every law that has an `n`, so also of `PowerLawCu` and `Stabilised`. A quenched tape carries its
+current in the copper, thousands of Kc and rightly so: the iteration then advanced by 2 Kc at a time, steps failed
+and were halved.
+
+The reported case: one stabilised turn (constant Kc, 90 K, 120 um of copper) at 55 kA/m beside a second turn, a
+resistor switched in at 1 ms, steps of 0.5 ms up to 6 ms. Newton iterations / steps taken, and the current at 6 ms:
+
+| Kc (A/m) | 0.119.1 | 0.119.2 | I at 6 ms, 0.119.1 | 0.119.2 |
+|---|---|---|---|---|
+| 30000 | 34 / 12 | 34 / 12 | 324.373 A | 324.373 A |
+| 3000 | 34 / 12 | 32 / 12 | 48.2114 | 48.2114 |
+| 300 | 69 / 12 | 32 / 12 | 13.1628 | 13.1628 |
+| 30 | 424 / 18 | 32 / 12 | 8.893 | 9.610 |
+| 3 | 1739 / 37 | 32 / 12 | 10.028 | 9.254 |
+| 0.3 | 5642 / 103 | 25 / 12 | 10.769 | 9.2186 |
+| copper alone (`OhmicT.copper`) | 30 / 12 | 30 / 12 | 9.2157 | 9.2157 |
+
+**The results differed too, not only the cost**: from Kc = 30 A/m down the old runs end 7 to 17 % away from the new
+ones, and do not go to the copper's value as Kc falls. The halved steps are a different step sequence of implicit
+Euler, but whether that is all of the difference was not looked into. **A 2D quench run made before 0.119.2 in which
+a stabilised sheet's Kc fell below about 1 % of its current, and which took more steps there than it was given
+(halved steps) or hundreds of Newton iterations per step (`stats["newton"]`), should be repeated.**
+
+**Changed** (`Model2D._cap_ratio`, used by the step with and without a network): the cut measures the
+SUPERCONDUCTOR's share of the update. With g the conductance in parallel and dE/dK the law's slope at the state the
+update starts from, the share g dE/dK of an update goes into the copper and 1 - g dE/dK into the superconductor;
+only the second is held to 2 Kc. On a law without a parallel conductance the share is 1 and nothing has changed,
+to the last digit.
+
+**Checked beyond the report**: a tape of 20 elements (`Stabilised` and `PowerLawCu`, Kc = 30 kA/m) driven in jumps
+from 100 A to 300 A, to 720 A (twice its critical current) and back to 150 A: 69 against 71 and 75 against 75
+Newton iterations, the same 16 steps, the states equal to 13 digits. Below Kc the share is 1, so a partly
+penetrated tape is treated as before.
+
+**Not checked**: Kc(B) together with a quench (the lagged and the Newton treatment of Kc); the 3D solver, which has
+its own rule (ROADMAP N9) and was not touched. ROADMAP N9's open point, that the networks' step has the cut and no
+primal-dual path, stands: this takes away one reason for it, not the one recorded there.
+
+**Machine**: the full unit suite and the clean-clone test were NOT run when this was written (the Mac was on
+battery); the 2D test files that use these laws were.
+
 ## 0.119.1 (`StriatedSheet(rows=)` on a cable of many layers: GMRES failed and factorised on every system at the start of a plateau)
 
 **Reported by the cable project** (its request 14, 2026-12-19): a cable of 21 layers with `rows=`, 17 027 unknowns,
