@@ -81,7 +81,7 @@ def yoke_mesh(name="h4_16mm"):
 
 
 def yoke_mesh_gmsh(h_hole=4e-3, h_outer=16e-3):
-    """Generate the quarter-yoke mesh with gmsh (must be installed). Not run in this repository's tests."""
+    """Generate the quarter-yoke mesh with gmsh (the ``mesh`` extra)."""
     import gmsh
 
     R, cx, top, bot, rnd = YOKE["R"], YOKE["cut_x"], YOKE["cut_top"], YOKE["cut_bottom"], YOKE["rounding"]

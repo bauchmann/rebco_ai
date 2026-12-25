@@ -1,0 +1,248 @@
+"""Quench of a coil of cables in the cross-section (``em2d.strand_quench``): the conductor's law, a cable's hot spot
+against the MIITs integral, and the energy of a coil that quenches on its crowbar."""
+
+import warnings
+from pathlib import Path
+
+import numpy as np
+
+from rebco_ai.circuits import Network, R, Winding
+from rebco_ai.em2d.strand_quench import CableLaw, StrandQuench, current_sharing, miits
+from rebco_ai.materials import cryo
+from rebco_ai.roxie import read_coil
+from rebco_ai.thermal.fem import Block, HeatModel
+
+DATA = Path(__file__).parent / "data" / "roxie"
+A_CU = 15e-6
+
+
+def test_current_sharing_laws():
+    """The sharp law: no field below Ic, the matrix's resistance for the excess. The power law tends to it for a large
+    exponent, is below it everywhere above Ic (the superconductor carries more than Ic there), and its slope is the
+    derivative of its field (1e-5, central difference)."""
+    rho, I = 3e-10, np.array([500.0, 999.0, 1500.0, 4000.0])
+    E0, dE0 = current_sharing(I, 1000.0, rho, A_CU)
+    assert np.all(E0[:2] == 0) and np.allclose(E0[2:], rho / A_CU * np.array([500.0, 3000.0])) and np.allclose(dE0, [0, 0, rho / A_CU, rho / A_CU])
+    E, dE = current_sharing(I, 1000.0, rho, A_CU, n=40)
+    assert np.all(E[2:] < E0[2:]) and E[0] < 1e-12  # at 1.5 Ic the superconductor still carries 1.18 Ic for n = 40
+    assert np.all(current_sharing(I, 1000.0, rho, A_CU, n=2000)[0][2:] > 0.98 * E0[2:])
+    h = 1e-3
+    fd = (current_sharing(I + h, 1000.0, rho, A_CU, n=40)[0] - current_sharing(I - h, 1000.0, rho, A_CU, n=40)[0]) / (2 * h)
+    assert np.abs(dE[1:] - fd[1:]).max() < 1e-5 * fd[1:].max()
+    assert current_sharing(2000.0, 0.0, rho, A_CU, n=40)[0] == rho / A_CU * 2000.0  # no superconductor left: the matrix alone
+
+
+def test_hot_spot_of_one_cable_against_the_miits_integral():
+    """One adiabatic cable (``CableLaw`` on the heat model) at a constant 12 kA above its critical temperature: the time
+    to reach a temperature is the integral of C(T) A_cu / rho(T) dT over I^2 (the MIITs). From 10 to 300 K in 300
+    second-order steps the temperature is within 0.2 % of the one the quadrature of the same fits gives for that time,
+    while the heat capacity rises a thousandfold on the way."""
+    cu, rho, sc = cryo.fit("copper", "cv"), cryo.fit("copper", "rho"), cryo.fit("nbti", "cv")
+    a_sc, rrr, B, I, area = 9e-6, 150.0, 5.0, 12000.0, 30e-6
+    law = CableLaw([(cu, A_CU / area), (lambda T: sc(T, 0.0, superconducting=False), a_sc / area)], A_CU / area, cryo.fit("copper", "k"), rrr)
+    w = np.sqrt(area)
+    model = HeatModel(np.array([[0, 0], [w, 0], [w, w], [0, w]], float), [Block(np.array([[0, 1, 2], [0, 2, 3]]), law)])
+    Tq = np.geomspace(10.0, 320.0, 20001)
+    f = (A_CU * cu(Tq) + a_sc * sc(Tq, 0.0, superconducting=False)) * A_CU / rho(Tq, rrr, B) / I**2
+    tq = np.r_[0.0, np.cumsum(0.5 * (f[1:] + f[:-1]) * np.diff(Tq))]
+    t_end = float(np.interp(300.0, Tq, tq))
+    assert 0.05 < t_end < 2.0  # tenths of a second for an LHC-like cable at 12 kA
+    share = np.array([2, 1, 2, 1]) / 6.0  # of the cable's volume per node: a third of each triangle it is a corner of
+    heat = lambda T: (share * rho(share @ T, rrr, B) / A_CU * I**2, np.zeros(4))
+    T, hist = np.full(4, 10.0), None
+    for _ in range(300):
+        Tn, info = model.step(T, t_end / 300, qfun=heat, prev=hist)
+        assert info["ok"]
+        hist, T = (T, t_end / 300), Tn
+    assert np.ptp(T) < 1e-6 * T.mean() and abs(T.mean() / 300.0 - 1) < 2e-3
+    # the same integral as a curve: the MIITs to 300 K are I^2 times that time
+    assert abs(miits(A_CU, a_sc, B, np.array([10.0, 300.0]), rrr)[1] / (I**2 * t_end) - 1) < 1e-3
+
+
+def test_a_coil_that_quenches_on_its_crowbar():
+    """The invented coil at 8 kA, every cable normal at the start, short-circuited: the current dies in its own
+    resistance within a second and the field's energy becomes heat. The cables are blocks of the heat model with the
+    polyimide between turns resolved through its thickness. At the end the field's energy at the start is found in the
+    cables' and the insulation's enthalpy, the crowbar and what the field still holds: to 1 % with 120 steps (0.4 %
+    measured), and more than eight times closer than with 30 (both steps are second order: 7.4 % there)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    I0, length = 8000.0, 1.0
+
+    def run(n):
+        sd = coil.dynamics(Network([Winding("magnet", "a", "0", I0), R("crowbar", "0", "a", 1e-5)]), length=length, strands=(1, 6))
+        q = StrandQuench(sd, n_layer=3)
+        out = q.run(np.r_[0, np.geomspace(1e-4, 0.6, n)], hot={k: 15.0 for k in range(q.nc)})
+        W = lambda o: 0.5 * length * float(o["Iw"] @ sd.linkage(o))
+        s = out[-1]
+        return q, out, (W(s) + s["H"] + s["circuit"]["energy"]["crowbar"]) / W(out[0]) - 1
+
+    q, out, err = run(120)
+    assert [f.name for f in q.interfaces] == ["turn to turn, CONA"] and q.heat.N > 4 * q.nc  # the layer has nodes of its own
+    I = np.array([o["Iw"][0] for o in out])
+    T = np.array([o["T_max"] for o in out])
+    assert np.all(np.diff(I) < 0) and I[-1] < 0.05 * I0 and np.all(np.diff(T[:60]) > 0) and 40.0 < T[-1] < 90.0
+    assert out[-1]["R_quench"][0] > 2 * out[0]["R_quench"][0] > 0  # the copper warms
+    assert abs(err) < 0.01
+    assert abs(run(30)[2]) > 8 * abs(err)
+
+
+def test_quench_heaters():
+    """A steel strip behind an insulation sheet on the outer face of five cables, fired with ROXIE's pulse
+    (7e5 W/m^2, 38.5 ms). Without current the pulse's energy is all found as enthalpy of strip, sheet and coil (2 % with these 60 steps, 0.6 % with 80),
+    the strip is far warmer than the cables under it and those warmer than their uncovered neighbours. With 9 kA the
+    covered cables quench; with the sheet twice as thick they quench later (the delay is the heat's way through it)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    cov = [2, 3, 4, 5, 6]
+
+    def model(I0, ins):
+        sd = coil.dynamics(Network([Winding("magnet", "a", "0", I0), R("crowbar", "0", "a", 1e-5)]), length=1.0, strands=(1, 6))
+        return StrandQuench(sd, n_value=30, heaters=[dict(turns=cov, face="outer", insulation=ins, P0=7e5, tau=0.0385, t_fire=0.0)])
+
+    q = model(0.0, 0.2e-3)
+    assert "heater to coil" in [f.name for f in q.interfaces]
+    out = q.run(np.r_[0, np.geomspace(1e-4, 0.3, 60)])
+    s = out[-1]
+    assert abs(s["H"] / s["E_heaters"] - 1) < 2e-2 and abs(s["E_heaters"] / (q.nim * q.heaters[0]["width"] * 7e5 * 0.0385 * (1 - np.exp(-0.3 / 0.0385))) - 1) < 1e-2
+    assert max(o["T_heaters"][0] for o in out) > 100.0 and s["T"][4] > s["T"][0] > s["T"][20] and abs(s["T"][20] - q.T0) < 1e-3
+    delay = []
+    for ins in (0.2e-3, 0.4e-3):
+        q = model(9000.0, ins)
+        out = q.run(np.r_[0, np.geomspace(1e-4, 0.05, 20)])  # to 50 ms: the 0.4 mm sheet takes 31 ms with the default 6 elements (26 with 3)
+        delay.append(next(o["t"] for o in out if o["P_joule"].sum() > 10.0))
+        hot = np.flatnonzero(out[-1]["T"] > 20.0)
+        assert set(cov) <= set(hot) and out[-1]["Iw"][0] < 9000.0
+    assert delay[1] > 1.3 * delay[0] > 0
+
+
+def test_temperature_in_the_magnetisation_and_quench_back():
+    """A heater-fired discharge at 3 kA onto a dump resistor, with persistent currents and an interfilament time
+    constant from the copper's resistivity (twist pitch 18 mm). The cable under the heater loses its filament
+    magnetisation as it passes its critical temperature (to the law's floor, 1e-6 of its start), and a cable far from
+    the heater warms too, from the interfilament loss of the fast discharge alone (quench-back), and loses its
+    magnetisation later than the heated one."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    sd = coil.dynamics(Network([Winding("magnet", "a", "0", 3000.0), R("dump", "0", "a", 0.05)]), length=1.0, strands=(1, 6), pc=True, filament_twist=0.018)
+    assert sd._tau_T and sd.T_points.shape == (sd.N,)
+    q = StrandQuench(sd, n_value=30, heaters=[dict(turns=[2, 3, 4, 5, 6], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385, t_fire=0.0)])
+    out = q.run(np.r_[0, np.geomspace(1e-4, 0.05, 24)])
+    hot, cold = int(np.flatnonzero(q.cable == 4)[2]), int(np.flatnonzero(q.cable == 40)[2])
+    m = lambda o, k: float(np.hypot(*o["m_pc"][k]))
+    assert m(out[0], hot) > 1e-3 and m(out[-1], hot) < 1e-6 * m(out[0], hot) and m(out[-1], cold) < 1e-6 * m(out[0], cold)
+    gone = lambda k: next(o["t"] for o in out if m(o, k) < 1e-3 * m(out[0], k))
+    assert gone(hot) < gone(cold)
+    s = out[-1]
+    assert s["T"][40] > 9.0 and s["T"][4] > s["T"][40] and s["Iw"][0] < 0.2 * 3000.0  # 4.2 K at the start: warmed without a heater
+    assert max(o["P_if"][cold] for o in out) > 1.0  # W/m per point, the loss that did it
+    assert np.allclose(sd.T_points, s["T"][q.cable]) or np.abs(sd.T_points - s["T"][q.cable]).max() < 1e-3 * s["T"].max()
+
+
+def test_detection_validation_and_protection():
+    """One cable of the invented coil normal at 8 kA. With detection on the resistive voltage (0.1 V, validated after
+    10 ms), the converter and the dump switch open at the validation and a heater fires 5 ms later: the times are those,
+    the dump takes most of the stored energy and the hot spot stays far below that of the same quench left to itself
+    on the crowbar (heaters not fired, switches closed)."""
+    from rebco_ai.circuits import energy_extraction
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    heater = dict(turns=[24, 25, 26, 27, 28], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385)
+    times = np.r_[0, np.geomspace(1e-4, 0.3, 30)]
+
+    def run(protected):
+        sd = coil.dynamics(energy_extraction(0.03, None, 8000.0), length=2.0, strands=(1, 6))
+        q = StrandQuench(sd, n_value=30, heaters=[heater])
+        q.protect(0.1 if protected else 1e9, validation=0.01, switches=dict(converter_switch=("open", 0.0), dump_switch=("open", 0.0)), heaters={0: 0.005})
+        return q, sd, q.run(times, hot={4: 15.0})
+
+    q, sd, out = run(True)
+    d = q.detection
+    assert d["t_detect"] is not None and abs(d["t_valid"] - d["t_detect"] - 0.01) < 1e-12
+    by = {e.name: e for e in sd.net.elements}
+    assert by["dump_switch"].t_open == d["t_valid"] and by["converter_switch"].t_open == d["t_valid"] and abs(q.heaters[0]["t_fire"] - d["t_valid"] - 0.005) < 1e-12
+    s = out[-1]
+    W0 = 0.5 * 2.0 * float(out[0]["Iw"] @ sd.linkage(out[0]))
+    assert s["Iw"][0] < 0.02 * 8000.0 and s["circuit"]["energy"]["dump"] > 0.8 * W0 and s["T"][26] > 9.0  # the heater's cables quenched too
+    q0, _, out0 = run(False)
+    assert q0.detection["t_valid"] is None and not np.isfinite(q0.heaters[0]["t_fire"])
+    assert out0[-1]["T_max"] > 3 * s["T_max"] and out0[-1]["Iw"][0] > 0.3 * 8000.0
+
+
+def test_a_copper_winding_beside_the_coil():
+    """A normal-conducting winding added to the cross-section (``arc_layer`` of ``copper_wire``, ``RoxieCoil.with_winding``):
+    a single layer of 2 x 1 mm wires on the outside of the invented coil, on a capacitor (the ESC circuit), the coil
+    short-circuited. The input's static field is unchanged (the new block has no current of its own). The wires touch
+    at their insulation. The winding's resistance is the copper fit's at each wire's temperature and field over its
+    cross-section (1e-9). The shorted superconducting coil keeps its flux: its current falls by M / L times the
+    winding's (1e-3 asked, 3e-5 measured). The capacitor's energy is found as heat, in the circuit's elements and in
+    the field: 2 % asked with 80 steps (0.9 % measured; 5 % with 40)."""
+    from rebco_ai.circuits import esc
+    from rebco_ai.coils import arc_layer
+    from rebco_ai.roxie import copper_wire
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    c = np.concatenate([t.corners(True) for t in coil.turns])
+    wire = copper_wire("wire", 2e-3, 1e-3, insulation=0.05e-3, T=4.2, rrr=80.0)
+    go = arc_layer(wire.cable, np.hypot(c[:, 0], c[:, 1]).max() + 0.2e-3, np.radians(5), np.radians(50))
+    a, b = go[0].corners(True), go[1].corners(True)
+    assert len(go) == 40 and np.linalg.norm(a[3] - b[0]) < 1e-7 and np.linalg.norm(a[2] - b[1]) > 1e-5  # touching at the inner radius, fanned
+    coil2, idx = coil.with_winding(go + [t.mapped((-1.0, 0.0, 0.0, 1.0, -1.0)) for t in go], wire)
+    assert np.allclose(coil2.harmonics(0.01), coil.harmonics(0.01), rtol=0, atol=0)
+    I0, length, Cap, U0 = 5000.0, 2.0, 5e-3, 400.0
+    net = esc(C_esc=Cap, U0=U0, t_fire=0.0, I0=I0, n_coils=1, V_crowbar=0.0, R_crowbar=1e-7)
+    sd = coil2.dynamics(net, length=length, strands=(1, 6), sections=dict(magnet=range(len(coil.turns)), esc1=idx))
+    q = StrandQuench(sd, n_layer=2)
+    out = q.run(np.r_[0, np.geomspace(1e-4, 0.1, 80)])
+    s = out[-1]
+    assert [f.name for f in q.interfaces] == ["turn to turn, CONA", "turn to turn, wire", "block to block"]
+    m = np.isin(sd.turn, idx)
+    rho = cryo.fit("copper", "rho")(s["T"][sd.turn[m]], 80.0, np.hypot(*s["B"][m].T))
+    assert s["R_quench"][0] == 0.0 and abs(s["R_quench"][1] / (length * rho.sum() / 2e-6) - 1) < 1e-9
+    L = np.array([[sd.weights[i] @ sd.units[j][1] for j in range(2)] for i in range(2)])
+    Im, Ie = (np.array([o["Iw"][k] for o in out]) for k in (0, 1))
+    k = np.abs(Ie).argmax()
+    assert abs(Ie[k]) > 500.0 and abs((Im[k] - I0) / (-L[0, 1] / L[0, 0] * Ie[k]) - 1) < 1e-3
+    W = lambda o: 0.5 * length * float(o["Iw"] @ sd.linkage(o))
+    found = W(s) - W(out[0]) + s["H"] + sum(s["circuit"]["energy"].values())
+    assert abs(found / (0.5 * Cap * U0**2) - 1) < 0.02
+    assert s["T"][len(coil.turns) :].max() > 20.0 > s["T"][: len(coil.turns)].max() > 4.2  # the wires warm, and the coil a little through the insulation
+    # The voltage to ground: the cables' voltages add up to each winding's terminal voltage of the network (the
+    # resistive part is exact, the inductive shares are scaled to the solver's own rate: 1e-6 asked), and the wires'
+    # peak to ground is the capacitor's voltage when it is closed onto them (1 %).
+    from rebco_ai.roxie.view import _ground
+
+    u = q.turn_voltages(out[k - 1], out[k])
+    V = out[k]["circuit"]["V"]
+    assert abs(u[len(coil.turns) :].sum() / V["e1"] - 1) < 1e-6 and abs(u[: len(coil.turns)].sum() - V["a"]) < 1e-6 * abs(V["e1"])
+    Vg, peak = _ground(q, out)
+    assert Vg.shape == (len(out), q.nc) and abs(peak["esc1"].max() / U0 - 1) < 0.01 and peak["magnet"].max() < 0.1 * U0
+
+
+def test_a_set_heat_input_per_cable():
+    """``extra_loss`` (W/m per cable, for calibration runs) is found in the enthalpy: 3 W/m on every cable of the
+    invented coil at rest at 6 kA for 2 ms is 88 cables x 3 W/m x 2 ms = 0.528 J/m, and nothing else happens (no
+    cable reaches current sharing, the field model's own losses at constant current are nil). To 1e-3: the heat
+    step is implicit and conserves heat to its Newton tolerance. Without it the enthalpy does not move."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+
+    def gain(extra):
+        sd = coil.dynamics(Network([Winding("magnet", "a", "0", 6000.0), R("crowbar", "0", "a", 1e-5)]), length=1.0, strands=(1, 6))
+        q = StrandQuench(sd)
+        q.extra_loss = None if extra is None else np.full(q.nc, extra)
+        s = q.run(np.linspace(0.0, 2e-3, 5))[-1]
+        assert s["P_joule"].max() == 0.0
+        return s["H"], q.nc
+
+    H, nc = gain(3.0)
+    assert abs(H / (nc * 3.0 * 2e-3) - 1) < 1e-3
+    assert abs(gain(None)[0]) < 1e-3 * H

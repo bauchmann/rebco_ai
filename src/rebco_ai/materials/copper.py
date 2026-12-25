@@ -54,12 +54,14 @@ def rho_cu(T, RRR=100.0, B=0.0):
     return rho * (1 + mr * np.minimum(1.0, (x / x_min) ** 2))
 
 
+CP_CU_NIST = (-1.91844, -0.15973, 8.61013, -18.996, 21.9661, -12.7328, 3.54322, -0.3797)  # log10 cp [J/(kg K)] in log10 T
+
+
 def cv_cu(T):
     """Volumetric heat capacity of copper, J/(m^3 K)."""
     T = np.clip(np.asarray(T, float), 4.0, 300.0)
-    c = [-1.91844, -0.15973, 8.61013, -18.996, 21.9661, -12.7328, 3.54322, -0.3797]
     lt = np.log10(T)
-    return DENSITY_CU * 10 ** sum(ci * lt**i for i, ci in enumerate(c))
+    return DENSITY_CU * 10 ** sum(ci * lt**i for i, ci in enumerate(CP_CU_NIST))
 
 
 _CU_K = {50: [1.8743, -0.41538, -0.6018, 0.13294, 0.26426, -0.0219, -0.051276, 0.0014871, 0.003723],

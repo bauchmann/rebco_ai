@@ -353,15 +353,26 @@ class HeatModel:
 
     # ------------------------------------------------------------------ time step
     def step(self, T_old, dt, F=None, qfun=None, fixed=None, T_fixed=None, tol_T=1e-7, tol_R=1e-12, maxit=50,
-             commit=True, reuse=True, newton="full"):  # fmt: skip
-        """One implicit Euler step. F: nodal load (W, constant over the step); qfun(T) -> (q, dq/dT) nodal, a
+             commit=True, reuse=True, newton="full", prev=None):  # fmt: skip
+        """One implicit step: Euler, or with ``prev`` = (the temperatures one step before T_old, that step's length)
+        the variable-step BDF2, second order. F: nodal load (W, at the new time); qfun(T) -> (q, dq/dT) nodal, a
         temperature-dependent source; fixed: Dirichlet node indices with values T_fixed at the new time.
+        BDF2 is the Euler step with the old enthalpy replaced by ((1 + w)^2 H_old - w^2 H_older) / (1 + 2 w) and the
+        step by dt (1 + w) / (1 + 2 w), w = dt / dt_prev: it is still a balance of enthalpies, so a heat capacity that
+        varies steeply costs nothing. The energy book of a BDF2 step holds the rectangle values over the true step
+        (stored = H(T) - H(T_old), source = dt x power at the new time): they balance to second order in the step,
+        not exactly as Euler's do.
         newton: "full" (Newton-Krylov, the default) or "chord" (the factorised symmetric part alone: only for
         laws whose k hardly depends on T).
         Returns T and info (Newton iterations, the step's energy book, ``ok``)."""
         N = self.N
         F = np.zeros(N) if F is None else np.asarray(F, float)
-        H_old = self.H(T_old)
+        H_old = H_true = self.H(T_old)
+        dt_true = dt
+        if prev is not None:
+            w = dt / float(prev[1])
+            H_old = ((1.0 + w) ** 2 * H_true - w * w * self.H(prev[0])) / (1.0 + 2.0 * w)
+            dt = dt * (1.0 + w) / (1.0 + 2.0 * w)
         T = T_old.copy()
         free = np.ones(N, bool)
         if fixed is not None and len(fixed):
@@ -454,8 +465,8 @@ class HeatModel:
                 break
             if newton == "chord" and (r1 > 0.3 * r0 or lam < 1.0):
                 fac = None
-        dH = self.H(T) - H_old
-        book = dict(stored=dH.sum(), source=dt * (F.sum() + qs), robin=dt * Qr, dirichlet=R[~free].sum(), residual=R[fi].sum())
+        dH = self.H(T) - H_true
+        book = dict(stored=dH.sum(), source=dt_true * (F.sum() + qs), robin=dt_true * Qr, dirichlet=R[~free].sum(), residual=R[fi].sum())
         st["newton"] += it
         st["factorisations"] += nfac
         st["gmres"] += ngm
@@ -471,8 +482,9 @@ class HeatModel:
 
     # ------------------------------------------------------------------ driver
     def run(self, T0, t_end, dt0, dt_max=np.inf, dT_max=1.0, F_of_t=None, qfun=None, fixed=None, T_fixed_of_t=None,
-            record=None, dt_min=1e-12, grow=1.5, lte=None, t_start=0.0, report=None):  # fmt: skip
-        """Adaptive implicit Euler from t_start to t_end. A step is redone at dt/2 if any node moves more than
+            record=None, dt_min=1e-12, grow=1.5, lte=None, t_start=0.0, report=None, order=1):  # fmt: skip
+        """Adaptive implicit steps from t_start to t_end: Euler, or with order=2 the variable-step BDF2 (its first step
+        is Euler; F_of_t must then give the load AT t1, not its mean over the step, or the order is lost). A step is redone at dt/2 if any node moves more than
         dT_max (K) or Newton does not converge; the step grows by ``grow`` when the largest move stays under
         dT_max/2. F_of_t(t0, t1) -> nodal load (W) averaged over the step; qfun(T) -> (q, dq/dT);
         T_fixed_of_t(t) -> values of the ``fixed`` nodes. record(t, T, info) is called after every accepted step.
@@ -497,12 +509,13 @@ class HeatModel:
             self.report_setup(report, dict(t_start=t_start, t_end=t_end, dt0=dt0, dt_max=dt_max, dT_max=dT_max, dt_min=dt_min, grow=grow, lte=lte,
                                            dirichlet_nodes=0 if fixed is None else len(fixed)))  # fmt: skip
         span = t_end - t_start
+        hist = None  # (the temperatures one step back, that step's length), for the second-order step
         snaps = [(t, T.copy())]  # for the report's temperature movie: thinned as they accumulate
         while t < t_end - 1e-12 * max(abs(span), abs(t_end)):
             dt = min(dt, dt_max, t_end - t)
             F = F_of_t(t, t + dt) if F_of_t is not None else None
             Tf = T_fixed_of_t(t + dt) if T_fixed_of_t is not None else None
-            Tn, info = self.step(T, dt, F=F, qfun=qfun, fixed=fixed, T_fixed=Tf, commit=False)
+            Tn, info = self.step(T, dt, F=F, qfun=qfun, fixed=fixed, T_fixed=Tf, commit=False, prev=hist if order == 2 else None)
             move = np.abs(Tn - T).max()
             if (move > dT_max or not info["ok"]) and dt > dt_min:
                 self.stats["rejected_steps"] += 1
@@ -519,7 +532,7 @@ class HeatModel:
             self.stats["steps"] += 1
             self.stats["unconverged_steps"] += not info["ok"]
             t += dt
-            T = Tn
+            hist, T = (T, dt), Tn
             trace["t"].append(t)
             trace["Tmax"].append(T.max())
             trace["Tmin"].append(T.min())

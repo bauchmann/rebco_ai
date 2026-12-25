@@ -259,14 +259,18 @@ class NistPoly(Law):
 
 _NIST = "NIST Cryogenic Material Properties, log-polynomial fits"
 NIST_URL = "https://trc.nist.gov/cryogenics/materials/materialproperties.htm"
+# Coefficients of log10 k [W/(m K)] and log10 cp [J/(kg K)] in powers of log10 T, lowest first (also used by cryo.py).
+K_G10_NIST = {"normal": [-4.1236, 13.788, -26.068, 26.272, -14.663, 4.4954, -0.6905, 0.0397, 0],
+              "warp": [-2.64827, 8.80228, -24.8998, 41.1625, -39.8754, 23.1778, -7.95635, 1.48806, -0.11701]}  # fmt: skip
+CP_G10_NIST = [-2.4083, 7.6006, -8.2982, 7.3301, -4.2386, 1.4294, -0.24396, 0.015236, 0]
+K_KAPTON_NIST = [5.73101, -39.5199, 79.9313, -83.8572, 50.9157, -17.9835, 3.42413, -0.27133, 0]
+CP_KAPTON_NIST = [-1.3684, 0.65892, 2.8719, 0.42651, -3.0088, 1.9558, -0.51998, 0.051574, 0]
 
 
 def G10(direction="normal"):
     """G-10 CR glass-epoxy; k normal to the cloth or along the warp."""
-    k = {"normal": [-4.1236, 13.788, -26.068, 26.272, -14.663, 4.4954, -0.6905, 0.0397, 0],
-         "warp": [-2.64827, 8.80228, -24.8998, 41.1625, -39.8754, 23.1778, -7.95635, 1.48806, -0.11701]}[direction]  # fmt: skip
     return NistPoly(
-        f"G-10 CR {direction}", k, [-2.4083, 7.6006, -8.2982, 7.3301, -4.2386, 1.4294, -0.24396, 0.015236, 0], 1850.0,
+        f"G-10 CR {direction}", K_G10_NIST[direction], CP_G10_NIST, 1850.0,
         source=Source(f"{_NIST}: G-10 CR", "4-300 K, 2-5 %; k quoted from 10 K (normal) / 12 K (warp), extrapolated below",
                       url=NIST_URL,
                       notes="Density 1850 kg/m^3 is assumed, not from NIST."),
@@ -287,8 +291,7 @@ def SS316():
 
 def Kapton():
     return NistPoly(
-        "polyimide (Kapton)", [5.73101, -39.5199, 79.9313, -83.8572, 50.9157, -17.9835, 3.42413, -0.27133, 0],
-        [-1.3684, 0.65892, 2.8719, 0.42651, -3.0088, 1.9558, -0.51998, 0.051574, 0], 1420.0,
+        "polyimide (Kapton)", K_KAPTON_NIST, CP_KAPTON_NIST, 1420.0,
         source=Source(f"{_NIST}: polyimide (Kapton)", "4-300 K, 2-5 %",
                       url=NIST_URL,
                       notes="Density 1420 kg/m^3 is assumed, not from NIST."),

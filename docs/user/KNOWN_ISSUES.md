@@ -4,6 +4,42 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## Quench along the magnet (`em2d.strand_quench_z.QuenchAlong`, `thermal.lines`)
+
+- **The field does not vary along the magnet.** The coil heads are straight cable in the cross-section's field
+  with the cross-section's neighbours; a lower field there would slow the quench round the head.
+- **Magnetisation and coupling currents see each cable's mean temperature along z**, not the local one.
+- **No helium, no heat along the insulation or along the heater strips.** A strip's plated pattern is a heater that
+  heats in sections (`pattern`); without it a heater is uniform along z.
+- **The strand model must hold every turn** (no symmetry images): a quench that starts in one place has none.
+- **A source that jumps at a z that is not a breakpoint is integrated badly** (20 % of its power on the first
+  step of a test): Gauss points do not see a jump inside an element, and dyadic cuts only approach it. Put the
+  jump on a breakpoint of the starting mesh.
+- **First-order elements with a consistent capacity can undershoot** ahead of a steep rise: about 1 % of the
+  rise in the tests, where the mesh adapts, but far more on a fixed coarse mesh: beside a heated section at 1.9 K the
+  0.1 m segments of `QuenchFronts` fell to -5.7 K. **Changed 2026-12-24**: `Lines(nodal=True)` takes the integrals at the
+  nodes and does not undershoot; `QuenchFronts` uses it, with elements no longer than a quarter of a heated section
+  by default. If you pass `segments` with a patterned heater, keep to that: with elements as long as the section it
+  turns normal 3 to 4 ms late. Results of `QuenchFronts` with patterned heaters from before have an ignition that
+  depends on the mesh (up to 3 ms, 15 % in normal length). Below `T_floor`
+  the enthalpy goes on along its tangent and the other laws are constant (since 2026-12-23; before, the enthalpy was
+  constant too while Newton's matrix kept the capacity, and the time step collapsed to a microsecond).
+- **The scheme does not find the mesh with fewest unknowns for a smooth field**: siblings are merged only into
+  a parent of their own degree, so early cuts stay (25 unknowns where 13 would do, on the cosine of the tests).
+- **Heat is conserved to the quadrature of the enthalpy**, not to round-off: 1e-11 measured with c_v = T^3.
+
+## Strand model with a network (`em2d.strands.StrandDynamics`, `circuits.Network`)
+
+- **FIXED 2026-12-22 (after `23d599d`): two windings in series through a node that nothing else is connected to.**
+  The field step's Newton iteration could fail ("Newton did not converge in 30 iterations"). Cause: round-off. The
+  network was reduced to its equivalent at the windings' terminals, u = U0 - Z I; the joint is held only by `gmin`
+  = 1e-12 S, so Z had entries of 1e12 ohm and Z I carried up to 1 V of round-off at 8 kA, against rows to be met to
+  4e-6 V. A step passed when the rounding happened to cancel. The nodes' potentials are now unknowns solved with the
+  currents (`Network.solve_with`), as the sheet models always did (`NetworkRows`). `LumpedWindings` had the same
+  error silently: 2e-5 of the current and 1 V at the joint on a test discharge. Through an open switch (1e9 ohm: a
+  CLIQ tap before the unit fires) the same error is 1000 times smaller: some steps took twice the iterations. The
+  "Newton did not converge" seen before firing in one CLIQ run of a large magnet fits it, but that run was not repeated.
+
 ## 0.119.2 (`Model2D`: a quenched stabilised sheet advanced by 2 Kc per Newton iteration)
 
 **Reported by a session that uses the package** (2026-12-23, on 0.98.0 and 0.99.0; unchanged up to 0.119.1). A
@@ -4226,8 +4262,8 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   the self term on an edge that ends on the axis (1.3e-4 off, which shifted the state of a ball by 1.5e-5).
   Results with a yoke that stays a few edge lengths from the axis and from the conductor agree to 1e-8.
 - **A sheet inside the iron is refused.** The research code computed such a model and returned numbers.
-- **`IronMesh.from_gmsh` is not tested here** (no gmsh in the test environment); it is the research code's
-  reader unchanged.
+- **gmsh is held below 5** (extras `mesh` and `dev`): 5.0 (2026-12-18) is AGPL-3.0-or-later where 4.15 is
+  GPL-2.0-or-later, and nothing here has been run with it.
 - **`energy_total` is not meaningful with an applied field**, whose sources are outside the model.
 - **Circuits with iron** (`run_circuit` with an `iron=` model) are covered by one consistency test only.
 - **Speed with iron is the research code's algorithm**: one sparse factorisation of the coupled FEM-BEM matrix
@@ -4480,6 +4516,81 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   is held, because there is no measurement.
 - **Copper k is clamped to RRR 50-500 and 4-300 K.** A stabiliser with RRR 30 gets the RRR 50 curve.
 - **Densities of G-10, 316 and Kapton are assumed**, not from NIST.
+- **Strand models with fewer points than strands were unstable in fast transients; repaired 2026-12-19, with one limit
+  left** (`RoxieCoil.dynamics(strands=(n1, n2))`). Found 2026-12-18: with an interfilament time constant of 2 ms on the
+  invented test coil, 2 x 6 and 1 x 4 points per cable blew up in a second-order discharge (Newton fails after 25 to 40
+  steps), and the LHC dipole's quench with 1 x 5 points failed at its first step. The points' moments stood for many
+  strands but acted on each other as point dipoles, closer than the size of what they stand for. Now such a point is a
+  uniformly magnetised cell of the cable (`StrandOperators(cells=...)`): cell to cell in closed form for near pairs,
+  the cell's demagnetising factors on itself. 2 x 6, 1 x 6, 1 x 4 points then give every strand's interfilament loss
+  within 0.5, 0.6 and 1.3 %, 1 x 2 points within 5 %, 1 point per cable within 21 %.
+  **What is left:** the points' line currents (transport and interstrand) are still lines at the cells' centres with the
+  cell's geometric mean distance for their own potential. With interstrand currents, cells more than three times as
+  wide as the cable is thick are therefore still refused (1 x 2 points on the test coil blow up in the fast discharge);
+  without interstrand currents any number of points runs. `cells=False` gives the old point kernels.
+- **Copper windings beside a coil (`RoxieCoil.with_winding`, `roxie.copper_wire`) are one point per wire**: no skin
+  effect inside the wire beyond one eddy-current moment with a single time constant (the mean of the two directions
+  of a rectangle), the wire's line current at its centre with the self-inductance of a round wire of the same area.
+  A field solve with many touching wires needs many GMRES iterations (144 per Newton iteration on the LHC dipole with
+  392 wires): the local preconditioner knows cables, and these points are in none.
+- **Inputs with mirror symmetry cannot split a winding between its poles** in a network of several windings
+  (`circuits.Network`): the mirrored half is the same model points. Read the whole coil for CLIQ between poles.
+
 
 ## 0.0.1
 - Scaffold only. No solver is available yet.
+
+## A magnet at constant current on its crowbar: two faults of the field step (corrected 2026-12-20)
+
+Both stopped the first step of any network model with a yoke whose magnet sits at current before something happens.
+
+- **The circuit rows could not converge.** Their residual was measured against the largest of the winding's
+  inductive voltage, its resistive voltage and the network's terms. At a current that hardly changes the inductive
+  voltage is the small difference of the flux now and the history over the step, so the measure was nearly zero and
+  the row's round-off (1e-10 V) never passed it: "Newton did not converge", the step halved, again, down to
+  microseconds. Seen with CLIQ before it fires and with a crowbar; `rtol=1e-6` hid it. The residual is now measured
+  against the flux term itself. Results that converged before are unchanged (the measure only became larger).
+- **Diodes started blocking.** `Network.start` set every diode off, so the first solve had to drive the magnet's
+  current through 1e9 ohm before the diode could be switched on. Without iron that solve is linear and passed
+  unnoticed; with a saturating yoke it did not converge. Diodes now start as a DC estimate with the windings'
+  starting currents leaves them.
+
+Any earlier run with a diode crowbar and a yoke that did complete is not affected: it had found the same state after
+its first step.
+
+## Quench along the magnet: the time step collapsed while heater sections ignite at 1.9 K (corrected 2026-12-23)
+
+`QuenchFronts` with patterned heaters on an LHC-size dipole at 1.9 K took steps of a microsecond for the few
+milliseconds in which the covered cables turn normal: Newton's matrix did not belong to the residual on nodes that
+had undershot below the temperature floor (`docs/dev/QUENCH_REDUCED_MODEL.md` 6d). Corrected; since 2026-12-24 no node
+undershoots in this model.
+
+## Quench fronts: the speed factor is the conductor's, and not a constant (2026-12-24)
+
+`QuenchFronts(speed_factor=)` multiplies an adiabatic formula. On two conductors small runs of `QuenchAlong` gave 0.42
+to 0.77, rising with the current and with the temperature ahead of the front; a constant is up to 50 % off at half the
+nominal current. Give a function (`docs/dev/QUENCH_REDUCED_MODEL.md` 6e has the form that fitted, with its error) and
+calibrate its coefficients on your own conductor. The default of 1 is the bare formula and is too fast.
+
+## Quench: `E_heaters` of the model along the magnet is per metre of magnet (found 2026-12-20, not changed)
+
+`QuenchAlong` books the heaters' energy divided by the field model's `length`, while `H` is in joules. With
+`length=1` (every test) the two agree; with another length compare `E_heaters * length` with `H`.
+
+## Quench: 3 elements through the insulation ignite too early (the default is 6 since 2026-12-20)
+
+**Changed 2026-12-20, by the owner's decision: the default is `n_layer=6`.** Six elements are within 2 to 3 % of
+twelve in the delay (heater 9.75 against 10.0 ms, turn to turn 10.25 against 10.5 ms, timed on a 0.25 ms grid) for
+1.2 to 1.4 times the wall time of three; twelve cost 1.6 to 1.9 times. Results made with the old default, which is
+everything before this date that did not pass `n_layer`, carry the early ignition described below.
+
+
+`StrandQuench(n_layer=3)` (and `QuenchAlong`, which uses its heat model) is not converged through the polyimide:
+on the invented coil at 9 kA the delay of a quench heater behind 0.2 mm is 8.40 ms with 3 elements, 9.80 with 6
+and 10.25 with 12; from a normal cable to its neighbour through 0.22 mm 8.90, 9.55 and 9.70 ms. The default is
+18 % and 8 % early. Found 2026-12-19 while calibrating the reduced model
+(`docs/dev/QUENCH_REDUCED_MODEL.md` 3c). Pass `n_layer=12` where a delay through
+insulation is the result and 3 % matter; the cost in the cross-section model is about a factor of two. The reduced model along the
+magnet has its own discretisation of the insulation, `QuenchFronts(lumps=3)`, which is within 1 % turn to turn
+and 7 % under a heater on the same coil (`docs/dev/QUENCH_REDUCED_MODEL.md` 6c); its default, `lumps=None`, is
+this heat model with its `n_layer` elements.

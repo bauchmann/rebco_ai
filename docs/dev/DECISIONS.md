@@ -1088,3 +1088,196 @@ want clustered post-processing".
   branch and writes its own table (`ALGORITHMS_LTS.md`), which is folded into the one table after the merge.
 - **Side branches.** They are listed with their state (merged, superseded, unmerged work); none is deleted without
   the owner's word.
+
+(D61 to D64 were written on the branch `roxie-lts` as D58 to D61 and renumbered when it was brought together with
+`master` on 2026-12-25, where D58 to D60 had been given out. Commit messages of that branch say the old numbers.)
+
+## D61. Low-temperature superconductors and coil geometry are in scope; ROXIE compatibility is a subpackage (2026-12-17, B. Auchmann)
+
+The owner: "most is really going into rebco AI"; the ROXIE part "is just a submodule of that allows to load a Roxy
+input file and produce Roxy-like outputs. But all the physics descriptions, the JC fits, the relevant heat
+capacities for LTS, the physics models for persistent currents, etc., and the coil geometries, all of that should
+stay in rebco AI." The name stays, although the scope is now superconducting magnets and cables. And, on starting:
+"make sure not to duplicate anything".
+- **In the toolkit:** critical surfaces and heat capacities of Nb-Ti and Nb3Sn, Rutherford cables, coil generators for any
+  cable (`rebco_ai.coils`), persistent, interfilament and interstrand currents, quench of strands and cables.
+- **`rebco_ai.roxie` (not built yet):** translates ROXIE input into the toolkit's objects and results into ROXIE-like
+  output. No physics in it, and nothing else imports it (this session's reading, for the owner to overrule).
+- **Magnet input files** are applications and stay outside (D7).
+- **ROXIE's source may be read, and ROXIE run in its Docker image** (the owner, the same day: "Yes, read it"; "you can also
+  install and run roxie in a VM or get a docker if you need it"). Its header reserves copying, modification and
+  translation to CERN's written authorisation, and this repository is public under the GPL: rules are described in
+  words and implemented from the description, no Fortran is ported, and no ROXIE file is committed here.
+  Reference values in tests come from runs on invented magnets.
+- **What was found to exist and is therefore reused:** field, harmonics, field maps and nonlinear iron of a coil with given
+  currents are `Model2D(source_only=True)`; the symmetry of a 2m-pole magnet is `Images.sector(2 m, mirror=1)`. A layer
+  of a Rutherford cable is a sheet to them, as a tape is.
+
+## D62. The strand's self field: never added silently, and by the rule the data were corrected with (2026-12-17, B. Auchmann)
+
+The owner: "We always need to clarify whether measurements that we got are self-field corrected or not. And if they are
+self-field corrected, then we have to use a compatible model ... so that we add the self-field again in the same way that
+it was taken out from the measurement. It's actually better if we receive data that is not self-field corrected and we do
+not compute the strand self-field neither." And: there are several corrections (at the strand's radius, at the radius where
+the sub-elements are, from a resolved strand model), and which one is offered must be plain, ROXIE's own among them.
+This is D26 for strands.
+- **Built:** a law of `materials.lts` carries `kind` ("raw", "self_field_corrected", "not stated") and the rule of its
+  `correction`; `RoxieCoil.margins(self_field=)` offers "none", "cell" (ROXIE's), "strand" (the strand's radius) and any
+  radius; a pair that does not match warns. A resolved strand is not offered yet.
+- **What ROXIE does (read in its source, confirmed strand by strand):** by default no self field. With LSELF=T the
+  largest field at the middles of the sides of the strand's cell in the n1 x n2 division of the cable: its help says "at
+  the strand-radius", which it is nearly, if n1 x n2 is the number of strands.
+- **Size, for an LHC dipole coil without iron at 11.85 kA:** 0.15 T on the peak field, 1.2 to 1.4 points on the load line,
+  0.1 K in the temperature margin. Between the rules 0.2 points.
+- **Corrected here:** the Nb-Ti sets of Bottura's paper were labelled raw; the paper does not say, so they are "not stated".
+
+## D63. ROXIE yokes are read from the .iron description; a half circle's side is the user's choice (2026-12-17, B. Auchmann)
+
+The owner: an HMO file (ROXIE's finished mesh) is easy to read and "we don't need a feature for that. But producing an iron
+description from a .iron file, that is really important." And, on arcs whose two points lie on a diameter: "include an
+option that lets the user decide on which side a half circle should end, inwards or outwards of the area where it is
+used, because that has always been a problem in Roxy, that you depended on the rounding errors".
+- **Built:** `roxie.read_iron` (the language with its includes, outlines), `em2d.outline.mesh_outlines` (outlines to an `IronMesh`
+  with gmsh; general, not ROXIE's), `RoxieCoil.with_iron`. The yoke's unit, symmetry lines and design variables come from the
+  .data file.
+- **Checked:** the outlines of 21 of the owner's files (private) against ROXIE's mesher, point by point, to 4e-6 of the
+  size; one LHC dipole in its yoke against ROXIE: B1 to 2e-6, b3 to 0.007 units, strand fields to 0.1 mT on the finest mesh.
+- **Half circles:** `half_circles="in"`, `"out"`, or per line and area. The default draws what ROXIE draws and warns, or
+  raises where ROXIE 26.1 refuses. What ROXIE does was found from its source: its programs pass points on with six
+  digits, and the rounded distance against the diameter decides. The same insert flipped between two versions of one
+  dipole because of a 0.2 % contraction.
+- **Decided here, for the owner to overrule:** mirrored lines are mirrored geometrically; meshed air (BHair) is left to the
+  boundary elements; macros of m4 other than include() are refused.
+- **Addendum 2026-12-24: gmsh is the standard mesher and part of the test environment.** The owner, on tests with a yoke
+  that CI skipped because its image has no gmsh: "is gmsh your standard way of producing 2D and 3D meshes? if so, add
+  it". It is, for iron outlines in 2D; volumes come as nodes and tetrahedra from outside. gmsh is now in the `dev` extra,
+  and CI imports it as a step of its own, so that its absence fails and is not a skipped test. **Taken by the session,
+  for the owner to overrule:** below version 5, because 5.0 (2026-12-18) moved from GPL-2.0-or-later to
+  AGPL-3.0-or-later.
+
+## D64. LTS dynamic effects: one coupled Newton solve over strands, with the yoke in it (2026-12-18, B. Auchmann)
+
+Decided by the owner on 2026-12-18, in this order:
+- **Persistent currents**: ROXIE's filament model with its full history dependence, and nothing else; solved by Newton
+  together with the other two effects; in the cross-section a dipole moment per strand (ROXIE: a pair of line currents an
+  epsilon apart).
+- **Interfilament currents**: an LR loop per strand and direction with the time constant as input, as LEDET's, but with
+  mutual inductances to ALL other loops. (LEDET couples each loop to the magnet circuit only: both papers, the 2013
+  notes and the code were read; `docs/dev/LTS_DYNAMICS.md` section 2.)
+- **Interstrand currents**: the strand network of one periodic band, as in ROXIE (R. De Maria's thesis), its strand currents
+  line currents in 2D, the contact currents not represented. Wilson's magnetisation model is offered beside it for choice.
+- **All mutual couplings through matrix compression**, everything from one consistent solution and one Newton algorithm.
+- **The coupling extends to the iron boundaries and back.**
+
+Why: in ROXIE the persistent currents are relaxed against the field, the coupling currents are computed once per step
+from the field without them, magnetised strands closer than a diameter are left out and the network excludes nonlinear
+iron. What was built and what it showed: `em2d.strands`, `materials.persistent`; Wilson's model is the network restricted
+to two current patterns per cable (`reduced_conductance`), within 0.3 % of it in moment on a stack and no faster as built.
+Open: the meaning of tau (taken: a single free strand), the strand's own field on its filaments (taken: included).
+
+Added the same night, on the owner's instruction to go on without stopping for formulation steps (2026-12-18):
+- **Reduced discretisation** (fewer points than strands per cable, as ROXIE offers): each point carries its strands' total
+  magnetisation; the cable's real network is projected onto the points (currents and moments from the rates of A and B);
+  the points' own inductance is the cell's, not a strand's. A model whose cells are wider than three cable thicknesses
+  is refused: it turned singular on the LHC dipole with 2 x 2 points.
+- **Time stepping**: variable-step BDF2 with the toolkit's error controller, on the field and potential that the
+  magnetisation and coupling currents make. The sources themselves are not controlled (they are rates; controlling
+  them drove the step to 4e-9 s).
+- **Circuit**: the current as one more unknown of the Newton step; the inductive voltage is the rate of the weighted
+  potential at the strands, so no separate differential inductance is computed.
+- **Still open, in the owner's order**: the comparison with ROXIE's own transient run (reference runs made, see
+  `docs/dev/LTS_DYNAMICS.md`); the good-field-region plot; quench (LTS heat capacities from a citable source, turns as
+  heat-conduction blocks with the polyimide resolved through its thickness, the extruded model first, then 3D); a CLIQ
+  discharge of an LHC dipole from E. Ravaioli's thesis as the test of circuit, coupling currents and quench together.
+- **Addendum 2026-12-18, the owner's review of the night's work.** (a) The pages (`roxie.view`): cross-section and
+  graphs are two panes that are shown together or alone, with a divider to drag; each has its own controls in a
+  present-day style, no ROXIE blue in the controls; the logo is ROXIE with "ai" as a subscript; field arrows are heads
+  without a line, as ROXIE draws them in a coil; a second, dark look with other colours next to the classic one;
+  graphs take any number of quantities at once with an axis per unit (left, right, then further ones on the right) and
+  time or current as the abscissa (ROXIE's classical graphs: multipoles against excitation, LHC Project Report 446).
+  (b) Material data for quench: from G. Manfreda's Internal Note 2011-24, the formulas from ROXIE's Fortran, where the
+  note's misprints are corrected. (c) Quench is not started before its plan is agreed with the owner.
+- **Addendum 2026-12-18, evening: the owner on the pages, on speed and on quench.** (a) The pages take the shape of a
+  modelling program: a tree of results on the left (cross-section plots with coil, yoke, aperture and overlay; graphs
+  with axes and curves), the settings of the chosen node next to it, and the display, where plots share the space as
+  tabs, top and bottom, or left and right. The pictures look exactly like ROXIE's, so that its community recognises
+  them: the nineteen colours, blue ink, scales whose boxes keep their shape, graphs in black without an inner grid (a
+  grid is an option), field vectors over the cross-section with their line and vectors inside a coil as heads only.
+  Scale limits, the place of the scales, titles, axis names and names in the key can be set. No coloured controls; the
+  dark look is set aside for now. (b) "2D should take no time at all": speed of the 2D models is a goal in itself.
+  (c) Quench in three steps. First purely 2D, like LEDET: an external circuit, quench heaters (a steel strip behind an
+  insulation sheet, as in ROXIE's quench input), energy extraction, CLIQ and ESC; thought of as one element of a 3D
+  model, so that extruding it is natural, and coupled to the 2D field and magnetisation model. Second, propagation
+  along the magnet in the extruded model, for detection thresholds and times; the 2D coupling losses may be applied
+  wherever the coil has not quenched yet. Third, a closed 3D coil, which needs 3D persistent, interfilament and
+  interstrand currents by an inexpensive homogenisation. (d) Material data: every source ROXIE offers, the choice read
+  from the quench table of the ROXIE input where there is one; NIST as the default otherwise. (e) Time stepping of at
+  least second order with step control throughout; p- or hp-adaptivity matters for the extruded and the 3D models.
+
+- **Addendum 2026-12-18, night: more on the pages, and the electrical connection.** Graphs are square as ROXIE's; every
+  feature of a cross-section plot has its own switch in the tree; all scales stay on screen, in the corners; the
+  aperture plot is ROXIE's good-field region (IRIS): coloured only below a limit in units of 1e-4, in its actual shape;
+  the layout choice is icons, not words. The electrical order of the turns is taken from the input by ROXIE's own rule
+  (`RoxieCoil.electrical_order`: block groups in the LAYER table's order, a negative number of conductors turns a group
+  round, every conductor followed by its return) and shown as a coil quantity, because quench voltages depend on it and
+  it is not obvious from the geometry. ROXIE's full list of plot options is in the private notes
+  (`quench_notes/PLOT_OPTIONS.md`); the pages offer those the static model has.
+- **Addendum 2026-12-19: quench, as far as the owner settled it overnight.** Heat and electrodynamics are coupled
+  strongly in every time step by a converged block iteration, on their own discretisations, with one shared time step
+  (not one matrix, not a co-simulation). Existing REBCO machinery is to be reused, not rewritten: the first heat side
+  of the LTS quench model duplicated the heat model and was removed. The two circuit modules are one. Time stepping is
+  second order for REBCO and LTS alike. The temperature feeds back into the persistent currents and, through the
+  copper's resistivity, into the interfilament time constant. Pages show the circuit that ran; a coupling to a network
+  program such as SPICE is for later (`Network.spice` writes the netlist). The first ESC use case is the LHC dipole
+  with copper coils on its outer diameter, as on MQXFS9; it needs normal-conducting windings in the cross-section.
+  Separate meshes for heat and fields, as started for REBCO, are the way into the extruded and 3D models.
+- **Addendum 2026-12-19, morning: "reduced strands first, then ESC".** The owner's order of work. Both are done
+  (`docs/dev/LTS_QUENCH.md`): points that stand for several strands are uniformly magnetised cells, and copper windings
+  can be added to a ROXIE coil. **Not decided by the owner, taken by the session and open:** how the ESC coils are
+  connected (one capacitor unit per coil, all fired together), and their numbers (20 mF, 1 kV), which are invented.
+- **Addendum 2026-12-19, later: "One unit each".** The owner's answer on the connection: each ESC coil has its own
+  capacitor unit, which is what `circuits.esc(n_coils=…)` builds and what the LHC case ran with. The units' numbers
+  (20 mF, 1 kV, fired at 1 ms) remain the session's invention and are not a design.
+
+- **Addendum 2026-12-19, quench along the magnet: what the owner decided during the day.**
+  (1) The adaptivity along the magnet is a generic h-p algorithm driven by an error estimate, "not trying to guess what
+  is a quench front" (`thermal.lines`). (2) The copper-plated pattern of the heater strips "is important and SHOULD be
+  modelled"; uniform strips are not an acceptable stand-in for the LHC dipole. Two of four heater circuits firing is a
+  fault scenario, and is the case to run. (3) The start of a quench is a Gaussian temperature profile, about 1 cm above
+  12 K, three sigma about 8 cm. (4) Three models are to exist side by side, the user choosing: the full model with a
+  moving frame (built), a reduced model calibrated on small runs of the full one, and the analytical formula.
+  (5) Step control on enthalpy is to be tried (built: `T_heat`). (6) In the reduced model the heat input (coupling
+  losses, conduction from a heater or a neighbour) is an input of every calibrated factor.
+  (7) **The default of 3 elements through the insulation stays for now**, although it ignites 8 to 18 % early
+  (`docs/user/KNOWN_ISSUES.md`): "keep 3 for now but keep it in mind and bring it up again". Open; to be raised again
+  before any delay through insulation is quoted or compared with a measurement.
+  (8) No parallel algorithm where an existing one can be extended (relayed by the coordinating session): the reduced
+  model (`em2d.strand_quench_r.QuenchFronts`) is the full model's class on a fixed coarse mesh with tracked fronts,
+  with no stepper or solver of its own.
+- **Addendum 2026-12-20: 6 elements through the insulation are the default** ("make 6 the default"), closing item
+  (7) above. The owner asked what 12 cost against 3: 1.6 to 1.9 times the wall time on the case uniform along the
+  magnet (3.1 times the unknowns), 6 cost 1.2 to 1.4 times and are within 2 to 3 % of 12 in the delay, where 3 are
+  8 to 18 % early. `StrandQuench(n_layer=6)`, and with it `QuenchAlong` and `QuenchFronts(lumps=None)`. Results
+  before this date that did not pass `n_layer` were made with 3.
+- **Addendum 2026-12-20, later: where the third dimension is needed.** The owner: "we need the 3D only for the
+  heating stations. For EE, CLIQ and ESC the 3D thermal model adds almost no information, only the initial hot
+  spot, which adds a tiny bit to the coil resistance; otherwise a hot spot can also be computed in a pure 2D model."
+  So: the heater-pattern model along the magnet (with iron and all cable eddy currents) and a 3D page for it;
+  energy extraction, CLIQ and ESC with `StrandQuench`, uniform along the magnet. Taken by the session from this,
+  not said by the owner: one period of the pattern stands for the half-turn (`QuenchAlong(repeat=)`), and the time
+  of the validated detection comes from a separate run with the spot alone.
+- **Addendum 2026-12-20: CLIQ on the LHC dipole follows E. Ravaioli's thesis** (Twente 2015, section 5.3.1; the
+  owner pointed to it): the taps are at the joints between poles and apertures, and of aperture to aperture, one
+  unit pole to pole and two units pole to pole only the last protects the magnet within safe voltage and
+  capacitance. A split between inner and outer layer, which a session ran first because it keeps the yoke model's
+  symmetry, has no taps on this magnet.
+- **Addendum 2026-12-21: unfolding the yoke is an option of the ROXIE magnet.** The owner: "put the unfolding into
+  the toolkit". `RoxieCoil.with_iron(unfold="x" | "y" | "xy")` mirrors the input's yoke mesh across the line and joins
+  the halves (`IronMesh.merge(weld=True)`); the coil's symmetric part then keeps both sides. Chosen by the session:
+  an option of `with_iron`, not a change of the input's symmetry flags by hand, because the mesh of the input's part
+  must be mirrored with it.
+- **Addendum 2026-12-24: the reduced quench model's undershoot is corrected together with its calibration at 1.9 K**
+  (proposed by the session, the owner: "ok, start it"). Chosen by the session: the rule is an option of the existing
+  `thermal.lines.Lines` (`nodal=True`), not a second solver; `QuenchFronts` has it on by default, with a default mesh of
+  at most a quarter of a heated section; the speed factor's coefficients for the dipole stay with the private data,
+  the toolkit's documents give the form and its error (`docs/dev/QUENCH_REDUCED_MODEL.md` 6e).

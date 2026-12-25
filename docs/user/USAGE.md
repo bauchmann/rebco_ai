@@ -1011,6 +1011,89 @@ model.M.info()            # storage, ranks, setup time; model.stats["gmres"], ["
   `compress=dict(far_dtype="float64")` restores double; a tolerance below 1e-5 gets double without asking.
   Threads: `compress=dict(threads=n)`, default numba's threads capped by the physical performance cores.
 
+## A cos-theta coil cross-section
+
+The generator places cable envelopes; what is inside is a choice (2 layers for a Rutherford cable, N for a stack of
+tapes). The numbers below are invented.
+
+```python
+import numpy as np
+from rebco_ai.coils import CableEnvelope, cos_theta_block, sheets_of
+from rebco_ai.em2d.model import Model2D
+from rebco_ai.kernels.log2d import Images
+
+cable = CableEnvelope(15e-3, 1.7e-3, 2.1e-3, ins_width=0.15e-3, ins_thick=0.12e-3)
+turns = cos_theta_block(cable, 9, radius=28e-3, phi=0.005, alpha=0.0)
+turns += cos_theta_block(cable, 5, radius=28e-3, phi=np.radians(48.0), alpha=np.radians(50.0))
+sheets, groups = sheets_of(turns, n_layers=2)
+m = Model2D(sheets, groups, images=Images.sector(2, mirror=1),
+            aperture=dict(x0=0.0, y0=0.0, R_ref=17e-3, npts=64), source_only=True)
+C = m.harmonics(m.uniform_state(11e3))
+print("B1 (T), b3 (units):", C[0].real, 1e4 * C[2].real / C[0].real)
+```
+
+`Images.sector(2, mirror=1)` completes the first quadrant to a dipole, `sector(4, mirror=1)` the first eighth to a
+quadrupole. Positive current in the first quadrant gives a NEGATIVE B1. For a yoke pass `iron=` as for any model.
+The blocks are not checked against each other for overlap.
+
+## A coil from a ROXIE file
+
+`pip install "rebco_ai[roxie] @ ..."`. The cable database is given explicitly: the path written in the .data file is
+another machine's.
+
+```python
+from rebco_ai.roxie import read_coil
+
+coil = read_coil("magnet.data", "roxie.cadata", jc_data="raw")
+print(coil.not_read)                      # what the file asks for and this does not do: iron, quench, ...
+C = coil.harmonics(R_ref=17e-3)
+m = coil.margins(self_field="none")
+print(m["B"].max(), 100 * m["load_line"].max(), m["dT"].min())
+```
+
+**Ask whether the critical-current data were corrected for the strand's self field, and say it** (`jc_data`,
+`correction`; DECISIONS D62). Raw data go with `self_field="none"`, which is also ROXIE's default. Corrected data need the
+self field put back by the same rule: "strand" (at the strand's radius), a radius in m, or "cell" (ROXIE with LSELF=T).
+A pair that does not match warns. The load line is straight: with saturating iron it is not.
+
+### Its yoke, from the .iron file
+
+Needs gmsh too (extra `mesh`; also in `dev`). Files included with `include()` are looked for beside the file that names them.
+
+```python
+magnet = coil.with_iron("magnet.iron", "roxie.bhdata", h=5e-3, per_element=4)
+C = magnet.harmonics(R_ref=17e-3, x0=97e-3)        # about the centre of one aperture
+m = magnet.margins(self_field="none")              # the load line is straight through this working point
+magnet.scale_current(0.1).harmonics(R_ref=17e-3, x0=97e-3)
+```
+
+- **Giving up a symmetry line:** `coil.with_iron(..., unfold="y")` (or `"x"`, `"xy"`) mirrors the yoke across that line and
+  makes the turns on both sides the model's own. For what the symmetry forbids: the two poles of a dipole as two
+  windings of a network (a CLIQ unit from pole to pole), given to `dynamics` as `sections`. The static field is unchanged;
+  the cost is that of twice the turns and iron per line.
+- **Mesh:** `per_element` edges per element where the file has `Lmesh` (ROXIE's are quadratic, these linear: 2 at least),
+  at most `h` elsewhere. Halve both and compare. An LHC dipole at 6.8 kA: b2 moved by 0.3 units and b3 by 0.02 from h = 10 to 5 mm.
+- **An arc whose two points lie on a diameter** can be either half circle, and in ROXIE the choice hangs on rounding. Say it:
+  `half_circles="in"` (a notch cut into the area that uses the line), `"out"`, or per line `{"ln4a": "in"}`, and with the area
+  where two share the line, `{"ln4a": ("in", "arinsert")}`. The default does what ROXIE does, and warns or raises. In the file
+  a third keypoint instead of the radius settles it for both programs.
+- `read_iron(path).outline("aryoke", h)` gives an area's polygon, to plot before meshing.
+- Where a strand is beyond the critical surface the temperature margin is negative; ROXIE writes zero.
+
+### To look at it
+
+```python
+from rebco_ai.roxie import write_viewer
+
+write_viewer(magnet, "magnet.html")                # or the coil alone: write_viewer(coil, "coil.html")
+```
+
+One file that opens in any browser, without a network. Menus choose what yoke and coil show, the overlay (field
+arrows, peak field) and the view: the quadrant or half that is modelled, cut at its symmetry lines, or the full magnet; wheel or pinch zooms, dragging moves, a
+double click shows everything again, and the pointer reads values. The field of the linear triangles is averaged onto
+the nodes of each material for the plot: right at a sharp corner of the yoke the largest |B| is lower than ROXIE's (2.1 against 2.4 T in
+an LHC dipole) and depends on the mesh, as the corner's field itself does.
+
 ## A source field from a table
 
 The field of a magnet computed or measured elsewhere, on a regular grid, as the source of a model

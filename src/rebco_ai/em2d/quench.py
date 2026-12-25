@@ -157,10 +157,12 @@ class Conduction(_Thermal):
     the heat model's own business.
     T0: start temperature (K), a number or one per node of the heat model.
     fixed, T_fixed, qfun: passed to ``HeatModel.step`` (held nodes with their temperatures as a function of
-    time, a temperature-dependent source). F_extra(t0, t1): a further nodal load (W), e.g. a heater."""
+    time, a temperature-dependent source). F_extra(t0, t1): a further nodal load (W), e.g. a heater.
+    order: 1 implicit Euler, 2 the variable-step BDF2 of ``HeatModel.step`` for the heat (the first step is Euler)."""
 
     def __init__(self, model, heat, blocks, T0, dT_max=2.0, couple_tol=0.05, couple_it=4, fixed=None, T_fixed=None, qfun=None, F_extra=None,
-                 T_stop=None):  # fmt: skip
+                 T_stop=None, order=1):  # fmt: skip
+        self.order, self._hist = int(order), None
         m = model
         if heat.axisym != m.metric.axisym:
             raise ValueError("the heat model and the electromagnetic model must both be axisymmetric, or both not")
@@ -204,7 +206,7 @@ class Conduction(_Thermal):
         if self.F_extra is not None:
             F = F + self.F_extra(t, t + dt)
         Tf = self.T_fixed(t + dt) if callable(self.T_fixed) else self.T_fixed
-        Tn, info = self.heat.step(self.Tn, dt, F=F, qfun=self.qfun, fixed=self.fixed, T_fixed=Tf, commit=False)
+        Tn, info = self.heat.step(self.Tn, dt, F=F, qfun=self.qfun, fixed=self.fixed, T_fixed=Tf, commit=False, prev=self._hist if self.order == 2 else None)
         self._pending = (Tn, dt, info["book"], float(dt * p_elem[~heated].sum()), t + dt)
         move = float(np.max(np.abs(Tn - self.Tn))) if info["ok"] else np.inf
         return self._elem(Tn), move
@@ -212,6 +214,7 @@ class Conduction(_Thermal):
     def commit(self):
         Tn, dt, book, lost, t1 = self._pending
         self._prev = (self.T_elem.copy(), dt)
+        self._hist = (self.Tn, dt)
         self.Tn = Tn
         self.heat.commit(book)
         self.heat.stats["steps"] += 1

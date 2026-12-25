@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROXIEai 3D</title>
+<style>
+  :root { --bg: #ffffff; --panel: #f5f6f7; --line: #dcdfe3; --ctl: #ffffff; --ctl-line: #c9cdd3; --hover: #eceef1; --fg: #1c1e21; --dim: #6a707a; --on: #2a2d32; --on-fg: #ffffff; --ink: #0000c8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 13px/1.3 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  #top { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #logo { font-weight: 750; font-size: 19px; letter-spacing: .02em; color: #ff0000; white-space: nowrap; margin-right: 4px; }
+  #logo sub { font-size: .62em; vertical-align: -.22em; margin-left: 1px; }
+  #name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 38vw; }
+  .btn { height: 28px; border: 1px solid var(--ctl-line); border-radius: 8px; background: var(--ctl); color: var(--fg); font: inherit; font-weight: 600; padding: 0 10px; cursor: pointer; min-width: 64px; }
+  .btn:hover { background: var(--hover); }
+  select, input[type="number"] { font: inherit; color: var(--fg); background: var(--ctl); border: 1px solid var(--ctl-line); border-radius: 7px; height: 28px; padding: 0 8px; min-width: 0; width: 100%; }
+  input[type="range"] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--ctl-line); margin: 0; cursor: pointer; min-width: 0; width: 100%; }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--on); border: 2px solid var(--ctl); box-shadow: 0 0 0 1px var(--on); }
+  input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 50%; background: var(--on); border: 2px solid var(--ctl); box-shadow: 0 0 0 1px var(--on); }
+  .sw { position: relative; width: 30px; height: 17px; flex: none; justify-self: start; }
+  .sw input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .sw i { position: absolute; inset: 0; border-radius: 9px; background: var(--ctl-line); transition: background .15s; pointer-events: none; }
+  .sw i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--ctl); transition: transform .15s; }
+  .sw input:checked + i { background: var(--on); } .sw input:checked + i::after { transform: translateX(13px); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #6b7480; outline-offset: 1px; }
+  #time { flex: 1; } #clock { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 190px; }
+  #main { flex: 1; min-height: 0; display: flex; }
+  #props { flex: none; width: 268px; overflow: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 10px 12px; }
+  #props h4 { margin: 14px 0 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--dim); } #props h4:first-child { margin-top: 2px; }
+  .f { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 8px; margin: 6px 0; }
+  .f > span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; } .f .two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #note { color: var(--dim); margin-top: 14px; font-size: 12px; } #note p { margin: 6px 0; }
+  #disp { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #view { flex: 1; min-height: 0; position: relative; }
+  #gl, #over { position: absolute; inset: 0; width: 100%; height: 100%; display: block; } #over { pointer-events: none; }
+  #graph { flex: none; height: 190px; border-top: 1px solid var(--line); position: relative; } #plot { width: 100%; height: 100%; display: block; }
+  #which { position: absolute; top: 6px; right: 10px; width: 210px; }
+</style>
+</head>
+<body>
+<div id="top">
+  <div id="logo">ROXIE<sub>ai</sub></div><div id="name"></div>
+  <button class="btn" id="play">Play</button>
+  <input type="range" id="time" min="0" max="0" value="0" step="1">
+  <div id="clock"></div>
+</div>
+<div id="main">
+  <div id="props">
+    <h4>Quantity</h4>
+    <div class="f"><span>Shown</span><select id="qty"></select></div>
+    <div class="f"><span>Scale</span><div class="two"><input type="number" id="lo" step="any"><input type="number" id="hi" step="any"></div></div>
+    <div class="f"><span>Logarithmic</span><label class="sw"><input type="checkbox" id="log" checked><i></i></label></div>
+    <h4>Geometry</h4>
+    <div class="f"><span>Length shown</span><input type="range" id="zs" min="-2.3" max="0" step="0.01" value="-1.3"></div>
+    <div class="f"><span>Cut at z</span><input type="range" id="cut" min="0" max="1000" step="1" value="1000"></div>
+    <div class="f"><span></span><span id="cutv"></span></div>
+    <div class="f"><span>Heater strips</span><label class="sw"><input type="checkbox" id="heat" checked><i></i></label></div>
+    <div class="f"><span>Plated copper</span><label class="sw"><input type="checkbox" id="plated" checked><i></i></label></div>
+    <div class="f"><span>Elements</span><label class="sw"><input type="checkbox" id="mesh"><i></i></label></div>
+    <div class="f"><span>Coil</span><label class="sw"><input type="checkbox" id="coil" checked><i></i></label></div>
+    <div class="f"><span></span><button class="btn" id="reset">Reset view</button></div>
+    <div id="note"></div>
+  </div>
+  <div id="disp">
+    <div id="view"><canvas id="gl"></canvas><canvas id="over"></canvas></div>
+    <div id="graph"><canvas id="plot"></canvas><select id="which"></select></div>
+  </div>
+</div>
+<script id="data" type="application/json">/*DATA*/</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const COLOURS = [[0,.06,.72],[0,.22,.87],[0,.34,1],[0,.59,1],[0,.85,1],[0,1,.94],[0,1,.76],[0,1,0],[.6,1,0],[.8,1,0],[1,1,0],[1,.82,0],[1,.61,0],[.95,.48,0],[.98,.25,0],[1,0,0],[.9,0,0],[.75,0,0],[.6,0,.61]];
+const $ = id => document.getElementById(id);
+const b64 = (s, T) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new T(u.buffer); };
+const nc = D.cables.length, nz = D.z.length, ne = nz - 1, nf = D.t.length, L = D.z[nz - 1];
+const Q = D.quantities.map(q => ({ ...q, a: b64(q.data, q.bits === 8 ? Uint8Array : Uint16Array) }));  // per frame, cable, node
+const H = D.heaters.map(h => ({ ...h, a: b64(h.data, Uint16Array) }));  // per frame, piece, element, end
+document.title = "ROXIEai 3D: " + D.title; $("name").textContent = D.title;
+$("note").innerHTML = D.notes.map(s => "<p>" + s + "</p>").join("");
+Q.forEach((q, k) => $("qty").add(new Option(q.label + (q.unit ? " (" + q.unit + ")" : ""), k)));
+D.curves.forEach((c, k) => $("which").add(new Option(c.label + " (" + c.unit + ")", k)));
+$("time").max = nf - 1;
+
+// ---- WebGL
+const cv = $("gl"), gl = cv.getContext("webgl", { antialias: true });
+const VS = `attribute vec3 p; attribute vec2 n; attribute float v; uniform mat4 M; uniform mat3 N; uniform float zs; varying float val; varying float sh; varying float zz;
+void main() { val = v; zz = p.z; sh = 1.0; if (dot(n, n) > 0.25) { vec3 nn = normalize(N * vec3(n, 0.0)); sh = 0.62 + 0.38 * abs(nn.z); } gl_Position = M * vec4(p.xy, p.z * zs, 1.0); }`;
+const FS = `precision mediump float; uniform vec3 pal[19]; uniform float cut; uniform float plain; uniform vec3 col; varying float val; varying float sh; varying float zz;
+void main() { if (zz > cut) discard; vec3 c = col; if (plain < 0.5) { if (val < -0.5) c = vec3(0.72, 0.45, 0.20); else { int k = int(clamp(floor(val * 19.0), 0.0, 18.0)); for (int i = 0; i < 19; i++) if (i == k) c = pal[i]; } }
+gl_FragColor = vec4(c * sh, 1.0); }`;
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram(); gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); gl.useProgram(prog);
+const U = n => gl.getUniformLocation(prog, n), A = n => gl.getAttribLocation(prog, n);
+gl.uniform3fv(U("pal[0]"), new Float32Array(COLOURS.flat()));
+gl.getExtension("OES_element_index_uint");
+
+function mesh(pos, nor, idx, mode) {
+  const m = { n: idx.length, mode, vb: gl.createBuffer(), nb: gl.createBuffer(), cb: gl.createBuffer(), ib: gl.createBuffer(), val: new Float32Array(pos.length / 3) };
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.vb); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.nb); gl.bufferData(gl.ARRAY_BUFFER, nor, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+  return m;
+}
+function draw(m, flat, col) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.vb); gl.enableVertexAttribArray(A("p")); gl.vertexAttribPointer(A("p"), 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.nb); gl.enableVertexAttribArray(A("n")); gl.vertexAttribPointer(A("n"), 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.cb); gl.bufferData(gl.ARRAY_BUFFER, m.val, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(A("v")); gl.vertexAttribPointer(A("v"), 1, gl.FLOAT, false, 0, 0);
+  gl.uniform1f(U("plain"), flat ? 1 : 0); gl.uniform3fv(U("col"), col || [0, 0, 0]);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib); gl.drawElements(m.mode, m.n, gl.UNSIGNED_INT, 0);
+}
+
+// the cables: four faces each, two vertices per node and face
+const cx = D.cables;
+let centre = [0, 0], rad = 0;
+{ let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const c of cx) for (let k = 0; k < 4; k++) { x0 = Math.min(x0, c[2 * k]); x1 = Math.max(x1, c[2 * k]); y0 = Math.min(y0, c[2 * k + 1]); y1 = Math.max(y1, c[2 * k + 1]); }
+  centre = [0.5 * (x0 + x1), 0.5 * (y0 + y1)]; rad = 0.5 * Math.hypot(x1 - x0, y1 - y0); }
+const coil = (() => {
+  const nv = nc * 4 * nz * 2, pos = new Float32Array(3 * nv), nor = new Float32Array(2 * nv), src = new Uint32Array(nv), idx = new Uint32Array(nc * 4 * ne * 6);
+  let v = 0, i = 0;
+  for (let c = 0; c < nc; c++) for (let k = 0; k < 4; k++) {
+    const ax = cx[c][2 * k], ay = cx[c][2 * k + 1], bx = cx[c][2 * ((k + 1) % 4)], by = cx[c][2 * ((k + 1) % 4) + 1], len = Math.hypot(bx - ax, by - ay) || 1, nx = (by - ay) / len, ny = -(bx - ax) / len;
+    for (let j = 0; j < nz; j++) {
+      for (const [x, y] of [[ax, ay], [bx, by]]) { pos[3 * v] = x; pos[3 * v + 1] = y; pos[3 * v + 2] = D.z[j]; nor[2 * v] = nx; nor[2 * v + 1] = ny; src[v] = c * nz + j; v++; }
+      if (j < ne) { const o = v - 2; idx.set([o, o + 1, o + 2, o + 1, o + 3, o + 2], i); i += 6; }
+    }
+  }
+  const m = mesh(pos, nor, idx, gl.TRIANGLES); m.src = src; return m;
+})();
+const rings = (() => {  // the element boundaries
+  const pos = new Float32Array(nc * nz * 4 * 3), nor = new Float32Array(nc * nz * 4 * 2), idx = new Uint32Array(nc * nz * 8);
+  let v = 0, i = 0;
+  for (let c = 0; c < nc; c++) for (let j = 0; j < nz; j++) { for (let k = 0; k < 4; k++) { pos[3 * v] = cx[c][2 * k] + 2e-5 * (cx[c][2 * k] - centre[0]); pos[3 * v + 1] = cx[c][2 * k + 1] + 2e-5 * (cx[c][2 * k + 1] - centre[1]); pos[3 * v + 2] = D.z[j]; nor[2 * v + 1] = 1; v++; idx.set([v - 1, k < 3 ? v : v - 4], i); i += 2; } }
+  return mesh(pos, nor, idx, gl.LINES);
+})();
+const mkcaps = () => {  // a cross-section: at the cut, and at the near end
+  const pos = new Float32Array(nc * 4 * 3), nor = new Float32Array(nc * 4 * 2), idx = new Uint32Array(nc * 6);
+  for (let c = 0; c < nc; c++) { for (let k = 0; k < 4; k++) { pos[12 * c + 3 * k] = cx[c][2 * k]; pos[12 * c + 3 * k + 1] = cx[c][2 * k + 1]; } idx.set([4 * c, 4 * c + 1, 4 * c + 2, 4 * c, 4 * c + 2, 4 * c + 3], 6 * c); }
+  const m = mesh(pos, nor, idx, gl.TRIANGLES); m.pos = pos; return m;
+};
+const caps = mkcaps(), caps0 = mkcaps();
+const strips = H.map(h => {  // a ribbon per piece and element, a little off the cable's face
+  const np = h.pieces.length, nv = np * ne * 4, pos = new Float32Array(3 * nv), nor = new Float32Array(2 * nv), idx = new Uint32Array(np * ne * 6), heated = new Uint8Array(ne);
+  for (let e = 0; e < ne; e++) { const zm = 0.5 * (D.z[e] + D.z[e + 1]); heated[e] = !h.pattern || ((((zm - h.pattern[2]) % h.pattern[1]) + h.pattern[1]) % h.pattern[1]) < h.pattern[0] ? 1 : 0; }
+  let v = 0, i = 0;
+  h.pieces.forEach(pc => { const [ax, ay, bx, by, ox, oy] = pc; for (let e = 0; e < ne; e++) { for (const z of [D.z[e], D.z[e + 1]]) for (const [x, y] of [[ax, ay], [bx, by]]) { pos[3 * v] = x + ox; pos[3 * v + 1] = y + oy; pos[3 * v + 2] = z; nor[2 * v] = ox; nor[2 * v + 1] = oy; v++; } const o = v - 4; idx.set([o, o + 1, o + 2, o + 1, o + 3, o + 2], i); i += 6; } });
+  const m = mesh(pos, nor, idx, gl.TRIANGLES); m.heated = heated; m.np = np; return m;
+});
+
+// ---- state
+const S = { f: 0, q: 0, th: -0.9, ph: 0.35, dist: 0, pan: [0, 0], playing: false, curve: 0 };
+function level(q, raw) {  // 0..1 on the scale in hand
+  const x = raw * q.step + q.offset, lo = +$("lo").value, hi = +$("hi").value;
+  if ($("log").checked && lo > 0 && hi > lo) return Math.log(Math.max(x, lo) / lo) / Math.log(hi / lo);
+  return (x - lo) / Math.max(hi - lo, 1e-30);
+}
+function fill() {
+  const q = Q[S.q], o = S.f * nc * nz, a = q.a, v = coil.val, src = coil.src;
+  const lut = new Float32Array(q.bits === 8 ? 256 : 65536); for (let k = 0; k < lut.length; k++) lut[k] = Math.min(Math.max(level(q, k), 0), 0.9999);
+  for (let k = 0; k < v.length; k++) v[k] = lut[a[o + src[k]]];
+  const zc = cutz(); let e = 0; while (e < ne - 1 && D.z[e + 1] < zc) e++;
+  const w = Math.min(Math.max((zc - D.z[e]) / (D.z[e + 1] - D.z[e]), 0), 1);
+  for (let c = 0; c < nc; c++) { const x = (1 - w) * lut[a[o + c * nz + e]] + w * lut[a[o + c * nz + e + 1]]; for (let k = 0; k < 4; k++) { caps0.val[4 * c + k] = lut[a[o + c * nz]]; caps.val[4 * c + k] = x; caps.pos[12 * c + 3 * k + 2] = Math.min(zc, L) - 1e-6; } }
+  gl.bindBuffer(gl.ARRAY_BUFFER, caps.vb); gl.bufferData(gl.ARRAY_BUFFER, caps.pos, gl.DYNAMIC_DRAW);
+  const T = Q[0], lt = new Float32Array(65536); for (let k = 0; k < 65536; k++) lt[k] = Math.min(Math.max(level(T, k), 0), 0.9999);
+  H.forEach((h, n) => { const m = strips[n], oo = S.f * m.np * ne * 2; let v = 0; for (let p = 0; p < m.np; p++) for (let el = 0; el < ne; el++) { const plated = !m.heated[el] && $("plated").checked, x0 = S.q === 0 ? lt[h.a[oo + (p * ne + el) * 2]] : 0, x1 = S.q === 0 ? lt[h.a[oo + (p * ne + el) * 2 + 1]] : 0;
+    m.val[v++] = plated ? -1 : x0; m.val[v++] = plated ? -1 : x0; m.val[v++] = plated ? -1 : x1; m.val[v++] = plated ? -1 : x1; } });
+}
+const zscale = () => Math.pow(10, +$("zs").value) * 2 * rad * 12 / L;  // the slider: the magnet's length on the screen in units of 12 coil widths
+const cutz = () => +$("cut").value >= 1000 ? 2 * L : L * +$("cut").value / 1000;
+
+function mat() {
+  const w = cv.width, h = cv.height, zs = zscale(), half = 0.5 * L * zs, R = Math.hypot(rad, half);
+  if (!S.dist) S.dist = 2.6 * R;
+  const ct = Math.cos(S.th), st = Math.sin(S.th), cp = Math.cos(S.ph), sp = Math.sin(S.ph);
+  // the view: the magnet's axis z lies horizontal on the screen at th = 0; rotate about the vertical (th), then tilt (ph)
+  const r = [[ct, 0, st], [sp * st, cp, -sp * ct], [-cp * st, sp, cp * ct]].map(a => [-a[2], a[1], a[0]]);  // times the turn that lays the magnet's axis z to the right of the screen
+  const R3 = [[r[0][0], r[0][1], r[0][2]], [r[1][0], r[1][1], r[1][2]], [r[2][0], r[2][1], r[2][2]]];
+  const c = [centre[0], centre[1], half], f = 1 / Math.tan(0.5 * 0.5), near = 0.02 * S.dist, far = S.dist + 4 * R, a = w / h;
+  const V = new Float32Array(16);
+  for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) V[4 * j + i] = R3[i][j]; V[12 + i] = -(R3[i][0] * c[0] + R3[i][1] * c[1] + R3[i][2] * c[2]) + (i === 0 ? S.pan[0] : i === 1 ? S.pan[1] : -S.dist); }
+  V[15] = 1;
+  const P = new Float32Array([f / a, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
+  const M = new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += P[4 * k + i] * V[4 * j + k]; M[4 * j + i] = s; }
+  return { M, N: new Float32Array([R3[0][0], R3[1][0], R3[2][0], R3[0][1], R3[1][1], R3[2][1], R3[0][2], R3[1][2], R3[2][2]]), zs };
+}
+function render() {
+  const dpr = window.devicePixelRatio || 1, w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h); gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+  const m = mat(); gl.uniformMatrix4fv(U("M"), false, m.M); gl.uniformMatrix3fv(U("N"), false, m.N); gl.uniform1f(U("zs"), m.zs); gl.uniform1f(U("cut"), cutz());
+  if ($("coil").checked) { draw(coil); draw(caps0); draw(caps); if ($("mesh").checked) draw(rings, true, [0.15, 0.15, 0.15]); }
+  if ($("heat").checked) strips.forEach(s => draw(s));
+  legend();
+}
+function legend() {
+  const o = $("over"), dpr = window.devicePixelRatio || 1; o.width = o.clientWidth * dpr; o.height = o.clientHeight * dpr;
+  const g = o.getContext("2d"); g.scale(dpr, dpr); const q = Q[S.q], lo = +$("lo").value, hi = +$("hi").value, lg = $("log").checked && lo > 0 && hi > lo;
+  const x = o.clientWidth - 92, bh = 14, bw = 22, y0 = 34; g.font = "11px ui-sans-serif, system-ui, sans-serif"; g.fillStyle = "#0000c8"; g.textBaseline = "middle";
+  g.fillText(q.label + (q.unit ? " (" + q.unit + ")" : ""), x - 30, 14);
+  for (let k = 0; k < 19; k++) { const c = COLOURS[18 - k]; g.fillStyle = `rgb(${c.map(u => Math.round(255 * u))})`; g.fillRect(x, y0 + k * bh, bw, bh); g.strokeStyle = "#0000c8"; g.lineWidth = 0.5; g.strokeRect(x, y0 + k * bh, bw, bh); }
+  g.fillStyle = "#0000c8";
+  for (let k = 0; k <= 19; k++) { const u = 1 - k / 19, val = lg ? lo * Math.pow(hi / lo, u) : lo + u * (hi - lo); g.fillText(val >= 100 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toPrecision(3), x + bw + 6, y0 + k * bh); }
+  g.fillText("z = 0 at the left end; length drawn at 1 : " + (1 / zscale()).toFixed(0), 12, o.clientHeight - 12);
+}
+
+// ---- the curve below
+function plot() {
+  const p = $("plot"), dpr = window.devicePixelRatio || 1; p.width = p.clientWidth * dpr; p.height = p.clientHeight * dpr;
+  const g = p.getContext("2d"); g.scale(dpr, dpr); const W = p.clientWidth, Hh = p.clientHeight, c = D.curves[S.curve], l = 64, r = 230, t = 14, b = 30;
+  const tt = D.t.map(x => 1e3 * x), y = c.y, y0 = Math.min(0, ...y.filter(isFinite)), y1 = Math.max(...y.filter(isFinite), y0 + 1e-30) * 1.05, x0 = tt[0], x1 = tt[nf - 1] || 1;
+  const X = v => l + (v - x0) / (x1 - x0) * (W - l - r), Y = v => Hh - b - (v - y0) / (y1 - y0) * (Hh - t - b);
+  g.strokeStyle = "#000"; g.fillStyle = "#000"; g.lineWidth = 1; g.font = "11px ui-sans-serif, system-ui, sans-serif"; g.strokeRect(l, t, W - l - r, Hh - t - b);
+  g.textAlign = "center"; g.textBaseline = "top"; for (let k = 0; k <= 5; k++) { const v = x0 + k * (x1 - x0) / 5; g.fillText(v.toFixed(v < 10 ? 1 : 0), X(v), Hh - b + 5); g.beginPath(); g.moveTo(X(v), Hh - b); g.lineTo(X(v), Hh - b - 4); g.stroke(); }
+  g.fillText("t (ms)", l + 0.5 * (W - l - r), Hh - 13);
+  g.textAlign = "right"; g.textBaseline = "middle"; for (let k = 0; k <= 4; k++) { const v = y0 + k * (y1 - y0) / 4; g.fillText(Math.abs(v) >= 1000 ? v.toFixed(0) : v.toPrecision(3), l - 6, Y(v)); g.beginPath(); g.moveTo(l, Y(v)); g.lineTo(l + 4, Y(v)); g.stroke(); }
+  g.strokeStyle = "#0000ff"; g.lineWidth = 1.3; g.beginPath(); let on = false; for (let k = 0; k < nf; k++) { if (!isFinite(y[k])) continue; if (on) g.lineTo(X(tt[k]), Y(y[k])); else g.moveTo(X(tt[k]), Y(y[k])); on = true; } g.stroke();
+  g.strokeStyle = "#ff0000"; g.lineWidth = 1; g.beginPath(); g.moveTo(X(tt[S.f]), t); g.lineTo(X(tt[S.f]), Hh - b); g.stroke();
+  for (const ev of D.events) { g.strokeStyle = "#808080"; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(1e3 * ev.t), t); g.lineTo(X(1e3 * ev.t), Hh - b); g.stroke(); g.setLineDash([]); g.save(); g.translate(X(1e3 * ev.t) + 3, t + 3); g.rotate(Math.PI / 2); g.textAlign = "left"; g.textBaseline = "bottom"; g.fillStyle = "#606060"; g.fillText(ev.label, 0, 0); g.restore(); }
+}
+function clock() { const v = D.curves.map(c => c.short ? c.short + " " + (isFinite(c.y[S.f]) ? (Math.abs(c.y[S.f]) >= 100 ? c.y[S.f].toFixed(0) : c.y[S.f].toPrecision(3)) : "-") + " " + c.unit : null).filter(Boolean).slice(0, 2).join(", "); $("clock").textContent = "t = " + (1e3 * D.t[S.f]).toFixed(2) + " ms   " + v; }
+function all() { fill(); render(); plot(); clock(); $("cutv").textContent = cutz() > L ? "no cut" : cutz().toFixed(3) + " m"; }
+function scale() { const q = Q[S.q]; $("lo").value = q.lo; $("hi").value = q.hi; $("log").checked = !!q.log; }
+
+// ---- controls
+$("qty").onchange = e => { S.q = +e.target.value; scale(); all(); };
+$("which").onchange = e => { S.curve = +e.target.value; plot(); };
+for (const id of ["lo", "hi", "log", "cut", "heat", "plated", "mesh", "coil"]) $(id).oninput = all;
+$("zs").oninput = () => { S.dist = 0; all(); };
+$("time").oninput = e => { S.f = +e.target.value; all(); };
+$("reset").onclick = () => { S.th = -0.9; S.ph = 0.35; S.dist = 0; S.pan = [0, 0]; render(); };
+$("play").onclick = () => { S.playing = !S.playing; $("play").textContent = S.playing ? "Pause" : "Play"; if (S.playing && S.f >= nf - 1) S.f = 0; tick(); };
+function tick() { if (!S.playing) return; S.f++; if (S.f >= nf - 1) { S.f = nf - 1; S.playing = false; $("play").textContent = "Play"; } $("time").value = S.f; all(); if (S.playing) setTimeout(tick, 90); }
+let drag = null;
+cv.onpointerdown = e => { drag = [e.clientX, e.clientY, e.shiftKey || e.button === 2]; cv.setPointerCapture(e.pointerId); };
+cv.onpointermove = e => { if (!drag) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; if (drag[2]) { const k = S.dist * 2 * Math.tan(0.25) / cv.clientHeight; S.pan[0] += dx * k; S.pan[1] -= dy * k; } else { S.th += 0.008 * dx; S.ph = Math.min(Math.max(S.ph + 0.008 * dy, -1.55), 1.55); } drag[0] = e.clientX; drag[1] = e.clientY; render(); };
+cv.onpointerup = () => { drag = null; }; cv.oncontextmenu = e => e.preventDefault();
+cv.onwheel = e => { e.preventDefault(); S.dist *= Math.exp(0.0012 * e.deltaY); render(); };
+window.onresize = () => { render(); plot(); };
+scale(); all();
+</script>
+</body>
+</html>

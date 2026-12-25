@@ -47,7 +47,11 @@ unit:
     matrix:
       - HALF: ["0", "1"]
   script:
+    # gmsh's wheel links the X11 and OpenGL libraries even without a window; the image has none of them. The import is
+    # a step of its own: the tests that mesh skip themselves where gmsh is missing, and would do so unseen
+    - dnf install -y -q mesa-libGLU libglvnd-glx libX11 libXext libXrender libXcursor libXfixes libXft libXinerama fontconfig libgomp
     - *install
+    - python -c "import gmsh; print('gmsh', gmsh.__version__)"
     - pytest -q --timeout=600 --durations=25 --junitxml=report-unit.xml $(ls tests/unit/test_*.py | awk -v h="$HALF" 'NR % 2 == h')
   artifacts:
     when: always

@@ -576,6 +576,28 @@ def test_structured_meshes():
     assert len(axi_ball_mesh(0.3, 4, 8, half=True).dir_nodes) == 4
 
 
+def test_a_yoke_meshed_with_gmsh():
+    """The HTS14 benchmark's quarter yoke drawn and meshed by gmsh and read by ``IronMesh.from_gmsh``. No node numbers
+    or counts: they change with gmsh's version (4.15.2 makes 1198 nodes, the shipped mesh has 1200)."""
+    pytest.importorskip("gmsh")
+    from rebco_ai.benchmarks import hts14
+
+    me, Y = hts14.yoke_mesh_gmsh(), hts14.YOKE
+    r, height = Y["rounding"], Y["cut_top"] - Y["cut_bottom"]
+    X = me.p[me.tri]
+    d1, d2 = X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]
+    area = 0.5 * np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]).sum()
+    length = np.linalg.norm(me.p[me.iface[:, 1]] - me.p[me.iface[:, 0]], axis=1).sum()
+    # chords of 16 mm on the arc of 350 mm and of 4 mm on the corners of 10 mm: 3.4e-4 and 2.9e-4 short
+    assert area == pytest.approx(np.pi * Y["R"] ** 2 / 4 - Y["cut_x"] * height + 2 * (1 - np.pi / 4) * r**2, rel=5e-4)
+    assert length == pytest.approx(np.pi * Y["R"] / 2 + 2 * (Y["cut_x"] - r) + height - 2 * r + np.pi * r, rel=5e-4)
+    on_axis = np.abs(me.p).min(axis=1) < 1e-12
+    np.testing.assert_array_equal(np.sort(np.unique(me.dir_nodes)), np.flatnonzero(on_axis))
+    mid = 0.5 * (me.p[me.iface[:, 0]] + me.p[me.iface[:, 1]])
+    outer = np.hypot(*mid.T) > 0.9 * Y["R"]
+    assert np.all(np.einsum("ij,ij->i", me.n, mid)[outer] < 0.0)  # normals point from the air into the iron
+
+
 def test_run_report_describes_the_iron(tmp_path):
     m = quarter_model()
     with RunReport("iron_test", purpose="sheets in a saturating shell", path=tmp_path / "iron.html") as rep:
@@ -666,3 +688,30 @@ def test_iron_pieces_that_touch_are_refused_or_welded():
     c = axi_torus_mesh(3.0, 3.5, -1.5, 1.5, nr=3, nz=12)
     apart, plain = IronMesh.merge([a, c], weld=True), IronMesh.merge([a, c])
     assert np.array_equal(apart.p, plain.p) and np.array_equal(apart.tri, plain.tri) and np.array_equal(apart.iface, plain.iface)
+
+
+def test_bordered_factorisation_against_a_dense_solve():
+    """The iron's Jacobian [[J, Mq], [BA, V]] factorised in the order of its shape (a band, then the dense boundary
+    block) solves as numpy does, for one right-hand side and for several, on a matrix with a dense, nonsymmetric V.
+    Tolerance: 1e-10 relative, the conditioning of this small system (1e4) times round-off with margin."""
+    import scipy.sparse as sp
+
+    from rebco_ai.em2d.iron import _BorderedLU
+
+    rng = np.random.default_rng(3)
+    n, nb = 60, 9
+    L = sp.diags([-1.0, 2.2, -1.0], [-1, 0, 1], shape=(n, n)).tolil()
+    L[0, n - 1] = L[n - 1, 0] = -0.3  # not a pure band
+    J = sp.csr_matrix(L)
+    G = np.zeros(n, bool)
+    G[[3, 17, 18, 40, 59]] = True  # the unknowns the boundary elements touch, anywhere in the numbering
+    Mq = sp.csr_matrix((rng.normal(size=(5, nb)).ravel(), (np.repeat(np.flatnonzero(G), nb), np.tile(np.arange(nb), 5))), shape=(n, nb))
+    BA = sp.csr_matrix((rng.normal(size=(nb, 5)).ravel(), (np.repeat(np.arange(nb), 5), np.tile(np.flatnonzero(G), nb))), shape=(nb, n))
+    V = rng.normal(size=(nb, nb)) + 4.0 * np.eye(nb)
+    order = _BorderedLU.ordering(J, G)
+    assert sorted(order) == list(range(n)) and set(order[-5:]) == set(np.flatnonzero(G))
+    lu = _BorderedLU(J, Mq, BA, V, order)
+    full = np.block([[J.toarray(), Mq.toarray()], [BA.toarray(), V]])
+    for b in (rng.normal(size=n + nb), rng.normal(size=(n + nb, 4))):
+        x = lu.solve(b)
+        assert np.abs(x - np.linalg.solve(full, b)).max() < 1e-10 * np.abs(x).max()
