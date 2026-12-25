@@ -1,0 +1,200 @@
+# Algorithms: which one is used where, and why
+
+Step 1 of the reorganisation into one code (DECISIONS D60, D59). One table of every time stepper, nonlinear
+solver, linear solver, preconditioner and compression scheme of the package, and of the switches between them:
+where it lives, in which situation it is used, why, and which of them do the same job twice.
+
+**State.** Master at 0.119.2 (commit 9d191d3); line numbers are of that commit and move with every change, the
+function names do not. The low-temperature branch is NOT in here yet: its own table (`ALGORITHMS_LTS.md`) is folded
+in after the merge. **No code was changed for this document.** The last column of section 7 is a PROPOSAL for step
+3 of D60 (duplicates removed one at a time, each with its tests and its timing); nothing in it is decided.
+
+How it was made: the modules were read in full, every reason below is the one the code's own docstring or comment
+gives ("none stated" where it gives none), and the list of solver calls in section 3 was checked against a search
+of the source for `splu`, `lu_factor`, `solve`, `inv`, `gmres`, `fgmres`, `factorize`, `lsqr`, `spsolve`, `.factor(`.
+Nothing was run.
+
+Modules with no algorithm of these kinds: `em2d/circuit.py`, `em2d/_assemble.py`, `em2d/compressed.py` (builds, does
+not solve), `thermal/interface.py`, `em3d/reduced.py`, `em3d/compressed.py`, `em3d/normal_field.py`, `em3d/mortar.py`,
+`em3d/cables.py`, `em3d/windings.py`, `em3d/mesh.py`, `em3d/operators.py`, `em3d/field*.py`, `em3d/iron_bem.py`,
+`kernels/`, `materials/`.
+
+---
+
+## 1. Time steppers and step control
+
+| # | What | Where | Situation | Why (as the code says) |
+|---|---|---|---|---|
+| T1 | Implicit Euler step | `Model2D.step`, `step_net`; `Model3D.step`, `step_net`; `StriatedSheet.step`; cells `_cell_one`, `_row_one`; `HeatModel.step`; `VolumeModel.run` | the step kernel of every model; the scheme when `scheme="euler"`; in a BDF2 run the first step, the step after a breakpoint, and a step more than twice the one before | "the scheme of the reference values up to 0.37.0" |
+| T2 | BDF2, variable step, as an Euler step of dt/a0 from a combination of the last two states | `Model2D._bdf2`, used by `Model2D.run`, `run_circuit` and `Model3D.run` | `scheme="bdf2"`, the default of these three since 0.38.0 | second order; the loss is then the trapezoid book (`Qtr`) |
+| T3 | BDF2 for EQUAL steps only, written out as (4 old - older)/3 over 2 dt/3 | `StriatedSheet.step` | `scheme="bdf2"` (default there: `"euler"`) and the step before had the same dt; any change of dt is an Euler step | none beyond the comment at the step |
+| T4 | Variable-step BDF2 and BDF3 with coefficients of their own | `VolumeModel.run` | `scheme="bdf2"` (default), `"bdf3"` | BDF3: "fewer steps than bdf2 on a smooth excitation at the same error; not A-stable, which diffusion does not ask for" |
+| T5 | Implicit Euler on the enthalpy; no second-order scheme | `HeatModel.step` | always | h is the exact integral of cv: "the energy that went in is the energy stored"; a lagged cv "is not energy-conserving" |
+| T6 | Frequency domain, one complex solve per frequency | `VolumeModel.frequency`; `em3d.ac.frequency_response` | asked for by the user | linear (volume) or linearised (sheets, `rho_sc`) problems |
+| S1 | Proposed step: `dI_max` on ramps, geometric growth on plateaus (`dt_plateau`, 1.25), short step behind a corner (`dt_corner`, dt/20 with BDF2), landing on breakpoints and record times | `Model2D.run` | `lte=None` (default) | "dI_max is the cost invariant on a ramp, not dt"; "the relaxation behind a corner is fastest at its start" |
+| S2 | Proposed step: `dt0` after every breakpoint or event, growth 1.3, cap `dt_max` (number or function of t) | `Model2D.run_circuit` | `lte=None` | none stated |
+| S3 | Proposed step: growth 1.3 to `dt_max`, corner step `dt_max/20` with BDF2 | `Model3D.run` | `lte=None` | as S1 |
+| S4 | Fixed step (`run`), doubling every `per_doubling` = 8 steps on a plateau (`relax`); no rejection, a failed Newton raises | `StriatedSheet.run`, `relax` | always | measured +12.9 % loss at 2 per doubling, +0.8 % at 8 |
+| S5 | Error-driven steps, `linalg.stepctl.LTEController` (order 1: Milne; order 2: distance to the quadratic through three states; max norm per block) | wired into `Model2D.run`, `run_circuit`, `Model3D.run`, `HeatModel.run` | `lte=` given; default off | Euler's own loss book "ran 10 % low while the state was right to 1e-3": quote `Qtr`. Max norm "so that a local event is not averaged away" |
+| S6 | Error-driven steps with a controller written inline (Euler, BDF2, BDF3; error relative to the largest state of the run so far) | `VolumeModel.run` | always, it has no other step rule | relative to the instant's state "rejected a quarter of the steps" of an oscillating one |
+| S7 | Halving on failure. At the smallest step `Model2D.run` and `HeatModel.run` ACCEPT the failed step, `Model2D.run_circuit` and `Model3D.run` raise | the four run loops | Newton, iron or thermal coupling failed | none stated for the difference |
+| S8 | Thermal: redo at dt/2 where a node moves more than `dT_max`, grow by 1.5 below half of it | `HeatModel.run` | a heat model run alone | none stated |
+| S9 | Segments of `Model3D.run` on meshes that follow a front | `em3d.adapt.run_following` | asked for by the user | mesh adaptation, not a stepper of its own |
+
+## 2. Nonlinear solvers
+
+| # | What | Where | Situation | Why |
+|---|---|---|---|---|
+| N1 | Newton, update cut to 2 Kc of the superconductor's share, backtracking (12 halvings, sufficient decrease 1e-4) | `Model2D.step` | prescribed group currents | the cut "protects the power law": from far above Kc it comes back in n ln(K/Kc) iterations |
+| N2 | The same with the circuit border; the line search stays out while the linear constraints are open | `Model2D.step_net` | `run_circuit` | "the line search, which watches the field equations only, stays out" |
+| N3 | Newton, cut to 2 Kc, full step first, then backtracking (11 halvings) | `Model3D.step` | `newton="primal"` (default), no network | one product with M per iteration, shared by all step lengths |
+| N4 | Hybrid primal-dual Newton (`linalg.pdnewton.DualState`), no line search, full step beyond 10 Kc from a system solved to 1e-4 | `Model3D._step_pd` | `newton="pd"`, or by itself where an element starts a step above 3 Kc | "from K = x Kc the primal iteration needs n ln(x) iterations, and no shorter time step changes that" |
+| N5 | Newton with a network, cut to 2 Kc, no line search, border by one more solve per free circuit | `Model3D.step_net` | `run(network=)` | none beyond its docstring; no primal-dual path (ROADMAP N9, open) |
+| N6 | Newton on (macro unknowns, cells' normal field), halving on a scaled merit, no cut against Kc, a stall rule, a tangent predictor for new terminal currents | `StriatedSheet._solve` | always | the predictor: Newton "comes down from an overshoot by 1/e per iteration" |
+| N7 | Cell Newton and row Newton: cut to 2 Kc, half back where the residual rose | `striated._cell_one` (one filament), `tapecell._row_one` (a tape's filaments together) | `cells=` and `rows=` (D57) | rows: the single cell is 19 % high on edge filaments with transport current |
+| N8 | Iron in 2D: plain Newton, then damped Newton from the same start; solved at every residual of the sheet Newton, its linearisation in the sheet Jacobian | `em2d.iron.Iron.solve` | `Model2D(iron=)` | "plain Newton first, as the research code ... except deep in saturation" |
+| N9 | Iron in 3D: Newton with backtracking; inexact (forcing min(0.1, res)) on the compressed path | `em3d.iron.Iron3D.solve` | `Model3D(iron=)` | "mu(H) varies fastest at low field, where the full step overshoots" |
+| N10 | Sheets and iron in 3D: fixed point with a secant, at most 12 passes | `Model3D.run` (`do_step`) | `Model3D(iron=)` | 3 passes against 6 of the plain fixed point |
+| N11 | Heat: Newton-Krylov with the true Jacobian (`newton="full"`, default) or chord Newton | `HeatModel.step` | chord "only for laws whose k hardly depends on T" | a Picard iteration "stalls where k varies as fast as copper's does at low temperature" |
+| N12 | Currents and temperature: fixed point, at most 4 passes to 0.05 K | `Model2D._coupled`, `Model3D._coupled` | `thermal=` | "the scheme of the research code's coupled 3D drivers" |
+| K1 | Kc(B) inside Newton with its Jacobian term by finite differences | `Model2D` (`jc_newton=True`, default) | a law depends on B | — |
+| K2 | Kc(B) inside Newton WITHOUT its Jacobian term; falls back to passes where no step length lowers the residual | `Model3D.step` (`kc_in_newton=True`, default) | self field on, primal Newton, no network | — |
+| K3 | Kc(B) held during a solve, a few passes | `Model2D.step` (`kappa_iters`), `Model3D.run` (`kappa_iters`, `kappa_iters_corner`), `StriatedSheet.step` (`kc_passes=2`) | 2D: `jc_newton=False`; 3D: primal-dual, a network, or the fallback of K2; striated: always | striated: "the scheme of passes of Model3D before it had Kc inside Newton" |
+| K4 | Kc(B) lagged by a whole step | `Model2D.run_circuit` when `jc_newton=False` | — | "no fixed-point loop here" |
+| P1 | Start of a Newton iteration: the best of the fractions (1, 0.5, 0.25, 0) of the extrapolated state | `Model2D._start`, `Model3D._start` | a state before the last exists | the full extrapolation "pushes the elements at a moving front above Kc" |
+
+## 3. Linear solvers
+
+### 3a. What `linalg/` offers
+
+| What | Rule |
+|---|---|
+| `linalg.factor.factorize(A, sparse, spd, cholmod)` | dense LAPACK (Cholesky if symmetric positive definite, else LU) where n <= 200 or the matrix is at least 5 % full, and fits in 1 GB; else CHOLMOD where asked for, installed and the matrix is symmetric positive definite; else the caller's sparse factorisation (SuperLU). A dense factor is replaced by its inverse after 4 solves. Why: the near field "is sparse in name only" (23 % full on a stack; 0.78 s in SuperLU against 0.089 s in LAPACK); CHOLMOD 52 s against 225 s on a Laplacian of 216 000 unknowns |
+| `linalg.gmres.fgmres` | flexible GMRES, right-preconditioned, zero start, NO restart, stops on the true residual. Why right: a left-preconditioned one "reported six digits on updates that were wrong by their own size"; why flexible: a single-precision or stale preconditioner is allowed |
+| `linalg.hodlr.Hodlr.factor` | an approximate inverse of (scale K + S) by a hierarchical factorisation (weak admissibility), used as a preconditioner only. Why this format: a winding is long and thin, a cut meets a cross-section's worth of unknowns |
+| `linalg.pdnewton`, `linalg.stepctl` | N4 and S5 above; no solve |
+
+### 3b. The systems, and who solves them
+
+| # | System | Where | Solver | Through `linalg/`? |
+|---|---|---|---|---|
+| L1 | 2D Newton matrix, dense | `Model2D._lin_solve` | `fgmres` (m = 40) with a single-precision inverse of an earlier matrix; a dense double solve where that fails or `linear="direct"` | gmres yes; `sla.inv` (l. 1021) and `sla.solve` (l. 992) direct |
+| L2 | 2D Newton matrix, compressed | `Model2D._lin_solve_compressed` | `fgmres`, basis by a memory budget (60 to 400), with one of three preconditioners (section 4) | yes, except the Schur complements (`sla.lu_factor`, l. 1216, 1295) and `splu(Dx)` (l. 1191) |
+| L3 | 2D shielded state | `Model2D.shielded_state` | `sla.solve` (l. 2152) | direct |
+| L4 | 2D iron, FEM-BEM Jacobian | `em2d.iron.Iron.solve` | `spla.splu` at EVERY Newton iteration (l. 699); mortar projection `np.linalg.solve` (l. 359) | direct |
+| L5 | 3D Newton matrix, dense | `Model3D._solve` | below 1500 unknowns a dense LU per iteration (`sla.lu_factor`, l. 1595); above, `fgmres` (m = 30) with an earlier LU | gmres yes; LU direct |
+| L6 | 3D Newton matrix, compressed | `Model3D._solve_compressed` | `fgmres` (m = 200), near-field factorisation or `Hodlr` | yes; SuperLU as the callback of `factorize` (l. 1474, 1478) |
+| L7 | 3D network border | `Model3D.step_net` | one more L5/L6 solve per free circuit, then `np.linalg.solve` (l. 1327) | the small solve direct |
+| L8 | Striated sheet, dense | `StriatedSheet._solve` | `np.linalg.solve` of the assembled Jacobian per iteration (l. 872, 893) | direct |
+| L9 | Striated sheet, compressed | `StriatedSheet._krylov_step` | `fgmres` (m = 200, one continuation), `factorize(spd, cholmod)` | yes |
+| L10 | Striated sheet, set-up least squares | `StriatedSheet.__init__` | `spla.splu` (l. 581, 634) | direct |
+| L11 | Cells and rows | `striated._gauss` | Gaussian elimination written out in numba | own. Why: LAPACK's threads inside numba's "crashed on two cluster nodes" |
+| L12 | 3D iron, BEM dense | `Iron3D._linear_solve` | interior block `spla.splu` per iteration (l. 893); Schur system by scipy `gmres` (l. 900) with a dense LU (l. 897); the dense Schur complement as fallback (l. 911); S factorised once (l. 612) | all direct |
+| L13 | 3D iron, BEM compressed | `Iron3D._linear_solve_hmat` | scipy `gmres` restarted (l. 961), block-triangular preconditioner: `factorize` of the FEM block per iteration (l. 932), `Hodlr` inverse of the single layer once (l. 643) | preconditioner yes, GMRES no |
+| L14 | 3D iron, set-up | `Iron3D.__init__`, `_hmat_bem` | `spla.splu` (l. 583), `np.linalg.solve` (l. 752), scipy `gmres` (l. 681) | direct |
+| L15 | Volume conductor, time domain | `VolumeModel._solve_real` | dense: `sl.lu_factor` (l. 688); compressed: `fgmres` (m = 200) with `_spd_factor` | compressed yes, dense no |
+| L16 | Volume conductor, frequency domain | `VolumeModel._frequency` | dense: `np.linalg.solve` (l. 656); compressed: scipy `gmres` (l. 670) with a REAL factorisation applied to both parts | preconditioner yes, GMRES no |
+| L17 | Volume conductor, other | `VolumeModel` | `spla.splu` (l. 295, topology), `spla.spsolve` (l. 903, steady ramp), `sl.eigh` (modes) | direct |
+| L18 | Sheets, frequency domain | `em3d.ac.frequency_response` | dense: `np.linalg.solve` (l. 69); compressed: scipy `gmres` (l. 81) with a COMPLEX factorisation (`factorize`, l. 72) | preconditioner yes, GMRES no |
+| L19 | Transfer between meshes | `em3d.adapt` | `spla.splu` of a mass matrix (l. 53), `spla.lsqr` (l. 67) | direct |
+| L20 | Heat | `HeatModel.step` | `fgmres` (m = 60) with `factorize(spd, cholmod)` of the symmetric part; `spla.splu` of the exact Jacobian as the last resort (l. 431) | yes, except the last resort |
+
+**Direct calls outside `linalg/`, by file** (the coordinating session's list, confirmed): `em2d/model.py` 992, 1021,
+1191, 1216, 1226, 1295, 1305, 2152; `em2d/iron.py` 359, 699; `em3d/model.py` 1327, 1474, 1478, 1595, 1600, 1608;
+`em3d/iron.py` 583, 612, 681, 752, 891, 893, 897, 900, 911, 961; `em3d/volume.py` 295, 529, 531, 656, 670, 688, 903;
+`em3d/striated.py` 581, 634, 872, 893; `em3d/ac.py` 69, 81; `em3d/adapt.py` 53, 67; `thermal/fem.py` 431.
+
+**Two GMRES are in use:** the package's `fgmres` (L1, L2, L5, L6, L9, L15, L20) and scipy's restarted `gmres` (L12,
+L13, L14, L16, L18). The parent repository's notes record what the restart and a discarded `info` cost the research
+code; the five scipy calls check the true residual afterwards, three of them pass `atol=0`.
+
+## 4. Preconditioners, and when a factorisation is replaced
+
+| # | Preconditioner | Where | Replaced when | Why |
+|---|---|---|---|---|
+| R1 | single-precision inverse of an earlier dense Newton matrix | L1 | it has cost 50 iterations more than when new; a stale one failed. A new one must converge in 8 iterations or the system is solved directly, with a back-off. NO rule on dt | "single precision cannot invert that matrix" at iterates far above Kc |
+| R2 | sparse factorisation with the near field of M (`near`), or with the far field of the net sheet currents restored (`sheet`) | L2, below 10 000 unknowns | dt moved by 30 %; iterations above max(40, 1.6 x when new); a stale one failed (once) | "the resistive term does NOT make it stale by itself"; 14 iterations against 53 with the sheet currents |
+| R3 | hierarchical factorisation of all of M (`pc="hlu"`) | L2 from 10 000 unknowns (D31), or asked for | the extra iterations have cost as much as a new one (counted, not timed); once one system alone has, every system gets a new one | 1.8 to 19 times faster from 15 200 unknowns |
+| R4 | factorisation of the shifted near field + law tangent (`pc="near"`, default; `pc_factor`) | L6 | (dt moved by 30 % or iterations above max(15, 1.6 x when new)) AND the extra iterations have cost a factorisation (`patience`); a failure | "with a volume conductor a factorisation costs as much as hundreds of iterations, with sheets alone a few" |
+| R5 | hierarchical factorisation (`pc="hlu"`) | L6, asked for, sheets only | as R4 with any drift counted | — |
+| R6 | an earlier dense LU | L5 above 1500 unknowns | GMRES failed or needed more than 10 iterations. No rule on dt, no count when new | "seven times faster at 3100" |
+| R7 | near field + symmetric part of the law tangent, identity on the cells' field; with `rows=` a share of the rows' 2D potential left in to keep it positive definite | L9 | dt moved by 20 %; iterations above max(60, 1.6 x when new); a failure (then GMRES goes on once from its residual) | 0.119.1: with 60 alone, "104 of them in 140 steps". Why the matrix loses definiteness is not known |
+| R8 | factorisation of the symmetric part of the heat Jacobian | L20 | (dt, number of free nodes) changed; more than 25 iterations; a stale one failed (once); a new one failed: exact Jacobian | "the symmetric part is no preconditioner here" for the last case |
+| R9 | factorisation of R + c L_near (shifted kernel, `pc_factor` 0.25) | L15 | c moved by more than a factor 3. No rule on iterations, a failure only warns | "19 factorisations against 7 with 3, for 2 % more iterations" |
+| R10 | real factorisation of R + w L_near (L16); complex factorisation of i w M_near + A0 (L18) | per frequency, not kept | — | none stated for the difference |
+| R11 | dense LU of the boundary block (L12); [[K + Robin, -C], [0, S]] with the HODLR inverse of S (L13) | every Newton iteration; S once | — | forming the Schur complement "was 14.5 of the 16.5 s of a solve" |
+
+Forcing terms of the inexact Newton iterations differ as well: 1e-6, or 1e-10 with a circuit border (L1, L2);
+Eisenstat-Walker from 1e-2 down to 1e-7 (L6); `forcing x tol / f0` between 1e-7 and 1e-2 (L9); 1e-9 (L5); 1e-10 (L20);
+min(0.1, res) (L13); a tenth of the step tolerance (L15).
+
+## 5. Compression
+
+| # | What | Where | Situation | Why |
+|---|---|---|---|---|
+| C1 | dense matrices | `Model2D`, `Model3D`, `VolumeModel`, `MixedDense`, `Iron3D(bem="dense")` | `compress=None`, the default everywhere: NO switch by size, the user asks for compression | 2D: "up to roughly ten thousand unknowns"; 3D: "a few thousand triangles" |
+| C2 | H-matrix with ACA, kernel as a Python function | `linalg.hmat.KernelHMatrix` | 2D with `engine="python"` or a metric of one's own; `em3d.normal_field.NormalField` | the general one |
+| C3 | H-matrix with ACA, compiled, all images in one matrix, 2D segment kernels | `em2d.hmat2d.HMatrix2D` | 2D `compress=` (default engine) | the Python one made "234 572 calls ... and a set-up longer than the run" |
+| C4 | H-matrix with ACA, compiled, point kernel with images; plus a sparse exact near correction | `linalg.hmat_point.PointHMatrix` in `em3d.compressed`, `VolumeInductance`, `MixedCompressed` | 3D `compress=`, `far="hmat"` (default); tolerance 1e-5 (D37), factors in single precision there (D40) | — |
+| C5 | H-matrix with ACA, compiled, single and double layer on triangles | `em3d.iron_bem.BEMHMatrix` | `Iron3D(bem="hmat")` | its own pivoting guards: partial pivoting left "8e-3 of the operator on a yoke, at any tolerance" |
+| C6 | MLFMM (Project-Rat), a prototype | `linalg.mlfmm.MlfmmPointOperator` | `far="mlfmm"`, never the default (D34) | — |
+| C7 | HODLR, for preconditioners only | `linalg.hodlr.Hodlr` | R3, R5, R11 | section 3a |
+| C8 | Field of the sheet currents at the centroids: tree with first moments + exact near part; on a GPU `field_gpu.CentroidField` | `em3d.field.SheetField` | Kc(B) in 3D, dense and compressed models alike | a point source is "70 to 93 % wrong at 0.3 of the triangle's long edge" |
+| C9 | Field at arbitrary points: direct sum up to 2e7 pairs, tree with third-order moments above | `SheetField.at_points`, `TetField`, `IronFieldTree` / `Iron3D.field_operator` (dense up to 8 GB) | post-processing; iron's field at the sheets | "where it fits, the dense operator wins on a long run" |
+| C10 | Multipole tree of exact element moments, order chosen from an error bound | `em3d.fieldtree.FieldTree` | `em3d.derivatives` | field derivatives need more than C8/C9 give |
+| C11 | 2D post-processing sums: direct, clustered from 20 000 points and 2e7 pairs | `kernels.pointsum2d`, `kernels.cluster2d` | field maps | — |
+| C12 | Normal field for the striated sheet: dense matrix (dense model), H-matrix (C2), or the tree C8 with a wider opening inside GMRES | `StriatedSheet._field_n_raw` | by the model and `normal_field=` | tree 0.93 s per evaluation against 0.008 s |
+
+## 6. Other switches
+
+- **Device.** `compress=dict(device="gpu")`: the H-matrix product (fused CUDA kernel, or the batched product kept as
+  its tested twin) and the Krylov vectors on the device, the preconditioner on the host; below 4000 points the CPU
+  (`linalg.device.GPU_MIN_POINTS`, and `em3d.field.FIELD_GPU_MIN` beside it). 3D only; 2D has no device path.
+- **Precision.** Single precision for: the 2D dense preconditioner (R1), the far factors of the 3D H-matrix at
+  tolerances from 1e-5 (D40), stored near corrections of the field, the iron's dense field operator. Sums are in
+  double throughout.
+- **Threads.** `linalg.threads.default_threads` = physical performance cores; an H-matrix product is threaded only
+  above 2e6 entries (the parent repository's 3-6x loss on two cores).
+- **Environment.** `REBCO_AI_DENSE_FACTOR`, `REBCO_AI_CHOLMOD`, `REBCO_RAT`, `REBCO_RAT_BACKEND`, `RAT_NUM_THREADS`,
+  `NUMBA_NUM_THREADS`.
+
+## 7. Duplicates, and what should happen to each (proposal for step 3 of D60)
+
+"Extend" = one of the two takes over the other's situations; "share" = the common part becomes one function that
+both call; "keep" = two on purpose, with the reason. Each line is a change of its own, with tests and timing; the
+ones marked (result) can move a number and need the reference tests.
+
+| # | Duplicate | Members | Proposal |
+|---|---|---|---|
+| D1 | The run loop: proposal, landing, extrapolation, BDF2 composition, reject and halve, the error-driven branch, the books | `Model2D.run`, `Model2D.run_circuit`, `Model3D.run` (and, smaller, `HeatModel.run`, `StriatedSheet.run`/`relax`) | share: one stepping driver in `linalg/` that the models give a step function and their books. The differences in S7 (accept or raise at the smallest step) and in whether the extrapolation is dropped at a corner are to be DECIDED, not carried over (result) |
+| D2 | BDF2 | T2 (variable step), T3 (equal steps only), T4 (own coefficients) | extend T2 to `StriatedSheet` and `VolumeModel`: the sheet then keeps second order through a change of dt, which it loses today (result). BDF3 stays where it is, the volume's only |
+| D3 | Error-driven step control | S5 (`LTEController`) and S6 (inline in `VolumeModel.run`) | extend `LTEController` by the volume's norm (largest state of the run) and by order 3, then remove S6 (result: different constants, 2/7 against 1/6) |
+| D4 | The sheet Newton loop | N1 and N2 in 2D; N3, N4, N5 in 3D | share the loop within each model (the border as an option); give the 3D network the primal-dual path (ROADMAP N9). 2D against 3D: keep for now, the unknowns differ |
+| D5 | The cut of a Newton update against Kc, on a law with a parallel conductance | `Model2D._cap_ratio` measures the superconductor's share 1 - g dE/dK of the update (0.119.2); `Model3D._update_size` measures the update against max(Kc, the current carried) and leaves out elements whose Kc is below 1e-3 of the model's largest (0.37.0, 0.40.0); cells and rows cut against the largest Kc | two rules for ONE problem, and the 2D one was written in 0.119.2 without looking at the 3D one, which D59 asks for. Share one rule: measure both on the 2D quench case and on a 3D quench reference, keep one (result) |
+| D6 | Kc(B) | K1 with its Jacobian term (2D), K2 without (3D), K3 in three places, K4 | extend K2 by the Jacobian term or record why not; `StriatedSheet` takes Kc inside Newton and loses its passes (result) |
+| D7 | Compressed Newton linear solve with a kept factorisation | L2 with R2/R3, L6 with R4/R5, L9 with R7 | share: one "kept preconditioner" object in `linalg/` with ONE replacement rule (count when new, drift 1.6, dt rule, counted cost, continuation after a failure). Today: floors 40, 15 and 60; dt 30 %, 30 % and 20 %; a cost model in two of three; a continuation in one |
+| D8 | Dense Newton linear solve | L1 with R1, L5 with R6, L8 | extend R1's rule (count when new, budget) to L5 and take R6 out; L5's and L8's dense factorisations go through `linalg.factor.DenseFactor` |
+| D9 | Last resort after a failed GMRES | direct solve (L1, L20), dense Schur complement (L12), a warning and an inexact step (L2, L6, L9, L15) | decide one behaviour and where it cannot be afforded |
+| D10 | Two GMRES | `fgmres`; scipy's in L12, L13, L14, L16, L18 | extend: `fgmres` takes complex vectors and a start value, then the five scipy calls go (result: restarts disappear) |
+| D11 | Frequency-domain solve | L16 and L18 | share one function; decide real or complex preconditioner by measurement |
+| D12 | Direct factorisations outside `linalg.factor` | the list in section 3b | extend: route them through `factorize` (sparse) and `DenseFactor` (dense); `_spd_factor`'s scaled symmetric SuperLU becomes an option of `factorize`. The small ones (2x2, 3x3, set-up least squares) stay |
+| D13 | Schur complement of the group rows and the circuit border, with equilibration | `Model2D._hlu_preconditioner`, `_sheet_preconditioner`, and the sweeps in `_scaling` | share one helper |
+| D14 | ACA with partial pivoting | `linalg.hmat.aca` (Python, probes 8 columns), `hmat_point._aca_into` (stores the block exactly), `iron_bem._aca_into` (worst row + audit), `hmat2d.aca` | share one compiled ACA with the strongest guard; the kernels stay separate. The three dead-row rules are three answers to one problem (result at the level of the tolerance) |
+| D15 | Block partition and cluster trees | `hmat.block_partition`, `hmat_point._partition`, `iron_bem._partition`, `hmat2d.block_partition_images`; `hmat.cluster_tree`, `field._build_tree`, the bisection in `Hodlr`; `_box_images` twice | share |
+| D16 | H-matrix engines for the same 2D operators | C2 and C3 | keep C2 for a metric of one's own, as now |
+| D17 | Cross approximation and truncation for HODLR | Python and compiled, which differ (the compiled one recompresses in place) | keep the compiled one, the Python one as its test only |
+| D18 | Cartesian P entry | `hmat2d.p_cart_pair` (graded Gauss far away) and `compressed._hk_row` (closed form everywhere) | share; the far-field formula of the first is the one with a stated reason |
+| D19 | Line searches | N1/N2, N3, N6, N8, N9, N11: six, with 8 to 12 halvings and three acceptance tests | share one function with the test as an argument |
+| D20 | Cell and row Newton | `_cell_one`, `_row_one` | extend: a cell is a row of one filament (D57 already joined the sheets) |
+| D21 | Shifted near matrix for a preconditioner | `CompressedInductance.near_matrix`, `VolumeInductance` (one global cut-off), `MixedCompressed.near_matrix` (per pair) | share; decide the cut-off rule by measurement |
+| D22 | Field trees | C8, C9, C10 and the GPU walk | keep: different accuracy and cost per evaluation; one tree builder (D15) |
+| D23 | Dense and compressed version of every operator, host and device version of every product | section 5, section 6 | keep: the dense and host ones are the references the others are tested against |
+| D24 | Small constants held twice | GPU size gate (two), CUDA `THREADS` (two), BLAS-3 weight 1/16 and 1/10, the 200 000-entry switch (two), image-set checks (four) | share |
+
+## 8. Text that disagrees with the code (found while reading, not corrected here)
+
+- `thermal/fem.py` module text: "SuperLU only (no CHOLMOD)"; the code passes `cholmod=True`.
+- `VolumeModel._solve_real` docstring: replaced "when c has moved by more than 1.5"; the code uses 3.0.
+- `linalg/__init__.py`: "H-matrices and Krylov wrappers follow"; they are there.
+- `Model2D._lin_solve` (L1) passes no absolute floor to `fgmres`; every other caller does.
+- `Model2D`: once the hierarchical preconditioner has gone to "a new one for every system" it never goes back.
