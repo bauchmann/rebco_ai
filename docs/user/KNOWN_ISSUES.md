@@ -4,6 +4,23 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.5 (compressed 2D and 3D: a GMRES that runs out of its basis goes on from its iterate)
+
+**What changed.** In `Model2D(compress=...)` and `Model3D(compress=...)` a linear solve that did not converge with a
+kept preconditioner was started again from zero with a new one, and one that did not converge with a NEW
+preconditioner was given up at once: the inexact correction went to Newton with the warning "GMRES did not reach
+...". Now GMRES goes on from its iterate, once, as `StriatedSheet` has done since 0.119.1.
+
+- **Who is affected:** runs that had `stats["gmres_failures"]` above zero, or kept preconditioners that failed and
+  were replaced. Every other run is unchanged, solve for solve.
+- **Size** (a 3D ramp with the failures forced; `../dev/ALGORITHMS.md` section 10 has all rows): with a basis of 4
+  vectors 545 GMRES iterations, 1 failure and 116 Newton iterations against 750, 53 and 131; with a weak
+  preconditioner 1322 and 1 against 1740 and 46. Results agree with the dense run to 1.6e-10 either way.
+- **`stats["gmres"]` includes the continuation's iterations**, and the warning now means that the continuation failed
+  as well. A basis may be used twice per system: the bound on the iterations of one system is 2 m.
+- **Not changed:** what happens after that failure (the inexact correction is returned and warned about), and that a
+  2D preconditioner which has never converged is not factorised again.
+
 ## 0.122.4 (a preconditioner whose first solve fails no longer escapes the drift rule; 3D and striated sheet)
 
 **What went wrong.** In `Model3D(compress=...)` and `StriatedSheet` on the compressed path, a NEW factorisation whose

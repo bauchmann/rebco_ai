@@ -402,7 +402,7 @@ class Model2D:
         self._rhs_scale = 0.0
         # the kept preconditioner of the compressed path with this model's rule (``linalg.precond``): the count of the
         # first CONVERGED solve as baseline, retired lazily, one that never converged is not factorised again
-        self._kept = KeptPreconditioner(baseline="converged", when="lazy", on_fail="retry", retry_needs_good=True)
+        self._kept = KeptPreconditioner(baseline="converged", when="lazy", on_fail="continue", retry_needs_good=True)
         self.jc_newton = True  # Kc(B(K)) in the Newton Jacobian; False: Kc lagged (the kappa_iters Picard loop)
         self.predictor_fractions = (1.0, 0.5, 0.25, 0.0)  # of the extrapolation, tried at the start of a step; () = all of it
 
@@ -1138,7 +1138,9 @@ class Model2D:
             dr, dc = P["dr"], P["dc"]
             b = dr * rhs
             self._rhs_scale = max(self._rhs_scale, float(np.linalg.norm(b)))
-            y, its, ok, _ = fgmres(lambda v: dr * jac(dc * v), P["solve"], b, eta, m, atol=kc["atol"] * self._rhs_scale, x0=x0)
+            # x0 (a continuation) arrives as the correction itself; the iteration runs in P's scaling, which is another
+            # one if P was replaced in between
+            y, its, ok, _ = fgmres(lambda v: dr * jac(dc * v), P["solve"], b, eta, m, atol=kc["atol"] * self._rhs_scale, x0=None if x0 is None else x0 / dc)
             last[0] = its
             return dc * y, its, ok
 
@@ -1149,7 +1151,7 @@ class Model2D:
         st["gmres"] += its
         if not ok:
             st["gmres_failures"] += 1
-            warnings.warn(f"compressed Newton system: GMRES did not reach {eta:g} in {last[0]} iterations with a new preconditioner; the correction is "
+            warnings.warn(f"compressed Newton system: GMRES did not reach {eta:g} in {m} iterations and {last[0]} more from its iterate; the correction is "
                           "inexact. Raise krylov_compressed['basis_bytes'] or 'm_max', or widen the near field (larger leaf, smaller eta).", stacklevel=2)  # fmt: skip
         return y
 

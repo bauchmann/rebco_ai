@@ -339,6 +339,28 @@ def test_a_gmres_failure_warns_and_does_not_factorise_again():
     assert st["sparse_factorisations"] <= m.nsteps + m.nrej + 1  # at most one per change of step size
 
 
+def test_gmres_goes_on_from_its_iterate_in_the_models_scaling():
+    """A basis of three vectors, so that kept preconditioners run out of it: GMRES goes on from the iterate (0.122.5),
+    with a new preconditioner, and the run is the dense one. The start value is the correction itself and the
+    iteration runs in the preconditioner's scaling: handed over unscaled it cost 117 Newton systems where 8 serve
+    (found by the record of solves before it was released). Against starting again from zero: no more iterations
+    (measured 172 against 197)."""
+    a = model("axi")
+    ra = ramp(a)
+    n = {}
+    for mode in ("continue", "retry"):
+        b = model("axi", COMP)
+        b.krylov_compressed.update(m_min=3, m_max=3)
+        assert b._kept.on_fail == "continue"
+        b._kept.on_fail = mode
+        rb = ramp(b)
+        same(ra, rb)
+        assert b.nsteps == a.nsteps and b.nrej == 0 and b.stats["gmres_failures"] == 0
+        n[mode] = b.stats["gmres"], b._kept.continued
+    assert n["continue"][1] > 5 and n["retry"][1] == 0
+    assert n["continue"][0] <= n["retry"][0]
+
+
 def test_a_drifting_preconditioner_is_retired_on_its_iteration_count():
     """The rule: the count on a new factorisation is the baseline, and the LU is retired once a solve needs
     more than 1.6 times that and more than ``refresh``. With the floor removed and the drift factor at 1 the

@@ -421,7 +421,7 @@ class Model3D:
         self._hodlr = None
         # the kept preconditioner of the compressed path, with this model's rule (``linalg.precond``): the count of the
         # first converged solve as baseline, replaced at once, and only once its extra iterations have cost a new one
-        self._kept = KeptPreconditioner(baseline="converged", base_floor=3, when="eager", gate=True, on_fail="retry")
+        self._kept = KeptPreconditioner(baseline="converged", base_floor=3, when="eager", gate=True, on_fail="continue")
         self.pc_coords = None  # (mesh.N, d), optional: what pc="hlu" bisects on instead of the nodes' positions (set before the first step)
         if self.compressed and self.pc == "hlu":
             # a hierarchical factorisation costs a few iterations: any drift counts, and it is replaced once the drift
@@ -1514,7 +1514,7 @@ class Model3D:
             self.stats["gmres_failures"] += 1
             import warnings
 
-            warnings.warn(f"Model3D: GMRES did not reach {eta:g} in {kr['m']} iterations with a new preconditioner; the Newton correction is inexact. "
+            warnings.warn(f"Model3D: GMRES did not reach {eta:g} in 2 x {kr['m']} iterations, the second time from its iterate; the Newton correction is inexact. "
                           "Widen the near field of the preconditioner (compress=dict(pc_factor=...)) or raise krylov_compressed['m'].", stacklevel=3)  # fmt: skip
         return y
 

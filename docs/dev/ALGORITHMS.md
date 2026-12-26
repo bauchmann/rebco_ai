@@ -395,3 +395,41 @@ factorisation that fails and is then used again.
 **Not measured:** a production-size case with failures (KNOWN_ISSUES 0.55.3: 9 of 2800 systems on steps where Kc
 falls under the state). The rule can only matter there; nothing says it could do worse, since it differs from the
 old one exactly where the old one had no baseline worth the name.
+
+### 0.122.5: after a failed GMRES the iteration goes on from its iterate, in every model (dup. 7 and part of dup. 9)
+
+**What there was.** `on_fail="retry"` in the compressed 2D and 3D models: a kept preconditioner that failed was
+replaced and the system solved again from zero; a NEW one that failed was a failure at once, and its inexact
+correction went to Newton with a warning. The striated sheet had the continuation since 0.119.1.
+
+**What there is.** `on_fail="continue"` in all three: with a new preconditioner where the old one was not of this
+state, GMRES goes on from the iterate (`fgmres(x0=)`); where the preconditioner was new it goes on once with the
+same one. `retry_needs_good` (2D) still decides whether a preconditioner that never converged is replaced; it is not.
+The warning comes after the continuation has failed too. In 2D the iteration runs in the preconditioner's scaling:
+the start value is handed over as the correction and scaled there.
+
+**Measured.** GMRES iterations / factorisations / failures / Newton iterations, retry against continue:
+
+| Case | retry | continue |
+|---|---|---|
+| 3D ramp as released (basis 200) | 776 / 14 / 0 / 116 | 776 / 14 / 0 / 116 |
+| 3D, basis 8 | 645 / 20 / 0 / 116 | 606 / 21 / 0 / 116 |
+| 3D, basis 6 | 644 / 32 / 7 / 117 | 566 / 31 / 0 / 116 |
+| 3D, basis 4 | 750 / 72 / 53 / 131 | 545 / 58 / 1 / 116 |
+| 3D, weak preconditioner (`pc_factor` 0.3), basis 12 | 1740 / 52 / 46 / 124 | 1322 / 49 / 1 / 116 |
+| 3D, weak preconditioner, basis 20 | 1370 / 16 / 2 / 116 | 1291 / 18 / 0 / 116 |
+| 2D axisymmetric tapes, basis 6 and 3 | 215 / 3 / 0, 197 / 15 / 0 | 211 / 3 / 0, 172 / 15 / 0 |
+| 2D Cartesian stack, with and without images, basis 6 and 3 | 370, 236, 492, 323 | the same |
+
+The loss agrees with the dense run to 1.6e-10 in every 3D row. On the 262 recorded unit tests two sequences differ
+from 0.122.4: the 3D test with a Kc that falls in every step, which has three real failures (7306 iterations in the
+record became 7383, of which the continuations are counted twice by the recorder; 50 factorisations became 51), and
+the 2D test that asks for a residual no iteration can reach (9 linear solves became 8).
+
+**A fault found by the record, before release:** the first version handed the 2D continuation its start value
+unscaled. The pathological 2D test then needed 117 Newton systems and a rejected step where 9 had served; its
+assertions still passed. The 2D measurements made with that version showed "no difference", which was wrong.
+`test_gmres_goes_on_from_its_iterate_in_the_models_scaling` holds it now.
+
+**Still to settle** (dup. 9): the last resort where the continuation fails too. Today an inexact correction with a
+warning in 2D, 3D and the striated sheet; a direct solve, an exact factorisation or an error elsewhere.

@@ -39,9 +39,14 @@ The options, and whose rule each is. They do not depend on each other (any combi
 ``waste_rule``  True: no drift ratio at all; P has aged once its counted waste reaches the cost of a new one, and
                 if ONE system alone wastes that much every later system gets a new P (hierarchical 2D: a
                 factorisation costs about one iteration; 349 iterations and 20 s against 528 and 27 s).
-``on_fail``     "retry": with a new P the system is solved again from zero. "continue": GMRES goes on from the
-                iterate, also with a new P where the old one was not of this state, and where P was new it goes
-                on once with the same P (striated since 0.119.1: the iterations already done are not thrown away).
+``on_fail``     "continue" (every model since 0.122.5): GMRES goes on from the iterate, with a new P where the old
+                one was not of this state, and where P was new it goes on once with the same P. The iterations
+                already done are not thrown away (striated sheet since 0.119.1: 1971 GMRES and 2 factorisations
+                against 9748 and 36 on ten plateau steps, with the two other repairs of that release). "retry":
+                with a new P the system is solved again from zero, and a new P that fails is a failure at once
+                (compressed 2D and 3D until 0.122.4). On a 3D ramp with failures forced by a short basis or a
+                weak preconditioner: 566 iterations and no failure against 644 and 7; 545 and 1 against 750 and
+                53; 1322 and 1 against 1740 and 46; where nothing fails the two are the same.
 ``retry_needs_good``  True: a P that has never converged is not replaced after a failure (compressed 2D); it is
                 kept until the key moves.
 """
@@ -121,12 +126,13 @@ class KeptPreconditioner:
             return y, total, True
         # not converged
         if self.on_fail == "continue":
-            if not new:
+            renew = not new and (self.good > 0 or not self.retry_needs_good)
+            if renew:
                 self.make(key, build)
             y, k, ok = run(self.P, y)
             total += k
             self.continued += int(k > 0 or not ok)
-            if not new:  # the new one's baseline is the count of the continuation: there is no whole solve with it yet
+            if renew:  # the new one's baseline is the count of the continuation: there is no whole solve with it yet
                 self.used = 1
                 self.base = (k if ok else m) if self.baseline == "first" else (max(k, self.base_floor) if ok else None)
                 self.good = int(ok)
