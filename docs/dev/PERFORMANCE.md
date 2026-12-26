@@ -1828,6 +1828,10 @@ No difference beyond the scatter.
 sheets' frequency response; lower on the volume conductor's frequency solve (97 to 83 at 100 kHz) and the iron with
 a dense boundary (1015 to 811, 1.16 s to 0.96 s for the solve). Nothing needs more iterations.
 
+**0.122.2** (SuperLU called in one module). The same calls with the same arguments: the cases of 0.122.1 run in the
+same times with the same iteration counts (strands with a yoke 3.1 and 5.4 s; the iron box of 15 nodes a side 0.97 s
+against 0.96 s; the volume's frequency solves 0.02 to 0.12 s).
+
 **0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
 turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
 against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s

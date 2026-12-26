@@ -58,9 +58,8 @@ import warnings
 
 import numpy as np
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 
-from ..linalg.factor import factorize
+from ..linalg.factor import factorize, splu
 from ..linalg.gmres import fgmres
 from ..linalg.stepctl import LTEController
 
@@ -415,7 +414,7 @@ class HeatModel:
             Jsym = (dt * K + sp.diags(Jd)).tocsr()[fi][:, fi]
             fresh = fac is None
             if fresh:
-                fac = factorize(Jsym.tocsc(), lambda Jsym=Jsym: spla.splu(Jsym.tocsc()), spd=True, cholmod=True).solve
+                fac = factorize(Jsym.tocsc(), lambda Jsym=Jsym: splu(Jsym.tocsc()), spd=True, cholmod=True).solve
                 nfac += 1
                 self._fac, self._fac_key = fac, key
             if newton == "full":
@@ -432,14 +431,14 @@ class HeatModel:
                 dx, its, conv, _ = fgmres(Av, fac, -R[fi], eta=1e-10, m=60, atol=atol)
                 ngm += its
                 if not conv and not fresh:  # a stale preconditioner: one attempt with a new one
-                    fac = factorize(Jsym.tocsc(), lambda Jsym=Jsym: spla.splu(Jsym.tocsc()), spd=True, cholmod=True).solve
+                    fac = factorize(Jsym.tocsc(), lambda Jsym=Jsym: splu(Jsym.tocsc()), spd=True, cholmod=True).solve
                     nfac += 1
                     self._fac, self._fac_key = fac, key
                     dx, its, conv, _ = fgmres(Av, fac, -R[fi], eta=1e-10, m=60, atol=atol)
                     ngm += its
                 if not conv:  # the symmetric part is no preconditioner here: factorise the exact Jacobian
                     Jfull = (Jsym + dt * self.jac_extra_matrix(T)[fi][:, fi]).tocsc()
-                    dx = spla.splu(Jfull).solve(-R[fi])
+                    dx = splu(Jfull).solve(-R[fi])
                     st["exact_factorisations"] += 1
                 elif its > 25:
                     fac = None  # converged, but slowly: a new factorisation at the next iteration

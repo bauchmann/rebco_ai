@@ -27,12 +27,11 @@ import time
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 
 from ..conductors import sheet as _sheet
 from ..conductors.sheet import PowerLaw
 from ..kernels import tet3d, tri3d
-from ..linalg.factor import factor_work, factorize
+from ..linalg.factor import factor_work, factorize, splu, splu_symmetric
 from ..linalg.gmres import fgmres
 from ..linalg.pdnewton import DualState
 from ..linalg.threads import resolve as resolve_threads
@@ -51,16 +50,6 @@ def _field_dependent(law):
         return False
     km = getattr(law, "kc_model", None)  # a power law's field dependence is its Kc's
     return getattr(law, "field_dependent", False) if km is None else getattr(km, "field_dependent", True)
-
-
-class _ScaledLU:
-    """A factorisation of S A S with a diagonal S, used as one of A."""
-
-    def __init__(self, lu, scale):
-        self.lu, self.scale, self.L, self.U = lu, scale, lu.L, lu.U
-
-    def solve(self, v):
-        return self.scale * self.lu.solve(self.scale * v)
 
 
 class Model3D:
@@ -1469,13 +1458,12 @@ class Model3D:
                     # pivoting is far sparser than COLAMD on a wound stack, where the near field of a triangle spans
                     # many turns (20 turns of the Pancake3D coil: 11 s against minutes; residual of a solve 2e-2,
                     # which is a preconditioner's).
-                    sc = 1.0 / np.sqrt(np.maximum(np.abs(A_.diagonal()), 1e-300))
                     try:
-                        lu = _ScaledLU(spla.splu((sp.diags(sc) @ A_ @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
+                        lu = splu_symmetric(A_)  # scaled to a unit diagonal, no pivoting (``linalg.factor``)
                     except RuntimeError:  # a zero pivot: the general factorisation instead
                         lu = None
                 if lu is None:
-                    lu = spla.splu(A_, permc_spec=(kr["ordering"] if kr["ordering"] not in (None, "symmetric") else None) or ("COLAMD" if self.nV else "MMD_AT_PLUS_A"))
+                    lu = splu(A_, permc_spec=(kr["ordering"] if kr["ordering"] not in (None, "symmetric") else None) or ("COLAMD" if self.nV else "MMD_AT_PLUS_A"))
                 return lu
 
             # the near field is dense enough on stacks and windings (23 % of n^2 on 8 tapes) that LAPACK's threaded

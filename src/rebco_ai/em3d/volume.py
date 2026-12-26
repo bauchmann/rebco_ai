@@ -33,7 +33,7 @@ import scipy.sparse.linalg as spla
 from scipy.spatial import cKDTree
 
 from ..kernels import tet3d
-from ..linalg.factor import factorize
+from ..linalg.factor import factorize, splu, splu_symmetric
 from ..linalg.gmres import basis_size, fgmres_continued
 from .compressed import _csr_matmat, far_operator
 
@@ -293,7 +293,7 @@ class TetMesh:
             Wv = [sp.hstack([Wv[c], sp.csr_matrix(np.column_stack([J[:, c] for J in self.Jh]))]).tocsr() for c in range(3)]
         D = sp.diags(self.vol)
         G = sum(Wc.T @ D @ Wc for Wc in Wv).tocsc()
-        lu = spla.splu(G)
+        lu = splu(G)
         R = []
         for _ in range(k + 3):
             J = self._random_admissible(rng)
@@ -507,16 +507,6 @@ class VolumeInductance:
         return self.H.info()["megabytes"] + (self.C.data.nbytes + self.C.indices.nbytes + self.Lnear.data.nbytes + self.Lnear.indices.nbytes) / 1e6
 
 
-class _ScaledLU:
-    """A factorisation of S A S with a diagonal S, used as one of A."""
-
-    def __init__(self, lu, scale):
-        self.lu, self.scale = lu, scale
-
-    def solve(self, v):
-        return self.scale * self.lu.solve(self.scale * v)
-
-
 def _spd_factor(A):
     """Factorisation of a symmetric positive definite sparse matrix (R + c L_near: both are), scaled to a unit
     diagonal and without pivoting, with the ordering of the symmetric pattern. On a ball of 18 239 tetrahedra:
@@ -527,9 +517,8 @@ def _spd_factor(A):
 
     def sparse():
         if not np.all(d > 0.0):  # not positive definite after all (a near field cut too short: pc_factor 0.1): the general one
-            return spla.splu(A)
-        sc = 1.0 / np.sqrt(d)
-        return _ScaledLU(spla.splu((sp.diags(sc) @ A @ sp.diags(sc)).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)), sc)
+            return splu(A)
+        return splu_symmetric(A)  # scaled to a unit diagonal, no pivoting (``linalg.factor``)
 
     # dense Cholesky (LU if it is not SPD after all) where the near field is dense enough: ``linalg.factor``
     # and CHOLMOD on the sparse route where it is installed (``linalg.factor``, D40)

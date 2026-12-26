@@ -63,10 +63,10 @@ import time
 
 import numpy as np
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 from scipy.sparse.csgraph import reverse_cuthill_mckee
 
 from ..kernels import log2d, ring
+from ..linalg.factor import PermutedLU
 from ..materials.bh import MU0, NU0, AnisotropicBH, BHCurve, PermanentMagnet
 
 __all__ = ["AnisotropicBH", "BHCurve", "Iron", "IronAxisymmetric", "IronCartesian", "IronMesh", "PermanentMagnet", "axi_ball_mesh", "axi_torus_mesh", "cut_face_tie", "disc_mesh", "sector_mesh"]
@@ -92,14 +92,12 @@ class _BorderedLU:
 
     def __init__(self, J, Mq, BA, V, order):
         n = J.shape[0] + V.shape[0]
-        self.p = np.r_[order, np.arange(J.shape[0], n)]
         A = sp.bmat([[J, Mq], [BA, sp.csr_matrix(V)]], format="csr")
-        self.lu = spla.splu(A[self.p][:, self.p].tocsc(), permc_spec="NATURAL")
+        self._f = PermutedLU(A, np.r_[order, np.arange(J.shape[0], n)])  # ``linalg.factor``: SuperLU in the order given
+        self.p, self.lu = self._f.p, self._f.lu
 
     def solve(self, b):
-        x = np.empty_like(b, dtype=float)
-        x[self.p] = self.lu.solve(np.asarray(b, float)[self.p])
-        return x
+        return self._f.solve(b)
 
 
 class IronCartesian:

@@ -102,3 +102,61 @@ def test_cholmod_route_for_sparse_spd():
     assert np.linalg.norm(indef @ g.solve(b.real) - b.real) < 1e-10 * np.linalg.norm(b.real)
     with pytest.raises(TypeError):
         factor.factor_work(f)
+
+
+def _laplacian(n=12):
+    import scipy.sparse as sp
+
+    e = np.ones(n)
+    T = sp.diags([-e[:-1], 2.0 * e, -e[:-1]], [-1, 0, 1])
+    return (sp.kron(sp.eye(n), T) + sp.kron(T, sp.eye(n)) + 0.1 * sp.eye(n * n)).tocsc()
+
+
+def test_sparse_factorisations_through_one_door():
+    """``splu``, ``splu_symmetric``, ``factor_solve`` and ``PermutedLU`` (0.122.2: SuperLU is called here and nowhere
+    else in the package) against a dense solve, and the symmetric ordering's point: less fill than COLAMD on a
+    matrix with a symmetric pattern, here a 2D Laplacian with a wide range on its diagonal."""
+    import scipy.sparse as sp
+
+    from rebco_ai.linalg.factor import PermutedLU, ScaledLU, factor_solve, factor_work, splu, splu_symmetric
+
+    A = _laplacian()
+    d = np.geomspace(1.0, 1e6, A.shape[0])
+    A = (sp.diags(np.sqrt(d)) @ A @ sp.diags(np.sqrt(d))).tocsc()  # symmetric positive definite, badly scaled
+    b = np.random.default_rng(0).standard_normal(A.shape[0])
+    x = np.linalg.solve(A.toarray(), b)
+    general, sym, plain = splu(A), splu_symmetric(A), splu_symmetric(A, scale=False, pivot=0.01)
+    assert isinstance(sym, ScaledLU)
+    for f in (general, sym, plain, splu(A.tocsr(), permc_spec="MMD_AT_PLUS_A")):
+        np.testing.assert_allclose(f.solve(b), x, rtol=1e-9)
+    assert factor_work(sym)[1] < factor_work(general)[1]  # the entries of the factors
+    lu, y = factor_solve(A, b)
+    np.testing.assert_allclose(y, x, rtol=1e-9)
+    np.testing.assert_allclose(lu.solve(b), y, rtol=1e-12)
+    p = np.random.default_rng(1).permutation(A.shape[0])
+    np.testing.assert_allclose(PermutedLU(A, p).solve(b), x, rtol=1e-9)
+
+
+def test_factor_solve_falls_back_where_the_diagonal_cannot_carry_the_pivots():
+    """A zero diagonal with a symmetric pattern: without pivoting off the diagonal SuperLU stops or returns nonsense;
+    ``factor_solve`` then gives the general factorisation's answer, and ``splu_symmetric`` alone is not to be trusted
+    there (it raises, or its solve does not satisfy the system)."""
+    import scipy.sparse as sp
+
+    from rebco_ai.linalg.factor import factor_solve, splu_symmetric
+
+    n = 40
+    rng = np.random.default_rng(2)
+    B = sp.random(n, n, density=0.2, random_state=3, format="csc")
+    A = (B + B.T).tolil()
+    A.setdiag(0.0)
+    A = (A.tocsc() + sp.diags(np.r_[np.zeros(n // 2), 1e-14 * np.ones(n - n // 2)])).tocsc()
+    b = rng.standard_normal(n)
+    x = np.linalg.solve(A.toarray(), b)
+    _, y = factor_solve(A, b)
+    np.testing.assert_allclose(y, x, rtol=1e-7, atol=1e-9 * np.abs(x).max())
+    try:
+        bad = splu_symmetric(A, scale=False, pivot=0.0).solve(b)
+        assert not np.all(np.isfinite(bad)) or np.abs(A @ bad - b).max() > 1e-8 * np.abs(b).max()
+    except RuntimeError:
+        pass

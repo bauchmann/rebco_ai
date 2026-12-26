@@ -202,7 +202,7 @@ ones marked (result) can move a number and need the reference tests.
 | D9 | Last resort after a failed GMRES | direct solve (L1, L20), dense Schur complement (L12), a warning and an inexact step (L2, L6, L9, L15) | decide one behaviour and where it cannot be afforded |
 | D10 | Two GMRES | `fgmres`; scipy's in L12, L13, L14, L16, L18 | DONE in 0.122.1: `fgmres` takes complex vectors and a start value (`x0`), `fgmres_continued` goes on from the iterate; the seven scipy calls are gone. Section 10 has what was measured |
 | D11 | Frequency-domain solve | L16 and L18 | share one function; decide real or complex preconditioner by measurement |
-| D12 | Direct factorisations outside `linalg.factor` | the list in section 3b | extend: route them through `factorize` (sparse) and `DenseFactor` (dense); `_spd_factor`'s scaled symmetric SuperLU becomes an option of `factorize`. The small ones (2x2, 3x3, set-up least squares) stay |
+| D12 | PART DONE in 0.122.2: every SuperLU call is in `linalg.factor` (section 10); the dense ones follow with D8. Direct factorisations outside `linalg.factor` | the list in section 3b | extend: route them through `factorize` (sparse) and `DenseFactor` (dense); `_spd_factor`'s scaled symmetric SuperLU becomes an option of `factorize`. The small ones (2x2, 3x3, set-up least squares) stay |
 | D13 | Schur complement of the group rows and the circuit border, with equilibration | `Model2D._hlu_preconditioner`, `_sheet_preconditioner`, and the sweeps in `_scaling` | share one helper |
 | D14 | ACA with partial pivoting | `linalg.hmat.aca` (Python, probes 8 columns), `hmat_point._aca_into` (stores the block exactly), `iron_bem._aca_into` (worst row + audit), `hmat2d.aca` | share one compiled ACA with the strongest guard; the kernels stay separate. The three dead-row rules are three answers to one problem (result at the level of the tolerance) |
 | D15 | Block partition and cluster trees | `hmat.block_partition`, `hmat_point._partition`, `iron_bem._partition`, `hmat2d.block_partition_images`; `hmat.cluster_tree`, `field._build_tree`, the bisection in `Hodlr`; `_box_images` twice | share |
@@ -219,7 +219,7 @@ ones marked (result) can move a number and need the reference tests.
 | D26 | (LTS) The strands' Newton loop | N13, twice; against the sheets' N1/N2 | join the two: "a prescribed current and a series circuit are networks". With `Model2D`: open, the residuals differ, the loop could be one (with D4) |
 | D27 | (LTS) Stall rules | `StrandDynamics` (not reported to the user), `StriatedSheet._solve` (counted), `Model2D` (none: a line search and a shorter step) | share one rule, with a warning (with D19) |
 | D28 | (LTS) scipy's GMRES in the strands' yoke coupling | L22 | DONE in 0.122.1: identical iteration counts and results (section 10) |
-| D29 | (LTS) SuperLU with the same symmetric ordering, set up by hand | `thermal.lines._factor_solve`, `em3d.model` (l. 1474) and `em3d.volume` (l. 531) through `_ScaledLU`, a class that exists twice; `em2d.iron._BorderedLU` with a given permutation | extend `factorize` by an ordering, a permutation and a check of the solution; the four then go (with D12) |
+| D29 | DONE in 0.122.2 (section 10). (LTS) SuperLU with the same symmetric ordering, set up by hand | `thermal.lines._factor_solve`, `em3d.model` (l. 1474) and `em3d.volume` (l. 531) through `_ScaledLU`, a class that exists twice; `em2d.iron._BorderedLU` with a given permutation | extend `factorize` by an ordering, a permutation and a check of the solution; the four then go (with D12) |
 | D30 | (LTS) Block-diagonal preconditioners | R12 and R13 | share: one in `linalg/` with the blocks' index sets given. This is the candidate D59 announced |
 | D31 | (LTS) Iron inside a conductor's Newton | N8 with `Iron.linearization` (sheets), N14 (strands) | join after a measurement on a sheet case: the strands' way is cheaper where the yoke is large |
 | D32 | (LTS) Coupling of field and heat | N12 (sheets, `quench.sheets2d`), N15 (strands) | join: one loop with the two field models behind it, once the conductor interface exists (D60 step 4) |
@@ -302,3 +302,29 @@ The frequency solves and the dense iron need fewer iterations because the basis 
 
 **Not tried, and why:** making the complex preconditioner of L16 complex as L18's is (dup. 11 will measure the two
 against each other on one case and keep one).
+
+### 0.122.2: SuperLU called in one place (dup. 29, the sparse part of dup. 12)
+
+**What there was.** 22 calls of `scipy.sparse.linalg.splu` in ten modules, four of them set up by hand for a matrix of
+a known kind:
+
+| Where | What | Why (as its text said) |
+|---|---|---|
+| `em3d.model` (`_ScaledLU`, `krylov["ordering"] == "symmetric"`) | scaled to a unit diagonal by \|d\|^-1/2, minimum degree on A + A^T, no pivoting, symmetric mode; the general one on a zero pivot | symmetric and quasi-definite (positive on T and psi, negative on V): "20 turns of the Pancake3D coil: 11 s against minutes; residual of a solve 2e-2, which is a preconditioner's" |
+| `em3d.volume` (`_ScaledLU` again, `_spd_factor`) | the same, only where the diagonal is positive; else the general one | "1.35 s and 30 million entries against 3.4 s and 39 million ... the same solves to 2e-13" on a ball of 18 239 tetrahedra |
+| `thermal.lines` (`_factor_solve`, `_block_solver`) | minimum degree on A + A^T, pivot threshold 0.01, NO scaling; the solve checked (finite, residual 1e-8), COLAMD where it fails | "a third of COLAMD's fill here" |
+| `em2d.iron` (`_BorderedLU`) | a permutation given by the caller (interior nodes in reverse Cuthill-McKee order, the dense boundary block last), no ordering by SuperLU | "1.2 s against 0.2 s on a yoke of 12000 triangles with 422 boundary elements" |
+
+**What there is.** In `linalg.factor`: `splu` (the general one), `splu_symmetric(A, scale, pivot)` with `ScaledLU`,
+`factor_solve` (checked, with the fall-back) and `PermutedLU`. The four reasons above are in their docstrings. The
+callers keep their own decisions: when the symmetric ordering is asked for, what happens on a zero pivot, which
+ordering the 2D iron computes (`_BorderedLU.ordering`). `factorize(A, sparse=...)` is unchanged; its `sparse`
+callbacks now call these.
+
+**Measured.** The calls to SuperLU have the same arguments as before, so the arithmetic is the same: the cases of
+the 0.122.1 table above give the same iteration counts and the same digits (strands with a yoke, the frequency
+solves, the iron). One difference in principle: the volume's scale was d^-1/2 and is \|d\|^-1/2 now, the same where
+it is used (d > 0).
+
+**Left as they are:** `spsolve` in `VolumeModel.steady_ramp` and `lsqr` in `em3d.adapt` (one call each, no factor
+kept); the dense solves (`np.linalg.solve`, `lu_factor`), which go with the kept preconditioner (dup. 8).

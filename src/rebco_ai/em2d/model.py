@@ -43,12 +43,11 @@ import warnings
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 
 from ..conductors import sheet as _sheet
 from ..kernels import cluster2d, log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
-from ..linalg.factor import factorize
+from ..linalg.factor import factorize, splu
 from ..linalg.gmres import basis_size, fgmres
 from ..linalg.stepctl import LTEController
 from ._assemble import newton_matrix
@@ -1169,7 +1168,7 @@ class Model2D:
             blocks[1].append(sp.csr_matrix(np.asarray(ext[0])))
             blocks.append([sp.csr_matrix((nq, N)), sp.csr_matrix(np.asarray(ext[1])), sp.csr_matrix(np.asarray(ext[2]))])
         A = (sp.diags(dr) @ sp.bmat(blocks, format="csr") @ sp.diags(dc)).tocsc()
-        return factorize(A, lambda: spla.splu(A)).solve  # dense LAPACK where the near field is dense enough (``linalg.factor``)
+        return factorize(A, lambda: splu(A)).solve  # dense LAPACK where the near field is dense enough (``linalg.factor``)
 
     def _hlu_preconditioner(self, dt, hd, ext, dr, dc):
         """inv of dr [[M/dt + Dx^T diag(hd) Dx, C^T, 0], [C, 0, A0], [0, B1, D]] dc with ALL of M, by a hierarchical
@@ -1188,7 +1187,7 @@ class Model2D:
             from . import compressed as _cmp
 
             self._hodlr = _cmp.build_hodlr(self, threads=self._pc_threads, **self.pc_options)
-            self._Dxlu = spla.splu(self.Dx.tocsc())
+            self._Dxlu = splu(self.Dx.tocsc())
         Dxlu = self._Dxlu
         Ginv = self._hodlr.factor(MU0 / dt, hd)
         self.stats["hlu_factor_s"] += Ginv.t_factor
@@ -1270,7 +1269,7 @@ class Model2D:
         A11, A12s = Jy[:ni, :ni], Jy[:ni, ni:].tocsc()
         d1 = 1.0 / np.sqrt(np.abs(A11.diagonal()))
         A11s = (sp.diags(d1) @ A11 @ sp.diags(d1)).tocsc()
-        lu11 = factorize(A11s, lambda: spla.splu(A11s))  # dense LAPACK where dense enough; M_near is indefinite: LU
+        lu11 = factorize(A11s, lambda: splu(A11s))  # dense LAPACK where dense enough; M_near is indefinite: LU
         W = np.empty((ni, ns), np.float32)
         Gi = G[:ni]
         inv_dt = np.float32(1.0 / dt)

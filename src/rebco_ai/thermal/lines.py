@@ -39,8 +39,8 @@ import numpy as np
 import scipy.sparse as sp
 from numba import njit
 from numpy.polynomial.legendre import leggauss as _leggauss
-from scipy.sparse.linalg import splu
 
+from ..linalg.factor import factor_solve, splu_symmetric
 from ..linalg.gmres import fgmres
 
 leggauss = lru_cache(maxsize=None)(_leggauss)
@@ -124,21 +124,6 @@ def _limit_shift(s, z, lv, frac):
                 moved, s[i] = moved or v != s[i], v
         if not moved:
             break
-
-
-def _factor_solve(A, b):
-    """(LU, A^-1 b). The step's matrices have a symmetric pattern and a strong diagonal: minimum degree on A + A^T
-    with the pivots kept on the diagonal (a third of COLAMD's fill here). Where that fails or is inaccurate, the
-    default (COLAMD with partial pivoting)."""
-    try:
-        lu = splu(A, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.01, options=dict(SymmetricMode=True))
-        x = lu.solve(b)
-        if np.all(np.isfinite(x)) and np.abs(A @ x - b).max() <= 1e-8 * max(np.abs(b).max(), 1e-300):
-            return lu, x
-    except RuntimeError:
-        pass
-    lu = splu(A)
-    return lu, lu.solve(b)
 
 
 __all__ = ["LineMesh", "Lines", "from_heat_model", "shapes"]
@@ -674,7 +659,7 @@ class Lines:
             cache["intra"] = (keep, J.indices[keep], np.r_[0, np.cumsum(np.bincount(col[keep], minlength=J.shape[0]))].astype(np.int32), order)
         keep, indices, indptr, order = cache["intra"]
         B = sp.csc_matrix((J.data[keep], indices, indptr), shape=J.shape)[order][:, order].tocsc()
-        lu = splu(B, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.01, options=dict(SymmetricMode=True))
+        lu = splu_symmetric(B, scale=False, pivot=0.01)
         inv = np.empty_like(order)
         inv[order] = np.arange(len(order))
         return lambda r: lu.solve(r[order])[inv]
@@ -710,7 +695,7 @@ class Lines:
                 if not ok or not np.all(np.isfinite(d)):
                     d = None  # the old factorisation no longer serves
             if d is None:
-                lu, d = _factor_solve(J, -R)
+                lu, d = factor_solve(J, -R)
                 self.stats["lu"] = self.stats.get("lu", 0) + 1
             if not np.all(np.isfinite(d)):
                 raise RuntimeError("the heat step's Newton iteration left the numbers")
@@ -817,7 +802,7 @@ class Lines:
             if not ok or not np.all(np.isfinite(c)):
                 c = None
                 self.stats["block_fail"] = self.stats.get("block_fail", 0) + 1
-        ref[F] += _factor_solve(A, -R[F])[1] if c is None else c
+        ref[F] += factor_solve(A, -R[F])[1] if c is None else c
         # the estimate: what of the reference the present space cannot hold (its distance from its own projection)
         proj = fine.transfer(ref, mesh)
         x = np.array([-0.75, -0.5, -0.25, 0.25, 0.5, 0.75])

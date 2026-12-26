@@ -4,6 +4,19 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.2 (SuperLU is called in one module; no result changes)
+
+**What changed.** Every sparse factorisation of the package goes through `linalg.factor` (REORGANISATION package 1;
+`../dev/ALGORITHMS.md` section 10): `splu`, `splu_symmetric`, `factor_solve`, `PermutedLU`. Four of them had been
+set up by hand in the module that needed them, one class existed twice. The calls to SuperLU have the same
+arguments as before: iteration counts and results are those of 0.122.1 to the last digit printed, on the cases of
+that release's table.
+
+- **Nothing to do for a user.** No option, default or result changed.
+- **For code that reached into the modules:** `em3d.model._ScaledLU` and `em3d.volume._ScaledLU` are
+  `linalg.factor.ScaledLU`; `thermal.lines._factor_solve` is `linalg.factor.factor_solve`; the modules no longer
+  have a name `spla` where they do not use scipy's sparse solvers for anything else (`em3d.iron`, `em3d.ac`).
+
 ## 0.122.1 (one GMRES: the package's own in the frequency domain, the 3D iron and the strands' yoke coupling)
 
 **What changed.** The first change of the reorganisation that touches solvers (REORGANISATION package 1; DECISIONS

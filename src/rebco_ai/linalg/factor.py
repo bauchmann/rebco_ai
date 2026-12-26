@@ -19,6 +19,13 @@ it positive definite; otherwise, or without ``cholespy``, the caller's sparse fa
 
 ``REBCO_AI_DENSE_FACTOR`` = ``auto`` (default), ``off`` (always the sparse route: the old behaviour, for comparisons)
 or ``on`` (dense wherever it fits in memory).
+
+The sparse factorisations themselves are here too since 0.122.2, so that the package calls SuperLU in one place
+(docs/dev/REORGANISATION.md, package 1; ALGORITHMS.md section 10): ``splu`` (the general one), ``splu_symmetric`` (a
+symmetric pattern with a strong diagonal: ordered by minimum degree on A + A^T, the pivots kept on the diagonal,
+optionally scaled to a unit diagonal), ``PermutedLU`` (an ordering the caller knows from the shape of its matrix) and
+``factor_solve`` (the symmetric one, checked on a solve, the general one where it fails). Each was written out in
+the module that needed it first; the texts of the functions say where and what was measured there.
 """
 
 import os
@@ -28,7 +35,8 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-__all__ = ["BLAS3_WEIGHT", "DENSE_BYTES", "DENSE_FRACTION", "DENSE_SMALL", "INVERT_AFTER", "CholmodFactor", "DenseFactor", "factor_work", "factorize", "have_cholmod", "use_dense"]
+__all__ = ["BLAS3_WEIGHT", "DENSE_BYTES", "DENSE_FRACTION", "DENSE_SMALL", "INVERT_AFTER", "CholmodFactor", "DenseFactor", "PermutedLU", "ScaledLU", "factor_solve", "factor_work", "factorize",
+           "have_cholmod", "splu", "splu_symmetric", "use_dense"]  # fmt: skip
 
 #: Least nnz / n^2 for the dense route. Measured on 8 cores (``docs/dev/profile_3d/dense_factor.py sweep``, job
 #: 20261130_005248_dense-lu-sweep_7b5012): with about a hundred solves per factorisation, as a preconditioner has, the
@@ -165,6 +173,77 @@ class CholmodFactor:
         return x
 
 
+def splu(A, permc_spec=None):
+    """SuperLU of a sparse matrix: the general factorisation, COLAMD with partial pivoting unless another column
+    ordering is named (``permc_spec``, SuperLU's names). The one place where the package calls it."""
+    A = A if sp.issparse(A) and A.format == "csc" else sp.csc_matrix(A)
+    return spla.splu(A) if permc_spec is None else spla.splu(A, permc_spec=permc_spec)
+
+
+class ScaledLU:
+    """A factorisation of S A S with a diagonal S, used as one of A. ``L`` and ``U`` are the factors of the scaled
+    matrix, for ``factor_work``."""
+
+    def __init__(self, lu, scale):
+        self.lu, self.scale, self.L, self.U = lu, scale, lu.L, lu.U
+
+    def solve(self, v):
+        return self.scale * self.lu.solve(self.scale * v)
+
+
+def splu_symmetric(A, scale=True, pivot=0.0):
+    """SuperLU for a matrix with a symmetric pattern and a strong diagonal: ordered by minimum degree on A + A^T
+    (``MMD_AT_PLUS_A``), in SuperLU's symmetric mode, a pivot leaving the diagonal only where it is below ``pivot``
+    times the column's largest entry.
+
+    scale: first scaled to a unit diagonal, S A S with S = |diag|^-1/2 (returns a ``ScaledLU``). With that and
+    pivot = 0 a symmetric positive definite or quasi-definite matrix has an LDL^T in any symmetric ordering, and a
+    fill-reducing one is far sparser than COLAMD where the near field of an element spans many others: 20 turns of
+    a wound coil 11 s against minutes (``Model3D``, whose matrix is positive on T and psi and negative on V); a
+    ball of 18 239 tetrahedra 1.35 s and 30 million entries against 3.4 s and 39 million (``VolumeModel``,
+    PERFORMANCE 2026-11-28). pivot = 0.01 without scaling is the heat model's along lines: a third of COLAMD's fill.
+
+    Raises RuntimeError on a zero pivot (SuperLU's): the caller then takes ``splu``. Nothing here checks that the
+    matrix is what it is said to be; ``factor_solve`` checks a solve."""
+    A = A if sp.issparse(A) and A.format == "csc" else sp.csc_matrix(A)
+    opts = dict(permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=pivot, options=dict(SymmetricMode=True))
+    if not scale:
+        return spla.splu(A, **opts)
+    sc = 1.0 / np.sqrt(np.maximum(np.abs(A.diagonal()), 1e-300))
+    return ScaledLU(spla.splu((sp.diags(sc) @ A @ sp.diags(sc)).tocsc(), **opts), sc)
+
+
+def factor_solve(A, b, rtol=1e-8, pivot=0.01):
+    """(factorisation, A^-1 b): ``splu_symmetric`` without scaling, accepted only if its solve is finite and leaves
+    max |A x - b| <= rtol max |b|; otherwise, or on a zero pivot, the general ``splu``. For matrices that are
+    usually of the symmetric kind and sometimes not (the heat model's step along lines, where this rule is from)."""
+    try:
+        lu = splu_symmetric(A, scale=False, pivot=pivot)
+        x = lu.solve(b)
+        if np.all(np.isfinite(x)) and np.abs(A @ x - b).max() <= rtol * max(np.abs(b).max(), 1e-300):
+            return lu, x
+    except RuntimeError:
+        pass
+    lu = splu(A)
+    return lu, lu.solve(b)
+
+
+class PermutedLU:
+    """SuperLU of A[p][:, p] in the order given, with no column ordering of its own; ``solve`` as SuperLU's, in the
+    caller's numbering. For a matrix whose shape the caller knows: the 2D iron's Jacobian with its dense boundary
+    block ordered last took 0.2 s this way against 1.2 s with SuperLU's own ordering, which spent its time on the
+    fill that block makes (a yoke of 12 000 triangles with 422 boundary elements)."""
+
+    def __init__(self, A, perm):
+        self.p = np.asarray(perm)
+        self.lu = spla.splu(sp.csr_matrix(A)[self.p][:, self.p].tocsc(), permc_spec="NATURAL")
+
+    def solve(self, b):
+        x = np.empty_like(b, dtype=float)
+        x[self.p] = self.lu.solve(np.asarray(b, float)[self.p])
+        return x
+
+
 def _symmetric(A, rtol=1e-12):
     """Hermitian (symmetric if real): what Cholesky needs. A complex symmetric matrix is not, and would be factorised
     as the Hermitian matrix of its upper triangle."""
@@ -194,7 +273,7 @@ def factorize(A, sparse=None, spd=False, cholmod=False):
             pass
     if sparse is not None:
         return sparse()
-    return spla.splu(sp.csc_matrix(A))
+    return splu(A)
 
 
 def factor_work(f):

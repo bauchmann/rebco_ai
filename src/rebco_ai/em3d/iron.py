@@ -71,12 +71,11 @@ import numba as nb
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
-from ..linalg.factor import factorize
+from ..linalg.factor import factorize, splu
 from ..linalg.gmres import fgmres_continued
 from ..linalg.hodlr import Hodlr
 from ..materials.bh import AnisotropicBH
@@ -581,7 +580,7 @@ class Iron3D:
             Tu[np.concatenate(rows), np.concatenate(cols)] = np.concatenate(vals)
             Tu = Tu.tocsr() @ sp.diags(ub)  # a master that is pinned gives nothing
         self._Tu = Tu.tocsr()
-        self._Lu = spla.splu((self._Tu.T @ L @ self._Tu + sp.diags(1.0 - ub)).tocsc())
+        self._Lu = splu((self._Tu.T @ L @ self._Tu + sp.diags(1.0 - ub)).tocsc())
         self.stats = dict(solves=0, newton=0)
         if bem == "hmat":
             self._hmat_bem(lab, verbose)
@@ -891,7 +890,7 @@ class Iron3D:
         if not len(inn):
             a[D] = np.linalg.solve(Kdd + self._W, -rF[D] - load)
         else:
-            lu = spla.splu(K[inn][:, inn].tocsc())
+            lu = splu(K[inn][:, inn].tocsc())
             Kid, Kdi = K[inn][:, D].tocsr(), K[D][:, inn].tocsr()
             yi = lu.solve(rF[inn])
             rhs = -(rF[D] - Kdi @ yi) - load
@@ -933,7 +932,7 @@ class Iron3D:
         Kh = K.tocsr() if self._plain else (TF.T @ K @ TF).tocsr()
         nf, nt = len(F), self.nt
         Kt = (Kh + self._RF).tocsc()
-        lu = factorize(Kt, lambda: spla.splu(Kt), spd=True, cholmod=True)  # CHOLMOD where installed and SPD (D40)
+        lu = factorize(Kt, lambda: splu(Kt), spd=True, cholmod=True)  # CHOLMOD where installed and SPD (D40)
         A, sb = self.area, self._kappa / nF
 
         def pinv(y):

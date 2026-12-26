@@ -23,6 +23,7 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from ..linalg.factor import splu
 from . import mortar
 
 __all__ = ["change_per_cell", "heat_transfer", "hot_windows", "new_windows", "nodal_projection", "run_following", "state_transfer"]
@@ -50,7 +51,7 @@ def nodal_projection(chart_old, t_old, chart_new, t_new, tol=1e-6):
     B = Mkl[:n_new, n_new:].tocsr()
     used = np.zeros(n_new, bool)
     used[t_new.ravel()] = True
-    lu = spla.splu((M + sp.diags((~used).astype(float))).tocsc())
+    lu = splu((M + sp.diags((~used).astype(float))).tocsc())
 
     def project(g):
         return lu.solve(B @ np.asarray(g, float))

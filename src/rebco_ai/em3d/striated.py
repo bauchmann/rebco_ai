@@ -31,7 +31,7 @@ import time
 import numba as nb
 import numpy as np
 
-from ..linalg.factor import CholmodFactor, factorize, have_cholmod, use_dense
+from ..linalg.factor import CholmodFactor, factorize, have_cholmod, splu, use_dense
 
 MU0 = 4e-7 * np.pi
 
@@ -572,13 +572,12 @@ class StriatedSheet:
                 # on a helix of few elements per turn the two triangles of a column differ by percents, and
                 # holding them to one number would resist the transport current itself (8 per turn: the loss 20
                 # times too high). Dev is a projector, orthogonal in the area weight.
-                import scipy.sparse.linalg as spla
 
                 gyn = sum(sp.diags(self.y[:, k]) @ m.Gc[k] for k in range(3)).tocsr()
                 gsn = sum(sp.diags(self.s[:, k]) @ m.Gc[k] for k in range(3)).tocsr()
                 Am = sp.diags(m.area)
                 H = (gyn.T @ Am @ gyn + gsn.T @ Am @ gsn).tocsc()
-                u = spla.splu((H + 1e-10 * H.diagonal().max() * sp.eye(m.N)).tocsc()).solve(gyn.T @ m.area)
+                u = splu((H + 1e-10 * H.diagonal().max() * sp.eye(m.N)).tocsc()).solve(gyn.T @ m.area)
                 r = gyn @ u
                 # Held per STATION LINE, not per group (0.116.1). A column's two triangles take their current along
                 # the filaments from different lines across the tape (each from the line its edge across lies on),
@@ -629,9 +628,8 @@ class StriatedSheet:
         A3 = sp.csr_matrix((np.repeat(m.area / 3.0, 3), (m.t.ravel(), np.repeat(np.arange(m.Ne), 3))), shape=(m.N, m.Ne))
         avg = (sp.diags(1.0 / np.maximum(np.asarray(A3.sum(axis=1)).ravel(), 1e-300)) @ A3).tocsr()
         Qf = model.Q[:, : model.nT].tocsc()
-        import scipy.sparse.linalg as spla
 
-        self._QtQ = spla.splu((Qf.T @ Qf + 1e-14 * sp.eye(model.nT)).tocsc())
+        self._QtQ = splu((Qf.T @ Qf + 1e-14 * sp.eye(model.nT)).tocsc())
         self._QtA = (Qf.T @ avg).tocsr()
         self._area = m.area
         N_ = model.N
@@ -980,7 +978,6 @@ class StriatedSheet:
         iterations with it and 1.6 times what it needed when it was new; where GMRES runs out of its m iterations
         it goes on once for the residual that is left (0.119.1)."""
         import scipy.sparse as sp
-        import scipy.sparse.linalg as spla
 
         from ..linalg.gmres import fgmres
 
@@ -1025,14 +1022,14 @@ class StriatedSheet:
                 share = min(1.0, round(self._pc_share + 0.2, 1))
                 while True:
                     At = A_ if share == 1.0 else (A_ + (1.0 - share) * U).tocsc()
-                    f = self._timed("factor", factorize, At, (lambda At=At: spla.splu(At)) if share <= 0.0 else (lambda: None), spd=True, cholmod=True)
+                    f = self._timed("factor", factorize, At, (lambda At=At: splu(At)) if share <= 0.0 else (lambda: None), spd=True, cholmod=True)
                     if isinstance(f, CholmodFactor) or getattr(f, "kind", "") == "cholesky" or share <= 0.0:
                         break
                     share = max(0.0, round(share - 0.2, 1))
                 self._pc_share = self.stats["pc_potential_share"] = share
                 self._lu = [f, dt, None]
             else:
-                self._lu = [self._timed("factor", factorize, A_, lambda: spla.splu(A_), spd=True, cholmod=True), dt, None]
+                self._lu = [self._timed("factor", factorize, A_, lambda: splu(A_), spd=True, cholmod=True), dt, None]
             # dense LAPACK where the near field is dense enough; on the sparse route CHOLMOD where it is installed and
             # the matrix is symmetric positive definite (the near inductance over dt plus the law's tangent is
             # symmetric; where it is not definite, SuperLU as before). 0.95.0.
