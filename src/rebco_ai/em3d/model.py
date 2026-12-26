@@ -34,6 +34,7 @@ from ..kernels import tet3d, tri3d
 from ..linalg.factor import factor_work, factorize, splu, splu_symmetric
 from ..linalg.gmres import fgmres
 from ..linalg.pdnewton import DualState
+from ..linalg.precond import KeptPreconditioner
 from ..linalg.threads import resolve as resolve_threads
 from . import mortar, operators
 from .compressed import CompressedInductance
@@ -417,13 +418,15 @@ class Model3D:
         self.krylov_compressed = dict(eta_0=1e-2, eta_max=0.1, eta_min=1e-7, gamma=0.9, m=200, refresh=15, drift=1.6, dt_change=0.3, floor=1e-13,
                                       always=False, ordering=None, patience=1.0)  # fmt: skip
         self._scale = 0.0  # size of the terms of the residual at the current iterate (set by the Newton loops)
-        self._slu = self._hodlr = None
+        self._hodlr = None
+        # the kept preconditioner of the compressed path, with this model's rule (``linalg.precond``): the count of the
+        # first solve as baseline, replaced at once, and only once its extra iterations have cost a new one
+        self._kept = KeptPreconditioner(baseline="first", base_floor=3, when="eager", gate=True, on_fail="retry")
         self.pc_coords = None  # (mesh.N, d), optional: what pc="hlu" bisects on instead of the nodes' positions (set before the first step)
         if self.compressed and self.pc == "hlu":
             # a hierarchical factorisation costs a few iterations: any drift counts, and it is replaced once the drift
             # has cost as much as a new one (``patience``)
             self.krylov_compressed.update(refresh=0, drift=1.0)
-        self._lu_cost = self._lu_waste = self._it_cost = 0.0
         self._near_spd = True
         self._op_cost = 3.0 * self.cop.megabytes() * 1e6 / 8.0 if self.compressed else 0.0  # entries of the stored operator, three components
         self._eta = None
@@ -1472,24 +1475,27 @@ class Model3D:
             lu = factorize(A_, sparse, spd=not self.nV and self._near_spd)
             if getattr(lu, "kind", "") == "lu" and not self.nV:
                 self._near_spd = False  # it was not: do not try Cholesky again
-            self._slu = [lu, dt, None]
             # what it cost and what an iteration with it costs, in multiply-adds (counted, not timed, so that a
             # run does not depend on the load of the machine): sum over the pivots of (column of L) x (row of U);
             # two triangular solves and one product with the compressed operator
-            self._lu_cost, nnz_lu = factor_work(lu)
-            self._it_cost = 2.0 * nnz_lu + self._op_cost
-            self._lu_waste = 0.0
+            cost, nnz_lu = factor_work(lu)
             self.stats["factorisations"] += 1
+            return lu, cost, 2.0 * nnz_lu + self._op_cost
 
-        # a factorisation that is out of date (another dt, or iteration counts that have drifted) is replaced
-        # only once the extra iterations it has cost add up to the work of a new one (``patience`` times it):
-        # with a volume conductor a factorisation costs as much as hundreds of iterations, with sheets alone a few
-        worn = lambda: self._lu_waste >= kr["patience"] * self._lu_cost
-        if self._slu is None or kr["always"] or (abs(dt / self._slu[1] - 1.0) > kr["dt_change"] and worn()):
-            factor()
+        # The rule is ``linalg.precond.KeptPreconditioner``'s, with this model's choices: a factorisation that is out
+        # of date (another dt, or iteration counts that have drifted) is replaced only once the extra iterations it
+        # has cost add up to the work of a new one (``patience`` times it): with a volume conductor a factorisation
+        # costs as much as hundreds of iterations, with sheets alone a few. The settings are read at every solve.
+        kept = self._kept
+        kept.refresh, kept.drift, kept.key_change, kept.patience, kept.always = kr["refresh"], kr["drift"], kr["dt_change"], kr["patience"], kr["always"]
         # the floor of the residual is the rounding of its terms, which cancel: it scales with them and not with
         # a right-hand side that Newton has already driven to zero
-        solve = lambda: fgmres(op, lambda v: self._slu[0].solve(v), rhs, eta, kr["m"], atol=kr["floor"] * self._scale + 1e-300)
+        atol = kr["floor"] * self._scale + 1e-300
+
+        def run(P, x0):
+            y, its, ok, _ = fgmres(op, P.solve, rhs, eta, kr["m"], atol=atol, x0=x0)
+            return y, its, ok
+
         if self._res is not None:  # the Krylov vectors and the products on the device; the preconditioner's solve on the host
             be = self._res["backend"]
             xp, Jd, padd = be.xp, be.csr(J), be.xp.zeros(N + self.nt)
@@ -1498,24 +1504,12 @@ class Model3D:
                 padd[:N] = v
                 return self._Mv_resident(padd)[:N] / dt + Jd @ v
 
-            pre_d = be.wrap_host(lambda v: self._slu[0].solve(v))
+            def run(P, x0):
+                y, its, ok, _ = fgmres(op_d, be.wrap_host(P.solve), be.to(rhs), eta, kr["m"], atol=atol, xp=xp, x0=None if x0 is None else be.to(x0))
+                return be.host(y), its, ok
 
-            def solve():
-                y, its_, ok_, rr = fgmres(op_d, pre_d, be.to(rhs), eta, kr["m"], atol=kr["floor"] * self._scale + 1e-300, xp=xp)
-                return be.host(y), its_, ok_, rr
-        first_use = self._slu[2] is None
-        y, its, ok, _ = solve()
+        y, its, ok = kept.solve(dt, factor, run, kr["m"])
         self.stats["gmres"] += its
-        if first_use:
-            self._slu[2] = max(its, 3)  # what this factorisation needs when new
-        else:
-            self._lu_waste += max(its - self._slu[2], 0) * self._it_cost
-        if not first_use and (not ok or (its > max(kr["refresh"], kr["drift"] * self._slu[2]) and worn())):
-            factor()  # it has drifted: the next system gets a new one
-            if not ok:
-                y, its, ok, _ = solve()
-                self.stats["gmres"] += its
-                self._slu[2] = max(its, 3)
         if not ok:
             self.stats["gmres_failures"] += 1
             import warnings
@@ -1566,10 +1560,9 @@ class Model3D:
             threads = resolve_threads(self._pc_threads)  # as ``PointHMatrix``
             self._hodlr = Hodlr(X, block, groups=groups, kernel=kernel, threads=threads, **self.pc_options)
         inv = self._hodlr.factor(1.0 / dt, sp.csr_matrix(J))
-        self._slu = [inv, dt, None]
-        self._lu_cost, self._it_cost, self._lu_waste = inv.factor_cost, inv.solve_work + self._op_cost, 0.0
         self.stats["factorisations"] += 1
         self.stats["hlu_factor_s"] += inv.t_factor
+        return inv, inv.factor_cost, inv.solve_work + self._op_cost
 
     def _solve(self, dt, J, rhs, decrease=None, eta=None):
         """(M / dt + J) dx = rhs. Dense, "direct": factorise and solve. Dense, "krylov": flexible GMRES on the

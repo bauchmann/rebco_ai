@@ -1,0 +1,148 @@
+"""A preconditioner that is kept across Newton iterations and time steps, and the rule that replaces it.
+
+Every model of the package solves its Newton systems by GMRES with the factorisation of an EARLIER matrix, and each
+had its own code for when that factorisation has aged (``docs/dev/PRECONDITIONER_RULES.md`` lists thirteen rules as
+they stood in 0.122.2, with the reason and the measurement behind every constant). This class is that code once.
+What the rules have in common is the scheme below; where they differ, the difference is an option with a name, so
+that it can be seen, measured against the others on the same case, and removed if it earns nothing
+(DECISIONS D59, D67; ``docs/dev/ALGORITHMS.md`` section 10 records each such step).
+
+The scheme. A preconditioner P is built for a key (the time step, or the scheme's coefficient). Before a system is
+solved, P is replaced if there is none, if the key has moved by more than ``key_change``, or if it was marked as
+aged. The system is solved; the iteration count of P's first solve is its baseline. P has aged when a solve needs
+more than max(``refresh``, ``drift`` x baseline) iterations: a count alone would retire a factorisation that needs
+that many when new (the striated sheet with rows paid 104 useless factorisations in 140 steps that way, 0.119.1),
+and a ratio alone retires one that went from 3 to 5. A solve that fails with an aged P is repeated with a new one;
+a solve that fails with a new P is a failure, which the caller must count and report: factorising the same matrix
+again cannot help ("a current LU is never refactored", the research code's costliest lesson), and an unconverged
+correction that goes back to Newton unnoticed costs more than it saves.
+
+What is deliberately NOT a criterion: the resistive term of the Jacobian. It swings by seventy decades through a
+ramp, and replacing on it bought 2 % fewer iterations for four times the factorisations (the parent repository's
+notes); in the shielded limit only the step size makes P stale. The drift rule is what catches a resistive state.
+
+The options, and whose rule each is (0.122.2):
+
+``baseline``    "converged": the count of the first CONVERGED solve (compressed 2D). "first": of the first solve,
+                converged or not (compressed 3D, striated sheet); a first solve that fails then leaves a baseline
+                of m iterations and the drift rule cannot fire for that P.
+``base_floor``  least baseline: 3 (2D and 3D with the near field), 1 (hierarchical), 0 (striated).
+``when``        "lazy": an aged P is replaced before the NEXT system, at that system's state (compressed 2D:
+                this solve has converged, and the next state is the one worth factorising). "eager": at once, at
+                the state just solved (3D, striated).
+``gate``        True: an aged P, and one whose key has moved, is replaced only once the iterations it has cost
+                beyond its baseline add up to ``patience`` times the work of a new one, in counted multiply-adds
+                (compressed 3D since 0.37.0: with a volume conductor a factorisation costs as much as 130
+                iterations, and replacing on every change of step was 25 of 31 s of a ramp).
+``waste_rule``  True: no drift ratio at all; P has aged once its counted waste reaches the cost of a new one, and
+                if ONE system alone wastes that much every later system gets a new P (hierarchical 2D: a
+                factorisation costs about one iteration; 349 iterations and 20 s against 528 and 27 s).
+``on_fail``     "retry": with a new P the system is solved again from zero. "continue": GMRES goes on from the
+                iterate, also with a new P where the old one was not of this state, and where P was new it goes
+                on once with the same P (striated since 0.119.1: the iterations already done are not thrown away).
+``retry_needs_good``  True: a P that has never converged is not replaced after a failure (compressed 2D); it is
+                kept until the key moves.
+"""
+
+__all__ = ["KeptPreconditioner"]
+
+
+class KeptPreconditioner:
+    """See the module text. ``solve(key, build, run, m)`` does one linear solve:
+
+    build() -> (P, cost, iteration_cost): a new preconditioner at the present state, the counted work of making it
+    and of one iteration with it (0, 0 where there is no cost model). It may raise; the exception is the caller's.
+    run(P, x0) -> (y, iterations, converged): GMRES with P, from zero (x0 None) or from the iterate x0.
+    Returns (y, iterations in all, converged). ``built``, ``continued`` and ``failed`` count for the caller's
+    statistics; ``new`` says whether the last solve began with a P that had not been used."""
+
+    def __init__(self, refresh=40.0, drift=1.6, key_change=0.3, key_ratio="new/old", baseline="converged", base_floor=3,
+                 when="lazy", gate=False, patience=1.0, waste_rule=False, on_fail="retry", retry_needs_good=False, always=False):  # fmt: skip
+        if baseline not in ("converged", "first") or when not in ("lazy", "eager") or on_fail not in ("retry", "continue") or key_ratio not in ("new/old", "old/new"):
+            raise ValueError("KeptPreconditioner: baseline 'converged' or 'first', when 'lazy' or 'eager', on_fail 'retry' or 'continue', key_ratio 'new/old' or 'old/new'")
+        self.refresh, self.drift, self.key_change, self.key_ratio = refresh, drift, key_change, key_ratio
+        self.baseline, self.base_floor, self.when, self.gate, self.patience = baseline, base_floor, when, gate, patience
+        self.waste_rule, self.on_fail, self.retry_needs_good, self.always = waste_rule, on_fail, retry_needs_good, always
+        self.built = self.continued = self.failed = 0
+        self.eager_for_good = False  # waste_rule: one system alone has cost a new P
+        self.new = False
+        self.reset()
+
+    def reset(self):
+        """Forget the preconditioner (the model's matrices have changed)."""
+        self.P, self.key, self.base, self.used, self.good = None, None, None, 0, 0
+        self.cost = self.it_cost = self.waste = 0.0
+        self.tired = False
+
+    def worn(self):
+        """Whether the iterations beyond the baseline have cost as much as a new preconditioner."""
+        return self.waste >= self.patience * self.cost
+
+    def due(self, key):
+        """Whether a new preconditioner is made before the next solve."""
+        if self.P is None or self.always or self.tired or self.eager_for_good:
+            return True
+        ratio = key / self.key if self.key_ratio == "new/old" else self.key / key
+        return abs(ratio - 1.0) > self.key_change and (self.worn() if self.gate else True)
+
+    def make(self, key, build):
+        P, self.cost, self.it_cost = build()
+        self.P, self.key, self.base, self.used, self.good, self.waste, self.tired = P, key, None, 0, 0, 0.0, False
+        self.built += 1
+
+    def _aged(self, its):
+        return its > max(self.refresh, self.drift * self.base)
+
+    def solve(self, key, build, run, m, force=False):
+        """force: a reason of the caller's to make a new one first (its size changed)."""
+        if force or self.due(key):
+            self.make(key, build)
+        new = self.new = self.used == 0
+        y, its, ok = run(self.P, None)
+        total = its
+        self.used += 1
+        if self.baseline == "first":
+            if new:
+                self.base = max(its, self.base_floor)
+            else:
+                self.waste += max(its - self.base, 0) * self.it_cost
+        if ok and self.baseline == "converged":
+            self.good += 1
+            if self.base is None:
+                self.base = max(its, self.base_floor)
+            elif self.waste_rule:
+                extra = max(its - self.base, 0) * self.it_cost
+                self.waste += extra
+                self.tired = self.waste >= self.cost
+                self.eager_for_good = self.eager_for_good or extra >= self.cost
+            elif self._aged(its):
+                self.tired = True
+            return y, total, True
+        if ok:  # baseline "first"
+            if not new and self._aged(its) and (self.worn() if self.gate else True):
+                if self.when == "eager":
+                    self.make(key, build)
+                else:
+                    self.tired = True
+            return y, total, True
+        # not converged
+        if self.on_fail == "continue":
+            if not new:
+                self.make(key, build)
+            y, k, ok = run(self.P, y)
+            total += k
+            self.continued += int(k > 0 or not ok)
+            if not new:
+                self.base, self.used = (k if ok else m), 1
+        elif not new and (self.good > 0 or not self.retry_needs_good):
+            self.make(key, build)
+            y, k, ok = run(self.P, None)
+            total += k
+            self.used = 1
+            if self.baseline == "first":
+                self.base = max(k, self.base_floor)
+            elif ok:
+                self.good, self.base = 1, max(k, self.base_floor)
+        if not ok:
+            self.failed += 1
+        return y, total, bool(ok)

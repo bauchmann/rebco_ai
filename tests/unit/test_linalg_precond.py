@@ -1,0 +1,137 @@
+"""The kept preconditioner and its replacement rule (``linalg.precond.KeptPreconditioner``): the scheme, and each
+option that carries a model's own rule, on scripted iteration counts. That the models behave as before with it is
+checked by their own tests; here the rule itself is pinned, constant by constant."""
+
+import pytest
+
+from rebco_ai.linalg.precond import KeptPreconditioner
+
+
+class Script:
+    """build() numbers the preconditioners; run() returns the next scripted (iterations, converged)."""
+
+    def __init__(self, counts, cost=0.0, it_cost=0.0):
+        self.counts, self.n, self.cost, self.it_cost, self.used, self.starts = list(counts), 0, cost, it_cost, [], []
+
+    def build(self):
+        self.n += 1
+        return self.n, self.cost, self.it_cost
+
+    def run(self, P, x0):
+        its, ok = self.counts.pop(0)
+        self.used.append(P)
+        self.starts.append(x0)
+        return ("y", P), its, ok
+
+
+def drive(kept, script, keys, m=200):
+    out = []
+    for key in keys:
+        _, its, ok = kept.solve(key, script.build, script.run, m)
+        out.append((its, ok))
+    return out
+
+
+def test_aged_on_count_and_ratio_lazily():
+    """Compressed 2D: retired once a solve needs more than max(refresh, drift x baseline), at the NEXT system."""
+    s = Script([(10, True), (15, True), (39, True), (41, True), (12, True)])
+    k = KeptPreconditioner(refresh=40, drift=1.6, baseline="converged", when="lazy")
+    drive(k, s, [1.0] * 5)
+    assert s.used == [1, 1, 1, 1, 2] and k.base == 12  # 39 > 16 but not > 40: kept; 41: aged, replaced before the next
+    s = Script([(50, True), (70, True), (81, True), (50, True)])
+    k = KeptPreconditioner(refresh=40, drift=1.6, baseline="converged", when="lazy")
+    drive(k, s, [1.0] * 4)
+    assert s.used == [1, 1, 1, 2]  # one that needs 50 when new is not retired at 70 (the striated sheet's 104 useless ones)
+
+
+def test_key_change_and_its_two_ratios():
+    s = Script([(5, True)] * 4)
+    k = KeptPreconditioner(key_change=0.3)
+    drive(k, s, [1.0, 1.29, 1.31, 1.0])
+    assert s.used == [1, 1, 2, 2]  # 1.0 / 1.31 - 1 = -0.24: kept
+    s = Script([(5, True)] * 3)
+    k = KeptPreconditioner(key_change=0.2, key_ratio="old/new")
+    drive(k, s, [1.0, 1.24, 0.8])
+    assert s.used == [1, 1, 2]  # old/new: 1/1.24 - 1 = -0.19 kept; 1/0.8 - 1 = 0.25 replaced
+
+
+def test_baseline_first_or_converged_and_the_floor():
+    s = Script([(200, False), (200, False), (30, True), (60, True)])
+    k = KeptPreconditioner(baseline="first", base_floor=3, when="eager", refresh=15)
+    out = drive(k, s, [1.0, 1.0, 1.0])
+    # a new one that fails is a failure and is kept, with a baseline of 200; the next failure replaces it and solves again
+    assert out == [(200, False), (230, True), (60, True)] and s.used == [1, 1, 2, 2] and k.failed == 1
+    assert k.built == 3 and k.base is None  # 60 > max(15, 1.6 x 30): aged, and replaced at once (eager)
+    s = Script([(1, True), (4, True), (2, True)])
+    k = KeptPreconditioner(baseline="converged", base_floor=3, refresh=0, drift=1.0)
+    drive(k, s, [1.0] * 3)
+    assert k.base == 3 and s.used == [1, 1, 2]  # floor 3: 4 > 3 has aged
+
+
+def test_gate_keeps_an_aged_one_until_it_has_cost_a_new_one():
+    """Compressed 3D: counted work. A factorisation worth 100 iterations is not replaced for a change of step or
+    for drift until the extra iterations add up to it."""
+    s = Script([(10, True), (40, True), (40, True), (40, True), (40, True), (10, True)], cost=100.0, it_cost=1.0)
+    k = KeptPreconditioner(baseline="first", when="eager", gate=True, refresh=15, patience=1.0)
+    drive(k, s, [1.0, 2.0, 2.0, 2.0, 2.0, 2.0])
+    assert s.used == [1, 1, 1, 1, 1, 2]  # waste 30, 60, 90, 120: replaced (at once) after the fifth solve
+    s = Script([(10, True), (40, True), (10, True)], cost=100.0, it_cost=1.0)
+    k = KeptPreconditioner(baseline="first", when="eager", gate=True, refresh=15, patience=0.0)
+    drive(k, s, [1.0, 1.0, 1.0])
+    assert s.used == [1, 1, 2]  # patience 0: the rule without a cost model
+
+
+def test_waste_rule_and_the_switch_for_good():
+    """Hierarchical 2D: aged by counted waste; one system that alone wastes a factorisation switches keeping off."""
+    s = Script([(2, True), (3, True), (3, True), (2, True), (9, True), (2, True), (2, True)], cost=1.5, it_cost=1.0)
+    k = KeptPreconditioner(baseline="converged", base_floor=1, waste_rule=True)
+    drive(k, s, [1.0] * 7)
+    assert s.used == [1, 1, 1, 2, 2, 3, 4] and k.eager_for_good  # waste 1, 2 -> new; 7 at once -> a new one every time
+
+
+def test_failure_retry_from_zero_and_one_that_never_converged():
+    s = Script([(8, True), (200, False), (9, True)])
+    k = KeptPreconditioner(on_fail="retry")
+    out = drive(k, s, [1.0, 1.0])
+    assert out[1] == (209, True) and s.used == [1, 1, 2] and s.starts == [None, None, None] and k.failed == 0
+    s = Script([(200, False), (200, False), (200, False)])
+    k = KeptPreconditioner(on_fail="retry", retry_needs_good=True)
+    out = drive(k, s, [1.0, 1.0, 1.0])
+    assert s.used == [1, 1, 1] and k.failed == 3 and k.built == 1  # never converged: not factorised again
+
+
+def test_failure_continue_from_the_iterate():
+    """Striated sheet: GMRES goes on from where it stopped, with a new one only if the old was not of this state."""
+    s = Script([(200, False), (40, True), (30, True), (200, False), (25, True), (20, True)])
+    k = KeptPreconditioner(on_fail="continue", baseline="first", base_floor=0, when="eager", refresh=60)
+    out = drive(k, s, [1.0, 1.0, 1.0, 1.0])
+    assert out == [(240, True), (30, True), (225, True), (20, True)]
+    assert s.used == [1, 1, 1, 1, 2, 2] and s.starts[1] == ("y", 1) and s.starts[4] == ("y", 1)
+    assert k.continued == 2 and k.failed == 0 and k.base == 25  # after a new one in a continuation: its count
+
+
+def test_always_force_reset_and_bad_options():
+    s = Script([(5, True)] * 5)
+    k = KeptPreconditioner(always=True)
+    drive(k, s, [1.0] * 2)
+    assert s.used == [1, 2]
+    k.always = False
+    k.solve(1.0, s.build, s.run, 200, force=True)
+    k.reset()
+    k.solve(1.0, s.build, s.run, 200)
+    assert s.used == [1, 2, 3, 4] and k.built == 4
+    with pytest.raises(ValueError):
+        KeptPreconditioner(when="sometimes")
+
+
+def test_a_build_that_fails_leaves_the_old_one():
+    s = Script([(5, True), (5, True)])
+    k = KeptPreconditioner()
+    k.solve(1.0, s.build, s.run, 200)
+
+    def broken():
+        raise RuntimeError("singular")
+
+    with pytest.raises(RuntimeError):
+        k.solve(2.0, broken, s.run, 200)
+    assert k.P == 1 and k.key == 1.0

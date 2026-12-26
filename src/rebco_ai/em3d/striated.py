@@ -32,6 +32,7 @@ import numba as nb
 import numpy as np
 
 from ..linalg.factor import CholmodFactor, factorize, have_cholmod, splu, use_dense
+from ..linalg.precond import KeptPreconditioner
 
 MU0 = 4e-7 * np.pi
 
@@ -669,7 +670,10 @@ class StriatedSheet:
         # (as until 0.113.0, and wherever the model has a second potential or a volume conductor)
         self.normal_field = dict(tol=1e-5, leaf=32)
         self._nf = None
-        self._lu, self._pc_share = None, 1.0
+        self._pc_share = 1.0
+        # the kept preconditioner with this model's rule (``linalg.precond``): retired above 60 iterations AND 1.6 times
+        # its count when new, at once; a step size that moved by 20 %; after a miss GMRES goes on from its iterate
+        self._kept = KeptPreconditioner(refresh=60.0, drift=1.6, key_change=0.2, key_ratio="old/new", baseline="first", base_floor=0, when="eager", on_fail="continue")
         self.x_eff = np.zeros(self.Nd)
         self.Bn = np.zeros(m.Ne)
         self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0, seconds=dict(field=0.0, inductance=0.0, cells=0.0, kc=0.0, precond=0.0, factor=0.0))
@@ -1027,51 +1031,39 @@ class StriatedSheet:
                         break
                     share = max(0.0, round(share - 0.2, 1))
                 self._pc_share = self.stats["pc_potential_share"] = share
-                self._lu = [f, dt, None]
             else:
-                self._lu = [self._timed("factor", factorize, A_, lambda: splu(A_), spd=True, cholmod=True), dt, None]
+                f = self._timed("factor", factorize, A_, lambda: splu(A_), spd=True, cholmod=True)
             # dense LAPACK where the near field is dense enough; on the sparse route CHOLMOD where it is installed and
             # the matrix is symmetric positive definite (the near inductance over dt plus the law's tangent is
             # symmetric; where it is not definite, SuperLU as before). 0.95.0.
-            self.stats["factor_kind"] = type(self._lu[0]).__name__
+            self.stats["factor_kind"] = type(f).__name__
             self.stats["factorisations"] += 1
+            return f, 0.0, 0.0
 
-        if self._lu is None or abs(self._lu[1] / dt - 1.0) > 0.2:
-            factor()
         rhs = -np.concatenate([r1 / s1, r2 / s2])
         eta = self.krylov["eta"] if eta is None else float(eta)
-        pre = lambda v: np.concatenate([self._timed("precond", self._lu[0].solve, s1 * v[:N]), s2 * v[N:]])
         nb = float(np.linalg.norm(rhs))
         atol = 1e-13 * nb + 1e-300
-        fresh = self._lu[2] is None
-        y, its, ok, _ = fgmres(op, pre, rhs, eta, self.krylov["m"], atol=atol)
+
+        def run(P, x0):
+            pre = lambda v: np.concatenate([self._timed("precond", P.solve, s1 * v[:N]), s2 * v[N:]])
+            y, its, ok, _ = fgmres(op, pre, rhs, eta, self.krylov["m"], atol=atol, x0=x0)
+            return y, its, ok
+
+        # The rule is ``linalg.precond.KeptPreconditioner``'s with this model's choices (set where it is made):
+        # - retired when GMRES needs more than 60 iterations with it AND 1.6 times what it needed when it was new.
+        #   Until 0.119.1 the rule was 60 alone: where a new factorisation itself needs more than 60 (rows= on a cable
+        #   of 21 layers at the start of a plateau, the cable project's request 14), every Newton system paid a
+        #   factorisation that could not help, 104 of them in 140 steps.
+        # - after a miss GMRES goes on from where it stopped, for the residual that is left, with a new factorisation
+        #   if the old one was not of this state. Until 0.119.1 it started again from zero after a factorisation: the m
+        #   iterations already done were thrown away, also where the factorisation was new.
+        kept = self._kept
+        before = kept.continued
+        y, its, ok = kept.solve(dt, factor, run, self.krylov["m"])
         self.stats["gmres"] += its
-        if fresh:
-            self._lu[2] = its  # what a factorisation of this very state needs: the measure of a stale one
-        # A factorisation is retired when GMRES needs more than 60 iterations with it AND 1.6 times what it needed
-        # when it was new. Until 0.119.1 the rule was 60 alone: where a new factorisation itself needs more than 60
-        # (rows= on a cable of 21 layers at the start of a plateau, the cable project's request 14), every Newton
-        # system paid a factorisation that could not help, 104 of them in 140 steps.
-        stale = not fresh and its > max(60.0, 1.6 * self._lu[2])
-        if not ok:
-            # GMRES goes on from where it stopped, for the residual that is left (a restart), with a new
-            # factorisation if the old one was not of this state. Until 0.119.1 it started again from zero after a
-            # factorisation: the m iterations already done were thrown away, also where the factorisation was new.
-            if not fresh:
-                factor()
-            res = rhs - op(y)
-            nr = float(np.linalg.norm(res))
-            if np.isfinite(nr) and nr > max(eta * nb, atol):
-                y2, its, ok, _ = fgmres(op, pre, res, eta * nb / nr, self.krylov["m"], atol=atol)
-                self.stats["gmres"] += its
-                self.stats["gmres_restarts"] = self.stats.get("gmres_restarts", 0) + 1
-                y = y + y2
-                if not fresh:
-                    self._lu[2] = its if ok else self.krylov["m"]
-            else:
-                ok = bool(np.isfinite(nr))
-        elif stale:
-            factor()
+        if kept.continued > before:
+            self.stats["gmres_restarts"] = self.stats.get("gmres_restarts", 0) + 1
         if not ok:
             self.stats["gmres_failures"] += 1
             import warnings

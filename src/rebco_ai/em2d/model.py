@@ -49,6 +49,7 @@ from ..kernels import cluster2d, log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
 from ..linalg.factor import factorize, splu
 from ..linalg.gmres import basis_size, fgmres
+from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import LTEController
 from ._assemble import newton_matrix
 
@@ -396,10 +397,12 @@ class Model2D:
         self.pc_options = {} if compress is None else dict(tol=float(compress.get("pc_tol", 1e-3)), leaf=int(compress.get("pc_leaf", 128)))
         self._hodlr = self._Dxlu = None
         self._pc_threads = None if compress is None else compress.get("threads")  # pc="hlu" follows the H-matrices' setting (None: default_threads)
-        self._hlu_eager = False  # set by a run in which a kept factorisation has cost more than a new one
         self._Tsheet = None
         self._heat_prev = self._heat_last = None
-        self._lusp, self._lu_tired, self._lu_base, self._rhs_scale = None, False, None, 0.0
+        self._rhs_scale = 0.0
+        # the kept preconditioner of the compressed path with this model's rule (``linalg.precond``): the count of the
+        # first CONVERGED solve as baseline, retired lazily, one that never converged is not factorised again
+        self._kept = KeptPreconditioner(baseline="converged", when="lazy", on_fail="retry", retry_needs_good=True)
         self.jc_newton = True  # Kc(B(K)) in the Newton Jacobian; False: Kc lagged (the kappa_iters Picard loop)
         self.predictor_fractions = (1.0, 0.5, 0.25, 0.0)  # of the extrapolation, tried at the start of a step; () = all of it
 
@@ -1109,53 +1112,51 @@ class Model2D:
         jac = self._jacobian(dt, hd, R, ext, DU, WD)
         m = basis_size(n, 8, kc["basis_bytes"], kc["m_min"], kc["m_max"])  # 2 (m + 1) vectors are held
         m = min(m, n)
-        lu = self._lusp
-        fresh = False
-        if lu is None or lu["n"] != n or abs(dt / lu["dt"] - 1.0) > kc["dt_change"] or self._lu_tired or kc["always"] or self._hlu_eager:
-            lu = None
-        y = its = None
-        for _attempt in range(2):
-            if lu is None:
-                dr, dc = self._scaling(dt, hd, ext)
-                try:
-                    if self.pc == "hlu":
-                        solve = self._hlu_preconditioner(dt, hd, ext, dr, dc)
-                    else:
-                        solve = self._sheet_preconditioner(dt, hd, ext, dr, dc) if self._sheet_modes() else self._near_preconditioner(dt, hd, ext, dr, dc)
-                except (RuntimeError, sla.LinAlgError, ValueError):  # exactly singular: the step is rejected upstream
-                    return np.full(n, np.nan)
-                lu = self._lusp = dict(solve=solve, dr=dr, dc=dc, n=n, dt=dt, good=0, waste=0.0)
-                self._lu_tired, self._lu_base, fresh = False, None, True
-                st["sparse_factorisations"] += 1
-            dr, dc = lu["dr"], lu["dc"]
+        hlu = self.pc == "hlu"
+        kept = self._kept
+        kept.refresh, kept.drift, kept.key_change, kept.always = kc["refresh"], kc["drift"], kc["dt_change"], kc["always"]
+        # pc="hlu": a hierarchical factorisation costs about as much as an iteration: it is retired once the iterations
+        # it has needed beyond its count when new have cost as much as a new one (counted work, not time). And if a
+        # single system with a kept one has cost that much, keeping does not pay in this run at all: from then on every
+        # system gets a new one (measured at 15 200 unknowns: 349 iterations and 20 s against 528 and 27 s with the lazy
+        # rule alone). ``KeptPreconditioner(waste_rule=True)``.
+        kept.waste_rule, kept.base_floor = hlu, 1 if hlu else 3
+
+        def build():
+            dr, dc = self._scaling(dt, hd, ext)
+            if hlu:
+                solve = self._hlu_preconditioner(dt, hd, ext, dr, dc)
+            else:
+                solve = self._sheet_preconditioner(dt, hd, ext, dr, dc) if self._sheet_modes() else self._near_preconditioner(dt, hd, ext, dr, dc)
+            st["sparse_factorisations"] += 1
+            cost, it_cost = self._hlu_cost if hlu else (0.0, 0.0)
+            return dict(solve=solve, dr=dr, dc=dc, n=n), cost, it_cost
+
+        last = [0]
+
+        def run(P, x0):
+            dr, dc = P["dr"], P["dc"]
             b = dr * rhs
             self._rhs_scale = max(self._rhs_scale, float(np.linalg.norm(b)))
-            y, its, ok, _ = fgmres(lambda v: dr * jac(dc * v), lu["solve"], b, eta, m, atol=kc["atol"] * self._rhs_scale)  # noqa: B023
-            st["gmres"] += its
-            if ok:
-                lu["good"] += 1
-                if self._lu_base is None:
-                    self._lu_base = max(its, 1 if self.pc == "hlu" else 3)
-                elif self.pc == "hlu":
-                    # a hierarchical factorisation costs about as much as an iteration: it is retired once the
-                    # iterations it has needed beyond its count when new have cost as much as a new one (counted
-                    # work, not time). And if a single system with a kept one has cost that much, keeping does not
-                    # pay in this run at all: from then on every system gets a new one (measured at 15 200 unknowns:
-                    # 349 iterations and 20 s against 528 and 27 s with the lazy rule alone).
-                    extra = max(its - self._lu_base, 0) * self._hlu_cost[1]
-                    lu["waste"] += extra
-                    self._lu_tired = lu["waste"] >= self._hlu_cost[0]
-                    self._hlu_eager = self._hlu_eager or extra >= self._hlu_cost[0]
-                elif its > max(kc["refresh"], kc["drift"] * self._lu_base):
-                    self._lu_tired = True  # retired lazily: this solve has converged
-                return dc * y
-            if fresh or not lu["good"]:
-                break
-            lu = None
-        st["gmres_failures"] += 1
-        warnings.warn(f"compressed Newton system: GMRES did not reach {eta:g} in {its} iterations with a new preconditioner; the correction is "
-                      "inexact. Raise krylov_compressed['basis_bytes'] or 'm_max', or widen the near field (larger leaf, smaller eta).", stacklevel=2)  # fmt: skip
-        return dc * y
+            y, its, ok, _ = fgmres(lambda v: dr * jac(dc * v), P["solve"], b, eta, m, atol=kc["atol"] * self._rhs_scale, x0=x0)
+            last[0] = its
+            return dc * y, its, ok
+
+        try:
+            y, its, ok = kept.solve(dt, build, run, m, force=kept.P is not None and kept.P["n"] != n)
+        except (RuntimeError, sla.LinAlgError, ValueError):  # exactly singular: the step is rejected upstream
+            return np.full(n, np.nan)
+        st["gmres"] += its
+        if not ok:
+            st["gmres_failures"] += 1
+            warnings.warn(f"compressed Newton system: GMRES did not reach {eta:g} in {last[0]} iterations with a new preconditioner; the correction is "
+                          "inexact. Raise krylov_compressed['basis_bytes'] or 'm_max', or widen the near field (larger leaf, smaller eta).", stacklevel=2)  # fmt: skip
+        return y
+
+    @property
+    def _hlu_eager(self):
+        """pc="hlu": one system with a kept factorisation has cost more than a new one, so every system gets a new one."""
+        return self._kept.eager_for_good
 
     def _near_preconditioner(self, dt, hd, ext, dr, dc):
         """inv of dr [[M_near/dt + Dx^T diag(hd) Dx, C^T, 0], [C, 0, A0], [0, B1, D]] dc, by a sparse LU."""

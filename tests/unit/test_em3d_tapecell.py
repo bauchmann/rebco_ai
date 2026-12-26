@@ -223,8 +223,8 @@ def test_rows_preconditioner_that_is_not_positive_definite():
         out.append(ss)
     true, false = out
     print(false.Q / true.Q - 1, false.moment()[2] / true.moment()[2] - 1, true.stats["gmres"], false.stats["gmres"])
-    assert true.stats["pc_potential_share"] == 1.0 and true._lu[0].kind == "cholesky"
-    assert false.stats["pc_potential_share"] == 0.0 and false._lu[0].kind == "lu"
+    assert true.stats["pc_potential_share"] == 1.0 and true._kept.P.kind == "cholesky"
+    assert false.stats["pc_potential_share"] == 0.0 and false._kept.P.kind == "lu"
     assert false.stats["gmres_failures"] == 0 and false.stats["gmres"] > true.stats["gmres"]
     assert false.Q == pytest.approx(true.Q, rel=1e-5) and false.moment()[2] == pytest.approx(true.moment()[2], rel=1e-5)
 

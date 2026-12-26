@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.3 (the kept preconditioner of the compressed 2D, 3D and striated solves is one object; no behaviour changes)
+
+**What changed.** The rule that keeps a factorisation across Newton iterations and time steps and replaces it when
+it has aged was written out three times with different details. It is `linalg.precond.KeptPreconditioner` now, and
+each model sets the options that reproduce its own rule (REORGANISATION package 1; `../dev/ALGORITHMS.md` section
+10 has the table; `../dev/PRECONDITIONER_RULES.md` every rule as it stood, with its reasons).
+
+- **Nothing to do for a user, and no result changes.** For 262 unit tests the sequence of all GMRES solves with their
+  iteration counts and the number of factorisations were recorded before and after: identical.
+- **The settings are where they were**: `Model2D.krylov_compressed` and `Model3D.krylov_compressed` (`refresh`,
+  `drift`, `dt_change`, `patience`, `always`) are read at every solve, as before.
+- **For code that read the models' private state:** `Model3D._slu`, `_lu_waste`, `_lu_cost`, `_it_cost`,
+  `Model2D._lusp`, `_lu_tired`, `_lu_base` and `StriatedSheet._lu` are gone. The factorisation is `model._kept.P`
+  (in 2D a dict with `solve`, `dr`, `dc`, `n`), its baseline `model._kept.base`, and `model._kept.built`,
+  `.continued` and `.failed` count. `Model2D._hlu_eager` still answers.
+- **Not changed yet, and known:** the three rules still differ, as the table shows. In `Model3D` and `StriatedSheet` a
+  NEW factorisation whose first solve fails gets a baseline of the full basis, so the drift rule cannot retire it;
+  only another failure does. Recognise it by `stats["gmres_failures"]` above zero followed by high iteration counts
+  that do not lead to a new factorisation. Workaround: none needed where `gmres_failures` is zero, which every test
+  of the package asserts for its runs. The options are measured against each other next.
+
 ## 0.122.2 (SuperLU is called in one module; no result changes)
 
 **What changed.** Every sparse factorisation of the package goes through `linalg.factor` (REORGANISATION package 1;

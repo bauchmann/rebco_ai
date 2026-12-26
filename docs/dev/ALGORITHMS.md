@@ -197,7 +197,7 @@ ones marked (result) can move a number and need the reference tests.
 | D4 | The sheet Newton loop | N1 and N2 in 2D; N3, N4, N5 in 3D | share the loop within each model (the border as an option); give the 3D network the primal-dual path (ROADMAP N9). 2D against 3D: keep for now, the unknowns differ |
 | D5 | The cut of a Newton update against Kc, on a law with a parallel conductance | `Model2D._cap_ratio` measures the superconductor's share 1 - g dE/dK of the update (0.119.2); `Model3D._update_size` measures the update against max(Kc, the current carried) and leaves out elements whose Kc is below 1e-3 of the model's largest (0.37.0, 0.40.0); cells and rows cut against the largest Kc | two rules for ONE problem, and the 2D one was written in 0.119.2 without looking at the 3D one, which D59 asks for. Share one rule: measure both on the 2D quench case and on a 3D quench reference, keep one (result) |
 | D6 | Kc(B) | K1 with its Jacobian term (2D), K2 without (3D), K3 in three places, K4 | extend K2 by the Jacobian term or record why not; `StriatedSheet` takes Kc inside Newton and loses its passes (result) |
-| D7 | Compressed Newton linear solve with a kept factorisation | L2 with R2/R3, L6 with R4/R5, L9 with R7 | share: one "kept preconditioner" object in `linalg/` with ONE replacement rule (count when new, drift 1.6, dt rule, counted cost, continuation after a failure). Today: floors 40, 15 and 60; dt 30 %, 30 % and 20 %; a cost model in two of three; a continuation in one |
+| D7 | STEP 1 DONE in 0.122.3 (section 10): one object, each model's rule as its options, no behaviour changed. Compressed Newton linear solve with a kept factorisation | L2 with R2/R3, L6 with R4/R5, L9 with R7 | share: one "kept preconditioner" object in `linalg/` with ONE replacement rule (count when new, drift 1.6, dt rule, counted cost, continuation after a failure). Today: floors 40, 15 and 60; dt 30 %, 30 % and 20 %; a cost model in two of three; a continuation in one |
 | D8 | Dense Newton linear solve | L1 with R1, L5 with R6, L8 | extend R1's rule (count when new, budget) to L5 and take R6 out; L5's and L8's dense factorisations go through `linalg.factor.DenseFactor` |
 | D9 | Last resort after a failed GMRES | direct solve (L1, L20), dense Schur complement (L12), a warning and an inexact step (L2, L6, L9, L15) | decide one behaviour and where it cannot be afforded |
 | D10 | Two GMRES | `fgmres`; scipy's in L12, L13, L14, L16, L18 | DONE in 0.122.1: `fgmres` takes complex vectors and a start value (`x0`), `fgmres_continued` goes on from the iterate; the seven scipy calls are gone. Section 10 has what was measured |
@@ -328,3 +328,39 @@ it is used (d > 0).
 
 **Left as they are:** `spsolve` in `VolumeModel.steady_ramp` and `lsqr` in `em3d.adapt` (one call each, no factor
 kept); the dense solves (`np.linalg.solve`, `lu_factor`), which go with the kept preconditioner (dup. 8).
+
+### 0.122.3: the kept preconditioner, one object with each model's rule as options (dup. 7, step 1 of 2)
+
+**What there was.** `PRECONDITIONER_RULES.md` has it in full: thirteen rules. The three closest were written out in
+`Model2D._lin_solve_compressed`, `Model3D._solve_compressed` and `StriatedSheet._krylov_step`: the same scheme (a
+factorisation kept for a step size, a baseline, a drift ratio of 1.6, a retry after a failure) with eleven
+differences in the details.
+
+**What there is.** `linalg.precond.KeptPreconditioner`. The scheme is written once; every difference between the
+three is an option with a name, and each model sets the options that reproduce its rule:
+
+| Option | Compressed 2D | Compressed 3D | Striated sheet |
+|---|---|---|---|
+| `refresh`, `drift` | 40, 1.6 (settings) | 15, 1.6; 0, 1.0 with `pc="hlu"` (settings) | 60, 1.6 |
+| `key_change`, `key_ratio` | 30 % of dt, new/old | 30 % of dt, new/old | 20 %, old/new |
+| `baseline`, `base_floor` | first CONVERGED solve; 3, or 1 with `pc="hlu"` | first solve, converged or not; 3 | first solve; 0 |
+| `when` | lazy (before the next system) | eager (at once) | eager |
+| `gate`, `patience` | no cost model | counted work, 1.0 | none |
+| `waste_rule` | with `pc="hlu"`, with the switch for good | no | no |
+| `on_fail` | retry from zero | retry from zero | continue from the iterate |
+| `retry_needs_good` | yes | no | no |
+
+**Measured: nothing moved.** A plugin recorded, for each of 262 unit tests of the 2D, 3D, striated, heat, volume and
+quench models, the sequence of all GMRES solves (iterations, converged) and the number of factorisations, before and
+after. 261 sequences are identical. The one that differs is the test that forces continuations
+(`test_gmres_goes_on_from_where_it_stopped`, a basis of 3): its ten continuations now go through `fgmres(x0=)`,
+which the plugin sees twice (83 solves and 218 iterations became 93 and 230 in the record: ten solves and their
+twelve iterations counted double); the model's own counters, which the test asserts, are unchanged.
+
+**What this step did not do**, on purpose (D67): choose between the options. The table is the list of what is to be
+measured next, one row at a time, on the cases of the rules concerned (`PRECONDITIONER_RULES.md` names them and says
+which constants have no test): the baseline at the first converged solve everywhere (in 3D and the striated sheet a
+first solve that fails switches the drift rule off for that factorisation); the continuation after a failure
+everywhere; `retry_needs_good`; lazy against eager (a November measurement in the research code has eager as a 6 %
+loss once threading is right); the rule on dt gated by cost or not. And the rules not yet in the object: the dense
+2D and 3D solves (R1, R6), heat (R8), the volume (R9), the lines.
