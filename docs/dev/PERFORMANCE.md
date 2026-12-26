@@ -1844,6 +1844,10 @@ forced on a 3D ramp: 644 iterations and 7 failures against 686 and 10 (`ALGORITH
 where no solve fails. With failures forced on a 3D ramp: 545 iterations and 116 Newton iterations against 750 and
 131 (basis 4), 1322 against 1740 (weak preconditioner), 0.5 s against 0.5 s and 0.7 s against 0.8 s.
 
+**0.122.6** (the 3D dense solve's kept LU in the common object; the dated warnings). The same solves in the same
+order on the 43 tests of the 3D model (61 GMRES solves and 446 iterations in the test of the dense Krylov path,
+before and after).
+
 **0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
 turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
 against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s

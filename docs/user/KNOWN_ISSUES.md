@@ -4,6 +4,22 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.6 (old import paths are kept until the end of January 2027; the 3D dense solve's kept LU in the common object)
+
+- **Old import paths: a date, not a release** (DECISIONS D68). The warnings of 0.121.0 to 0.122.5 say that the old
+  paths and names (`em2d.quench`, `em3d.cables`, `rebco_ai.roxie`, `rebco_ai.report`, `materials.sheet` and the
+  others in the tables of 0.121.0 and 0.122.0) are "removed in 0.123.0" or "0.124.0". That is wrong since the
+  owner's decision of 2026-12-26: they are kept until the end of January 2027, and the warning says so from this
+  release. Nothing to do before then except, at leisure, to change the imports the warning names.
+- **`materials.thermal.Layup` stays where it is** (D68).
+- **`Model3D` on the dense path** (`linear="krylov"`, or above 1500 unknowns): the LU kept as GMRES's preconditioner
+  goes through `linalg.precond.KeptPreconditioner`, as the compressed paths do since 0.122.3. No rule changed: replaced
+  above `krylov["refresh"]` = 10 iterations, a new LU solves its own system directly. The record of solves of the 43
+  tests around it is unchanged. For code that read `Model3D._lu`: it is `Model3D._kept_dense.P`.
+- **Measured and written down, nothing changed:** replacing an aged preconditioner before the next system (as 2D does)
+  against at once (as 3D and the striated sheet do) is equal or 5 to 9 % better on small cases; adopting it waits for
+  a run of production size (`../dev/ALGORITHMS.md` section 10).
+
 ## 0.122.5 (compressed 2D and 3D: a GMRES that runs out of its basis goes on from its iterate)
 
 **What changed.** In `Model2D(compress=...)` and `Model3D(compress=...)` a linear solve that did not converge with a
