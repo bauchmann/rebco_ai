@@ -7,4 +7,4 @@
     fronts      whole magnets with tracked fronts, after calibration on ``along``: ``QuenchFronts``
 
 Until 0.120.0 these were ``em2d.quench``, ``em3d.quench``, ``em2d.strand_quench``, ``em2d.strand_quench_z`` and
-``em2d.strand_quench_r``; those paths import the modules here, with a warning, until 0.123.0."""
+``em2d.strand_quench_r``; those paths import the modules here, with a warning, until the end of January 2027."""

@@ -72,6 +72,18 @@ def test_a_name_that_never_was_is_still_an_error():
         _ = importlib.import_module("rebco_ai.roxie").no_such_name
 
 
+def test_the_warning_names_a_date():
+    """DECISIONS D68: the old paths go by date (the end of January 2027), in one place, not by a count of releases."""
+    from rebco_ai import _moved
+
+    assert _moved.UNTIL == "the end of January 2027"
+    sys.modules.pop("rebco_ai.em3d.windings", None)
+    with pytest.warns(MovedWarning, match="kept until the end of January 2027"):
+        importlib.import_module("rebco_ai.em3d.windings")
+    with pytest.warns(MovedWarning, match="kept until the end of January 2027"):
+        _ = importlib.import_module("rebco_ai.roxie").RoxieCoil
+
+
 def test_circuits_keeps_every_name():
     """``circuits`` became a package of three modules; what was imported from the one module still is."""
     import rebco_ai.circuits as c

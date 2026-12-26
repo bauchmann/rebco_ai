@@ -56,8 +56,8 @@ Each line is one or more releases; every release passes the unit and the referen
 
 | Step | What | Moves a result? |
 |---|---|---|
-| A | **File moves only** (D60 step 2): `quench/`, `circuits/`, `conductors/` and `coils/` filled by moving functions and classes as they are. Old import paths keep working with a warning for two releases. One release | no |
-| B | **The reader is emptied of physics and `roxie/` is dissolved** (D66): `RoxieCoil` and `RoxieMagnet` become `coils.Coil` and `coils.Magnet`, filled by `io.roxie.read_coil`; `_dynamics` becomes the constructor of the strand model from a coil; the pages go to `post/`. The old names warn for two releases | no |
+| A | **File moves only** (D60 step 2): `quench/`, `circuits/`, `conductors/` and `coils/` filled by moving functions and classes as they are. Old import paths keep working with a warning until the end of January 2027 (D68; "for two releases" before). One release | no |
+| B | **The reader is emptied of physics and `roxie/` is dissolved** (D66): `RoxieCoil` and `RoxieMagnet` become `coils.Coil` and `coils.Magnet`, filled by `io.roxie.read_coil`; `_dynamics` becomes the constructor of the strand model from a coil; the pages go to `post/`. The old names warn until the end of January 2027 (D68) | no |
 | C | **Linear algebra, once** (section 4, package 1) | at the level of solver tolerances |
 | D | **Stepping, once** (package 2) | yes, three places, each stated before it is done |
 | E | **Newton, once** (package 3) | yes, the cut rule |

@@ -1,5 +1,5 @@
 """Split in 0.122.0 (DECISIONS D66): reading is ``rebco_ai.io.roxie``, the coil objects are ``rebco_ai.coils.coil``, the
-cable description is ``rebco_ai.conductors.rutherford``. The old names answer here, with a warning, until 0.124.0."""
+cable description is ``rebco_ai.conductors.rutherford``. The old names answer here, with a warning, until the end of January 2027."""
 
 from .._moved import moved_names
 
@@ -15,4 +15,4 @@ _TABLE = {
     "read_coil": ("rebco_ai.io.roxie", "read_coil"),
 }
 
-__getattr__ = moved_names(__name__, _TABLE, "0.122.0", "0.124.0")
+__getattr__ = moved_names(__name__, _TABLE, "0.122.0")

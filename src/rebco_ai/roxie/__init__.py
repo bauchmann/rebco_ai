@@ -1,6 +1,6 @@
 """Dissolved in 0.122.0 (DECISIONS D66): the reader of ROXIE's files is ``rebco_ai.io.roxie``, the coil and magnet objects
 are ``rebco_ai.coils.Coil`` and ``Magnet``, the cable description is ``rebco_ai.conductors.rutherford``, the pages are
-``rebco_ai.post.roxie_view``. The old names answer here, with a warning, until 0.124.0."""
+``rebco_ai.post.roxie_view``. The old names answer here, with a warning, until the end of January 2027."""
 
 from .._moved import moved_names
 
@@ -20,4 +20,4 @@ _TABLE = {
     "write_viewer": ("rebco_ai.post.roxie_view", "write_viewer"),
 }
 
-__getattr__ = moved_names(__name__, _TABLE, "0.122.0", "0.124.0")
+__getattr__ = moved_names(__name__, _TABLE, "0.122.0")

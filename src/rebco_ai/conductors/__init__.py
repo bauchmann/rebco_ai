@@ -7,4 +7,4 @@ laid, for the field, heat and quench models to ask.
     tape_cables    tapes on 3D paths as meshes: helical layers, stacks, Roebel and transposed cables, meanders
 
 One object per conductor type, with one interface to the models, is the next step of the reorganisation
-(docs/dev/REORGANISATION.md, section 5). ``tape_cables`` was ``em3d.cables`` until 0.120.0; that path imports it, with a warning, until 0.123.0."""
+(docs/dev/REORGANISATION.md, section 5). ``tape_cables`` was ``em3d.cables`` until 0.120.0; that path imports it, with a warning, until the end of January 2027."""

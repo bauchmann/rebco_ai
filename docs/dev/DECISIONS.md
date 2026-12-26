@@ -1076,7 +1076,8 @@ want clustered post-processing".
   1. One table of all algorithms (`ALGORITHMS.md`): every time stepper, nonlinear solver, linear solver,
      preconditioner and compression scheme and the switches between them; where it lives, in which situation it is
      used and why; duplicates marked with what should happen to each. No code changes in this step.
-  2. File moves only. Old import paths are kept, with a warning, for two releases.
+  2. File moves only. Old import paths are kept, with a warning, for two releases. (Until the end of January 2027:
+     amended by D68.)
   3. Duplicates removed one at a time, each with its tests and its timing.
   4. A common conductor interface.
   5. Documentation.
@@ -1337,3 +1338,16 @@ no experience is getting lost for the sake of compactness". So:
    the rule that replaces it; its reason and its measured numbers, in the docstring of that rule; and where the one
    rule does worse on that case than the rule it replaces, the old behaviour stays as an option with its reason. Two
    rules are not joined because they look alike.
+
+## D68. Old import paths are kept until the end of January 2027; `Layup` stays in `materials.thermal` (2026-12-26, B. Auchmann)
+Two points the session had left for the owner after the first releases of the reorganisation, answered through the
+coordinating session: "keep the old import paths until end of January, Layup stays".
+1. **A date, not a count of releases.** D60 kept old import paths "for two releases", and the warnings of 0.121.0 and
+   0.122.0 named 0.123.0 and 0.124.0. The reorganisation then released seven times in a day, so two releases would have
+   passed before a user saw a warning. The old paths and names answer, with their warning, until the end of January
+   2027 (`rebco_ai._moved.UNTIL`, one place); the warnings and the release entries were corrected in 0.122.6. They are
+   removed in the first release after that date, and that release says so.
+2. **`materials.thermal.Layup` stays where it is.** The plan (`REORGANISATION.md` section 2) had it move to
+   `conductors/`. Every script builds a layup from the laws of `materials.thermal` in one expression. Taken by the
+   session from this: when the layup and the cable average are joined (`ALGORITHMS.md` dup. 37) the joined law is
+   reachable from `materials.thermal` too.

@@ -95,7 +95,7 @@ section 10.
   replace is `fgmres_continued` in `em3d.iron`, which returns (solution, iterations, converged, relative residual,
   passes).
 
-## 0.122.0 (the `roxie` folder is dissolved; sheet laws, filament magnetisation and the run report moved; old names warn until 0.124.0)
+## 0.122.0 (the `roxie` folder is dissolved; sheet laws, filament magnetisation and the run report moved; old names warn until the end of January 2027)
 
 **What this release is.** The second set of moves of the reorganisation (DECISIONS D60 step 2, D66, D67). No line of
 a solver is changed and no result moves. D66: the name ROXIE stays on the reader of ROXIE's file formats and in
@@ -113,7 +113,7 @@ post-processing; what computes has neutral names in the folders of its physics.
 | `rebco_ai.materials.sheet` | `rebco_ai.conductors.sheet` |
 | `rebco_ai.materials.persistent` | `rebco_ai.conductors.strand` |
 
-- **Every old module and name still answers, with a `MovedWarning`** naming the new one, until 0.124.0. A class is
+- **Every old module and name still answers, with a `MovedWarning`** naming the new one, until the end of January 2027 (the entry said "until 0.124.0" until 2026-12-26; DECISIONS D68). A class is
   one class under both names: `roxie.RoxieCoil is coils.Coil`, and an `except RoxieNotSupported` written for 0.120.0
   still catches what the coil and the reader raise.
 - **Two classes have a new name**, `Coil` and `Magnet`. Their fields, methods and results are unchanged; a coil is
@@ -132,7 +132,7 @@ post-processing; what computes has neutral names in the folders of its physics.
   (`band_conductance`, `reduced_conductance`, `cable_projection`), `CableLaw`, `current_sharing` and `miits` in
   `quench.strands`, and `coils.CableEnvelope`. They move with the conductor interface (REORGANISATION section 5).
 
-## 0.121.0 (modules moved: `quench`, `circuits`, `conductors`, `coils.windings`; old paths warn until 0.123.0)
+## 0.121.0 (modules moved: `quench`, `circuits`, `conductors`, `coils.windings`; old paths warn until the end of January 2027)
 
 **What this release is.** The first file moves of the reorganisation into one code (DECISIONS D60 step 2, D66, D67;
 the plan is `../dev/REORGANISATION.md`). No line of a solver is changed and no result moves: the unit and the
@@ -150,7 +150,7 @@ reference tests pass with their values and tolerances as they were.
 | `rebco_ai.em3d.windings` | `rebco_ai.coils.windings` |
 
 - **The old paths still import, with a `MovedWarning`** (a `FutureWarning`, shown without any setting) that names the
-  new path, until 0.123.0. The module handed out is the new one itself, so a class is the same class under both
+  new path, until the end of January 2027 (the entry said "until 0.123.0" until 2026-12-26; DECISIONS D68). The module handed out is the new one itself, so a class is the same class under both
   names and `isinstance` holds across them. The warning comes once per process and old path. Workaround for a script
   that must run on 0.120.0 and 0.121.0: keep the old import; it works on both.
 - **`rebco_ai.circuits` is a package of three modules** (`network`, `protection`, `ladder`). Every name is imported
