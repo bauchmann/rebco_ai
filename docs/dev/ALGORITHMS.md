@@ -364,3 +364,34 @@ first solve that fails switches the drift rule off for that factorisation); the 
 everywhere; `retry_needs_good`; lazy against eager (a November measurement in the research code has eager as a 6 %
 loss once threading is right); the rule on dt gated by cost or not. And the rules not yet in the object: the dense
 2D and 3D solves (R1, R6), heat (R8), the volume (R9), the lines.
+
+### 0.122.4: the baseline is the count of the first converged solve, in every model (dup. 7, first option settled)
+
+**What there was.** `baseline="first"` in the compressed 3D model and the striated sheet: the iteration count of a
+factorisation's first solve was its baseline whether that solve converged or not (`PRECONDITIONER_RULES.md`,
+difference 1). A new factorisation whose first solve failed got the whole basis as baseline (200), 1.6 times that
+can never be exceeded, and only another failure replaced it.
+
+**What there is.** `baseline="converged"` in all three models, as the compressed 2D model always had it. The option
+stays in `KeptPreconditioner` (no model uses "first"). In the same change the options were made independent of each
+other: in 0.122.3 the object's "converged" branch still carried the 2D model's lazy, ungated replacement with it,
+which the first measurement showed (14 factorisations became 6 on a run without any failure) before it was released
+to any model.
+
+**Measured.** A 3D field ramp (the strip of `test_field_ramp_matches_the_dense_path`, 29 steps), GMRES iterations /
+factorisations / failures, "first" against "converged":
+
+| Case | first | converged |
+|---|---|---|
+| as released (basis 200) | 776 / 14 / 0 | 776 / 14 / 0 |
+| basis cut to 6 | 686 / 32 / 10 | 644 / 32 / 7 |
+| basis cut to 4 | 750 / 72 / 53 | 750 / 72 / 53 |
+| preconditioner weakened (`pc_factor` 0.3), basis 12 | 1764 / 52 / 46 | 1740 / 52 / 46 |
+
+The loss agrees with the dense run to 1.6e-10 in every row. And for the 262 unit tests of the 0.122.3 record the
+sequences of solves are unchanged, the striated sheet's forced continuations included: none of them has a new
+factorisation that fails and is then used again.
+
+**Not measured:** a production-size case with failures (KNOWN_ISSUES 0.55.3: 9 of 2800 systems on steps where Kc
+falls under the state). The rule can only matter there; nothing says it could do worse, since it differs from the
+old one exactly where the old one had no baseline worth the name.

@@ -135,3 +135,27 @@ def test_a_build_that_fails_leaves_the_old_one():
     with pytest.raises(RuntimeError):
         k.solve(2.0, broken, s.run, 200)
     assert k.P == 1 and k.key == 1.0
+
+
+def test_the_options_do_not_depend_on_each_other():
+    """0.122.4. The baseline at the first converged solve together with the cost gate and the eager replacement (the
+    compressed 3D model's rule since then): where no solve fails it is the rule with the baseline at the first solve,
+    solve for solve; and a new preconditioner whose first solve FAILS no longer gets a baseline of the whole basis,
+    which had switched the drift rule off for it."""
+    counts = [(10, True), (40, True), (40, True), (40, True), (40, True), (10, True)]
+    used = []
+    for baseline in ("first", "converged"):
+        s = Script(counts, cost=100.0, it_cost=1.0)
+        k = KeptPreconditioner(baseline=baseline, when="eager", gate=True, refresh=15)
+        drive(k, s, [1.0, 2.0, 2.0, 2.0, 2.0, 2.0])
+        used.append(s.used)
+    assert used[0] == used[1] == [1, 1, 1, 1, 1, 2]
+    counts = [(200, False), (20, True), (50, True), (20, True)]
+    s = Script(counts)
+    k = KeptPreconditioner(baseline="first", base_floor=3, when="eager", refresh=15)
+    drive(k, s, [1.0] * 4)
+    assert s.used == [1, 1, 1, 1] and k.base == 200  # 50 is not above 1.6 x 200: kept for ever
+    s = Script(counts)
+    k = KeptPreconditioner(baseline="converged", base_floor=3, when="eager", refresh=15)
+    drive(k, s, [1.0] * 4)
+    assert s.used == [1, 1, 1, 2]  # baseline 20 from the first converged solve: 50 has aged

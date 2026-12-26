@@ -4,6 +4,21 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.4 (a preconditioner whose first solve fails no longer escapes the drift rule; 3D and striated sheet)
+
+**What went wrong.** In `Model3D(compress=...)` and `StriatedSheet` on the compressed path, a NEW factorisation whose
+first GMRES solve did not converge was given that solve's count, the whole basis, as its baseline. The rule that
+retires a factorisation once a solve needs 1.6 times its baseline could then never fire for it; only another failed
+solve replaced it. Known since the inventory of 0.122.2 and listed under 0.122.3.
+
+- **Since 0.122.4** the baseline is the count of the first CONVERGED solve, as the compressed 2D model had it.
+- **Who is affected:** only runs with `stats["gmres_failures"]` above zero. Where no solve fails the rule is the same,
+  solve for solve: the 262 unit tests recorded for 0.122.3 have unchanged sequences of solves, and no result moves.
+- **Size where it applies** (a 3D ramp with the Krylov basis cut to 6 vectors to force failures): 644 GMRES iterations
+  and 7 failures against 686 and 10; the loss unchanged to 1.6e-10. Not measured on a production run with failures.
+- **Workaround for older versions:** none needed where `gmres_failures` is zero; otherwise widen the near field of
+  the preconditioner (`compress=dict(pc_factor=...)`), which is what the warning says.
+
 ## 0.122.3 (the kept preconditioner of the compressed 2D, 3D and striated solves is one object; no behaviour changes)
 
 **What changed.** The rule that keeps a factorisation across Newton iterations and time steps and replaces it when

@@ -21,11 +21,13 @@ What is deliberately NOT a criterion: the resistive term of the Jacobian. It swi
 ramp, and replacing on it bought 2 % fewer iterations for four times the factorisations (the parent repository's
 notes); in the shielded limit only the step size makes P stale. The drift rule is what catches a resistive state.
 
-The options, and whose rule each is (0.122.2):
+The options, and whose rule each is. They do not depend on each other (any combination is a rule):
 
-``baseline``    "converged": the count of the first CONVERGED solve (compressed 2D). "first": of the first solve,
-                converged or not (compressed 3D, striated sheet); a first solve that fails then leaves a baseline
-                of m iterations and the drift rule cannot fire for that P.
+``baseline``    "converged" (every model since 0.122.4): the count of the first CONVERGED solve. "first": of the
+                first solve, converged or not (compressed 3D and the striated sheet until 0.122.3). A first solve
+                that fails then leaves a baseline of the whole basis, and the drift rule cannot fire for that P:
+                on a 3D ramp with a basis cut to 6 vectors, 686 iterations and 10 failures against 644 and 7 with
+                "converged"; where no solve fails the two are the same rule, solve for solve.
 ``base_floor``  least baseline: 3 (2D and 3D with the near field), 1 (hierarchical), 0 (striated).
 ``when``        "lazy": an aged P is replaced before the NEXT system, at that system's state (compressed 2D:
                 this solve has converged, and the next state is the one worth factorising). "eager": at once, at
@@ -101,28 +103,20 @@ class KeptPreconditioner:
         y, its, ok = run(self.P, None)
         total = its
         self.used += 1
-        if self.baseline == "first":
-            if new:
-                self.base = max(its, self.base_floor)
-            else:
-                self.waste += max(its - self.base, 0) * self.it_cost
-        if ok and self.baseline == "converged":
+        set_now = self._baseline(its, ok, new)
+        if ok:
             self.good += 1
-            if self.base is None:
-                self.base = max(its, self.base_floor)
-            elif self.waste_rule:
+            if not set_now and self.base is not None:
                 extra = max(its - self.base, 0) * self.it_cost
                 self.waste += extra
-                self.tired = self.waste >= self.cost
-                self.eager_for_good = self.eager_for_good or extra >= self.cost
-            elif self._aged(its):
-                self.tired = True
-            return y, total, True
-        if ok:  # baseline "first"
-            if not new and self._aged(its) and (self.worn() if self.gate else True):
-                if self.when == "eager":
-                    self.make(key, build)
+                if self.waste_rule:
+                    aged = self.waste >= self.cost
+                    self.eager_for_good = self.eager_for_good or extra >= self.cost
                 else:
+                    aged = self._aged(its) and (self.worn() if self.gate else True)
+                if aged and self.when == "eager":
+                    self.make(key, build)
+                elif aged:
                     self.tired = True
             return y, total, True
         # not converged
@@ -132,17 +126,28 @@ class KeptPreconditioner:
             y, k, ok = run(self.P, y)
             total += k
             self.continued += int(k > 0 or not ok)
-            if not new:
-                self.base, self.used = (k if ok else m), 1
+            if not new:  # the new one's baseline is the count of the continuation: there is no whole solve with it yet
+                self.used = 1
+                self.base = (k if ok else m) if self.baseline == "first" else (max(k, self.base_floor) if ok else None)
+                self.good = int(ok)
         elif not new and (self.good > 0 or not self.retry_needs_good):
             self.make(key, build)
             y, k, ok = run(self.P, None)
             total += k
             self.used = 1
-            if self.baseline == "first":
-                self.base = max(k, self.base_floor)
-            elif ok:
-                self.good, self.base = 1, max(k, self.base_floor)
+            self._baseline(k, ok, True)
+            self.good = int(ok)
         if not ok:
             self.failed += 1
         return y, total, bool(ok)
+
+    def _baseline(self, its, ok, new):
+        """Set the baseline where this solve is the one that defines it; says whether it did."""
+        if self.baseline == "first":
+            if new:
+                self.base = max(its, self.base_floor)
+            return new
+        if ok and self.base is None:
+            self.base = max(its, self.base_floor)
+            return True
+        return False

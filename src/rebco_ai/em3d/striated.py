@@ -673,7 +673,7 @@ class StriatedSheet:
         self._pc_share = 1.0
         # the kept preconditioner with this model's rule (``linalg.precond``): retired above 60 iterations AND 1.6 times
         # its count when new, at once; a step size that moved by 20 %; after a miss GMRES goes on from its iterate
-        self._kept = KeptPreconditioner(refresh=60.0, drift=1.6, key_change=0.2, key_ratio="old/new", baseline="first", base_floor=0, when="eager", on_fail="continue")
+        self._kept = KeptPreconditioner(refresh=60.0, drift=1.6, key_change=0.2, key_ratio="old/new", baseline="converged", base_floor=0, when="eager", on_fail="continue")
         self.x_eff = np.zeros(self.Nd)
         self.Bn = np.zeros(m.Ne)
         self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0, seconds=dict(field=0.0, inductance=0.0, cells=0.0, kc=0.0, precond=0.0, factor=0.0))

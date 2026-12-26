@@ -1836,6 +1836,10 @@ against 0.96 s; the volume's frequency solves 0.02 to 0.12 s).
 same order: for 262 unit tests the sequences of GMRES iteration counts and the numbers of factorisations are those
 of 0.122.2 (`ALGORITHMS.md` section 10). The object adds a few attribute reads per linear solve.
 
+**0.122.4** (the baseline of a kept preconditioner is its first converged solve, also in 3D and the striated sheet).
+No run without GMRES failures changes (the same solves in the same order on the 262 recorded tests). With failures
+forced on a 3D ramp: 644 iterations and 7 failures against 686 and 10 (`ALGORITHMS.md` section 10).
+
 **0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
 turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
 against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s

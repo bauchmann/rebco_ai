@@ -420,8 +420,8 @@ class Model3D:
         self._scale = 0.0  # size of the terms of the residual at the current iterate (set by the Newton loops)
         self._hodlr = None
         # the kept preconditioner of the compressed path, with this model's rule (``linalg.precond``): the count of the
-        # first solve as baseline, replaced at once, and only once its extra iterations have cost a new one
-        self._kept = KeptPreconditioner(baseline="first", base_floor=3, when="eager", gate=True, on_fail="retry")
+        # first converged solve as baseline, replaced at once, and only once its extra iterations have cost a new one
+        self._kept = KeptPreconditioner(baseline="converged", base_floor=3, when="eager", gate=True, on_fail="retry")
         self.pc_coords = None  # (mesh.N, d), optional: what pc="hlu" bisects on instead of the nodes' positions (set before the first step)
         if self.compressed and self.pc == "hlu":
             # a hierarchical factorisation costs a few iterations: any drift counts, and it is replaced once the drift
