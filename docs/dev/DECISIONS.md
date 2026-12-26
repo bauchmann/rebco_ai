@@ -1302,3 +1302,38 @@ Offered: amend D44, make the names neutral before the merge, or merge and make t
    to, were left too. Any of these is made neutral on the owner's word.
 4. **No private data comes with a name.** Coefficients fitted to the dipole stay with the private data (D64,
    addendum 2026-12-24); the notes give forms and errors.
+
+## D66. No "roxie" in the numerical code tree; the project's name stays open (2026-12-26, B. Auchmann)
+On the proposal for the clean-up (`REORGANISATION.md`), which had kept `rebco_ai.roxie` as a thin folder of readers and
+pages as D61 described it: "\"roxie_ai\" shall not figure in the numerical code tree either. only in the
+post-processing bits. we may still decide to rename the entire project from rebco_ai into roxie_ai after
+consultation with CERN stakeholders". So:
+1. **The subpackage `rebco_ai.roxie` is dissolved** in the reorganisation (D60 step 2 onwards). This replaces the
+   second item of D61. What computes (the coil and magnet objects, the strand and cable descriptions, the construction
+   of a strand model) goes to the folders of its physics under neutral names.
+2. **The name ROXIE appears in post-processing only**: the ROXIE-like pages and outputs.
+3. **The project's name is not decided.** A change from `rebco_ai` to `roxie_ai` is possible after the owner has
+   consulted CERN's stakeholders; step 6 of D60 waits for that, and the reorganisation writes the package's name into
+   no new place.
+4. **A reader of ROXIE's file formats may be called after ROXIE** (the owner, the same day, after the session had
+   proposed neutral names for the readers too: "a ROXIE file-format reader can be called ROXIE, or ROXIE_classic").
+   So the name is allowed in two places: the reader of the formats and the post-processing. Chosen by the session:
+   `io/roxie.py` for the reader of `.data`, `.cadata` and `.iron`, with no method that computes in it. Nothing is
+   moved until the layout is agreed.
+
+## D67. The clean-up is agreed as proposed; no experience is lost for compactness (2026-12-26, B. Auchmann)
+On `REORGANISATION.md` and its three questions (the layout, with `conductors/` and `quench/` as new folders and `em2d`
+and `em3d` kept; whether results may move in the stepping, Newton and coupling packages, each stated with its size in
+the release that makes it; one session at a time on `master`, package by package, the using sessions on a tag): "agreed
+to all three, over time you have gathered lots of experience with Newton and gmres pre-conditioners. make sure that
+no experience is getting lost for the sake of compactness". So:
+1. **The layout and the order of `REORGANISATION.md` stand**, with D66 for the name ROXIE. The conductor interface
+   (its section 5) is still a written note to be agreed before code.
+2. **Results may move** where two rules become one, each stated with its size and its reason in `KNOWN_ISSUES.md` of
+   the release that makes it; reference values then change with that reason.
+3. **One session at a time on `master`.**
+4. **No experience is lost.** A rule that is removed leaves three things behind, and the change that removes it is
+   not complete without them (`REORGANISATION.md` section 7 has the procedure): the case it was found on, as a test of
+   the rule that replaces it; its reason and its measured numbers, in the docstring of that rule; and where the one
+   rule does worse on that case than the rule it replaces, the old behaviour stays as an option with its reason. Two
+   rules are not joined because they look alike.
