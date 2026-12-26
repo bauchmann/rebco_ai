@@ -67,6 +67,12 @@ Each line is one or more releases; every release passes the unit and the referen
 | I | **Materials, once** (package 6), with the session that owns `materials/` | yes, where two fits of one quantity differ |
 | J | Documentation (`docs/user/` by task, one page per conductor type). The project's name (D60 step 6) waits for the owner's consultation with CERN's stakeholders (D66); nothing in A to I depends on it, and nothing in them writes the package's name into a new place | no |
 
+**State of step A.** 0.121.0 moved whole modules: `quench/` (five modules), `circuits/` (one module split into
+three), `conductors/tape_cables.py`, `coils/windings.py`; the old paths warn through `rebco_ai._moved` and are tested
+(`tests/unit/test_moved_modules.py`). Still to move in A: `materials/sheet.py`, `materials/persistent.py` and `Layup`
+(with the session that owns `materials/`), and the functions that are parts of a module (`band_conductance`,
+`reduced_conductance`, `cable_projection`, `CableLaw`, `current_sharing`, `miits`, `CableEnvelope`), which go with B.
+
 A and B first, because they are safe and make the rest readable. C to F do not depend on the conductor interface and
 can start at once after A. G is the one step that needs the owner before it is built.
 

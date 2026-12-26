@@ -17,10 +17,10 @@ tape at 20 K gives the slow, hot case instead.
 import numpy as np
 
 from ..em3d import Model3D, rect_mesh
-from ..em3d.quench import Conduction
 from ..materials import thermal as HM
 from ..materials.critical_current import KcConst, KcLinearT
 from ..materials.sheet import Stabilised
+from ..quench.sheets3d import Conduction
 
 WIDTH, L_END, L_HEAT, T_RAMP, T_WAIT, T_HEAT = 4e-3, 10e-3, 8e-3, 2e-2, 2e-3, 2e-4
 T_ON = T_RAMP + T_WAIT  # the heater's start (s)

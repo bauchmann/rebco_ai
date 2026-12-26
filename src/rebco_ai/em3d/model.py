@@ -836,7 +836,7 @@ class Model3D:
         return {el["name"]: 0.5 * self._electrode_layer(el, x)[0] for el in self.electrodes if "triangles" in el}
 
     def _coupled(self, th, do_step, x_old, t, h, trapezoid):
-        """An electromagnetic step with the thermal fixed point of ``em3d.quench``. do_step() -> (x, info).
+        """An electromagnetic step with the thermal fixed point of ``quench.sheets3d``. do_step() -> (x, info).
         trapezoid: the heat of the step is the mean of the powers at its two ends (second-order steps).
         Returns x, info and whether the temperatures moved acceptably."""
         Ts = th.predict(h)
@@ -1220,7 +1220,7 @@ class Model3D:
 
     def step_net(self, x_old, B_old, B_new, dt, net, t, I_presc, I_old, z_old, x_guess=None, x_last=None, I_guess=None, z_guess=None, tol=1e-8, maxit=60,
                  flux_rate=0.0, source_flux_rate=None):  # fmt: skip
-        """``step`` with a circuit network (``em2d.circuit``: ``Diagonal``, or anything with ``free``, ``nz``
+        """``step`` with a circuit network (``circuits``: ``Diagonal``, or anything with ``free``, ``nz``
         and ``rows(t, dt, V, I, z, z_old)``) closing the circuits in ``net.free``; the others carry I_presc
         (nc,: terminals, driven electrodes, sources). I_old (nc,): the currents the rates are taken from (with
         x_old: the old state, or the combination of a BDF2 step). z: the network's own unknowns.
@@ -1642,7 +1642,7 @@ class Model3D:
 
     def terminal_currents(self, x):
         """Transport current of each terminal (A): T = -I on it. Positive along n x a, a from the rim to the terminal
-        across the strand (``em3d.mesh``): +y on ``rect_mesh``, towards +z on the cables of ``em3d.cables``."""
+        across the strand (``em3d.mesh``): +y on ``rect_mesh``, towards +z on the cables of ``conductors.tape_cables``."""
         return x[self.N :].copy()
 
     def record(self, x, t, B, books, V=None):
@@ -1707,7 +1707,7 @@ class Model3D:
         largest entry), dt_restart (the step after a breakpoint; default 1e-3 of the span to the next). With
         "bdf2" the estimate is second order (the distance to the quadratic through the last three states), with
         "euler" first order. dt_max stays a cap; dt_corner and growth are ignored. Quote the trapezoid books.
-        network: a circuit network (``em2d.circuit.Diagonal``, or anything with its interface) that closes the
+        network: a circuit network (``circuits.Diagonal``, or anything with its interface) that closes the
         circuits in ``network.free`` instead of their currents being prescribed: a voltage source, a resistor, a
         dump. The circuits are the terminals, then the electrodes that carry a current, then the sources
         (``self.circuit_names``); ``lumped_inductance`` of the model is in series with them. The currents of
@@ -1716,7 +1716,7 @@ class Model3D:
         the prescribed functions' values at t_start, and zero). Records then carry ``circuit_current`` and
         ``circuit_voltage`` (nc,), and the books ``Wnet``, ``Wnettr``: the work of the network on all
         circuits, sum I_c V_c dt (rectangle and trapezoid).
-        thermal: an ``em3d.quench.Conduction``: the temperature is stepped with the currents and fed back into
+        thermal: an ``quench.sheets3d.Conduction``: the temperature is stepped with the currents and fed back into
         the laws. Records then carry ``temperature`` (per triangle), ``temperature_volume`` (per tetrahedron)
         and ``temperature_nodes`` (the heat model's); ``self.thermal.energy`` is the heat book. With
         ``T_stop`` set the run ends when an element reaches it (``self.stopped``).

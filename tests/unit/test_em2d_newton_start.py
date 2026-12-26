@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 from rebco_ai.benchmarks import hts14
+from rebco_ai.circuits import TurnLadder, turn_contact_resistance
 from rebco_ai.em2d import Model2D, Sheet
-from rebco_ai.em2d.circuit import TurnLadder, turn_contact_resistance
 from rebco_ai.kernels import log2d
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import PowerLaw

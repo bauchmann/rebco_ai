@@ -25,8 +25,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.circuits import Diagonal
 from rebco_ai.em2d import MU0, Model2D, Sheet
-from rebco_ai.em2d.circuit import Diagonal
 from rebco_ai.em2d.iron import (
     Iron,
     IronAxisymmetric,

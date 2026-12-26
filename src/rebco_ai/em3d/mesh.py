@@ -12,7 +12,7 @@ each triangle. div K = 0 by construction; no current crosses a boundary edge if 
                                    strip): the transport current I, which is prescribed, is T = -I on it.
                                    A POSITIVE current then runs along n x a, a pointing across the strip
                                    from the rim to the terminal: +y on ``rect_mesh``, towards +z along
-                                   every strand of ``em3d.cables`` (0.119.0, D58; T = +I and the other way
+                                   every strand of ``conductors.tape_cables`` (0.119.0, D58; T = +I and the other way
                                    up to 0.118.0).
     joined strands   ``parallel`` lists groups of terminals whose strands are joined at both ends of an
                      endless cable: they share the voltage per period, and only the sum of their currents is
@@ -223,7 +223,7 @@ class SurfaceMesh:
             rr, cc, vv = [*rr, lp, last], [*cc, np.full(len(lp), c), np.full(len(last), c)], [*vv, -np.ones(len(lp)), np.ones(len(last))]
         # A strand's current I is T = -I on its loop (0.119.0, D58): with K = grad T x n a POSITIVE current then runs
         # along n x a, a pointing across the strand from its rim to its loop, which is +y on ``rect_mesh`` and along
-        # ``direction`` (towards +z) on every cable of ``em3d.cables``. Until 0.118.0 T = +I: the other way.
+        # ``direction`` (towards +z) on every cable of ``conductors.tape_cables``. Until 0.118.0 T = +I: the other way.
         for j, lp in enumerate(self.terminals):
             rr, cc, vv = [*rr, lp], [*cc, np.full(len(lp), self.nfree + j)], [*vv, -np.ones(len(lp))]
         Qrep = sp.csr_matrix((np.concatenate(vv), (np.concatenate(rr).astype(int), np.concatenate(cc).astype(int))), shape=(self.N, self.ndof))

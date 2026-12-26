@@ -7,7 +7,7 @@ import pytest
 import scipy.linalg as sla
 from scipy.special import ellipe, ellipk
 
-from rebco_ai.em2d.circuit import Diagonal
+from rebco_ai.circuits import Diagonal
 from rebco_ai.em3d import Model3D, annulus_mesh, rect_mesh
 from rebco_ai.em3d.volume import TetMesh, box_tets
 from rebco_ai.kernels.segments import circular_loop, inductance_matrix, mutual_inductance, self_inductance

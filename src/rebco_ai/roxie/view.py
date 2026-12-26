@@ -211,7 +211,7 @@ def _ground(quench, states, order=None):
 
 def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=(0.0, 0.0), max_frames=160, shares=(1, 3, 5), miits_fields=5, order=None):
     """Write the page for a transient: ``model`` of ``RoxieCoil.dynamics`` or ``RoxieMagnet.dynamics`` and the states
-    it stepped through, or an ``em2d.strand_quench.StrandQuench`` and its states. Returns the path.
+    it stepped through, or an ``quench.strands.StrandQuench`` and its states. Returns the path.
     With a ``circuits.Network`` the page also has the circuit that ran (every element with its current, every node with
     its potential, the switches' and diodes' states, at the time shown) and their curves; with a quench model the
     cables' temperatures and Joule heat on the cross-section and the hot spot, the quench resistance and voltage, the
@@ -234,7 +234,7 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
 
     from .. import __version__
 
-    quench = model if hasattr(model, "sd") else None  # an ``em2d.strand_quench.StrandQuench``: its strand model, and more to show
+    quench = model if hasattr(model, "sd") else None  # an ``quench.strands.StrandQuench``: its strand model, and more to show
     ground = _ground(quench, states, order) if quench is not None and getattr(quench.sd, "net", None) is not None else None  # needs every step
     if len(states) > max_frames:
         keep = np.unique(np.linspace(0, len(states) - 1, max_frames).round().astype(int))
@@ -419,7 +419,7 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
     if circuit is not None:
         data["circuit"] = circuit
     if quench is not None:  # the classical hot-spot curves: temperature against the MIITs, from no field to the peak field
-        from ..em2d.strand_quench import miits
+        from ..quench.strands import miits
 
         Tm = np.geomspace(quench.T0, 400.0, 80)
         Bpk = max(float(np.hypot(s["B"][:, 0], s["B"][:, 1]).max()) for s in states)
@@ -437,7 +437,7 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
 
 def write_quench_3d_viewer(model, states, path, title=None, max_frames=120, points=200):
     """Write the page that shows a quench model along the magnet in three dimensions: ``model`` an
-    ``em2d.strand_quench_z.QuenchAlong`` or its reduced form ``QuenchFronts``, and the states it stepped through.
+    ``quench.along.QuenchAlong`` or its reduced form ``QuenchFronts``, and the states it stepped through.
     Returns the path.
 
     Every half-turn of the heat model is a bar with the cable's cross-section, coloured by its temperature along z

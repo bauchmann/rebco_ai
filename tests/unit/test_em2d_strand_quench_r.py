@@ -1,4 +1,4 @@
-"""The reduced quench model along the magnet: fronts tracked on a fixed coarse mesh (em2d.strand_quench_r)."""
+"""The reduced quench model along the magnet: fronts tracked on a fixed coarse mesh (quench.fronts)."""
 
 import warnings
 from pathlib import Path
@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 
 from rebco_ai.circuits import Network, R, Winding
-from rebco_ai.em2d.strand_quench_r import QuenchFronts
-from rebco_ai.em2d.strand_quench_z import QuenchAlong
+from rebco_ai.quench.along import QuenchAlong
+from rebco_ai.quench.fronts import QuenchFronts
 from rebco_ai.roxie import read_coil
 
 DATA = Path(__file__).parent / "data" / "roxie"

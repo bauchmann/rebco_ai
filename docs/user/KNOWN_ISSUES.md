@@ -4,6 +4,36 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.121.0 (modules moved: `quench`, `circuits`, `conductors`, `coils.windings`; old paths warn until 0.123.0)
+
+**What this release is.** The first file moves of the reorganisation into one code (DECISIONS D60 step 2, D66, D67;
+the plan is `../dev/REORGANISATION.md`). No line of a solver is changed and no result moves: the unit and the
+reference tests pass with their values and tolerances as they were.
+
+| Old path | New path |
+|---|---|
+| `rebco_ai.em2d.quench` | `rebco_ai.quench.sheets2d` |
+| `rebco_ai.em3d.quench` | `rebco_ai.quench.sheets3d` |
+| `rebco_ai.em2d.strand_quench` | `rebco_ai.quench.strands` |
+| `rebco_ai.em2d.strand_quench_z` | `rebco_ai.quench.along` |
+| `rebco_ai.em2d.strand_quench_r` | `rebco_ai.quench.fronts` |
+| `rebco_ai.em2d.circuit` | `rebco_ai.circuits` |
+| `rebco_ai.em3d.cables` | `rebco_ai.conductors.tape_cables` |
+| `rebco_ai.em3d.windings` | `rebco_ai.coils.windings` |
+
+- **The old paths still import, with a `MovedWarning`** (a `FutureWarning`, shown without any setting) that names the
+  new path, until 0.123.0. The module handed out is the new one itself, so a class is the same class under both
+  names and `isinstance` holds across them. The warning comes once per process and old path. Workaround for a script
+  that must run on 0.120.0 and 0.121.0: keep the old import; it works on both.
+- **`rebco_ai.circuits` is a package of three modules** (`network`, `protection`, `ladder`). Every name is imported
+  from `rebco_ai.circuits` as before, with no warning. A script that imported the FILE by its path
+  (`rebco_ai/circuits.py`) finds a folder.
+- **Entries below this one use the paths of their time.** The table above translates them.
+- **Not moved yet:** the sheet laws and the filaments' magnetisation (`materials.sheet`, `materials.persistent`), the
+  layup average, the strand and cable descriptions that sit in `roxie.read` and `em2d.strands`, and the `roxie`
+  folder itself, which D66 dissolves (the reader to `io/roxie.py`, the pages to `post/`). These follow in the next
+  releases, each with the same warning on its old path.
+
 ## 0.120.0 (the low-temperature branch is merged: strands, ROXIE input, quench in the cross-section and along the magnet)
 
 **What this release is.** Step 0 of the reorganisation into one code (DECISIONS D60): the low-temperature branch

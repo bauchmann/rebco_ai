@@ -1,4 +1,4 @@
-"""Circuits with free currents (``Model2D.step_net``, ``step_circ``, ``run_circuit``, ``em2d.circuit``): against
+"""Circuits with free currents (``Model2D.step_net``, ``step_circ``, ``run_circuit``, ``circuits``): against
 the old code (tests/unit/data/em2d_circuit_reference.json, old-code commit 291f50c) and, independently of it,
 against L-R networks the tests assemble themselves, the network's own Jacobians, and the energy books.
 
@@ -15,8 +15,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.circuits import Diagonal, DiodeString, TurnLadder, turn_contact_resistance
 from rebco_ai.em2d import MU0, Model2D, Sheet
-from rebco_ai.em2d.circuit import Diagonal, DiodeString, TurnLadder, turn_contact_resistance
 from rebco_ai.kernels import log2d, ring
 from rebco_ai.materials.critical_current import KcConst, KcKim
 from rebco_ai.materials.sheet import Ohmic, PowerLaw

@@ -7,7 +7,7 @@ import pytest
 from scipy.optimize import brentq
 from scipy.special import binom, eval_legendre
 
-from rebco_ai.em2d.circuit import Diagonal
+from rebco_ai.circuits import Diagonal
 from rebco_ai.em3d import Model3D, annulus_mesh, rect_mesh
 from rebco_ai.em3d.iron import MU0, Iron3D, halbach_remanence
 from rebco_ai.em3d.volume import annulus_tets, box_tets, delaunay_ball

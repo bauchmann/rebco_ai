@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from rebco_ai.em2d.circuit import Diagonal
+from rebco_ai.circuits import Diagonal
 from rebco_ai.em3d import Model3D, rect_mesh
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import Ohmic, PowerLaw

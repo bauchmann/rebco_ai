@@ -1,4 +1,4 @@
-"""A quench that travels along the magnet (``em2d.strand_quench_z.QuenchAlong``): the cross-section's quench model with
+"""A quench that travels along the magnet (``quench.along.QuenchAlong``): the cross-section's quench model with
 every node of its heat model a line along z on an h-p mesh of its own."""
 
 import warnings
@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 
 from rebco_ai.circuits import Network, R, Winding
-from rebco_ai.em2d.strand_quench import StrandQuench
-from rebco_ai.em2d.strand_quench_z import QuenchAlong
+from rebco_ai.quench.along import QuenchAlong
+from rebco_ai.quench.strands import StrandQuench
 from rebco_ai.roxie import read_coil
 
 DATA = Path(__file__).parent / "data" / "roxie"

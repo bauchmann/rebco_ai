@@ -1,6 +1,6 @@
-"""The networks of the sheet models. They live in ``rebco_ai.circuits`` since 2026-12-19, with the networks of nodes and
-elements; this module keeps the old names importable."""
+"""Moved to ``rebco_ai.circuits`` in 0.121.0 (DECISIONS D60, D67). This path imports that module, with a warning, until
+0.123.0."""
 
-from ..circuits import Diagonal, DiodeString, TurnLadder, turn_contact_resistance
+from .._moved import moved
 
-__all__ = ["Diagonal", "DiodeString", "TurnLadder", "turn_contact_resistance"]
+moved(__name__, "rebco_ai.circuits", "0.121.0", "0.123.0")

@@ -124,7 +124,7 @@ def test_quench_page_with_its_circuit(tmp_path):
     import warnings
 
     from rebco_ai.circuits import energy_extraction
-    from rebco_ai.em2d.strand_quench import StrandQuench
+    from rebco_ai.quench.strands import StrandQuench
     from rebco_ai.roxie import read_coil, write_transient_viewer
 
     with warnings.catch_warnings():

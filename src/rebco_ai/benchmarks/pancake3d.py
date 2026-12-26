@@ -44,12 +44,12 @@ template and does not honour it), so the like-for-like case is ``build(defect=0.
 
 import numpy as np
 
+from ..coils.windings import cylinder, spiral_winding
 from ..em3d import Model3D, join_meshes
-from ..em3d.quench import Conduction
-from ..em3d.windings import cylinder, spiral_winding
 from ..materials import thermal as HM
 from ..materials.provenance import Documented, Source
 from ..materials.sheet import Stabilised
+from ..quench.sheets3d import Conduction
 from ..thermal import Block, Interface, face_face
 
 SOURCE = ("S. Atalay et al., Supercond. Sci. Technol. 37 (2024) 065005, doi:10.1088/1361-6668/ad3f83; input of "
@@ -222,7 +222,7 @@ def currents(t):
 
 
 def heat(model, info, n_ext=8, T_terminal=T_START, **kw):
-    """The heat model and its coupling (``em3d.quench.Conduction``): the windings as shells of the homogenised
+    """The heat model and its coupling (``quench.sheets3d.Conduction``): the windings as shells of the homogenised
     tape, 10 um of stainless steel between the wraps, and the three terminals as copper tubes of 1 mm joined to
     the facing turn through the terminal's contact layer and half their own thickness. 'in' and 'out' run 22 mm
     beyond their pancake and are held at ``T_terminal`` at that end only, as FiQuS does; 'mid' is not cooled.

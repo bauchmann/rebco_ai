@@ -18,8 +18,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.circuits import Diagonal
 from rebco_ai.em2d import Model2D, Sheet
-from rebco_ai.em2d.circuit import Diagonal
 from rebco_ai.em3d import MU0, Model3D, SurfaceMesh, annulus_mesh, join_meshes, operators, rect_mesh
 from rebco_ai.linalg.hmat_point import mirror_images, periodic_images
 from rebco_ai.materials.critical_current import KcConst, KcKim

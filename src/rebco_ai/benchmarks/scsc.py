@@ -113,8 +113,8 @@ def build(cf=4, ns=48, groove_resistance=GROOVE_SHEET_RESISTANCE, images=3, comp
     calibrated on the sample without bridges unless given.
     Returns the model and the mesh's info (losses per metre are per period / ``info["period"]``; with bridges
     also ``bridge_interval``)."""
+    from ..conductors.tape_cables import helical_tapes
     from ..em3d import Model3D
-    from ..em3d.cables import helical_tapes
     from ..linalg.hmat_point import periodic_images
     from ..materials.critical_current import KcConst
     from ..materials.sheet import Ohmic, PowerLaw

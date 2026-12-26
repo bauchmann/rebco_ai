@@ -15,13 +15,13 @@ import numpy as np
 import pytest
 
 from rebco_ai.benchmarks import hts14
+from rebco_ai.circuits import Diagonal, TurnLadder, turn_contact_resistance
 from rebco_ai.em2d import Model2D, Sheet
-from rebco_ai.em2d.circuit import Diagonal, TurnLadder, turn_contact_resistance
-from rebco_ai.em2d.quench import Adiabatic
 from rebco_ai.kernels import log2d
 from rebco_ai.materials import thermal
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import Ohmic, PowerLaw
+from rebco_ai.quench.sheets2d import Adiabatic
 from rebco_ai.report import RunReport
 
 W, NT = 4e-3, 5
@@ -247,8 +247,8 @@ def test_the_conduction_variant_takes_the_same_source():
     """A copper strip at constant current with the heat-conduction model (nothing to conduct to): what the heat
     model receives over the run is the trapezoid book of the loss, as in the adiabatic variant. The heat
     model's own time integration stays implicit Euler."""
-    from rebco_ai.em2d.quench import Conduction
     from rebco_ai.materials.sheet import OhmicT
+    from rebco_ai.quench.sheets2d import Conduction
     from rebco_ai.thermal import Block, HeatModel, mesh
 
     w, tcu, T0, ne = 4e-3, 20e-6, 20.0, 6

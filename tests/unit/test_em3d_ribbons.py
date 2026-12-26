@@ -1,4 +1,4 @@
-"""Cables of flat strands (``em3d.cables``: ``stack_cable``, ``roebel_paths``, ``roebel_cable``, ``ribbon_strands``):
+"""Cables of flat strands (``conductors.tape_cables``: ``stack_cable``, ``roebel_paths``, ``roebel_cable``, ``ribbon_strands``):
 the meshes against the research code's (``data/make_em3d_ribbon_reference.py``), and what transposition is for:
 strands joined at the ends of a stack carry circulating currents in a field parallel to their faces, those of a
 Roebel cable do not."""
@@ -9,8 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rebco_ai.em3d import Model3D
-from rebco_ai.em3d.cables import (
+from rebco_ai.conductors.tape_cables import (
     crossover_length,
     ribbon_strands,
     roebel_cable,
@@ -19,6 +18,7 @@ from rebco_ai.em3d.cables import (
     t2_cable,
     t2_paths,
 )
+from rebco_ai.em3d import Model3D
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.sheet import Ohmic
 

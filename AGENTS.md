@@ -9,7 +9,7 @@ map. It is checked by a test (`tests/unit/test_docs_examples.py`): the two examp
 
 ## What it is, and what it is not
 
-`rebco_ai` (0.120.0) computes screening currents, coupling currents, AC loss, field quality and heat transport in
+`rebco_ai` (0.121.0) computes screening currents, coupling currents, AC loss, field quality and heat transport in
 REBCO tapes, cables and magnets. Tapes are thin sheets (a stream function on a line in 2D, on a triangulated
 surface in 3D); the air is never meshed. Python, with compiled kernels (numba). SI units throughout.
 
@@ -24,13 +24,13 @@ surface in 3D); the air is never meshed. Python, with compiled kernels (numba). 
 The repository is public; no CERN account, no Kerberos and no VPN are needed.
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.120.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.121.0"
 ```
 
 The same code, with the same tags, is mirrored at https://github.com/bauchmann/rebco_ai for use outside CERN:
 
 ```bash
-pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.120.0"
+pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.121.0"
 ```
 
 The mirror is one-way: nothing is committed there and no pipeline runs there. Issues and merge requests go to
@@ -177,14 +177,14 @@ says whether something exists at all, with the test behind each entry.
 | a yoke, permanent magnets (2D) | Iron; Permanent magnets | `em2d.iron.Iron`, `IronMesh`, `materials.bh.BHCurve`; a driver: `examples/pancake_in_iron_report.py` |
 | the field of a coil with prescribed currents, with iron | A coil as a source | `Model2D(source_only=True)`, `uniform_state`, `field_at` |
 | the field and its derivatives at points | The field and its derivatives to order 8 | `field_at`, `field_derivatives` (many points of an axisymmetric model are taken in clusters: fast on lines and grids); an axisymmetric model at 3D points: `field_derivatives_3d`; another frame: `.rotated(Q)` |
-| a discharge, a no-insulation winding, a circuit | Circuits with free currents | `Model2D.run_circuit`, `em2d.circuit` |
+| a discharge, a no-insulation winding, a circuit | Circuits with free currents | `Model2D.run_circuit`, `circuits` |
 | a finite tape, a plate, a coil end in 3D | 3D: thin sheets | `em3d.Model3D`, `rect_mesh`, `SurfaceMesh` |
-| a cable (stack, Roebel, CORC-like, striated) | 3D: thin sheets (cables) | `em3d.cables` |
+| a cable (stack, Roebel, CORC-like, striated) | 3D: thin sheets (cables) | `conductors.tape_cables` |
 | coupling time constants | Coupling time constants | `em3d.ac` |
 | eddy currents in bulk metal | Eddy currents in a volume conductor | `em3d.volume.VolumeModel` |
 | a yoke or magnets in 3D | Iron and permanent magnets in 3D | `em3d.iron.Iron3D` |
 | iron in plates or rods with flux not along them (a laminated or slotted yoke, a calorimeter) | Iron; Iron and permanent magnets in 3D | `materials.bh.LaminatedBH`, `AnisotropicBH.rods`, as the law of `Iron` or `Iron3D`; KNOWN_ISSUES 0.115.0 |
-| heat conduction, quench, hot spot | Heat conduction in 2D; Quench | `thermal`, `em2d.quench`, `em3d.quench` |
+| heat conduction, quench, hot spot | Heat conduction in 2D; Quench | `thermal`, `quench.sheets2d`, `quench.sheets3d` |
 | a cos-theta coil's field and harmonics, Nb-Ti or Nb3Sn Jc | A cos-theta coil cross-section | `coils`, `materials.lts` |
 | a magnet that exists as a ROXIE input file | A coil from a ROXIE file | `roxie.read_coil`, `RoxieCoil.with_iron` |
 | a critical-current law for a tape | Materials; Raw or self-field corrected | `materials.senatore`, `pracht`, `critical_current`, `sheet` |
@@ -243,7 +243,7 @@ The docstrings are the reference for what this page leaves out: `help(Model2D)`,
 
 - `em3d.striated` (a striated tape as an anisotropic sheet without meshing its filaments) is experimental:
   a class beside `Model3D`, no run report, weak for a transport current without an applied field. Mesh the
-  filaments (`em3d.cables`) for a result to quote.
+  filaments (`conductors.tape_cables`) for a result to quote.
 - Planned, not available: homogenised cable models, conductor statistics, SuperPower fits. `CAPABILITIES.md`
   marks each.
 

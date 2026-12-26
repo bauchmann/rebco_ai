@@ -4,7 +4,7 @@ the quench models.
 Not a magnet and not a conductor: a generic case, made to be cheap and to have every piece of a quench in a
 winding with turn-to-turn contact in it (DECISIONS D46, docs/dev/QUENCH_YARDSTICK.md).
 
-  * one spiral racetrack pancake (``em3d.windings.racetrack_winding``): inner radius 20 mm, straights of 60 mm,
+  * one spiral racetrack pancake (``coils.windings.racetrack_winding``): inner radius 20 mm, straights of 60 mm,
     12 turns of a tape 4 mm x 100 um, 10 um between the wraps; 3 m of tape, a winding 1.3 mm thick;
   * the tape: 10 um of copper (RRR 50) and 90 um of Hastelloy share the heat; a power law (n = 25) in parallel
     with the copper (``materials.sheet.Stabilised``); the critical current a Kim law in the field of the coil
@@ -39,12 +39,12 @@ that is above ``T_FRONT``.
 
 import numpy as np
 
+from ..coils.windings import racetrack_winding
 from ..em3d import Model3D
-from ..em3d.quench import Conduction
-from ..em3d.windings import racetrack_winding
 from ..materials import thermal as HM
 from ..materials.critical_current import KcKim, KcLinearT
 from ..materials.sheet import Stabilised
+from ..quench.sheets3d import Conduction
 
 GEOMETRY = dict(r_in=20e-3, straight=60e-3, t_tape=100e-6, t_contact=10e-6, height=4e-3, turns=12)
 T_CU, T_HASTELLOY, RRR = 10e-6, 90e-6, 50.0
@@ -118,7 +118,7 @@ def heater_window(refine, turns=None):
 
 
 def heat(model, info, energy=HEATER_ENERGY, heat_n=None, heat_refine=None, **kw):
-    """The heat model (``em3d.quench.Conduction.on_model``): the tape as a shell of copper and Hastelloy, the layer
+    """The heat model (``quench.sheets3d.Conduction.on_model``): the tape as a shell of copper and Hastelloy, the layer
     between the wraps as 10 um of stainless steel, nothing cooled; the heater as a load spread uniformly over the
     heater's triangles from ``T_OPEN`` for ``T_HEATER``.
     heat_n: None, the heat on the current model's own triangles; or (n_arc, n_straight, n_z), a heat mesh of

@@ -1,4 +1,4 @@
-"""Heat conduction coupled to the 3D current model (``em3d.quench.Conduction``, ``Model3D.run(thermal=)``).
+"""Heat conduction coupled to the 3D current model (``quench.sheets3d.Conduction``, ``Model3D.run(thermal=)``).
 
 What is checked: that the books chain (the loss of the sheets, of the contacts and of the volume conductor is,
 step by step, the heat that the thermal model receives, and what it receives is what it stores), the two
@@ -13,12 +13,12 @@ import pytest
 import scipy.sparse.linalg as spla
 
 from rebco_ai.em3d import Model3D, rect_mesh
-from rebco_ai.em3d.quench import Conduction
 from rebco_ai.em3d.volume import TetMesh, box_tets
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials import thermal as HM
 from rebco_ai.materials.critical_current import KcConst, KcLinearT
 from rebco_ai.materials.sheet import Ohmic, Stabilised
+from rebco_ai.quench.sheets3d import Conduction
 from rebco_ai.report import RunReport
 from rebco_ai.thermal import Block, HeatModel
 
@@ -111,7 +111,7 @@ def test_transfer_between_the_electromagnetic_mesh_and_a_heat_mesh_of_its_own():
     one, so a load is conserved to round-off; a temperature that is linear on the surface is carried to the
     triangles' centroids exactly; the field's mean over a heat element of a constant is the constant; and a
     heat mesh that covers only part of the surface is refused."""
-    from rebco_ai.em3d.quench import mesh_transfer
+    from rebco_ai.quench.sheets3d import mesh_transfer
 
     em = rect_mesh(np.linspace(0, 1e-2, 6), np.linspace(0, 3e-2, 8))
     he = rect_mesh(np.linspace(0, 1e-2, 5), np.linspace(0, 3e-2, 14))

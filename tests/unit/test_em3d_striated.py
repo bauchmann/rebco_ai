@@ -300,7 +300,7 @@ def test_helical_tapes_report_where_a_triangle_sits_across_its_tape():
     """``helical_tapes`` gives per triangle the middle and the width of its column across the tape (0.77.0), which
     ``cells_across`` needs. Checked against the geometry: the distance of the centroid from the tape's centre
     line, measured along the surface across the tape, for a tape of one "filament" (an unstriated sheet)."""
-    from rebco_ai.em3d.cables import helical_tapes
+    from rebco_ai.conductors.tape_cables import helical_tapes
 
     R, pitch, W = 1.5e-3, 9.48e-3, 2e-3
     mesh, info = helical_tapes(R=R, pitch=pitch, ntape=3, nfil=1, wf=W, wg=0.0, cf=5, ns=24)
@@ -320,7 +320,7 @@ def test_columns_graded_towards_the_edges_of_a_tape():
     interior ones are narrower than the next; symmetric, increasing, from edge to edge. ``helical_tapes(columns=)``
     makes the macro mesh with them (one material only) and reports each triangle's column, which ``cells_across``
     turns into cells: the outermost column lies in the edge filament alone (mix 0.5)."""
-    from rebco_ai.em3d.cables import helical_layers, helical_tapes
+    from rebco_ai.conductors.tape_cables import helical_layers, helical_tapes
     from rebco_ai.em3d.striated import cells_across, edge_columns
 
     wf, g = 184e-6, 17.23e-6
@@ -370,7 +370,7 @@ def test_columns_narrower_than_a_filament_are_driven_as_one_filament():
     tape in a field the loss is 7 % low (the next test). Until 0.114.1 this test had 8 elements per turn: there
     the filament direction snapped to the diagonal on 32 of the 288 thin triangles, which the sheet now warns
     of, and which made the held current 20 times too lossy."""
-    from rebco_ai.em3d.cables import helical_layers
+    from rebco_ai.conductors.tape_cables import helical_layers
     from rebco_ai.em3d.striated import cells_across, edge_columns, filament_groups
 
     nfil, wf, wg, kc, n = 5, 0.392e-3, 10e-6, 2e4, 25.0
@@ -496,7 +496,7 @@ def test_a_groups_current_may_change_along_the_tape():
 def test_helical_layers_report_across_as_helical_tapes_does():
     """Several layers in one cell, joined at the ends (the cable project's case D): ``across`` and
     ``across_width`` per triangle in the order of the mesh's triangles, which ``joined`` does not change."""
-    from rebco_ai.em3d.cables import helical_layers
+    from rebco_ai.conductors.tape_cables import helical_layers
     from rebco_ai.em3d.striated import cells_across
 
     W = 5 * 0.392e-3 + 4 * 10e-6
@@ -555,7 +555,7 @@ def test_filament_direction_follows_the_mesh_lines_on_a_helix():
     the grooves' resistance, which with a transport current is a large loss; with the direction of
     the mesh line (``filament_direction``, the default of ``StriatedSheet`` now) none does (1e-12). On a straight
     tape the two are the same direction."""
-    from rebco_ai.em3d.cables import helical_tapes
+    from rebco_ai.conductors.tape_cables import helical_tapes
     from rebco_ai.em3d.striated import filament_direction
 
     W = 2e-3
@@ -621,7 +621,7 @@ def test_transport_current_up_to_saturation_starts_from_the_tangent_prediction()
     0.36 Ic. This is the stall the cable project met on a cable of 132 tapes (0.95.0 to 0.112.1). Now 2 to 5
     iterations a step and one linear solve for the prediction, through saturation; the loss of the first five
     steps is the old one (4.2112e-6 J)."""
-    from rebco_ai.em3d.cables import helical_layers
+    from rebco_ai.conductors.tape_cables import helical_layers
     from rebco_ai.em3d.striated import cells_across
 
     nfil, wf, wg, kc, n = 5, 0.392e-3, 10e-6, 2e4, 30.0

@@ -1,11 +1,11 @@
-"""Spiral windings as sheets (``em3d.windings``), electrodes that touch triangles through a layer (a terminal
+"""Spiral windings as sheets (``coils.windings``), electrodes that touch triangles through a layer (a terminal
 over a whole turn), and the symmetric factorisation of the preconditioner that wound stacks need."""
 
 import numpy as np
 import pytest
 
+from rebco_ai.coils.windings import cylinder, spiral_winding, turn_coordinate
 from rebco_ai.em3d import Model3D, mortar, rect_mesh
-from rebco_ai.em3d.windings import cylinder, spiral_winding, turn_coordinate
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
@@ -42,7 +42,7 @@ def test_racetrack_winding_geometry():
     pitch apart all the way round (the contact of the sheet with itself has the area of the surface half-way
     between two turns: tape length of all turns but one, times the height; -3e-3 from the facets of the arcs),
     the straights are straight and along x, and the triangles keep one orientation."""
-    from rebco_ai.em3d.windings import racetrack_winding
+    from rebco_ai.coils.windings import racetrack_winding
 
     r_in, pitch, turns, h = 5e-3, 130e-6, 4, 4e-3
     sp, _ = spiral_winding(r_in, pitch, turns, h, 24, 3, z0=1e-3, theta0=0.5 * np.pi)

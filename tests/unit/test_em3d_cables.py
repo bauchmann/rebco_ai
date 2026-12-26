@@ -1,4 +1,4 @@
-"""Helical cable meshes (``em3d.cables``) and the endless cable in a transverse AC field.
+"""Helical cable meshes (``conductors.tape_cables``) and the endless cable in a transverse AC field.
 
 Reference: the research code (``striation/cable_mesh.scsc_cable`` on ``surfT_img.Problem`` + ``run_waveform``,
 periodic images), a small cable of three striated tapes with ohmic grooves on a round and on an oblong core;
@@ -13,8 +13,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.tape_cables import helical_tapes, stadium
 from rebco_ai.em3d import MU0, Model3D
-from rebco_ai.em3d.cables import helical_tapes, stadium
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.materials.sheet import Ohmic, PowerLaw
@@ -91,7 +91,7 @@ def test_meander_tapes_against_the_research_code():
     rounding, and the filaments are its superconducting triangles. Then what the research code did not have: the
     regions told apart (filament, groove, edge strip), the direction along the meander, and one period of an
     endless tape with its seam."""
-    from rebco_ai.em3d.cables import meander_pair, meander_tape
+    from rebco_ai.conductors.tape_cables import meander_pair, meander_tape
 
     ref = json.loads((Path(__file__).parent / "data" / "em3d_meander_reference.json").read_text())
     for name, r in ref.items():
@@ -135,7 +135,7 @@ def test_endless_meander_pair_with_a_contact():
     in contact face to face, a field ramp parallel to the faces with a shared transport current: the model builds
     and runs with periodic images; the two strand currents add up to the transport current and differ by the
     current that the parallel field drives round the loop of the two tapes; the contact changes the loss."""
-    from rebco_ai.em3d.cables import meander_pair
+    from rebco_ai.conductors.tape_cables import meander_pair
 
     w, pitch = 4e-3, 8e-3
     laws = {r: (PowerLaw(KcConst(2e4), n=25.0) if r % 3 == 0 else Ohmic(2e-3)) for r in range(6)}
@@ -160,7 +160,7 @@ def test_regions_per_tape_and_per_layer_of_helical_cables():
     grooves), so that no contact between two tapes or two layers of a striated cable could be named (the cable
     project's finding, 2026-11-28). ``regions="tape"`` / ``"layer"`` number them per tape or per layer; a contact
     between the two layers of a small cable then builds and runs."""
-    from rebco_ai.em3d.cables import helical_layers
+    from rebco_ai.conductors.tape_cables import helical_layers
 
     mesh, info = helical_tapes(2e-3, 10e-3, 3, 2, 0.8e-3, 0.1e-3, cf=2, cg=1, ns=8, regions="tape")
     assert np.array_equal(np.unique(mesh.region), np.arange(6)) and np.array_equal(mesh.region // 2, info["tape_of_tri"])

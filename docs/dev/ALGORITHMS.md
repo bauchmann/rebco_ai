@@ -17,9 +17,9 @@ of the source for `splu`, `lu_factor`, `solve`, `inv`, `gmres`, `fgmres`, `facto
 Nothing was run. The low-temperature rows are the low-temperature session's reading of its own modules, taken over
 and not read again here.
 
-Modules with no algorithm of these kinds: `em2d/circuit.py`, `em2d/_assemble.py`, `em2d/compressed.py` (builds, does
+Modules with no algorithm of these kinds: `circuits/ladder.py`, `em2d/_assemble.py`, `em2d/compressed.py` (builds, does
 not solve), `thermal/interface.py`, `em3d/reduced.py`, `em3d/compressed.py`, `em3d/normal_field.py`, `em3d/mortar.py`,
-`em3d/cables.py`, `em3d/windings.py`, `em3d/mesh.py`, `em3d/operators.py`, `em3d/field*.py`, `em3d/iron_bem.py`,
+`conductors/tape_cables.py`, `coils/windings.py`, `em3d/mesh.py`, `em3d/operators.py`, `em3d/field*.py`, `em3d/iron_bem.py`,
 `kernels/`, `materials/`.
 
 ---
@@ -71,7 +71,7 @@ not solve), `thermal/interface.py`, `em3d/reduced.py`, `em3d/compressed.py`, `em
 | N16 | (LTS) Heat step that failed: explicit-source sub-steps limited to 0.5 K + 5 % | `StrandQuench._heat` | the onset of a quench, where "the implicit balance has no solution near the old state" | `Lines` handles the same by its step control |
 | N17 | (LTS) Network with the strands: diodes' states fixed in a step, the step repeated until they agree (BDF2). With the sheets (`NetworkRows`): diodes switch inside Newton, backward Euler only | `circuits.Network.solve_with`, `NetworkRows` | a circuit with switches, diodes, capacitors | two answers to one question: a sheet run with BDF2 is first order in its network |
 | N18 | (LTS) Newton with one kept factorisation as preconditioner, on a space that changes; h-p adaptivity from a reference solution | `thermal.lines.Lines` | quench along the magnet | — |
-| N19 | (LTS) Fronts tracked and moved explicitly with a calibrated speed; hot spot by the midpoint rule in 8 sub-steps | `em2d.strand_quench_r.QuenchFronts` | whole magnets, after calibration on short runs of `QuenchAlong` | about 20 times faster on a whole dipole |
+| N19 | (LTS) Fronts tracked and moved explicitly with a calibrated speed; hot spot by the midpoint rule in 8 sub-steps | `quench.fronts.QuenchFronts` | whole magnets, after calibration on short runs of `QuenchAlong` | about 20 times faster on a whole dipole |
 | K1 | Kc(B) inside Newton with its Jacobian term by finite differences | `Model2D` (`jc_newton=True`, default) | a law depends on B | — |
 | K2 | Kc(B) inside Newton WITHOUT its Jacobian term; falls back to passes where no step length lowers the residual | `Model3D.step` (`kc_in_newton=True`, default) | self field on, primal Newton, no network | — |
 | K3 | Kc(B) held during a solve, a few passes | `Model2D.step` (`kappa_iters`), `Model3D.run` (`kappa_iters`, `kappa_iters_corner`), `StriatedSheet.step` (`kc_passes=2`) | 2D: `jc_newton=False`; 3D: primal-dual, a network, or the fallback of K2; striated: always | striated: "the scheme of passes of Model3D before it had Kc inside Newton" |
@@ -115,14 +115,14 @@ not solve), `thermal/interface.py`, `em3d/reduced.py`, `em3d/compressed.py`, `em
 | L20 | Heat | `HeatModel.step` | `fgmres` (m = 60) with `factorize(spd, cholmod)` of the symmetric part; `spla.splu` of the exact Jacobian as the last resort (l. 431) | yes, except the last resort |
 | L21 | (LTS) Strands, 3N system | `StrandDynamics._solve_dense`, `_solve_gmres` | dense `lu_factor` kept while the step length stays (l. 668, 671); or `fgmres` with a block preconditioner: one 2 x 2 per strand, one dense LU per cable with its network (l. 705, 717) | gmres yes, LU direct |
 | L22 | (LTS) Iron inside the strand model | `IronCoupling._newton` | scipy `gmres` (l. 408), "written as right-preconditioned by hand", with `_BorderedLU` (`em2d/iron.py` l. 97: SuperLU in a given order, 0.2 s against 1.2 s with its own) | direct |
-| L23 | (LTS) Circuit networks | `circuits.py` l. 209, 280, 288; `strands.py` l. 828 | `np.linalg.solve`, some ten unknowns; one of the four equilibrates its rows | direct |
+| L23 | (LTS) Circuit networks | `circuits/` l. 209, 280, 288; `strands.py` l. 828 | `np.linalg.solve`, some ten unknowns; one of the four equilibrates its rows | direct |
 | L24 | (LTS) Lines | `thermal.lines` `_factor_solve` (l. 134, 140), `_block_solver` (l. 677) | SuperLU with minimum degree on A + A^T, pivots on the diagonal, the solution checked, COLAMD if it fails; or SuperLU of the matrix without the entries between cables | direct |
 
 **Direct calls outside `linalg/`, by file** (the coordinating session's list, confirmed): `em2d/model.py` 992, 1021,
 1191, 1216, 1226, 1295, 1305, 2152; `em2d/iron.py` 359, 699; `em3d/model.py` 1327, 1474, 1478, 1595, 1600, 1608;
 `em3d/iron.py` 583, 612, 681, 752, 891, 893, 897, 900, 911, 961; `em3d/volume.py` 295, 529, 531, 656, 670, 688, 903;
 `em3d/striated.py` 581, 634, 872, 893; `em3d/ac.py` 69, 81; `em3d/adapt.py` 53, 67; `thermal/fem.py` 431 (442 after the merge).
-Low-temperature modules: `em2d/strands.py` 106, 408, 668, 671, 693, 705, 717, 828; `circuits.py` 209, 280, 288;
+Low-temperature modules: `em2d/strands.py` 106, 408, 668, 671, 693, 705, 717, 828; `circuits/` 209, 280, 288;
 `thermal/lines.py` 134, 140, 677; `em2d/iron.py` 97; `roxie/iron.py` 103, 193 (2 x 2).
 
 **Two GMRES are in use:** the package's `fgmres` (L1, L2, L5, L6, L9, L15, L20, L21) and scipy's restarted `gmres` (L12,
@@ -222,11 +222,11 @@ ones marked (result) can move a number and need the reference tests.
 | D29 | (LTS) SuperLU with the same symmetric ordering, set up by hand | `thermal.lines._factor_solve`, `em3d.model` (l. 1474) and `em3d.volume` (l. 531) through `_ScaledLU`, a class that exists twice; `em2d.iron._BorderedLU` with a given permutation | extend `factorize` by an ordering, a permutation and a check of the solution; the four then go (with D12) |
 | D30 | (LTS) Block-diagonal preconditioners | R12 and R13 | share: one in `linalg/` with the blocks' index sets given. This is the candidate D59 announced |
 | D31 | (LTS) Iron inside a conductor's Newton | N8 with `Iron.linearization` (sheets), N14 (strands) | join after a measurement on a sheet case: the strands' way is cheaper where the yoke is large |
-| D32 | (LTS) Coupling of field and heat | N12 (sheets, `em2d.quench`), N15 (strands) | join: one loop with the two field models behind it, once the conductor interface exists (D60 step 4) |
+| D32 | (LTS) Coupling of field and heat | N12 (sheets, `quench.sheets2d`), N15 (strands) | join: one loop with the two field models behind it, once the conductor interface exists (D60 step 4) |
 | D33 | (LTS) What to do where a heat step fails at the onset of a quench | N16 (sub-steps), `Lines`' step control, `HeatModel.run` (halving) | join: one of them, measured on the same case |
 | D34 | (LTS) Coupling of a network | N17: `Network.solve_with` (strands, BDF2), `NetworkRows` (sheets, backward Euler) | join (result: a sheet run with a network becomes second order in it) |
 | D35 | (LTS) Step control on states that live on changing meshes, and on the enthalpy | S12 against S5 | extend `LTEController` by a function that evaluates an old state where the new one lives, by a norm per block (S10) and by the enthalpy; then `Lines.run`, `StrandQuench.advance` and `LumpedWindings.run` use it (with D3) |
-| D36 | (LTS) Adiabatic hot spot | `QuenchFronts._hot` (midpoint rule), `em2d.quench.Adiabatic` (exact enthalpy) | join: use the enthalpy (result) |
+| D36 | (LTS) Adiabatic hot spot | `QuenchFronts._hot` (midpoint rule), `quench.sheets2d.Adiabatic` (exact enthalpy) | join: use the enthalpy (result) |
 | D37 | (LTS) Cable and layup averages | `strand_quench.CableLaw`, `_Fit`; `materials.thermal.Layup`, `Law` | join into `Layup`; the differences (copper's conduction only, void) become options |
 | D38 | (LTS) Copper and insulation fits | `materials.cryo` (ROXIE's database) and `materials.copper` / `materials.thermal` (NIST); two different fits are both called `k_cu_nist`, up to 2.7 % apart | join under one registry with the source in the name; no fit dropped silently. `materials/` belongs to the fitting session |
 | D39 | (LTS) Small dense network solves | L23 | keep dense; one helper that equilibrates |
@@ -244,7 +244,7 @@ interface, one Newton loop (D26, D4), one coupling of heat and field (D32), one 
 - `Model2D._lin_solve` (L1) passes no absolute floor to `fgmres`; every other caller does.
 - `Model2D`: once the hierarchical preconditioner has gone to "a new one for every system" it never goes back.
 - `QuenchAlong`: `E_heaters` is per metre of magnet while `H` is in joules (KNOWN_ISSUES).
-- `em2d/circuit.py` only re-exports `circuits` since 2026-12-19: there is one circuit code under two names.
+- `circuits/ladder.py` only re-exports `circuits` since 2026-12-19: there is one circuit code under two names.
 
 ## 9. Low-temperature modules: what is a task of its own and stays
 

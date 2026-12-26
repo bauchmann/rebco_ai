@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 
 from rebco_ai.benchmarks import scsc
+from rebco_ai.conductors.tape_cables import helical_tapes
 from rebco_ai.em3d import Model3D
-from rebco_ai.em3d.cables import helical_tapes
 from rebco_ai.em3d.striated import StriatedSheet, cells_across, edge_columns, filament_groups, rim_columns
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
@@ -122,8 +122,8 @@ def test_two_helical_layers_with_transport_current():
     have. Without transport current two elements are enough (1.2710e-5 and 2.7962e-5 against 1.2863e-5 and
     2.8201e-5 with eight).
     The sheet (1440 triangles): measured 1.4526e-5 and 3.8845e-5, +0.02 % and +2.4 %; asked 3 % and 5 %."""
+    from rebco_ai.conductors.tape_cables import helical_layers
     from rebco_ai.em3d import MU0
-    from rebco_ai.em3d.cables import helical_layers
 
     nfil, wf, wg, KC, n = 5, 0.392e-3, 10e-6, 2e4, 25.0
     W = nfil * wf + (nfil - 1) * wg
@@ -155,8 +155,8 @@ def test_two_helical_layers_with_transport_current_and_rows():
     1.4474e-5 and 3.8569e-5, -0.34 % and +1.70 % (single cells: +0.02 % and +2.43 %); asked 3 % and 5 % of the
     reference as above, and 1 % of what was measured, so that a change of the split shows. 29 s on an M5 Pro,
     145 Newton iterations where the single cells take 200."""
+    from rebco_ai.conductors.tape_cables import helical_layers
     from rebco_ai.em3d import MU0
-    from rebco_ai.em3d.cables import helical_layers
     from rebco_ai.em3d.tapecell import TapeCell
 
     nfil, wf, wg, KC, n = 5, 0.392e-3, 10e-6, 2e4, 25.0
@@ -187,8 +187,8 @@ def test_one_helical_layer_of_close_tapes_with_rim_columns():
     the three ramps; with transport current 64 stations give 0.2 % more than 32. Measured with ``rim_columns``: -0.33,
     -1.22 and -1.18 %, asked 2 %; with one column per filament -1.17, -3.37 and -3.33 %, asserted to be worse than 2 %,
     so that a change of the projection shows."""
+    from rebco_ai.conductors.tape_cables import helical_layers
     from rebco_ai.em3d import MU0
-    from rebco_ai.em3d.cables import helical_layers
     from rebco_ai.em3d.tapecell import TapeCell
 
     nfil, wf, wg, KC, ts = 5, 0.392e-3, 10e-6, 6.5e5, 1334.0

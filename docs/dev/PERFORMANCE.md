@@ -1812,6 +1812,12 @@ other work on the machine beside it, so this says "not slower", not "faster". Th
 tests in 1323 s against 1100 in 1213 s, that is 148 more tests for 110 s. The 3D reference tests and the lxplus
 benchmarks were not timed for the merge: it changes no 3D module.
 
+**0.121.0** (modules moved, no solver line changed: does a moved module cost anything?). Same machine, one job. The
+unit suite in the working tree: 1258 tests in 663 s (10 new ones for the old import paths, 1 s). The reference tests
+that run locally: 24 passed in 563 s; the block-coil magnet's first ramp with screening currents 147 s against 145 s
+on 0.120.0, the coupling time constant of the helical cable with filament cells 174 s. No difference beyond the
+scatter between two runs. An import by an old path costs one warning and one entry in `sys.modules`.
+
 **0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
 turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
 against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s

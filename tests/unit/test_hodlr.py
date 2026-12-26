@@ -13,9 +13,9 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
+from rebco_ai.circuits import TurnLadder, turn_contact_resistance
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d import model as em2d_model
-from rebco_ai.em2d.circuit import TurnLadder, turn_contact_resistance
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.kernels.log2d import Images
 from rebco_ai.linalg.hodlr import Hodlr, cross_approximation

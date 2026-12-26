@@ -138,7 +138,7 @@ def test_refuses_what_it_does_not_cover():
 @needs_rat
 def test_sheet_operator_with_mlfmm_far_field(backend):
     """CompressedInductance(far="mlfmm") against far="hmat": the same near correction, so the same M v."""
-    from rebco_ai.em3d.cables import stack_cable
+    from rebco_ai.conductors.tape_cables import stack_cable
     from rebco_ai.em3d.compressed import CompressedInductance
     from rebco_ai.em3d.operators import Images
 
@@ -259,7 +259,7 @@ def test_subpoints_against_hmat(kind, backend):
 def test_sheet_operator_with_far_points_through_the_direct_sum(fake_rat):
     """CompressedInductance(far_points=6, far="mlfmm") against far="hmat": the sub-points of 0.73.0 through F3, on a
     periodic stack, with the stand-in for RAT. Same near correction, so the same M v to the compression's level."""
-    from rebco_ai.em3d.cables import stack_cable
+    from rebco_ai.conductors.tape_cables import stack_cable
     from rebco_ai.em3d.compressed import CompressedInductance
     from rebco_ai.em3d.operators import Images
 

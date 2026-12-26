@@ -194,7 +194,7 @@ def test_kc_inside_newton_gives_up_at_once_where_its_update_is_no_descent_direct
     serves every step length (it is linear in the state), and the first exhausted line search ends the
     iteration: 212 evaluations, the same loss to 14 digits.
     The loss with 400 steps is 5.4135e-3 J/m: the 40 steps are 1.7 % above it, as before."""
-    from rebco_ai.em3d.cables import stack_cable
+    from rebco_ai.conductors.tape_cables import stack_cable
     from rebco_ai.materials import senatore
     from rebco_ai.materials.sheet import KcFromFit
 

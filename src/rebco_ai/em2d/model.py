@@ -18,7 +18,7 @@ V/m, M in H instead of H/m, energies in J instead of J/m). The model covers the 
 cross-section.
 
 Ported from ``sc2d/model.py`` of the research code: the dense core in both metrics, with prescribed circuit
-currents (``run``) or free ones closed by a network (``step_net``, ``run_circuit``, ``em2d.circuit``), and
+currents (``run``) or free ones closed by a network (``step_net``, ``run_circuit``, ``circuits``), and
 with nonlinear iron (``em2d.iron``). Results agree with it to solver tolerance (``tests/unit/test_em2d_model.py``,
 ``test_em2d_axi.py``, ``test_em2d_circuit.py``, ``test_em2d_iron.py``). Meshes too large for dense matrices:
 ``compress=`` (H-matrices, ``em2d.compressed``; ``test_em2d_compress.py``).
@@ -311,7 +311,7 @@ class Model2D:
         self.nc = int(self.gc.max()) + 1 if ng else 0
         self.sheet_group = np.array([sh.group for sh in sheets])
         self.group_size = np.bincount(self.sheet_group, minlength=ng).astype(float)
-        # circuits: I_group = Wgc I_circuit; circuit voltage V = Vu u + Llump dI/dt (see em2d.circuit)
+        # circuits: I_group = Wgc I_circuit; circuit voltage V = Vu u + Llump dI/dt (see circuits)
         self.Wgc = np.zeros((ng, self.nc))
         self.Wgc[np.arange(ng), self.gc] = self.gw
         self.Vu = -(self.gell * self.gw)[None, :] * (self.gc[None, :] == np.arange(self.nc)[:, None])
@@ -666,7 +666,7 @@ class Model2D:
 
     def step_net(self, x_old, t_old, t, I_presc, net, I_old, z_old, x_guess=None, u0=None, I_guess=None,
                  z_guess=None, tol=1e-8, maxit=60, Ar_old=None, Aext_old=None, x_last=None, I_last=None):  # fmt: skip
-        """Implicit Euler step t_old -> t with a circuit network (``em2d.circuit``) closing the circuits in
+        """Implicit Euler step t_old -> t with a circuit network (``circuits``) closing the circuits in
         ``net.free``; the others carry ``I_presc`` (nc,), whose entries for the free circuits are ignored.
         ``net.nz`` extra network unknowns z; ``net.rows(t, dt, V, I, z, z_old)`` -> r (len(free) + nz,),
         dr/dV (., nc), dr/dI (., nc), dr/dz (., nz), which may be nonlinear (diodes). V are the circuit
@@ -768,7 +768,7 @@ class Model2D:
         """``step_net`` for independent circuit rows: free = {c: (alpha, beta, gamma)} with
         alpha V_c + beta I_c + gamma = 0 (``circuit.Diagonal``). Returns x, u, I, V, info."""
         self._no_source_only("step_circ")
-        from .circuit import Diagonal
+        from ..circuits import Diagonal
 
         x, u, I, _, V, info = self.step_net(x_old, t_old, t, I_presc, Diagonal(free, self.nc), I_old, np.zeros(0), x_guess=x_guess,
                                             u0=u0, I_guess=I_guess, tol=tol, maxit=maxit, Ar_old=Ar_old)  # fmt: skip
@@ -819,7 +819,7 @@ class Model2D:
             net.set_temperature(self.circuit_temperatures(T))
 
     def _coupled(self, th, do_step, x, t, t1, heat=None, trapezoid=False):
-        """An electromagnetic step with the thermal fixed point of ``em2d.quench``: do_step() is the step
+        """An electromagnetic step with the thermal fixed point of ``quench.sheets2d``: do_step() is the step
         (its result's first entry the new x, its last the info). heat(result): further element powers from
         the step's result (a network's Joule heat), or None. trapezoid: the heat of the step is the mean of
         the powers at its two ends (``_heat_prev`` holds those of the last accepted state) instead of the
@@ -1360,7 +1360,7 @@ class Model2D:
         do not, and a step cut short to land on one does not shrink the next.
         report: a ``rebco_ai.report.RunReport``; the model describes itself, counts its work and adds the
         excitation and first results to it (``report_setup``, ``report_results``).
-        thermal: an ``em2d.quench.Adiabatic`` or ``Conduction``: the conductor's temperature is stepped with the
+        thermal: an ``quench.sheets2d.Adiabatic`` or ``Conduction``: the conductor's temperature is stepped with the
         currents and enters the sheet laws; records then carry the element temperatures ``T``.
         Returns a list of records, one dict per record time, the books counted from the start of the run and for
         the whole cross-section (``n_copies`` images included); per metre, in the axisymmetric metric totals:
@@ -1694,7 +1694,7 @@ class Model2D:
     def run_circuit(self, net, t_end, t_start=0.0, currents=None, state=None, breakpoints=(), events=None, record=None,
                     record_all=False, dt0=1e-3, dt_max=np.inf, growth=1.3, dt_min=1e-9, lte=None, callback=None,
                     on_record=None, verbose=False, report=None, thermal=None, scheme="bdf2"):  # fmt: skip
-        """Time loop with a circuit network (``em2d.circuit``): charging through contacts, discharges, decays.
+        """Time loop with a circuit network (``circuits``): charging through contacts, discharges, decays.
         scheme: "bdf2" (the default) or "euler", as in ``run``; the Euler steps of "bdf2" are the first one and the one after
         every breakpoint and event. With "bdf2" quote ``Qtr`` and ``Enet``; ``Q`` and ``Dnum`` mean nothing.
 
@@ -1719,7 +1719,7 @@ class Model2D:
           Enet     energy dissipated in the network elements by name (trapezoid book), from ``net.power``
           I, V, z, P (W, by name, with "sheets")
         The trace also holds the network's terminal current and voltage (IT, U) where it has a terminal.
-        thermal: an ``em2d.quench.Adiabatic`` or ``Conduction``, as in ``run``. The Joule heat that the network
+        thermal: an ``quench.sheets2d.Adiabatic`` or ``Conduction``, as in ``run``. The Joule heat that the network
         deposits in the conductor (``net.heat``: the contacts of a ``TurnLadder``) is part of its heat source,
         ``thermal.energy["network"]``, in the implicit-Euler book: on a decay it is short of the released
         field energy by ``Dnum``, so keep the steps short against the decay (``growth`` near 1, or ``lte``)

@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.120.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.121.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -325,7 +325,7 @@ through its contacts, a coil discharging into a dump resistor, a shorted ring de
 closes the terminals and `run_circuit` steps field and network together:
 
 ```python
-from rebco_ai.em2d.circuit import TurnLadder, turn_contact_resistance
+from rebco_ai.circuits import TurnLadder, turn_contact_resistance
 
 # every turn its own circuit, as in the model above but with one circuit per group
 model = Model2D(turns, [dict(circuit=j, weight=1.0) for j in range(20)], metric="axi", images=Images.half_even_x())
@@ -342,7 +342,7 @@ model.trace["I"], model.trace["IT"], model.trace["U"]     # turn currents, termi
 model.last["Enet"]                                        # J dissipated in contacts, dump resistor, diodes
 ```
 
-- **Networks** (`rebco_ai.em2d.circuit`): `TurnLadder` (turn-level ladder of a metal- or no-insulation winding:
+- **Networks** (`rebco_ai.circuits`): `TurnLadder` (turn-level ladder of a metal- or no-insulation winding:
   each turn shunted by its contact, V_k = R_k (I_T - I_k); terminal driven by a supply or closed through a
   resistor and a diode string), `Diagonal` (independent rows alpha V + beta I + gamma = 0 per circuit: a short
   is `(1, 0, 0)`, a resistor `(1, R, 0)`). Your own network is a class with `free`, `nz` and
@@ -580,15 +580,15 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   `Iron3D(..., images=)` with the same list (below). Drive it by `sources=` that have the
   symmetry as a whole (all the coils, with their signs): a uniform field has it only along the axis of a periodic
   sector or across the axis of a dipole, and `run` refuses any other.
-- Meander-striated tapes (DTM): `em3d.cables.meander_tape(width, length, centres, wf, amp, pitch, periodic=True)` and
+- Meander-striated tapes (DTM): `conductors.tape_cables.meander_tape(width, length, centres, wf, amp, pitch, periodic=True)` and
   `meander_pair(..., gap=, parallel="all")` for two tapes face to face (`KNOWN_ISSUES.md`, 0.54.1).
-- Cables: `em3d.cables.helical_tapes` (one layer) and `helical_layers(R, pitch, [3, 3, 4], nfil, wf, wg,
+- Cables: `conductors.tape_cables.helical_tapes` (one layer) and `helical_layers(R, pitch, [3, 3, 4], nfil, wf, wg,
   dr=1e-4, parallel="all")` (several layers in one periodic cell, alternating helicity). Every tape is a strand
   with its own current: `currents=lambda t: np.array([...])`, one per strand. `parallel="all"` (or groups of
   tape numbers, or `mesh.joined(...)` on any endless mesh) joins strands at the cable's ends: one voltage per
   period, `currents=` then has one entry per group, and `model.strand_currents(x)` tells how they share it.
   Strands in contact (`contacts=`) must be joined. **A POSITIVE strand current runs towards +z, along
-  `info["direction"]`**, in every cable of `em3d.cables`, and towards +y on `rect_mesh(periodic=True)` or
+  `info["direction"]`**, in every cable of `conductors.tape_cables`, and towards +y on `rect_mesh(periodic=True)` or
   `(open_ends=True)` (since 0.119.0; up to 0.118.0 the other way: a run of before is the run of now with the
   current's sign turned, `KNOWN_ISSUES.md`, 0.119.0). Both hands alike since 0.118.0: before, joined layers of
   opposite hand carried NO net current.
@@ -680,7 +680,7 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   for joints, contacts and volumes.
 - A terminal that touches a winding over a whole turn through a contact layer:
   `electrodes=[dict(name="in", sheet_triangles=mask_or_indices, rho=1.12e-9), ...]`.
-- Spiral racetracks: `em3d.windings.racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z)`,
+- Spiral racetracks: `coils.windings.racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z)`,
   as the spiral pancake below with two straights per turn; `info` also has the length along the tape and the
   stretch of the turn per triangle. `benchmarks.racetrack_quench` is a case built on it (charge, heater, quench).
 - Going on on another mesh (finer where the hot spots are): build the new model and its heat model, then
@@ -702,13 +702,13 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   those of the triangle mesh on the same nodes; everything else (contacts, heat, field, compressed operators,
   `em3d.adapt`) is used as before. Triangles are the default and the better choice wherever the saturated current
   turns across the cells; read `KNOWN_ISSUES.md`, 0.111.0, before choosing.
-- Spiral pancakes: `mesh, info = em3d.windings.spiral_winding(r_in, pitch, turns, height, n_az, n_z)`, the
+- Spiral pancakes: `mesh, info = coils.windings.spiral_winding(r_in, pitch, turns, height, n_az, n_z)`, the
   turn-to-turn contact `contacts=[dict(regions=(0, 0), rho=, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)]`.
   In a wound stack set `near_factor=2` (and `field=dict(near_factor=2)`), `compress=dict(pc_factor=0.5)` and
   `model.krylov_compressed["ordering"] = "symmetric"`: `benchmarks.pancake3d.build` is the worked case
   (`KNOWN_ISSUES.md`, 0.40.0).
 - Circuits in 3D: `model.run(None, t_end, network=Diagonal({0: (1.0, R_ext, -V0)}, model.nc))` closes circuit 0
-  with a voltage source V0 behind R_ext (`from rebco_ai.em2d.circuit import Diagonal`; a dump resistor is
+  with a voltage source V0 behind R_ext (`from rebco_ai.circuits import Diagonal`; a dump resistor is
   `(1.0, R, 0.0)`, a short `(1.0, 0.0, 0.0)`). The circuits are the terminals, then the electrodes that carry
   a current, then the source coils (`model.circuit_names`); a coil needs its own inductance,
   `Model3D(..., sources=[coil], lumped_inductance=inductance_matrix([coil], gmr))`. To switch during a run,
@@ -1179,7 +1179,7 @@ st = fe.solve(np.zeros((fe.nt, 3)))
 ## Quench: the conductor's temperature coupled to the currents
 
 ```python
-from rebco_ai.em2d.quench import Adiabatic, Conduction
+from rebco_ai.quench.sheets2d import Adiabatic, Conduction
 from rebco_ai.materials.critical_current import KcLinearT, KcOfT
 from rebco_ai.materials.sheet import Stabilised
 
@@ -1220,7 +1220,7 @@ out[-1]["T"]            # K per element; model.trace["Tmax"]; model.stopped if T
 - **In 3D** (`KNOWN_ISSUES.md`, 0.37.0) the heat model lives on the meshes of the current model:
 
   ```python
-  from rebco_ai.em3d.quench import Conduction
+  from rebco_ai.quench.sheets3d import Conduction
   from rebco_ai.materials import thermal as HM
   from rebco_ai.materials.copper import rho_cu
 

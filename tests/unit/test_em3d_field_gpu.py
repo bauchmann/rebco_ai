@@ -13,8 +13,8 @@ that spread's order. On ARM (the Mac) the CPU and batched runs are the same to t
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.tape_cables import stack_cable
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
-from rebco_ai.em3d.cables import stack_cable
 from rebco_ai.em3d.field import SheetField
 from rebco_ai.em3d.field_gpu import preorder
 from rebco_ai.linalg.hmat_point import mirror_images, periodic_images

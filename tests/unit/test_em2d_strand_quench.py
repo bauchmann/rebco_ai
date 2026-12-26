@@ -1,4 +1,4 @@
-"""Quench of a coil of cables in the cross-section (``em2d.strand_quench``): the conductor's law, a cable's hot spot
+"""Quench of a coil of cables in the cross-section (``quench.strands``): the conductor's law, a cable's hot spot
 against the MIITs integral, and the energy of a coil that quenches on its crowbar."""
 
 import warnings
@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 
 from rebco_ai.circuits import Network, R, Winding
-from rebco_ai.em2d.strand_quench import CableLaw, StrandQuench, current_sharing, miits
 from rebco_ai.materials import cryo
+from rebco_ai.quench.strands import CableLaw, StrandQuench, current_sharing, miits
 from rebco_ai.roxie import read_coil
 from rebco_ai.thermal.fem import Block, HeatModel
 

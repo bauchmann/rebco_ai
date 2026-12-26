@@ -180,7 +180,7 @@ class RoxieCoil:
         return coil, list(range(len(self.turns), len(self.turns) + len(new)))
 
     def quench_inputs(self):
-        """What the input's quench tables say, in the arguments of ``em2d.strand_quench.StrandQuench``:
+        """What the input's quench tables say, in the arguments of ``quench.strands.StrandQuench``:
 
           heaters        for ``StrandQuench(heaters=...)``: covered turns, face, steel thickness, insulation to the coil
                          and to the bath, P0 and tau (HEATDEF, HEATPOW, HEATINS); heaters with a power of 1 W/m^2 or

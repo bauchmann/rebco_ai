@@ -185,7 +185,7 @@ class PowerLawFitN(PowerLaw):
 
 
 # ------------------------------------------------------------------------- laws that follow the temperature
-# ``Model2D.T`` holds a temperature per element when a thermal model is coupled (``em2d.quench``); these laws
+# ``Model2D.T`` holds a temperature per element when a thermal model is coupled (``quench.sheets2d``); these laws
 # use it. Without a temperature they evaluate at their reference temperature T0.
 class OhmicT(Documented):
     """Normal-conducting sheet whose resistivity follows temperature and field: E = rho(T, |B|) / thickness K.

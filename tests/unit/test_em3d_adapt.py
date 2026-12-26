@@ -126,7 +126,7 @@ def test_state_on_a_mesh_cut_along_the_tape(small_coil):
 
 def test_several_windows_in_a_racetrack():
     """A list of windows: every element is cut by the largest k of the windows its middle is in."""
-    from rebco_ai.em3d.windings import racetrack_winding
+    from rebco_ai.coils.windings import racetrack_winding
 
     _, i1 = racetrack_winding(0.02, 0.06, 1.1e-4, 2, 4e-3, 4, 2, 1)
     two, _ = racetrack_winding(0.02, 0.06, 1.1e-4, 2, 4e-3, 4, 2, 1, refine=[(0.0, 0.3, 2), (0.2, 0.5, 3)])

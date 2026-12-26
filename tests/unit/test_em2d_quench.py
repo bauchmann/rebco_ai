@@ -1,4 +1,4 @@
-"""Quench in 2D (``em2d.quench``): the conductor's temperature coupled to the currents, adiabatic and with
+"""Quench in 2D (``quench.sheets2d``): the conductor's temperature coupled to the currents, adiabatic and with
 heat conduction. There is no research-code reference for this (its adiabatic update lived in one magnet's
 driver and lagged the heat capacity), so everything here is against independent solutions: the hot-spot ODE of a
 copper sheet at constant current, implicit Euler's own equation for one step, the current-sharing temperature,
@@ -15,13 +15,13 @@ import pytest
 from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
+from rebco_ai.circuits import Diagonal, TurnLadder, turn_contact_resistance
 from rebco_ai.em2d import Model2D, Sheet
-from rebco_ai.em2d.circuit import Diagonal, TurnLadder, turn_contact_resistance
-from rebco_ai.em2d.quench import Adiabatic, Conduction
 from rebco_ai.kernels import log2d
 from rebco_ai.materials import copper, thermal
 from rebco_ai.materials.critical_current import KcConst, KcLinearT, KcOfT
 from rebco_ai.materials.sheet import OhmicT, PowerLaw, Stabilised
+from rebco_ai.quench.sheets2d import Adiabatic, Conduction
 from rebco_ai.report import RunReport
 from rebco_ai.thermal import Block, HeatModel, Interface, axi_width, edge_edge, mesh
 
@@ -423,7 +423,7 @@ def test_newton_cap_measures_the_superconductors_share():
     steps for 12, because every update was cut to 2 Kc and the steps that failed were halved.
     Tolerances: the counts are bounds with a margin (measured 25 iterations, 12 steps; the copper alone 30);
     the current against the copper sheet alone to 1e-3 (measured 3.1e-4: what 0.3 A/m of superconductor adds)."""
-    from rebco_ai.em2d.circuit import Diagonal
+    from rebco_ai.circuits import Diagonal
     from rebco_ai.materials.sheet import Ohmic, OhmicT, PowerLaw
 
     W, I0, cu = 0.012, 660.0, 120e-6
