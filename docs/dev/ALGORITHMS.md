@@ -433,3 +433,24 @@ assertions still passed. The 2D measurements made with that version showed "no d
 
 **Still to settle** (dup. 9): the last resort where the continuation fails too. Today an inexact correction with a
 warning in 2D, 3D and the striated sheet; a direct solve, an exact factorisation or an error elsewhere.
+
+### Measured, not yet decided: an aged preconditioner replaced at once or before the next system (`when`)
+
+Compressed 2D replaces lazily (the aged one has just converged; the new one is made at the NEXT system's state);
+compressed 3D and the striated sheet eagerly, at the state just solved. On 2026-12-26, with nothing else changed,
+GMRES iterations / factorisations, eager against lazy (results identical to all ten digits printed in every row):
+
+| Case | eager | lazy |
+|---|---|---|
+| 3D strip, field ramp to 2 mu0 Kc, 29 steps | 776 / 14 | 734 / 14 |
+| the same to 6 mu0 Kc | 775 / 15 | 775 / 15 |
+| the same strip with twice the elements along it | 812 / 14 | 811 / 14 |
+| 2D, ten tapes, axisymmetric and Cartesian, constant Kc and Kim, 7 of 8 cases | equal | equal |
+| 2D Cartesian stack with images, Kim law | 2471 / 2 | 2241 / 2 |
+
+Lazy is equal or better in every row, by 5 and 9 % where it differs, which agrees with the research code's
+measurement (eager "is a 6 % LOSS once threading is fixed", the parent repository's notes). **Not adopted yet**: these
+are cases of a few hundred unknowns with one to fifteen factorisations. The eager rule came with the 3D scheme
+(404d1fc) and its cost gate (9decb52) from runs with a volume conductor, where a factorisation costs 130 iterations,
+and the striated sheet's from a cable of 21 layers; the option is switched in a model only after a run of that kind
+(the pancake and cable benchmarks, the striated cable), which is a job for the cluster and not for a laptop.
