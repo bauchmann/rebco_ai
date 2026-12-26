@@ -206,18 +206,18 @@ def test_a_gmres_miss_is_counted_and_a_useless_one_refused(monkeypatch):
     does not is refused with an error instead of being handed to Newton silently."""
     p, t = delaunay_ball(0.05, n_shells=5)
     Hs = lambda Y: np.tile([0.0, 0.0, 1e5], (len(Y), 1))
-    real = iron_mod.spla.gmres
+    real = iron_mod.fgmres_continued  # the package's GMRES since 0.122.1; scipy's before
 
     def partial(*a, **k):
-        y, _info = real(*a, **k)
-        return 0.7 * y, 1
+        y, its, _, rel, n = real(*a, **k)
+        return 0.7 * y, its, False, rel, n
 
     fe = Iron3D(p, t, BHCurve.linear(100.0), bem="hmat")
-    monkeypatch.setattr(iron_mod.spla, "gmres", partial)
+    monkeypatch.setattr(iron_mod, "fgmres_continued", partial)
     with pytest.warns(RuntimeWarning, match="GMRES missed its tolerance"):
         st = fe.solve(Hs, maxit=60)
     assert st.converged and fe.stats["gmres_fail"] >= 1
-    monkeypatch.setattr(iron_mod.spla, "gmres", lambda *a, **k: (np.zeros_like(a[1]), 1))
+    monkeypatch.setattr(iron_mod, "fgmres_continued", lambda *a, **k: (np.zeros_like(a[2]), 1, False, 1.0, 1))
     with pytest.raises(RuntimeError, match="did not halve the residual"), warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         fe.solve(Hs)

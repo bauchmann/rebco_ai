@@ -77,6 +77,7 @@ from scipy.spatial import cKDTree
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
 from ..linalg.factor import factorize
+from ..linalg.gmres import fgmres_continued
 from ..linalg.hodlr import Hodlr
 from ..materials.bh import AnisotropicBH
 from .field import _near_row
@@ -677,9 +678,9 @@ class Iron3D:
         """S q = b by GMRES on the compressed S, right-preconditioned by the HODLR: (q, info)."""
         n = self.nt
         A = self.area
-        op = spla.LinearOperator((n, n), matvec=lambda y: self._SH.apply(self._Sinv.solve(y) / A))
-        y, info = spla.gmres(op, b, rtol=rtol, atol=0.0, restart=min(n, 100), maxiter=5)
-        return self._Sinv.solve(y) / A, info
+        q, its, ok, _, _ = fgmres_continued(self._SH.apply, lambda y: self._Sinv.solve(y) / A, b, eta=rtol, m=min(n, 100), passes=5)
+        self.stats["gmres_setup"] = self.stats.get("gmres_setup", 0) + its
+        return q, 0 if ok else 1
 
     # ------------------------------------------------------------------------------------------- a sector's cut
     def _find_cut_faces(self, tri, scale):
@@ -896,15 +897,18 @@ class Iron3D:
             rhs = -(rF[D] - Kdi @ yi) - load
             P = sla.lu_factor(Kdd + self._W)
             nd = len(D)
-            op = spla.LinearOperator((nd, nd), matvec=lambda v: Kdd @ v - Kdi @ lu.solve(Kid @ v) + self._W @ v)
-            a[D], info = spla.gmres(op, rhs, M=spla.LinearOperator((nd, nd), matvec=lambda v: sla.lu_solve(P, v)), rtol=1e-11,
-                                    atol=1e-300, restart=min(300, nd), maxiter=2)  # fmt: skip
+            op = lambda v: Kdd @ v - Kdi @ lu.solve(Kid @ v) + self._W @ v
+            a[D], its, ok, _, _ = fgmres_continued(op, lambda v: sla.lu_solve(P, v), rhs, eta=1e-11, m=min(300, nd), atol=1e-300, passes=2)
+            self.stats["gmres_dense"] = self.stats.get("gmres_dense", 0) + its
+            info = 0 if ok else 1
             if info != 0:
-                # GMRES stops on its own estimate of the residual and is then judged on the true one, which at
-                # 1e-11 is a matter of rounding: it came back with 1.1e-11 to 1.9e-11 in a third of the solves
-                # and was sent to the dense Schur complement for it (several times the cost of the solve, until
-                # 0.56.0). Far below what the Newton iteration needs, the iterate is taken.
-                info = int(np.linalg.norm(op.matvec(a[D]) - rhs) > 1e-9 * np.linalg.norm(rhs))
+                # A miss at 1e-11 is a matter of rounding, far below what the Newton iteration needs: an iterate
+                # within 1e-9 is taken and counted (``gmres_near``). The rule is from 0.56.0, when this was scipy's
+                # GMRES preconditioned from the left: that one stops on the preconditioned residual, came back with a
+                # true one of 1.1e-11 to 1.9e-11 in a third of the solves and was sent to the dense Schur complement
+                # for it, several times the cost of the solve. ``fgmres`` stops on the true residual, so the miss is
+                # rare now (none on the cases of PERFORMANCE 0.122.1); the rule stays for the solve that stagnates there.
+                info = int(np.linalg.norm(op(a[D]) - rhs) > 1e-9 * np.linalg.norm(rhs))
                 self.stats["gmres_near"] = self.stats.get("gmres_near", 0) + (info == 0)
             self.stats["gmres_fallbacks"] = self.stats.get("gmres_fallbacks", 0) + (info != 0)
             if info != 0:  # not converged: the Schur complement itself
@@ -950,16 +954,14 @@ class Iron3D:
         n = nf + nt
         restart = int(np.clip(self.gmres_bytes / (8.0 * n), 20, 300))
         count = [0]
-
-        def cb(_):
-            count[0] += 1
-
-        op = spla.LinearOperator((n, n), matvec=lambda y: amul(pinv(y)))
         target = max(eta * res, atol)
-        rtol, y, info = eta, None, 0
+        rtol, x, info = eta, None, 0
         for _ in range(4):
-            y, info = spla.gmres(op, b, x0=y, rtol=rtol, atol=0.0, restart=min(restart, n), maxiter=max(1, 600 // restart), callback=cb, callback_type="pr_norm")
-            x = pinv(y)
+            # the package's GMRES since 0.122.1, on the same balanced rows with the same preconditioner from the right;
+            # the basis by ``gmres_bytes`` as before, and what were restarts are passes that go on from the iterate
+            x, its, ok, _, _ = fgmres_continued(amul, pinv, b, eta=rtol, m=min(restart, n), atol=0.0, passes=max(1, 600 // restart), x0=x)
+            count[0] += its
+            info = 0 if ok else 1
             f, g, bp, sq = parts(x)
             nBx = max(nB, np.linalg.norm(bp), np.linalg.norm(sq))
             rho = max(np.linalg.norm(bF - f) / nF, np.linalg.norm(bB - g) / nBx)  # the linear residual in Newton's norm

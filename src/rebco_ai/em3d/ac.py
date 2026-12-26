@@ -26,6 +26,7 @@ import scipy.sparse.linalg as spla
 from scipy.optimize import least_squares
 
 from ..linalg.factor import factorize
+from ..linalg.gmres import basis_size, fgmres_continued
 
 __all__ = ["debye_fit", "frequency_response", "small_signal_resistance"]
 
@@ -76,13 +77,12 @@ def frequency_response(model, freqs, B=None, source_currents=None, rho_sc=None, 
                 pad[:N] = v
                 return model.Mv(pad)[:N]
 
-            op = spla.LinearOperator((N, N), dtype=complex, matvec=lambda v, w=w: 1j * w * (Mv(np.ascontiguousarray(v.real)) + 1j * Mv(np.ascontiguousarray(v.imag))) + A0 @ v)
-            cnt = [0]
-            x, info = spla.gmres(op, rhs, M=spla.LinearOperator((N, N), dtype=complex, matvec=lu.solve), rtol=tol, atol=0.0, restart=100, maxiter=10,
-                                 callback=lambda _, cnt=cnt: cnt.__setitem__(0, cnt[0] + 1), callback_type="pr_norm")  # fmt: skip
-            its = cnt[0]
-            res = float(np.linalg.norm(op @ x - rhs) / max(np.linalg.norm(rhs), 1e-300))
-            if info != 0 or res > 100.0 * tol:
+            op = lambda v, w=w: 1j * w * (Mv(np.ascontiguousarray(v.real)) + 1j * Mv(np.ascontiguousarray(v.imag))) + A0 @ v
+            # The package's GMRES: right-preconditioned, so the residual it stops on is the true one, and with a basis
+            # by memory in place of a restart at 100. Until 0.122.0 scipy's, preconditioned from the left (it stopped on
+            # the preconditioned residual and the true one was checked afterwards) and restarted 10 times at most.
+            x, its, ok, res, _ = fgmres_continued(op, lu.solve, rhs, eta=tol, m=basis_size(N, itemsize=16), atol=0.0, passes=4)
+            if not ok:
                 warnings.warn(f"frequency_response: GMRES stopped after {its} iterations with a relative residual of {res:.1e} (asked {tol:g}) "
                               f"at {f:g} Hz; the loss returned for this frequency is not converged.", stacklevel=2)  # fmt: skip
         xf = np.zeros(N + model.nt, complex)

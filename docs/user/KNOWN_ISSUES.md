@@ -4,6 +4,31 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.1 (one GMRES: the package's own in the frequency domain, the 3D iron and the strands' yoke coupling)
+
+**What changed.** The first change of the reorganisation that touches solvers (REORGANISATION package 1; DECISIONS
+D59, D67). Seven solves used scipy's restarted GMRES beside the package's `linalg.gmres.fgmres`; all use `fgmres`
+now, which takes complex vectors and a start value for it. Where and what was measured: `../dev/ALGORITHMS.md`
+section 10.
+
+- **Results move at the level of the solver's tolerance, not beyond.** On the cases measured the losses, powers and
+  fields agree with 0.122.0 to 10 to 13 digits. No reference value and no tolerance of a test was changed.
+- **Iteration counts: the same or lower.** `VolumeModel.frequency` (compressed) 13, 24, 75, 97 iterations at 50 Hz to
+  100 kHz on a plate with a hole became 12, 21, 63, 83; `Iron3D` with a dense boundary 1015 became 811 on a box of
+  15 nodes a side; the compressed iron, the sheets' frequency response and the strands' yoke are unchanged.
+- **`frequency_response` and `VolumeModel.frequency` warn on GMRES's own flag now.** That flag is the true residual
+  against the tolerance asked. Before, the iteration stopped on the preconditioned residual and the warning came
+  only where the true one was more than 100 times the tolerance: a solve between 1 and 100 times the tolerance was
+  silent and now warns. Recognise it by "GMRES stopped after ... iterations"; the result is as good as before.
+- **The frequency solves hold a longer basis**: up to 400 complex vectors within 400 MB (`linalg.gmres.basis_size`),
+  where scipy restarted at 100. On a model of a million unknowns that is 400 MB more than before at most.
+- **New in `Iron3D.stats`:** `gmres_dense` (iterations of the dense boundary's Schur solve, not counted before) and
+  `gmres_setup`. `gmres_near` (a miss at 1e-11 that is within 1e-9 and is taken) was 2 of 17 solves on the box and
+  is 0 now, because the iteration stops on the true residual; the rule itself is kept.
+- **For code that replaced `scipy.sparse.linalg.gmres` inside these modules** (a test that forces a miss): the name to
+  replace is `fgmres_continued` in `em3d.iron`, which returns (solution, iterations, converged, relative residual,
+  passes).
+
 ## 0.122.0 (the `roxie` folder is dissolved; sheet laws, filament magnetisation and the run report moved; old names warn until 0.124.0)
 
 **What this release is.** The second set of moves of the reorganisation (DECISIONS D60 step 2, D66, D67). No line of

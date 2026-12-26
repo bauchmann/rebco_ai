@@ -271,13 +271,21 @@ def test_a_linear_solve_that_misses_its_tolerance_by_rounding_is_not_redone_dens
     fe = Iron3D(p, t, steel)
     assert len(fe.inner) > 0
     ref = fe.field_at(fe.solve(Hs), Xp)
-    gmres = iron_module.spla.gmres
-    monkeypatch.setattr(iron_module.spla, "gmres", lambda *a, **k: (gmres(*a, **k)[0], 2))
+    gmres = iron_module.fgmres_continued  # the package's GMRES since 0.122.1; scipy's before
+
+    def missed(scale):
+        def solve(*a, **k):
+            y, its, _, rel, n = gmres(*a, **k)
+            return scale * y, its, False, rel, n
+
+        return solve
+
+    monkeypatch.setattr(iron_module, "fgmres_continued", missed(1.0))
     fe.stats.update(gmres_fallbacks=0, gmres_near=0)
     st = fe.solve(Hs)
     assert st.converged and fe.stats["gmres_fallbacks"] == 0 and fe.stats["gmres_near"] == st.it
     assert np.abs(fe.field_at(st, Xp) - ref).max() < 1e-9 * np.abs(ref).max()
-    monkeypatch.setattr(iron_module.spla, "gmres", lambda *a, **k: (0.0 * gmres(*a, **k)[0], 2))
+    monkeypatch.setattr(iron_module, "fgmres_continued", missed(0.0))
     st = fe.solve(Hs)
     assert st.converged and fe.stats["gmres_fallbacks"] == st.it
     assert np.abs(fe.field_at(st, Xp) - ref).max() < 1e-9 * np.abs(ref).max()

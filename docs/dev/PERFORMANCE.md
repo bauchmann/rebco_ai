@@ -1823,6 +1823,11 @@ scatter between two runs. An import by an old path costs one warning and one ent
 block-coil magnet's first ramp 144 s against 147 s, the helical cable's coupling time constant 170 s against 174 s.
 No difference beyond the scatter.
 
+**0.122.1** (one GMRES). Iterations before and after on the case each scipy call was introduced for are in
+`ALGORITHMS.md` section 10: equal on the strands' yoke coupling (813 and 1660), the compressed iron (5, 28) and the
+sheets' frequency response; lower on the volume conductor's frequency solve (97 to 83 at 100 kHz) and the iron with
+a dense boundary (1015 to 811, 1.16 s to 0.96 s for the solve). Nothing needs more iterations.
+
 **0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
 turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
 against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s

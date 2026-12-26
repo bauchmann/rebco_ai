@@ -34,6 +34,7 @@ from scipy.spatial import cKDTree
 
 from ..kernels import tet3d
 from ..linalg.factor import factorize
+from ..linalg.gmres import basis_size, fgmres_continued
 from .compressed import _csr_matmat, far_operator
 
 MU0 = 4e-7 * np.pi
@@ -662,18 +663,18 @@ class VolumeModel:
                 Y = be.host(self.op.apply_resident(be.to(np.column_stack([v.real, v.imag]))))
                 return Y[:, 0] + 1j * Y[:, 1]
 
-            A = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: self.R @ v + 1j * w * Lc(v))
+            A = lambda v: self.R @ v + 1j * w * Lc(v)
         else:
-            A = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: self.R @ v + 1j * w * (self.op.apply(np.ascontiguousarray(v.real)) + 1j * self.op.apply(np.ascontiguousarray(v.imag))))
-        M = spla.LinearOperator((self.n, self.n), dtype=complex, matvec=lambda v: lu.solve(np.ascontiguousarray(v.real)) + 1j * lu.solve(np.ascontiguousarray(v.imag)))
-        it = [0]
-        x, info = spla.gmres(A, rhs, M=M, rtol=tol, atol=0.0, restart=100, maxiter=20, callback=lambda _: it.__setitem__(0, it[0] + 1), callback_type="pr_norm")
-        self.stats["gmres"] += it[0]
-        res = float(np.linalg.norm(A @ x - rhs) / max(np.linalg.norm(rhs), 1e-300))
-        if info != 0 or res > 100.0 * tol:
+            A = lambda v: self.R @ v + 1j * w * (self.op.apply(np.ascontiguousarray(v.real)) + 1j * self.op.apply(np.ascontiguousarray(v.imag)))
+        M = lambda v: lu.solve(np.ascontiguousarray(v.real)) + 1j * lu.solve(np.ascontiguousarray(v.imag))
+        # The package's GMRES (right-preconditioned, true residual, basis by memory). Until 0.122.0 scipy's, from the
+        # left and restarted at 100, up to 20 times; the true residual was checked afterwards.
+        x, its, ok, res, _ = fgmres_continued(A, M, rhs, eta=tol, m=basis_size(self.n, itemsize=16), atol=0.0, passes=5)
+        self.stats["gmres"] += its
+        if not ok:
             import warnings
 
-            warnings.warn(f"VolumeModel.frequency: GMRES stopped after {it[0]} iterations with a relative residual of {res:.1e} "
+            warnings.warn(f"VolumeModel.frequency: GMRES stopped after {its} iterations with a relative residual of {res:.1e} "
                           f"(asked {tol:g}) at {f:g} Hz; the result is not converged.", stacklevel=2)  # fmt: skip
         return x
 

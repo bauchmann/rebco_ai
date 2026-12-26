@@ -49,7 +49,7 @@ from ..conductors import sheet as _sheet
 from ..kernels import cluster2d, log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
 from ..linalg.factor import factorize
-from ..linalg.gmres import fgmres
+from ..linalg.gmres import basis_size, fgmres
 from ..linalg.stepctl import LTEController
 from ._assemble import newton_matrix
 
@@ -1108,7 +1108,7 @@ class Model2D:
         st, kc = self.stats, self.krylov_compressed
         n = len(rhs)
         jac = self._jacobian(dt, hd, R, ext, DU, WD)
-        m = int(np.clip(kc["basis_bytes"] / (16.0 * n), kc["m_min"], kc["m_max"]))  # 2 (m + 1) vectors are held
+        m = basis_size(n, 8, kc["basis_bytes"], kc["m_min"], kc["m_max"])  # 2 (m + 1) vectors are held
         m = min(m, n)
         lu = self._lusp
         fresh = False

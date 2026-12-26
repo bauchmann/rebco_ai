@@ -42,7 +42,6 @@ import inspect
 
 import numpy as np
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 from scipy.linalg import lu_factor, lu_solve
 from scipy.spatial import cKDTree
 
@@ -398,17 +397,17 @@ class IronCoupling:
             r, Jm, _, nu, b2 = fe._fem(A)
             rhs = np.concatenate([(r - fe.fpm + fe.Mq @ q)[fr], (fe.BA @ A[fe.gnodes] - fe.V @ q - As) / MU0])
             J = Jm[fr][:, fr]
-            # preconditioned from the right, so that GMRES measures the true residual (from the left scipy stops on the
-            # preconditioned one, whose units are a potential's, and then reports failure on the true one)
-            def op(y, J=J, lu=lu):
-                v = lu.solve(y)
+            # preconditioned from the right, so that GMRES measures the true residual: from the left the iteration stops
+            # on the preconditioned one, whose units are a potential's, and is then found to have failed on the true
+            # one. Until 0.122.0 this was scipy's GMRES, restarted at 60 with one cycle and right-preconditioned by
+            # hand; ``fgmres`` is that iteration (measured on the yoke of the tests: the same counts, see PERFORMANCE).
+            def op(v, J=J):
                 return np.concatenate([J @ v[:nf] + fe._Mqf @ v[nf:], fe._BAf @ v[:nf] + fe._Vs @ v[nf:]])
 
-            count = []
-            y, info = spla.gmres(spla.LinearOperator((nf + Nb, nf + Nb), matvec=op, dtype=float), -rhs, rtol=1e-8, atol=floor, restart=60, maxiter=1, callback=count.append, callback_type="pr_norm")
-            d = lu.solve(y)
-            self.gmres += len(count)
-            worst = max(worst, len(count))
+            d, its, ok, _ = fgmres(op, lu.solve, -rhs, eta=1e-8, m=60, atol=floor)
+            self.gmres += its
+            worst = max(worst, its)
+            info = 0 if ok else 1
             if info != 0:
                 return None
             A[fr] += d[:nf]

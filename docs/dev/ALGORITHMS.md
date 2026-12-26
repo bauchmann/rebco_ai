@@ -125,8 +125,8 @@ not solve), `thermal/interface.py`, `em3d/reduced.py`, `em3d/compressed.py`, `em
 Low-temperature modules: `em2d/strands.py` 106, 408, 668, 671, 693, 705, 717, 828; `circuits/` 209, 280, 288;
 `thermal/lines.py` 134, 140, 677; `em2d/iron.py` 97; `io/roxie_iron.py` 103, 193 (2 x 2).
 
-**Two GMRES are in use:** the package's `fgmres` (L1, L2, L5, L6, L9, L15, L20, L21) and scipy's restarted `gmres` (L12,
-L13, L14, L16, L18, L22). The parent repository's notes record what the restart and a discarded `info` cost the research
+**One GMRES since 0.122.1** (`linalg.gmres.fgmres`, with `fgmres_continued` and `basis_size`); the rows L12, L13, L14, L16,
+L18 and L22 above describe 0.122.0, where these six used scipy's restarted `gmres` (section 10). The parent repository's notes record what the restart and a discarded `info` cost the research
 code; the five scipy calls check the true residual afterwards, three of them pass `atol=0`.
 
 ## 4. Preconditioners, and when a factorisation is replaced
@@ -200,7 +200,7 @@ ones marked (result) can move a number and need the reference tests.
 | D7 | Compressed Newton linear solve with a kept factorisation | L2 with R2/R3, L6 with R4/R5, L9 with R7 | share: one "kept preconditioner" object in `linalg/` with ONE replacement rule (count when new, drift 1.6, dt rule, counted cost, continuation after a failure). Today: floors 40, 15 and 60; dt 30 %, 30 % and 20 %; a cost model in two of three; a continuation in one |
 | D8 | Dense Newton linear solve | L1 with R1, L5 with R6, L8 | extend R1's rule (count when new, budget) to L5 and take R6 out; L5's and L8's dense factorisations go through `linalg.factor.DenseFactor` |
 | D9 | Last resort after a failed GMRES | direct solve (L1, L20), dense Schur complement (L12), a warning and an inexact step (L2, L6, L9, L15) | decide one behaviour and where it cannot be afforded |
-| D10 | Two GMRES | `fgmres`; scipy's in L12, L13, L14, L16, L18 | extend: `fgmres` takes complex vectors and a start value, then the five scipy calls go (result: restarts disappear) |
+| D10 | Two GMRES | `fgmres`; scipy's in L12, L13, L14, L16, L18 | DONE in 0.122.1: `fgmres` takes complex vectors and a start value (`x0`), `fgmres_continued` goes on from the iterate; the seven scipy calls are gone. Section 10 has what was measured |
 | D11 | Frequency-domain solve | L16 and L18 | share one function; decide real or complex preconditioner by measurement |
 | D12 | Direct factorisations outside `linalg.factor` | the list in section 3b | extend: route them through `factorize` (sparse) and `DenseFactor` (dense); `_spd_factor`'s scaled symmetric SuperLU becomes an option of `factorize`. The small ones (2x2, 3x3, set-up least squares) stay |
 | D13 | Schur complement of the group rows and the circuit border, with equilibration | `Model2D._hlu_preconditioner`, `_sheet_preconditioner`, and the sweeps in `_scaling` | share one helper |
@@ -218,7 +218,7 @@ ones marked (result) can move a number and need the reference tests.
 | D25 | (LTS) BDF2 coefficients | T2, T4, T7, `linalg.stepctl`: seven places | share: one function in `linalg.stepctl` (with D2) |
 | D26 | (LTS) The strands' Newton loop | N13, twice; against the sheets' N1/N2 | join the two: "a prescribed current and a series circuit are networks". With `Model2D`: open, the residuals differ, the loop could be one (with D4) |
 | D27 | (LTS) Stall rules | `StrandDynamics` (not reported to the user), `StriatedSheet._solve` (counted), `Model2D` (none: a line search and a shorter step) | share one rule, with a warning (with D19) |
-| D28 | (LTS) scipy's GMRES in the strands' yoke coupling | L22 | extend: `fgmres` serves as it is (with D10); the cheapest of all |
+| D28 | (LTS) scipy's GMRES in the strands' yoke coupling | L22 | DONE in 0.122.1: identical iteration counts and results (section 10) |
 | D29 | (LTS) SuperLU with the same symmetric ordering, set up by hand | `thermal.lines._factor_solve`, `em3d.model` (l. 1474) and `em3d.volume` (l. 531) through `_ScaledLU`, a class that exists twice; `em2d.iron._BorderedLU` with a given permutation | extend `factorize` by an ordering, a permutation and a check of the solution; the four then go (with D12) |
 | D30 | (LTS) Block-diagonal preconditioners | R12 and R13 | share: one in `linalg/` with the blocks' index sets given. This is the candidate D59 announced |
 | D31 | (LTS) Iron inside a conductor's Newton | N8 with `Iron.linearization` (sheets), N14 (strands) | join after a measurement on a sheet case: the strands' way is cheaper where the yoke is large |
@@ -258,3 +258,47 @@ its Jacobian is far larger); `Iron.factorise`; the readers and pages of the `rox
 pages belong beside the package's plots once the subpackage is dissolved); `em2d/outline.py` (free outlines to a
 mesh, nothing of ROXIE's in it). Open there: the moving frame of `Lines` (off by default: keep or drop), a GPU
 route for the strands' operators, `Lines(nodal=True)` against `HeatModel` on an extruded mesh.
+
+## 10. Rules that were joined or removed, and what replaced them (D67)
+
+Kept so that what was learnt is not lost with the code that carried it. Each entry: what there was, why, what there
+is now, and what was measured on the case the old rule was found on.
+
+### 0.122.1: one GMRES (dup. 10, 28)
+
+**What there was.** Seven calls of scipy's restarted `gmres` beside the package's `fgmres`:
+
+| Where | How it was called | Why it was so (commit, note) |
+|---|---|---|
+| `em2d.strands.IronCoupling._newton` (L22) | restart 60, one cycle; right-preconditioned BY HAND, the operator being A P^-1 | "from the left scipy stops on the preconditioned [residual], whose units are a potential's, and then reports failure on the true one" (c6cf861) |
+| `em3d.ac.frequency_response` (L18) | complex, preconditioned from the left with a complex factorisation, restart 100, 10 cycles; true residual checked afterwards, a warning beyond 100 tol | the research code computed Q from a solution whose `info` it printed under `verbose` only (parent notes): the check is what was added here (aed302f) |
+| `VolumeModel._frequency` (L16) | complex, from the left with a REAL factorisation applied to both parts, restart 100, 20 cycles; the same check | 67339c3 |
+| `Iron3D._gmres_S` (L14) | restart min(n, 100), 5 cycles, right-preconditioned by hand with the HODLR inverse of S | 999ddd0 |
+| `Iron3D._linear_solve` (L12) | from the left with the dense LU of K_dd + W, restart min(300, n), 2 cycles, rtol 1e-11; a miss within 1e-9 of the true residual is taken and counted (`gmres_near`), a real miss goes to the dense Schur complement | the left-preconditioned estimate "came back with 1.1e-11 to 1.9e-11 in a third of the solves and was sent to the dense Schur complement for it (several times the cost of the solve, until 0.56.0)" (a6adfb9) |
+| `Iron3D._linear_solve_hmat` (L13) | right-preconditioned by hand on rows balanced by the operator (NOT in Newton's scaling, "a similarity transform with a condition of 1e30, under which GMRES does not move"), restart from `gmres_bytes` (20 to 300), up to 600 iterations, then up to three continuations from the iterate with a tighter tolerance, judged in Newton's norm | 999ddd0, `IRON_BEM_COMPRESSED.md` section 3 |
+
+**What there is.** `fgmres(op, pre, b, eta, m, atol, xp, x0)`: right-preconditioned and flexible, stops on the true
+residual, complex vectors allowed, a start value allowed. `fgmres_continued(..., passes)`: further bases that go on
+from the iterate, counted. `basis_size(n, itemsize, ...)`: the basis by a memory budget (the compressed 2D model's
+rule, which now calls it). Everything in the table's right column is kept: the balanced rows, the judgement in
+Newton's norm and the three continuations of L13; the acceptance of a near miss and the dense fall-back of L12; the
+warnings of L16 and L18 (now on GMRES's own flag, which is the true residual). What went: preconditioning from the
+left (L12, L16, L18), the hand-written right preconditioning (L13, L14, L22: `fgmres` does it), and the fixed
+restart at 100 of the frequency solves (a basis by memory, up to 400 vectors, then passes).
+
+**Measured** (MacBook Pro M5 Pro, one numba thread; iterations before -> after, results compared to all digits printed):
+
+| Case | Before | After | Result |
+|---|---|---|---|
+| strands with a yoke, the invented magnet of the tests, 5 and 20 steps | 813, 1660 | 813, 1660 | losses equal to 13 digits |
+| thin ohmic ring, compressed, 16 frequencies | 2 to 3 each (45) | 2 to 3 each (42) | sum of Q equal to 12 digits |
+| helical cable (2784 triangles), compressed, 7 and 6 frequencies | 38, 46 | 38, 45 | 10 and 13 digits |
+| plate with a hole (volume, compressed), 50 Hz, 200 Hz, 5 kHz, 100 kHz | 13, 24, 75, 97 | 12, 21, 63, 83 | power equal to 11 digits |
+| iron box, dense boundary, 9 and 15 nodes a side (15 and 17 Newton iterations) | 479, 1015; near misses 0, 2 | 439, 811; near misses 0, 0 | field equal to 13 digits |
+| iron ball, compressed boundary, linear and steel | 5, 28 | 5, 28 | field equal to 13 digits |
+
+The frequency solves and the dense iron need fewer iterations because the basis is not cut at 100 (the volume at
+100 kHz needed 97 of them) and because the iteration stops when the TRUE residual is reached. Nothing needs more.
+
+**Not tried, and why:** making the complex preconditioner of L16 complex as L18's is (dup. 11 will measure the two
+against each other on one case and keep one).
