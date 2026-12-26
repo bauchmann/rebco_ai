@@ -159,3 +159,15 @@ def test_the_options_do_not_depend_on_each_other():
     k = KeptPreconditioner(baseline="converged", base_floor=3, when="eager", refresh=15)
     drive(k, s, [1.0] * 4)
     assert s.used == [1, 1, 1, 2]  # baseline 20 from the first converged solve: 50 has aged
+
+
+def test_direct_for_an_exact_factorisation():
+    """The dense models: a P made for this matrix solves it directly; GMRES runs with a P of an earlier state, which
+    has aged above ``refresh`` iterations whatever it needed before, and a failure is solved directly by a new one."""
+    s = Script([(4, True), (11, True), (3, True), (200, False), (2, True)])
+    k = KeptPreconditioner(refresh=10.0, drift=0.0, key_change=float("inf"), base_floor=0, when="eager")
+    direct = lambda P: ("direct", P)
+    out = [k.solve(1.0, s.build, s.run, 30, direct=direct) for _ in range(6)]
+    assert [o[0] for o in out] == [("direct", 1), ("y", 1), ("y", 1), ("y", 2), ("direct", 3), ("y", 3)]
+    assert [o[1] for o in out] == [0, 4, 11, 3, 200, 2] and all(o[2] for o in out)
+    assert s.used == [1, 1, 2, 2, 3] and k.built == 3 and k.failed == 0  # 11 > 10: a new one at once, used by GMRES next

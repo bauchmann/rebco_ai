@@ -430,7 +430,9 @@ class Model3D:
         self._near_spd = True
         self._op_cost = 3.0 * self.cop.megabytes() * 1e6 / 8.0 if self.compressed else 0.0  # entries of the stored operator, three components
         self._eta = None
-        self._lu = None
+        # the dense path's kept LU (``linalg.precond``): the exact factorisation of the matrix it is made for, kept until
+        # GMRES needs more than krylov["refresh"] iterations with it; no ratio, no rule on the step
+        self._kept_dense = KeptPreconditioner(refresh=10.0, drift=0.0, key_change=float("inf"), baseline="converged", base_floor=0, when="eager")
         self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0, dual_elements=0, kc_passes=0, hlu_factor_s=0.0)
         self.setup_s = time.time() - tw
         self.update_kc(np.zeros(3))
@@ -1573,20 +1575,25 @@ class Model3D:
             return self._solve_compressed(dt, J, rhs, decrease, eta)
 
         def factor():
-            self._lu = sla.lu_factor(self.M / dt + J.toarray(), check_finite=False)
             self.stats["factorisations"] += 1
+            return sla.lu_factor(self.M / dt + J.toarray(), check_finite=False), 0.0, 0.0
 
-        if self.linear == "direct" or (self.linear == "auto" and self.N < self.linear_auto) or self._lu is None:
-            factor()
-            return sla.lu_solve(self._lu, rhs, check_finite=False)
+        direct = lambda lu: sla.lu_solve(lu, rhs, check_finite=False)
+        kept = self._kept_dense
+        if self.linear == "direct" or (self.linear == "auto" and self.N < self.linear_auto):
+            kept.reset()  # factorise and solve, every time; nothing is kept on this path
+            kept.make(dt, factor)
+            return direct(kept.P)
         kr = self.krylov
-        y, its, ok, _ = fgmres(lambda v: self.M @ v / dt + J @ v, lambda v: sla.lu_solve(self._lu, v, check_finite=False), rhs, kr["eta"], kr["m"],
-                               atol=1e-14 * self._scale + 1e-300)  # fmt: skip
+        kept.refresh = kr["refresh"]
+
+        def run(lu, x0):
+            y, its, ok, _ = fgmres(lambda v: self.M @ v / dt + J @ v, lambda v: sla.lu_solve(lu, v, check_finite=False), rhs, kr["eta"], kr["m"],
+                                   atol=1e-14 * self._scale + 1e-300, x0=x0)  # fmt: skip
+            return y, its, ok
+
+        y, its, _ = kept.solve(dt, factor, run, kr["m"], direct=direct)
         self.stats["gmres"] += its
-        if not ok or its > kr["refresh"]:
-            factor()
-            if not ok:
-                y = sla.lu_solve(self._lu, rhs, check_finite=False)
         return y
 
     # ------------------------------------------------------------------------------------------- post

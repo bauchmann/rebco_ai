@@ -454,3 +454,14 @@ are cases of a few hundred unknowns with one to fifteen factorisations. The eage
 (404d1fc) and its cost gate (9decb52) from runs with a volume conductor, where a factorisation costs 130 iterations,
 and the striated sheet's from a cable of 21 layers; the option is switched in a model only after a run of that kind
 (the pancake and cable benchmarks, the striated cable), which is a job for the cluster and not for a laptop.
+
+### Prepared for the next release: the dense 3D solve's kept LU in the same object (dup. 8, R6)
+
+`Model3D._solve` kept a dense LU of an earlier Newton matrix as GMRES's preconditioner above 1500 unknowns: replaced
+at once when a solve needed more than `krylov["refresh"]` = 10 iterations, with no baseline, no ratio and no rule on
+the step; a new LU solved its own system directly, and so did the one made after a failure. That is
+`KeptPreconditioner(refresh=10, drift=0, key_change=inf, when="eager")` with `solve(..., direct=)`: an exact
+factorisation's baseline is zero iterations, and one made for this very matrix solves it without GMRES. Record of
+solves for the 43 tests of the 3D model, its quench, circuit and Newton tests: unchanged (`test_krylov_solve_gives_
+the_direct_answer`: 61 GMRES solves, 446 iterations, before and after). Not yet run: the whole suite (the laptop was
+on battery), and no rule was changed.

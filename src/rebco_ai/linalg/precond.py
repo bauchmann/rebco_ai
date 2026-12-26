@@ -47,6 +47,11 @@ The options, and whose rule each is. They do not depend on each other (any combi
                 (compressed 2D and 3D until 0.122.4). On a 3D ramp with failures forced by a short basis or a
                 weak preconditioner: 566 iterations and no failure against 644 and 7; 545 and 1 against 750 and
                 53; 1322 and 1 against 1740 and 46; where nothing fails the two are the same.
+``direct``      (an argument of ``solve``) the dense models, whose new P is the exact factorisation of the matrix
+                it is first used for: that system and one after a failure are solved directly. Dense 3D since
+                0.21.0 ("the research code's scheme, with the true residual as the stopping test"): aged above
+                ``refresh`` = 10 iterations with no ratio (``drift`` = 0) and no rule on the step, which shows
+                only as iterations; 19.0 s became 2.9 s at 3117 unknowns when the LU was kept at all (0.37.0).
 ``retry_needs_good``  True: a P that has never converged is not replaced after a failure (compressed 2D); it is
                 kept until the key moves.
 """
@@ -100,11 +105,21 @@ class KeptPreconditioner:
     def _aged(self, its):
         return its > max(self.refresh, self.drift * self.base)
 
-    def solve(self, key, build, run, m, force=False):
-        """force: a reason of the caller's to make a new one first (its size changed)."""
-        if force or self.due(key):
+    def solve(self, key, build, run, m, force=False, direct=None):
+        """force: a reason of the caller's to make a new one first (its size changed).
+        direct(P) -> y: for a P that is the exact factorisation of the system's own matrix when it is new (the
+        dense models). A new P then solves its system directly, without GMRES, and so does the new P made after a
+        failure; GMRES runs only with a P of an earlier state."""
+        made_now = force or self.due(key)
+        if made_now:
             self.make(key, build)
         new = self.new = self.used == 0
+        if direct is not None:
+            if self.base is None:
+                self.base = self.base_floor  # an exact factorisation needs no iteration when new: that is its baseline
+            if made_now:  # made for this very matrix (one made at once after an aged solve is of the state before)
+                self.used += 1
+                return direct(self.P), 0, True
         y, its, ok = run(self.P, None)
         total = its
         self.used += 1
@@ -125,6 +140,10 @@ class KeptPreconditioner:
                     self.tired = True
             return y, total, True
         # not converged
+        if direct is not None:  # the exact factorisation of this matrix
+            self.make(key, build)
+            self.used, self.base = 1, self.base_floor
+            return direct(self.P), total, True
         if self.on_fail == "continue":
             renew = not new and (self.good > 0 or not self.retry_needs_good)
             if renew:
