@@ -751,6 +751,7 @@ now, also where they were file names of the research code in `MIGRATION_MAP.md`;
 materials reference takes the name of the research module on its command line. The shipped benchmarks keep their
 names (HTS14, the PSI stack, Pancake3D, SCSC, TEAM 7: D13). The history is not rewritten. On the history, asked
 2026-12-07 whether the names should go from it too: "Leave history".
+Amended 2026-12-26 by D65: public reference magnets of the low-temperature work may be named in `docs/dev/`.
 
 ## D45. Bands off their axis: one expansion per cluster of points; the axis series to degree 200 (2026-12-08, B. Auchmann: "Yes, do it")
 A field-model session reported 209 s for 2283 points at order 8 on a solenoid with iron: beyond the reach of D39
@@ -1281,3 +1282,23 @@ Added the same night, on the owner's instruction to go on without stopping for f
   `thermal.lines.Lines` (`nodal=True`), not a second solver; `QuenchFronts` has it on by default, with a default mesh of
   at most a quarter of a heated section; the speed factor's coefficients for the dipole stay with the private data,
   the toolkit's documents give the form and its error (`docs/dev/QUENCH_REDUCED_MODEL.md` 6e).
+
+## D65. D44 amended: the LHC main dipole may be named in the development notes (2026-12-26, B. Auchmann)
+Before the low-temperature branch went to master (D60 step 0) the session asked, because master is what the public
+mirror carries: the branch's notes in `docs/dev/` name the LHC main dipole about 45 times, with results of runs on
+it, and `docs/dev/PERFORMANCE.md` names it too; D44 says no magnet study is named and D61 to D64 do not lift it.
+Offered: amend D44, make the names neutral before the merge, or merge and make them neutral afterwards. The owner:
+"Yes, amend D44". So:
+1. **The LHC main dipole may be named in `docs/dev/`**, with the results of runs on it. It is a public reference
+   magnet with published geometry, conductor and protection data, which is what the low-temperature models are
+   checked against. The merge went to master as the branch was.
+2. **D44 stands for everything else.** No study of the owner's own magnets is named, in the development notes or
+   anywhere.
+3. **Taken by the session from this, not said by the owner.** The question said "development notes", and the count
+   it gave was of `docs/dev/`. The dipole is also named where the branch states what a rule was found on: in
+   `docs/user/` (`KNOWN_ISSUES.md`, `USAGE.md`), in docstrings and comments of `em2d`, `coils`, `roxie` and in
+   `materials.lts` (the published strand fit). These went to master with the merge "as it is", under the same
+   reason. MQXFS9, MQXFS1 and HQ, each named once in `docs/dev/` as public magnets a published measurement belongs
+   to, were left too. Any of these is made neutral on the owner's word.
+4. **No private data comes with a name.** Coefficients fitted to the dipole stay with the private data (D64,
+   addendum 2026-12-24); the notes give forms and errors.
