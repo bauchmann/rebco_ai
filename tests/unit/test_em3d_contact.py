@@ -14,10 +14,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import MU0, Model3D, SurfaceMesh, mortar, rect_mesh
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 REF = json.loads((Path(__file__).parent / "data" / "em3d_contact_reference.json").read_text())
 SC = PowerLaw(KcConst(1.0), n=25.0, Ec=MU0)  # the research code's units

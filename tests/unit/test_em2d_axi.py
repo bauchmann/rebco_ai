@@ -22,10 +22,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em2d import MU0, Axisymmetric, Model2D, Sheet
 from rebco_ai.kernels import log2d, ring
 from rebco_ai.materials.critical_current import KcConst, KcKim
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 REF = json.loads((Path(__file__).parent / "data" / "em2d_axi_reference.json").read_text())
 PZ, PR = np.array([0.0, 0.01, 0.05, 0.0, 0.02, 0.3]), np.array([0.0, 0.0, 0.0, 0.02, 0.04, 0.1])

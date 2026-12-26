@@ -15,10 +15,10 @@ with the sign in it, against finite differences.
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import KcFromFit, PowerLaw, PowerLawFitN
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.materials import senatore
 from rebco_ai.materials.critical_current import KcFleiter
-from rebco_ai.materials.sheet import KcFromFit, PowerLaw, PowerLawFitN
 
 FIT = senatore.superox(15.0)
 S = 1.0 / np.sqrt(2.0)

@@ -6,9 +6,9 @@ from pathlib import Path
 import numpy as np
 
 from rebco_ai.circuits import Network, R, Winding
+from rebco_ai.io.roxie import read_coil
 from rebco_ai.quench.along import QuenchAlong
 from rebco_ai.quench.fronts import QuenchFronts
-from rebco_ai.roxie import read_coil
 
 DATA = Path(__file__).parent / "data" / "roxie"
 
@@ -163,7 +163,7 @@ def test_a_patterned_heater_quenches_section_by_section(tmp_path):
     import json
     import re
 
-    from rebco_ai.roxie import write_quench_3d_viewer
+    from rebco_ai.post.roxie_view import write_quench_3d_viewer
 
     coil = _coil()
     pat = (0.12, 0.52, 0.2)

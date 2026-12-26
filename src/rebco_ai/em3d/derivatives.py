@@ -1455,7 +1455,7 @@ class FieldDerivatives:
         return np.stack([f(c[:, a]) for a in range(3)], axis=1)
 
     def report(self, rep, title="Field and its derivatives at points"):
-        """What was computed, and which points were refused, into a run report (``rebco_ai.report.RunReport``)."""
+        """What was computed, and which points were refused, into a run report (``rebco_ai.post.report.RunReport``)."""
         rep.add_solver_settings({title: dict(self.info, least_distance_m=float(np.min(self.dmin)), least_distance_in_element_sizes=float(np.min(self.near)))})
         if self.info["refused"][-1]:
             rep.note("WARNING. " + self.refusal_text())

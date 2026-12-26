@@ -1,4 +1,4 @@
-"""What the ROXIE-style viewer page carries (``rebco_ai.roxie.view``): the numbers in it against the model's own. How it looks
+"""What the ROXIE-style viewer page carries (``rebco_ai.post.roxie_view``): the numbers in it against the model's own. How it looks
 was compared by eye with ROXIE 26.1's plots of the same magnet (2026-12-17)."""
 
 import base64
@@ -11,7 +11,8 @@ import pytest
 
 pytest.importorskip("roxieapi")
 
-from rebco_ai.roxie import read_coil, write_viewer
+from rebco_ai.io.roxie import read_coil
+from rebco_ai.post.roxie_view import write_viewer
 
 DATA = Path(__file__).parent / "data" / "roxie"
 
@@ -71,8 +72,9 @@ def test_transient_page(tmp_path):
     import json
     import warnings
 
-    from rebco_ai.roxie import read_coil, write_transient_viewer
-    from rebco_ai.roxie.read import _dynamics, _symmetric_part
+    from rebco_ai.coils.coil import _dynamics, _symmetric_part
+    from rebco_ai.io.roxie import read_coil
+    from rebco_ai.post.roxie_view import write_transient_viewer
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -124,8 +126,9 @@ def test_quench_page_with_its_circuit(tmp_path):
     import warnings
 
     from rebco_ai.circuits import energy_extraction
+    from rebco_ai.io.roxie import read_coil
+    from rebco_ai.post.roxie_view import write_transient_viewer
     from rebco_ai.quench.strands import StrandQuench
-    from rebco_ai.roxie import read_coil, write_transient_viewer
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -154,7 +157,8 @@ def test_load_lines_in_the_static_page(tmp_path):
     and the line is drawn on to where it crosses the critical curve."""
     import warnings
 
-    from rebco_ai.roxie import read_coil, write_viewer
+    from rebco_ai.io.roxie import read_coil
+    from rebco_ai.post.roxie_view import write_viewer
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

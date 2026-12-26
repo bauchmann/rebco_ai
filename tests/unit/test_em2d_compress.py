@@ -20,9 +20,9 @@ import warnings
 import numpy as np
 import pytest
 
-from rebco_ai import report
 from rebco_ai.benchmarks import hts14
 from rebco_ai.circuits import TurnLadder, turn_contact_resistance
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw, Stabilised
 from rebco_ai.em2d import MU0, Model2D, Sheet
 from rebco_ai.em2d.compressed import CompressedM, CompressedOp
 from rebco_ai.em2d.iron import Iron, axi_torus_mesh
@@ -30,7 +30,7 @@ from rebco_ai.kernels.log2d import Images
 from rebco_ai.materials import thermal
 from rebco_ai.materials.bh import BHCurve
 from rebco_ai.materials.critical_current import KcConst, KcKim, KcLinearT
-from rebco_ai.materials.sheet import Ohmic, PowerLaw, Stabilised
+from rebco_ai.post import report
 from rebco_ai.quench.sheets2d import Adiabatic
 
 COMP = dict(tol=1e-10, leaf=32)

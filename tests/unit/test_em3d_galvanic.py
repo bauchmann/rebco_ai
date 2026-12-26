@@ -13,10 +13,10 @@ import pytest
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import Model3D, mortar, rect_mesh
 from rebco_ai.em3d.volume import TetMesh, box_tets
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 RHO, W, HB, GAP = 2e-9, 4e-3, 1e-3, 50e-6  # copper, width, bar height, tape above the bar
 A, LO, B = 10e-3, 20e-3, 10e-3  # free tape, overlap, free bar

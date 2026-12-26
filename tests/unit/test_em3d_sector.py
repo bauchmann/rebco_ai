@@ -8,12 +8,12 @@ import warnings
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em3d import Model3D, operators, rect_mesh
 from rebco_ai.em3d.mesh import join_meshes
 from rebco_ai.kernels.segments import circular_loop
 from rebco_ai.linalg.hmat_point import combine_images, mirror_images, periodic_images, sector_images
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
 
 LAW = PowerLaw(KcConst(2e4), n=25.0)
 

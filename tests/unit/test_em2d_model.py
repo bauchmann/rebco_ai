@@ -20,10 +20,10 @@ import numpy as np
 import pytest
 
 from rebco_ai.benchmarks import psi_stack
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import MU0, Model2D, Sheet
 from rebco_ai.kernels import log2d
 from rebco_ai.materials.critical_current import KcConst, KcKim
-from rebco_ai.materials.sheet import PowerLaw
 
 REF = json.loads((Path(__file__).parent / "data" / "em2d_reference.json").read_text())
 
@@ -258,7 +258,7 @@ def test_harmonics_refuse_what_they_cannot_do():
 
 
 def test_run_fills_a_report(tmp_path):
-    from rebco_ai import report
+    from rebco_ai.post import report
 
     with report.RunReport("psi_small", purpose="unit test: a model run writes its report", path=tmp_path / "r.html") as rep:
         res = psi_stack.run(ne=12, dt=4.0, report=rep)

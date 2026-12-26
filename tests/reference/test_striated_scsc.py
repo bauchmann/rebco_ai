@@ -12,12 +12,12 @@ import numpy as np
 import pytest
 
 from rebco_ai.benchmarks import scsc
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.conductors.tape_cables import helical_tapes
 from rebco_ai.em3d import Model3D
 from rebco_ai.em3d.striated import StriatedSheet, cells_across, edge_columns, filament_groups, rim_columns
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
 
 RESOLVED = 1.3871e-3  # J/m per cycle
 

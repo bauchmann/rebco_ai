@@ -16,12 +16,12 @@ the conductor: the whole turn is at one state around its circumference.
 
 import numpy as np
 
+from rebco_ai.conductors.sheet import Stabilised
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d.quench import Adiabatic, Conduction
 from rebco_ai.materials import thermal
 from rebco_ai.materials.critical_current import KcConst, KcLinearT
-from rebco_ai.materials.sheet import Stabilised
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 from rebco_ai.thermal import Block, HeatModel, Interface, axi_width, edge_edge, mesh
 
 p = dict(turns=12, width=4e-3, pitch=0.15e-3, r_inner=20e-3, ne=12, grade=0.5, Ic_20K=300.0, Tc=80.0, n=30.0, t_cu=20e-6, t_hast=50e-6, RRR=50.0,

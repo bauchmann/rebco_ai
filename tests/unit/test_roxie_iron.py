@@ -1,4 +1,4 @@
-"""ROXIE's .iron language read into outlines and an ``IronMesh`` (``rebco_ai.roxie.iron``, ``em2d.outline``), against ROXIE
+"""ROXIE's .iron language read into outlines and an ``IronMesh`` (``rebco_ai.io.roxie_iron``, ``em2d.outline``), against ROXIE
 26.1's own mesher and field on an invented yoke that uses every line type, an include, conditions, a hole and two
 materials."""
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rebco_ai.roxie import RoxieNotSupported, read_bhdata, read_iron
+from rebco_ai.io.roxie import RoxieNotSupported, read_bhdata, read_iron
 
 DATA = Path(__file__).parent / "data" / "roxie"
 YOKE = DATA / "yoke.iron"
@@ -134,7 +134,7 @@ def test_dipole_in_its_yoke_is_roxies():
     of zero, this code the negative one."""
     pytest.importorskip("gmsh")
     pytest.importorskip("roxieapi")
-    from rebco_ai.roxie import read_coil
+    from rebco_ai.io.roxie import read_coil
 
     c = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
     m = c.with_iron(YOKE, DATA / "yoke.bhdata", h=6e-3, per_element=4, half_circles="in")

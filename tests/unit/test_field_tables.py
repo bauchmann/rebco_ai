@@ -10,12 +10,12 @@ import warnings
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em3d import Model3D, rect_mesh
 from rebco_ai.kernels.segments import circular_loop
 from rebco_ai.kernels.tables import FieldTable2D, FieldTable3D
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import PowerLaw
 
 LAW = lambda: PowerLaw(KcKim(2.5e4, 0.02), n=25.0)
 G3 = (np.linspace(-6e-3, 6e-3, 7), np.linspace(-8e-3, 8e-3, 9), np.linspace(-2e-3, 3e-3, 5))

@@ -13,13 +13,13 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import MU0, Model3D, join_meshes, rect_mesh
 from rebco_ai.em3d.mixed import MixedCompressed, MixedDense
 from rebco_ai.em3d.volume import TetMesh, VolumeModel, box_tets
 from rebco_ai.kernels import tet3d
 from rebco_ai.kernels.segments import circular_loop
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 REF = json.loads((Path(__file__).parent / "data" / "em3d_mixed_reference.json").read_text())
 A, KC, RHO, F = 2e-3, 2e4, 2e-9, 50.0

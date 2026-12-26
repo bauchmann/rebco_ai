@@ -10,13 +10,13 @@ rounding. On a GPU the iteration counts may differ by one where a stopping test 
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.em3d.volume import TetMesh, VolumeModel, box_tets
 from rebco_ai.kernels.segments import circular_loop
 from rebco_ai.linalg import device
 from rebco_ai.linalg.gmres import fgmres
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
 
 LAW = PowerLaw(KcConst(1.0), n=25.0, Ec=MU0)
 rel = lambda a, r: float(np.max(np.abs(np.asarray(a) - np.asarray(r))) / np.max(np.abs(r)))

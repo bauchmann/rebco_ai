@@ -11,7 +11,7 @@ contains and how a driver fills it.
 import numpy as np
 
 from rebco_ai.materials import copper, senatore, thermal
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 # ---- inputs, as used
 width, t_cu, t_hast = 4e-3, 20e-6, 50e-6  # m: tape width, total copper, Hastelloy

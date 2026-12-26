@@ -7,10 +7,10 @@ tolerance."""
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d.iron import Iron, IronMesh, axi_torus_mesh, disc_mesh
 from rebco_ai.materials.bh import BHCurve
-from rebco_ai.materials.sheet import Ohmic
 
 
 def _axi(source_only, ns=12):

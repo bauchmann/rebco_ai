@@ -5,13 +5,13 @@ the finite-element field inside the iron."""
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic
 from rebco_ai.em2d import MU0, Model2D, Sheet
 from rebco_ai.em2d.fieldmap import FieldMap
 from rebco_ai.em2d.iron import Iron, axi_torus_mesh, disc_mesh
 from rebco_ai.kernels import log2d
 from rebco_ai.materials.bh import BHCurve
-from rebco_ai.materials.sheet import Ohmic
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 
 def line_current(x0, iron=None, images=None):

@@ -8,11 +8,11 @@ import scipy.linalg as sla
 from scipy.special import ellipe, ellipk
 
 from rebco_ai.circuits import Diagonal
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import Model3D, annulus_mesh, rect_mesh
 from rebco_ai.em3d.volume import TetMesh, box_tets
 from rebco_ai.kernels.segments import circular_loop, inductance_matrix, mutual_inductance, self_inductance
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 MU0 = 4e-7 * np.pi
 W, L, RS = 4e-3, 40e-3, 1e-5

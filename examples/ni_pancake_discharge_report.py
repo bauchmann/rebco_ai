@@ -13,14 +13,14 @@ do to a turn. A generic geometry for showing circuits with free currents, not a 
 
 import numpy as np
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d.circuit import TurnLadder, turn_contact_resistance
 from rebco_ai.em2d.quench import Adiabatic
 from rebco_ai.kernels.log2d import Images
 from rebco_ai.materials import thermal
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 p = dict(turns=20, width=4e-3, pitch=0.15e-3, r_inner=20e-3, gap=0.4e-3, ne=30, grade=0.7, n=30.0, rho_ct=1e-8,
          I_max=300.0, t_ramp=10.0, t_hold=20.0, t_after=30.0, R_dump=2e-4, T0=20.0, t_cu=20e-6, t_hast=50e-6, RRR=50.0)  # fmt: skip

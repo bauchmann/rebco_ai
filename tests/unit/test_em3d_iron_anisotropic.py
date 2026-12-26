@@ -131,10 +131,10 @@ def test_barrel_round_a_current_loop_against_the_axisymmetric_solver(plates):
     48 x 5 x 14). The plates lower the reaction on the axis by 31 %. This is also the case of a yoke round a
     solenoid that needs NO cut: the barrel's cross-section does not go round the loop's, no closed path in the
     iron links the current, and the source's surface potential is single valued."""
+    from rebco_ai.conductors.sheet import Ohmic
     from rebco_ai.em2d import Model2D, Sheet
     from rebco_ai.em2d.iron import Iron, axi_torus_mesh
     from rebco_ai.kernels.segments import circular_loop
-    from rebco_ai.materials.sheet import Ohmic
 
     a, I, solid = 0.1, 2000.0, BHCurve.linear(1000.0)
     zr = np.array([[0.0, 0.0], [0.05, 0.0], [0.0, 0.15], [0.2, 0.1]])

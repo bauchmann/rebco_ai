@@ -1,4 +1,4 @@
-"""The modules moved in 0.121.0 (DECISIONS D60 step 2, D67): every old path still imports, warns once with the new
+"""The modules moved in 0.121.0 and 0.122.0 (DECISIONS D60 step 2, D67): every old path still imports, warns once with the new
 path, and hands out the new module itself, so that a class is one class under both names."""
 
 import importlib
@@ -17,6 +17,32 @@ MOVED = {
     "rebco_ai.em2d.circuit": "rebco_ai.circuits",
     "rebco_ai.em3d.cables": "rebco_ai.conductors.tape_cables",
     "rebco_ai.em3d.windings": "rebco_ai.coils.windings",
+    # 0.122.0
+    "rebco_ai.report": "rebco_ai.post.report",
+    "rebco_ai.materials.sheet": "rebco_ai.conductors.sheet",
+    "rebco_ai.materials.persistent": "rebco_ai.conductors.strand",
+    "rebco_ai.roxie.iron": "rebco_ai.io.roxie_iron",
+    "rebco_ai.roxie.view": "rebco_ai.post.roxie_view",
+}
+
+# names that went to several modules, and two that have a new name (DECISIONS D66)
+NAMES = {
+    ("rebco_ai.roxie", "RoxieCoil"): ("rebco_ai.coils", "Coil"),
+    ("rebco_ai.roxie", "RoxieMagnet"): ("rebco_ai.coils", "Magnet"),
+    ("rebco_ai.roxie", "read_coil"): ("rebco_ai.io.roxie", "read_coil"),
+    ("rebco_ai.roxie", "read_cadata"): ("rebco_ai.io.roxie", "read_cadata"),
+    ("rebco_ai.roxie", "read_iron"): ("rebco_ai.io.roxie", "read_iron"),
+    ("rebco_ai.roxie", "read_bhdata"): ("rebco_ai.io.roxie", "read_bhdata"),
+    ("rebco_ai.roxie", "IronGeometry"): ("rebco_ai.io.roxie", "IronGeometry"),
+    ("rebco_ai.roxie", "RoxieNotSupported"): ("rebco_ai.coils", "NotSupported"),
+    ("rebco_ai.roxie", "copper_wire"): ("rebco_ai.conductors.rutherford", "copper_wire"),
+    ("rebco_ai.roxie", "write_viewer"): ("rebco_ai.post.roxie_view", "write_viewer"),
+    ("rebco_ai.roxie", "write_transient_viewer"): ("rebco_ai.post.roxie_view", "write_transient_viewer"),
+    ("rebco_ai.roxie", "write_quench_3d_viewer"): ("rebco_ai.post.roxie_view", "write_quench_3d_viewer"),
+    ("rebco_ai.roxie.read", "RoxieCoil"): ("rebco_ai.coils.coil", "Coil"),
+    ("rebco_ai.roxie.read", "Conductor"): ("rebco_ai.conductors.rutherford", "Conductor"),
+    ("rebco_ai.roxie.read", "_dynamics"): ("rebco_ai.coils.coil", "_dynamics"),
+    ("rebco_ai.roxie.errors", "RoxieNotSupported"): ("rebco_ai.io.roxie", "RoxieNotSupported"),
 }
 
 
@@ -30,6 +56,20 @@ def test_old_path_warns_and_is_the_new_module(old):
     assert "rebco_ai" not in seen[0].filename.split("/")[-2:], "the warning points at the importer, not into the package"
     parent, _, name = old.rpartition(".")
     assert getattr(importlib.import_module(parent), name) is module
+
+
+@pytest.mark.parametrize("old", sorted(NAMES))
+def test_old_name_warns_and_is_the_new_object(old):
+    (module, name), (new_module, new_name) = old, NAMES[old]
+    with pytest.warns(MovedWarning, match=new_name) as seen:
+        got = getattr(importlib.import_module(module), name)
+    assert got is getattr(importlib.import_module(new_module), new_name)
+    assert seen[0].filename == __file__, "the warning points at the line that asked for the name"
+
+
+def test_a_name_that_never_was_is_still_an_error():
+    with pytest.raises(AttributeError):
+        _ = importlib.import_module("rebco_ai.roxie").no_such_name
 
 
 def test_circuits_keeps_every_name():
@@ -49,7 +89,7 @@ def test_package_imports_no_old_path():
     code = ("import pkgutil, importlib, rebco_ai\n"
             f"old = {sorted(MOVED)!r}\n"
             "for m in pkgutil.walk_packages(rebco_ai.__path__, 'rebco_ai.'):\n"
-            "    if m.name in old or m.name.startswith(('rebco_ai.roxie', 'rebco_ai.cluster.__main__')) or 'gpu' in m.name:\n"
+            "    if m.name in old or m.name.startswith('rebco_ai.cluster.__main__') or 'gpu' in m.name:\n"
             "        continue\n"
             "    importlib.import_module(m.name)\n")  # fmt: skip
     run = subprocess.run([sys.executable, "-W", "error::FutureWarning", "-c", code], capture_output=True, text=True, check=False)

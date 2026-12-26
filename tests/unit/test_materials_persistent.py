@@ -1,10 +1,10 @@
-"""The filament magnetisation with history (``materials.persistent``) and its coupling into the strand system."""
+"""The filament magnetisation with history (``conductors.strand``) and its coupling into the strand system."""
 
 import numpy as np
 from scipy.integrate import quad
 
+from rebco_ai.conductors.strand import DEPTH, MU0, FilamentMagnetisation
 from rebco_ai.em2d.strands import StrandDynamics, StrandOperators
-from rebco_ai.materials.persistent import DEPTH, MU0, FilamentMagnetisation
 
 R = 3e-6
 

@@ -13,11 +13,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.conductors.tape_cables import helical_tapes, stadium
 from rebco_ai.em3d import MU0, Model3D
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 REF = json.loads((Path(__file__).parent / "data" / "em3d_cable_reference.json").read_text())
 GEO = REF["geo"]

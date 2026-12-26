@@ -1,4 +1,4 @@
-"""A ROXIE input's coil as coupled strands (``RoxieCoil.dynamics``, ``RoxieMagnet.dynamics``): symmetry, and the yoke in
+"""A ROXIE input's coil as coupled strands (``Coil.dynamics``, ``Magnet.dynamics``): symmetry, and the yoke in
 the loop (``em2d.strands.IronCoupling``) on the invented magnet of ``test_roxie_iron``."""
 
 import warnings
@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 pytest.importorskip("roxieapi")
-from rebco_ai.roxie import read_coil
-from rebco_ai.roxie.read import _dynamics, _symmetric_part
+from rebco_ai.coils.coil import _dynamics, _symmetric_part
+from rebco_ai.io.roxie import read_coil
 
 DATA = Path(__file__).parent / "data" / "roxie"
 KW = dict(tau=0.01, twist_pitch=0.1, Rc=50e-6, Ra=10e-6)
@@ -80,7 +80,7 @@ def test_fewer_points_than_strands_keep_losses_and_inductance(coil):
     of each kind within 3 %, the inductance per metre from the flux linkage within 0.5 % (with the cells' own
     inductance in place of the strands'). A model with cells much
     wider than the cable is thick is refused."""
-    from rebco_ai.roxie import RoxieNotSupported
+    from rebco_ai.io.roxie import RoxieNotSupported
 
     quad, im = _symmetric_part(coil)
     ts = np.linspace(0, 1, 21)

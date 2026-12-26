@@ -7,12 +7,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.conductors.tape_cables import helical_layers, helical_tapes
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.em3d.mesh import SurfaceMesh, join_meshes
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 L = 2e-3
 

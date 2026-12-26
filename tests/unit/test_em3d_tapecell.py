@@ -5,11 +5,11 @@ resolved tape."""
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em3d import MU0
 from rebco_ai.em3d.tapecell import RowStates, TapeCell
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
 
 KC, NEXP = 2e4, 25.0
 LAW = PowerLaw(KcConst(KC), n=NEXP)
@@ -118,10 +118,10 @@ def test_sheet_with_rows_holds_transport_current_at_low_field(parts):
     parts = 3: three macro columns per filament (held to one current by ``within``). Measured -0.08 % and
     -0.59 %. The share is taken out per macro COLUMN: taken out per filament it was 5.5 % and 6.8 % low here,
     because the nodal moments put the magnetisation currents into the columns beside the grooves."""
+    from rebco_ai.conductors.sheet import Ohmic
     from rebco_ai.em3d import Model3D, rect_mesh
     from rebco_ai.em3d.striated import StriatedSheet
     from rebco_ai.linalg.hmat_point import periodic_images
-    from rebco_ai.materials.sheet import Ohmic
 
     nf, wf, g, xm, ye, macro, rows = _five_filaments(parts=parts)
     img = periodic_images(ye[-1], 10, axis=1)
@@ -264,11 +264,11 @@ def test_sheet_with_rows_and_the_models_kc_law(amp, imax):
     elements per filament: -3.0 %, 0, +1.6 %, still rising, and so is the row: +1.2, +3.0, +3.5 % with 8, 16, 32
     elements); against 32 the row is +1.4 % and single cells -2.8 %, and over the ramp down that follows +0.4 %
     against -18 %. With Kc held at its zero-field value the loss is 83 % low: the comparison sees the law."""
+    from rebco_ai.conductors.sheet import Ohmic
     from rebco_ai.em3d import Model3D, rect_mesh
     from rebco_ai.em3d.striated import StriatedSheet
     from rebco_ai.linalg.hmat_point import periodic_images
     from rebco_ai.materials.critical_current import KcKim
-    from rebco_ai.materials.sheet import Ohmic
 
     nf, wf, g, xm, ye, macro, rows = _five_filaments()
     law = PowerLaw(KcKim(Jc0=1e10, B0=5e-3, alpha=0.7, k=0.3, delta=2e-6), n=NEXP)

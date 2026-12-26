@@ -6,7 +6,7 @@
 import numpy as np
 
 from rebco_ai.benchmarks import psi_stack
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 with RunReport("psi_stack_E1", purpose="PSI 5-tape stack benchmark, insulated tapes, 500 A total: AC loss of the second cycle",
                path="runs/psi_stack_E1.html") as rep:  # fmt: skip

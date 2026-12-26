@@ -1,2 +1,6 @@
-class RoxieNotSupported(NotImplementedError):
-    """The input asks for something that this reader does not know and that would change the result."""
+"""``RoxieNotSupported`` is ``rebco_ai.io.roxie.RoxieNotSupported`` since 0.122.0; this path answers, with a warning, until
+0.124.0."""
+
+from .._moved import moved_names
+
+__getattr__ = moved_names(__name__, {"RoxieNotSupported": ("rebco_ai.io.roxie", "RoxieNotSupported")}, "0.122.0", "0.124.0")

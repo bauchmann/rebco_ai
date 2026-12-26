@@ -5,9 +5,9 @@ centre, whose value is tied to the mean of the corners."""
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import MU0, Model3D, join_meshes, rect_mesh
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 NORMALISED = PowerLaw(KcConst(1.0), n=25.0, Ec=MU0)  # Kc = 1 A/m, Ec = mu0 V/m, lengths in m
 

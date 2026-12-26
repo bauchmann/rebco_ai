@@ -8,11 +8,11 @@ their own, carrying the signed current. Kernels to rounding; a quadrupole and a 
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.kernels import log2d
 from rebco_ai.kernels.log2d import Images
 from rebco_ai.materials.critical_current import KcConst, KcKim
-from rebco_ai.materials.sheet import PowerLaw
 
 
 def rot(pts, ang):

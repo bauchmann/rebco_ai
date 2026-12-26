@@ -10,12 +10,12 @@ orientations (a 2D sheet with face=+1 is a tape whose direction is t x n); laws 
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import KcFromFit, PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em3d import Model3D, rect_mesh
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials import senatore
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import KcFromFit, PowerLaw
 
 FIT = senatore.superox(15.0)
 S = 1.0 / np.sqrt(2.0)

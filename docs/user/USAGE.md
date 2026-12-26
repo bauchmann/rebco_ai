@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.121.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.0"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -62,7 +62,8 @@ How: "Raw or self-field corrected" below.
 
 ```python
 import numpy as np
-from rebco_ai.materials import critical_current as cc, sheet, senatore, thermal
+from rebco_ai.conductors import sheet
+from rebco_ai.materials import critical_current as cc, senatore, thermal
 
 # Ic and n of the SuperOx database tape at 20 K, scaled to a conductor with 250 A at 20 K, 5 T, B perpendicular
 fit = senatore.SenatoreFit(T=20.0)
@@ -172,7 +173,7 @@ Every computation writes one HTML file that opens offline and contains what is n
 it (`DOCUMENTATION_STANDARD.md`). A driver fills it like this; `examples/hot_spot_report.py` is a complete one.
 
 ```python
-from rebco_ai.report import RunReport, load, extract_files
+from rebco_ai.post.report import RunReport, load, extract_files
 
 with RunReport("my_run", purpose="one sentence: what and why", path="runs/my_run.html") as rep:
     rep.add_inputs(dict(I_max=1000.0, ramp_rate=100.0))      # as USED, after defaults and unit conversion
@@ -216,8 +217,9 @@ below `n_max` = 150 per side only past `budget` kernel evaluations, by default 3
 import numpy as np
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.kernels.log2d import Images
-from rebco_ai.materials import senatore, sheet
-from rebco_ai.report import RunReport
+from rebco_ai.conductors import sheet
+from rebco_ai.materials import senatore
+from rebco_ai.post.report import RunReport
 
 fit = senatore.superox(20.0, n_layers=1)
 law = sheet.PowerLawFitN(fit)                       # Kc(B, angle) and n(B, angle) from the fit
@@ -557,7 +559,7 @@ iron.magnet_working_point(st)         # per magnet region: B and mu0 H along the
 import numpy as np
 from rebco_ai.em3d import Model3D, rect_mesh, annulus_mesh, SurfaceMesh
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
+from rebco_ai.conductors.sheet import PowerLaw
 
 mesh = rect_mesh(x_nodes, y_nodes, transform=bend)      # or annulus_mesh(r_in, r_out), or SurfaceMesh(nodes, triangles)
 model = Model3D(mesh, PowerLaw(KcConst(2e4), n=25))     # the 2D sheet laws; {region: law} for several
@@ -1042,7 +1044,7 @@ The blocks are not checked against each other for overlap.
 another machine's.
 
 ```python
-from rebco_ai.roxie import read_coil
+from rebco_ai.io.roxie import read_coil
 
 coil = read_coil("magnet.data", "roxie.cadata", jc_data="raw")
 print(coil.not_read)                      # what the file asks for and this does not do: iron, quench, ...
@@ -1083,7 +1085,7 @@ magnet.scale_current(0.1).harmonics(R_ref=17e-3, x0=97e-3)
 ### To look at it
 
 ```python
-from rebco_ai.roxie import write_viewer
+from rebco_ai.post.roxie_view import write_viewer
 
 write_viewer(magnet, "magnet.html")                # or the coil alone: write_viewer(coil, "coil.html")
 ```
@@ -1181,7 +1183,7 @@ st = fe.solve(np.zeros((fe.nt, 3)))
 ```python
 from rebco_ai.quench.sheets2d import Adiabatic, Conduction
 from rebco_ai.materials.critical_current import KcLinearT, KcOfT
-from rebco_ai.materials.sheet import Stabilised
+from rebco_ai.conductors.sheet import Stabilised
 
 law = Stabilised(KcLinearT(kc_at_T0, T0=20.0, Tc=80.0), n=30.0, t_cu=20e-6, RRR=50.0, T0=20.0)   # REBCO || its copper
 model = Model2D([Sheet(p1, p2, law, group=j, ne=12) ...], groups, metric="axi")

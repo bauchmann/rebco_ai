@@ -11,11 +11,11 @@ relative to itself. The H-matrices are checked against the dense operators to th
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet, hmat2d
 from rebco_ai.kernels import log2d, ring
 from rebco_ai.kernels.log2d import Images
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
 
 
 def _segments(rng, n, r0=0.02):

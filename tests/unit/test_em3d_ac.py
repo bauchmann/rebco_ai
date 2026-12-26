@@ -12,10 +12,10 @@ import scipy.linalg as sl
 import scipy.sparse as sp
 
 from rebco_ai.benchmarks import scsc
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import Model3D, annulus_mesh
 from rebco_ai.em3d.ac import debye_fit, frequency_response, small_signal_resistance
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 MU0 = 4e-7 * np.pi
 

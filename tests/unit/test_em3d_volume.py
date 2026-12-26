@@ -16,7 +16,7 @@ from rebco_ai.em3d import volume
 from rebco_ai.em3d.volume import MU0, TetMesh, VolumeModel, box_tets, delaunay_ball, inductance_dense
 from rebco_ai.kernels import tet3d
 from rebco_ai.kernels.segments import circular_loop
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 REF = json.loads((Path(__file__).parent / "data" / "em3d_volume_reference.json").read_text())
 HOLE = lambda q: ~((q[:, 0] > 0.01) & (q[:, 0] < 0.03) & (q[:, 1] > 0.01) & (q[:, 1] < 0.03))

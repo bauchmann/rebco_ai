@@ -31,12 +31,12 @@ from importlib import resources
 
 import numpy as np
 
+from ..conductors.sheet import PowerLaw
 from ..em2d import Model2D, Sheet
 from ..em2d.iron import Iron, IronMesh
 from ..kernels.log2d import Images
 from ..materials.bh import BHCurve
 from ..materials.critical_current import KcFleiter
-from ..materials.sheet import PowerLaw
 
 mm = 1e-3
 CABLE = dict(bare_w=1.35 * mm, bare_h=12.0 * mm, ins=1.15 * mm, n_tapes=15)

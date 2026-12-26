@@ -13,7 +13,7 @@ plate at 20 K. A generic geometry for showing the heat solver, not a model of a 
 import numpy as np
 
 from rebco_ai.materials import thermal
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 from rebco_ai.thermal import Block, HeatModel, Interface, Robin, axi_width, edge_edge, mesh
 
 p = dict(turns=20, width=4e-3, pitch=0.15e-3, r_inner=20e-3, ne=24, grade=0.5, t_cu=20e-6, t_hast=50e-6, RRR=50.0, t_kapton=80e-6,

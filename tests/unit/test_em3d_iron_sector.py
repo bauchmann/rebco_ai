@@ -9,13 +9,13 @@ import warnings
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em3d import Model3D, SurfaceMesh, rect_mesh
 from rebco_ai.em3d.iron import MU0, Iron3D, cut_face_tie
 from rebco_ai.em3d.volume import box_tets
 from rebco_ai.linalg.hmat_point import combine_images, mirror_images, sector_images
 from rebco_ai.materials.bh import BHCurve
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import PowerLaw
 
 STEEL = BHCurve(np.array([0.0, 0.5, 1.0, 1.4, 1.6, 1.8, 2.0, 2.4]), np.array([0.0, 60.0, 150.0, 400.0, 1500.0, 8000.0, 30000.0, 3.4e5]))
 X = np.array([[0.0, 0.0, 0.03], [0.004, 0.003, 0.002], [0.05, 0.01, 0.004], [-0.02, 0.045, -0.012], [0.012, -0.03, 0.02]])  # in the air, in any sector

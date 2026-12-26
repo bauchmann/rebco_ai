@@ -20,13 +20,13 @@ import numpy as np
 import pytest
 
 from rebco_ai.benchmarks import hts14
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import MU0, Model2D, Sheet
 from rebco_ai.em2d.iron import Iron, IronMesh, PermanentMagnet, axi_ball_mesh, disc_mesh
 from rebco_ai.kernels import log2d
 from rebco_ai.materials.bh import BHCurve
 from rebco_ai.materials.critical_current import KcConst, KcKim
-from rebco_ai.materials.sheet import PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 from rebco_ai.thermal import mesh as tmesh
 
 SC = PowerLaw(KcConst(1e5), n=25.0)

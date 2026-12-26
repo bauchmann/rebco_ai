@@ -4,11 +4,11 @@
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d.iron import MU0, Iron, IronMesh, axi_ball_mesh, disc_mesh
 from rebco_ai.kernels import log2d
 from rebco_ai.materials.bh import AnisotropicBH, BHCurve, LaminatedBH, parallel
-from rebco_ai.materials.sheet import Ohmic
 
 HD = np.concatenate([[0.0], np.logspace(0.5, 7.2, 90)])
 STEEL = BHCurve(MU0 * HD + 2.0 * (2 / np.pi) * np.arctan(np.pi * 2000 * MU0 * HD / 4.0), HD, source="made up for the test: smooth, saturating at 2 T")
@@ -170,7 +170,7 @@ def test_towers_that_point_at_the_centre_of_a_ball():
 def test_report_and_refusals(tmp_path):
     """The law reaches the run report of a run with its axis, structure and both curves (one figure each); an
     axis out of the model plane is refused with the reason."""
-    from rebco_ai.report import RunReport
+    from rebco_ai.post.report import RunReport
 
     law = LaminatedBH(STEEL, 0.78, (1.0, 0.0))
     info = law.info()

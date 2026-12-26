@@ -13,7 +13,7 @@ import sys
 import numpy as np
 
 from rebco_ai.benchmarks import hts14
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 t_end = float(sys.argv[1]) if len(sys.argv) > 1 else 728.0
 p = dict(n_lines=3, ne=20, grade=0.78, circuit="parallel", yoke="h4_16mm", t_end=t_end, ramp_rate=hts14.RAMP_RATE, dt_max=10.0)

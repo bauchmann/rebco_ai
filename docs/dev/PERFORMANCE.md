@@ -1818,6 +1818,11 @@ that run locally: 24 passed in 563 s; the block-coil magnet's first ramp with sc
 on 0.120.0, the coupling time constant of the helical cable with filament cells 174 s. No difference beyond the
 scatter between two runs. An import by an old path costs one warning and one entry in `sys.modules`.
 
+**0.122.0** (the second set of moves, no solver line changed). The unit suite in the working tree: 1280 tests in
+658 s (22 more for the old names). The reference tests that run locally: 24 passed in 550 s against 563 s; the
+block-coil magnet's first ramp 144 s against 147 s, the helical cable's coupling time constant 170 s against 174 s.
+No difference beyond the scatter.
+
 **0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
 turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
 against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s

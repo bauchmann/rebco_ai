@@ -490,7 +490,7 @@ class HeatModel:
         T_fixed_of_t(t) -> values of the ``fixed`` nodes. record(t, T, info) is called after every accepted step.
         lte: error-driven steps instead of the growth rule (``linalg.stepctl``), a dict with rtol (default
         1e-3) and atol (K, default 1e-3); dT_max stays a cap on the largest nodal move.
-        report: a ``rebco_ai.report.RunReport``; the model describes itself and adds the temperature extremes,
+        report: a ``rebco_ai.post.report.RunReport``; the model describes itself and adds the temperature extremes,
         the energy book and the final temperatures.
         Returns the temperatures at t_end; ``self.trace`` holds, per step, t, the temperature extremes, the
         energy book, the mean heat load and cooling power (W) and the mean held temperature."""

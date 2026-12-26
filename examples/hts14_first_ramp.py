@@ -28,7 +28,7 @@ import time
 import numpy as np
 
 from rebco_ai.benchmarks import hts14
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 opt = dict(a.split("=", 1) for a in sys.argv[1:])
 p = dict(n_lines=int(opt.get("lines", 3)), ne=int(opt.get("ne", 20)), grade=0.78, circuit="parallel", yoke=opt.get("yoke", "h4_16mm"),

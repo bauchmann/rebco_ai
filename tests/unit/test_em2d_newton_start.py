@@ -10,10 +10,10 @@ import pytest
 
 from rebco_ai.benchmarks import hts14
 from rebco_ai.circuits import TurnLadder, turn_contact_resistance
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.kernels import log2d
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
 
 FULL = ()  # the full extrapolation, as before 0.25.0
 

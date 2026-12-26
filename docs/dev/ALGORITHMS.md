@@ -123,7 +123,7 @@ not solve), `thermal/interface.py`, `em3d/reduced.py`, `em3d/compressed.py`, `em
 `em3d/iron.py` 583, 612, 681, 752, 891, 893, 897, 900, 911, 961; `em3d/volume.py` 295, 529, 531, 656, 670, 688, 903;
 `em3d/striated.py` 581, 634, 872, 893; `em3d/ac.py` 69, 81; `em3d/adapt.py` 53, 67; `thermal/fem.py` 431 (442 after the merge).
 Low-temperature modules: `em2d/strands.py` 106, 408, 668, 671, 693, 705, 717, 828; `circuits/` 209, 280, 288;
-`thermal/lines.py` 134, 140, 677; `em2d/iron.py` 97; `roxie/iron.py` 103, 193 (2 x 2).
+`thermal/lines.py` 134, 140, 677; `em2d/iron.py` 97; `io/roxie_iron.py` 103, 193 (2 x 2).
 
 **Two GMRES are in use:** the package's `fgmres` (L1, L2, L5, L6, L9, L15, L20, L21) and scipy's restarted `gmres` (L12,
 L13, L14, L16, L18, L22). The parent repository's notes record what the restart and a discarded `info` cost the research

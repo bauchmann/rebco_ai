@@ -27,7 +27,7 @@ def _write_atomic(path, text):
 def _packed_state():
     """The version and the git state of this checkout, for the copy that a job runs."""
     from .. import __version__
-    from ..report import git_state
+    from ..post.report import git_state
 
     g = git_state(PACKAGE, diff_limit=100_000) or {}
     return dict(version=__version__, packed=time.strftime("%Y-%m-%dT%H:%M:%S"), **{k: g.get(k) for k in ("root", "commit", "branch", "remote", "commit_date", "dirty", "status", "diff") if k in g})

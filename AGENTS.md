@@ -9,7 +9,7 @@ map. It is checked by a test (`tests/unit/test_docs_examples.py`): the two examp
 
 ## What it is, and what it is not
 
-`rebco_ai` (0.121.0) computes screening currents, coupling currents, AC loss, field quality and heat transport in
+`rebco_ai` (0.122.0) computes screening currents, coupling currents, AC loss, field quality and heat transport in
 REBCO tapes, cables and magnets. Tapes are thin sheets (a stream function on a line in 2D, on a triangulated
 surface in 3D); the air is never meshed. Python, with compiled kernels (numba). SI units throughout.
 
@@ -24,13 +24,13 @@ surface in 3D); the air is never meshed. Python, with compiled kernels (numba). 
 The repository is public; no CERN account, no Kerberos and no VPN are needed.
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.121.0"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.0"
 ```
 
 The same code, with the same tags, is mirrored at https://github.com/bauchmann/rebco_ai for use outside CERN:
 
 ```bash
-pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.121.0"
+pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.122.0"
 ```
 
 The mirror is one-way: nothing is committed there and no pipeline runs there. Issues and merge requests go to
@@ -62,10 +62,10 @@ each solver compiles its kernels (some seconds, cached afterwards).
 ```python
 import numpy as np
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 MU0 = 4e-7 * np.pi
 w, Ic, n = 4e-3, 400.0, 30.0  # tape width (m), critical current (A), power-law exponent
@@ -130,11 +130,11 @@ It prints 1.3516e-02 J/m beside Brandt's 1.3512e-02. What the example does not s
 ```python
 import numpy as np
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em3d import Model3D, rect_mesh
 from rebco_ai.em3d.mesh import graded_nodes
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 w, length, Kc, n = 4e-3, 12e-3, 1e5, 30.0  # width and length (m), critical sheet current density (A/m), exponent
 Bp, t_ramp = 0.05, 1.0  # peak field (T) and ramp time (s)
@@ -186,7 +186,7 @@ says whether something exists at all, with the test behind each entry.
 | iron in plates or rods with flux not along them (a laminated or slotted yoke, a calorimeter) | Iron; Iron and permanent magnets in 3D | `materials.bh.LaminatedBH`, `AnisotropicBH.rods`, as the law of `Iron` or `Iron3D`; KNOWN_ISSUES 0.115.0 |
 | heat conduction, quench, hot spot | Heat conduction in 2D; Quench | `thermal`, `quench.sheets2d`, `quench.sheets3d` |
 | a cos-theta coil's field and harmonics, Nb-Ti or Nb3Sn Jc | A cos-theta coil cross-section | `coils`, `materials.lts` |
-| a magnet that exists as a ROXIE input file | A coil from a ROXIE file | `roxie.read_coil`, `RoxieCoil.with_iron` |
+| a magnet that exists as a ROXIE input file | A coil from a ROXIE file | `io.roxie.read_coil`, `Coil.with_iron` |
 | a critical-current law for a tape | Materials; Raw or self-field corrected | `materials.senatore`, `pracht`, `critical_current`, `sheet` |
 | to fit my own Ic(B, angle, T) data | Fitting a dataset | `materials.fitting` |
 | a model with more than about 10 000 unknowns | Large models: compressed operators | `compress=dict(...)` |

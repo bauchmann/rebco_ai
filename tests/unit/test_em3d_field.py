@@ -9,6 +9,7 @@ ALL triangles (no tree, no point sources); the closed-form field of an endless s
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.em3d.field import SheetField
@@ -16,7 +17,6 @@ from rebco_ai.em3d.operators import Images
 from rebco_ai.kernels import tri3d
 from rebco_ai.linalg.hmat_point import mirror_images, periodic_images
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import PowerLaw
 
 XE, YE = np.sin(0.5 * np.pi * np.linspace(-1, 1, 13)), np.linspace(-3.0, 3.0, 31)
 BEND = lambda p: np.column_stack([p[:, 0], np.sin(p[:, 1] / 2.0) * 2.0, 2.0 * (1.0 - np.cos(p[:, 1] / 2.0)) + 0.1 * p[:, 0]])
@@ -194,9 +194,9 @@ def test_kc_inside_newton_gives_up_at_once_where_its_update_is_no_descent_direct
     serves every step length (it is linear in the state), and the first exhausted line search ends the
     iteration: 212 evaluations, the same loss to 14 digits.
     The loss with 400 steps is 5.4135e-3 J/m: the 40 steps are 1.7 % above it, as before."""
+    from rebco_ai.conductors.sheet import KcFromFit
     from rebco_ai.conductors.tape_cables import stack_cable
     from rebco_ai.materials import senatore
-    from rebco_ai.materials.sheet import KcFromFit
 
     L, f = 12e-3, 65.44
     mesh, info = stack_cable(3, 2e-3, 0.1e-3, L, nz=4, nu=6, parallel="all")

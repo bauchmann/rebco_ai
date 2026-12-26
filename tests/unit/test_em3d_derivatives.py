@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 from scipy.spatial import ConvexHull
 
+from rebco_ai.conductors.sheet import Ohmic
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.em3d import derivatives as dv
 from rebco_ai.em3d.field import SheetField
@@ -27,8 +28,7 @@ from rebco_ai.kernels import solid
 from rebco_ai.kernels.segments import Coil, circular_loop
 from rebco_ai.linalg.hmat_point import mirror_images, sector_images
 from rebco_ai.materials.bh import BHCurve
-from rebco_ai.materials.sheet import Ohmic
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 ORDER = 8
 

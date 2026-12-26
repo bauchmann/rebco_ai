@@ -10,11 +10,11 @@ showing the axisymmetric metric, not a model of a particular magnet.
 
 import numpy as np
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.kernels.log2d import Images
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 p = dict(turns=20, width=4e-3, pitch=0.15e-3, r_inner=20e-3, gap=0.4e-3, ne=40, grade=0.7, n=30.0,
          I_max=300.0, t_ramp=100.0, t_hold=900.0, steps_ramp=100)  # fmt: skip

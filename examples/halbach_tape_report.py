@@ -13,11 +13,11 @@ A generic geometry for showing permanent magnets, not a model of a particular ma
 
 import numpy as np
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d.iron import Iron, IronMesh, PermanentMagnet, disc_mesh
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 p = dict(segments=16, r_inner=20e-3, r_outer=30e-3, Br=1.1, mu_r=1.05, tape_width=4e-3, ne=40, grade=0.7, n=30.0, t_ramp=10.0, t_hold=10.0,
          rings=5, elements_around=96)  # fmt: skip

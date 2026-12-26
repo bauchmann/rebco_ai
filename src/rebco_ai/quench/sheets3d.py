@@ -7,7 +7,7 @@ own tetrahedra. Bodies that only conduct heat, thin layers between non-matching 
 ``Model3D.run`` as ``thermal=``. What couples:
 
     heat -> currents   the triangles' temperatures into the sheet laws, Kc(B, T) and the copper's rho(T, B)
-                       (``materials.sheet.Stabilised``, ``OhmicT``; ``critical_current.KcLinearT``, ``KcOfT``);
+                       (``conductors.sheet.Stabilised``, ``OhmicT``; ``critical_current.KcLinearT``, ``KcOfT``);
                        the tetrahedra's into the volume's resistivity, if ``rho_volume`` is given
     currents -> heat   the dissipation over the step: of every triangle (equal thirds to its nodes), of every
                        tetrahedron (equal quarters), and of the contacts, int (V_k - V_l)^2 / rho_c, half to

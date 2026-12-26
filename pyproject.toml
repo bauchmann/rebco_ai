@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rebco_ai"
-version = "0.121.0"
+version = "0.122.0"
 description = "Screening currents, coupling currents, AC loss and heat transport in REBCO tapes, cables and magnets"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,7 +27,7 @@ fit = ["openpyxl>=3.1"]  # reading the RRI workbooks, to fit new Ic laws
 # gmsh is the standard mesher (D63, addendum 2026-12-24). Below 5: gmsh 5.0 changed its licence from GPL-2.0-or-later
 # to AGPL-3.0-or-later, and nothing here has been run with it
 mesh = ["gmsh>=4.15,<5"]
-roxie = ["roxie-api>=0.4.6"]  # reading ROXIE input files (rebco_ai.roxie, D61)
+roxie = ["roxie-api>=0.4.6"]  # reading ROXIE input files (rebco_ai.io.roxie, D61, D66)
 cholmod = ["cholespy>=2.2"]  # CHOLMOD for sparse SPD factorisations (linalg.factor, D40); SuperLU without it
 # The in-process binding of Project-Rat's MLFMM (ext/rat, DECISIONS D34 point 4) is not part of the wheel: it is
 # compiled on lxplus against a RAT archive by ext/rat/build.sh (docs/dev/RAT_BUILD.md). This extra is its build

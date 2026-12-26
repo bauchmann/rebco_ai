@@ -10,10 +10,10 @@ import numpy as np
 import pytest
 from scipy.special import ellipe, ellipk
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import MU0, Model3D, annulus_mesh, rect_mesh
 from rebco_ai.kernels.segments import Coil, circular_loop, racetrack_rect
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 
 def test_segment_fields_against_closed_forms():

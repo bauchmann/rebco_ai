@@ -12,10 +12,10 @@ import pytest
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from rebco_ai.conductors.sheet import Ohmic
 from rebco_ai.em3d import Model3D, join_meshes, rect_mesh
 from rebco_ai.em3d.mortar import face_overlap_matrices, overlap_matrices, planar_chart, smooth_patches
 from rebco_ai.em3d.volume import TetMesh, box_tets
-from rebco_ai.materials.sheet import Ohmic
 
 balance = lambda r: (r["Wsrc"] - r["Q"] - r["Qc"] - r["W"] - r["Dnum"]) / r["Wsrc"]
 

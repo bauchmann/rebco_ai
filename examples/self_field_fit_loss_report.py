@@ -11,9 +11,10 @@ Both stay at low field, where the correction matters (KC_SELF_FIELD.md). The los
 
 import numpy as np
 
+from rebco_ai.conductors import sheet
 from rebco_ai.em2d import Model2D, Sheet
-from rebco_ai.materials import senatore, sheet
-from rebco_ai.report import RunReport
+from rebco_ai.materials import senatore
+from rebco_ai.post.report import RunReport
 
 W = 4e-3
 F = 50.0  # Hz

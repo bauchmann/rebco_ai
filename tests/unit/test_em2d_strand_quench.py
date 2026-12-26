@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from rebco_ai.circuits import Network, R, Winding
+from rebco_ai.io.roxie import read_coil
 from rebco_ai.materials import cryo
 from rebco_ai.quench.strands import CableLaw, StrandQuench, current_sharing, miits
-from rebco_ai.roxie import read_coil
 from rebco_ai.thermal.fem import Block, HeatModel
 
 DATA = Path(__file__).parent / "data" / "roxie"
@@ -175,7 +175,7 @@ def test_detection_validation_and_protection():
 
 
 def test_a_copper_winding_beside_the_coil():
-    """A normal-conducting winding added to the cross-section (``arc_layer`` of ``copper_wire``, ``RoxieCoil.with_winding``):
+    """A normal-conducting winding added to the cross-section (``arc_layer`` of ``copper_wire``, ``Coil.with_winding``):
     a single layer of 2 x 1 mm wires on the outside of the invented coil, on a capacitor (the ESC circuit), the coil
     short-circuited. The input's static field is unchanged (the new block has no current of its own). The wires touch
     at their insulation. The winding's resistance is the copper fit's at each wire's temperature and field over its
@@ -184,7 +184,7 @@ def test_a_copper_winding_beside_the_coil():
     the field: 2 % asked with 80 steps (0.9 % measured; 5 % with 40)."""
     from rebco_ai.circuits import esc
     from rebco_ai.coils import arc_layer
-    from rebco_ai.roxie import copper_wire
+    from rebco_ai.conductors.rutherford import copper_wire
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -217,7 +217,7 @@ def test_a_copper_winding_beside_the_coil():
     # The voltage to ground: the cables' voltages add up to each winding's terminal voltage of the network (the
     # resistive part is exact, the inductive shares are scaled to the solver's own rate: 1e-6 asked), and the wires'
     # peak to ground is the capacitor's voltage when it is closed onto them (1 %).
-    from rebco_ai.roxie.view import _ground
+    from rebco_ai.post.roxie_view import _ground
 
     u = q.turn_voltages(out[k - 1], out[k])
     V = out[k]["circuit"]["V"]

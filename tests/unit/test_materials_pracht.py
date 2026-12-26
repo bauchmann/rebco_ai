@@ -7,7 +7,8 @@ import math
 import numpy as np
 import pytest
 
-from rebco_ai.materials import fitting, pracht, rri, senatore, sheet
+from rebco_ai.conductors import sheet
+from rebco_ai.materials import fitting, pracht, rri, senatore
 
 
 def _slide17_scalar(P, T, B, th):

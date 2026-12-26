@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from test_em3d_field import CASES, smooth_current
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.em3d.field import PointTree, SheetField, TetField, _direct
 from rebco_ai.em3d.iron import Iron3D, IronFieldTree
@@ -18,7 +19,6 @@ from rebco_ai.kernels import tet3d, tri3d
 from rebco_ai.linalg.hmat_point import mirror_images
 from rebco_ai.materials.bh import BHCurve
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
 
 
 def test_point_tree_against_the_direct_sums():

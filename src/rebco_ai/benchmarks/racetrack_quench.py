@@ -7,7 +7,7 @@ winding with turn-to-turn contact in it (DECISIONS D46, docs/dev/QUENCH_YARDSTIC
   * one spiral racetrack pancake (``coils.windings.racetrack_winding``): inner radius 20 mm, straights of 60 mm,
     12 turns of a tape 4 mm x 100 um, 10 um between the wraps; 3 m of tape, a winding 1.3 mm thick;
   * the tape: 10 um of copper (RRR 50) and 90 um of Hastelloy share the heat; a power law (n = 25) in parallel
-    with the copper (``materials.sheet.Stabilised``); the critical current a Kim law in the field of the coil
+    with the copper (``conductors.sheet.Stabilised``); the critical current a Kim law in the field of the coil
     itself, linear in temperature from 4.2 K to zero at 85 K. The Kim law's numbers are chosen for this case
     (1000 A in zero field, halved at 0.2 T; the coil's own critical current is then about 410 A): a law with the
     right shape, NOT a fit of any tape;
@@ -40,10 +40,10 @@ that is above ``T_FRONT``.
 import numpy as np
 
 from ..coils.windings import racetrack_winding
+from ..conductors.sheet import Stabilised
 from ..em3d import Model3D
 from ..materials import thermal as HM
 from ..materials.critical_current import KcKim, KcLinearT
-from ..materials.sheet import Stabilised
 from ..quench.sheets3d import Conduction
 
 GEOMETRY = dict(r_in=20e-3, straight=60e-3, t_tape=100e-6, t_contact=10e-6, height=4e-3, turns=12)

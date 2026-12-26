@@ -12,14 +12,14 @@ import numpy as np
 import pytest
 import scipy.sparse.linalg as spla
 
+from rebco_ai.conductors.sheet import Ohmic, Stabilised
 from rebco_ai.em3d import Model3D, rect_mesh
 from rebco_ai.em3d.volume import TetMesh, box_tets
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials import thermal as HM
 from rebco_ai.materials.critical_current import KcConst, KcLinearT
-from rebco_ai.materials.sheet import Ohmic, Stabilised
+from rebco_ai.post.report import RunReport
 from rebco_ai.quench.sheets3d import Conduction
-from rebco_ai.report import RunReport
 from rebco_ai.thermal import Block, HeatModel
 
 FAR = lambda: rect_mesh(np.linspace(-1e-4, 1e-4, 3), np.linspace(-1e-4, 1e-4, 3), transform=lambda p: p + np.array([0.5, 0.0, 0.0]))

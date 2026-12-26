@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import rebco_ai
-from rebco_ai import report
+from rebco_ai.post import report
 
 ROOT = Path(__file__).parents[2]
 DOCS = [ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "llms.txt", *sorted((ROOT / "docs" / "user").glob("*.md"))]

@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from rebco_ai.circuits import Network, R, Winding
+from rebco_ai.io.roxie import read_coil
 from rebco_ai.quench.along import QuenchAlong
 from rebco_ai.quench.strands import StrandQuench
-from rebco_ai.roxie import read_coil
 
 DATA = Path(__file__).parent / "data" / "roxie"
 
@@ -57,7 +57,7 @@ def test_a_quench_spreads_along_its_cable_and_round_the_ends(tmp_path):
     import json
     import re
 
-    from rebco_ai.roxie import write_transient_viewer
+    from rebco_ai.post.roxie_view import write_transient_viewer
 
     coil = _coil()
     order, _ = coil.electrical_order()
@@ -127,7 +127,7 @@ def test_the_field_model_may_keep_its_symmetry_and_its_yoke():
     import pytest
 
     pytest.importorskip("gmsh")
-    from rebco_ai.roxie.read import _dynamics
+    from rebco_ai.coils.coil import _dynamics
 
     coil = _coil()
     with warnings.catch_warnings():

@@ -136,8 +136,8 @@ def test_a_network_closes_the_circuits_of_a_sheet_model():
     capacitor discharged into a ring rings at 1 / sqrt(L C) (2 % at 200 backward Euler steps per period, which also
     damp it)."""
     from rebco_ai.circuits import Diagonal
+    from rebco_ai.conductors.sheet import Ohmic
     from rebco_ai.em2d import Model2D, Sheet
-    from rebco_ai.materials.sheet import Ohmic
 
     a, w, rho, Rext = 0.2, 4e-3, 1e-7, 3e-4
     sheets = [Sheet((k * 5e-3, a - 0.5 * w), (k * 5e-3, a + 0.5 * w), Ohmic(rho), group=k, ne=1) for k in range(2)]

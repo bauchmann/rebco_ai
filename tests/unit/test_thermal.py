@@ -16,7 +16,7 @@ import pytest
 import scipy.linalg as sla
 
 from rebco_ai.materials import thermal as HM
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 from rebco_ai.thermal import Block, HeatModel, Interface, Links, Robin, axi_width, edge_edge, mesh
 
 REF = json.loads((Path(__file__).parent / "data" / "thermal_reference.json").read_text())

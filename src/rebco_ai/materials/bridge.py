@@ -23,7 +23,7 @@ as in the RRI data: Bt = B sin(angle), Bn = -B cos(angle), which is the surface 
 
 import numpy as np
 
-from .sheet import EC, KcFromFit
+from ..conductors.sheet import EC, KcFromFit
 
 
 class Bridge:
@@ -32,8 +32,8 @@ class Bridge:
     ne = 60 gives Ic to 1e-3 of the converged value on the RRI bridges (200: 1e-4); the default is 60."""
 
     def __init__(self, width, ne=60, grade=0.7, Ec=EC):
+        from ..conductors.sheet import PowerLaw
         from ..em2d import Model2D, Sheet
-        from .sheet import PowerLaw
 
         self.width, self.ne, self.grade, self.Ec = float(width), int(ne), float(grade), float(Ec)
         law = PowerLaw(lambda Bt, Bn, T=None: np.ones(np.shape(Bt)), 30.0)  # placeholder: only the operators are used

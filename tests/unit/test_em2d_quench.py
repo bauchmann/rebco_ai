@@ -16,13 +16,13 @@ from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
 from rebco_ai.circuits import Diagonal, TurnLadder, turn_contact_resistance
+from rebco_ai.conductors.sheet import OhmicT, PowerLaw, Stabilised
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.kernels import log2d
 from rebco_ai.materials import copper, thermal
 from rebco_ai.materials.critical_current import KcConst, KcLinearT, KcOfT
-from rebco_ai.materials.sheet import OhmicT, PowerLaw, Stabilised
+from rebco_ai.post.report import RunReport
 from rebco_ai.quench.sheets2d import Adiabatic, Conduction
-from rebco_ai.report import RunReport
 from rebco_ai.thermal import Block, HeatModel, Interface, axi_width, edge_edge, mesh
 
 W, TCU, RRR, T0, I0 = 4e-3, 20e-6, 50.0, 20.0, 400.0
@@ -424,7 +424,7 @@ def test_newton_cap_measures_the_superconductors_share():
     Tolerances: the counts are bounds with a margin (measured 25 iterations, 12 steps; the copper alone 30);
     the current against the copper sheet alone to 1e-3 (measured 3.1e-4: what 0.3 A/m of superconductor adds)."""
     from rebco_ai.circuits import Diagonal
-    from rebco_ai.materials.sheet import Ohmic, OhmicT, PowerLaw
+    from rebco_ai.conductors.sheet import Ohmic, OhmicT, PowerLaw
 
     W, I0, cu = 0.012, 660.0, 120e-6
 

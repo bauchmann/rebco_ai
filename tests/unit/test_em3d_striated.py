@@ -13,12 +13,12 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.em3d.striated import CellStates, FilamentCell, StriatedSheet
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 KC, NEXP = 2e4, 25.0
 LAW = PowerLaw(KcConst(KC), n=NEXP)

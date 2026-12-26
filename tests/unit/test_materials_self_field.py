@@ -8,7 +8,8 @@ import warnings
 import numpy as np
 import pytest
 
-from rebco_ai.materials import DATA_DIR, SelfFieldMismatchWarning, fitting, rri, senatore, sheet
+from rebco_ai.conductors import sheet
+from rebco_ai.materials import DATA_DIR, SelfFieldMismatchWarning, fitting, rri, senatore
 from rebco_ai.materials.bridge import Bridge, kc_of
 
 # Values of the raw fits from the code BEFORE the self-field work (commit 7261bf7), same points as below. The

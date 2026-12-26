@@ -41,7 +41,7 @@ Folders by physics and by kind of object, never by superconductor. Sizes are tod
 | `linalg/` | every algorithm that is not physics, once: stepping, Newton, linear solves, preconditioners, compression | as now, plus section 4 below |
 | `kernels/` | closed-form and quadrature kernels | as now |
 | `io/` (new) | `io/roxie.py`: reading ROXIE's file formats (`.data`, `.cadata`, `.iron`) into the objects above. A reader may carry the name (D66); it holds no class with a method that computes | `roxie/read.py` (the reading), `roxie/iron.py` |
-| `post/` (new) | what is made from results: run reports, field maps, harmonics, and the ROXIE-like pages, which carry the name ROXIE (D66) | `report.py`, `roxie/view.py`, `em2d/fieldmap.py` |
+| `post/` (new) | what is made from results: run reports and the ROXIE-like pages, which carry the name ROXIE (D66) | `report.py`, `roxie/view.py` |
 | `benchmarks/`, `cluster/` | as now | |
 
 `em2d/outline.py` (outlines to an iron mesh, nothing of ROXIE's in it) stays in `em2d/` beside `iron.py`.
@@ -67,11 +67,19 @@ Each line is one or more releases; every release passes the unit and the referen
 | I | **Materials, once** (package 6), with the session that owns `materials/` | yes, where two fits of one quantity differ |
 | J | Documentation (`docs/user/` by task, one page per conductor type). The project's name (D60 step 6) waits for the owner's consultation with CERN's stakeholders (D66); nothing in A to I depends on it, and nothing in them writes the package's name into a new place | no |
 
-**State of step A.** 0.121.0 moved whole modules: `quench/` (five modules), `circuits/` (one module split into
-three), `conductors/tape_cables.py`, `coils/windings.py`; the old paths warn through `rebco_ai._moved` and are tested
-(`tests/unit/test_moved_modules.py`). Still to move in A: `materials/sheet.py`, `materials/persistent.py` and `Layup`
-(with the session that owns `materials/`), and the functions that are parts of a module (`band_conductance`,
-`reduced_conductance`, `cable_projection`, `CableLaw`, `current_sharing`, `miits`, `CableEnvelope`), which go with B.
+**State of steps A and B.** 0.121.0 moved whole modules: `quench/` (five modules), `circuits/` (one module split into
+three), `conductors/tape_cables.py`, `coils/windings.py`. 0.122.0 dissolved `roxie/`: the reading is `io/roxie.py` and
+`io/roxie_iron.py`, the coil and magnet objects are `coils/coil.py` (`Coil`, `Magnet`, with the construction of the
+strand model, `_dynamics`), the cable description is `conductors/rutherford.py`, the pages are `post/roxie_view.py`;
+and it moved `materials/sheet.py` to `conductors/sheet.py`, `materials/persistent.py` to `conductors/strand.py` (agreed
+with the session that owns `materials/`) and `report.py` to `post/report.py`. Old paths and names warn through
+`rebco_ai._moved` and are tested (`tests/unit/test_moved_modules.py`).
+
+Departures from section 2, with the reason: the sheet laws are `conductors/sheet.py`, not `tape.py`, because a layer of
+a Rutherford cable uses them too (D61); `em2d/fieldmap.py` stays in `em2d/`, because it evaluates the field model and
+is no page or report; `Layup` stays in `materials/thermal.py` until it is joined with the cable average (dup. 37), so
+that it moves once. Left for the conductor interface (step G): the cable network's functions in `em2d/strands.py`,
+`CableLaw`, `current_sharing`, `miits`, `CableEnvelope`.
 
 A and B first, because they are safe and make the rest readable. C to F do not depend on the conductor interface and
 can start at once after A. G is the one step that needs the owner before it is built.

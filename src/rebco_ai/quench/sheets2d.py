@@ -9,7 +9,7 @@
 Give either to ``Model2D.run`` or ``run_circuit`` as ``thermal=``. What couples:
 
     heat -> EM    the element temperatures, into the sheet laws: Kc(B, T), the copper's rho(T, B)
-                  (``materials.sheet.Stabilised``, ``OhmicT``; ``critical_current.KcLinearT``, ``KcOfT``)
+                  (``conductors.sheet.Stabilised``, ``OhmicT``; ``critical_current.KcLinearT``, ``KcOfT``)
     EM -> heat    the dissipation of every sheet element over the step, dt x (power at the new state); in a
                   ``run_circuit``, also the Joule heat that the network deposits in the conductor (the
                   turn-to-turn contacts of a ``circuit.TurnLadder``), spread uniformly over the surface of the

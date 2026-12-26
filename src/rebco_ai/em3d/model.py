@@ -11,7 +11,7 @@ basis currents w_i = grad phi_i x n (Galerkin):
 for a uniform applied field B(t) (T). T is zero on the rim of every sheet and one unknown on each hole; a hole's
 row also carries the flux through the hole itself (its area vector), since T is constant across it.
 
-Sheet laws are those of the 2D solver (``materials.sheet``): they give E(K) and its slope for the magnitude of
+Sheet laws are those of the 2D solver (``conductors.sheet``): they give E(K) and its slope for the magnitude of
 K, and Kc from the field. Time integration, loss books and the Newton iteration follow ``em2d``: implicit Euler
 or BDF2, the trapezoid book ``Qtr`` and the rectangle book ``Q``, damping on the change of K against Kc and
 backtracking on the residual.
@@ -29,13 +29,13 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from ..conductors import sheet as _sheet
+from ..conductors.sheet import PowerLaw
 from ..kernels import tet3d, tri3d
 from ..linalg.factor import factor_work, factorize
 from ..linalg.gmres import fgmres
 from ..linalg.pdnewton import DualState
 from ..linalg.threads import resolve as resolve_threads
-from ..materials import sheet as _sheet
-from ..materials.sheet import PowerLaw
 from . import mortar, operators
 from .compressed import CompressedInductance
 from .field import SheetField, TetField
@@ -64,7 +64,7 @@ class _ScaledLU:
 
 
 class Model3D:
-    """mesh: ``SurfaceMesh``. law: a sheet law (``materials.sheet``), or {region: law}.
+    """mesh: ``SurfaceMesh``. law: a sheet law (``conductors.sheet``), or {region: law}.
     images: [(R, t, s)] with T(R x + t) = s T(x), from ``linalg.hmat_point.periodic_images`` / ``mirror_images``
     / ``sector_images`` (rotations about an axis: one sector of a multipole; sheets and iron, no volume conductor), joined by
     ``combine_images`` (default: none). The mesh is then the fundamental domain; energies, losses and moments

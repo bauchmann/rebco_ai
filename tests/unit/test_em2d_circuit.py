@@ -16,10 +16,10 @@ import numpy as np
 import pytest
 
 from rebco_ai.circuits import Diagonal, DiodeString, TurnLadder, turn_contact_resistance
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em2d import MU0, Model2D, Sheet
 from rebco_ai.kernels import log2d, ring
 from rebco_ai.materials.critical_current import KcConst, KcKim
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 REF = json.loads((Path(__file__).parent / "data" / "em2d_circuit_reference.json").read_text())
 QUARTER = log2d.Images(((1, 1, 1.0), (-1, 1, -1.0), (1, -1, 1.0), (-1, -1, -1.0)))

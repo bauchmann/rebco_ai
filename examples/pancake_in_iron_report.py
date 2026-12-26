@@ -11,12 +11,12 @@ is shipped). A generic geometry for showing the iron coupling, not a model of a 
 
 import numpy as np
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d.iron import Iron, axi_torus_mesh
 from rebco_ai.materials.bh import BHCurve
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 p = dict(turns=20, width=4e-3, pitch=0.15e-3, r_inner=20e-3, ne=30, grade=0.7, n=30.0, kim_B0=0.2, ring_gap=1e-3, ring_thickness=3e-3,
          ring_height=8e-3, ring_nr=6, ring_nz=16, I_max=400.0, t_ramp=100.0, t_hold=200.0, steps_ramp=50)  # fmt: skip

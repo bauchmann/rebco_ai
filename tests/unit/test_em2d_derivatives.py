@@ -11,13 +11,13 @@ import numpy as np
 import pytest
 from test_em3d_derivatives import ORDER, Jet, assert_orders, dipole_derivatives, icosphere
 
+from rebco_ai.conductors.sheet import Ohmic
 from rebco_ai.em2d import MU0, Model2D, Sheet
 from rebco_ai.em2d import derivatives as d2
 from rebco_ai.em2d.iron import Iron, IronAxisymmetric, axi_torus_mesh, disc_mesh
 from rebco_ai.em3d import derivatives as dv
 from rebco_ai.kernels import local3d, log2d, ring, solid
 from rebco_ai.materials.bh import BHCurve
-from rebco_ai.materials.sheet import Ohmic
 
 OHM = Ohmic(1e-9)
 

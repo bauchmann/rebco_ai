@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from rebco_ai.coils.windings import cylinder, spiral_winding, turn_coordinate
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import Model3D, mortar, rect_mesh
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 balance = lambda r: (r["Wsrc"] - r["Q"] - r["Qc"] - r["W"] - r["Dnum"]) / r["Wsrc"]
 

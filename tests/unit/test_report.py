@@ -8,9 +8,9 @@ import warnings
 import numpy as np
 import pytest
 
-from rebco_ai import report
 from rebco_ai.materials import critical_current as cc
 from rebco_ai.materials import senatore, thermal
+from rebco_ai.post import report
 
 
 def _full(tmp_path, name="demo"):
@@ -102,7 +102,7 @@ def test_json_writer_replaces_numbers_that_are_not_finite_and_leaves_text_alone(
 
     import numpy as np
 
-    from rebco_ai.report import _dumps
+    from rebco_ai.post.report import _dumps
 
     src = {"note": "NaNs where refused; Infinity norm", "bdata": "AAxNaN9Q", "v": [1.0, float("nan"), -np.inf], "a": np.array([[1.0, np.nan], [np.inf, 2.0]]),
            "n": np.float64("nan"), "t": (1, np.int64(2)), "i": np.arange(3), "nested": [{"x": np.float32("inf")}]}  # fmt: skip

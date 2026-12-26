@@ -8,9 +8,9 @@ circuit "INS": every tape carries I/5 (insulated); "NI": tapes joined at the end
 
 import numpy as np
 
+from ..conductors.sheet import PowerLaw
 from ..em2d import Model2D, Sheet
 from ..materials.critical_current import KcKim
-from ..materials.sheet import PowerLaw
 
 DEFAULT = dict(n_tapes=5, width=4e-3, pitch=76e-6, ne=100, grade=0.78, delta=2e-6, Jc0=3e11, B0=42.65e-3, alpha=0.7,
                k=0.29515, Beps=2e-3, Ec=1e-4, n=30.0, Ipk=500.0, Tp=400.0, ncycles=2, circuit="INS")  # fmt: skip

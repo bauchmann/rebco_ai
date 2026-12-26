@@ -13,11 +13,11 @@ import itertools
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em3d import Model3D, operators, rect_mesh
 from rebco_ai.em3d.mesh import graded_nodes
 from rebco_ai.kernels import needles, tri3d
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
 
 # aspect: {category: value}; lengths in metres, L = 1 (the note's section 9; at 10 000 its rule's values)
 REFERENCE = {

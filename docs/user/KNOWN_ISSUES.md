@@ -4,6 +4,43 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.0 (the `roxie` folder is dissolved; sheet laws, filament magnetisation and the run report moved; old names warn until 0.124.0)
+
+**What this release is.** The second set of moves of the reorganisation (DECISIONS D60 step 2, D66, D67). No line of
+a solver is changed and no result moves. D66: the name ROXIE stays on the reader of ROXIE's file formats and in
+post-processing; what computes has neutral names in the folders of its physics.
+
+| Old | New |
+|---|---|
+| `rebco_ai.roxie.read_coil`, `read_cadata` | `rebco_ai.io.roxie.read_coil`, `read_cadata` |
+| `rebco_ai.roxie.read_iron`, `read_bhdata`, `IronGeometry`; `rebco_ai.roxie.iron` | `rebco_ai.io.roxie` (the same names); `rebco_ai.io.roxie_iron` |
+| `rebco_ai.roxie.RoxieCoil`, `RoxieMagnet` | `rebco_ai.coils.Coil`, `rebco_ai.coils.Magnet` (module `coils.coil`) |
+| `rebco_ai.roxie.read.Conductor`, `rebco_ai.roxie.copper_wire` | `rebco_ai.conductors.rutherford.Conductor`, `copper_wire` |
+| `rebco_ai.roxie.RoxieNotSupported` | `rebco_ai.io.roxie.RoxieNotSupported`, which is `rebco_ai.coils.NotSupported` |
+| `rebco_ai.roxie.write_viewer`, `write_transient_viewer`, `write_quench_3d_viewer`; `rebco_ai.roxie.view` | `rebco_ai.post.roxie_view` (the same names) |
+| `rebco_ai.report` | `rebco_ai.post.report` |
+| `rebco_ai.materials.sheet` | `rebco_ai.conductors.sheet` |
+| `rebco_ai.materials.persistent` | `rebco_ai.conductors.strand` |
+
+- **Every old module and name still answers, with a `MovedWarning`** naming the new one, until 0.124.0. A class is
+  one class under both names: `roxie.RoxieCoil is coils.Coil`, and an `except RoxieNotSupported` written for 0.120.0
+  still catches what the coil and the reader raise.
+- **Two classes have a new name**, `Coil` and `Magnet`. Their fields, methods and results are unchanged; a coil is
+  filled by `io.roxie.read_coil` as before. What a coil computes (`dynamics`, `margins`, `with_iron`, `harmonics`,
+  `quench_inputs`) raises `coils.NotSupported` where it raised `RoxieNotSupported`; that is the same class.
+- **The extra is still called `roxie`** (`pip install rebco_ai[roxie]`): it is CERN's `roxie-api`, which only the
+  reader of `.data` and `.cadata` needs.
+- **A run report records the package's git state as before.** `post/report.py` lies one folder deeper than
+  `report.py` did, and the three places where it finds the package's folder, the checkout's `pyproject.toml` and a
+  cluster job's `_packed.json` were moved with it. Recognise a miss by a report whose identity section has no commit.
+- **`materials.thermal.Layup` stays where it is.** The plan had it move to `conductors/`. A layup is built from the
+  laws of `materials.thermal` in one expression in every script that has one (`thermal.Layup([(t, thermal.Copper(..)),
+  ..])`), and it is to be joined with the cable average (`quench.strands.CableLaw`) when conductors get their own
+  objects: it moves once, then, and not twice.
+- **Still where they were:** the functions that describe a Rutherford cable's network in `em2d.strands`
+  (`band_conductance`, `reduced_conductance`, `cable_projection`), `CableLaw`, `current_sharing` and `miits` in
+  `quench.strands`, and `coils.CableEnvelope`. They move with the conductor interface (REORGANISATION section 5).
+
 ## 0.121.0 (modules moved: `quench`, `circuits`, `conductors`, `coils.windings`; old paths warn until 0.123.0)
 
 **What this release is.** The first file moves of the reorganisation into one code (DECISIONS D60 step 2, D66, D67;
@@ -29,10 +66,9 @@ reference tests pass with their values and tolerances as they were.
   from `rebco_ai.circuits` as before, with no warning. A script that imported the FILE by its path
   (`rebco_ai/circuits.py`) finds a folder.
 - **Entries below this one use the paths of their time.** The table above translates them.
-- **Not moved yet:** the sheet laws and the filaments' magnetisation (`materials.sheet`, `materials.persistent`), the
-  layup average, the strand and cable descriptions that sit in `roxie.read` and `em2d.strands`, and the `roxie`
-  folder itself, which D66 dissolves (the reader to `io/roxie.py`, the pages to `post/`). These follow in the next
-  releases, each with the same warning on its old path.
+- **Not moved in this release:** the sheet laws and the filaments' magnetisation (`materials.sheet`,
+  `materials.persistent`), the strand and cable descriptions in `roxie.read`, and the `roxie` folder itself, which
+  D66 dissolves. 0.122.0 moves them.
 
 ## 0.120.0 (the low-temperature branch is merged: strands, ROXIE input, quench in the cross-section and along the magnet)
 

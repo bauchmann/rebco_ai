@@ -10,11 +10,11 @@ and they are platform-independent only to a few iterations.
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.linalg.pdnewton import DualState, dapply
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 LAW = PowerLaw(KcConst(1.0), n=25.0, Ec=MU0)
 XE, YE = np.sin(0.5 * np.pi * np.linspace(-1, 1, 13)), np.linspace(-3.0, 3.0, 25)

@@ -6,10 +6,10 @@ and prints the loss per cycle beside Brandt's formula for a thin strip in the cr
 
 import numpy as np
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 MU0 = 4e-7 * np.pi
 w, Ic, n = 4e-3, 400.0, 30.0  # tape width (m), critical current (A), power-law exponent

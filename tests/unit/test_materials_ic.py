@@ -12,8 +12,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.conductors import sheet
 from rebco_ai.materials import critical_current as cc
-from rebco_ai.materials import senatore, sheet
+from rebco_ai.materials import senatore
 
 REF = json.loads((Path(__file__).parent / "data" / "materials_reference.json").read_text())
 RTOL = 1e-10
@@ -252,7 +253,7 @@ def test_senatore_fit_outside_its_range_warns_and_is_never_silent(tmp_path):
     import warnings
 
     from rebco_ai.materials import MaterialRangeWarning, senatore
-    from rebco_ai.report import RunReport
+    from rebco_ai.post.report import RunReport
 
     with pytest.raises(ValueError, match="above the fitted range"):
         senatore.superox(20.0).ic(np.array([9.0]), 30.0)

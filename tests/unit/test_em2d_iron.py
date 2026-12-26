@@ -26,6 +26,7 @@ import numpy as np
 import pytest
 
 from rebco_ai.circuits import Diagonal
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em2d import MU0, Model2D, Sheet
 from rebco_ai.em2d.iron import (
     Iron,
@@ -39,8 +40,7 @@ from rebco_ai.em2d.iron import (
 from rebco_ai.kernels import log2d, ring
 from rebco_ai.materials.bh import NU0, BHCurve
 from rebco_ai.materials.critical_current import KcConst, KcKim
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 REF = json.loads((Path(__file__).parent / "data" / "em2d_iron_reference.json").read_text())
 BH_B, BH_H = np.array(REF["BH"]["B"]), np.array(REF["BH"]["H"])
@@ -96,7 +96,7 @@ def test_bh_curve_interpolation_energy_and_packing(tmp_path):
 def test_bh_curve_packing_from_arrays_equals_from_file_and_reaches_the_report(tmp_path):
     """BHCurve(B, H, pack=) and BHCurve.from_file(fname, pack=) are the same curve (one code path now, so to
     rounding: 1e-15), and the packing factor is in the run report's material entry."""
-    from rebco_ai import report
+    from rebco_ai.post import report
 
     np.savetxt(tmp_path / "bh.txt", np.column_stack([BH_B, BH_H]), fmt="%.17g")
     arr, fil = BHCurve(BH_B, BH_H, pack=0.985), BHCurve.from_file(tmp_path / "bh.txt", pack=0.985)
@@ -623,10 +623,10 @@ def test_iron_meshes_of_several_pieces_are_merged():
     even in z for Bz and odd for Br to 1e-5 of its size (measured 3e-7: the two plates' meshes are translates of
     each other, not mirror images, so their diagonals run the same way); with one plate alone the field is
     not symmetric, by 3.2e-3 of its size (asserted above 1e-3: 10 000 times the tolerance above). A piece with a cut is refused."""
+    from rebco_ai.conductors.sheet import Ohmic
     from rebco_ai.em2d import Model2D, Sheet
     from rebco_ai.em2d.iron import Iron, IronMesh, axi_torus_mesh
     from rebco_ai.materials.bh import BHCurve
-    from rebco_ai.materials.sheet import Ohmic
 
     a, b = axi_torus_mesh(0.07, 0.10, 0.04, 0.06, nr=3, nz=4), axi_torus_mesh(0.07, 0.10, -0.06, -0.04, nr=3, nz=4)
     both = IronMesh.merge([a, b])

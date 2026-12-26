@@ -6,11 +6,11 @@ and prints the loss, the magnetic moment at the peak and the largest sheet curre
 
 import numpy as np
 
+from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em3d import Model3D, rect_mesh
 from rebco_ai.em3d.mesh import graded_nodes
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 w, length, Kc, n = 4e-3, 12e-3, 1e5, 30.0  # width and length (m), critical sheet current density (A/m), exponent
 Bp, t_ramp = 0.05, 1.0  # peak field (T) and ramp time (s)

@@ -8,14 +8,14 @@ from scipy.optimize import brentq
 from scipy.special import binom, eval_legendre
 
 from rebco_ai.circuits import Diagonal
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import Model3D, annulus_mesh, rect_mesh
 from rebco_ai.em3d.iron import MU0, Iron3D, halbach_remanence
 from rebco_ai.em3d.volume import annulus_tets, box_tets, delaunay_ball
 from rebco_ai.kernels.segments import circular_loop, self_inductance
 from rebco_ai.materials.bh import BHCurve
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 R = 0.05
 STEEL = BHCurve(np.array([0.0, 0.6, 1.2, 1.5, 1.7, 1.9, 2.05, 2.2]), np.array([0.0, 100, 300, 1000, 3000, 1e4, 3e4, 1e5]), source="made up for the test: a saturating curve")

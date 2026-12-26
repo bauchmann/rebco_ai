@@ -17,12 +17,12 @@ import numpy as np
 import pytest
 from scipy.special import ellipe, ellipkm1
 
+from rebco_ai.conductors.sheet import Ohmic
 from rebco_ai.em2d import MU0, Model2D, Sheet
 from rebco_ai.em2d.fieldmap import FieldMap
 from rebco_ai.em2d.iron import Iron, axi_torus_mesh, disc_mesh
 from rebco_ai.kernels import log2d, pointsum2d, ring
 from rebco_ai.materials.bh import BHCurve
-from rebco_ai.materials.sheet import Ohmic
 
 
 def entrywise(new, old, mag=None, rel=1e-11, scale=1e-12):

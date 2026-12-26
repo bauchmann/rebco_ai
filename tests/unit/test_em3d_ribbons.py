@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic
 from rebco_ai.conductors.tape_cables import (
     crossover_length,
     ribbon_strands,
@@ -20,7 +21,6 @@ from rebco_ai.conductors.tape_cables import (
 )
 from rebco_ai.em3d import Model3D
 from rebco_ai.linalg.hmat_point import periodic_images
-from rebco_ai.materials.sheet import Ohmic
 
 REF = json.loads((Path(__file__).parent / "data" / "em3d_ribbon_reference.json").read_text())
 

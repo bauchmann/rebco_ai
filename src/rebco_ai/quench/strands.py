@@ -21,7 +21,7 @@ Coupling: the two sides share the time step and are iterated until the cables' t
 the current exactly; the heat step sees the Joule heat as a function of its own temperatures and the coupling losses of
 the field step. The temperatures also enter the persistent currents (the filaments' critical current: the
 magnetisation dies as a cable warms) and the interfilament time constant where it was given through the copper's
-resistivity (``RoxieCoil.dynamics(filament_twist=...)``); both are updated between the iterations of a step.
+resistivity (``Coil.dynamics(filament_twist=...)``); both are updated between the iterations of a step.
 Both steps are second order where asked (variable-step BDF2), the first of a run implicit Euler.
 Not in this version: helium in the cable, a bath on the coil itself, and the heat capacity of insulation that faces
 neither another cable nor a heater.
@@ -107,7 +107,7 @@ class _Fit(Law):
 
 
 class StrandQuench:
-    """sd: a ``StrandDynamics`` built by ``RoxieCoil.dynamics`` with a ``circuits.Network``.
+    """sd: a ``StrandDynamics`` built by ``Coil.dynamics`` with a ``circuits.Network``.
 
     T0            K, the coil's temperature at the start (default: the input's)
     rrr           of the copper (default: the input's design variable RRR, else 100)

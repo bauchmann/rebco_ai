@@ -1,4 +1,4 @@
-"""ROXIE input read into the toolkit's objects (``rebco_ai.roxie``) against ROXIE 26.1 itself, run on the same invented
+"""ROXIE input read into the toolkit's objects (``rebco_ai.io.roxie``, ``rebco_ai.coils.coil``) against ROXIE 26.1 itself, run on the same invented
 magnet: two block groups (a dipole's and a sextupole's symmetry), a block imaged and turned, another turned, cool-down, a
 shifted aperture, and the strands' self field off and on."""
 
@@ -10,8 +10,8 @@ import pytest
 
 pytest.importorskip("roxieapi")
 
+from rebco_ai.io.roxie import RoxieNotSupported, read_cadata, read_coil
 from rebco_ai.materials import SelfFieldMismatchWarning
-from rebco_ai.roxie import RoxieNotSupported, read_cadata, read_coil
 
 DATA = Path(__file__).parent / "data" / "roxie"
 REF = np.loadtxt(DATA / "invented_roxie.txt")

@@ -45,10 +45,10 @@ template and does not honour it), so the like-for-like case is ``build(defect=0.
 import numpy as np
 
 from ..coils.windings import cylinder, spiral_winding
+from ..conductors.sheet import Stabilised
 from ..em3d import Model3D, join_meshes
 from ..materials import thermal as HM
 from ..materials.provenance import Documented, Source
-from ..materials.sheet import Stabilised
 from ..quench.sheets3d import Conduction
 from ..thermal import Block, Interface, face_face
 
@@ -198,7 +198,7 @@ def build(n_az=30, n_z=4, turns=40, defect=0.0, defect_turn=None, ohmic=None, no
             s0 = s_tri[pancake == 0]
             tape.kc_model.mask = np.where((s0 >= defect_turn) & (s0 <= defect_turn + defect), tape.kc_model.floor, 1.0)
     else:
-        from ..materials.sheet import Ohmic
+        from ..conductors.sheet import Ohmic
 
         laws = {k: Ohmic(float(ohmic)) for k in range(G["pancakes"])}
     rc = RHO_CONTACT * G["t_contact"]

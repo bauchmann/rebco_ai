@@ -45,12 +45,12 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from ..conductors import sheet as _sheet
 from ..kernels import cluster2d, log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
 from ..linalg.factor import factorize
 from ..linalg.gmres import fgmres
 from ..linalg.stepctl import LTEController
-from ..materials import sheet as _sheet
 from ._assemble import newton_matrix
 
 MU0 = 4e-7 * np.pi
@@ -188,7 +188,7 @@ _METRICS = {"cart": Cartesian, "axi": Axisymmetric}
 
 class Sheet:
     """Straight sheet p1 -> p2 (m) with ``ne`` elements. ``grade`` in [0, 1) refines towards both edges.
-    ``law``: sheet constitutive law (``rebco_ai.materials.sheet``); ``group``: index of its parallel group.
+    ``law``: sheet constitutive law (``rebco_ai.conductors.sheet``); ``group``: index of its parallel group.
     ``face``: +1 or -1, the orientation of the tape for laws that are not mirror symmetric in the field angle
     (a measured fit with a tilted ab peak, ``sheet.KcFromFit(fit, signed=True)``): the law receives the normal
     field component times ``face``. Two tapes that face each other have opposite ``face``. Turning a tape end
@@ -1358,7 +1358,7 @@ class Model2D:
         breakpoint; default 1e-3 of the span to the next one). dI_max, if given, stays a cap; dt_plateau is
         ignored. Breakpoints reset the error history (the excitation's derivative jumps there); record times
         do not, and a step cut short to land on one does not shrink the next.
-        report: a ``rebco_ai.report.RunReport``; the model describes itself, counts its work and adds the
+        report: a ``rebco_ai.post.report.RunReport``; the model describes itself, counts its work and adds the
         excitation and first results to it (``report_setup``, ``report_results``).
         thermal: an ``quench.sheets2d.Adiabatic`` or ``Conduction``: the conductor's temperature is stepped with the
         currents and enters the sheet laws; records then carry the element temperatures ``T``.

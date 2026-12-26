@@ -11,12 +11,12 @@ full model to Newton's tolerance.
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import KcFromFit, PowerLaw
 from rebco_ai.em3d import MU0, Model3D, rect_mesh
 from rebco_ai.em3d.reduced import Projection
 from rebco_ai.linalg.hmat_point import periodic_images
 from rebco_ai.materials import senatore
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import KcFromFit, PowerLaw
 
 L = 2e-3
 

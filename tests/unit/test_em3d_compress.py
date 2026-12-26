@@ -10,12 +10,12 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em3d import MU0, Model3D, annulus_mesh, operators, rect_mesh
 from rebco_ai.em3d.compressed import CompressedInductance
 from rebco_ai.linalg.hmat_point import mirror_images, periodic_images
 from rebco_ai.materials.critical_current import KcConst
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 
 BEND = lambda p: np.column_stack([p[:, 0], np.sin(p[:, 1] / 2.0) * 2.0, 2.0 * (1.0 - np.cos(p[:, 1] / 2.0)) + 0.1 * p[:, 0]])
 LAW = PowerLaw(KcConst(1.0), n=25.0, Ec=MU0)

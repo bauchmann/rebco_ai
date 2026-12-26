@@ -6,11 +6,11 @@ that the faces need not have the same nodes (``em2d.iron.cut_face_tie``). The te
 import numpy as np
 import pytest
 
+from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.em2d.iron import BHCurve, Iron, IronMesh, cut_face_tie, disc_mesh, sector_mesh
 from rebco_ai.kernels.log2d import Images
 from rebco_ai.materials.critical_current import KcKim
-from rebco_ai.materials.sheet import Ohmic, PowerLaw
 
 STEEL = BHCurve(np.array([0.0, 0.5, 1.0, 1.4, 1.6, 1.8, 2.0, 2.4]), np.array([0.0, 60.0, 150.0, 400.0, 1500.0, 8000.0, 30000.0, 3.4e5]))
 P1, P2 = np.array([0.020, 0.004]), np.array([0.026, 0.011])  # a strip between 11 and 23 degrees, inside the yoke's bore

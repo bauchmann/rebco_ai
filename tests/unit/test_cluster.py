@@ -20,7 +20,7 @@ import rebco_ai
 out = pathlib.Path(os.environ["REBCO_OUT"])
 (out / "sub").mkdir()
 (out / "sub" / "result.txt").write_text(f"{os.environ['NUMBA_NUM_THREADS']} {os.environ['OMP_NUM_THREADS']} {os.environ.get('MY_SETTING')} {pathlib.Path(rebco_ai.__file__).parent.parent.name}")
-from rebco_ai.report import RunReport
+from rebco_ai.post.report import RunReport
 with RunReport("in_a_job", purpose="what a job's report says of the code", path=out / "report.html") as rep:
     pass
 code = rep.rec["code"]
@@ -61,7 +61,7 @@ def test_a_job_goes_through_the_box(tmp_path, job_files):
     # and the commit of the submitting checkout travel with it, and the job's run report names both (until 0.54.1 a
     # report made on the cluster said 'rebco_ai: "not installed"' and no commit: the cable project's finding)
     import rebco_ai
-    from rebco_ai.report import git_state
+    from rebco_ai.post.report import git_state
 
     ver, shown, commit = (res / "code.txt").read_text().split("|")
     here = git_state(Path(rebco_ai.__file__).parent)
