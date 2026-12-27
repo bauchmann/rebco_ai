@@ -42,6 +42,7 @@ from numpy.polynomial.legendre import leggauss as _leggauss
 
 from ..linalg.factor import factor_solve, splu_symmetric
 from ..linalg.gmres import fgmres
+from ..linalg.precond import KeptPreconditioner
 
 leggauss = lru_cache(maxsize=None)(_leggauss)
 
@@ -671,14 +672,17 @@ class Lines:
         the blocks' own factorisation, made once per solve; the whole factorisation only where that fails.
         GMRES is the toolkit's flexible one (``linalg.gmres.fgmres``): it stops on the true residual, and its
         preconditioner may be inexact or in single precision, which is what a GPU route needs."""
-        coef, lu, pre = coef.copy(), None, None
+        coef, pre = coef.copy(), None
+        # the whole factorisation: exact for the Jacobian it is made from, which it solves directly; kept for the
+        # later Jacobians of this solve with no rule but failure (``linalg.precond``, the ``direct`` scheme)
+        whole = KeptPreconditioner(refresh=np.inf, drift=0.0, key_change=np.inf, base_floor=0, when="lazy")
         cache = terms[2] if len(terms) > 2 else {}
         count = [0]
         for it in range(self.max_newton):
             R, J = self._assemble(mesh, coef, t, dt, alpha, terms)
             d = None
             atol = 1e-12 * max(1.0, float(np.abs(R).max()))
-            if self.blocks is not None and lu is None:
+            if self.blocks is not None and whole.P is None:
                 if pre is None:
                     ln, zd = self._dof_line(mesh)
                     pre = self._block_solver(J, self.blocks[ln], zd, cache)
@@ -688,15 +692,19 @@ class Lines:
                 if not ok or not np.all(np.isfinite(d)):
                     d = None  # the blocks do not carry it: the whole matrix, below
                     self.stats["block_fail"] = self.stats.get("block_fail", 0) + 1
-            elif lu is not None:
-                d, its, ok, _ = fgmres(lambda v, J=J: J @ v, lu.solve, -R, eta=self.gmres_rtol, m=25, atol=atol)
-                count[0] += its
-                self.stats["gmres"] = self.stats.get("gmres", 0) + 1
-                if not ok or not np.all(np.isfinite(d)):
-                    d = None  # the old factorisation no longer serves
             if d is None:
-                lu, d = factor_solve(J, -R)
-                self.stats["lu"] = self.stats.get("lu", 0) + 1
+
+                def build(J=J, R=R):
+                    self.stats["lu"] = self.stats.get("lu", 0) + 1
+                    return factor_solve(J, -R), 0.0, 0.0  # (the factorisation, this system's solution)
+
+                def run(P, _, J=J, R=R, atol=atol):
+                    y, its, ok, _r = fgmres(lambda v: J @ v, P[0].solve, -R, eta=self.gmres_rtol, m=25, atol=atol)
+                    count[0] += its
+                    self.stats["gmres"] = self.stats.get("gmres", 0) + 1
+                    return y, its, ok and bool(np.all(np.isfinite(y)))  # else: the old factorisation no longer serves
+
+                d, _, _ = whole.solve(1.0, build, run, 25, direct=lambda P: P[1])
             if not np.all(np.isfinite(d)):
                 raise RuntimeError("the heat step's Newton iteration left the numbers")
             big = np.abs(d).max()

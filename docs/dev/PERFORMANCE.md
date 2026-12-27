@@ -1848,6 +1848,11 @@ where no solve fails. With failures forced on a 3D ramp: 545 iterations and 116 
 order on the 43 tests of the 3D model (61 GMRES solves and 446 iterations in the test of the dense Krylov path,
 before and after).
 
+**0.122.7** (dense 2D, heat, the volume conductor and the lines keep their factorisations through the common
+object). The same solves in the same order on 399 tests, so no run time is expected to move; the 377 tests of the
+2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
+machine, which is not a measurement.
+
 **0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
 turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
 against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s

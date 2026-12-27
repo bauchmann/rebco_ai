@@ -35,6 +35,7 @@ from scipy.spatial import cKDTree
 from ..kernels import tet3d
 from ..linalg.factor import factorize, splu, splu_symmetric
 from ..linalg.gmres import basis_size, fgmres_continued
+from ..linalg.precond import KeptPreconditioner
 from .compressed import _csr_matmat, far_operator
 
 MU0 = 4e-7 * np.pi
@@ -564,7 +565,10 @@ class VolumeModel:
                 self.src_phi[:, k] = mesh.rhs_A(Abar)
         self.phi_uniform = np.column_stack([mesh.rhs_uniform(np.eye(3)[k]) for k in range(3)])  # per tesla along x, y, z
         self.stats = dict(gmres=0, solves=0)
-        self._lu = None
+        self._lu = None  # dense: (c, LU), a direct solve, made again when c differs at all
+        # compressed: the sparse factorisation of R + c L_near, replaced on the coefficient alone and never on iterations
+        self._kept = KeptPreconditioner(refresh=np.inf, drift=0.0, key_change=2.0, key_ratio="larger", baseline="converged",
+                                        base_floor=0, when="lazy", on_fail="report")  # fmt: skip
         # The linear solves of ``run`` (compressed path), relative to the right-hand side. None: a hundredth of the
         # step control's rtol, at most 1e-6. It was 1e-8 whatever the step tolerance: on RAT-EC's sphere case
         # (rtol 1e-4) half of the 2887 GMRES iterations bought nothing; the dissipated energy moved by 2e-9.
@@ -670,7 +674,8 @@ class VolumeModel:
     # ------------------------------------------------------------------------------------------- time domain
     def _solve_real(self, c, rhs, x0):
         """(c L + R) x = rhs for real vectors. Dense: LU, kept while c stays. Compressed: flexible GMRES from x0,
-        preconditioned by a sparse LU of R + c L_near that is replaced when c has moved by more than 1.5."""
+        preconditioned by a sparse LU of R + c L_near that is replaced when c has moved by more than a factor
+        ``refactor`` (3) either way (``linalg.precond``; there is no rule on iterations, and a failure warns)."""
         if not self.compressed:
             if self._lu is None or self._lu[0] != c:
                 import scipy.linalg as sl
@@ -682,21 +687,30 @@ class VolumeModel:
             return sl.lu_solve(self._lu[1], rhs, check_finite=False)
         from ..linalg.gmres import fgmres
 
-        if self._lu is None or max(c / self._lu[0], self._lu[0] / c) > self.refactor:
-            self._lu = (c, _spd_factor(self.R + c * self.op.Lnear))
+        def build():
             self.stats["factorisations"] += 1
+            return _spd_factor(self.R + c * self.op.Lnear), 0.0, 0.0
+
         scale = float(np.linalg.norm(rhs)) + 1e-300
         if self._res is not None:  # the Krylov vectors and the products on the device; the preconditioner's solve on the host
             be = self._res["backend"]
             xp, Rd = be.xp, self._res["R"]
             A = lambda v: c * self.op.apply_resident(v) + Rd @ v
             r0 = be.to(rhs) - A(be.to(x0))
-            dx, its, ok, _ = fgmres(A, be.wrap_host(self._lu[1].solve), r0, self._lin_tol * scale / max(float(xp.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale, xp=xp)
-            dx = be.host(dx)
+
+            def run(P, _):
+                dx, its, ok, _r = fgmres(A, be.wrap_host(P.solve), r0, self._lin_tol * scale / max(float(xp.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale, xp=xp)
+                return be.host(dx), its, ok
         else:
             A = lambda v: c * self.op.apply(v) + self.R @ v
             r0 = rhs - A(x0)  # solve for the correction to the predictor: its right-hand side is small
-            dx, its, ok, _ = fgmres(A, self._lu[1].solve, r0, self._lin_tol * scale / max(float(np.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale)
+
+            def run(P, _):
+                dx, its, ok, _r = fgmres(A, P.solve, r0, self._lin_tol * scale / max(float(np.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale)
+                return dx, its, ok
+
+        self._kept.key_change = self.refactor - 1.0
+        dx, its, ok = self._kept.solve(c, build, run, 200)
         self.stats["gmres"] += its
         if not ok:
             self.stats["gmres_failures"] += 1
@@ -736,6 +750,7 @@ class VolumeModel:
         rec_set = set(np.round(record, 12)) if record is not None else set()
         x = np.zeros(self.n) if x0 is None else np.asarray(x0, float).copy()
         t, self._lu = t_start, None
+        self._kept.reset()
         self._lin_tol = float(self.time_tol) if self.time_tol is not None else min(1e-6, 1e-2 * rtol)
         self.stats.setdefault("factorisations", 0)
         self.stats.setdefault("gmres_failures", 0)

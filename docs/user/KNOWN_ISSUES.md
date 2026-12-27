@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.7 (the last four replacement rules for a kept factorisation in the common object)
+
+- **Nothing to do, and no result changes.** The dense 2D solve, heat conduction, the compressed volume conductor
+  and the lines kept their factorisations by four pieces of code of their own. They now use
+  `linalg.precond.KeptPreconditioner`, each with its rule as it was (`docs/dev/ALGORITHMS.md`, section 10). The
+  sequence of linear solves is the same on 399 tests.
+- **Private names that went.** `Model2D._pc`, `_pc_fresh`, `_pc_extra`, `_pc_its0` are `Model2D._kept_dense`
+  (`.P` is the inverse with its scaling, `.waste` the iterations it has cost); `HeatModel._fac` is
+  `HeatModel._kept.P`; the compressed `VolumeModel._lu` is `VolumeModel._kept.P` (the dense one is unchanged).
+  The settings (`krylov["budget"]`, `krylov["k_ok"]`, `VolumeModel.refactor`) and the statistics are unchanged.
+
 ## 0.122.6 (old import paths are kept until the end of January 2027; the 3D dense solve's kept LU in the common object)
 
 - **Old import paths: a date, not a release** (DECISIONS D68). The warnings of 0.121.0 to 0.122.5 say that the old

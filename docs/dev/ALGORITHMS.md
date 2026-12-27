@@ -455,7 +455,7 @@ are cases of a few hundred unknowns with one to fifteen factorisations. The eage
 and the striated sheet's from a cable of 21 layers; the option is switched in a model only after a run of that kind
 (the pancake and cable benchmarks, the striated cable), which is a job for the cluster and not for a laptop.
 
-### Prepared for the next release: the dense 3D solve's kept LU in the same object (dup. 8, R6)
+### 0.122.6: the dense 3D solve's kept LU in the same object (dup. 8, R6)
 
 `Model3D._solve` kept a dense LU of an earlier Newton matrix as GMRES's preconditioner above 1500 unknowns: replaced
 at once when a solve needed more than `krylov["refresh"]` = 10 iterations, with no baseline, no ratio and no rule on
@@ -463,5 +463,27 @@ the step; a new LU solved its own system directly, and so did the one made after
 `KeptPreconditioner(refresh=10, drift=0, key_change=inf, when="eager")` with `solve(..., direct=)`: an exact
 factorisation's baseline is zero iterations, and one made for this very matrix solves it without GMRES. Record of
 solves for the 43 tests of the 3D model, its quench, circuit and Newton tests: unchanged (`test_krylov_solve_gives_
-the_direct_answer`: 61 GMRES solves, 446 iterations, before and after). Not yet run: the whole suite (the laptop was
-on battery), and no rule was changed.
+the_direct_answer`: 61 GMRES solves, 446 iterations, before and after). No rule was changed.
+
+### 0.122.7: the last four rules in the same object, each as it was (R1, R8, R9, the lines)
+
+Every kept factorisation of the package now goes through `linalg.precond.KeptPreconditioner`. No rule was changed:
+each of the four came with something the object did not have, and that is now an option with a name, to be measured
+against the others on the rule's own case before any is removed.
+
+| Rule | What it is in the object | What had to be added |
+|---|---|---|
+| R1, dense 2D (`Model2D._lin_solve`) | `waste_rule` with `build` returning (P, budget, 1): the single-precision inverse is kept until it has cost `krylov["budget"]` = 50 iterations more than when new, replaced before the next system; no rule on the step (`key_change` = inf); after a failure a new one and the solve from zero | `for_good=False` (the hierarchical rule's "a new one per system from now on" is not part of it); `trust` = `k_ok` = 8: a NEW inverse that fails or needs more is dropped and the solve returns unconverged. What follows stays in the model: the direct solve in double precision and the back-off 1, 2, 4, 8, 16 |
+| R8, heat (`HeatModel.step`) | `refresh` = 25, no ratio, lazy, retry from zero after a failure; key (dt, number of free nodes) by equality, in the caller | `judge_new=True`: a new factorisation that needs more than 25 is replaced before the next Newton iteration too. The exact Jacobian after a second failure stays in the model. Kept as it was, and visible now as one line: the verdict "aged" of a step's last iteration is dropped at the next step |
+| R9, volume conductor, compressed (`VolumeModel._solve_real`) | key = the scheme's coefficient c, no rule on iterations (`refresh` = inf) | `key_ratio="larger"` (a factor `refactor` = 3 either way), `on_fail="report"` (nothing is done; the model warns) |
+| the lines' whole factorisation (`Lines._newton`) | the `direct` scheme of 0.122.6 with no rule but failure, one object per Newton solve | nothing. The blocks' own factorisation, made once per solve with the whole matrix behind it, is not a kept preconditioner and stays as it is |
+
+Not moved, and why: the volume conductor's dense LU (a direct solve, made again when c differs at all: no rule),
+the strands' dense and block solves (nothing is kept across solves), `IronCoupling`.
+
+Record of solves (the sequence of GMRES calls with their counts, test by test): the same as 0.122.6 on 377 tests of
+the 2D model, heat, quench, circuits and the volume conductor, 166 of which solve, and on the 22 tests of the lines.
+
+What this makes measurable, in the order of the expected gain: R8's verdict dropped at the step (one line);
+`judge_new` against a baseline for the heat rule; a drift ratio and the continuation for the volume conductor, which
+has neither; the budget against the ratio for dense 2D ("budgets of 5 to 200 change run time only", 0.8.0).

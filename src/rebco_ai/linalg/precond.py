@@ -47,6 +47,12 @@ The options, and whose rule each is. They do not depend on each other (any combi
                 (compressed 2D and 3D until 0.122.4). On a 3D ramp with failures forced by a short basis or a
                 weak preconditioner: 566 iterations and no failure against 644 and 7; 545 and 1 against 750 and
                 53; 1322 and 1 against 1740 and 46; where nothing fails the two are the same.
+                "report": nothing is done; the failure is counted and returned (the volume conductor since
+                0.25.0, which warns that the step is inexact).
+``key_ratio``   which ratio of the keys is held against 1 + ``key_change``: "new/old" (2D, 3D: 30 % either way in
+                the step, which is not symmetric in the ratio), "old/new" (striated, in 1/dt), "larger" (the
+                volume conductor: the larger of the two, replaced when the scheme's coefficient has moved by more
+                than a factor ``refactor`` = 3 either way; it has no rule on iterations at all).
 ``direct``      (an argument of ``solve``) the dense models, whose new P is the exact factorisation of the matrix
                 it is first used for: that system and one after a failure are solved directly. Dense 3D since
                 0.21.0 ("the research code's scheme, with the true residual as the stopping test"): aged above
@@ -54,6 +60,22 @@ The options, and whose rule each is. They do not depend on each other (any combi
                 only as iterations; 19.0 s became 2.9 s at 3117 unknowns when the LU was kept at all (0.37.0).
 ``retry_needs_good``  True: a P that has never converged is not replaced after a failure (compressed 2D); it is
                 kept until the key moves.
+``for_good``    (with ``waste_rule``) True: the "every later system" part above. False: only the sum counts. Dense
+                2D since 0.8.0 is the waste rule in iterations, ``build`` returning (P, budget, 1): P is kept until
+                it has cost ``budget`` = 50 iterations more than it needed when new, with no rule on the step at all
+                (``key_change`` = inf). "A preconditioner lives far longer than the old rule let it" (30 % of dt or
+                30 iterations): 110 inverses for 2428 Newton iterations; budgets of 5 to 200 change run time only.
+``trust``       a number: a NEW P whose first solve fails or needs more iterations than this is dropped, and the
+                solve returns as not converged, for the caller to solve by other means. Dense 2D (8): its P is an
+                inverse in single precision, which cannot invert a matrix of condition number above 1e5 to 1e7
+                (Newton iterates far above Kc); the caller solves those systems directly in double precision,
+                2 to 6 % of them on a no-insulation coil. ``build`` may also return P = None (LAPACK's own
+                verdict), for which ``run`` must report no convergence.
+``judge_new``   True: the solve that sets the baseline is judged as well, so that a NEW P that needs more than
+                ``refresh`` iterations is replaced before the next system. Heat conduction since 0.11.0, whose P
+                is the factorisation of the SYMMETRIC part of the Jacobian (``refresh`` = 25, no ratio, no
+                baseline): when that part is a poor preconditioner it is one at every Newton iterate, and the
+                next iterate's is the better guess. Everywhere else a new P's count is its baseline and no verdict.
 """
 
 __all__ = ["KeptPreconditioner"]
@@ -69,12 +91,14 @@ class KeptPreconditioner:
     statistics; ``new`` says whether the last solve began with a P that had not been used."""
 
     def __init__(self, refresh=40.0, drift=1.6, key_change=0.3, key_ratio="new/old", baseline="converged", base_floor=3,
-                 when="lazy", gate=False, patience=1.0, waste_rule=False, on_fail="retry", retry_needs_good=False, always=False):  # fmt: skip
-        if baseline not in ("converged", "first") or when not in ("lazy", "eager") or on_fail not in ("retry", "continue") or key_ratio not in ("new/old", "old/new"):
-            raise ValueError("KeptPreconditioner: baseline 'converged' or 'first', when 'lazy' or 'eager', on_fail 'retry' or 'continue', key_ratio 'new/old' or 'old/new'")
+                 when="lazy", gate=False, patience=1.0, waste_rule=False, on_fail="retry", retry_needs_good=False, always=False, for_good=True,
+                 trust=None, judge_new=False):  # fmt: skip
+        if baseline not in ("converged", "first") or when not in ("lazy", "eager") or on_fail not in ("retry", "continue", "report") or key_ratio not in ("new/old", "old/new", "larger"):
+            raise ValueError("KeptPreconditioner: baseline 'converged' or 'first', when 'lazy' or 'eager', on_fail 'retry', 'continue' or 'report', key_ratio 'new/old', 'old/new' or 'larger'")
         self.refresh, self.drift, self.key_change, self.key_ratio = refresh, drift, key_change, key_ratio
         self.baseline, self.base_floor, self.when, self.gate, self.patience = baseline, base_floor, when, gate, patience
         self.waste_rule, self.on_fail, self.retry_needs_good, self.always = waste_rule, on_fail, retry_needs_good, always
+        self.for_good, self.trust, self.judge_new = for_good, trust, judge_new
         self.built = self.continued = self.failed = 0
         self.eager_for_good = False  # waste_rule: one system alone has cost a new P
         self.new = False
@@ -94,7 +118,10 @@ class KeptPreconditioner:
         """Whether a new preconditioner is made before the next solve."""
         if self.P is None or self.always or self.tired or self.eager_for_good:
             return True
-        ratio = key / self.key if self.key_ratio == "new/old" else self.key / key
+        if self.key_ratio == "larger":
+            ratio = max(key / self.key, self.key / key)
+        else:
+            ratio = key / self.key if self.key_ratio == "new/old" else self.key / key
         return abs(ratio - 1.0) > self.key_change and (self.worn() if self.gate else True)
 
     def make(self, key, build):
@@ -122,29 +149,23 @@ class KeptPreconditioner:
                 return direct(self.P), 0, True
         y, its, ok = run(self.P, None)
         total = its
+        if new and self._distrusted(its, ok):
+            return y, total, False
         self.used += 1
         set_now = self._baseline(its, ok, new)
         if ok:
             self.good += 1
-            if not set_now and self.base is not None:
-                extra = max(its - self.base, 0) * self.it_cost
-                self.waste += extra
-                if self.waste_rule:
-                    aged = self.waste >= self.cost
-                    self.eager_for_good = self.eager_for_good or extra >= self.cost
-                else:
-                    aged = self._aged(its) and (self.worn() if self.gate else True)
-                if aged and self.when == "eager":
-                    self.make(key, build)
-                elif aged:
-                    self.tired = True
+            if not set_now or self.judge_new:
+                self._judge(its, key, build)
             return y, total, True
         # not converged
         if direct is not None:  # the exact factorisation of this matrix
             self.make(key, build)
             self.used, self.base = 1, self.base_floor
             return direct(self.P), total, True
-        if self.on_fail == "continue":
+        if self.on_fail == "report":
+            pass
+        elif self.on_fail == "continue":
             renew = not new and (self.good > 0 or not self.retry_needs_good)
             if renew:
                 self.make(key, build)
@@ -155,16 +176,44 @@ class KeptPreconditioner:
                 self.used = 1
                 self.base = (k if ok else m) if self.baseline == "first" else (max(k, self.base_floor) if ok else None)
                 self.good = int(ok)
-        elif not new and (self.good > 0 or not self.retry_needs_good):
+        elif not new and (self.good > 0 or not self.retry_needs_good):  # "retry"
             self.make(key, build)
             y, k, ok = run(self.P, None)
             total += k
             self.used = 1
             self._baseline(k, ok, True)
             self.good = int(ok)
+            if self._distrusted(k, ok):
+                return y, total, False
+            if ok and self.judge_new:
+                self._judge(k, key, build)
         if not ok:
             self.failed += 1
         return y, total, bool(ok)
+
+    def _judge(self, its, key, build):
+        """After a converged solve: has P aged? Then a new one, now or before the next system."""
+        if self.base is None:
+            return
+        extra = max(its - self.base, 0) * self.it_cost
+        self.waste += extra
+        if self.waste_rule:
+            aged = self.waste >= self.cost
+            self.eager_for_good = self.eager_for_good or (self.for_good and extra >= self.cost)
+        else:
+            aged = self._aged(its) and (self.worn() if self.gate else True)
+        if aged and self.when == "eager":
+            self.make(key, build)
+        elif aged:
+            self.tired = True
+
+    def _distrusted(self, its, ok):
+        """``trust``: drop a new P that failed or needed too many iterations; says whether it did."""
+        if self.trust is None or (ok and its <= self.trust):
+            return False
+        self.reset()
+        self.failed += 1
+        return True
 
     def _baseline(self, its, ok, new):
         """Set the baseline where this solve is the one that defines it; says whether it did."""

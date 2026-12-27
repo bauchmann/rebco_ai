@@ -197,7 +197,7 @@ def test_an_ill_conditioned_newton_matrix_goes_to_the_direct_solve():
     exact = m._lin_solve(1.0, dE, rhs)
     m.linear = "krylov"
     sol = m._lin_solve(1.0, dE, rhs)
-    assert m.stats["poor_preconditioners"] == 1 and m.stats["direct_solves"] == 2 and m._pc is None
+    assert m.stats["poor_preconditioners"] == 1 and m.stats["direct_solves"] == 2 and m._kept_dense.P is None
     np.testing.assert_allclose(sol, exact, rtol=1e-12)
     m._lin_solve(1.0, dE, rhs)  # the back-off: no attempt to build one for the next system
     assert m.stats["preconditioners"] == 1 and m.stats["direct_solves"] == 3
@@ -205,7 +205,7 @@ def test_an_ill_conditioned_newton_matrix_goes_to_the_direct_solve():
     dE = np.full(m.Ne, 1e-12)
     a = m._lin_solve(1.0, dE, rhs)
     b = m._lin_solve(1.0, 1.3 * dE, rhs)
-    assert m.stats["preconditioners"] == 2 and m.stats["direct_solves"] == 3 and m._pc is not None
+    assert m.stats["preconditioners"] == 2 and m.stats["direct_solves"] == 3 and m._kept_dense.P is not None
     m.linear = "direct"
     np.testing.assert_allclose(a, m._lin_solve(1.0, dE, rhs), rtol=1e-4, atol=1e-6 * np.max(np.abs(a)))
     np.testing.assert_allclose(b, m._lin_solve(1.0, 1.3 * dE, rhs), rtol=1e-4, atol=1e-6 * np.max(np.abs(b)))

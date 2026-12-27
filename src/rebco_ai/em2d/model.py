@@ -426,8 +426,10 @@ class Model2D:
         self._Dx2T = self.Dx.multiply(self.Dx).T.tocsr()  # (Dx^T diag(hd) Dx)_ii = (Dx2T hd)_i
         self._Mdiag = None if self.source_only else (self.M.near.diagonal() if self.compressed else np.diag(self.M).copy())  # the diagonal is always "near"
         self._self_field = None  # (x, bx, by) of the last evaluation
-        self._pc = None  # (P, dr, dc): single-precision inverse of the scaled Newton matrix it was built from, and the scaling
-        self._pc_fresh, self._pc_extra, self._pc_its0 = False, 0, 0
+        # dense path: P = (single-precision inverse of the scaled Newton matrix it was built from, dr, dc), kept
+        # until it has cost ``krylov["budget"]`` iterations more than when new; no rule on the step
+        self._kept_dense = KeptPreconditioner(refresh=0.0, drift=0.0, key_change=np.inf, baseline="converged", base_floor=0,
+                                              when="lazy", waste_rule=True, for_good=False, on_fail="retry", trust=8)  # fmt: skip
         self._skip, self._backoff = 0, 1
         self._iron_G = None  # (U, DU, WD, DU @ WD): the iron's low-rank Jacobian term, kept per linearization
         # what a run adds to its report beyond numbers: a map of |B| with field lines at up to ``frames`` records
@@ -1016,40 +1018,38 @@ class Model2D:
             A = self._newton_matrix(dt, hd, R, dr, dc, np.float32, ext, G)
             st["factorisations"] += 1
             st["preconditioners"] += 1
-            self._pc_fresh, self._pc_extra = True, 0
             with warnings.catch_warnings():  # LAPACK's own verdict (condition number above ~1e7) counts as failure
                 warnings.simplefilter("error", sla.LinAlgWarning)
                 try:
-                    self._pc = (sla.inv(A, check_finite=False, overwrite_a=True), dr, dc)
+                    P = (sla.inv(A, check_finite=False, overwrite_a=True), dr, dc)
                 except (sla.LinAlgError, sla.LinAlgWarning, ValueError):
-                    self._pc = None
+                    P = None
+            return P, float(kr["budget"]), 1.0  # the rule's unit is one iteration: kept until it has cost ``budget``
 
         jac = self._jacobian(dt, hd, R, ext, DU, WD)
 
-        if self._pc is not None and self._pc[0].shape[0] != len(rhs):  # the network changed its unknowns
-            self._pc = None
-        if self._pc is None or self._pc_extra >= kr["budget"]:
-            build()
-        for _attempt in range(2):
-            if self._pc is not None:
-                P, dr, dc = self._pc
-                y, its, ok, _ = fgmres(lambda v: dr * jac(dc * v), lambda v: P @ v.astype(np.float32), dr * rhs, eta, kr["m_max"])  # noqa: B023
-                st["gmres"] += its
-            else:
-                ok, its = False, 0
-            if self._pc_fresh:
-                if ok and its <= kr["k_ok"]:
-                    self._pc_fresh, self._pc_its0, self._backoff = False, its, 1
-                    return dc * y
-                self._pc = None
-                self._skip, self._backoff = self._backoff, min(2 * self._backoff, 16)
-                st["poor_preconditioners"] += 1
-                return direct()
-            if ok:
-                self._pc_extra += max(0, its - self._pc_its0)
-                return dc * y
-            build()  # the stale preconditioner did not converge in m_max: one attempt with a new one
-        raise AssertionError("unreachable: a new preconditioner either converges or hands over to the direct solve")
+        def run(P, x0):
+            if P is None:
+                return None, 0, False
+            inv, dr, dc = P
+            y, its, ok, _ = fgmres(lambda v: dr * jac(dc * v), lambda v: inv @ v.astype(np.float32), dr * rhs, eta, kr["m_max"])
+            st["gmres"] += its
+            return dc * y, its, ok
+
+        kept = self._kept_dense
+        kept.trust, kept.always = kr["k_ok"], kr["budget"] <= 0
+        if kept.P is not None:
+            kept.cost = float(kr["budget"])
+        resized = kept.P is not None and kept.P[0].shape[0] != len(rhs)  # the network changed its unknowns
+        y, _, ok = kept.solve(1.0, build, run, kr["m_max"], force=resized)
+        if ok:
+            if kept.used == 1:  # a new inverse was accepted
+                self._backoff = 1
+            return y
+        # the new inverse was not trusted: this system directly, and the next ``_backoff`` ones as well
+        self._skip, self._backoff = self._backoff, min(2 * self._backoff, 16)
+        st["poor_preconditioners"] += 1
+        return direct()
 
     def _jacobian(self, dt, hd, R, ext, DU, WD):
         """v -> [J C^T 0; C 0 A0; 0 B1 D] v, matrix-free: M, the self-field operators and the iron's term enter

@@ -61,6 +61,7 @@ import scipy.sparse as sp
 
 from ..linalg.factor import factorize, splu
 from ..linalg.gmres import fgmres
+from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import LTEController
 
 
@@ -275,7 +276,9 @@ class HeatModel:
             raise ValueError(f"{np.sum(~used)} nodes belong to no block or link")
         self.energy = dict(stored=0.0, source=0.0, robin=0.0, dirichlet=0.0, residual=0.0)
         self.stats = dict(steps=0, rejected_steps=0, newton=0, factorisations=0, gmres=0, exact_factorisations=0, unconverged_steps=0)
-        self._fac, self._fac_key = None, None
+        self._fac_key = None
+        self._kept = KeptPreconditioner(refresh=25.0, drift=0.0, key_change=np.inf, baseline="converged", base_floor=0,
+                                        when="lazy", on_fail="retry", judge_new=True)  # fmt: skip
 
     # ------------------------------------------------------------------ operators
     def K(self, T):
@@ -402,9 +405,15 @@ class HeatModel:
         R, K, Jd, Qr, qs = resid(T)
         st = self.stats
         # the factorisation of the symmetric part is kept from the previous iteration or step while dt and the
-        # free set are unchanged and GMRES still converges quickly with it
+        # free set are unchanged and GMRES still converges quickly with it (``linalg.precond``: aged above 25
+        # iterations, a new one before the next iteration; a kept one that fails is replaced and the solve repeated)
         key = (dt, len(fi))
-        fac = self._fac if (reuse and self._fac is not None and self._fac_key == key) else None
+        kept = self._kept
+        if not (reuse and self._fac_key == key):
+            kept.reset()
+        # the verdict "aged" of a step's last iteration is not carried into the next step (0.11.0)
+        kept.tired = False
+        self._fac_key = key
         nfac = ngm = 0
         dT = r1 = 0.0
         ok = False
@@ -412,11 +421,12 @@ class HeatModel:
         atol = 0.01 * Escale * tol_R
         for it in range(1, maxit + 1):
             Jsym = (dt * K + sp.diags(Jd)).tocsr()[fi][:, fi]
-            fresh = fac is None
-            if fresh:
-                fac = factorize(Jsym.tocsc(), lambda Jsym=Jsym: splu(Jsym.tocsc()), spd=True, cholmod=True).solve
+
+            def build(Jsym=Jsym):
+                nonlocal nfac
                 nfac += 1
-                self._fac, self._fac_key = fac, key
+                return factorize(Jsym.tocsc(), lambda: splu(Jsym.tocsc()), spd=True, cholmod=True).solve, 0.0, 0.0
+
             if newton == "full":
                 # Newton-Krylov: the true Jacobian (with dk/dT) applied matrix-free, the symmetric part
                 # factorised as the preconditioner
@@ -428,22 +438,21 @@ class HeatModel:
                     vfull[fi] = v
                     return Jsym @ v + dt * Jx(vfull)[fi]
 
-                dx, its, conv, _ = fgmres(Av, fac, -R[fi], eta=1e-10, m=60, atol=atol)
-                ngm += its
-                if not conv and not fresh:  # a stale preconditioner: one attempt with a new one
-                    fac = factorize(Jsym.tocsc(), lambda Jsym=Jsym: splu(Jsym.tocsc()), spd=True, cholmod=True).solve
-                    nfac += 1
-                    self._fac, self._fac_key = fac, key
+                def run(fac, x0, Av=Av, R=R):
+                    nonlocal ngm
                     dx, its, conv, _ = fgmres(Av, fac, -R[fi], eta=1e-10, m=60, atol=atol)
                     ngm += its
+                    return dx, its, conv
+
+                dx, _, conv = kept.solve(1.0, build, run, 60)
                 if not conv:  # the symmetric part is no preconditioner here: factorise the exact Jacobian
                     Jfull = (Jsym + dt * self.jac_extra_matrix(T)[fi][:, fi]).tocsc()
                     dx = splu(Jfull).solve(-R[fi])
                     st["exact_factorisations"] += 1
-                elif its > 25:
-                    fac = None  # converged, but slowly: a new factorisation at the next iteration
             elif newton == "chord":
-                dx = fac(-R[fi])
+                if kept.due(1.0):
+                    kept.make(1.0, build)
+                dx = kept.P(-R[fi])
             else:
                 raise ValueError(f"newton must be 'full' or 'chord', not {newton!r}")
             lam = 1.0
@@ -463,7 +472,7 @@ class HeatModel:
                 ok = True
                 break
             if newton == "chord" and (r1 > 0.3 * r0 or lam < 1.0):
-                fac = None
+                kept.tired = True
         dH = self.H(T) - H_true
         book = dict(stored=dH.sum(), source=dt_true * (F.sum() + qs), robin=dt_true * Qr, dirichlet=R[~free].sum(), residual=R[fi].sum())
         st["newton"] += it

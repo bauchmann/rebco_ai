@@ -171,3 +171,66 @@ def test_direct_for_an_exact_factorisation():
     assert [o[0] for o in out] == [("direct", 1), ("y", 1), ("y", 1), ("y", 2), ("direct", 3), ("y", 3)]
     assert [o[1] for o in out] == [0, 4, 11, 3, 200, 2] and all(o[2] for o in out)
     assert s.used == [1, 1, 2, 2, 3] and k.built == 3 and k.failed == 0  # 11 > 10: a new one at once, used by GMRES next
+
+
+def test_a_budget_of_iterations_and_no_rule_on_the_key():
+    """Dense 2D: the waste rule in iterations (cost = the budget, one iteration = 1), without its "for good"
+    part and without a rule on the key: kept until it has cost the budget more than when new, replaced lazily."""
+    opts = dict(refresh=0.0, drift=0.0, key_change=float("inf"), baseline="converged", base_floor=0, when="lazy", waste_rule=True, for_good=False)
+    s = Script([(2, True), (22, True), (2, True), (31, True), (3, True), (9, True)], cost=50.0, it_cost=1.0)
+    k = KeptPreconditioner(**opts)
+    drive(k, s, [1.0, 5.0, 0.01, 1.0, 1.0, 1.0])  # the key moves by factors: no matter
+    assert s.used == [1, 1, 1, 1, 1, 2] and k.base == 9  # 20 + 0 + 29 = 49 < 50: kept; + 1 = 50: replaced before the next
+    s = Script([(2, True), (22, True), (32, True), (3, True)], cost=50.0, it_cost=1.0)
+    k = KeptPreconditioner(**opts)
+    drive(k, s, [1.0] * 4)
+    assert s.used == [1, 1, 1, 2]  # 20 + 30 = 50 >= 50: replaced before the next system
+    # one system that costs the whole budget does not switch to a new one per system (for_good=False) ...
+    s = Script([(2, True), (60, True), (2, True), (3, True), (3, True)], cost=50.0, it_cost=1.0)
+    k = KeptPreconditioner(**opts)
+    drive(k, s, [1.0] * 5)
+    assert s.used == [1, 1, 2, 2, 2] and not k.eager_for_good
+    # ... as it does with the hierarchical preconditioner's rule
+    s = Script([(2, True), (60, True), (2, True), (3, True), (3, True)], cost=50.0, it_cost=1.0)
+    k = KeptPreconditioner(**{**opts, "for_good": True})
+    drive(k, s, [1.0] * 5)
+    assert s.used == [1, 1, 2, 3, 4]
+
+
+def test_a_new_one_that_is_not_trusted_is_dropped():
+    """Dense 2D: a new single-precision inverse that fails, or needs more than ``trust`` iterations, is dropped and
+    the solve returns as not converged (the caller solves directly); an aged one that fails is replaced first."""
+    s = Script([(9, True), (8, True), (40, False), (3, True), (40, False), (12, True)])
+    k = KeptPreconditioner(on_fail="retry", trust=8, base_floor=0, key_change=float("inf"), refresh=1000)
+    out = drive(k, s, [1.0] * 4)
+    # 9 > 8: dropped; a new one at 8 is kept; it fails later: a new one, from zero, accepted at 3;
+    # it fails: a new one needs 12 > 8 and is dropped as well
+    assert out == [(9, False), (8, True), (43, True), (52, False)]
+    assert s.used == [1, 2, 2, 3, 3, 4] and s.starts == [None] * 6 and k.P is None and k.failed == 2 and k.built == 4
+
+    class NoInverse(Script):
+        def build(self):
+            self.n += 1
+            return None, 0.0, 0.0
+
+        def run(self, P, x0):
+            assert P is None
+            return None, 0, False
+
+    s = NoInverse([])
+    k = KeptPreconditioner(on_fail="retry", trust=8)
+    assert k.solve(1.0, s.build, s.run, 40) == (None, 0, False) and k.P is None and k.failed == 1
+
+
+def test_a_new_one_is_judged_too_where_asked():
+    """Heat conduction: aged above 25 iterations whether new or not; a new one made after a failure as well."""
+    opts = dict(refresh=25.0, drift=0.0, key_change=float("inf"), base_floor=0, when="lazy", on_fail="retry")
+    s = Script([(30, True), (30, True), (5, True), (60, False), (26, True), (4, True)])
+    k = KeptPreconditioner(judge_new=True, **opts)
+    out = drive(k, s, [1.0] * 5)
+    # 30 > 25 when new: replaced before the next; again; 5: kept; it fails: a new one, 26 > 25: replaced again
+    assert s.used == [1, 2, 3, 3, 4, 5] and out[3] == (86, True) and k.built == 5
+    s = Script([(30, True), (30, True), (5, True), (60, False), (26, True), (4, True)])
+    k = KeptPreconditioner(judge_new=False, **opts)
+    drive(k, s, [1.0] * 5)
+    assert s.used == [1, 1, 2, 2, 3, 3]  # a new one's count is its baseline, no verdict: 30 is judged at its second solve
