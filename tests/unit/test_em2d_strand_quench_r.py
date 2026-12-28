@@ -55,6 +55,23 @@ def test_a_tracked_front_against_the_resolved_one():
     assert red[-1]["unknowns"] == 11 * qr.heat.N
 
 
+def test_the_hot_spot_is_integrated_on_the_enthalpy():
+    """The adiabatic hot spot of a cable at a held 9 kA, from 4.2 K over 0.2 s (to 174 K), in steps of 10 ms, 2 ms
+    and 0.25 ms: the three agree within 0.05 K, because the rule runs on the enthalpy and the capacity's rise by three
+    orders of magnitude is integrated exactly (measured: 10 ms -0.030 K, 2 ms -0.0012 K from the limit). Until
+    0.122.23 the same midpoint rule ran on T and was 12.9 K and 0.66 K low at these two steps (ALGORITHMS dup. 36)."""
+    q = QuenchFronts(_sd(_coil()), turn_length=1.0, segments=10, speed_factor=0.65)
+    st = q.start(hot=dict(turn=28, T=14.0, length=0.03))
+    I, Bm = np.asarray(st["Iw"], float), np.hypot(st["B"][:, 0], st["B"][:, 1])
+    end = []
+    for dt in (10e-3, 2e-3, 0.25e-3):
+        T = st["T_hot"]
+        for _ in range(round(0.2 / dt)):
+            T = q._hot(T, st["fronts"], st["lines"], I, Bm, dt)
+        end.append(float(np.nanmax(T)))
+    assert 170.0 < end[2] < 178.0 and abs(end[0] - end[2]) < 0.05 and abs(end[1] - end[2]) < 0.005
+
+
 def test_the_speed_factor_and_the_joints():
     """Twice the speed factor, twice the growth of the stretch (to 5 %: the current is nearly the same in 3 ms). And
     with the half-turns joined in the coil's electrical order a front that reaches a cable's end goes on in the next

@@ -1853,6 +1853,11 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.24** (hot spot on the enthalpy). Per step and cable with a normal stretch the rule costs two inverse
+enthalpies per sub-step more than before: 0.13 s against 0.08 s for 100 steps of one cable on the Mac (M5 Pro), a
+millisecond per step beside a field step of tens of milliseconds. The seven tests of the front tracker: 57.5 s
+(with another suite running beside them), as before within the noise of that.
+
 **0.122.23** (one answer for "is this a power law"). The masks are set once per model; no shipped law changes its
 mask, so no run changes. Nothing to time.
 

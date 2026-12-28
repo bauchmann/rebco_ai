@@ -354,10 +354,20 @@ class QuenchFronts(QuenchAlong):
             T[new] = self._cable_T(ls, new, mid)
         c = np.flatnonzero(~np.isnan(T))
         if len(c) and dt > 0:
+            # The midpoint rule in sub-steps on the ENTHALPY (0.122.24, ALGORITHMS dup. 36): h' = p(T(h)), the heat per
+            # volume, with T(h) the law's exact inverse, as ``quench.sheets2d.Adiabatic`` does. Until 0.122.23 the
+            # rule ran on T, T' = p / cv(T), and the capacity, which rises a thousandfold between 4 and 100 K, was
+            # what it integrated badly: on a cable of the invented coil at 9 kA, 4.2 K to 174 K in 0.2 s, with these
+            # 8 sub-steps the error was -0.04, -0.66, -12.9 K at steps of 0.5, 2, 10 ms, against -8e-5, -1.2e-3,
+            # -0.03 K on the enthalpy; one sub-step on the enthalpy (-0.07 K at 2 ms) is better than eight on T.
             n = 8
-            for _ in range(n):  # midpoint rule in sub-steps: the copper's heat and the capacity are smooth in T
-                rate = lambda Tk: self._joule_at(I, Tk, c, Bm, (np.ones(len(c)), 1.0)) / (self._area[c] * np.array([self._law_c[k].cv(np.array([x]))[0] for k, x in zip(c, Tk, strict=True)]))
-                T[c] += dt / n * rate(T[c] + 0.5 * dt / n * rate(T[c]))
+            laws = [self._law_c[k] for k in c]
+            T_of = lambda h: np.array([float(lw.T_of_h(np.array([x]))[0]) for lw, x in zip(laws, h, strict=True)])
+            p = lambda Tk: self._joule_at(I, Tk, c, Bm, (np.ones(len(c)), 1.0)) / self._area[c]
+            h = np.array([float(lw.h(np.array([x]))[0]) for lw, x in zip(laws, T[c], strict=True)])
+            for _ in range(n):
+                h = h + dt / n * p(T_of(h + 0.5 * dt / n * p(T_of(h))))
+            T[c] = T_of(h)
         return T
 
     # -- stepping

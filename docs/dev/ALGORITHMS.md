@@ -226,7 +226,7 @@ ones marked (result) can move a number and need the reference tests.
 | D33 | (LTS) What to do where a heat step fails at the onset of a quench | N16 (sub-steps), `Lines`' step control, `HeatModel.run` (halving) | join: one of them, measured on the same case |
 | D34 | (LTS) Coupling of a network | N17: `Network.solve_with` (strands, BDF2), `NetworkRows` (sheets, backward Euler) | join (result: a sheet run with a network becomes second order in it) |
 | D35 | PART DONE in 0.122.9 (section 10): the norm per block is `scale="block"`; `Lines.run` keeps its estimate. (LTS) Step control on states that live on changing meshes, and on the enthalpy | S12 against S5 | extend `LTEController` by a function that evaluates an old state where the new one lives, by a norm per block (S10) and by the enthalpy; then `Lines.run`, `StrandQuench.advance` and `LumpedWindings.run` use it (with D3) |
-| D36 | (LTS) Adiabatic hot spot | `QuenchFronts._hot` (midpoint rule), `quench.sheets2d.Adiabatic` (exact enthalpy) | join: use the enthalpy (result) |
+| D36 | DONE in 0.122.24 (section 10). (LTS) Adiabatic hot spot | `QuenchFronts._hot` (midpoint rule), `quench.sheets2d.Adiabatic` (exact enthalpy) | join: use the enthalpy (result) |
 | D37 | (LTS) Cable and layup averages | `strand_quench.CableLaw`, `_Fit`; `materials.thermal.Layup`, `Law` | join into `Layup`; the differences (copper's conduction only, void) become options |
 | D38 | (LTS) Copper and insulation fits | `materials.cryo` (ROXIE's database) and `materials.copper` / `materials.thermal` (NIST); two different fits are both called `k_cu_nist`, up to 2.7 % apart | join under one registry with the source in the name; no fit dropped silently. `materials/` belongs to the fitting session |
 | D39 | (LTS) Small dense network solves | L23 | keep dense; one helper that equilibrates |
@@ -758,3 +758,25 @@ the state is smooth while the power, n + 1 times as sensitive, is not. **On a fi
 level** (2D and 3D), `scale="run"` with fewer rejected steps. Not made the default on four small cases; it is the
 first thing to try where an error-driven run's loss does not converge with rtol, and the candidate for the default
 once a production case has been run both ways.
+
+
+### 0.122.24: the adiabatic hot spot on the enthalpy (dup. 36; package 5, the first of the couplings)
+
+Two rules integrated the same equation, the heat of a normal conductor into its own capacity: `Adiabatic` (sheets)
+on the enthalpy with the law's exact inverse T(h), `QuenchFronts._hot` (strands) on the temperature by a midpoint
+rule in 8 sub-steps. Measured on one cable of the invented coil at a held 9 kA, 4.2 K to 173.97 K in 0.2 s (the
+limit from 200 000 sub-steps, the same to 7e-6 K by either rule), error at the end in K:
+
+| step | on T, 1 sub-step | on T, 8 | on the enthalpy, 1 | on the enthalpy, 8 |
+|---|---|---|---|---|
+| 0.5 ms | -2.5 | -0.039 | -0.0048 | -7.6e-5 |
+| 2 ms | -20.7 | -0.66 | -0.075 | -1.2e-3 |
+| 10 ms | +20.5 | -12.9 | -1.6 | -0.030 |
+| 50 ms | (diverges) | -16.5 | -23.7 | -0.68 |
+
+The enthalpy rule with ONE sub-step is better than the temperature rule with eight, at a quarter of the work. The
+rule on T does not earn a place as an option: it is the same rule on a worse variable. `QuenchFronts` now uses the
+enthalpy with the 8 sub-steps it had (the copper's heat still rises steeply with T, and the sub-steps are for
+that). Kept: the sub-steps. Not joined: `Adiabatic` marches every sheet element with the field model's own steps
+and has no sub-steps; the two share the variable now, not the code, since one is per cable and one per element.
+

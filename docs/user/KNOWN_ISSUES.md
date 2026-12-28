@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.24 (couplings: the front tracker's hot spot is integrated on the enthalpy)
+
+- **`QuenchFronts`' hot-spot temperature (`T_hot`, and `T_max` where the hot spot sets it) was low on long steps.**
+  The adiabatic integral ran on the temperature, dT/dt = p / cv(T), by a midpoint rule in 8 sub-steps, and the
+  capacity's rise between 4 and 100 K is what such a rule integrates badly. On a cable of the invented coil at a
+  held 9 kA (4.2 K to 174 K in 0.2 s) it was 0.04 K low with steps of 0.5 ms, 0.66 K at 2 ms and 12.9 K at 10 ms.
+  It runs on the enthalpy now, with the law's exact T(h), as `quench.sheets2d.Adiabatic` always did: 8e-5, 1.2e-3
+  and 0.03 K at the same steps. **Which results move:** a `T_hot` from a run with steps of a millisecond or more
+  rises, by the numbers above at most; runs at 0.5 ms and below move by hundredths of a kelvin. Fronts, currents
+  and voltages do not depend on `T_hot` and are unchanged.
+
 ## 0.122.23 (conductor interface: the last type questions leave the models)
 
 - **A power law of your own is treated alike in 2D and 3D.** A law that is not a subclass of `PowerLaw` but has `n`
