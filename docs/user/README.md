@@ -17,6 +17,7 @@ path of its own checkout of this repository:
 | `CAPABILITIES.md` | Deciding whether the code can do a study, and with which model |
 | `../../AGENTS.md` | First. The entry point |
 | `USAGE.md` | Setting up and running a computation, locally or on the cluster at CERN |
+| `CONDUCTORS.md` | Describing a tape, a strand or a cable to a model: one section per conductor type, each with an example |
 | `../../examples/` | You want a driver that runs as it is: `quickstart_2d.py`, `quickstart_3d.py`, and complete studies with reports |
 | `KNOWN_ISSUES.md` | Always, before trusting a result. Tied to the installed version. |
 | `DOCUMENTATION_STANDARD.md` | Always. Every computation must produce the run report it describes. |
@@ -24,7 +25,7 @@ path of its own checkout of this repository:
 Check the installed version with `python -c "import rebco_ai; print(rebco_ai.__version__)"` and read
 the known issues for that version.
 
-**Status (0.122.26, 2026-12-26):** the 2D solvers (Cartesian and axisymmetric, with iron, circuits, heat, compressed
+**Status (0.122.27, 2026-12-26):** the 2D solvers (Cartesian and axisymmetric, with iron, circuits, heat, compressed
 operators) and the 3D solvers (thin sheets, cables, contacts, volume conductors, iron, quench) are tested and faster
 than the research code they came from; `CAPABILITIES.md` is the list, with the test behind every entry.
 

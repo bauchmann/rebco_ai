@@ -61,3 +61,19 @@ def test_the_documents_name_the_installed_version():
     v = rebco_ai.__version__
     for doc in (ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "llms.txt", ROOT / "docs" / "user" / "README.md"):
         assert f"@v{v}" in doc.read_text() or f"({v}" in doc.read_text(), f"{doc.name} does not name version {v}"
+
+
+def test_the_examples_of_the_conductors_page_run():
+    """``docs/user/CONDUCTORS.md`` has one example per conductor type; they run one after the other as one script (a
+    later one uses the names of an earlier one, as a reader would), and give what the text beside them says."""
+    ns = {}
+    blocks = _code_blocks((ROOT / "docs" / "user" / "CONDUCTORS.md").read_text())
+    assert len(blocks) == 5
+    for b in blocks:
+        exec(compile(b, "CONDUCTORS.md", "exec"), ns)  # noqa: S102
+    assert ns["Kc"] == 3.0e4 and ns["tape"].heat() is ns["tape"].layup
+    assert np.all(ns["Ic"] > 0) and ns["Ic"][1] < ns["Ic"][0] and 0.0 < ns["tau"] < 1.0 and ns["filaments"] is not None
+    np.testing.assert_allclose(ns["Ic_cable"], 36 * ns["Ic"], rtol=1e-13)
+    assert ns["T"].shape == (36, 36) and abs(ns["T"].sum()) < 1e-9 * np.abs(ns["T"]).max()
+    assert sorted(ns["pairs"]) == [(0, 1), (0, 4), (1, 2), (2, 3), (3, 4)] and len(ns["model"].contacts) == 5
+    assert ns["share"][0] == 0.0 and ns["E"][0] == pytest.approx(2e-3)

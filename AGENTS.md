@@ -9,7 +9,7 @@ map. It is checked by a test (`tests/unit/test_docs_examples.py`): the two examp
 
 ## What it is, and what it is not
 
-`rebco_ai` (0.122.26) computes screening currents, coupling currents, AC loss, field quality and heat transport in
+`rebco_ai` (0.122.27) computes screening currents, coupling currents, AC loss, field quality and heat transport in
 REBCO tapes, cables and magnets. Tapes are thin sheets (a stream function on a line in 2D, on a triangulated
 surface in 3D); the air is never meshed. Python, with compiled kernels (numba). SI units throughout.
 
@@ -24,13 +24,13 @@ surface in 3D); the air is never meshed. Python, with compiled kernels (numba). 
 The repository is public; no CERN account, no Kerberos and no VPN are needed.
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.26"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.27"
 ```
 
 The same code, with the same tags, is mirrored at https://github.com/bauchmann/rebco_ai for use outside CERN:
 
 ```bash
-pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.122.26"
+pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.122.27"
 ```
 
 The mirror is one-way: nothing is committed there and no pipeline runs there. Issues and merge requests go to
@@ -179,7 +179,8 @@ says whether something exists at all, with the test behind each entry.
 | the field and its derivatives at points | The field and its derivatives to order 8 | `field_at`, `field_derivatives` (many points of an axisymmetric model are taken in clusters: fast on lines and grids); an axisymmetric model at 3D points: `field_derivatives_3d`; another frame: `.rotated(Q)` |
 | a discharge, a no-insulation winding, a circuit | Circuits with free currents | `Model2D.run_circuit`, `circuits` |
 | a finite tape, a plate, a coil end in 3D | 3D: thin sheets | `em3d.Model3D`, `rect_mesh`, `SurfaceMesh` |
-| a cable (stack, Roebel, CORC-like, striated) | 3D: thin sheets (cables) | `conductors.tape_cables` |
+| to describe a tape, a strand, a Rutherford cable or a cable of tapes to a model | `docs/user/CONDUCTORS.md` (its own page) | `conductors.tape.Tape`, `strand.Strand`, `strand_cables.Rutherford`, `tape_cables.Roebel` ... |
+| a cable (stack, Roebel, CORC-like, striated) | 3D: thin sheets (cables); `CONDUCTORS.md` | `conductors.tape_cables`: `Stack`, `Roebel`, `T2`, `Helical`, `MeanderPair`, or the generators |
 | coupling time constants | Coupling time constants | `em3d.ac` |
 | eddy currents in bulk metal | Eddy currents in a volume conductor | `em3d.volume.VolumeModel` |
 | a yoke or magnets in 3D | Iron and permanent magnets in 3D | `em3d.iron.Iron3D` |

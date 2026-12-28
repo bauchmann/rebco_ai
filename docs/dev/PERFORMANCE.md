@@ -1853,6 +1853,8 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.27** (documentation). No code changes; the new test of the page's examples takes 1.6 s.
+
 **0.122.26** (one loop for field and heat). The same passes: the 35 quench tests of the three models in 69.5 s
 before and 69.5 s after (on battery, nothing else running).
 

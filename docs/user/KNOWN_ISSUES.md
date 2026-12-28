@@ -4,6 +4,12 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.27 (documentation: one page for the conductor types)
+
+- New page `docs/user/CONDUCTORS.md`: what a tape, a strand, a Rutherford cable, a cable of tapes and a normal
+  conductor are to the models, the five questions each answers, and an example per type. A test runs the examples.
+  No code changes.
+
 ## 0.122.26 (couplings: one loop for field and heat)
 
 - No result changes: the passes between a field step and a heat step are written once
