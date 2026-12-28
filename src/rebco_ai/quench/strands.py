@@ -31,6 +31,7 @@ import numpy as np
 
 from ..conductors.parallel import parallel_law
 from ..conductors.strand import Strand
+from ..linalg.fixedpoint import alternate
 from ..materials import cryo
 from ..materials.provenance import Source
 from ..materials.thermal import SS316, Law
@@ -318,15 +319,16 @@ class StrandQuench:
     def step(self, st, t1, order=2):
         """The state at t1: field step and heat step iterated until the cables' temperatures agree to ``tol``."""
         sd, nc, dt = self.sd, self.nc, float(t1) - st["t"]
-        T = st["T"].copy()
-        Bm = np.hypot(st["B"][:, 0], st["B"][:, 1])
+        field = [np.hypot(st["B"][:, 0], st["B"][:, 1])]
         em0 = {k: v for k, v in st.items() if k not in ("Tn", "T", "T_max", "P_joule", "R_quench", "H", "heat_prev", "E_heaters", "T_heaters")}
-        for _ in range(self.max_iter):
+
+        def one_pass(T):
+            Bm = field[0]
             sd.winding_R = lambda t, I, T=T, Bm=Bm: self.resistance(np.asarray(I, float), T, Bm)
             # the points' temperatures as an argument: for the interfilament time constant's copper, where it was
             # given as tau(|B|, T), and for the filaments' critical current (attributes overwritten here until 0.122.18)
             em = sd.step(em0, t1, order, T=T[self.cable])
-            Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
+            Bm = field[0] = np.hypot(em["B"][:, 0], em["B"][:, 1])  # the next pass's resistance sees this pass's field
             Iw = np.asarray(em["Iw"], float)
             loss = np.bincount(self.cable, weights=em["P_if"], minlength=nc)  # the coupling currents' heat: per point,
             for c, (ix, _) in enumerate(sd.cables):  # and the interstrand currents' per cable
@@ -354,13 +356,11 @@ class StrandQuench:
             for h, pw in zip(self.heaters, self.heater_power(t1), strict=True):
                 F[: len(h["share"])] += pw * h["share"]
             Tn = self._heat(st["Tn"], dt, F, source, st.get("heat_prev") if order == 2 else None, t1)
-            Tc = self.cable_T(Tn)
-            self.stats["iterations"] += 1
-            done = np.abs(Tc - T).max() <= self.tol * Tc.max()
-            T = Tc
-            if done:
-                break
-        else:
+            return (em, Tn), self.cable_T(Tn)
+
+        (em, Tn), _, passes, state = alternate(st["T"].copy(), one_pass, lambda Tc, T: np.abs(Tc - T).max() <= self.tol * Tc.max(), self.max_iter)
+        self.stats["iterations"] += passes
+        if state != "agreed":  # an error here, where the sheet models accept: a wrong temperature at the onset is a wrong quench
             raise RuntimeError(f"heat and fields did not agree in {self.max_iter} iterations at t = {t1:g} s")
         self.stats["steps"] += 1
         new = dict(self._pack(em, Tn), heat_prev=(st["Tn"], dt))

@@ -32,6 +32,7 @@ from ..conductors import sheet as _sheet
 from ..conductors.tape import law_of
 from ..kernels import tet3d, tri3d
 from ..linalg.factor import factor_work, factorize, splu, splu_symmetric
+from ..linalg.fixedpoint import alternate
 from ..linalg.gmres import fgmres
 from ..linalg.linesearch import backtrack
 from ..linalg.pdnewton import DualState
@@ -835,26 +836,27 @@ class Model3D:
         """An electromagnetic step with the thermal fixed point of ``quench.sheets3d``. do_step() -> (x, info).
         trapezoid: the heat of the step is the mean of the powers at its two ends (second-order steps).
         Returns x, info and whether the temperatures moved acceptably."""
-        Ts = th.predict(h)
-        xn, info, move = None, None, 0.0
-        for _ in range(th.couple_it):
+        moved = [0.0]
+
+        def one_pass(Ts):
             self.set_temperature(Ts)
             xn, info = do_step()
             if not info["ok"]:
-                return xn, info, False
+                return (xn, info), None
             new = self.heat_sources(xn, info["E"], info["s"])
             self._heat_last = new
             if trapezoid and self._heat_prev is not None:
                 new = tuple(None if b_ is None else 0.5 * ((0.0 if a_ is None else a_) + b_) for a_, b_ in zip(self._heat_prev, new, strict=True))
-            Tn, move = th.try_step(t, h, *new)
-            change = float(np.max(np.abs(Tn - Ts)))
-            Ts = Tn
-            self.stats["thermal_iterations"] = self.stats.get("thermal_iterations", 0) + 1
-            if change < th.couple_tol:
-                break
-        else:
+            Tn, moved[0] = th.try_step(t, h, *new)
+            return (xn, info), Tn
+
+        (xn, info), _, passes, state = alternate(th.predict(h), one_pass, lambda Tn, Ts: float(np.max(np.abs(Tn - Ts))) < th.couple_tol, th.couple_it)
+        self.stats["thermal_iterations"] = self.stats.get("thermal_iterations", 0) + passes - (state == "failed")  # a failed pass was never counted
+        if state == "failed":
+            return xn, info, False
+        if state == "not agreed":
             self.stats["thermal_unconverged"] = self.stats.get("thermal_unconverged", 0) + 1  # accepted as it is
-        return xn, info, move <= 2.0 * th.dT_max
+        return xn, info, moved[0] <= 2.0 * th.dT_max
 
     def update_kc(self, B, T=None, x=None, source_currents=None, self_field=None):
         """Kc per triangle from the field at its centroid (normal component along the triangle's normal,

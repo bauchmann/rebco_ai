@@ -4,6 +4,18 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.26 (couplings: one loop for field and heat)
+
+- No result changes: the passes between a field step and a heat step are written once
+  (`linalg.fixedpoint.alternate`) and used by `Model2D`, `Model3D` and `StrandQuench`. Checked on the 35 quench
+  tests of the three models: 4077 coupled steps, every returned array the same to the last bit.
+- **`Model2D` now counts steps whose temperatures did not agree** within `couple_it` passes, in
+  `model.stats["thermal_unconverged"]`, as `Model3D` did. Such a step is accepted as it is in both sheet models (the
+  step control then limits how far the temperature moves); the strand models raise an error instead. A count that
+  is not zero means: lower `dT_max` or raise `couple_it`.
+- `QuenchAlong` keeps its own loop: it ends BEFORE the heat step when the fields have not moved and replays the
+  lines' own steps, which is another iteration and not this one.
+
 ## 0.122.25 (couplings: a network's capacitors and inductors under BDF2, a wrong result until now)
 
 - **WRONG RESULTS up to 0.122.24: a capacitor or an inductor in a `Network` attached to a sheet model

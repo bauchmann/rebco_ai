@@ -222,7 +222,7 @@ ones marked (result) can move a number and need the reference tests.
 | D29 | DONE in 0.122.2 (section 10). (LTS) SuperLU with the same symmetric ordering, set up by hand | `thermal.lines._factor_solve`, `em3d.model` (l. 1474) and `em3d.volume` (l. 531) through `_ScaledLU`, a class that exists twice; `em2d.iron._BorderedLU` with a given permutation | extend `factorize` by an ordering, a permutation and a check of the solution; the four then go (with D12) |
 | D30 | (LTS) Block-diagonal preconditioners | R12 and R13 | share: one in `linalg/` with the blocks' index sets given. This is the candidate D59 announced |
 | D31 | (LTS) Iron inside a conductor's Newton | N8 with `Iron.linearization` (sheets), N14 (strands) | join after a measurement on a sheet case: the strands' way is cheaper where the yoke is large |
-| D32 | (LTS) Coupling of field and heat | N12 (sheets, `quench.sheets2d`), N15 (strands) | join: one loop with the two field models behind it, once the conductor interface exists (D60 step 4) |
+| D32 | DONE in 0.122.26 (section 10): one loop, three users; `QuenchAlong` keeps its own. (LTS) Coupling of field and heat | N12 (sheets, `quench.sheets2d`), N15 (strands) | join: one loop with the two field models behind it, once the conductor interface exists (D60 step 4) |
 | D33 | (LTS) What to do where a heat step fails at the onset of a quench | N16 (sub-steps), `Lines`' step control, `HeatModel.run` (halving) | join: one of them, measured on the same case |
 | D34 | DONE in 0.122.25 (section 10): the scheme is one; it was wrong, not only first order. (LTS) Coupling of a network | N17: `Network.solve_with` (strands, BDF2), `NetworkRows` (sheets, backward Euler) | join (result: a sheet run with a network becomes second order in it) |
 | D35 | PART DONE in 0.122.9 (section 10): the norm per block is `scale="block"`; `Lines.run` keeps its estimate. (LTS) Step control on states that live on changing meshes, and on the enthalpy | S12 against S5 | extend `LTEController` by a function that evaluates an old state where the new one lives, by a norm per block (S10) and by the enthalpy; then `Lines.run`, `StrandQuench.advance` and `LumpedWindings.run` use it (with D3) |
@@ -813,4 +813,26 @@ Not joined, and why: the strands' `Network.solve_with` solves the network WITH t
 system and commits the network's own two-level history (`state["vc"]`, `state["il"]`); the sheets carry the
 network's unknowns inside their Newton. Two ways to hold the same history, each fitted to its model's solve; what
 had to be one is the scheme, and it is now.
+
+### 0.122.26: the coupling of field and heat, one loop (dup. 32)
+
+`Model2D._coupled`, `Model3D._coupled` and `StrandQuench.step` each wrote the same alternation: field step at the
+predicted temperatures, its losses into the heat step, again until the temperatures agree. It is
+`linalg.fixedpoint.alternate(guess, step, agree, max_iter)` now, with each model's pass as the function `step`.
+Bit-identical on 4077 coupled steps of the 35 quench tests (a hash of every returned array, before against after).
+
+Kept as each model's own, with the reason:
+
+- **The tolerance and what happens without agreement.** Sheets: 0.05 K absolute, at most 4 passes, the step is
+  accepted (and counted, in both models since this release; 2D did not count) because the step control limits
+  the temperature's move per step (`dT_max`) and rejects the step if it moved more than twice that. Strands: 1e-5
+  relative on the cables' temperatures, at most 25 passes, an error: at the onset of a quench of a magnet a
+  temperature that is not converged decides whether the next turn quenches.
+- **The pass itself.** Sheets form element powers and give them to `thermal.try_step` (trapezoid of the two ends
+  under BDF2); strands give the heat model a source FUNCTION of each node's temperature with its slope, since the
+  Joule heat rises from nothing to all within a kelvin.
+
+Not joined: `QuenchAlong.step`. Its loop tests the FIELDS for agreement before the heat step and then ends without
+one (the lines were already stepped with these fields), and it replays the lines' steps on the second pass
+(`Lines.replay`). That is a different iteration with a different exit, not this loop with options.
 

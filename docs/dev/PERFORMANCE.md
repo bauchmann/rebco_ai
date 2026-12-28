@@ -1853,6 +1853,9 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.26** (one loop for field and heat). The same passes: the 35 quench tests of the three models in 69.5 s
+before and 69.5 s after (on battery, nothing else running).
+
 **0.122.25** (the network's history under BDF2). One more vector kept per run; the 57 unit tests of the circuits
 and of BDF2 in 73 s (with another suite beside them). Runs with a network start with two Euler steps in place of
 one, which costs nothing and loses one step of second order.

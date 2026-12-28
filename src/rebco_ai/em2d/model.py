@@ -49,6 +49,7 @@ from ..conductors.tape import law_of
 from ..kernels import cluster2d, log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
 from ..linalg.factor import EquilibratedLU, factorize, splu
+from ..linalg.fixedpoint import alternate
 from ..linalg.gmres import basis_size, fgmres
 from ..linalg.linesearch import backtrack
 from ..linalg.precond import KeptPreconditioner
@@ -830,14 +831,14 @@ class Model2D:
         power at its end: the source that belongs to a second-order step. Returns the step's result and
         whether the temperatures moved acceptably."""
         dt = t1 - t
-        Ts = th.predict(dt)
-        res, move = None, 0.0
-        for _ in range(th.couple_it):
+        moved = [0.0]
+
+        def one_pass(Ts):
             self._set_temperature(Ts)
             self.update_kc(x, t)  # Kc and the copper's conductance at the predicted temperatures
             res = do_step()
             if not res[-1]["ok"]:
-                return res, False
+                return res, None
             K = self.Dx @ res[0]
             E, _ = self.Efield(K)
             p_new = self.hw * E * K
@@ -848,13 +849,16 @@ class Model2D:
                 p_new = 0.5 * (p0 + p_new)
                 if p_net is not None or n0 is not None:
                     p_net = 0.5 * ((0.0 if n0 is None else n0) + (0.0 if p_net is None else p_net))
-            Tn, move = th.try_step(t, dt, p_new + (0.0 if p_net is None else p_net), p_net)
-            change = float(np.max(np.abs(Tn - Ts)))
-            Ts = Tn
-            self.stats["thermal_iterations"] += 1
-            if change < th.couple_tol:
-                break
-        return res, move <= 2.0 * th.dT_max
+            Tn, moved[0] = th.try_step(t, dt, p_new + (0.0 if p_net is None else p_net), p_net)
+            return res, Tn
+
+        res, _, passes, state = alternate(th.predict(dt), one_pass, lambda Tn, Ts: float(np.max(np.abs(Tn - Ts))) < th.couple_tol, th.couple_it)
+        self.stats["thermal_iterations"] += passes - (state == "failed")  # a pass whose field step failed was never counted
+        if state == "failed":
+            return res, False
+        if state == "not agreed":  # accepted as it is, and counted (0.122.26: the 3D model counted them, this one did not)
+            self.stats["thermal_unconverged"] = self.stats.get("thermal_unconverged", 0) + 1
+        return res, moved[0] <= 2.0 * th.dT_max
 
     def _thermal_reject(self, th, x, t):
         self._set_temperature(th.T_elem.copy())
