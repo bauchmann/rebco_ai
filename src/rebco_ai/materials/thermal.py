@@ -305,28 +305,57 @@ def Kapton():
     )  # fmt: skip
 
 
-class Layup(Law):
+class Mixture(Law):
+    """Several materials side by side as one medium, along the direction in which they lie in parallel.
+
+    store:   [(share, cv)]: what holds heat. cv: a callable of T, J/(m^3 K) of that material.
+    conduct: [(share, k)]: what conducts along the medium. k: a callable of (T, B), W/(m K) of that material. Not
+             every part that stores heat conducts: in a cable the copper does, the superconductor and the void do
+             not count.
+    total:   what the shares are shares of. None: the sum of the shares of ``store`` (layers by thickness fill
+             the medium). A number: the medium is larger than its parts, the rest being void (shares of a cable's
+             bare cross-section with ``total=1``).
+
+    cv = sum(share cv) / total and k = sum(share k) / total. The two mixtures of the package are constructors of
+    this one (until 0.122.32 they were two classes with the same two sums): ``Layup`` (layers by thickness, all
+    conducting, with the through-thickness conductivity that layers in series have) and ``quench.strands.CableLaw``
+    (parts by share of a cross-section, the copper alone conducting). A further conductor (a cable of tapes on a
+    copper former with solder, a rope) is a list of parts given to this class. Built so, from callables, it has no
+    range of its own (``T_range`` is 0 to infinity and ``in_range`` flags nothing): set ``T_range`` by hand where the
+    parts have limits. ``Layup`` takes the intersection of its layers' ranges."""
+
+    def __init__(self, store, conduct, total=None, name="mixture", source=None):
+        self._store = [(float(f), cv) for f, cv in store]
+        self._conduct = [(float(f), k) for f, k in conduct]
+        self.total = float(sum(f for f, _ in self._store) if total is None else total)
+        if self.total <= 0.0 or min([f for f, _ in self._store + self._conduct], default=0.0) < 0.0:
+            raise ValueError("a mixture needs shares that are not negative and a positive total")
+        self.name = name
+        self.source = source or Source("mixture of its parts by share", "that of the parts")
+        self._setup()
+
+    def _cv(self, T):
+        return sum(f * np.asarray(cv(T), float) for f, cv in self._store) / self.total
+
+    def k(self, T, B=0.0):
+        return sum(f * k(T, B) for f, k in self._conduct) / self.total
+
+
+class Layup(Mixture):
     """A thin multilayer (tape, cable, co-wind) as one medium. layers = [(thickness in m, Law), ...].
 
     k() is the in-plane value (layers in parallel), k_perp() the through-thickness one (in series), cv the
-    thickness average. B is passed to every layer.
+    thickness average. B is passed to every layer. The range is the intersection of the layers' ranges.
     """
 
     def __init__(self, layers, name="layup"):
         self.layers = [(float(t), m) for t, m in layers]
         self.t = sum(t for t, _ in self.layers)
-        self.name = name
-        self.source = Source("thickness-weighted mixture of the layer laws", "the intersection of the layers' ranges")
         self.T_range = (max(m.T_range[0] for _, m in self.layers), min(m.T_range[1] for _, m in self.layers))
         cvr = [m.T_range_cv or m.T_range for _, m in self.layers]
         self.T_range_cv = (max(r[0] for r in cvr), min(r[1] for r in cvr))
-        self._setup()
-
-    def _cv(self, T):
-        return sum(t * m.cv(T) for t, m in self.layers) / self.t
-
-    def k(self, T, B=0.0):
-        return sum(t * m.k(T, B) for t, m in self.layers) / self.t
+        super().__init__([(t, m.cv) for t, m in self.layers], [(t, m.k) for t, m in self.layers], total=self.t, name=name,
+                         source=Source("thickness-weighted mixture of the layer laws", "the intersection of the layers' ranges"))  # fmt: skip
 
     def k_perp(self, T, B=0.0):
         return self.t / sum(t / np.maximum(m.k(T, B), 1e-30) for t, m in self.layers)

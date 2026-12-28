@@ -34,7 +34,7 @@ from ..conductors.strand import Strand
 from ..linalg.fixedpoint import alternate
 from ..materials import cryo
 from ..materials.provenance import Source
-from ..materials.thermal import SS316, Law
+from ..materials.thermal import SS316, Law, Mixture
 from ..thermal.fem import Block, HeatModel, Robin
 from ..thermal.interface import Interface, edge_edge
 
@@ -83,21 +83,16 @@ def named_sources(conductors):
     return out
 
 
-class CableLaw(Law):
+class CableLaw(Mixture):
     """A Rutherford cable as one medium over its bare cross-section: parts = [(volumetric heat capacity cv(T), share
     of the cross-section)] and the copper's share and conductivity k(T, RRR, B) for conduction inside the cable.
-    The shares need not sum to one: the rest is void (or its filling, as one more part)."""
+    The shares need not sum to one: the rest is void (or its filling, as one more part). ``materials.thermal.Mixture``
+    with the shares of a cross-section and the copper alone conducting."""
 
     def __init__(self, parts, f_cu, k_cu, rrr, name="cable"):
-        self.parts, self.f_cu, self.k_cu, self.rrr, self.name = list(parts), float(f_cu), k_cu, float(rrr), name
-        self.source = Source("mixture of the fits of materials.cryo by cross-section", "that of the fits")
-        self._setup()
-
-    def _cv(self, T):
-        return sum(f * np.asarray(cv(T), float) for cv, f in self.parts)
-
-    def k(self, T, B=0.0):
-        return self.f_cu * np.asarray(self.k_cu(np.asarray(T, float), self.rrr, B), float)
+        self.parts, self.f_cu, self.k_cu, self.rrr = list(parts), float(f_cu), k_cu, float(rrr)
+        super().__init__([(f, cv) for cv, f in self.parts], [(self.f_cu, self.k_metal)], total=1.0, name=name,
+                         source=Source("mixture of the fits of materials.cryo by cross-section", "that of the fits"))  # fmt: skip
 
     def k_metal(self, T, B=0.0):
         """The conductivity of the copper itself (W/m/K), which a propagation speed is written with; ``k`` is the

@@ -1853,6 +1853,9 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.32** (one mixture law). The same sums in the same order with one division by the total more (by 1 for a
+cable): no measurable change; the new test takes 0.02 s.
+
 **0.122.31** (the default copper). `thermal.Copper` now always asks the registry: building one takes the same time
 (the enthalpy table dominates), a call of k or rho goes through one dictionary lookup more. Unit suite 606 s
 against 598 s for 0.122.30 on the Mac (M5 Pro, mains), within its scatter.

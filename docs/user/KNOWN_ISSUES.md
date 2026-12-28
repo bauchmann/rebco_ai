@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.32 (materials: one mixture law)
+
+- No result changes. `materials.thermal.Layup` (layers by thickness) and `quench.strands.CableLaw` (shares of a
+  cable's cross-section, void allowed, the copper alone conducting) were two classes with the same two sums; both
+  are now constructors of `thermal.Mixture(store, conduct, total=None)`, and each gives what it gave to round-off.
+  **New for a user:** a conductor that is neither (tapes on a copper former with solder, a rope) is a list of
+  parts given to `Mixture`: what stores heat, what conducts along it, and whether the parts fill the medium.
+- A `Layup` still takes the intersection of its layers' ranges and still passes a layer's range warning on
+  (Hastelloy's conductivity above 200 K); the through-thickness conductivity `k_perp` stays with `Layup`, since it
+  needs layers in series.
+
 ## 0.122.31 (materials: one copper for every conductor that names none; RESULTS MOVE by up to 2 %)
 
 - **The default copper changed, for tapes and for strands** (owner's decision, D73). A conductor that names no

@@ -171,3 +171,45 @@ def test_hastelloy_k_warns_above_200_K_and_holds_the_value():
     lay = thermal.Layup([(40e-6, thermal.Copper(58.0)), (60e-6, thermal.Hastelloy())])
     with pytest.warns(MaterialRangeWarning):
         lay.k(np.array([300.0]))
+
+
+def test_one_mixture_law_with_the_layup_and_the_cable_as_its_constructors():
+    """``Layup`` (layers by thickness, all conducting) and ``quench.strands.CableLaw`` (shares of a cross-section with
+    void, the copper alone conducting) were two classes with the same two sums until 0.122.32; they are constructors
+    of ``thermal.Mixture``. Each gives what its own formula gave, to round-off (1e-14: the same sums, with a division
+    by 1 or a sum of one term added), and a mixture given the parts directly is the same medium."""
+    from rebco_ai.materials import cryo
+    from rebco_ai.quench.strands import CableLaw
+
+    Tq, B = np.array([4.5, 10.0, 20.0, 77.0, 150.0, 290.0]), 3.0
+    cu, ha, ka = thermal.Copper(58.0), thermal.Hastelloy(), thermal.Kapton()
+    layers = [(40e-6, cu), (60e-6, ha), (25e-6, ka)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", MaterialRangeWarning)  # Hastelloy's k above 200 K: passed on by the layup, as before
+        lay = thermal.Layup(layers)
+        t = sum(t for t, _ in layers)
+        assert isinstance(lay, thermal.Mixture) and lay.t == t == lay.total
+        np.testing.assert_allclose(lay._cv(Tq), sum(t_ * m.cv(Tq) for t_, m in layers) / t, rtol=1e-14)
+        np.testing.assert_allclose(lay.k(Tq, B), sum(t_ * m.k(Tq, B) for t_, m in layers) / t, rtol=1e-14)
+        np.testing.assert_allclose(lay.k_perp(Tq, B), t / sum(t_ / m.k(Tq, B) for t_, m in layers), rtol=1e-14)
+        same = thermal.Mixture([(t_, m.cv) for t_, m in layers], [(t_, m.k) for t_, m in layers])
+        np.testing.assert_allclose(same.k(Tq, B), lay.k(Tq, B), rtol=1e-14)
+        np.testing.assert_allclose(same.h(Tq), lay.h(Tq), rtol=1e-14)
+    assert lay.T_range == (4.0, 200.0) and lay.T_range_cv == (4.0, 300.0) and len(lay.info()["layers"]) == 3
+    with pytest.warns(MaterialRangeWarning):
+        lay.k(np.array([250.0]))
+
+    # a cable: copper 0.45, superconductor 0.30 of the bare cross-section, the rest void; the copper conducts
+    cv_cu, cv_sc, k_cu = cryo.fit("copper", "cv"), lambda T: cryo.cv_nbti_cudi(T, 0.0, superconducting=False), cryo.fit("copper", "k")
+    cab = CableLaw([(cv_cu, 0.45), (cv_sc, 0.30)], 0.45, k_cu, 150.0)
+    assert isinstance(cab, thermal.Mixture) and cab.total == 1.0 and cab.T_range == (0.0, np.inf)
+    np.testing.assert_allclose(cab._cv(Tq), 0.45 * cv_cu(Tq) + 0.30 * cv_sc(Tq), rtol=1e-14)
+    np.testing.assert_allclose(cab.k(Tq, B), 0.45 * k_cu(Tq, 150.0, B), rtol=1e-14)
+    np.testing.assert_allclose(cab.k_metal(Tq, B), k_cu(Tq, 150.0, B), rtol=1e-14)
+    # the void counts: the same parts filling the medium hold and conduct 1 / 0.75 as much per volume
+    full = thermal.Mixture([(0.45, cv_cu), (0.30, cv_sc)], [(0.45, lambda T, B: k_cu(T, 150.0, B))])
+    np.testing.assert_allclose(full._cv(Tq), cab._cv(Tq) / 0.75, rtol=1e-14)
+    np.testing.assert_allclose(full.k(Tq, B), cab.k(Tq, B) / 0.75, rtol=1e-14)
+    for bad in (dict(store=[(-0.1, cv_cu)], conduct=[]), dict(store=[], conduct=[])):
+        with pytest.raises(ValueError, match="shares"):
+            thermal.Mixture(**bad)
