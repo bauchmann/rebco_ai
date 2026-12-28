@@ -1853,6 +1853,10 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.13** (one parallel law). `current_sharing` on 20 000 values with n = 40: 2.4 ms against 7.6 ms (Newton in ln e,
+at most 40 iterations and usually fewer than ten, in place of 60 bisections). The sheet laws call the same lines as
+before: no change.
+
 **0.122.12** (the volume's step rule as an option of the sheet models). Defaults unchanged, so no run moves. With
 the option, strip with transport current, rtol 1e-3: 100 steps and 7 rejected for a loss +0.25 % off, against 108
 and 39 for +0.93 % with the default; 3D strip in a field ramp and hold: 48 steps, -0.75 %, against 45, -0.66 %.

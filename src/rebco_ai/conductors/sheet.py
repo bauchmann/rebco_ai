@@ -11,6 +11,7 @@ Ported from ``sc2d/materials.py`` and the variable-n module of ``striation/``; r
 import numpy as np
 
 from ..materials.provenance import Documented, Source
+from .parallel import parallel_law
 
 EC = 1e-4  # V/m, the electric-field criterion
 
@@ -59,22 +60,8 @@ class PowerLawCu(PowerLaw):
         self.g_cu = g_cu
 
     def E(self, K, kc, aux=None):
-        n = self.n
-        s = (self.g_cu if aux is None else aux) * self.Ec
-        a = np.maximum(np.abs(K), 1e-300)
-        e = np.minimum((a / kc) ** n, a / np.maximum(s, 1e-300))
-        le = np.log(np.maximum(e, 1e-300))
-        for _ in range(40):
-            ee = np.exp(le)
-            f = kc * ee ** (1 / n) + s * ee - a
-            df = np.maximum(kc / n * ee ** (1 / n) + s * ee, 1e-300)
-            st = np.clip(f / df, -5, 5)
-            le -= st
-            if np.max(np.abs(st)) < 1e-12:
-                break
-        ee = np.exp(le)
-        with np.errstate(over="ignore", divide="ignore"):  # K = 0: e -> 0 and the superconductor's slope is infinite, dE -> 0
-            return self.Ec * np.sign(K) * ee, self.Ec / (kc / n * ee ** (1 / n - 1) + s)
+        E, dE, _ = parallel_law(K, kc, self.g_cu if aux is None else aux, self.n, self.Ec)
+        return E, dE
 
 
 class Ohmic(Documented):

@@ -29,6 +29,7 @@ neither another cable nor a heater.
 
 import numpy as np
 
+from ..conductors.parallel import parallel_law
 from ..materials import cryo
 from ..materials.provenance import Source
 from ..materials.thermal import SS316, Law
@@ -49,16 +50,9 @@ def current_sharing(I, Ic, rho, A_cu, n=None, Ec=1e-5):
     r = rho / A_cu  # ohm per metre of the matrix alone
     if n is None:
         return r * np.maximum(I - Ic, 0.0), np.where(I > Ic, r, 0.0)
-    lo, hi = np.zeros(I.shape), r * I  # E between none and all the current in the matrix
-    live = Ic > 0
-    for _ in range(60):  # bisection on I_sc(E) + E / r = I, monotone in E
-        E = 0.5 * (lo + hi)
-        isc = np.where(live, Ic * (E / Ec) ** (1.0 / n), 0.0)
-        over = isc + E / r > I
-        hi, lo = np.where(over, E, hi), np.where(over, lo, E)
-    E = 0.5 * (lo + hi)
-    disc = np.where(live & (E > 0), Ic * (E / Ec) ** (1.0 / n) / (n * np.maximum(E, 1e-300)), 0.0)  # d I_sc / d E
-    return E, 1.0 / (disc + 1.0 / r)
+    # the one parallel law of the package (``conductors.parallel``; 60 bisections of its own until 0.122.12)
+    E, dE, _ = parallel_law(I, Ic, 1.0 / r, n, Ec)
+    return np.where(Ic > 0, E, r * I), np.where(Ic > 0, dE, r)  # r I as it was written, to the last bit, with no superconductor
 
 
 def miits(A_cu, A_sc, B, T, rrr=100.0, superconductor="nbti", sources=None):

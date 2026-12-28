@@ -4,6 +4,18 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.13 (the conductor interface agreed, D70; its first step: one law for a superconductor with metal in parallel)
+
+- **The owner agreed `docs/dev/CONDUCTOR_INTERFACE.md`** (DECISIONS D70). It is built in the order of its section
+  3; this release is step 1 and changes no interface a script uses.
+- **`rebco_ai.conductors.parallel.parallel_law(J, Jc, g, n, Ec)`** returns the field, its slope and the share of
+  the current in the superconductor, for a tape (A/m, S) and a strand (A, S m) alike. `PowerLawCu`, `Stabilised`
+  and `quench.strands.current_sharing` are this function now. Sheet results are unchanged to the last bit. The
+  strands' current-sharing field changes at the level of 1e-10 (it was found by 60 bisections) and at I = 0 its
+  slope is 0, where it was the matrix's resistance per metre; no test of the package moved.
+- Still two conventions on purpose: `Ec` is 1e-4 V/m in the tape laws and 1e-5 V/m in `current_sharing`, each
+  belonging to its fits' definition of the critical current (D70, question 2).
+
 ## 0.122.12 (error-driven steps of the sheet models: a second rule as an option)
 
 - **`run(lte=dict(rtol=..., estimate="extrapolation", scale="run"))`** on `Model2D.run`, `run_circuit` and

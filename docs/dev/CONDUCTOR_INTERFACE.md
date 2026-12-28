@@ -85,6 +85,9 @@ conductor (answers 1 and 2 only), so no user script breaks on the day the interf
 ## 3. Order of building, once agreed
 
 1. The parallel law once, tested against the three it replaces (signed, both values of Ec). Result: none.
+   **Done in 0.122.13:** `conductors.parallel.parallel_law(J, Jc, g, n, Ec)` -> (E, dE/dJ, the superconductor's share);
+   `PowerLawCu`, `Stabilised` and `current_sharing` call it. The sheets' numbers are unchanged to the last bit; the
+   strands' field moves at 1e-10 (Newton in place of 60 bisections) and is three times faster to evaluate.
 2. `Tape` and `Strand` with answers 1, 2 and 4; `Model2D`, `Model3D`, `StrandDynamics` call them; the type
    branches listed in section 1 go one by one, each with its test.
 3. `Rutherford` and the tape cables with `network()`; twist pitch, Rc, Ra move from `Coil.dynamics` to the cable.
