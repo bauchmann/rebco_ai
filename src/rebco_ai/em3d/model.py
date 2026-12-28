@@ -35,6 +35,7 @@ from ..linalg.factor import factor_work, factorize, splu, splu_symmetric
 from ..linalg.gmres import fgmres
 from ..linalg.pdnewton import DualState
 from ..linalg.precond import KeptPreconditioner
+from ..linalg.stepctl import LTEController, bdf2_as_euler
 from ..linalg.threads import resolve as resolve_threads
 from . import mortar, operators
 from .compressed import CompressedInductance
@@ -1112,7 +1113,7 @@ class Model3D:
         """Implicit Euler step for the full state x (unknowns, then the terminal currents, which are set to
         I_new): rows of the unknowns of  Mall (x - x_old) / dt + F(x) + b (B_new - B_old) / dt = 0.
         (A BDF2 step is this step from combined old values over a shortened interval, see
-        ``em2d.Model2D._bdf2``.) flux_rate: the rate of change of the flux of other sources linked with every
+        ``linalg.stepctl.bdf2_as_euler``.) flux_rate: the rate of change of the flux of other sources linked with every
         entry of x (V), added to the equations. x_guess: an extrapolated state, x_last: the last accepted state (default
         x_old); the iteration starts between the two, see ``_start``. Returns x, info (newton, ok, s, E per
         triangle, V: the same expression on the terminal rows, the voltage along each terminal's sheet per
@@ -1718,7 +1719,6 @@ class Model3D:
         Returns the list of records."""
         if scheme not in ("euler", "bdf2"):
             raise ValueError("scheme must be 'euler' or 'bdf2'")
-        from ..em2d.model import Model2D
 
         tw = time.time()
         bdf = scheme == "bdf2"
@@ -1822,7 +1822,6 @@ class Model3D:
         dt = min(dt_max, dt_corner) if explicit_corner else dt_max
         ctl = None
         if lte is not None:
-            from ..linalg.stepctl import LTEController
 
             lte = dict(lte) if isinstance(lte, dict) else dict(rtol=float(lte))
             ctl = LTEController(rtol=lte.get("rtol", 1e-3), dt_min=dt_min, dt_max=dt_max, order=2 if bdf else 1)
@@ -1863,7 +1862,7 @@ class Model3D:
             guess = None if x_prev is None else x + (x - x_prev) * min(h / dt_prev, 2.0)
             xo, Bo, So, he = x, Bt, St, h
             if bdf and hist_ok and h <= 2.0 * dt_prev * (1.0 + 1e-12):
-                c1, c2, a0 = Model2D._bdf2(h, dt_prev)
+                c1, c2, a0 = bdf2_as_euler(h, dt_prev)
                 xo, Bo, So, he = c1 * x + c2 * x_prev, c1 * Bt + c2 * B_prev, c1 * St + c2 * S_prev, h / a0
             flux_rate = self.src_phi @ (S1 - So) / he if ns else 0.0
             if ne_:  # the electrodes' currents enter the conservation of charge (not a rate: an algebraic row)

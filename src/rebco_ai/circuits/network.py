@@ -5,14 +5,7 @@ from itertools import pairwise
 
 import numpy as np
 
-
-def bdf(dt, dt_prev=None, order=1):
-    """(a0, a1, a2): dx/dt at the new time = a0 x_new + a1 x_old + a2 x_older. Backward Euler, or the variable-step
-    BDF2 where ``order`` is 2 and there is a step before this one."""
-    if order == 1 or dt_prev is None:
-        return 1.0 / dt, -1.0 / dt, 0.0
-    w = dt / dt_prev
-    return (1.0 + 2.0 * w) / ((1.0 + w) * dt), -(1.0 + w) / dt, w * w / ((1.0 + w) * dt)
+from ..linalg.stepctl import bdf
 
 
 @dataclass

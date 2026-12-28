@@ -1853,6 +1853,14 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.9** (stepping, first part). No solver's arithmetic is changed, so no run is slower or faster per step.
+What moves is the number of steps where a rule changed: the strands' adaptive run takes 350 steps where it took
+287 on its unit test at rtol 1e-5 (error 6.9e-4 against 1.1e-3; equal error per step taken), the striated sheet's
+`relax` takes the same steps for a third of the loss error, and the volume conductor takes the same steps as
+before on all 15 measured runs (74 / 207 / 626 with BDF2 and 53 / 101 / 199 with BDF3 on the ramp at rtol
+1e-3 / 1e-4 / 1e-5). Measured and not adopted for the volume: the local-error estimate, which needs 1.2 to 1.5
+times the steps for the same error (`linalg/stepctl.py`, module text).
+
 **0.122.8** (dense 3D Krylov path: an aged LU replaced before the next system). Strip in a field ramp past
 penetration and back, 30 steps, `linear="krylov"`, MacBook Pro M5 Pro on power, one run each: 1645 unknowns 8.6 s
 against 11.1 s (69 LU and 1838 iterations against 117 and 2950); 3337 unknowns 60.3 s against 82.8 s (83 and 2368

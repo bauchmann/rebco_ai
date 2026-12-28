@@ -49,6 +49,7 @@ from ..circuits import Network, bdf
 from ..kernels.log2d import Images, seg_potential, seg_seg
 from ..linalg.gmres import fgmres
 from ..linalg.hmat import KernelHMatrix
+from ..linalg.stepctl import LTEController
 
 MU0 = 4e-7 * np.pi
 _C = MU0 / (2.0 * np.pi)
@@ -915,8 +916,7 @@ class StrandDynamics:
             raise ValueError("time must advance")
         if order == 2 and st["prev"] is not None:
             Bm, Am, dtp, fm = st["prev"]
-            w = dt / dtp
-            a, c0, c1 = (1 + 2 * w) / ((1 + w) * dt), -(1 + w) / dt, w * w / ((1 + w) * dt)
+            a, c0, c1 = bdf(dt, dtp, 2)
             sch = (a, c0 * st["B"] + c1 * Bm, c0 * st["A"] + c1 * Am, c0 * st["f"] + c1 * fm)
         else:
             sch = (1.0 / dt, -st["B"] / dt, -st["A"] / dt, -st["f"] / dt)
@@ -963,21 +963,18 @@ class StrandDynamics:
         would shrink the step for ever (met on the LHC dipole's flat top: steps of 4e-9 s).
         rtol is the error allowed PER STEP: what accumulates over a transient was 40 to 80 times that in the unit test.
         Returns the list of accepted states (or of record(state)), the first included."""
-        from ..linalg.stepctl import LTEController
-
         st = self.start(t0) if state is None else state
         out = [record(st) if record else st]
         stops = sorted({float(b) for b in breaks if st["t"] < b < t_end} | {float(t_end)})
         dt0 = dt0 or (stops[0] - st["t"]) / 100.0
         dt_min = 1e-3 * dt0 if dt_min is None else dt_min
-        ctl = LTEController(rtol=rtol, atol=dict(B=atol_B, A=atol_A), order=order, dt_max=dt_max, dt_min=dt_min, dt_restart=dt0)
+        ctl = LTEController(rtol=rtol, atol=dict(B=atol_B, A=atol_A), order=order, dt_max=dt_max, dt_min=dt_min, dt_restart=dt0, scale="block")
+
         def blocks(s):
             # What is controlled is the field and potential of everything BUT the prescribed sources, each against its
-            # own largest value: a total field good to 1e-3 says nothing about a magnetisation that makes a millitesla.
-            # The sources themselves (rates of the fields) are not controlled: see dt_min.
-            dB, dA = (s["B"] - s["Bs"]).ravel(), s["A"] - s["As"]
-            ctl.atol["B"], ctl.atol["A"] = atol_B + rtol * np.abs(dB).max(), atol_A + rtol * np.abs(dA).max()
-            return dict(B=dB, A=dA)
+            # own largest value (``scale="block"``): a total field good to 1e-3 says nothing about a magnetisation
+            # that makes a millitesla. The sources themselves (rates of the fields) are not controlled: see dt_min.
+            return dict(B=(s["B"] - s["Bs"]).ravel(), A=s["A"] - s["As"])
 
         dt = dt0
         for stop in stops:

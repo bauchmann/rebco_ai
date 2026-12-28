@@ -36,6 +36,7 @@ from ..kernels import tet3d
 from ..linalg.factor import factorize, splu, splu_symmetric
 from ..linalg.harmonic import harmonic_solve
 from ..linalg.precond import KeptPreconditioner
+from ..linalg.stepctl import LTEController, bdf2_weights, bdf3_weights
 from .compressed import _csr_matmat, far_operator
 
 MU0 = 4e-7 * np.pi
@@ -761,7 +762,10 @@ class VolumeModel:
             out.append(mk())
         xm = psim = dtm = None
         xmm = psimm = dtmm = None  # one step further back, for the third-order scheme
-        xscale = float(np.abs(x).max())
+        # the volume's own rule (``estimate="extrapolation"``: the text and the numbers are in ``linalg.stepctl``)
+        ctl = LTEController(rtol=rtol, atol=dict(x=atol), order=dict(euler=1, bdf2=2, bdf3=3)[scheme], scale="run", estimate="extrapolation", fmin=0.2, fmin_accept=0.5,
+                            fmax=1.5 if scheme == "bdf3" else 2.0, ratio_max=np.inf, dt_min=0.0, dt_max=np.inf)  # fmt: skip
+        ctl.start(dict(x=x))
         first_dt = lambda t_next: dt0 if dt0 is not None else 1e-3 * (t_next - t)
         dt = first_dt(stops[0])
         i_stop = 0
@@ -781,39 +785,21 @@ class VolumeModel:
             elif third:
                 # BDF3 on the steps as they are: the derivative at the new time of the cubic through the new value
                 # and the last three, and as predictor the quadratic through the last three
-                tau = np.array([h, 0.0, -dtm, -dtm - dtmm])
-                al = np.empty(4)
-                al[0] = np.sum(1.0 / (tau[0] - tau[1:]))
-                for j in (1, 2, 3):
-                    others = [m_ for m_ in (1, 2, 3) if m_ != j]
-                    al[j] = np.prod(tau[0] - tau[others]) / np.prod(tau[j] - tau[[m_ for m_ in range(4) if m_ != j]])
+                al, lag = bdf3_weights(h, dtm, dtmm)
                 c, hist = al[0], al[1] * psi + al[2] * psim + al[3] * psimm
-                lag = [np.prod([(h - tau[m_]) / (tau[j] - tau[m_]) for m_ in (1, 2, 3) if m_ != j]) for j in (1, 2, 3)]
                 xp = lag[0] * x + lag[1] * xm + lag[2] * xmm
             else:
                 w = h / dtm
-                a0, a1, a2 = (1 + 2 * w) / (1 + w), -(1 + w), w * w / (1 + w)
+                a0, a1, a2 = bdf2_weights(w)
                 c, hist = a0 / h, (a1 * psi + a2 * psim) / h
                 xp = x + w * (x - xm)
             rhs = -c * ph - hist
             xn = self._solve_real(c, rhs, xp)
-            if xm is not None:
-                w = h / dtm
-                if third:  # the distance to the quadratic predictor is h^3 times the third derivative; a quarter of it is the size of BDF3's error on a forced oscillation
-                    order, est = 4.0, 0.25 * np.abs(xn - xp).max()
-                else:
-                    order = 3.0 if scheme != "euler" else 2.0
-                    est = np.abs(xn - xp).max() * (w / (1 + w) / 3.0 if scheme != "euler" else 0.5)
-                # relative to the largest state of the run so far, not of this instant: an oscillating state passes
-                # through zero, and a tolerance relative to it there rejected a quarter of the steps
-                xscale = max(xscale, float(np.abs(xn).max()))
-                err = est / (atol + rtol * max(xscale, 1e-300))
-                if err > 1.0 and h > 1e-9 * (t_end - t_start):
-                    self.stats["rejected"] += 1
-                    dt = h * max(0.2, 0.9 / err ** (1.0 / order))
-                    continue
-            else:
-                err, order = None, 2.0
+            err = ctl.ratio(dict(x=xn), h)
+            if err is not None and err > 1.0 and h > 1e-9 * (t_end - t_start):
+                self.stats["rejected"] += 1
+                dt = ctl.retry_dt(h, err)
+                continue
             Lxn = (rhs - self.R @ xn) / c  # (c L + R) x = rhs: L x from the step's own equation, no further product with L
             Pn = self.power(xn)
             Q += 0.5 * h * (P + Pn)
@@ -825,16 +811,17 @@ class VolumeModel:
                 trace[k].append(v)
             if record_all or round(t, 12) in rec_set:
                 out.append(mk())
-            grow = 1.5 if scheme == "bdf3" else 2.0  # the third-order formula is stable on steps that grow by less than about 1.5
-            dt = h if err is None else h * min(grow, max(0.5, 0.9 / max(err, 1e-10) ** (1.0 / order)))
-            if err is None and not land:
-                dt = 2.0 * h  # the first step has no error estimate: grow, the next one is checked
+            ctl.accept(dict(x=x), h)
+            # the third-order formula is stable on steps that grow by less than about 1.5 (the controller's fmax).
+            # The first step has no error estimate: grow, the next one is checked
+            dt = (h if land else 2.0 * h) if err is None else ctl.next_dt(h, err)
             if land:
                 i_stop += 1
                 if round(t, 12) in corners and i_stop < len(stops):
                     xm = psim = dtm = None  # the excitation has a corner here: start again at first order
                     xmm = psimm = dtmm = None
                     dt = first_dt(stops[i_stop])
+                    ctl.reset(dict(x=x))
         if report is not None:
             if not getattr(report, "_volume_setup", False):
                 self.report_setup(report)

@@ -271,3 +271,21 @@ def test_run_fills_a_report(tmp_path):
     assert rec["geometry"][0]["stats"]["group 0"]["count"] == 12 and len(rec["geometry"][0]["stats"]) == 5
     scal = {s["name"]: s["value"] for s in rec["scalars"]}
     assert scal["loss of the last cycle (implicit Euler book)"] == pytest.approx(res["Q"])
+
+
+def test_a_step_that_fails_at_the_smallest_step_raises():
+    """``Model2D.run`` halves a step that Newton does not solve; at ``dt_min`` it raised nothing until 0.122.8 and
+    took the unconverged state into its records, where ``run_circuit`` and ``Model3D.run`` raise. Now it raises
+    too, with the last good state in the exception. (A Newton that never converges, by taking its iterations away.)"""
+    m = strip(6e5, 30.0, ne=10)
+    cur = lambda t: np.array([1200.0 * t])
+    step = m.step
+
+    def failing(*a, **k):
+        xn, un, info = step(*a, **k)
+        return xn, un, dict(info, ok=False)
+
+    m.step = failing
+    with pytest.raises(RuntimeError, match="collapsed") as e:
+        m.run(cur, 1.0, record=[1.0], dt_max=0.1, dt_min=1e-3)
+    assert e.value.state["t"] == 0.0 and e.value.state["x"].shape == (m.N,)

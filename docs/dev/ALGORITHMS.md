@@ -30,7 +30,7 @@ not solve), `thermal/interface.py`, `em3d/reduced.py`, `em3d/compressed.py`, `em
 |---|---|---|---|---|
 | T1 | Implicit Euler step | `Model2D.step`, `step_net`; `Model3D.step`, `step_net`; `StriatedSheet.step`; cells `_cell_one`, `_row_one`; `HeatModel.step`; `VolumeModel.run` | the step kernel of every model; the scheme when `scheme="euler"`; in a BDF2 run the first step, the step after a breakpoint, and a step more than twice the one before | "the scheme of the reference values up to 0.37.0" |
 | T2 | BDF2, variable step, as an Euler step of dt/a0 from a combination of the last two states | `Model2D._bdf2`, used by `Model2D.run`, `run_circuit` and `Model3D.run` | `scheme="bdf2"`, the default of these three since 0.38.0 | second order; the loss is then the trapezoid book (`Qtr`) |
-| T3 | BDF2 for EQUAL steps only, written out as (4 old - older)/3 over 2 dt/3 | `StriatedSheet.step` | `scheme="bdf2"` (default there: `"euler"`) and the step before had the same dt; any change of dt is an Euler step | none beyond the comment at the step |
+| T3 | (Until 0.122.8; since 0.122.9 the variable-step BDF2 of T2, section 10.) BDF2 for EQUAL steps only, written out as (4 old - older)/3 over 2 dt/3 | `StriatedSheet.step` | `scheme="bdf2"` (default there: `"euler"`) and the step before had the same dt; any change of dt is an Euler step | none beyond the comment at the step |
 | T4 | Variable-step BDF2 and BDF3 with coefficients of their own | `VolumeModel.run` | `scheme="bdf2"` (default), `"bdf3"` | BDF3: "fewer steps than bdf2 on a smooth excitation at the same error; not A-stable, which diffusion does not ask for" |
 | T5 | Implicit Euler on the enthalpy; no second-order scheme | `HeatModel.step` | always | h is the exact integral of cv: "the energy that went in is the energy stored"; a lagged cv "is not energy-conserving" |
 | T6 | Frequency domain, one complex solve per frequency | `VolumeModel.frequency`; `em3d.ac.frequency_response` | asked for by the user | linear (volume) or linearised (sheets, `rho_sc`) problems |
@@ -192,8 +192,8 @@ ones marked (result) can move a number and need the reference tests.
 | # | Duplicate | Members | Proposal |
 |---|---|---|---|
 | D1 | The run loop: proposal, landing, extrapolation, BDF2 composition, reject and halve, the error-driven branch, the books | `Model2D.run`, `Model2D.run_circuit`, `Model3D.run` (and, smaller, `HeatModel.run`, `StriatedSheet.run`/`relax`) | share: one stepping driver in `linalg/` that the models give a step function and their books. The differences in S7 (accept or raise at the smallest step) and in whether the extrapolation is dropped at a corner are to be DECIDED, not carried over (result) |
-| D2 | BDF2 | T2 (variable step), T3 (equal steps only), T4 (own coefficients) | extend T2 to `StriatedSheet` and `VolumeModel`: the sheet then keeps second order through a change of dt, which it loses today (result). BDF3 stays where it is, the volume's only |
-| D3 | Error-driven step control | S5 (`LTEController`) and S6 (inline in `VolumeModel.run`) | extend `LTEController` by the volume's norm (largest state of the run) and by order 3, then remove S6 (result: different constants, 2/7 against 1/6) |
+| D2 | PART DONE in 0.122.9 (section 10): the striated sheet steps with the variable-step BDF2; the volume keeps its own form of the same coefficients, because it differences the flux and not the state. BDF2 | T2 (variable step), T3 (equal steps only), T4 (own coefficients) | extend T2 to `StriatedSheet` and `VolumeModel`: the sheet then keeps second order through a change of dt, which it loses today (result). BDF3 stays where it is, the volume's only |
+| D3 | DONE in 0.122.9 (section 10): the volume's rule is an option of `LTEController` and stays its setting, by measurement. Error-driven step control | S5 (`LTEController`) and S6 (inline in `VolumeModel.run`) | extend `LTEController` by the volume's norm (largest state of the run) and by order 3, then remove S6 (result: different constants, 2/7 against 1/6) |
 | D4 | The sheet Newton loop | N1 and N2 in 2D; N3, N4, N5 in 3D | share the loop within each model (the border as an option); give the 3D network the primal-dual path (ROADMAP N9). 2D against 3D: keep for now, the unknowns differ |
 | D5 | The cut of a Newton update against Kc, on a law with a parallel conductance | `Model2D._cap_ratio` measures the superconductor's share 1 - g dE/dK of the update (0.119.2); `Model3D._update_size` measures the update against max(Kc, the current carried) and leaves out elements whose Kc is below 1e-3 of the model's largest (0.37.0, 0.40.0); cells and rows cut against the largest Kc | two rules for ONE problem, and the 2D one was written in 0.119.2 without looking at the 3D one, which D59 asks for. Share one rule: measure both on the 2D quench case and on a 3D quench reference, keep one (result) |
 | D6 | Kc(B) | K1 with its Jacobian term (2D), K2 without (3D), K3 in three places, K4 | extend K2 by the Jacobian term or record why not; `StriatedSheet` takes Kc inside Newton and loses its passes (result) |
@@ -215,7 +215,7 @@ ones marked (result) can move a number and need the reference tests.
 | D22 | Field trees | C8, C9, C10 and the GPU walk | keep: different accuracy and cost per evaluation; one tree builder (D15) |
 | D23 | Dense and compressed version of every operator, host and device version of every product | section 5, section 6 | keep: the dense and host ones are the references the others are tested against |
 | D24 | Small constants held twice | GPU size gate (two), CUDA `THREADS` (two), BLAS-3 weight 1/16 and 1/10, the 200 000-entry switch (two), image-set checks (four) | share |
-| D25 | (LTS) BDF2 coefficients | T2, T4, T7, `linalg.stepctl`: seven places | share: one function in `linalg.stepctl` (with D2) |
+| D25 | DONE in 0.122.9 (section 10): `linalg.stepctl.bdf`, `bdf2_weights`, `bdf2_as_euler`, `bdf3_weights`. (LTS) BDF2 coefficients | T2, T4, T7, `linalg.stepctl`: seven places | share: one function in `linalg.stepctl` (with D2) |
 | D26 | (LTS) The strands' Newton loop | N13, twice; against the sheets' N1/N2 | join the two: "a prescribed current and a series circuit are networks". With `Model2D`: open, the residuals differ, the loop could be one (with D4) |
 | D27 | (LTS) Stall rules | `StrandDynamics` (not reported to the user), `StriatedSheet._solve` (counted), `Model2D` (none: a line search and a shorter step) | share one rule, with a warning (with D19) |
 | D28 | (LTS) scipy's GMRES in the strands' yoke coupling | L22 | DONE in 0.122.1: identical iteration counts and results (section 10) |
@@ -225,7 +225,7 @@ ones marked (result) can move a number and need the reference tests.
 | D32 | (LTS) Coupling of field and heat | N12 (sheets, `quench.sheets2d`), N15 (strands) | join: one loop with the two field models behind it, once the conductor interface exists (D60 step 4) |
 | D33 | (LTS) What to do where a heat step fails at the onset of a quench | N16 (sub-steps), `Lines`' step control, `HeatModel.run` (halving) | join: one of them, measured on the same case |
 | D34 | (LTS) Coupling of a network | N17: `Network.solve_with` (strands, BDF2), `NetworkRows` (sheets, backward Euler) | join (result: a sheet run with a network becomes second order in it) |
-| D35 | (LTS) Step control on states that live on changing meshes, and on the enthalpy | S12 against S5 | extend `LTEController` by a function that evaluates an old state where the new one lives, by a norm per block (S10) and by the enthalpy; then `Lines.run`, `StrandQuench.advance` and `LumpedWindings.run` use it (with D3) |
+| D35 | PART DONE in 0.122.9 (section 10): the norm per block is `scale="block"`; `Lines.run` keeps its estimate. (LTS) Step control on states that live on changing meshes, and on the enthalpy | S12 against S5 | extend `LTEController` by a function that evaluates an old state where the new one lives, by a norm per block (S10) and by the enthalpy; then `Lines.run`, `StrandQuench.advance` and `LumpedWindings.run` use it (with D3) |
 | D36 | (LTS) Adiabatic hot spot | `QuenchFronts._hot` (midpoint rule), `quench.sheets2d.Adiabatic` (exact enthalpy) | join: use the enthalpy (result) |
 | D37 | (LTS) Cable and layup averages | `strand_quench.CableLaw`, `_Fit`; `materials.thermal.Layup`, `Law` | join into `Layup`; the differences (copper's conduction only, void) become options |
 | D38 | (LTS) Copper and insulation fits | `materials.cryo` (ROXIE's database) and `materials.copper` / `materials.thermal` (NIST); two different fits are both called `k_cu_nist`, up to 2.7 % apart | join under one registry with the source in the name; no fit dropped silently. `materials/` belongs to the fitting session |
@@ -600,3 +600,79 @@ hierarchical inverse; the internal nodes with the sheets' far field) and stay.
 index sets that overlap the strands'. The lines' (R13) is cut out of the assembled sparse Jacobian (the entries
 inside a block of lines) and factorised as one sparse matrix. What they share is the sentence "solve block by
 block", three lines of code. Section 7 of `REORGANISATION.md`: two rules are not joined because they look alike.
+
+### 0.122.9: the BDF coefficients in one place (dup. 25), the striated sheet on unequal steps (dup. 2)
+
+`linalg.stepctl` has the coefficients in the three forms the models use: `bdf(dt, dt_prev, order)` (the derivative
+at the new time; circuits, strands), `bdf2_weights(w)` (the same without 1/dt; volume, lines), `bdf2_as_euler(dt,
+dt_prev)` (a BDF2 step as an Euler step of dt / a0 from c1 old + c2 older; `Model2D.run`, `run_circuit`,
+`Model3D.run`, `HeatModel.step`, `StriatedSheet.step`, the controller's own estimate) and `bdf3_weights` (volume).
+`Model2D._bdf2` and `circuits.network.bdf` are gone (`circuits.bdf` is the same function, imported). Every caller
+keeps its arithmetic to the last bit except the heat model's second-order option, which now forms c1 H + c2 H_old
+in place of ((1 + w)^2 H - w^2 H_old) / (1 + 2 w): rounding.
+
+**`StriatedSheet` (T3) now steps with BDF2 on unequal steps** (result). It had the scheme for equal steps only, any
+change of step being an Euler step, so `relax`, which doubles its step, was first order at every doubling. Measured
+on the case the rule of 8 steps per doubling was found on (six filaments, n = 30, a plateau of 254 s from steps of
+1 s, against 32 per doubling; loss of the plateau):
+
+| steps per doubling | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| Euler at every doubling (until 0.122.8) | +35.6 % | +12.1 % | +3.4 % | +0.76 % | +0.14 % |
+| BDF2 through the doubling | -22.7 % | -5.7 % | -1.3 % | -0.24 % | -0.04 % |
+
+A third of the error at the same steps; the drift of the moment as before with the other sign (+1.9 % at 2, +0.09 %
+at 8). The reason for the rule stands, so 8 stays the default. **Found on the way, and the one thing the old rule
+did right by accident:** a plateau begins at a corner of the excitation, and the change of step there made the first
+step an Euler step. With BDF2 across the corner the plateau's loss converges to a value 3.1 % low whatever the
+steps per doubling, because the step differentiates through the kink. `relax` now drops the history at its start.
+`run` on uniform steps across a corner has always done that and still does: give a run that ends at the corner and
+a second one from it, or `relax`.
+
+### 0.122.9: one step controller; the volume's rule is an option of it and stays the volume's (dup. 3, S6)
+
+`LTEController` gained `order=3` (the distance to the cubic through four states, weighted with the errors of BDF3
+and of the cubic on t^4 for the steps as they are; exact on a quartic, tested), `scale="run"` (rtol times the largest
+value of the run so far), `scale="block"` (rtol times the block's largest value now) and
+`estimate="extrapolation"`, which is the rule `VolumeModel.run` carried inline: the distance to the extrapolation of
+one order LOWER than the scheme, times 1/2, w / (3 (1 + w)) or 1/4, with the exponent of the scheme. The inline
+controller is gone; the volume's 15 measured runs (three schemes, three tolerances, a ramp and an oscillation) take
+the same steps, rejections and errors to the last digit printed.
+
+**The proposal was to replace the volume's rule by the local-error estimate ("different constants, 2/7 against
+1/6"). Measured, it is not a matter of constants and the volume's rule is the better one**, so it stays (D67,
+point 3). The table is in the module's text; in short, at equal error the extrapolation rule needs two thirds of
+the steps on a 50 Hz oscillation with BDF2 (488 against about 750 for 1.4e-3) and 80 to 85 % elsewhere, and its
+error follows rtol (0.6 to 1.4 times rtol) where the local-error estimate ends 2 to 70 times above rtol. With
+implicit Euler the two are the same rule. **Not measured, and worth a measurement:** whether the sheet models,
+which use the local-error estimate, would gain from the extrapolation rule too.
+
+**The strands' adaptive run (S10)** rewrote the controller's `atol` before every estimate to get a tolerance
+relative to the block's largest value; that is `scale="block"`. The rewriting added rtol times the largest value to
+a tolerance that already had rtol times the local value in it, so at the largest entry the tolerance was 2 rtol.
+Now it is rtol (result): on the unit test 350 steps for 6.9e-4 where it took 287 for 1.1e-3 at rtol 1e-5, 172 for
+3.5e-3 against 141 for 5.6e-3 at 1e-4. The same error per step taken (287 steps scaled to 6.9e-4 are 363).
+
+**Not joined: `Lines.run` (S12).** Its estimate is the third divided difference of states that live on meshes
+which change from step to step, formed in a common space, with a tolerance on the enthalpy; the controller would
+need the meshes to do the same. Its accept rules differ in constants (rejection above 1.5 where the controller's
+is 1, growth between 0.3 and 2) with no reason stated and no case that shows one: open, a measurement on the
+quench-along-the-magnet tests. `StrandQuench.advance` (given times, halving, events) and `LumpedWindings.run` (given
+times, no control) are run loops and belong to dup. 1.
+
+### 0.122.9: at the smallest step every field run raises (S7, decided)
+
+`Model2D.run` accepted a step that Newton had not solved once the step was at `dt_min`, with no count and no
+warning, where `run_circuit` and `Model3D.run` raise. It raises now, with the last good state in the exception
+(`.state`). `HeatModel.run` keeps its rule on purpose: it accepts such a step, counts it
+(`stats["unconverged_steps"]`), books its energy defect (`energy["residual"]`) and warns at the end of the run, so
+nothing is hidden, and a heat step at the onset of a quench is the one place where the implicit balance can have
+no solution near the old state.
+
+### Package 2, what is left: the run loop (dup. 1)
+
+Five loops (`Model2D.run`, `run_circuit`, `Model3D.run`, `HeatModel.run`, `StriatedSheet.run` / `relax`) and the
+strands' (`StrandDynamics.run_adaptive`, `StrandQuench.advance`) still propose, land, extrapolate, reject and book
+each for itself. They now share the coefficients, the controller and the rule at the smallest step. One driver
+that the models hand a step function and their books is the remaining change of this package; it touches every
+record a run makes and is done with the reference tests alone on the machine, not beside other work.

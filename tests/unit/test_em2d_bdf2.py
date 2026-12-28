@@ -19,6 +19,7 @@ from rebco_ai.circuits import Diagonal, TurnLadder, turn_contact_resistance
 from rebco_ai.conductors.sheet import Ohmic, PowerLaw
 from rebco_ai.em2d import Model2D, Sheet
 from rebco_ai.kernels import log2d
+from rebco_ai.linalg.stepctl import bdf2_as_euler
 from rebco_ai.materials import thermal
 from rebco_ai.materials.critical_current import KcConst
 from rebco_ai.post.report import RunReport
@@ -36,9 +37,9 @@ def pancake(series=False, ne=8):
 
 
 def test_coefficients_differentiate_a_parabola_exactly():
-    assert Model2D._bdf2(0.1, 0.1) == pytest.approx((4.0 / 3.0, -1.0 / 3.0, 1.5))
+    assert bdf2_as_euler(0.1, 0.1) == pytest.approx((4.0 / 3.0, -1.0 / 3.0, 1.5))
     for dt, dtp in ((0.1, 0.1), (0.3, 0.2), (0.05, 0.4), (0.2, 0.1)):
-        c1, c2, a0 = Model2D._bdf2(dt, dtp)
+        c1, c2, a0 = bdf2_as_euler(dt, dtp)
         y = lambda t: 2.0 - 3.0 * t + 0.7 * t * t
         t1 = 1.3
         assert c1 + c2 == pytest.approx(1.0)

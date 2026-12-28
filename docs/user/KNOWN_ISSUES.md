@@ -4,6 +4,26 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.9 (stepping: one set of BDF coefficients, one step controller; three results move)
+
+- **`Model2D.run` raises where Newton fails down to `dt_min`.** Until 0.122.8 it took the unconverged state into
+  its records without a count or a warning; `run_circuit` and `Model3D.run` have always raised. The exception
+  carries the last good state (`.state`: t, x). A run that now stops with "the step collapsed" was wrong before
+  from that time on. `dt_min` is 1e-9 s by default, thirty halvings below a step of 1 s.
+- **`StriatedSheet(scheme="bdf2")`: second order through a change of step** (the default there is `"euler"`,
+  unchanged). `relax`, which doubles its step, was first order at every doubling: the loss of a plateau is now
+  0.24 % from the converged value at the default of 8 steps per doubling where it was 0.76 %, and 5.7 % at 2 where it
+  was 12.1 % (with the other sign). `relax` starts with an Euler step, because a plateau begins at a corner. A
+  `run` on uniform steps is unchanged to rounding.
+- **`StrandDynamics.run_adaptive`: about 20 % more steps at the same `rtol`, and 40 % less error.** The tolerance at
+  the largest entry of a block was 2 rtol by an accident of how the norm was set up; it is rtol. To get the old
+  steps back, double `rtol`.
+- **`VolumeModel.run`: unchanged** (the same steps, rejections and errors on 15 runs). Its step rule is now an
+  option of the package's one step controller (`linalg.stepctl.LTEController(estimate="extrapolation",
+  scale="run")`), which also has a third-order estimate.
+- `Model2D._bdf2` is gone (it was private): `rebco_ai.linalg.stepctl.bdf2_as_euler`. `rebco_ai.circuits.bdf` is
+  unchanged.
+
 ## 0.122.8 (the dense 3D Krylov solve replaces an aged LU before the next system; one frequency-domain solve)
 
 - **`Model3D` above 1500 unknowns without `compress=`: faster, same results.** An aged LU is now replaced before

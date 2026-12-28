@@ -113,8 +113,10 @@ def test_second_order_steps_and_step_control():
     """One cable and interfilament currents in a field that rises as sin^2 and stays. Against a reference with 6400
     BDF2 steps the moment at the end of the rise is wrong by a factor ~4 less for each halving of the BDF2 step and ~2
     less for implicit Euler (orders 2 and 1; 3 and 1.6 asked). The controlled run, with a LOCAL tolerance of 1e-5 per
-    step, ends 8.5e-4 from the reference in about 250 steps (2e-3 asked; 4e-3 at 1e-4, 2e-2 at 1e-3: the accumulated
-    error is some 40 to 80 times the tolerance), and its harmonics are those of the currents as line currents."""
+    step, ends 6.9e-4 from the reference in 350 steps (2e-3 asked; 3.5e-3 at 1e-4 in 172, 1.9e-2 at 1e-3 in 85: the
+    accumulated error is some 20 to 70 times the tolerance), and its harmonics are those of the currents as line
+    currents. (Until 0.122.8 the tolerance at a block's largest entry was 2 rtol, not rtol: 287, 141 and 70 steps for
+    1.1e-3, 5.6e-3 and 3.6e-2. The same error per step taken.)"""
     N, h = 16, 2e-3
     xy, _ = _cable(N, h)
     f = lambda t: np.sin(0.5 * np.pi * min(t, 0.05) / 0.05) ** 2

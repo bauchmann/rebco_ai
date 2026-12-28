@@ -43,6 +43,7 @@ from numpy.polynomial.legendre import leggauss as _leggauss
 from ..linalg.factor import factor_solve, splu_symmetric
 from ..linalg.gmres import fgmres
 from ..linalg.precond import KeptPreconditioner
+from ..linalg.stepctl import bdf2_weights
 
 leggauss = lru_cache(maxsize=None)(_leggauss)
 
@@ -1021,7 +1022,7 @@ class Lines:
         if order == 2 and hist:
             w = dt / (st["t"] - hist[0][0])
             before = [(hist[0][1], hist[0][3])] if hist[0][3] is not None else []
-            alpha, olds = ((1 + 2 * w) / (1 + w), -(1 + w), w * w / (1 + w)), [(st["mesh"], st["coef"], now), (hist[0][1], hist[0][2], before + now)]
+            alpha, olds = bdf2_weights(w), [(st["mesh"], st["coef"], now), (hist[0][1], hist[0][2], before + now)]
         else:
             alpha, olds = (1.0, -1.0), [(st["mesh"], st["coef"], now)]
         mesh, coef, worst, later = st.get("mesh_next", st["mesh"]), st["coef"], float("nan"), None

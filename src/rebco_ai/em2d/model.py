@@ -50,7 +50,7 @@ from ..linalg import hodlr as _hodlr
 from ..linalg.factor import EquilibratedLU, factorize, splu
 from ..linalg.gmres import basis_size, fgmres
 from ..linalg.precond import KeptPreconditioner
-from ..linalg.stepctl import LTEController
+from ..linalg.stepctl import LTEController, bdf2_as_euler
 from ._assemble import newton_matrix
 
 MU0 = 4e-7 * np.pi
@@ -590,7 +590,7 @@ class Model2D:
              Aext_old=None, x_last=None):  # fmt: skip
         """Implicit Euler step t_old -> t with group currents I_groups(t); returns x, u, info.
         (A BDF2 step is this step from a combination of the last two states over a shortened interval, see
-        ``_bdf2``: then x_old, Ar_old and Aext_old, the applied potential's ``Aext_int`` in place of its value
+        ``linalg.stepctl.bdf2_as_euler``: then x_old, Ar_old and Aext_old, the applied potential's ``Aext_int`` in place of its value
         at t_old, are those combinations.)
         Newton with a backtracking line search on the residual norm; the start value satisfies the group
         currents exactly (current increments added as uniform K), so every Newton update keeps them.
@@ -794,15 +794,6 @@ class Model2D:
         if np.any((area <= 0.0) & (Pc != 0.0)):
             raise ValueError("the network deposits heat in a circuit that has no sheets")
         return self.hw * (Pc / np.where(area > 0.0, area, 1.0))[ec]
-
-    @staticmethod
-    def _bdf2(dt, dt_prev):
-        """BDF2 with the step ratio w = dt / dt_prev: d/dt y at the new time = a0 (y_new - y*) / dt with
-        y* = c1 y_n + c2 y_(n-1). Returns c1, c2, a0 (4/3, -1/3, 3/2 for equal steps). So a BDF2 step is an
-        implicit-Euler step of length dt / a0 from y*: of the currents, the yoke's reaction potential, the
-        applied potential and the circuit currents alike, since the equations are d/dt of their sum."""
-        w = dt / dt_prev
-        return (1.0 + w) ** 2 / (1.0 + 2.0 * w), -w * w / (1.0 + 2.0 * w), (1.0 + 2.0 * w) / (1.0 + w)
 
     def circuit_temperatures(self, T=None):
         """Mean conductor temperature of every circuit (nc,), weighted with the sheets' surface; nan for a
@@ -1482,7 +1473,7 @@ class Model2D:
             kc_save = self.kc.copy()
             xo, to, Aro, Aeo = x, t, Ar, None
             if bdf and bdf_ok and dt <= 2.0 * dt_prev * (1.0 + 1e-12):
-                c1, c2, a0 = self._bdf2(dt, dt_prev)
+                c1, c2, a0 = bdf2_as_euler(dt, dt_prev)
                 xo, to = c1 * x + c2 * x_prev, t1 - dt / a0
                 Aro = None if Ar is None else c1 * Ar + c2 * Ar_prev
                 Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - dt_prev)
@@ -1499,6 +1490,12 @@ class Model2D:
                 if verbose:
                     print(f"  step {t:.6g} -> {t1:.6g} rejected ({info['newton']} Newton), dt -> {dt_cap:.3g}", flush=True)
                 continue
+            if not (info["ok"] and th_ok):
+                # Until 0.122.8 this step was ACCEPTED, without a count or a warning, where `run_circuit` and
+                # `Model3D.run` raise: a state that Newton did not find went into the records as if it had.
+                err = RuntimeError(f"Model2D.run: the step collapsed at t = {t:.6g} s (Newton fails down to dt = {dt:.3g} s); the last good state is in the exception's .state")
+                err.state = dict(t=t, x=x.copy())
+                raise err
             if ctl is not None:
                 r_lte = ctl.ratio(dict(x=xn), t1 - t)
                 if r_lte is not None and r_lte > 1.0 and t1 - t > dt_min:
@@ -1826,7 +1823,7 @@ class Model2D:
             kc_save = self.kc.copy()
             xo, Io, to, Aro, Aeo = x, I, t, Ar, None
             if bdf and x_prev is not None and h <= 2.0 * dt_prev * (1.0 + 1e-12):
-                c1, c2, a0 = self._bdf2(h, dt_prev)
+                c1, c2, a0 = bdf2_as_euler(h, dt_prev)
                 xo, Io, to = c1 * x + c2 * x_prev, c1 * I + c2 * I_prev, t1 - h / a0
                 Aro = None if Ar is None else c1 * Ar + c2 * Ar_prev
                 Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - dt_prev)

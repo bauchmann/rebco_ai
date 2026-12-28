@@ -248,7 +248,8 @@ def test_compressed_model_gives_the_dense_result():
 
 
 def test_bdf2_is_second_order_where_euler_is_first():
-    """``scheme="bdf2"`` (0.76.0): a BDF2 step is an implicit Euler step of 2 dt / 3 from (4 old - older) / 3, for
+    """``scheme="bdf2"`` (0.76.0): a BDF2 step is an implicit Euler step of 2 dt / 3 from (4 old - older) / 3 (for
+    unequal steps of dt / a0 from c1 old + c2 older, ``linalg.stepctl.bdf2_as_euler``, since 0.122.9), for
     the macro flux, the applied field and the cells alike; the loss by the trapezoid rule. The finite tape with
     grooves of 1e-5 ohm (a coupling time constant inside the cycle) to t = 0.75, against BDF2 at 400 steps per
     cycle. Measured at 100 steps per cycle: BDF2 1e-5 in loss and 4e-4 in moment (asked 2e-3); Euler -4.9e-3 and
@@ -585,9 +586,10 @@ def test_filament_direction_follows_the_mesh_lines_on_a_helix():
 def test_the_loss_on_a_plateau_needs_steps_that_grow_slowly():
     """``StriatedSheet.relax``: the endless tape of six filaments after a field ramp to 2 mu0 Kc in 20 steps,
     held for 254 s from steps of 1 s, bdf2. With the power law the power at a step's end is n + 1 times as
-    sensitive as the state, so steps that double every second step book too much: against 16 equal steps per
-    doubling the plateau's loss is 11.9 % high with 2 per doubling (asked: more than 6 %) and 0.6 % with 8
-    (asked 1.5 %), while the moment's drift moves by -1.6 % and -0.06 % (asked 5 % and 0.5 %)."""
+    sensitive as the state, so steps that double every second step book the loss wrongly: against 16 equal steps
+    per doubling the plateau's loss is 5.7 % low with 2 per doubling (asked: more than 3 % off) and 0.2 % with 8
+    (asked 0.6 %), while the moment's drift moves by +1.8 % and +0.07 % (asked 5 % and 0.5 %). Until 0.122.8,
+    with an Euler step at every doubling, the loss was 11.9 % HIGH at 2 and 0.6 % at 8."""
     nf, wf, g, L = 6, 0.3e-3, 0.02e-3, 0.6e-3
     ye, img = np.linspace(0.0, L, 5), periodic_images(L, 10, axis=1)
     macro, edge = _tape(nf, wf, g, ye, True, 1e-4)[2:]
@@ -603,8 +605,8 @@ def test_the_loss_on_a_plateau_needs_steps_that_grow_slowly():
         return ss.Q - Q0, ss.moment(periodic_axis=1)[2] - m0
 
     ref, two, eight = plateau(16), plateau(2), plateau(8)
-    assert two[0] > 1.06 * ref[0]
-    assert eight[0] == pytest.approx(ref[0], rel=1.5e-2)
+    assert abs(two[0] / ref[0] - 1.0) > 0.03
+    assert eight[0] == pytest.approx(ref[0], rel=6e-3)
     assert two[1] == pytest.approx(ref[1], rel=5e-2) and eight[1] == pytest.approx(ref[1], rel=5e-3)
     with pytest.raises(ValueError, match="per_doubling"):
         StriatedSheet(mm, FilamentCell(wf, g), (0.0, 1.0, 0.0), KC).relax(Bf, 1.0, 0.1, per_doubling=0)

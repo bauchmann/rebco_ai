@@ -33,6 +33,7 @@ import numpy as np
 
 from ..linalg.factor import CholmodFactor, factorize, have_cholmod, splu, use_dense
 from ..linalg.precond import KeptPreconditioner
+from ..linalg.stepctl import bdf2_as_euler
 
 MU0 = 4e-7 * np.pi
 
@@ -811,11 +812,15 @@ class StriatedSheet:
             self._kc_ready = True
         dt_full, B_old = dt, np.asarray(B_old, float)
         now = (self.x_eff.copy(), self.Bn.copy(), self.cs.A.copy(), B_old.copy(), dt)
-        bdf2 = self.scheme == "bdf2" and self._hist is not None and abs(self._hist[4] / dt - 1.0) < 1e-9
-        if bdf2:  # Euler of 2 dt / 3 from (4 old - older) / 3
+        # BDF2 as an Euler step of dt / a0 from c1 old + c2 older, on the steps as they are (until 0.122.8 on equal
+        # steps only, any change of step being an Euler step: `relax`, which doubles its step, was then first order
+        # at every doubling). As in the other run loops, a step more than twice the one before is an Euler step.
+        bdf2 = self.scheme == "bdf2" and self._hist is not None and dt <= 2.0 * self._hist[4] * (1.0 + 1e-9)
+        if bdf2:
             h = self._hist
-            self.x_eff, self.Bn, self.cs.A = (4.0 * now[0] - h[0]) / 3.0, (4.0 * now[1] - h[1]) / 3.0, (4.0 * now[2] - h[2]) / 3.0
-            B_old, dt = (4.0 * now[3] - h[3]) / 3.0, 2.0 * dt / 3.0
+            c1, c2, a0 = bdf2_as_euler(dt, h[4])
+            self.x_eff, self.Bn, self.cs.A = c1 * now[0] + c2 * h[0], c1 * now[1] + c2 * h[1], c1 * now[2] + c2 * h[2]
+            B_old, dt = c1 * now[3] + c2 * h[3], dt / a0
         Kc_new, start = None, None
         for p in range(self.kc_passes if self.kc_law else 1):
             # a later pass starts from the state the pass before it found (until 0.112.1 from the old state again)
@@ -1089,11 +1094,20 @@ class StriatedSheet:
         a percent, as it does when the step doubles every second step, has n times that in the power at the
         step's end, and the loss book is made of those. Measured (six filaments, n = 30, a plateau of 1022 s from
         steps of 1 s, bdf2; against 32 per doubling): 2 per doubling +12.9 % in the loss with the moment's drift
-        2.9 % low; 4: +3.4 %; 8: +0.8 %; 16: +0.16 %. The rectangle book of implicit Euler is 16 % LOW at 2."""
+        2.9 % low; 4: +3.4 %; 8: +0.8 %; 16: +0.16 %. The rectangle book of implicit Euler is 16 % LOW at 2.
+        Those numbers are of the scheme until 0.122.8, in which the step at every doubling was an Euler step. With
+        BDF2 through the change of step (0.122.9; a plateau of 254 s, against 32 per doubling): 1 per doubling
+        -22.7 % (before +35.6 %), 2: -5.7 % (+12.1 %), 4: -1.3 % (+3.4 %), 8: -0.24 % (+0.76 %), 16: -0.04 %
+        (+0.14 %); the drift of the moment +1.9 % at 2 and +0.09 % at 8, as before with the other sign. A third of
+        the error at the same steps, and the reason for the rule unchanged: 8 stays the default."""
         if per_doubling < 1:
             raise ValueError("relax: per_doubling is at least 1")
         x = getattr(self, "x", np.zeros(self.Nd))
         dt = float(dt0)
+        # the first step is an Euler step: a plateau begins at a corner of the excitation, and a BDF2 step across it
+        # differentiates through the kink. Measured on the case of the docstring with the history kept: the
+        # plateau's loss converges to a value 3.1 % low, whatever the steps per doubling.
+        self._hist = None
         while self.t < t_end - 1e-12 * max(abs(t_end), 1.0):
             for _ in range(int(per_doubling)):
                 h = min(dt, t_end - self.t)

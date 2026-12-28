@@ -62,7 +62,7 @@ import scipy.sparse as sp
 from ..linalg.factor import factorize, splu
 from ..linalg.gmres import fgmres
 from ..linalg.precond import KeptPreconditioner
-from ..linalg.stepctl import LTEController
+from ..linalg.stepctl import LTEController, bdf2_as_euler
 
 
 def simplex_geometry(p, el):
@@ -372,9 +372,8 @@ class HeatModel:
         H_old = H_true = self.H(T_old)
         dt_true = dt
         if prev is not None:
-            w = dt / float(prev[1])
-            H_old = ((1.0 + w) ** 2 * H_true - w * w * self.H(prev[0])) / (1.0 + 2.0 * w)
-            dt = dt * (1.0 + w) / (1.0 + 2.0 * w)
+            c1, c2, a0 = bdf2_as_euler(dt, float(prev[1]))
+            H_old, dt = c1 * H_true + c2 * self.H(prev[0]), dt / a0
         T = T_old.copy()
         free = np.ones(N, bool)
         if fixed is not None and len(fixed):
