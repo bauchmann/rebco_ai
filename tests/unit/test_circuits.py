@@ -176,3 +176,36 @@ def test_diodes_start_as_the_windings_currents_leave_them():
     net = make(100.0)
     U0, Z, _ = net.thevenin(1e-3, bdf(1e-3))
     assert abs(U0[0] + 0.7) < 1e-9 and abs(Z[0, 0] - (0.5e-3 + 1e-6)) < 1e-9  # the winding sees the threshold and the two resistances
+
+
+def test_a_capacitor_and_an_inductor_of_the_network_under_the_default_scheme():
+    """A capacitor discharged into a lossless ring, and the same with an inductor of twice the ring's inductance in
+    series, by the default scheme (BDF2): the current's first zero is at half the period 2 pi sqrt(L C) to 0.2 %
+    and its peak U0 sqrt(C / L) to 1 % at 100 steps per period, and the peak's error quarters with half the step
+    (measured: -2.1, -0.50, -0.12 % at 50, 100, 200 steps; second order, where Euler has -9.2, -4.8, -2.4 %).
+
+    Until 0.122.24 the network was handed its own last state with the BDF2 step's Euler length h / a0, so every rate
+    in it was a0 = 3/2 too large: the half period came out sqrt(1.5) = 1.2248 times too long and the peak 1.22
+    times too high, at any step (ALGORITHMS dup. 34). Only runs with scheme="euler" were right, which is what the
+    test above uses."""
+    from rebco_ai.circuits import L
+    from rebco_ai.conductors.sheet import Ohmic
+    from rebco_ai.em2d import Model2D, Sheet
+
+    a, w, Cc, U0 = 0.2, 4e-3, 2.0, 1.0
+
+    def ring(n, series):
+        m = Model2D([Sheet((k * 5e-3, a - 0.5 * w), (k * 5e-3, a + 0.5 * w), Ohmic(1e-12), group=k, ne=1) for k in range(2)], [dict(circuit=k, weight=1.0) for k in range(2)], metric="axi")
+        m.linear = "direct"
+        Lt = m.M[1, 1] * (3.0 if series else 1.0)
+        period = 2 * np.pi * np.sqrt(Lt * Cc)
+        el = [Winding("ring", "a", "0"), L("x", "a", "b", 2.0 * m.M[1, 1]), C("c", "b", "0", Cc, U0)] if series else [Winding("ring", "a", "0"), C("c", "a", "0", Cc, U0)]
+        out = m.run_circuit(Network(el).rows_for({"ring": 1}, m.nc), period, currents=lambda t: np.zeros(2), dt0=period / n, growth=1.0, record_all=True)
+        t, I = np.array([o["t"] for o in out]), np.array([o["I"][1] for o in out])
+        s = np.flatnonzero(np.sign(I[1:-1]) != np.sign(I[2:]))[0] + 1
+        half = t[s] - I[s] * (t[s + 1] - t[s]) / (I[s + 1] - I[s])
+        return half / (0.5 * period) - 1, np.abs(I[: len(I) // 2]).max() / (U0 * np.sqrt(Cc / Lt)) - 1
+
+    for series in (False, True):
+        (_, p50), (h100, p100) = ring(50, series), ring(100, series)
+        assert abs(h100) < 2e-3 and abs(p100) < 0.01 and abs(p100) < 0.3 * abs(p50)

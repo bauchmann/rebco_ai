@@ -66,6 +66,25 @@ def test_second_order_with_a_network():
     assert 0.4 * e1[0] < e1[1] < 0.6 * e1[0] and e2[1] < 0.3 * e2[0] and e2[1] < 0.1 * e1[1]
 
 
+def test_an_inductor_of_the_network_under_the_default_scheme():
+    """A strip charged from a voltage source through a resistor and an inductor of the network, to one time constant:
+    BDF2 at 40 steps agrees with implicit Euler at 640 to 1e-3 (measured 4e-5; the Euler reference is itself 3e-4
+    off). Until 0.122.24 the network's inductor acted as 1.5 times its value under BDF2, the current after one
+    time constant was 16 % low, and no step size cured it (``Model2D.run_circuit`` has the reason)."""
+    from rebco_ai.circuits import L as Lnet
+    from rebco_ai.circuits import Network, R, V, Winding
+
+    Rext, V0, Lx = 2e-4, 0.03, 3e-8
+    tau = Lx / (Rext + RS * L / W)
+
+    def current(n, scheme):
+        m = Model3D(rect_mesh(np.linspace(0, W, 3), np.linspace(0, L, 21), open_ends=True), Ohmic(RS))
+        net = Network([Winding("strip", "a", "0"), Lnet("x", "a", "b", Lx), R("r", "b", "c", Rext), V("v", "c", "0", V0)]).rows_for({"strip": 0}, m.nc)
+        return m.run(None, tau, dt_max=tau / n, record=[tau], network=net, scheme=scheme, dt_corner=False)[-1]["circuit_current"][0]
+
+    assert current(40, "bdf2") == pytest.approx(current(640, "euler"), rel=1e-3)
+
+
 def test_coil_in_a_circuit_next_to_a_ring_is_the_two_loop_transformer():
     """A coil of segments on a voltage source V0 behind R1, and next to it a thin ohmic ring with one unknown
     (the current round its hole): the model IS the pair of coupled loops

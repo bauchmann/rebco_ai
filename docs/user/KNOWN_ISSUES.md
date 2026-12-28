@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.25 (couplings: a network's capacitors and inductors under BDF2, a wrong result until now)
+
+- **WRONG RESULTS up to 0.122.24: a capacitor or an inductor in a `Network` attached to a sheet model
+  (`Model2D.run_circuit(net)`, `Model3D.run(network=)`) acted as 1.5 times its value** whenever the run used the
+  default scheme (`scheme="bdf2"`, the default since 0.38.0). The sheet models take a BDF2 step as an Euler step of
+  length h / a0 from a combination of their last two states, and handed the network that shortened step with its
+  LAST state alone: every rate in the network came out a0 = 3/2 too large. Not a discretisation error: no step
+  size cured it.
+  - **How to recognise it:** the network holds a `C` or an `L` (not only `R`, `V`, `Switch`, `Diode`), the model is
+    a sheet model, and `scheme` was not `"euler"`. An LC oscillation was sqrt(1.5) = 1.22 times too slow and its
+    current peak 1.22 times too high; an L/R charge through a network inductor was 16 % low after one time constant.
+  - **Not affected:** networks of resistors, sources, switches and diodes (dump resistors, crowbars: the usual
+    case); `Diagonal` rows and the turn ladders (they hold no rates of their own); every run with `scheme="euler"`;
+    the strand models (`Coil.dynamics`, `StrandQuench`), which step their network with the BDF2 coefficients themselves.
+  - **Fixed:** the network gets the same combination of its last two states. It is second order in the network now
+    (LC ring, error of the peak: 2.1, 0.50, 0.12 % at 50, 100, 200 steps per period; Euler: 9.2, 4.8, 2.4 %).
+  - **Workaround for older versions:** `scheme="euler"`.
+- The step after a network's start (its unknowns all zero: capacitors and inductors at their initial values) is an
+  Euler step as well, since the start is no history to combine. A run with a network therefore begins with two
+  Euler steps where it had one.
+
 ## 0.122.24 (couplings: the front tracker's hot spot is integrated on the enthalpy)
 
 - **`QuenchFronts`' hot-spot temperature (`T_hot`, and `T_max` where the hot spot sets it) was low on long steps.**

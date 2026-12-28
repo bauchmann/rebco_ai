@@ -224,7 +224,7 @@ ones marked (result) can move a number and need the reference tests.
 | D31 | (LTS) Iron inside a conductor's Newton | N8 with `Iron.linearization` (sheets), N14 (strands) | join after a measurement on a sheet case: the strands' way is cheaper where the yoke is large |
 | D32 | (LTS) Coupling of field and heat | N12 (sheets, `quench.sheets2d`), N15 (strands) | join: one loop with the two field models behind it, once the conductor interface exists (D60 step 4) |
 | D33 | (LTS) What to do where a heat step fails at the onset of a quench | N16 (sub-steps), `Lines`' step control, `HeatModel.run` (halving) | join: one of them, measured on the same case |
-| D34 | (LTS) Coupling of a network | N17: `Network.solve_with` (strands, BDF2), `NetworkRows` (sheets, backward Euler) | join (result: a sheet run with a network becomes second order in it) |
+| D34 | DONE in 0.122.25 (section 10): the scheme is one; it was wrong, not only first order. (LTS) Coupling of a network | N17: `Network.solve_with` (strands, BDF2), `NetworkRows` (sheets, backward Euler) | join (result: a sheet run with a network becomes second order in it) |
 | D35 | PART DONE in 0.122.9 (section 10): the norm per block is `scale="block"`; `Lines.run` keeps its estimate. (LTS) Step control on states that live on changing meshes, and on the enthalpy | S12 against S5 | extend `LTEController` by a function that evaluates an old state where the new one lives, by a norm per block (S10) and by the enthalpy; then `Lines.run`, `StrandQuench.advance` and `LumpedWindings.run` use it (with D3) |
 | D36 | DONE in 0.122.24 (section 10). (LTS) Adiabatic hot spot | `QuenchFronts._hot` (midpoint rule), `quench.sheets2d.Adiabatic` (exact enthalpy) | join: use the enthalpy (result) |
 | D37 | (LTS) Cable and layup averages | `strand_quench.CableLaw`, `_Fit`; `materials.thermal.Layup`, `Law` | join into `Layup`; the differences (copper's conduction only, void) become options |
@@ -779,4 +779,38 @@ rule on T does not earn a place as an option: it is the same rule on a worse var
 enthalpy with the 8 sub-steps it had (the copper's heat still rises steeply with T, and the sub-steps are for
 that). Kept: the sub-steps. Not joined: `Adiabatic` marches every sheet element with the field model's own steps
 and has no sub-steps; the two share the variable now, not the code, since one is per cable and one per element.
+
+### 0.122.25: one coupling of a network: the sheets' was not first order under BDF2 but wrong (dup. 34)
+
+The plan read: "`Network.solve_with` (strands, BDF2), `NetworkRows` (sheets, backward Euler): join; a sheet run with
+a network becomes second order in it". Reading the sheets' run loops for it showed that the network was not
+merely first order. The sheet models write a BDF2 step as an Euler step of length h / a0 from y* = c1 y_n +
+c2 y_(n-1) (`bdf2_as_euler`), for the currents, the yoke's potential and the circuit currents; the network was
+handed the step h / a0 with z_n in place of z*. Its capacitors and inductors then formed (z - z_n) a0 / h: a rate
+3/2 too large at equal steps, at any step size.
+
+Measured, a capacitor discharged into a lossless ring through `Model2D.run_circuit` (half period and peak current
+over the exact values):
+
+| steps per period | Euler | BDF2 until 0.122.24 | BDF2, 0.122.25 |
+|---|---|---|---|
+| 50 | 1.0053, 0.908 | 1.2280, 1.169 | 1.0049, 0.979 |
+| 100 | 1.0013, 0.952 | 1.2255, 1.198 | 1.0013, 0.995 |
+| 200 | 1.0003, 0.976 | 1.2249, 1.212 | 1.0003, 0.9988 |
+| 400 | 1.0001, 0.988 | 1.2248, 1.219 | 1.0001, 0.9997 |
+
+and a 3D strip charged through a network inductor, current after one time constant against Euler at 640 steps:
+-15.9, -16.2, -16.3 % at 20, 40, 80 steps before; -7.7e-4, +4e-5, +2.4e-4 after (the reference's own error is 3e-4).
+
+The fix is the join in its smallest form: the models hand `rows` the combination z* they hand every other
+quantity, and `NetworkRows` needs no scheme of its own. One trap on the way, kept in the code: a z of all zeros
+means "the network's start", where the elements have initial values that z does not hold; combining it as a
+history put 4/3 of the first step's voltage on the capacitor (peak 1.5 times too high), so the step after the
+start is an Euler step. Why no test saw it: the one test with a capacitor on a sheet model ran `scheme="euler"`,
+and the tests of second order with a network used rows without rates (`Diagonal`).
+
+Not joined, and why: the strands' `Network.solve_with` solves the network WITH the windings' rows in one dense
+system and commits the network's own two-level history (`state["vc"]`, `state["il"]`); the sheets carry the
+network's unknowns inside their Newton. Two ways to hold the same history, each fitted to its model's solve; what
+had to be one is the scheme, and it is now.
 

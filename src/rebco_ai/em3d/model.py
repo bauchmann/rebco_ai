@@ -1778,9 +1778,10 @@ class Model3D:
                 zc = np.asarray(network_state.get("z", zc), float).reshape(int(net.nz)).copy()
                 x[self.N :], St = Ic[:nt_], Ic[nt_ + ne_ :].copy()
             Ic_prev, Vc = None, np.zeros(self.nc)
+            zc_prev = None
             Wnet = Wnettr = Pnet_prev = 0.0
         else:
-            Ic = zc = Vc = Ic_prev = None
+            Ic = zc = Vc = Ic_prev = zc_prev = None
         fe = self.iron
         bi = bi_prev = st_iron = None
         Wiron = Wirontr = 0.0
@@ -1870,7 +1871,7 @@ class Model3D:
             kc_save, Bi_save = self.kc.copy(), self._B_iron
             guess = None if x_prev is None else x + (x - x_prev) * min(h / dt_prev, 2.0)
             xo, Bo, So, he = x, Bt, St, h
-            if bdf and hist_ok and h <= 2.0 * dt_prev * (1.0 + 1e-12):
+            if bdf and hist_ok and (net is None or zc_prev is not None) and h <= 2.0 * dt_prev * (1.0 + 1e-12):
                 c1, c2, a0 = bdf2_as_euler(h, dt_prev)
                 xo, Bo, So, he = c1 * x + c2 * x_prev, c1 * Bt + c2 * B_prev, c1 * St + c2 * S_prev, h / a0
             flux_rate = self.src_phi @ (S1 - So) / he if ns else 0.0
@@ -1881,14 +1882,16 @@ class Model3D:
             if net is not None:  # the currents the network does not close, the old ones the rates are taken from, a guess
                 Ip1 = np.concatenate([If(t1), Ef(t1), S1])
                 Ico = Ic if Bo is Bt else c1 * Ic + c2 * Ic_prev
+                # the network's history combined like the currents' (0.122.25): see ``Model2D.run_circuit``
+                zco = zc if Bo is Bt else c1 * zc + c2 * zc_prev
                 Ig = Ic if Ic_prev is None else Ic + (Ic - Ic_prev) * min(h / dt_prev, 2.0)
                 S1 = np.where(np.isin(np.arange(nt_ + ne_, self.nc), list(net.free)), Ig[nt_ + ne_ :], S1)  # for Kc: the guessed currents of free sources
             else:
-                Ip1 = Ico = Ig = None
+                Ip1 = Ico = Ig = zco = None
 
             bio = None if fe is None else (bi if Bo is Bt else c1 * bi + c2 * bi_prev)  # the iron's flux the rate is taken from
 
-            def do_step(x=x, guess=guess, B1=B1, S1=S1, xo=xo, Bo=Bo, he=he, t1=t1, flux_rate=flux_rate, n_pass=n_pass, Ip1=Ip1, Ico=Ico, Ig=Ig, zc=zc,
+            def do_step(x=x, guess=guess, B1=B1, S1=S1, xo=xo, Bo=Bo, he=he, t1=t1, flux_rate=flux_rate, n_pass=n_pass, Ip1=Ip1, Ico=Ico, Ig=Ig, zc=zc, zco=zco,
                         bio=bio, bi=bi, st_iron=st_iron):  # fmt: skip
                 # the self field of the extrapolated state (of the last one on a first step): corrected by the passes below
                 self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
@@ -1914,7 +1917,7 @@ class Model3D:
                                 self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
                                 xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=fr)
                         else:
-                            xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zc, x_guess=xg, x_last=x, I_guess=Ig, flux_rate=fi,
+                            xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zco, x_guess=xg, x_last=x, I_guess=Ig, z_guess=zc, flux_rate=fi,
                                                                        source_flux_rate=None if fe is None or not ns else (bi_new - bio)[nd_:] / he)  # the sources' and electrodes' own flux is the network step's
                             info["net"] = (In_, zn_, Vn_)
                             S_now = In_[nt_ + ne_ :]
@@ -1989,6 +1992,7 @@ class Model3D:
             Pv_prev = pv
             Ie1 = Ef(t1) if ne_ else np.zeros(0)
             if net is not None:  # what the network decided: the sources' and the electrodes' currents among them
+                zc_prev = zc if np.any(zc) or not len(zc) else None  # all zeros: the network's start, which is no history
                 Icn, zc, Vc = info["net"]
                 S1, Ie1 = Icn[nt_ + ne_ :].copy(), Icn[nt_ : nt_ + ne_]
                 pnet = float(Icn @ Vc)

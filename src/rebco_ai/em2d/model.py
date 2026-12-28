@@ -1818,7 +1818,7 @@ class Model2D:
             report.add_inputs(dict(type=type(net).__name__, free_circuits=len(fc), unknowns_z=int(net.nz), mult=mult,
                                    **(net.describe() if hasattr(net, "describe") else {})), group="circuit network")  # fmt: skip
         dt = dt0
-        x_prev = I_prev = dt_prev = None
+        x_prev = I_prev = z_prev = dt_prev = None
         nsteps = nnewt = nrej = 0
         t_last_ckpt = time.time()
         ib = 1
@@ -1835,13 +1835,18 @@ class Model2D:
                 f = min(h / dt_prev, 2.0)
                 xg, Ig = x + (x - x_prev) * f, I + (I - I_prev) * f
             kc_save = self.kc.copy()
-            xo, Io, to, Aro, Aeo = x, I, t, Ar, None
-            if bdf and x_prev is not None and h <= 2.0 * dt_prev * (1.0 + 1e-12):
+            xo, Io, zo, to, Aro, Aeo = x, I, z, t, Ar, None
+            if bdf and x_prev is not None and z_prev is not None and h <= 2.0 * dt_prev * (1.0 + 1e-12):
                 c1, c2, a0 = bdf2_as_euler(h, dt_prev)
                 xo, Io, to = c1 * x + c2 * x_prev, c1 * I + c2 * I_prev, t1 - h / a0
+                # The network's own history, combined like the currents': its capacitors and inductors then take
+                # the same BDF2 step. Until 0.122.24 the network was handed z of the last step with the BDF2
+                # step's Euler length h / a0, so that every rate in it came out a0 = 3/2 times too large: a
+                # capacitor or an inductor of the network acted as 1.5 times its value (ALGORITHMS dup. 34).
+                zo = c1 * z + c2 * z_prev
                 Aro = None if Ar is None else c1 * Ar + c2 * Ar_prev
                 Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - dt_prev)
-            do_step = lambda: self.step_net(xo, to, t1, Ip, net, Io, z, x_guess=xg, u0=u, I_guess=Ig, Ar_old=Aro, Aext_old=Aeo, x_last=x, I_last=I)  # noqa: B023
+            do_step = lambda: self.step_net(xo, to, t1, Ip, net, Io, zo, x_guess=xg, u0=u, I_guess=Ig, z_guess=z, Ar_old=Aro, Aext_old=Aeo, x_last=x, I_last=I)  # noqa: B023
             net_heat = lambda res: self.network_heat(net, t1, res[2], res[3])  # noqa: B023
             (xn, un, In, zn, Vn, info), th_ok = ((do_step(), True) if thermal is None
                                                  else self._coupled(thermal, do_step, x, t, t1, net_heat, trapezoid=bdf))  # fmt: skip
@@ -1884,7 +1889,9 @@ class Model2D:
             Dnum += mult * (0.5 * float((self.ell_x * dxn) @ (self.M @ dxn)) + 0.5 * float(dIn @ (self.Llump @ dIn)))
             if bdf:
                 Dnum = float("nan")  # the identity it closes is implicit Euler's
-            x_prev, I_prev, dt_prev = x, I, h
+            # a z of all zeros is the network's START (its elements have their initial values, which z does not hold):
+            # no history to combine, so the step after it is an Euler step as well
+            x_prev, I_prev, z_prev, dt_prev = x, I, (z if np.any(z) or not net.nz else None), h
             x, u, I, z, V, t, P_prev = xn, un, In, zn, Vn, t1, P
             if thermal is not None:
                 thermal.commit()
@@ -1912,7 +1919,7 @@ class Model2D:
                 restart = key in hard_set
             if restart:
                 dt = dt0
-                x_prev = I_prev = dt_prev = src_prev = None
+                x_prev = I_prev = z_prev = dt_prev = src_prev = None
                 if ctl is not None:
                     ctl.reset(dict(x=x, I=I))
             elif ctl is not None:

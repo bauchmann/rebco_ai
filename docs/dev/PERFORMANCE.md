@@ -1853,6 +1853,10 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.25** (the network's history under BDF2). One more vector kept per run; the 57 unit tests of the circuits
+and of BDF2 in 73 s (with another suite beside them). Runs with a network start with two Euler steps in place of
+one, which costs nothing and loses one step of second order.
+
 **0.122.24** (hot spot on the enthalpy). Per step and cable with a normal stretch the rule costs two inverse
 enthalpies per sub-step more than before: 0.13 s against 0.08 s for 100 steps of one cable on the Mac (M5 Pro), a
 millisecond per step beside a field step of tens of milliseconds. The seven tests of the front tracker: 57.5 s

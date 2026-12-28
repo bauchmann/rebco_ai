@@ -313,8 +313,12 @@ class NetworkRows:
     """A ``Network`` in the form the sheet models ask for: ``free`` circuits, ``nz`` extra unknowns z and
     ``rows(t, dt, V, I, z, z_old)`` with their Jacobians. z are the nodes' potentials and the branch currents of the
     network's inductors and sources; the rows are, per winding, V_c = V(n1) - V(n2), and the nodal equations with the
-    windings' currents as sources. Capacitors and inductors are stepped by backward Euler from z_old, whatever the
-    field model's scheme; a z_old of all zeros is the start, where they have their initial values. A diode conducts
+    windings' currents as sources. Capacitors and inductors are stepped by backward Euler from z_old over dt. A model
+    that takes a BDF2 step as an Euler step of length dt / a0 from a combination of its last two states
+    (``linalg.stepctl.bdf2_as_euler``) hands over the same combination of the last two z, and the network's elements
+    then take that BDF2 step too (0.122.25; until then the sheet models handed over the last z alone, and every
+    rate in the network was 3/2 too large). A z_old of all zeros is the start, where they have their initial values:
+    it is no history, and the models take the step after it as an Euler step. A diode conducts
     where the present iterate puts its voltage above its threshold (the rows are piecewise linear in z)."""
 
     def __init__(self, net, circuits, nc, mult=1):
