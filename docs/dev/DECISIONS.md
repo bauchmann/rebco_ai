@@ -1373,3 +1373,28 @@ scheme starts again at first order, so the third order would be in use on a smal
 coefficients, and its step control from `LTEController`, which gains order 3 for this (growth of at most 1.5 per
 step, error constant a quarter of the distance to the quadratic predictor). The inline controller in
 `VolumeModel.run` then goes. Its two tests are the contract for that move.
+
+## D70 (2026-12-28): the conductor interface of `CONDUCTOR_INTERFACE.md` is agreed
+
+The owner, 2026-12-28, to the note's seven questions: "ad 4: what does a "field" mean? ad 7: cable n-values will be
+a subject of future studies, for now is ok as you propose. yes to all other questions".
+
+So, with the note's numbering:
+
+1. One signature for a sheet and a strand, each in its own measure (A/m of width, A): agreed.
+2. `Ec` per conductor (1e-4 V/m for the tape fits, 1e-5 V/m for the strands), stated in every run report: agreed.
+3. Temperature only as an argument, never a mutable attribute: agreed.
+4. Twist pitch, Rc, Ra and the contact resistance of tape cables stored in the cable object, with
+   `Coil.dynamics(Rc=...)` as an override: the owner asked what "field" meant. It meant a data member of the
+   object, not a magnetic field; the note says "stored property" now. Built as proposed unless the owner objects
+   after that explanation; it moves no result and is undone by moving three arguments back.
+5. A cable of tapes as a cable class holding `Tape`s, no special class until a study needs one: agreed.
+6. Copper's resistivity: each conductor names its source, the defaults stay what each family uses today, the
+   joining is package 6 with the session that owns `materials/`: agreed.
+7. A cable's n-value: the constituent's for screening currents and drift, the cable's only where the cable is one
+   conductor, and the object says which it gives. Agreed for now; the owner: cable n-values "will be a subject of
+   future studies", so this point is expected to be revisited and nothing is built that makes it hard to change.
+
+The order of building is the note's section 3: the parallel law once, then `Tape` and `Strand`, then the cables,
+then temperature as an argument, each a release that moves no result.
+

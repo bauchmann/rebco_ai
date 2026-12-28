@@ -1,8 +1,11 @@
 # The conductor interface: a proposal to be agreed before any code (D60 step 4, REORGANISATION step G)
 
-**Status: proposal, 2026-12-28. Nothing of it is built.** It is the one step of the reorganisation that is a
+**Status: agreed by the owner on 2026-12-28 (DECISIONS D70), question 4 after an explanation of its wording. Nothing of it is built yet.** It is the one step of the reorganisation that is a
 formulation step, so it waits for the owner. Section 4 has the seven questions; each comes with a recommendation,
 so "agreed" or a number with a correction is enough of an answer.
+
+("Field" in the first version of this note meant a data member of an object, an unlucky word in this subject; it
+is "stored property" now.)
 
 The aim (D60): LTS and HTS conductors side by side, and a model that never asks which superconductor it holds.
 
@@ -59,7 +62,7 @@ face and normal to it; for a strand only its size matters), `T` an array per ele
    strand or a cable, and the n-value there. The measure is the one the model's unknown has, so no model converts.
 2. **`electric_field(J, B, T)` -> (E, dE/dJ)**, J in the same measure, signed. ONE implementation of the parallel
    law of point 1 above for all types, with the metal's share taken from the conductor's own layers or copper
-   area. `Ec` is a field of the conductor, because it belongs to the definition of the fit's Ic.
+   area. `Ec` is a stored property of the conductor object, because it belongs to the definition of the fit's Ic.
    A third return value, the share of the current in the superconductor, is what the two cuts of a Newton update
    need (ALGORITHMS dup. 5), so the models stop asking `isinstance(PowerLaw)`.
 3. **`magnetisation()`**: `None` where the model resolves it (a tape's screening currents are the solution), or the
@@ -95,10 +98,10 @@ Each is a release with the reference tests; 1 to 3 move no result, 4 none beyond
 1. **One signature for a sheet and a strand, each in its own measure (A/m, A)?** Recommended: yes, as above. The
    alternative, everything in A/m2 with the model multiplying by thickness or area, puts the conversion back into
    every model and loses the tape's width-integrated fits.
-2. **`Ec` per conductor (1e-4 V/m for the tape fits, 1e-5 V/m for the strands)?** Recommended: yes, a field of the
+2. **`Ec` per conductor (1e-4 V/m for the tape fits, 1e-5 V/m for the strands)?** Recommended: yes, a stored property of the
    conductor, stated in every run report. Making them equal would change what "Ic" means for one family.
 3. **Temperature only as an argument, never a mutable attribute?** Recommended: yes.
-4. **Twist pitch, Rc, Ra and the contact resistance of tape cables as fields of the cable object?** Recommended:
+4. **Twist pitch, Rc, Ra and the contact resistance of tape cables stored in the cable object (as its own properties, not as arguments of a run)?** Recommended:
    yes; `Coil.dynamics(Rc=...)` stays as an override for a study that varies them.
 5. **A cable that is both** (tapes in a Rutherford-like or a Roebel cable of striated tapes): described as a cable
    class holding `Tape`s, with `network()` from its contacts and `magnetisation()` from the tape. Recommended: yes,
