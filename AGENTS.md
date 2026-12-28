@@ -9,7 +9,7 @@ map. It is checked by a test (`tests/unit/test_docs_examples.py`): the two examp
 
 ## What it is, and what it is not
 
-`rebco_ai` (0.122.28) computes screening currents, coupling currents, AC loss, field quality and heat transport in
+`rebco_ai` (0.122.29) computes screening currents, coupling currents, AC loss, field quality and heat transport in
 REBCO tapes, cables and magnets. Tapes are thin sheets (a stream function on a line in 2D, on a triangulated
 surface in 3D); the air is never meshed. Python, with compiled kernels (numba). SI units throughout.
 
@@ -24,13 +24,13 @@ surface in 3D); the air is never meshed. Python, with compiled kernels (numba). 
 The repository is public; no CERN account, no Kerberos and no VPN are needed.
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.28"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.29"
 ```
 
 The same code, with the same tags, is mirrored at https://github.com/bauchmann/rebco_ai for use outside CERN:
 
 ```bash
-pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.122.28"
+pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.122.29"
 ```
 
 The mirror is one-way: nothing is committed there and no pipeline runs there. Issues and merge requests go to
@@ -166,31 +166,32 @@ What the example does not say in its comments:
 
 ## I want X: read Y, call Z
 
-`docs/user/USAGE.md` is one long page; the section titles below are its headings. `docs/user/CAPABILITIES.md`
+The usage documentation is one page per task in `docs/user/` (index: `docs/user/USAGE.md`); the table names the page
+and the heading in it. `docs/user/CAPABILITIES.md`
 says whether something exists at all, with the test behind each entry.
 
-| I want | USAGE.md section | Entry point |
+| I want | Page: section | Entry point |
 |---|---|---|
-| loss, magnetisation of tapes or a stack in 2D | A 2D screening-current model | `em2d.Model2D`, `Sheet`; records `Qtr`, `model.moment(x)` |
-| a solenoid or pancake | The same model in axisymmetry | `Model2D(metric="axi")` |
-| field quality (harmonics b_n) of a magnet cross-section | A 2D screening-current model; Iron | `Model2D(aperture=dict(...))`, record `"C"`, `model.harmonics(x)` |
-| a yoke, permanent magnets (2D) | Iron; Permanent magnets | `em2d.iron.Iron`, `IronMesh`, `materials.bh.BHCurve`; a driver: `examples/pancake_in_iron_report.py` |
-| the field of a coil with prescribed currents, with iron | A coil as a source | `Model2D(source_only=True)`, `uniform_state`, `field_at` |
-| the field and its derivatives at points | The field and its derivatives to order 8 | `field_at`, `field_derivatives` (many points of an axisymmetric model are taken in clusters: fast on lines and grids); an axisymmetric model at 3D points: `field_derivatives_3d`; another frame: `.rotated(Q)` |
-| a discharge, a no-insulation winding, a circuit | Circuits with free currents | `Model2D.run_circuit`, `circuits` |
-| a finite tape, a plate, a coil end in 3D | 3D: thin sheets | `em3d.Model3D`, `rect_mesh`, `SurfaceMesh` |
+| loss, magnetisation of tapes or a stack in 2D | `MODELS_2D.md`: A 2D screening-current model | `em2d.Model2D`, `Sheet`; records `Qtr`, `model.moment(x)` |
+| a solenoid or pancake | `MODELS_2D.md`: The same model in axisymmetry | `Model2D(metric="axi")` |
+| field quality (harmonics b_n) of a magnet cross-section | `MODELS_2D.md`: A 2D screening-current model; `SOURCES_AND_IRON.md`: Iron | `Model2D(aperture=dict(...))`, record `"C"`, `model.harmonics(x)` |
+| a yoke, permanent magnets (2D) | `SOURCES_AND_IRON.md`: Iron; `SOURCES_AND_IRON.md`: Permanent magnets | `em2d.iron.Iron`, `IronMesh`, `materials.bh.BHCurve`; a driver: `examples/pancake_in_iron_report.py` |
+| the field of a coil with prescribed currents, with iron | `SOURCES_AND_IRON.md`: A coil as a source | `Model2D(source_only=True)`, `uniform_state`, `field_at` |
+| the field and its derivatives at points | `FIELD_AT_POINTS.md`: The field and its derivatives to order 8 | `field_at`, `field_derivatives` (many points of an axisymmetric model are taken in clusters: fast on lines and grids); an axisymmetric model at 3D points: `field_derivatives_3d`; another frame: `.rotated(Q)` |
+| a discharge, a no-insulation winding, a circuit | `MODELS_2D.md`: Circuits with free currents | `Model2D.run_circuit`, `circuits` |
+| a finite tape, a plate, a coil end in 3D | `MODELS_3D.md`: 3D: thin sheets | `em3d.Model3D`, `rect_mesh`, `SurfaceMesh` |
 | to describe a tape, a strand, a Rutherford cable or a cable of tapes to a model | `docs/user/CONDUCTORS.md` (its own page) | `conductors.tape.Tape`, `strand.Strand`, `strand_cables.Rutherford`, `tape_cables.Roebel` ... |
-| a cable (stack, Roebel, CORC-like, striated) | 3D: thin sheets (cables); `CONDUCTORS.md` | `conductors.tape_cables`: `Stack`, `Roebel`, `T2`, `Helical`, `MeanderPair`, or the generators |
-| coupling time constants | Coupling time constants | `em3d.ac` |
-| eddy currents in bulk metal | Eddy currents in a volume conductor | `em3d.volume.VolumeModel` |
-| a yoke or magnets in 3D | Iron and permanent magnets in 3D | `em3d.iron.Iron3D` |
-| iron in plates or rods with flux not along them (a laminated or slotted yoke, a calorimeter) | Iron; Iron and permanent magnets in 3D | `materials.bh.LaminatedBH`, `AnisotropicBH.rods`, as the law of `Iron` or `Iron3D`; KNOWN_ISSUES 0.115.0 |
-| heat conduction, quench, hot spot | Heat conduction in 2D; Quench | `thermal`, `quench.sheets2d`, `quench.sheets3d` |
-| a cos-theta coil's field and harmonics, Nb-Ti or Nb3Sn Jc | A cos-theta coil cross-section | `coils`, `materials.lts` |
-| a magnet that exists as a ROXIE input file | A coil from a ROXIE file | `io.roxie.read_coil`, `Coil.with_iron` |
-| a critical-current law for a tape | Materials; Raw or self-field corrected | `materials.senatore`, `pracht`, `critical_current`, `sheet` |
-| to fit my own Ic(B, angle, T) data | Fitting a dataset | `materials.fitting` |
-| a model with more than about 10 000 unknowns | Large models: compressed operators | `compress=dict(...)` |
+| a cable (stack, Roebel, CORC-like, striated) | `MODELS_3D.md`: 3D: thin sheets (cables); `CONDUCTORS.md` | `conductors.tape_cables`: `Stack`, `Roebel`, `T2`, `Helical`, `MeanderPair`, or the generators |
+| coupling time constants | `MODELS_3D.md`: Coupling time constants | `em3d.ac` |
+| eddy currents in bulk metal | `MODELS_3D.md`: Eddy currents in a volume conductor | `em3d.volume.VolumeModel` |
+| a yoke or magnets in 3D | `SOURCES_AND_IRON.md`: Iron and permanent magnets in 3D | `em3d.iron.Iron3D` |
+| iron in plates or rods with flux not along them (a laminated or slotted yoke, a calorimeter) | `SOURCES_AND_IRON.md`: Iron; `SOURCES_AND_IRON.md`: Iron and permanent magnets in 3D | `materials.bh.LaminatedBH`, `AnisotropicBH.rods`, as the law of `Iron` or `Iron3D`; KNOWN_ISSUES 0.115.0 |
+| heat conduction, quench, hot spot | `MODELS_2D.md`: Heat conduction in 2D; `QUENCH.md`: Quench | `thermal`, `quench.sheets2d`, `quench.sheets3d` |
+| a cos-theta coil's field and harmonics, Nb-Ti or Nb3Sn Jc | `SOURCES_AND_IRON.md`: A cos-theta coil cross-section | `coils`, `materials.lts` |
+| a magnet that exists as a ROXIE input file | `SOURCES_AND_IRON.md`: A coil from a ROXIE file | `io.roxie.read_coil`, `Coil.with_iron` |
+| a critical-current law for a tape | `MATERIALS.md`: Materials; `MATERIALS.md`: Raw or self-field corrected | `materials.senatore`, `pracht`, `critical_current`, `sheet` |
+| to fit my own Ic(B, angle, T) data | `MATERIALS.md`: Fitting a dataset | `materials.fitting` |
+| a model with more than about 10 000 unknowns | `LARGE_MODELS.md`: Large models: compressed operators | `compress=dict(...)` |
 | a confirmed case to start from | (the modules' docstrings) | `rebco_ai.benchmarks`: `psi_stack`, `hts14`, `pancake3d`, `scsc`, `team7` |
 | a complete driver to copy | | `examples/*_report.py` |
 

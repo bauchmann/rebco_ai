@@ -27,7 +27,7 @@ the smallest conductor.
 
 **Critical-current fits.** The examples use a constant Kc and a published NbTi set so that they run without data.
 For a study, which fit to use, and whether it is raw or self-field corrected, is a decision to put to the person
-the study is for (`USAGE.md`, "Raw or self-field corrected").
+the study is for (`MATERIALS.md`, "Raw or self-field corrected").
 
 ## A tape
 

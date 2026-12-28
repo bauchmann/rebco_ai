@@ -83,4 +83,5 @@ show the two files verbatim, imports every `from rebco_ai... import ...` written
 `llms.txt` and `docs/user/*.md`, and requires `AGENTS.md`, `README.md`, `llms.txt` and `docs/user/README.md` to
 name the installed version. **A release therefore changes the version in those four files and in the install
 line of `docs/user/USAGE.md` together with `pyproject.toml`**; an example that is edited is pasted into `AGENTS.md`
-again.
+again. The same file checks that every page and heading named in the task map of `AGENTS.md` and in the index of
+`docs/user/USAGE.md` exists.

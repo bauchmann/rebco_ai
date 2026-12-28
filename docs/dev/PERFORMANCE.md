@@ -1853,6 +1853,8 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.29** (documentation). No code changes; the new test of the two tables takes under 0.1 s.
+
 **0.122.28** (the failed heat step, measured). Heater quench of the test coil at 9 kA to 50 ms on the Mac (M5 Pro,
 on battery): 7.3, 8.3, 10.8, 21.9 s at 20, 40, 80, 320 field steps with the rule in the code; 44.1, 38.3, 44.5,
 33.2 s with implicit sub-steps (not adopted).

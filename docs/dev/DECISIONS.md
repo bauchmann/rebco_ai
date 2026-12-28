@@ -308,7 +308,7 @@ please execute Step 2". Agreed with that:
 - The 88 numbers of Pracht's slide 17 are not shipped: the kernels, the skew and the range map are unpublished.
   The form is fitted by us with stated choices (`materials.pracht`).
 - No network correction.
-The rule to ask is in `CLAUDE.md` (house rules) and at the head of the materials section of `docs/user/USAGE.md`.
+The rule to ask is in `CLAUDE.md` (house rules) and at the head of `docs/user/MATERIALS.md` (until 0.122.28 the materials section of `USAGE.md`).
 The owner's synthesis of the wider question (reel data, lift factors, the variation along a reel, and a statistics
 toolkit `rebco_ai.conductor`) is the plan in `docs/dev/IC_CHAIN.md`. It is not built.
 

@@ -2,7 +2,7 @@
 
 > Solvers for screening currents, coupling currents, AC loss, field quality and heat transport in REBCO tapes,
 > cables and magnets, in 2D and 3D. Python with compiled kernels; GPL-3.0-or-later, Copyright CERN. Public repository.
-> Current version (0.122.28): `pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.28"`.
+> Current version (0.122.29): `pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.29"`.
 > One-way mirror with the same tags: https://github.com/bauchmann/rebco_ai (no pipeline, no issues there; those are on gitlab.cern.ch).
 
 Start with AGENTS.md: it has the install, two examples that run as written, a task-to-page map and the rules a
@@ -13,7 +13,15 @@ user cannot afford to miss.
 - [AGENTS.md](AGENTS.md): entry point for any agent
 - [docs/user/README.md](docs/user/README.md): index of the user documentation
 - [docs/user/CAPABILITIES.md](docs/user/CAPABILITIES.md): what can be computed, with the test behind each entry
-- [docs/user/USAGE.md](docs/user/USAGE.md): how to set up and run each kind of model
+- [docs/user/USAGE.md](docs/user/USAGE.md): installing, the cluster, run reports, and the index of the pages by task
+- [docs/user/MATERIALS.md](docs/user/MATERIALS.md): critical-current laws and fits
+- [docs/user/CONDUCTORS.md](docs/user/CONDUCTORS.md): a tape, a strand or a cable as an object, one example per type
+- [docs/user/MODELS_2D.md](docs/user/MODELS_2D.md): cross-sections and axisymmetric windings, circuits, heat
+- [docs/user/MODELS_3D.md](docs/user/MODELS_3D.md): thin sheets, cables, volume conductors in 3D
+- [docs/user/SOURCES_AND_IRON.md](docs/user/SOURCES_AND_IRON.md): source fields, coils from ROXIE files, iron, permanent magnets
+- [docs/user/FIELD_AT_POINTS.md](docs/user/FIELD_AT_POINTS.md): the field and its derivatives at points
+- [docs/user/LARGE_MODELS.md](docs/user/LARGE_MODELS.md): compressed operators
+- [docs/user/QUENCH.md](docs/user/QUENCH.md): temperature coupled to the currents
 - [docs/user/KNOWN_ISSUES.md](docs/user/KNOWN_ISSUES.md): per version, newest first; read before trusting a result
 - [docs/user/DOCUMENTATION_STANDARD.md](docs/user/DOCUMENTATION_STANDARD.md): the run report every computation writes
 - [examples/quickstart_2d.py](examples/quickstart_2d.py): AC loss of one tape, 2D

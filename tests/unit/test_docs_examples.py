@@ -77,3 +77,26 @@ def test_the_examples_of_the_conductors_page_run():
     assert ns["T"].shape == (36, 36) and abs(ns["T"].sum()) < 1e-9 * np.abs(ns["T"]).max()
     assert sorted(ns["pairs"]) == [(0, 1), (0, 4), (1, 2), (2, 3), (3, 4)] and len(ns["model"].contacts) == 5
     assert ns["share"][0] == 0.0 and ns["E"][0] == pytest.approx(2e-3)
+
+
+def test_the_task_map_points_at_pages_and_headings_that_exist():
+    """``AGENTS.md`` sends a reader to "a page: a heading in it", and ``USAGE.md`` lists every page with its
+    sections (one long page until 0.122.28, pages per task since). A heading that is renamed, or a section that
+    moves to another page, without the two tables following would leave a reader in front of nothing."""
+    user = ROOT / "docs" / "user"
+    heads = {p.name: [line.lstrip("# ") for line in p.read_text().splitlines() if line.startswith("#")] for p in user.glob("*.md")}
+    cells = re.findall(r"`(\w+\.md)`: ([^|;]+)", (ROOT / "AGENTS.md").read_text().split("## I want X")[1].split("\n## ")[0])
+    assert len(cells) > 20
+    for page, section in cells:
+        section = section.split(" (")[0].strip()
+        assert any(h.startswith(section) for h in heads[page]), f"AGENTS.md: {page} has no heading '{section}'"
+    rows = re.findall(r"^\| \[`(\w+\.md)`\]\((\w+\.md)\) \| [^|]+ \| ([^|]+) \|$", (user / "USAGE.md").read_text(), re.MULTILINE)
+    assert len(rows) >= 8
+    for page, link, sections in rows:
+        assert page == link and page in heads
+        if page != "CONDUCTORS.md":
+            for section in sections.split("; "):
+                assert section.strip() in heads[page], f"USAGE.md: {page} has no heading '{section.strip()}'"
+    for line in (ROOT / "llms.txt").read_text().splitlines():
+        for path in re.findall(r"\]\(([^)]+)\)", line):
+            assert (ROOT / path).exists(), f"llms.txt links {path}, which does not exist"

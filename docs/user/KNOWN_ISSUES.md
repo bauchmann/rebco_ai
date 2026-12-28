@@ -4,6 +4,16 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.29 (documentation: the usage page is one page per task)
+
+- No code changes. `docs/user/USAGE.md` was one page of 1250 lines ordered by module. Its sections are now seven
+  pages by task, with their text and headings unchanged: `MATERIALS.md`, `MODELS_2D.md`, `MODELS_3D.md`,
+  `SOURCES_AND_IRON.md`, `FIELD_AT_POINTS.md`, `LARGE_MODELS.md`, `QUENCH.md`. `USAGE.md` keeps the installation,
+  the cluster and the run reports, and a table of the pages with the sections each holds. **An entry below, a
+  docstring or a note of yours that says "`USAGE.md`, section ..." is found through that table.** The task map of
+  `AGENTS.md` names the page with the heading; a test checks that every page and heading the two tables name
+  exists.
+
 ## 0.122.28 (couplings: the heat step that fails at a quench's onset, measured and kept)
 
 - No code changes. The strand quench model's rule for a heat step that does not converge at the onset of a quench
