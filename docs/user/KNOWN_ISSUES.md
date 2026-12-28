@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.21 (conductor interface: tape cables as objects with their contact resistance)
+
+- **New: `conductors.tape_cables.Stack`, `Roebel`, `T2`, `Helical`, `MeanderPair`** (and their base `TapeCable`). A cable
+  object holds its mesh, the conductor of every mesh region, which tapes face each other and the contact's
+  resistance times area (`contact=`, ohm m2; `None`: insulated). `cable.model(images=2)` is the `Model3D` a script
+  built by hand from `cable.mesh`, `cable.laws()`, `cable.network()` (the `contacts=` list) and `cable.images(2)`.
+  The generators (`stack_cable`, `roebel_cable`, ...) are unchanged and every script that uses them stays valid.
+- **A contact joins the tapes.** Endless tapes in contact must share one voltage per period, so a cable object
+  given `contact=` and no `parallel=` joins all its tapes at the ends (`parallel="all"`); `currents=` then has one
+  entry for the cable. Insulated, each tape keeps its own current as before.
+- Roebel and T^2 cables had no written recipe for their contacts. The objects find the touching pairs from the
+  strands' paths (`facing_pairs`: levels within 1.5 d and overlapping widths). In a Roebel cable these are the
+  neighbours round the loop of slots only; in a T^2 cable of three tapes every pair.
+- `Helical(..., contact=)` numbers its mesh regions per LAYER (2 i filaments, 2 i + 1 grooves), also without a
+  contact; `helical_layers` keeps its default (`regions="material"`).
+- A further cable type (a rope, stacks in a grooved core) needs a mesh generator and the list of touching tapes:
+  `TapeCable(mesh, info, tape, roles, touching, contact=, gap=)`. `docs/dev/CONDUCTOR_INTERFACE.md`, section 5.
+
 ## 0.122.20 (conductor interface: the sheet quench models take the heat law from the tape)
 
 - **`Adiabatic(model, T0=...)` and `Conduction.on_model(model, T0=...)` need no thermal law** where the sheets or

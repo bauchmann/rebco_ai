@@ -108,6 +108,9 @@ conductor (answers 1 and 2 only), so no user script breaks on the day the interf
    `cable_network`); `Coil.dynamics` reads them there and its arguments override. Left: a `Rutherford` class that
    holds a `Strand` (today the row of the conductor table is both), and the tape cables as objects with their
    contact resistance.
+   **0.122.21:** `tape_cables.TapeCable` and its types `Stack`, `Roebel`, `T2`, `Helical`, `MeanderPair`: mesh,
+   conductors per region, touching pairs and the contact's resistance in one object; `network()` is the
+   `contacts=` list, `model()` the `Model3D`. Section 5 says how a further type is added. Left: `Rutherford`.
 4. Temperature as an argument everywhere; `sd.T_points` and `pc.T` go.
    **0.122.19:** `StrandDynamics.step(..., T=)` and `FilamentMagnetisation.moment / commit(..., T=)`; the quench
    models pass their temperatures and overwrite nothing. `T_points` and the law's `T` stay as the operating
@@ -137,3 +140,35 @@ Each is a release with the reference tests; 1 to 3 move no result, 4 none beyond
    inhomogeneity and current transfer) or the tape's? Recommended: the constituent's for screening currents and
    drift, the cable's only where the cable is modelled as one conductor, and the object says which it gives. The
    parent repository's notes are clear that cable n must not be used to predict field drift.
+
+## 5. Adding a cable type (owner, 2026-12-28: further types will come, ropes for LTS and VIPER for REBCO are named)
+
+The interface is made so that a new type is an addition beside the others and no model changes for it.
+
+**A cable of tapes resolved in 3D** (VIPER: stacks of tapes twisted in the grooves of a copper core; CORC-like
+cables; a cable-in-conduit of stacks) is a `TapeCable`:
+
+1. A generator function in `conductors/tape_cables.py` that returns `(mesh, info)` like the others: one period
+   with a seam, `info["period"]`, `tape_of_tri`, `direction` (positive current towards +z). `ribbon_strands` takes
+   any centre lines `X(z), Y(z)` of flat ribbons, and `helical_tapes` any helix on a round or oblong core, so most
+   paths need only their own centre lines.
+2. The role of every mesh region ("tape", "filament", "groove", "edge", or a new word with its conductor).
+3. The pairs of tapes that face each other. From the paths where they are flat (`facing_pairs`), by construction
+   where the generator knows them (neighbouring layers), or every pair with a reach (`gap=`), which the overlap
+   of the meshes then decides.
+4. A subclass of a few lines that calls the generator and passes 1 to 3 to `TapeCable.__init__`, and a test of a
+   symmetry or of a hand-written case (`tests/unit/test_conductors_tape_cable.py` has one per type, and
+   `test_a_new_cable_type_is_a_mesh_and_who_touches_whom` shows the base used directly).
+
+What VIPER needs beyond this and the base does not have yet: the solid copper core and the solder as a volume
+conductor in contact with the tapes. `Model3D` has both (`volume=`, a contact with `regions=(k, "volume")`); the
+cable object would hold the volume mesh and add those contacts in `network()`. One contact resistance per cable
+is what is stored today; a type with several (tape to tape inside a stack, stack to core) gives `network()` its own.
+
+**A cable of round strands** (a rope: strands twisted in stages, several stages deep; a cable-in-conduit) is a
+strand cable like `Rutherford`: it holds one `Strand`, the number of strands, its envelope, and answers
+`network()` with the conductances between its strands per metre. For a Rutherford cable these are the bands of
+adjacent and crossing strands from Rc, Ra and the twist pitch; a rope gives its own from its stages' pitches and
+contact resistances. `StrandDynamics` takes the network as numbers, so it does not ask which cable made them.
+
+**A new superconductor** needs no class: a `Strand` or a `Tape` holds a fit (`materials/`), and D26 applies to it.

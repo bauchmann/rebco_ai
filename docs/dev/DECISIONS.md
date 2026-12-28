@@ -1398,3 +1398,14 @@ So, with the note's numbering:
 The order of building is the note's section 3: the parallel law once, then `Tape` and `Strand`, then the cables,
 then temperature as an argument, each a release that moves no result.
 
+## D71 (2026-12-28): the conductor interface stays open to further cable types
+
+Owner: "in the future we might encounter alternative cable types, e.g. ropes for LTS and VIPER (used in fusion) for
+REBCO, so prepare everything such that it can be extended to more types".
+
+So a cable type is an addition beside the others, never a branch inside a model: a tape cable is a mesh generator,
+the roles of its regions and the list of tapes that touch, given to `TapeCable`; a strand cable holds a `Strand`
+and answers `network()` with numbers, which is all `StrandDynamics` takes. The recipe, and what VIPER (a volume
+conductor in the cable) and a rope (a network of several stages) need beyond what exists, is section 5 of
+`CONDUCTOR_INTERFACE.md`. Neither is built: no case asks for them yet (D7).
+

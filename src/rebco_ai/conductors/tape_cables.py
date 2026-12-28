@@ -28,8 +28,8 @@ import numpy as np
 
 from ..em3d.mesh import SurfaceMesh, join_meshes
 
-__all__ = ["crossover_length", "helical_layers", "helical_tapes", "meander_pair", "meander_tape", "ribbon_strands", "roebel_cable", "roebel_paths", "stack_cable", "stadium",
-           "t2_cable", "t2_paths"]  # fmt: skip
+__all__ = ["T2", "Helical", "MeanderPair", "Roebel", "Stack", "TapeCable", "crossover_length", "facing_pairs", "helical_layers", "helical_tapes", "meander_pair",
+           "meander_tape", "ribbon_strands", "roebel_cable", "roebel_paths", "stack_cable", "stadium", "t2_cable", "t2_paths"]  # fmt: skip
 
 
 def stadium(xi, R, flat):
@@ -617,3 +617,189 @@ def meander_pair(width, length, centres, wf, amp, pitch, gap, phase=(0.0, np.pi)
                 period=parts[0][1]["period"], rows=parts[0][1]["rows"], ye=parts[0][1]["ye"])  # fmt: skip
     return mesh, info
 
+
+
+# ------------------------------------------------------------------------------------------- cables as objects
+class TapeCable:
+    """Tapes on a 3D path with their contact resistance: the cable object of the conductor interface
+    (``docs/dev/CONDUCTOR_INTERFACE.md``, DECISIONS D70, question 4). It holds what a run of ``Model3D`` needs from a
+    cable and what used to be put together by each script: the mesh, the conductor of every mesh region, which
+    tapes face each other, and the resistance of the contact between them. It computes nothing new: ``laws()``
+    and ``network()`` are the ``law`` and ``contacts=`` arguments a script wrote by hand.
+
+    Made by ``Stack``, ``Roebel``, ``T2``, ``Helical`` or ``MeanderPair``, or directly from a generator's result:
+
+    mesh, info: as a generator of this module returns them.
+    tape: the conductor of the superconducting regions, a ``Tape`` or a bare sheet law; or a dict from role to
+        conductor. The roles are "tape" (a ribbon of one material), "filament", "groove" and "edge" (the edge strips
+        of a meander tape). A role without a conductor of its own takes the tape's: a groove with the filaments' law
+        is a tape that is not striated.
+    roles: {mesh region: role}.
+    touching: [(regions of one tape, regions of the other), ...]: the pairs of tapes that face each other.
+    contact: the resistance times area of the contact between two tapes that touch (ohm m^2), or None for
+        insulated tapes. One number for the cable; it is a stored property of the cable, as twist pitch, Rc and
+        Ra are of a Rutherford cable.
+    gap: the largest distance (m) between two faces that still counts as a contact (curved faces, taken pair by
+        pair on the mid-surface); None for flat faces taken in the projection along their normal.
+    axis: the axis of the cable's period (2: z; 1 for a meander tape, which runs along y).
+
+    An endless cable with a contact needs its tapes joined at the ends (the potential across a contact is periodic
+    only if both tapes have the same voltage per period); the constructors join them (parallel="all") when a
+    contact is given and nothing else was asked."""
+
+    kind = "tape cable"
+
+    def __init__(self, mesh, info, tape, roles, touching=(), contact=None, gap=None, axis=2, name=None):
+        self.mesh, self.info_mesh, self.contact, self.gap, self.axis = mesh, info, contact, gap, axis
+        self.roles, self.touching, self.name = dict(roles), [(tuple(a), tuple(b)) for a, b in touching], name or self.kind
+        self.conductors = dict(tape) if isinstance(tape, dict) else {"tape": tape, "filament": tape}
+        main = self.conductors.get("filament", self.conductors.get("tape"))
+        if main is None:
+            raise ValueError(f"{self.name}: give the conductor of the role \"tape\" or \"filament\"")
+        for role in set(self.roles.values()):
+            self.conductors.setdefault(role, main)
+        missing = sorted(set(np.unique(mesh.region).tolist()) - set(self.roles))
+        if missing:
+            raise ValueError(f"{self.name}: the mesh regions {missing} have no role")
+        if contact is not None and not float(contact) > 0.0:
+            raise ValueError(f"{self.name}: the contact resistance times area is positive (ohm m^2), or None for insulated tapes")
+
+    @property
+    def period(self):
+        return self.info_mesh.get("period")
+
+    @property
+    def direction(self):
+        """Unit vector along each triangle's tape, for a signed field angle (``Model3D(tape_direction=)``)."""
+        return self.info_mesh["direction"]
+
+    @property
+    def tapes(self):
+        return int(np.max(self.info_mesh["tape_of_tri"])) + 1 if "tape_of_tri" in self.info_mesh else 1
+
+    def laws(self):
+        """{mesh region: conductor}: the ``law`` argument of ``Model3D``."""
+        return {r: self.conductors[role] for r, role in self.roles.items()}
+
+    def network(self):
+        """The contacts between the cable's tapes, as ``Model3D(contacts=)`` takes them: one per pair of regions of
+        two tapes that touch. Empty for insulated tapes."""
+        if self.contact is None:
+            return []
+        extra = {} if self.gap is None else dict(gap=float(self.gap))
+        return [dict(regions=(a, b), rho=float(self.contact), **extra) for ra, rb in self.touching for a in ra for b in rb]
+
+    def images(self, n=2):
+        """The periodic images of the endless cable, n periods to either side ([] for a cable that is not periodic)."""
+        if self.period is None:
+            return []
+        from ..linalg.hmat_point import periodic_images
+
+        return periodic_images(self.period, n, axis=self.axis)
+
+    def model(self, images=2, **kw):
+        """``Model3D`` of this cable: its mesh, its conductors, its contacts and ``images`` periods to either side
+        (or a list of images). kw goes to ``Model3D``; a ``contacts=`` there is added to the cable's own."""
+        from ..em3d.model import Model3D
+
+        con = self.network() + list(kw.pop("contacts", None) or [])
+        return Model3D(self.mesh, self.laws(), images=self.images(images) if np.isscalar(images) else images, contacts=con or None, **kw)
+
+    def info(self):
+        cond = {role: (c.info() if hasattr(c, "info") else type(c).__name__) for role, c in self.conductors.items() if role in set(self.roles.values())}
+        return dict(type=type(self).__name__, name=self.name, tapes=self.tapes, period_m=self.period, triangles=int(self.mesh.Ne), conductors=cond,
+                    contact_ohm_m2=self.contact, contact_reach_m=self.gap, touching_pairs=len(self.touching))  # fmt: skip
+
+
+def _width(tape, w, what):
+    w = getattr(tape, "width", None) if w is None else w
+    if w is None:
+        raise ValueError(f"{what}: give the tape's width (w=, or Tape(law, width=))")
+    return float(w)
+
+
+def _joined(parallel, contact):
+    return "all" if parallel is None and contact is not None else parallel
+
+
+def facing_pairs(XL, XR, Y, reach):
+    """The pairs (k, l), k < l, of flat ribbons that face each other somewhere along the cable: at some station
+    their levels Y (N, nz + 1) are no more than ``reach`` apart and their widths, from XL to XR, overlap."""
+    N = len(Y)
+    out = []
+    for k in range(N):
+        for l_ in range(k + 1, N):
+            dy = np.abs(Y[k] - Y[l_])
+            over = np.minimum(XR[k], XR[l_]) - np.maximum(XL[k], XL[l_])
+            if np.any((dy > 0.0) & (dy <= reach) & (over > 1e-9 * np.max(XR[k] - XL[k]))):
+                out.append((k, l_))
+    return out
+
+
+class Stack(TapeCable):
+    """N straight tapes stacked d apart, one period L of the endless stack (``stack_cable``). Neighbours touch."""
+
+    kind = "stack"
+
+    def __init__(self, tape, N, d, L, w=None, contact=None, nz=48, nu=12, parallel=None, name=None):
+        mesh, info = stack_cable(N, _width(tape, w, "Stack"), d, L, nz=nz, nu=nu, parallel=_joined(parallel, contact))
+        super().__init__(mesh, info, tape, {k: "tape" for k in range(N)}, [((k,), (k + 1,)) for k in range(N - 1)], contact, None, 2, name)
+
+
+class Roebel(TapeCable):
+    """One transposition length of a Roebel cable of N strands (``roebel_cable``; lengths in metres). Two strands
+    touch where one lies on the other in its column, within 1.5 d (``facing_pairs`` on the strands' paths)."""
+
+    kind = "Roebel cable"
+
+    def __init__(self, tape, N=3, g=0.2e-3, d=0.1e-3, r=5e-3, Lv=1e-3, gap=0.5e-3, w=None, contact=None, ns_per_move=8, nu=12, parallel=None, name=None):
+        w = _width(tape, w, "Roebel")
+        mesh, info = roebel_cable(N, w, g, d, r, Lv, gap, ns_per_move, nu, parallel=_joined(parallel, contact))
+        pairs = facing_pairs(info["X"] - 0.5 * w, info["X"] + 0.5 * w, info["Y"], 1.5 * d)
+        super().__init__(mesh, info, tape, {k: "tape" for k in range(N)}, [((k,), (l_,)) for k, l_ in pairs], contact, 1.5 * d, 2, name)
+
+
+class T2(TapeCable):
+    """One transposition length of a T^2 cable (``t2_cable``; kw: lm, rf, dz_fine, dz_coarse, scheme, zcut, stations,
+    edge_step, dz_min). Two tapes touch where they lie face to face within 1.5 d (``facing_pairs``)."""
+
+    kind = "T2 cable"
+
+    def __init__(self, tape, N=3, d=1e-4, L=45.8e-3, w=None, contact=None, nu=12, parallel=None, name=None, **kw):
+        mesh, info = t2_cable(N, _width(tape, w, "T2"), d, L, nu=nu, parallel=_joined(parallel, contact), **kw)
+        pairs = facing_pairs(info["XL"], info["XR"], info["Y"], 1.5 * d)
+        super().__init__(mesh, info, tape, {k: "tape" for k in range(N)}, [((k,), (l_,)) for k, l_ in pairs], contact, 1.5 * d, 2, name)
+
+
+class Helical(TapeCable):
+    """Layers of helical tapes on a round or oblong core (``helical_layers``: counts[i] tapes in layer i, the
+    layers dr apart; kw as there). Each tape: nfil filaments of width wf and grooves of width wg; ``groove=`` is the
+    grooves' conductor (an ohmic law for a copper-plated striated tape; default: the tape's, not striated).
+    A layer touches the next one, within 1.5 dr. With a contact the mesh regions are numbered per layer."""
+
+    kind = "helical cable"
+
+    def __init__(self, tape, R, pitch, counts, nfil=1, wf=None, wg=0.0, dr=1e-4, groove=None, contact=None, parallel=None, name=None, **kw):
+        wf = _width(tape, wf, "Helical")
+        nl = len(counts)
+        mesh, info = helical_layers(R, pitch, counts, nfil, wf, wg, dr=dr, parallel=_joined(parallel, contact), regions="layer", **kw)
+        roles = {r: ("filament", "groove")[r % 2] for r in np.unique(mesh.region).tolist()}
+        present = lambda i: tuple(r for r in (2 * i, 2 * i + 1) if r in roles)
+        cond = {"filament": tape} if groove is None else {"filament": tape, "groove": groove}
+        super().__init__(mesh, info, cond, roles, [(present(i), present(i + 1)) for i in range(nl - 1)], contact, 1.5 * dr, 2, name)
+
+
+class MeanderPair(TapeCable):
+    """Two meander-striated tapes face to face, ``gap`` apart (``meander_pair``; kw as there, periodic=True for the
+    endless pair). ``groove=`` and ``edge=``: the conductors of the grooves and of the two edge strips (default: the
+    tape's). Every region of one tape faces every region of the other, within 1.5 gap."""
+
+    kind = "meander pair"
+
+    def __init__(self, tape, length, centres, wf, amp, pitch, gap, width=None, groove=None, edge=None, contact=None, parallel=None, name=None, **kw):
+        periodic = bool(kw.get("periodic", False))
+        mesh, info = meander_pair(_width(tape, width, "MeanderPair"), length, centres, wf, amp, pitch, gap, parallel=_joined(parallel, contact) if periodic else parallel, **kw)
+        roles = {r: ("filament", "groove", "edge")[r % 3] for r in np.unique(mesh.region).tolist()}
+        present = lambda k: tuple(r for r in range(3 * k, 3 * k + 3) if r in roles)
+        cond = {"filament": tape, **({} if groove is None else {"groove": groove}), **({} if edge is None else {"edge": edge})}
+        super().__init__(mesh, info, cond, roles, [(present(0), present(1))], contact, 1.5 * gap, 1, name)

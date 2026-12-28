@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.20"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.21"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -584,6 +584,10 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   sector or across the axis of a dipole, and `run` refuses any other.
 - Meander-striated tapes (DTM): `conductors.tape_cables.meander_tape(width, length, centres, wf, amp, pitch, periodic=True)` and
   `meander_pair(..., gap=, parallel="all")` for two tapes face to face (`KNOWN_ISSUES.md`, 0.54.1).
+- Cables as objects (0.122.21): `cable = Roebel(Tape(law, width=2e-3), N=5, contact=1e-10)`, likewise `Stack`, `T2`,
+  `Helical`, `MeanderPair` (`conductors.tape_cables`); `m = cable.model(images=2)` is the `Model3D` with the cable's
+  laws, its contacts between the tapes that touch (`contact=`: ohm m2, `None`: insulated) and its periodic images.
+  With a contact the tapes are joined at the ends, so `currents=` has one entry. `cable.info()` goes into a report.
 - Cables: `conductors.tape_cables.helical_tapes` (one layer) and `helical_layers(R, pitch, [3, 3, 4], nfil, wf, wg,
   dr=1e-4, parallel="all")` (several layers in one periodic cell, alternating helicity). Every tape is a strand
   with its own current: `currents=lambda t: np.array([...])`, one per strand. `parallel="all"` (or groups of

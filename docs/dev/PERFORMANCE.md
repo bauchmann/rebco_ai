@@ -1853,6 +1853,11 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.21** (tape cables as objects). No solver path changes: the object hands `Model3D` the arguments a script
+wrote. Building the model of a cable with contacts on the Mac (M5 Pro), contacts included: Roebel of 3 to 6 strands
+(nu = 4, 8 stations per move) 0.1 to 0.5 s; T^2 of 3 tapes 1.3 s ("jump", 3888 triangles) and 2.7 s ("step", 5928),
+of 4 tapes 8.8 s (9728 triangles, six touching pairs). The time is the dense inductance, not the contacts.
+
 **0.122.20** (the heat law from the tape). The same law and thickness reach the same model: nothing to time.
 
 **0.122.19** (temperature as an argument of the strand model's step). The same values reach the same functions: the 32 strand unit tests take 124 s as before.
