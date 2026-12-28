@@ -126,7 +126,7 @@ def heat(model, info, energy=HEATER_ENERGY, heat_n=None, heat_refine=None, **kw)
     (half width in m, k) as ``build``'s refine.
     Further arguments go to ``Conduction`` (``dT_max``, ``T_stop``)."""
     G = GEOMETRY
-    tape = HM.Layup([(T_CU, HM.Copper(RRR)), (T_HASTELLOY, HM.Hastelloy())])
+    tape = HM.Layup([(T_CU, HM.Copper(RRR, source=dict(k="NIST-RATIONAL"))), (T_HASTELLOY, HM.Hastelloy())])
     m = model.mesh
     own = None
     if heat_n is not None:

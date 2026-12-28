@@ -21,13 +21,25 @@ Not the same as ``copper.py``: ``copper.rho_cu`` continues the magnetoresistance
 switches it off below 0.1 T, and ``copper.k_cu_nist`` is NIST's rational fit per RRR where ROXIE's is the
 closed form of NIST Monograph 177. Both pairs are compared in ``tests/unit/test_materials_cryo.py``.
 
-Since 0.122.30 the copper of ``copper.py``, which is what the sheet models use (``thermal.Copper``,
-``conductors.sheet.OhmicT.copper``, ``Stabilised``), is in the registry too, under names of its own:
-``NIST-CONTINUED`` (rho), ``NIST-RATIONAL`` (k) and ``NIST-CLAMPED`` (cv). Until then two functions were both
-called ``k_cu_nist`` and differed by up to 1.8 %, and which one a conductor got depended on whether it was a tape
-or a strand, with no way to ask for the other. No default has moved: a strand that names no source still gets
-``NIST``, a sheet still gets ``copper.py``. One copper on both: name the source on one of them
-(``Strand(sources=COPPER_OF_THE_SHEETS)``, or ``thermal.Copper(RRR, source="NIST")``).
+Since 0.122.30 the fits of ``copper.py`` are in the registry too, under names of their own: ``NIST-CONTINUED``
+(rho), ``NIST-RATIONAL`` (k) and ``NIST-CLAMPED`` (cv). Until then two functions were both called ``k_cu_nist``
+and differed by up to 3 %, and which one a conductor got depended on whether it was a tape or a strand.
+
+**One copper for every conductor that names none, since 0.122.31 (DECISIONS D73):** ``DEFAULT`` for copper is
+k ``NIST-CLOSED-FORM`` and rho ``NIST-CONTINUED``, and the sheet models (``thermal.Copper``,
+``conductors.sheet.OhmicT.copper``, ``Stabilised``) and the strand models (``conductors.strand.Strand``,
+``quench.strands``) both ask this registry. Why these two:
+
+- k: the closed form of NIST Monograph 177 follows the RRR it is given. NIST's rational fit, the sheets' k until
+  then, exists for RRR 50 to 500 and is held at the nearest outside: 320 W/(m K) at 4 K for RRR 20, where the
+  closed form and L0 T / rho give 126. Inside RRR 50 to 500 the two agree to about 3 %.
+- rho: ``copper.rho_cu`` continues the magnetoresistance to zero field, where ROXIE's form (``NIST``) switches it
+  off below 0.1 T and steps there by 1.3 % at 4.2 K (RRR 100); and it has P1 P3 = 4.498e-7 where ROXIE has 4.48e-7.
+
+ROXIE's NIST option is ``COPPER_ROXIE`` (``NIST`` for all three). A conductor read from a ROXIE cable database
+carries the sources its QUENCH table selects, or ``COPPER_ROXIE`` (``io.roxie.read_cadata``), so a ROXIE input
+keeps ROXIE's fits; by hand, ``Strand(sources=COPPER_ROXIE)``. The sheets' copper before 0.122.31 is
+``thermal.Copper(RRR, source=dict(k="NIST-RATIONAL"))``.
 """
 
 import numpy as np
@@ -239,6 +251,21 @@ def k_cu_rational(T, RRR=100.0, B=0.0):
     fit in sqrt(T) per RRR at zero field, scaled by the magnetoresistance of ``copper.rho_cu``."""
     T = np.asarray(T, float)
     k0 = _k_cu_rational_b0(T, RRR)
+    B = np.abs(np.asarray(B, float))
+    if np.all(B < 1e-6):
+        return k0
+    return k0 * rho_cu(T, RRR, 0.0) / rho_cu(T, RRR, B)
+
+
+@_documented(k_cu_nist_b0.source.citation + "; in a field k(B) = k(0) rho(0) / rho(B) with copper.rho_cu",
+             "as k_cu_nist_b0; any RRR",
+             notes="k_cu_nist with the magnetoresistance of copper.rho_cu in place of rho_cu_nist's: equal to it at "
+             "zero field, and without its step at 0.1 T. The default for copper since 0.122.31.")  # fmt: skip
+def k_cu_closed(T, RRR=100.0, B=0.0):
+    """Thermal conductivity of copper, W/(m K): the closed form of NIST Monograph 177 at zero field
+    (``k_cu_nist_b0``, any RRR), scaled by the magnetoresistance of ``copper.rho_cu``, which goes to zero with the
+    field."""
+    k0 = k_cu_nist_b0(T, RRR)
     B = np.abs(np.asarray(B, float))
     if np.all(B < 1e-6):
         return k0
@@ -544,7 +571,7 @@ def k_glass_legacy(T):
 
 FITS = {
     ("copper", "cv"): {"MATPRO": cv_cu_matpro, "CUDI": cv_cu_cudi, "NIST": cv_cu_nist, "NIST-CLAMPED": cv_cu_clamped},
-    ("copper", "k"): {"MATPRO": k_cu_matpro, "CUDI": k_cu_cudi, "NIST": k_cu_nist, "NIST-RATIONAL": k_cu_rational},
+    ("copper", "k"): {"MATPRO": k_cu_matpro, "CUDI": k_cu_cudi, "NIST": k_cu_nist, "NIST-RATIONAL": k_cu_rational, "NIST-CLOSED-FORM": k_cu_closed},
     ("copper", "rho"): {"MATPRO": rho_cu_matpro, "CUDI": rho_cu_cudi, "NIST": rho_cu_nist, "NIST-CONTINUED": rho_cu},
     ("nbti", "cv"): {"MATPRO": cv_nbti_matpro, "CUDI": cv_nbti_cudi},
     ("nb3sn", "cv"): {"MATPRO": cv_nb3sn_matpro, "CUDI": cv_nb3sn_cudi},
@@ -564,8 +591,8 @@ FITS = {
 
 DEFAULT = {
     ("copper", "cv"): "NIST",
-    ("copper", "k"): "NIST",
-    ("copper", "rho"): "NIST",
+    ("copper", "k"): "NIST-CLOSED-FORM",
+    ("copper", "rho"): "NIST-CONTINUED",
     ("nbti", "cv"): "CUDI",
     ("nb3sn", "cv"): "MATPRO",
     ("kapton", "cv"): "NIST",
@@ -578,7 +605,9 @@ DEFAULT = {
     ("resin", "cv"): "LEGACY",
     ("glass", "k"): "LEGACY",
 }
-"""The source ``fit`` returns when none is named: NIST wherever NIST has a fit. Where it has none:
+"""The source ``fit`` returns when none is named: NIST wherever NIST has a fit; for copper's k and rho the two
+NIST fits that hold at any RRR and down to zero field (the module's docstring; ROXIE's choice is ``COPPER_ROXIE``).
+Where NIST has none:
 
 - Nb-Ti: CUDI, the closed-form fit of the LHC cable code, valid to 1000 K, against a handbook table for MATPRO;
 - Nb3Sn: MATPRO, the note's "alternative fit", which rests on published data with a stated density and error and
@@ -588,17 +617,25 @@ DEFAULT = {
 
 The two superconductor defaults are a judgement, flagged OPEN in ``docs/dev/CRYO_MATERIALS.md``."""
 
-COPPER_OF_THE_SHEETS = {("copper", "cv"): "NIST-CLAMPED", ("copper", "k"): "NIST-RATIONAL", ("copper", "rho"): "NIST-CONTINUED"}
-"""The three sources that are the copper of the sheet models (``thermal.Copper`` with no source named), in the
-form ``conductors.strand.Strand(sources=...)`` takes: a strand given this and a tape then stand on one copper."""
+COPPER_ROXIE = {("copper", "cv"): "NIST", ("copper", "k"): "NIST", ("copper", "rho"): "NIST"}
+"""Copper as ROXIE's NIST option has it (and as the strand models had it by default until 0.122.31), in the form
+``conductors.strand.Strand(sources=...)`` and ``quench.strands.StrandQuench(sources=...)`` take. What a conductor
+read from a ROXIE file carries when its cable database selects nothing else."""
+
+SHEET_CV = "NIST-CLAMPED"
+"""The heat capacity ``thermal.Copper`` takes when none is named: the polynomial of ``DEFAULT``'s, and different
+from it outside 4 to 300 K only (linear in T below, held above), which is outside that law's range."""
 
 
-def copper_sources(source):
-    """``{property: source name}`` for copper's "cv", "k" and "rho" from what a conductor was given: one name for
-    all three ("NIST", "CUDI", "MATPRO"), or a dict by property, also in the form of ``COPPER_OF_THE_SHEETS``; a
-    property that is not named takes the sheets' copper. Raises on a name the registry does not have."""
-    out = {p: s for (_, p), s in COPPER_OF_THE_SHEETS.items()}
-    if isinstance(source, str):
+def copper_sources(source=None):
+    """``{property: source name}`` for copper's "cv", "k" and "rho" from what a sheet-side conductor was given: None
+    (``DEFAULT`` for k and rho, ``SHEET_CV`` for cv), one name for all three ("NIST", "CUDI", "MATPRO"), or a dict
+    by property, also in the form of ``COPPER_ROXIE``; a property that is not named takes its default. Raises on a
+    name the registry does not have."""
+    out = dict(cv=SHEET_CV, k=DEFAULT["copper", "k"], rho=DEFAULT["copper", "rho"])
+    if source is None:
+        pass
+    elif isinstance(source, str):
         out = dict.fromkeys(out, source)
     else:
         for key, s in dict(source).items():

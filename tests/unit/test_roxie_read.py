@@ -163,3 +163,43 @@ def test_quench_tables_of_the_input(tmp_path):
     assert h["P0"] == 7e5 and h["tau"] == 0.0385
     assert q["detection"] == dict(threshold=0.1, validation=0.01) and q["dump"] == (0.05, 0.004) and q["series_inductance"] == 0.5
     assert q["length"] == 3.0 and q["start"] == 4 and q["tuning"][0]["type"] == "HETRQC" and q["tuning"][0]["value"] == 0.43
+
+
+def test_a_conductor_from_a_roxie_file_carries_roxies_material_fits(tmp_path):
+    """The package's default copper is not ROXIE's since 0.122.31 (DECISIONS D73), and a ROXIE input is to be
+    computed with ROXIE's fits: ``read_cadata`` gives every conductor the sources that its quench material set
+    selects in the QUENCH table (``cryo.ROXIE_OPTIONS``), ROXIE's NIST copper where the file has no table or the
+    conductor names no set, and the strand models take them unless the caller names others."""
+    from rebco_ai.conductors.strand import Strand
+    from rebco_ai.materials import copper, cryo
+
+    cad = DATA / "invented.cadata"
+    c = read_cadata(cad)["CONA"]
+    assert c.sources == cryo.COPPER_ROXIE  # no QUENCH table in the file
+    s = Strand.of(c)
+    assert s._fit("copper", "rho") is cryo.rho_cu_nist and s._fit("copper", "k") is cryo.k_cu_nist and s._fit("copper", "cv") is cryo.cv_cu_nist
+    # the caller's choice wins, also an empty one (the package's defaults)
+    assert Strand.of(c, sources={})._fit("copper", "rho") is copper.rho_cu
+    assert Strand.of(c, sources={("copper", "rho"): "CUDI"})._fit("copper", "rho") is cryo.rho_cu_cudi
+    # a conductor made by hand names nothing and gets the defaults
+    from rebco_ai.conductors.rutherford import Conductor
+
+    assert Conductor.__dataclass_fields__["sources"].default is None
+
+    # with a QUENCH table: the set the conductor names; NIST throughout (3 3 3 3), and a mixed row
+    text = cad.read_text()
+    row = "  1 CONA          1 CABA        STRA      FILA      INSA      NONE               4.2 'INVENTED                      ' \n"
+    head = " No Name       Type Cable       Strand    Filament  Insul     Trans            T_o  Comment                         \n"
+    assert row in text and head in text
+    for options, want in (("1  3  3  3", {("copper", "cv"): "NIST", ("copper", "k"): "NIST", ("copper", "rho"): "NIST", ("nbti", "cv"): "MATPRO"}),
+                          ("2  1  2  3", {("copper", "cv"): "MATPRO", ("copper", "k"): "CUDI", ("copper", "rho"): "NIST", ("nbti", "cv"): "CUDI"}),
+                          ("3  3  3  2", {("copper", "cv"): "NIST", ("copper", "k"): "NIST", ("copper", "rho"): "CUDI", ("nb3sn", "cv"): "MATPRO"})):  # fmt: skip
+        new = text.replace(row, row.replace("NONE               4.2", "NONE      QMAT     4.2")).replace(head, head.replace("Trans            T_o", "Trans  QuenchMat  T_o"))
+        new += f"\nQUENCH 1\n  1 QMAT  {options}  1  1  1  0 'INVENTED' \n No Name  SCHeatCapa  CuHeatCapa  CuThermCond  CuElecRes  InsHeatCapa  InsThermCond  FillHeatCapa  He%  Comment\n"
+        (tmp_path / "q.cadata").write_text(new)
+        got = read_cadata(tmp_path / "q.cadata")["CONA"]
+        assert got.sources == want, options
+        assert got.strands == c.strands and got.T == c.T and got.cable == c.cable  # the other columns are read as before
+    # a conductor that names a set the table does not have: ROXIE's NIST copper
+    (tmp_path / "n.cadata").write_text(new.replace("  1 QMAT  ", "  1 OTHER "))
+    assert read_cadata(tmp_path / "n.cadata")["CONA"].sources == cryo.COPPER_ROXIE

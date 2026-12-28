@@ -72,7 +72,18 @@ _CU_K = {50: [1.8743, -0.41538, -0.6018, 0.13294, 0.26426, -0.0219, -0.051276, 0
 
 
 def k_cu_nist(T, RRR=100.0):
-    """Thermal conductivity of OFHC copper at zero field, W/(m K)."""
+    """Thermal conductivity of OFHC copper at zero field, W/(m K). NIST's fit exists for RRR 50 to 500: outside,
+    the value of the nearest is returned, with a ``MaterialRangeWarning`` (since 0.122.31; silently until then). It
+    is then wrong by the ratio of the RRR at low temperature: 2.5 times too high at 4 K for RRR 20. The closed
+    form of ``cryo.k_cu_nist_b0`` follows any RRR and is the package's default."""
+    if not 50.0 <= float(RRR) <= 500.0:
+        import warnings
+
+        from . import MaterialRangeWarning
+
+        warnings.warn(f"NIST's rational fit of copper's thermal conductivity exists for RRR 50 to 500 and was asked for RRR {float(RRR):g}: "
+                      f"the value at RRR {float(np.clip(RRR, 50.0, 500.0)):g} is returned, which at low temperature is wrong by about the ratio of the "
+                      "two. cryo.fit('copper', 'k'), the default, follows any RRR.", MaterialRangeWarning, stacklevel=2)  # fmt: skip
     T = np.clip(np.asarray(T, float), 4.0, 300.0)
 
     def one(R):

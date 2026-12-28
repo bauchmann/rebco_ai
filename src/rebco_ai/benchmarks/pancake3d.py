@@ -229,7 +229,7 @@ def heat(model, info, n_ext=8, T_terminal=T_START, **kw):
     The terminals take half of the loss of their contact layers. Further arguments go to ``Conduction``."""
     G, turns, pitch, th = GEOMETRY, info["turns"], info["pitch"], info["thicknesses"]
     m = model.mesh
-    cu, ss = HM.Copper(RRR), HM.SS316()
+    cu, ss = HM.Copper(RRR, source=dict(k="NIST-RATIONAL")), HM.SS316()  # the copper the benchmark was confirmed with (the sheets' default until 0.122.31)
     tape = HM.Layup([(th["cu_heat"], cu), (th["hastelloy"], HM.Hastelloy())])
     h, gap, tt = G["height"], G["gap"], G["t_terminal"]
     r_out = G["r_in"] + pitch * (turns + 1)

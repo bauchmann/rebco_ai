@@ -4,6 +4,44 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.31 (materials: one copper for every conductor that names none; RESULTS MOVE by up to 2 %)
+
+- **The default copper changed, for tapes and for strands** (owner's decision, D73). A conductor that names no
+  source now gets the same copper whether it is a tape or a strand: thermal conductivity from the closed form of
+  NIST Monograph 177 (`NIST-CLOSED-FORM`), resistivity with the magnetoresistance continued to zero field
+  (`NIST-CONTINUED`). What moves, measured:
+  - **Sheet models, thermal conductivity only** (`thermal.Copper`, and so a `Layup` with copper): 0.988 to 1.011
+    of the old value at RRR 100 between 4.2 and 300 K, 0.990 to 1.010 at RRR 50, 0.990 to 1.018 at RRR 300. Outside
+    RRR 50 to 500 it moves a lot, and for the better: the old fit was held at RRR 50 and 500 (0.122.30 below). Below
+    4 K the old value was held at its 4 K value; the new one falls with T, as copper does. The resistivity and
+    the heat capacity of the sheets have not moved.
+  - **Strand models of a conductor made by hand** (`Strand`, `miits`; not a coil read from a ROXIE file, see below):
+    resistivity 0.2 to 0.4 % lower above 77 K at any field; below 0.1 T it is now HIGHER by 0.4 % at RRR 50, 0.6 %
+    at RRR 100 and 2 % at RRR 300 (at 0.05 T, up to 20 K), because the magnetoresistance no longer switches off
+    there; conductivity the inverse of that. MIITs to 400 K: +0.2 % at 0 and 5 T, +0.06 % at 0.05 T (-0.4 % to
+    50 K there). The heat capacity has not moved.
+  - No tolerance of a test was changed. The tests and the three benchmarks that compare with the old code or
+    with a published result name their copper.
+- **A coil read from a ROXIE file keeps ROXIE's fits, and its results do not move.** `read_cadata` / `read_coil`
+  now give every conductor the sources that its quench material set selects in the cable database's QUENCH table
+  (CuHeatCapa, CuThermCond, CuElecRes, SCHeatCapa: 1 MATPRO, 2 CUDI, 3 NIST), and ROXIE's NIST copper where the
+  file has no table or the conductor names no set (`Conductor.sources`). `Strand.of`, `StrandQuench` and
+  `Coil.dynamics` take them unless you give `sources=` (`sources={}`: the package's defaults). Until this release
+  the QUENCH table's choice of fits was not read at all: a file that selected CUDI or MATPRO was computed with NIST.
+  **If your cable database selects CUDI or MATPRO, your strand results change with this release, towards what
+  ROXIE computes.** Not read: the insulation and filling options (they choose the material, which
+  `StrandQuench` takes from its own arguments).
+- **To get the old numbers:** sheets `thermal.Copper(RRR, source=dict(k="NIST-RATIONAL"))`; a strand made by hand
+  `Strand(..., sources=cryo.COPPER_ROXIE)`, `miits(..., sources=cryo.COPPER_ROXIE)`.
+- `cryo.COPPER_OF_THE_SHEETS`, introduced in 0.122.30, is gone after one release: the sheets' copper is the default
+  now. `cryo.copper_sources()` says what a `thermal.Copper` takes.
+- **`copper.k_cu_nist` (source `NIST-RATIONAL`) warns outside RRR 50 to 500** (`MaterialRangeWarning`); its values
+  are unchanged. The default does not use it and does not warn.
+- **Open, with the owner: the heat capacity.** It is the one property that is still not the same for a tape
+  (`NIST-CLAMPED`) and a strand (`NIST`). The two are the same polynomial from 4 to 300 K. Outside, the tape's is
+  1.85 times too high at 1.9 K and 2.3 % low at 400 K; a tape model flags temperatures outside 4 to 300 K
+  (`in_range`), and `thermal.Copper(RRR, source=dict(cv="NIST"))` takes the strands'.
+
 ## 0.122.30 (materials: one copper for a tape and a strand, on request)
 
 - **A tape and a strand of the same copper do not have the same copper unless you ask for it.** The sheet models
@@ -2833,7 +2871,7 @@ such places be known. They are, in `rebco_ai.materials` as of this version (`sen
 | function | valid | outside it | when it matters |
 |---|---|---|---|
 | `copper.cv_cu` (heat capacity of copper) | 4 to 300 K | the 4 K value below (the `Copper` law then scales it by T / 4, so it does go to zero), the 300 K value above | a quench that heats copper above 300 K: the heat capacity stops rising, the temperature is overestimated (conservative) |
-| `copper.k_cu_nist` (thermal conductivity of copper) | 4 to 300 K, RRR 50 to 500 | the edge value in T; a copper of RRR 30 gets the RRR 50 curve, one of RRR 1000 the RRR 500 curve | low-RRR stabiliser (conduction overestimated: optimistic); above 300 K |
+| `copper.k_cu_nist` (thermal conductivity of copper) | 4 to 300 K, RRR 50 to 500 | the edge value in T; a copper of RRR 30 gets the RRR 50 curve, one of RRR 1000 the RRR 500 curve | low-RRR stabiliser (conduction overestimated: optimistic); above 300 K. **Since 0.122.31 it warns outside RRR 50 to 500 and is no longer what `thermal.Copper` takes by default** (the closed form, any RRR); it is the source `NIST-RATIONAL` |
 | `copper.rho_cu` (resistivity of copper) | 1 K upwards | below 1 K the 1 K value (harmless: it is flat there) | never in practice |
 | `copper.rho_cu`, magnetoresistance | field above about 0.03 rho / 1.55e-8 T | NOT a clamp: continued as B^2 towards zero field, said in the function's text | |
 | `thermal.NistPoly.k` (G10, Kapton, stainless steel, ... : NIST fits) | 4 to 300 K | the edge value | insulation above 300 K in a quench: conductivity frozen |

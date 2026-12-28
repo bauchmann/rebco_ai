@@ -464,14 +464,28 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
     unit, weights = (B0, A0), len(ops.images) * cur0 / I0
     tau_all = np.concatenate(taus) if taus else tau
     if filament_twist is not None:  # the time constant from the matrix: tau = fill mu0 (l / 2 pi)^2 / (2 rho_Cu(T, RRR, B))
-        from ..materials import cryo
 
         if tau is not None:
             raise ValueError("give the interfilament time constant (tau) or the filaments' twist pitch, not both")
         cs = coil.conductor
         # per point, from its block's strand: the twist pitch (none for a strand without superconductor) and the RRR
-        rho_cu, lp = cryo.fit("copper", "rho"), np.array([st[g].filament_twist or 0.0 for g in b], float)
+        lp = np.array([st[g].filament_twist or 0.0 for g in b], float)
         r3 = np.array([st[g].rrr for g in b])
+        # the copper's resistivity is the strand's (its conductor's sources: ROXIE's for a coil from a ROXIE file)
+        fits = {}
+        for j, g in enumerate(b):
+            fits.setdefault(st[g]._fit("copper", "rho"), []).append(j)
+        if len(fits) == 1:
+            rho_cu = next(iter(fits))
+        else:
+
+            def rho_cu(T, rrr, B):
+                T, B = np.broadcast_to(T, r3.shape), np.broadcast_to(B, r3.shape)
+                out = np.empty(r3.shape)
+                for f, j in fits.items():
+                    out[j] = f(T[j], rrr[j], B[j])
+                return out
+
         # A solid copper wire w x t: its eddy currents in a transverse field have tau = mu0 t^2 / (24 rho) for the field
         # along w and mu0 w^2 / (24 rho) along t; one value here, their mean.
         a2 = np.array([(cs[g].cable.width ** 2 + cs[g].cable.t_inner ** 2) / 48.0 if cs[g].normal else 0.0 for g in b])

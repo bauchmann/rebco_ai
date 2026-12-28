@@ -120,7 +120,7 @@ print(rho.source.citation, rho.source.validity, rho.source.notes)
 
 | Material, property | Sources | Default | Why |
 |---|---|---|---|
-| copper cv, k, rho | MATPRO, CUDI, NIST; and the sheet models' copper (`copper.py`) as NIST-CLAMPED (cv), NIST-RATIONAL (k), NIST-CONTINUED (rho), since 0.122.30 | NIST | NIST exists. The sheet models take `copper.py` unless a source is named (section 6) |
+| copper cv, k, rho | MATPRO, CUDI, NIST; and the sheet models' copper (`copper.py`) as NIST-CLAMPED (cv), NIST-RATIONAL (k), NIST-CONTINUED (rho), since 0.122.30 | cv NIST; k NIST-CLOSED-FORM (the closed form of Monograph 177 with `copper.rho_cu`'s magnetoresistance); rho NIST-CONTINUED, since 0.122.31 | D73: the NIST fits that hold at any RRR and down to zero field. ROXIE's choice is `COPPER_ROXIE` (NIST for all three); a conductor read from a .cadata carries what its QUENCH row selects (`io.roxie.read_cadata`, 0.122.31) |
 | nbti cv | MATPRO, CUDI | CUDI | closed form to 1000 K, the LHC cable code's fit; MATPRO is a handbook table (OPEN 1) |
 | nb3sn cv | MATPRO, CUDI | MATPRO | published data, stated density and error, Tc0 and Bc20 of the conductor; CUDI is > 30 % lower above 50 K (OPEN 1) |
 | kapton cv | NIST | NIST | |
@@ -232,8 +232,10 @@ By reading, not by running. None of these is reproduced here.
 Since 0.122.30 the three copper functions of the first rows are sources of the registry too (`NIST-CLAMPED`,
 `NIST-RATIONAL` with the magnetoresistance of `copper.rho_cu`, `NIST-CONTINUED`; together
 `cryo.COPPER_OF_THE_SHEETS`), and `thermal.Copper`, `OhmicT.copper` and `Stabilised` take a `source=`. The defaults
-are as they were on both sides (DECISIONS D72): the sheets take `copper.py`, the strands `NIST`. Which of the two a
-NEW conductor should get when it names none is open, with the session that owns `materials/`.
+were left as they were in that release (DECISIONS D72). **Since 0.122.31 there is one default (D73):** k
+`NIST-CLOSED-FORM`, rho `NIST-CONTINUED`, for sheets and strands alike; `COPPER_ROXIE` names what ROXIE's NIST
+option is. The heat capacity is the exception still: `thermal.Copper` takes `NIST-CLAMPED`, the strands `NIST`
+(the same from 4 to 300 K); which of the two becomes the one default is with the owner.
 
 | Toolkit | `cryo` | Relation (tested) |
 |---|---|---|

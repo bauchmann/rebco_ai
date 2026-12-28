@@ -70,6 +70,19 @@ def miits(A_cu, A_sc, B, T, rrr=100.0, superconductor="nbti", sources=None):
     return np.interp(T, Tq, np.r_[0.0, np.cumsum(0.5 * (f[1:] + f[:-1]) * np.diff(Tq))])
 
 
+def named_sources(conductors):
+    """The material fits that the conductors of a coil name (``Conductor.sources``), as one dict: the union, so that
+    a coil of an Nb3Sn and an Nb-Ti conductor on the same copper has both superconductors' fits; a conductor that
+    names none (a winding added by hand) follows the others. Raises where two conductors name different sources
+    for the same material and property: the model has one resistivity for all its copper."""
+    out = {}
+    for c in conductors:
+        for key, source in (getattr(c, "sources", None) or {}).items():
+            if out.setdefault(key, source) != source:
+                raise ValueError(f"the coil's conductors name two fits for {key}: {out[key]!r} and {source!r} (Conductor.sources); give sources= for the model")
+    return out
+
+
 class CableLaw(Law):
     """A Rutherford cable as one medium over its bare cross-section: parts = [(volumetric heat capacity cv(T), share
     of the cross-section)] and the copper's share and conductivity k(T, RRR, B) for conduction inside the cable.
@@ -117,7 +130,9 @@ class StrandQuench:
     n_value       None: the copper carries what exceeds the critical current; a number: the power law beside it
     superconductor "nbti" or "nb3sn", for the heat capacity (its normal state: the difference below Tc is a few per
                   cent of the cable's enthalpy to 20 K and nothing above)
-    sources       {(material, property): source} to choose among the fits of ``materials.cryo`` (default: its defaults)
+    sources       {(material, property): source} to choose among the fits of ``materials.cryo``. Default: what the
+                  coil's conductors name (``Conductor.sources``: ROXIE's fits for a coil read from a ROXIE file, which
+                  must then be the same for all its conductors), else the package's defaults
     between       m, the largest distance between the bare faces of cables of different blocks that still exchange heat
                   (default: both insulations + 0.6 mm; ROXIE's limit is 0.5 mm)
     tol           relative change of the cables' temperatures at which the iteration between heat and fields stops
@@ -136,10 +151,12 @@ class StrandQuench:
             raise ValueError("the strand model must be driven by a circuits.Network")
         self.sd, self.n_value, self.tol, self.max_iter = sd, n_value, tol, max_iter
         coil, turns = sd.coil, self._heat_turns(sd)  # the cables of the heat model: the modelled turns first
-        src = sources or {}
+        cond = [coil.conductor[t.group] for t in turns]
+        if sources is None:  # what the conductors name: one resistivity and one insulation serve the whole model
+            sources = named_sources(cond)
+        src = self.sources = dict(sources)
         law = lambda m, p: cryo.fit(m, p, src.get((m, p)))
         self.rho, self.rrr = law("copper", "rho"), float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
-        cond = [coil.conductor[t.group] for t in turns]
         nc = self.nc = len(turns)
         self.T0 = float(T0 if T0 is not None else cond[0].T)
         self.A_cu = np.array([c.area_cu for c in cond])

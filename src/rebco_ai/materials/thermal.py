@@ -14,7 +14,6 @@ Ported from ``striation/heatmat.py`` and ``striation/rebco_thermal.py``; reprodu
 
 import numpy as np
 
-from .copper import CV_CU_SOURCE, K_CU_SOURCE, RHO_CU_SOURCE, cv_cu, k_cu_nist, rho_cu
 from .provenance import Documented, Source
 
 T_TAB = np.geomspace(1.0, 1000.0, 4000)
@@ -111,60 +110,44 @@ class Debye3(Law):
 
 
 class Copper(Law):
-    """OFHC copper. k(T, B) = k_NIST(T) rho(T, 0) / rho(T, B): the magnetoresistance is carried over to the
-    thermal conductivity. Exact where conduction is electronic (low T); above ~60 K it overstates the
-    reduction, where the magnetoresistance is small anyway. cv is linear in T below 4 K (electronic).
+    """Copper, from the registry of ``materials.cryo``: k(T, B), rho(T, B) at the RRR given, cv(T).
 
-    ``source``: None for the fits of ``copper.py`` (above), which is what this class has always been. A name of
-    ``materials.cryo``'s registry for all three properties ("NIST", "CUDI", "MATPRO"), or a dict by property
-    (``dict(k="NIST")``), takes them from there: the copper the strand models stand on is ``source="NIST"``, and
-    the two differ by up to 1.8 % in k and 0.4 % in rho (the docstring of ``materials.cryo``). ``T_range`` and the
-    enthalpy table stay 4 to 300 K whatever the source."""
+    ``source``: None for the package's copper, which a strand gets too (``cryo.DEFAULT``: k from the closed form
+    of NIST Monograph 177, at any RRR; rho with the magnetoresistance continued to zero field; cv from NIST's
+    polynomial, linear in T below 4 K). A name of the registry for all three properties ("NIST": ROXIE's choice;
+    "CUDI", "MATPRO"), or a dict by property. **Until 0.122.31 the conductivity was NIST's rational fit**, which is
+    held at RRR 50 and 500 outside that range (2.5 times too high at 4 K for RRR 20) and differs from the closed
+    form by up to 3 % inside it: ``source=dict(k="NIST-RATIONAL")`` is that copper.
 
-    source = Source(
-        f"k: {K_CU_SOURCE.citation}. cv: {CV_CU_SOURCE.citation}. rho: {RHO_CU_SOURCE.citation}",
-        "k and cv 4-300 K; RRR 50-500 for k",
-        url=K_CU_SOURCE.url,
-        notes="Do not use Wiedemann-Franz with L0 for bulk copper: up to 1.8x too high at 30-80 K.",
-    )
+    In a field k(T, B) = k(T, 0) rho(T, 0) / rho(T, B): the magnetoresistance is carried over to the thermal
+    conductivity. Exact where conduction is electronic (low T); above ~60 K it overstates the reduction, where
+    the magnetoresistance is small anyway. ``T_range`` is 4 to 300 K whatever the source."""
+
     T_range = (4.0, 300.0)
 
     def __init__(self, RRR=100.0, name=None, source=None):
-        self.RRR = float(RRR)
-        self.name = name or f"Cu RRR{RRR:g}"
-        self.sources = None
-        if source is not None:
-            from . import cryo  # here: cryo imports this module's tables
+        from . import cryo  # here: cryo imports this module's tables
 
-            self.sources = cryo.copper_sources(source)
-            self._fits = {p: cryo.fit("copper", p, s) for p, s in self.sources.items()}
-            self.source = Source(
-                "; ".join(f"{p} ({self.sources[p]}): {f.source.citation}" for p, f in sorted(self._fits.items())),
-                "; ".join(f"{p}: {f.source.validity}" for p, f in sorted(self._fits.items())),
-            )
-            if name is None:
-                self.name += " (" + ", ".join(f"{p} {s}" for p, s in sorted(self.sources.items())) + ")"
+        self.RRR = float(RRR)
+        self.sources = cryo.copper_sources(source)
+        self._fits = {p: cryo.fit("copper", p, s) for p, s in self.sources.items()}
+        self.source = Source(
+            "; ".join(f"{p} ({self.sources[p]}): {f.source.citation}" for p, f in sorted(self._fits.items())),
+            "; ".join(f"{p}: {f.source.validity}" for p, f in sorted(self._fits.items())),
+            url=self._fits["k"].source.url,  # of the conductivity in use (empty for a fit without a page)
+            notes="Do not use Wiedemann-Franz with L0 for bulk copper: up to 1.8x too high at 30-80 K.",
+        )
+        self.name = name or (f"Cu RRR{RRR:g}" + ("" if source is None else " (" + ", ".join(f"{p} {s}" for p, s in sorted(self.sources.items())) + ")"))
         self._setup()
 
     def _cv(self, T):
-        if self.sources is not None:
-            return self._fits["cv"](T)
-        return cv_cu(np.clip(T, 4.0, 300.0)) * np.where(T < 4.0, T / 4.0, 1.0)
+        return self._fits["cv"](T)
 
     def k(self, T, B=0.0):
-        if self.sources is not None:
-            return self._fits["k"](T, self.RRR, B)
-        T = np.asarray(T, float)
-        k0 = k_cu_nist(T, self.RRR)
-        B = np.abs(np.asarray(B, float))
-        if np.all(B < 1e-6):
-            return k0
-        return k0 * rho_cu(T, self.RRR, 0.0) / rho_cu(T, self.RRR, B)
+        return self._fits["k"](T, self.RRR, B)
 
     def rho(self, T, B=0.0):
-        if self.sources is not None:
-            return self._fits["rho"](T, self.RRR, B)
-        return rho_cu(T, self.RRR, B)
+        return self._fits["rho"](T, self.RRR, B)
 
 
 # ---------------------------------------------------------------- Hastelloy C-276

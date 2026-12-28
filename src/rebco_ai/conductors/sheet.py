@@ -228,12 +228,8 @@ class Stabilised(PowerLawCu):
 
 
 def _rho_cu(source):
-    """Copper's resistivity (T, RRR, B) -> Ohm m: ``materials.copper.rho_cu`` when no source is named, the named
-    source of ``materials.cryo``'s registry otherwise."""
-    if source is None:
-        from ..materials.copper import rho_cu
-
-        return rho_cu
+    """Copper's resistivity (T, RRR, B) -> Ohm m from ``materials.cryo``'s registry: the named source, or its default
+    (``materials.copper.rho_cu``, which is what a sheet has always had)."""
     from ..materials import cryo
 
     return cryo.fit("copper", "rho", source)

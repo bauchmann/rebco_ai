@@ -33,6 +33,10 @@ class Conductor:
     twist_pitch: float | None = None  # the strands' transposition pitch (m)
     Rc: float | None = None  # crossing contact resistance (ohm); None or 0: no interstrand currents
     Ra: float | None = None  # adjacent contact resistance (ohm)
+    # The material fits this conductor is to be computed with, {(material, property): source} of ``materials.cryo``;
+    # None: the package's defaults. A conductor read from a ROXIE cable database carries ROXIE's (0.122.31): the
+    # default copper of the package is not ROXIE's, and a ROXIE input is to give ROXIE's numbers.
+    sources: dict | None = None
 
     @property
     def normal(self):

@@ -12,6 +12,8 @@ Tolerances: ``EXACT`` = 1e-12 for a closed form typed twice (round-off only, ARM
 looser ones are stated where they are used.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -306,11 +308,11 @@ def test_registry():
     assert set(cryo.DEFAULT) == set(cryo.FITS)
     for key, name in cryo.DEFAULT.items():
         assert cryo.fit(*key) is cryo.FITS[key][name]
-        if "NIST" in cryo.FITS[key]:
-            assert name == "NIST", key
+        if "NIST" in cryo.FITS[key]:  # NIST wherever it has a fit; copper's k and rho: the NIST fits that hold at any RRR and field (D73)
+            assert name == {("copper", "k"): "NIST-CLOSED-FORM", ("copper", "rho"): "NIST-CONTINUED"}.get(key, "NIST"), key
     assert cryo.DEFAULT["nbti", "cv"] == "CUDI" and cryo.DEFAULT["nb3sn", "cv"] == "MATPRO"
     assert cryo.fit("copper", "rho", "cudi") is cryo.rho_cu_cudi
-    assert cryo.fit("Copper", "RHO") is cryo.rho_cu_nist
+    assert cryo.fit("Copper", "RHO") is copper.rho_cu and cryo.fit("Copper", "RHO", "nist") is cryo.rho_cu_nist
     assert cryo.fit("g10", "k", "CryoComp") is cryo.k_g10_cryocomp
     with pytest.raises(KeyError, match="available"):
         cryo.fit("copper", "rho", "CRYOCOMP")
@@ -343,59 +345,75 @@ def test_roxie_options():
         cryo.roxie_fit("CuElecRes", 4)
 
 
-def test_the_copper_of_the_sheet_models_is_in_the_registry_under_its_own_names():
-    """Until 0.122.30 the copper of ``copper.py`` (the sheets') and the registry's (the strands') could not be
-    exchanged: two functions were both called ``k_cu_nist`` and differ by up to 1.8 %, and a conductor got one or
-    the other by being a tape or a strand. The sheets' fits are registered as NIST-CLAMPED (cv), NIST-RATIONAL (k)
-    and NIST-CONTINUED (rho); each is what ``thermal.Copper`` evaluates with no source named, to round-off (1e-13:
-    the same operations in the same order), and no default has moved."""
+def test_one_copper_for_a_tape_and_a_strand_that_name_none():
+    """Until 0.122.31 a sheet's copper was ``copper.py`` and a strand's the registry's ``NIST`` (ROXIE's form): two
+    fits both called ``k_cu_nist`` up to 3 % apart, rho 0.4 % apart above 77 K and different below 0.1 T. Since
+    then both ask the registry, whose default is k from the closed form (any RRR) and rho continued to zero field
+    (DECISIONS D73). The fits of ``copper.py`` stay sources of their own (0.122.30); ROXIE's choice is named."""
     from rebco_ai.conductors import sheet
     from rebco_ai.conductors.strand import Strand
+    from rebco_ai.materials import MaterialRangeWarning
 
     T = np.array([1.5, 4.0, 4.2, 10.0, 20.0, 40.0, 77.0, 150.0, 300.0, 350.0])
-    assert {k: cryo.DEFAULT[k] for k in cryo.COPPER_OF_THE_SHEETS} == dict.fromkeys(cryo.COPPER_OF_THE_SHEETS, "NIST")
-    for RRR in (50.0, 100.0, 300.0):
-        cu = thermal.Copper(RRR)
-        assert cu.sources is None
-        np.testing.assert_allclose(cryo.fit("copper", "cv", "nist-clamped")(T), cu._cv(T), rtol=1e-13)
-        for B in (0.0, 0.05, 5.0, 12.0):
-            np.testing.assert_allclose(cryo.fit("copper", "k", "NIST-RATIONAL")(T, RRR, B), cu.k(T, B), rtol=1e-13)
-            np.testing.assert_allclose(cryo.fit("copper", "rho", "NIST-CONTINUED")(T, RRR, B), cu.rho(T, B), rtol=1e-13)
-    assert cryo.fit("copper", "rho", "NIST-CONTINUED") is copper.rho_cu
+    Tin = T[1:-1]
+    assert cryo.DEFAULT["copper", "k"] == "NIST-CLOSED-FORM" and cryo.DEFAULT["copper", "rho"] == "NIST-CONTINUED"
+    assert cryo.fit("copper", "rho") is copper.rho_cu and cryo.fit("copper", "k") is cryo.k_cu_closed
 
-    # the other way round: a sheet's copper from the registry is the strands' copper, and says so
-    reg = thermal.Copper(100.0, source="NIST")
-    assert reg.sources == dict(cv="NIST", k="NIST", rho="NIST") and "NIST" in reg.name and "Monograph 177" in reg.source.citation
-    Tin = T[1:-1]  # 4 to 300 K: outside it the two cv differ by construction
-    np.testing.assert_allclose(reg.k(Tin, 5.0), cryo.k_cu_nist(Tin, 100.0, 5.0), rtol=1e-13)
-    np.testing.assert_allclose(reg.rho(Tin, 5.0), cryo.rho_cu_nist(Tin, 100.0, 5.0), rtol=1e-13)
-    np.testing.assert_allclose(reg.cv(Tin), cryo.cv_cu_nist(Tin), rtol=1e-5)  # a law's cv is read from its table: 2e-6
+    # the default: what a sheet and a strand get are the same functions
+    strand = Strand(lambda B, T: 2e9 + 0 * B, 0.825e-3, 1.95, rrr=100.0)
+    for RRR in (20.0, 100.0, 300.0, 1000.0):
+        cu = thermal.Copper(RRR)
+        assert cu.sources == dict(cv="NIST-CLAMPED", k="NIST-CLOSED-FORM", rho="NIST-CONTINUED") and cu.name == f"Cu RRR{RRR:g}"
+        for B in (0.0, 0.05, 5.0, 12.0):
+            np.testing.assert_allclose(cu.k(T, B), strand._fit("copper", "k")(T, RRR, B), rtol=1e-13)
+            np.testing.assert_allclose(cu.rho(T, B), strand._fit("copper", "rho")(T, RRR, B), rtol=1e-13)
+            np.testing.assert_allclose(cu.rho(T, B), copper.rho_cu(T, RRR, B), rtol=1e-13)  # the sheets' rho has not moved
+        np.testing.assert_allclose(cu.k(T), cryo.k_cu_nist_b0(T, RRR), rtol=1e-13)
+        # the closed form sits on Wiedemann-Franz with this resistivity at 4 K (residual resistance), at ANY RRR: 1 %
+        np.testing.assert_allclose(cu.k(4.0), 2.44e-8 * 4.0 / cu.rho(4.0), rtol=0.01)
+    np.testing.assert_allclose(thermal.Copper(100.0).cv(Tin[1:]), strand._fit("copper", "cv")(Tin[1:]), rtol=1e-5)  # from 4.2 K: a law's cv is read from its table (2e-6), which has a kink at 4 K
+    # in a field the conductivity falls with the magnetoresistance, and has no step at 0.1 T (ROXIE's form: 1.3 % at 4.2 K)
+    k = cryo.fit("copper", "k")
+    assert abs(k(4.2, 100.0, 0.1001) / k(4.2, 100.0, 0.0999) - 1.0) < 1e-4 < abs(cryo.k_cu_nist(4.2, 100.0, 0.1001) / cryo.k_cu_nist(4.2, 100.0, 0.0999) - 1.0)
+
+    # the sheets' copper before 0.122.31, by name: NIST's rational fit, to round-off the function of copper.py
+    old = thermal.Copper(100.0, source=dict(k="NIST-RATIONAL"))
+    assert old.sources == dict(cv="NIST-CLAMPED", k="NIST-RATIONAL", rho="NIST-CONTINUED") and "NIST-RATIONAL" in old.name
+    np.testing.assert_allclose(old.k(T), copper.k_cu_nist(T, 100.0), rtol=1e-13)
+    np.testing.assert_allclose(old.k(T, 5.0), copper.k_cu_nist(T, 100.0) * copper.rho_cu(T, 100.0, 0.0) / copper.rho_cu(T, 100.0, 5.0), rtol=1e-13)
+    np.testing.assert_allclose(cryo.fit("copper", "cv", "nist-clamped")(T), copper.cv_cu(np.clip(T, 4.0, 300.0)) * np.where(T < 4.0, T / 4.0, 1.0), rtol=1e-13)
+    # what moved for a sheet that names none: k by up to 3 % for RRR 50 to 500
+    for RRR in (50.0, 100.0, 300.0, 500.0):
+        d = thermal.Copper(RRR).k(Tin) / thermal.Copper(RRR, source=dict(k="NIST-RATIONAL")).k(Tin) - 1.0
+        assert 0.002 < np.max(np.abs(d)) < 0.035, (RRR, d)
+    # outside RRR 50 to 500 the rational fit is held at its border, and says so since 0.122.31: 2.5 times too high
+    with pytest.warns(MaterialRangeWarning, match="RRR 50 to 500"):
+        k20 = thermal.Copper(20.0, source=dict(k="NIST-RATIONAL")).k(4.0)
+    assert 2.4 < k20 / thermal.Copper(20.0).k(4.0) < 2.6
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        copper.k_cu_nist(20.0, 50.0), copper.k_cu_nist(20.0, 500.0), thermal.Copper(20.0).k(4.0)
+
+    # ROXIE's copper, by name, on either side
+    rox = thermal.Copper(100.0, source="NIST")
+    assert rox.sources == dict(cv="NIST", k="NIST", rho="NIST") and "Monograph 177" in rox.source.citation
+    assert cryo.copper_sources(cryo.COPPER_ROXIE) == rox.sources
+    np.testing.assert_allclose(rox.k(Tin, 5.0), cryo.k_cu_nist(Tin, 100.0, 5.0), rtol=1e-13)
+    np.testing.assert_allclose(rox.rho(Tin, 5.0), cryo.rho_cu_nist(Tin, 100.0, 5.0), rtol=1e-13)
+    s_rox = Strand(lambda B, T: 2e9 + 0 * B, 0.825e-3, 1.95, rrr=100.0, sources=cryo.COPPER_ROXIE)
+    assert s_rox._fit("copper", "rho") is cryo.rho_cu_nist and s_rox._fit("copper", "k") is cryo.k_cu_nist
     # the enthalpy is the integral of the chosen cv (the table is built from it): 1e-3, the table's own accuracy
-    dh = reg.h(np.array([50.0])) - reg.h(np.array([20.0]))
+    dh = rox.h(np.array([50.0])) - rox.h(np.array([20.0]))
     Tq = np.linspace(20.0, 50.0, 3001)
     np.testing.assert_allclose(dh, np.sum(0.5 * (cryo.cv_cu_nist(Tq)[1:] + cryo.cv_cu_nist(Tq)[:-1]) * np.diff(Tq)), rtol=1e-3)
-    # the two coppers are apart by what the module's docstring says, no more: k within 2 %, rho within 0.5 %
-    own = thermal.Copper(100.0)
-    assert 0.002 < np.max(np.abs(reg.k(Tin) / own.k(Tin) - 1.0)) < 0.02
-    assert 0.002 < np.max(np.abs(reg.rho(Tin) / own.rho(Tin) - 1.0)) < 0.005
 
-    # one property named: the others stay the sheets'; a wrong name or property is refused
-    part = thermal.Copper(100.0, source=dict(k="NIST"))
-    assert part.sources == dict(cv="NIST-CLAMPED", k="NIST", rho="NIST-CONTINUED")
-    np.testing.assert_allclose(part.rho(Tin, 5.0), own.rho(Tin, 5.0), rtol=1e-13)
-    assert cryo.copper_sources(cryo.COPPER_OF_THE_SHEETS) == dict(cv="NIST-CLAMPED", k="NIST-RATIONAL", rho="NIST-CONTINUED")
+    # one property named: the others stay; a wrong name or property is refused
+    assert thermal.Copper(100.0, source=dict(rho="CUDI")).sources == dict(cv="NIST-CLAMPED", k="NIST-CLOSED-FORM", rho="CUDI")
     for bad in ("NIST-RATIONAL", dict(k="WIEDEMANN"), dict(density="NIST"), {("nbti", "cv"): "CUDI"}):
         with pytest.raises(KeyError):
             thermal.Copper(100.0, source=bad)
 
-    # outside RRR 50 to 500 the rational fit is held at its border while the resistivity follows the RRR (KNOWN_ISSUES
-    # 0.122.30): at RRR 20 and 4 K it is 2.5 times Wiedemann-Franz with that resistivity, where the closed form is on
-    # it to 1 % (residual resistance: L0 holds). The way round the trap is the source, so it is pinned here.
-    wf = 2.44e-8 * 4.0 / copper.rho_cu(4.0, 20.0)
-    assert 2.4 < thermal.Copper(20.0).k(4.0) / wf < 2.6
-    np.testing.assert_allclose(thermal.Copper(20.0, source=dict(k="NIST")).k(4.0), wf, rtol=0.01)
-
-    # the sheet laws: the resistivity by source, the default unchanged
+    # the sheet laws: the resistivity by source; with none it is copper.rho_cu, as it always was
     Bt, Bn, Te = np.array([0.0, 3.0]), np.array([0.0, 4.0]), np.array([20.0, 150.0])
     for src, f in ((None, copper.rho_cu), ("NIST", cryo.rho_cu_nist), ("CUDI", cryo.rho_cu_cudi)):
         ohm = sheet.OhmicT.copper(2e-5, 100.0, 20.0, source=src)
@@ -403,7 +421,3 @@ def test_the_copper_of_the_sheet_models_is_in_the_registry_under_its_own_names()
         assert ohm.source is f.source
         stab = sheet.Stabilised(lambda Bt, Bn, T: np.ones(np.shape(Bt)), 30.0, 2e-5, 100.0, 20.0, source=src)
         np.testing.assert_allclose(stab.aux(Bt, Bn, Te), 2e-5 / f(Te, 100.0, np.hypot(Bt, Bn)), rtol=1e-13)
-
-    # and a strand on the sheets' copper
-    strand = Strand(lambda B, T: 2e9 + 0 * B, 0.825e-3, 1.95, rrr=100.0, sources=cryo.COPPER_OF_THE_SHEETS)
-    assert strand._fit("copper", "rho") is copper.rho_cu and strand._fit("copper", "k") is cryo.k_cu_rational

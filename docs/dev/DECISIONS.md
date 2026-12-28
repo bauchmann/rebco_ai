@@ -1419,3 +1419,24 @@ NIST-RATIONAL, NIST-CONTINUED), and `thermal.Copper`, `OhmicT.copper` and `Stabi
 renamed or dropped, and **no default moves**: the sheets keep `copper.py`, the strands `NIST`, so no result
 changes. Left for the owning session: which copper a new conductor gets when it names none, and the one mixture
 law for `CableLaw` and `Layup` (dup. 37). No Ic fit is touched (D26).
+
+## D73 (2026-12-28): one default copper for tape and strand; the rational k warns outside its RRR
+
+The session that owns `materials/` found, on 0.122.30, that `thermal.Copper`'s conductivity (NIST's rational fit) is
+held at RRR 50 and 500 outside that range while its resistivity follows the RRR given: 320 W/(m K) at 4 K for
+RRR 20 where the closed form of Monograph 177 and L0 T / rho give 126. It put two questions to the owner: the
+default copper of a conductor that names no source (its recommendation: k from the closed form, rho continued to
+zero field, cv clamped), and a warning from the rational fit outside RRR 50 to 500. Owner: "yes to both questions".
+
+Built in 0.122.31: `cryo.DEFAULT` for copper is k `NIST-CLOSED-FORM` and rho `NIST-CONTINUED`, and the sheet side
+(`thermal.Copper`, `OhmicT.copper`, `Stabilised`) asks the registry as the strand side does. Results move by up to
+2 % (KNOWN_ISSUES 0.122.31); `COPPER_ROXIE` and `source=dict(k="NIST-RATIONAL")` give the old ones.
+
+Part of what was put to the owner: "ROXIE inputs keep ROXIE's fits". The reader did not set them (and did not read
+the QUENCH table's choice at all), so that is built with it: a conductor from a cable database carries the sources
+its quench material set selects, ROXIE's NIST copper without one (`Conductor.sources`), and the strand models take
+them unless the caller names others.
+
+**Not built: the heat capacity.** After the owner's answer both sessions found that the clamped cv is 1.85 times
+too high at 1.9 K and 2.3 % low at 400 K, where strands go, and now recommend `NIST` for both. The owner's yes was
+to the clamped one, so cv is left as it was on each side until the owner answers.

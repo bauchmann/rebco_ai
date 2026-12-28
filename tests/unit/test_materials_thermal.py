@@ -14,17 +14,18 @@ REF = json.loads((Path(__file__).parent / "data" / "materials_reference.json").r
 T = np.array(REF["T"])
 close = lambda a, b, rtol=1e-10: np.testing.assert_allclose(a, b, rtol=rtol)
 
+OLD_CU = dict(k="NIST-RATIONAL")  # the old code's copper: NIST's rational fit, the sheets' default until 0.122.31 (D73)
 LAWS = dict(
     Const=lambda: thermal.Const(k=3.0, cv=2.0e3),
     Debye3=lambda: thermal.Debye3(a=0.7, k=1.5),
-    Copper100=lambda: thermal.Copper(100.0),
-    Copper58=lambda: thermal.Copper(58.0),
+    Copper100=lambda: thermal.Copper(100.0, source=OLD_CU),
+    Copper58=lambda: thermal.Copper(58.0, source=OLD_CU),
     Hastelloy=thermal.Hastelloy,
     G10_normal=lambda: thermal.G10("normal"),
     G10_warp=lambda: thermal.G10("warp"),
     SS316=thermal.SS316,
     Kapton=thermal.Kapton,
-    Layup=lambda: thermal.Layup([(40e-6, thermal.Copper(58.0)), (60e-6, thermal.Hastelloy()), (25e-6, thermal.Kapton())]),
+    Layup=lambda: thermal.Layup([(40e-6, thermal.Copper(58.0, source=OLD_CU)), (60e-6, thermal.Hastelloy()), (25e-6, thermal.Kapton())]),
 )
 
 
@@ -39,7 +40,9 @@ def test_copper_functions_match_the_old_code():
         assert inside.any() or B == 0.0 or R < 60.0
     close(copper.cv_cu(T), REF["cv_cu"])
     for key, v in REF["k_cu_nist"].items():
-        close(copper.k_cu_nist(T, float(key)), v)
+        with warnings.catch_warnings():  # the reference has RRR 30 and 800, where the fit is held at 50 and 500 and warns since 0.122.31
+            warnings.simplefilter("ignore", MaterialRangeWarning)
+            close(copper.k_cu_nist(T, float(key)), v)
     close(thermal.cv_hastelloy(T), REF["cv_hast"])
 
 

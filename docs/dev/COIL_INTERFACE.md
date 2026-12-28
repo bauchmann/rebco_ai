@@ -1,0 +1,144 @@
+# The coil interface: a proposal to be agreed before any code
+
+**Status: proposal, 2026-12-28. Nothing of it is built.** The owner asked, after the conductor and the cable
+(`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
+did foresee in your data structures?" This note answers that and proposes the step. Section 4 has the questions;
+each comes with a recommendation, so "agreed" or a number with a correction is enough of an answer.
+
+The aim, as for the conductor: a model never asks what kind of coil it holds, and a new kind of coil is an
+addition beside the others.
+
+## 1. What the code has for a coil today (0.122.30)
+
+**The short answer: half.** The conductor objects were built so that a coil can hold them without knowing their
+kind, and the 2D geometry of a turn is independent of the conductor. But there is no coil object for 3D, no coil
+object for a REBCO winding in 2D, and the one `Coil` that exists is shaped by the ROXIE input and by round strands.
+
+| | 2D cross-section | Axisymmetric | 3D |
+|---|---|---|---|
+| Strands, Rutherford (LTS) | `coils.Coil`: turns, blocks, currents per block, a conductor per block; `strands()`, `harmonics`, `margins`, `dynamics` (`StrandDynamics`), `with_iron` -> `Magnet`. Read from a ROXIE file (`io.roxie.read_coil`) or built from `cos_theta_block`, `arc_layer` | not built | not built |
+| Tapes and tape cables (REBCO) | no object. Each case builds `Sheet`s and `groups` by hand: `benchmarks/hts14.py` (turn positions, lines per cable, "parallel" or "ins"), `benchmarks/psi_stack.py` | by hand, `Model2D(metric="axi")`; turn-to-turn contacts through `circuits.TurnLadder` with the turn's perimeter lumped | no object. `coils.windings.spiral_winding`, `racetrack_winding` return a mesh and the turn coordinate; each case adds the law, the contacts of the sheet with itself, the terminals and the heat model by hand: `benchmarks/pancake3d.py`, `racetrack_quench.py` |
+
+What is already independent of the kind of conductor, and so carries over as it is:
+
+- `coils.CableEnvelope` and `coils.Turn`: an insulated trapezoid placed in the plane with a group and a sign. Nothing
+  in them says strand or tape.
+- `coils.sheets_of(turns, n_layers, law=...)`: the turns as `Sheet`s. It is how `Magnet` gives a strand coil to
+  the iron, and it is what a tape coil needs with a tape's law.
+- The conductor's five answers (`critical`, `electric_field`, `magnetisation`, `heat`, `network`): `Coil.dynamics`
+  already asks `Rutherford.of(conductor).network(...)` and never looks inside.
+- `conductors.tape_cables.TapeCable(mesh, info, tape, roles, touching, contact)`: a mesh, what each region is, and
+  which regions touch through which resistance. **A pancake is this structure with one region touching itself one
+  turn further on**; today `pancake3d.build` writes that out by hand.
+- `circuits.Network`, `Winding`, `TurnLadder`: the connection of coils to a supply and of turns to each other.
+
+What is specific and would be in the way:
+
+- `Coil.n` is "strands across and along a block", `Coil.dynamics` builds a `StrandDynamics`, `Coil.margins` asks a
+  strand's critical surface. A block of REBCO cable has none of these.
+- `Coil` stores ROXIE's vocabulary (`lself`, `iron_options`, `quench`, `winding` with the LAYER table). That
+  belongs to the reader's result, not to every coil.
+- In 3D the description is a mesh generator's argument list. Nothing holds "this winding, of this conductor, with
+  this contact between turns, between these terminals", so a quench study and a loss study of the same pancake
+  each rebuild it.
+
+## 2. Proposal
+
+Three levels, each an object that the level above holds and does not look into:
+
+```
+conductor  (Tape, TapeCable, Strand, StrandCable)        what the current flows in      built (D70, D71)
+coil       (CrossSection in 2D; Winding in 3D)           where the turns put it,        this note
+                                                          and how the turns are joined
+magnet     (coils + iron + symmetry + circuit)           what the coils sit in          Magnet exists for 2D strands
+```
+
+### A coil, whatever its dimension, answers five things
+
+| Asked | Meaning | 2D today | 3D today |
+|---|---|---|---|
+| `turns()` | the placed conductors: where, which way the current goes, which circuit branch | `Coil.turns` | implicit in the turn coordinate `s` |
+| `sources(current)` | the coil as a prescribed current, for a field or for another coil's applied field | `Coil.strands()`, `line_field` | `em3d.derivatives.coil_sources` |
+| `model(**kw)` | the coil as unknown currents in its conductor: the conductor decides what that is (sheets for a tape, strand points for a strand) | `Coil.dynamics` (strands only) | `TapeCable.model()` for cables; by hand for windings |
+| `network()` | how the turns are joined: in series; and through contacts between neighbours where the conductor is not insulated | `groups`, `TurnLadder` by hand | `contacts=[...]`, `electrodes=[...]` by hand |
+| `heat()` | the conductor's heat laws on the coil's geometry, with the insulation between turns | `StrandQuench._heat_turns`; `quench.sheets2d` by hand | `quench.sheets3d` by hand |
+
+The coil asks its conductor for what depends on the conductor (`conductor.envelope`, `conductor.heat()`, and a new
+question, "what are you in a cross-section": lines of sheet for a tape or a tape cable, points for a strand cable).
+The model asks the coil. No `isinstance` on either border, as in D70.
+
+### 2D: `CrossSection`
+
+Today's `Coil`, without what is ROXIE's or the strand's: `turns` (list of `Turn`), `conductor` (per block: any of
+the four conductor objects), `current` (per block), `symmetry`, `metric` ("cartesian" or "axi"), `contact` (None:
+insulated turns in series; a resistivity or a callable of temperature: the turns form a `TurnLadder`, with the turn
+length that 2D has to be told). `io.roxie.read_coil` returns one plus a record of what the file said beyond it.
+`cos_theta_block`, `arc_layer` stay its builders; a block of stacked tapes (HTS14) and a pancake in r-z become two
+more.
+
+`model()` gives `StrandDynamics` for a strand cable and `Model2D` for a tape or tape cable, with `groups` and
+`images` filled in. `Coil.dynamics`, `margins`, `harmonics`, `with_iron` keep working: they are that object's
+methods, and `Coil` stays importable as its name for as long as old paths do (D68).
+
+### 3D: `Winding`
+
+A path, a conductor and the joints: `Winding(path, conductor, contact=None, terminals=...)`, where a path is what
+`spiral_winding` and `racetrack_winding` trace today (a centre line with the tape's normal, and the turn
+coordinate along it). `Pancake` and `Racetrack` are the two paths that exist; a layer-wound solenoid, a coil end of
+a cos-theta or block coil, and a canted winding are further paths, each added when a case asks (D7).
+
+It is built on the base that tape cables already have: the mesh comes from the path and the conductor (a `Tape`
+gives one sheet; a `TapeCable` gives its own cross-section carried along the path), `roles` and `touching` come
+from the path (which turn lies against which), `contact` is the turn-to-turn resistance. `model()`, `network()`,
+`images()`, `info()` are then `TapeCable`'s. Strand cables in 3D are sources only (bricks or lines) until a 3D
+strand model exists.
+
+`winding.cross_section(plane)` gives the `CrossSection` that the path defines in a plane (the straight part of a
+racetrack; r-z of a pancake), so that a 2D and a 3D model of the same coil come from one description. The reverse
+does not exist: a cross-section does not say how its ends are wound.
+
+### Magnet
+
+`Magnet(coils, iron=None, symmetry=None, circuit=None)`: today's 2D `Magnet` (a strand coil in nonlinear iron)
+extended to several coils of any conductor and to `Iron3D`. Its circuit is a `circuits.Network` whose `Winding`
+elements are the coils' terminals. It is where protection (`circuits.protection`) attaches.
+
+## 3. Order of building, once agreed
+
+Each step is a release with its test, and each leaves every existing result where it is (round-off, or a stated
+and tested difference).
+
+1. `CrossSection` as the base of `Coil`, with ROXIE's record moved to the reader's result. No behaviour changes:
+   the test is that every `Coil` test passes untouched.
+2. The conductor's sixth answer, "what are you in a cross-section", on `Tape`, `TapeCable`, `Strand`,
+   `StrandCable`; `CrossSection.model()` for tapes. Test: `benchmarks/hts14` and `psi_stack` built through it give
+   the same matrices as built by hand.
+3. `Winding`, `Pancake`, `Racetrack` on `TapeCable`'s base. Test: `benchmarks/pancake3d` and `racetrack_quench`
+   built through them give the same model (mesh, contacts, terminals) as built by hand.
+4. `contact=` on `CrossSection` (the turn ladder with the lumped perimeter), and `heat()` on both. Test: the
+   discharge of the no-insulation benchmark, and the two quench benchmarks.
+5. `winding.cross_section(plane)`, and `Magnet` for several coils and for 3D iron.
+6. The benchmarks lose their hand-built coils; `docs/user/COILS.md`, one section per kind of coil with a tested
+   example, as `CONDUCTORS.md`.
+
+Steps 1 to 3 are a few days each on the laptop. Steps 4 and 5 touch the quench models and want the cluster for
+their reference runs.
+
+## 4. Questions for the owner
+
+1. **Two descriptions, `CrossSection` (2D) and `Winding` (3D), linked by `winding.cross_section(plane)`?**
+   Recommended. The alternative, one coil object that is always a 3D path, would force every 2D study (a ROXIE
+   cross-section, a cos-theta design) to invent ends it does not have.
+2. **Does a coil carry its turn-to-turn contact, as a cable carries the contact between its tapes?** Recommended:
+   yes, `contact=`, None for insulated. It is a property of how the coil was wound.
+3. **Iron and symmetry belong to the magnet, not to the coil?** Recommended, as `Magnet` has it today: the same
+   coil then goes into different yokes.
+4. **The name `Coil` stays for the 2D object?** Recommended: `Coil` remains importable and means the
+   cross-section; `Winding` is the 3D one. Renaming `Coil` would touch every study that reads a ROXIE file.
+5. **Which coil first in 3D: the pancake and the racetrack that exist as benchmarks?** Recommended. Coil ends of
+   cos-theta and block coils (ROXIE's 3D geometry) and canted windings are paths that nothing in the package
+   traces yet; they wait for a case (D7). Say so if one of them is the next case.
+6. **A strand cable in 3D stays a source (prescribed current) for now?** Recommended: a 3D strand model is a
+   formulation step of its own.
+7. **Is "what are you in a cross-section" acceptable as a sixth answer of every conductor?** It is the one change
+   to D70's five. The alternative is that the coil asks the conductor's type, which D70 ruled out for the models.

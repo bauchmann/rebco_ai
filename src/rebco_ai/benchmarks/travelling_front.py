@@ -39,7 +39,7 @@ def stage_builder(L=0.2, n_base=50, nx=2, Ic=400.0, T0=20.0, Tc=30.0, n=30.0, t_
     to ``Model3D``. The stage's coordinate (``along``, ``u``) is the length along the tape in metres."""
     grid = np.linspace(0.0, L, n_base + 1)
     mid = 0.5 * (grid[1:] + grid[:-1])
-    tape = HM.Copper(RRR)
+    tape = HM.Copper(RRR, source=dict(k="NIST-RATIONAL"))  # the copper the benchmark was confirmed with (the sheets' default until 0.122.31)
 
     def build(windows=()):
         cut = np.ones(n_base, np.int64)

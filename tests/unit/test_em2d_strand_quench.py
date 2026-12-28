@@ -5,11 +5,12 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from rebco_ai.circuits import Network, R, Winding
 from rebco_ai.io.roxie import read_coil
 from rebco_ai.materials import cryo
-from rebco_ai.quench.strands import CableLaw, StrandQuench, current_sharing, miits
+from rebco_ai.quench.strands import CableLaw, StrandQuench, current_sharing, miits, named_sources
 from rebco_ai.thermal.fem import Block, HeatModel
 
 DATA = Path(__file__).parent / "data" / "roxie"
@@ -69,10 +70,15 @@ def test_a_coil_that_quenches_on_its_crowbar():
         warnings.simplefilter("ignore")
         coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
     I0, length = 8000.0, 1.0
+    sd0 = coil.dynamics(Network([Winding("magnet", "a", "0", I0), R("crowbar", "0", "a", 1e-5)]), length=length, strands=(1, 6))
+    own = StrandQuench(sd0, n_layer=3, sources={})  # the package's copper, asked for
+    assert own.rho is cryo.fit("copper", "rho") is not cryo.rho_cu_nist and own.strands[0]._fit("copper", "k") is cryo.k_cu_closed
 
     def run(n):
         sd = coil.dynamics(Network([Winding("magnet", "a", "0", I0), R("crowbar", "0", "a", 1e-5)]), length=length, strands=(1, 6))
         q = StrandQuench(sd, n_layer=3)
+        # a coil from a ROXIE file is computed with ROXIE's copper unless the caller names another (0.122.31)
+        assert q.sources == cryo.COPPER_ROXIE and q.rho is cryo.rho_cu_nist and q.strands[0]._fit("copper", "k") is cryo.k_cu_nist
         out = q.run(np.r_[0, np.geomspace(1e-4, 0.6, n)], hot={k: 15.0 for k in range(q.nc)})
         W = lambda o: 0.5 * length * float(o["Iw"] @ sd.linkage(o))
         s = out[-1]
@@ -213,7 +219,7 @@ def test_a_copper_winding_beside_the_coil():
     s = out[-1]
     assert [f.name for f in q.interfaces] == ["turn to turn, CONA", "turn to turn, wire", "block to block"]
     m = np.isin(sd.turn, idx)
-    rho = cryo.fit("copper", "rho")(s["T"][sd.turn[m]], 80.0, np.hypot(*s["B"][m].T))
+    rho = q.rho(s["T"][sd.turn[m]], 80.0, np.hypot(*s["B"][m].T))
     assert s["R_quench"][0] == 0.0 and abs(s["R_quench"][1] / (length * rho.sum() / 2e-6) - 1) < 1e-9
     L = np.array([[sd.weights[i] @ sd.units[j][1] for j in range(2)] for i in range(2)])
     Im, Ie = (np.array([o["Iw"][k] for o in out]) for k in (0, 1))
@@ -276,6 +282,21 @@ def test_the_conductor_answers_for_the_current_sharing_field():
         cond = [coil.conductor[t.group] for t in sd.turns]
         Ip, Tp = I[q.winding] * q.share, T[q.cable]
         Ic = np.array([max(cond[k].jc(max(b, 1e-3), t), 0.0) * cond[k].area_sc for k, b, t in zip(q.cable, B, Tp)]) * q.share
-        Er, _ = current_sharing(Ip, Ic, cryo.fit("copper", "rho")(Tp, q.rrr_c[q.cable], B), q.A_cu[q.cable] * q.share, n)
+        Er, _ = current_sharing(Ip, Ic, q.rho(Tp, q.rrr_c[q.cable], B), q.A_cu[q.cable] * q.share, n)
         assert np.array_equal(Ia, np.abs(Ip)) and np.allclose(E, Er, rtol=1e-9 if n else 1e-12, atol=1e-18)
         assert (E > 0).sum() > 0.2 * sd.N and (E == 0).sum() > 0 or n is not None  # some points share, some do not (sharp law)
+
+
+def test_the_fits_that_a_coils_conductors_name_are_joined():
+    """A coil from a ROXIE file is computed with the fits its conductors name (0.122.31). A hybrid coil has an Nb3Sn
+    and an Nb-Ti quench set on the same copper: the two differ only in which superconductor they name, and the model
+    takes the union. A winding added by hand names nothing and follows. Two different sources for the same copper
+    property are refused: the model has one resistivity."""
+    from types import SimpleNamespace as C
+
+    cu = dict(cryo.COPPER_ROXIE)
+    a, b = C(sources={**cu, ("nb3sn", "cv"): "MATPRO"}), C(sources={**cu, ("nbti", "cv"): "CUDI"})
+    assert named_sources([a, b, C(sources=None), C()]) == {**cu, ("nb3sn", "cv"): "MATPRO", ("nbti", "cv"): "CUDI"}
+    assert named_sources([C(sources=None)]) == {} and named_sources([]) == {}
+    with pytest.raises(ValueError, match=r"two fits for \('copper', 'rho'\)"):
+        named_sources([a, C(sources={**cu, ("copper", "rho"): "CUDI"})])

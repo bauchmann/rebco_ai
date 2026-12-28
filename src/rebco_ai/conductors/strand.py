@@ -250,7 +250,11 @@ class Strand:
 
     @classmethod
     def of(cls, conductor, rrr=100.0, **kw):
-        """The strand of a ``conductors.rutherford.Conductor`` (one row of ROXIE's conductor table)."""
+        """The strand of a ``conductors.rutherford.Conductor`` (one row of ROXIE's conductor table), with the
+        material fits the conductor names (``conductor.sources``: ROXIE's, for one read from a ROXIE file) unless
+        ``sources=`` is given here."""
+        if kw.get("sources") is None:
+            kw["sources"] = getattr(conductor, "sources", None)
         return cls(conductor.jc, conductor.strand_diameter, conductor.cu_sc, conductor.filament_diameter, rrr=conductor.rrr or rrr, T=conductor.T, name=conductor.name, **kw)
 
     @property

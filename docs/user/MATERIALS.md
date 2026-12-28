@@ -34,11 +34,13 @@ tape.k(20.0, B=5.0), tape.k_perp(20.0), tape.cv(20.0), tape.h(20.0)
 law.info()        # source, validity range and parameters, as the run report prints them
 ```
 
-**Two coppers.** `thermal.Copper(RRR)` and the sheet laws take the copper fits of `materials/copper.py`; the strand
-models take the registry's `NIST` (ROXIE's form, `materials.cryo`). They differ by up to 1.2 % in k at RRR 100 and
-0.4 % in rho above 77 K. For a tape and a strand on one copper, name the source on one side:
-`thermal.Copper(RRR, source="NIST")` and `Stabilised(..., source="NIST")`, or
-`Strand(..., sources=cryo.COPPER_OF_THE_SHEETS)`.
+**One copper.** A tape and a strand that name no source stand on the same copper (since 0.122.31): thermal
+conductivity from the closed form of NIST Monograph 177, which follows any RRR, and a resistivity whose
+magnetoresistance goes to zero with the field (`cryo.DEFAULT`). Other sources by name:
+`thermal.Copper(RRR, source="NIST")`, `Stabilised(..., source="CUDI")`, `Strand(..., sources=cryo.COPPER_ROXIE)`.
+A coil read from a ROXIE file keeps the fits its cable database selects (ROXIE's NIST copper if it selects
+none); the sheets' conductivity before 0.122.31 is `source=dict(k="NIST-RATIONAL")` (KNOWN_ISSUES 0.122.31 has
+what moved).
 
 Angles: the sheet laws take the field as components, `Bt` in the sheet plane and `Bn` along its normal (the
 c-axis). `SenatoreFit.sigma_c` takes the angle from the tape normal; `SenatoreFit.ic` the signed angle with the

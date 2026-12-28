@@ -53,11 +53,41 @@ def _law(row, degradation, path):
     return NbTi(c[0] * (1.0 - degradation), C0=c[5], alpha=c[2], beta=c[3], gamma=c[4], Bc20=c[6], Tc0=c[1], source=src)
 
 
+def _quench_sources(path):
+    """{conductor name: {(material, property): source}} from the QUENCH table of a .cadata file: the fits of copper
+    (CuHeatCapa, CuThermCond, CuElecRes) and of the superconductor's heat capacity (SCHeatCapa) that the conductor's
+    quench material set selects (``cryo.ROXIE_OPTIONS``). A conductor that names no set, or a file without the
+    table, gets ROXIE's NIST copper (``cryo.COPPER_ROXIE``): a ROXIE input is computed with ROXIE's fits, which are
+    not the package's defaults since 0.122.31. The insulation and filling options are not read: they choose the
+    material, which the quench model takes from its own arguments."""
+    from roxieapi.input.parser import read_bottom_header_table
+
+    from ..materials import cryo
+
+    cond = read_bottom_header_table(str(path), keyword="CONDUCTOR")
+    col = [c for c in cond.columns if str(c).lower().startswith("quench")]
+    try:
+        sets = {str(r["Name"]): r for r in read_bottom_header_table(str(path), keyword="QUENCH").to_dict("records")}
+    except (IndexError, KeyError, ValueError):
+        sets = {}
+    out = {}
+    for r in cond.to_dict("records"):
+        src, q = dict(cryo.COPPER_ROXIE), sets.get(str(r[col[0]])) if col else None
+        if q is not None:
+            for column in ("CuHeatCapa", "CuThermCond", "CuElecRes", "SCHeatCapa"):
+                material, prop, source = cryo.ROXIE_OPTIONS[column][int(q[column])]
+                src[material, prop] = source
+        out[str(r["Name"])] = src
+    return out
+
+
 def read_cadata(path, names=None, jc_data="not stated", correction=None):
     """The conductors of a .cadata file, {name: Conductor}; names: only these (a fit that cannot be read raises).
     jc_data: "raw" or "self_field_corrected", how the data behind the fits were treated (the file does not say), and
-    correction the rule, in the names of ``coils.Coil.margins``."""
+    correction the rule, in the names of ``coils.Coil.margins``. Each conductor carries the material fits its quench
+    material set selects (``Conductor.sources``; ROXIE's NIST copper where it names none)."""
     t = {k: _table(path, k) for k in ("CONDUCTOR", "CABLE", "STRAND", "FILAMENT", "INSUL", "REMFIT")}
+    sources = _quench_sources(path)
     out = {}
     for name in t["CONDUCTOR"] if names is None else names:
         if name not in t["CONDUCTOR"]:
@@ -71,7 +101,8 @@ def read_cadata(path, names=None, jc_data="not stated", correction=None):
         out[name] = Conductor(
             name, CableEnvelope(1e-3 * cab[2], 1e-3 * cab[3], 1e-3 * cab[4], ins_width=1e-3 * ins[2], ins_thick=1e-3 * ins[3]),
             int(cab[5]), 1e-3 * strand[2], float(strand[3]), 1e-6 * fil[2], T=float(row[-2]),
-            jc=_law(t["REMFIT"][fit], deg, path).treated(jc_data, correction) if fit in t["REMFIT"] else None, degradation=deg)  # fmt: skip
+            jc=_law(t["REMFIT"][fit], deg, path).treated(jc_data, correction) if fit in t["REMFIT"] else None, degradation=deg,
+            sources=sources[name])  # fmt: skip
     return out
 
 
