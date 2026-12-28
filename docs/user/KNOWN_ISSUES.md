@@ -6,6 +6,9 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## 0.122.10 (Newton: one line search; the two cut rules as a switch; the conductor interface proposed)
 
+- **`VolumeModel` without `compress=`: about twice as fast, same results.** Each step's matrix is factorised by
+  Cholesky in place of LU: 176 s against 374 s for a ball of 9105 unknowns in a field ramp, 12.9 s against 23.2 s at
+  3238, the dissipated energy equal to twelve digits.
 - **No result changes.** The seven Newton loops share one backtracking line search
   (`rebco_ai.linalg.linesearch.backtrack`); the record of solves of 259 tests is unchanged.
 - **New switch `cut_rule` on `Model2D` and `Model3D`** ("share", the 2D default, or "carried", the 3D default): how a

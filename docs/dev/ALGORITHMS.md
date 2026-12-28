@@ -718,3 +718,20 @@ node first in the iron's), so one of each changes which blocks are compressed an
 change at the level of the ACA tolerance with a cost that only production sizes show (the parent repository's
 notes: a noise floor under a kernel sent an ACA to kmax = 96 on a block of rank 4), and is measured on the
 cluster, not on the unit tests.
+
+### 0.122.10: the kept dense factorisations and `DenseFactor` (dup. 8, 12): one adopted, one tried and left
+
+**`VolumeModel` without `compress=`: Cholesky.** The matrix c L + R of a time step is symmetric positive definite
+and was factorised by LU. Through `DenseFactor(spd=True)` it is a Cholesky factorisation, which falls back to LU
+where it finds the matrix is not definite. The conducting ball in a field ramp, rtol 1e-4 (one factorisation per
+step, since c changes with the step): 3238 unknowns 12.9 s against 23.2 s, 9105 unknowns 176 s against 374 s,
+the same 159 and 154 steps, Q equal to twelve digits.
+
+**`Model3D`'s dense Krylov path: LAPACK's LU stays, `DenseFactor` is slower there.** `DenseFactor` forms the
+explicit inverse once a factor has served more than four solves: one more factorisation's work, repaid where a
+preconditioner serves hundreds of solves (the near fields: 0.7 ms a solve against 4.5 ms at n = 3047). The dense
+3D LU serves about 28 solves before it is replaced. Strip of 3337 unknowns, ramp and back: 32.5 s against 26.8 s
+with the same 83 factorisations and 2367 iterations; at 1645 unknowns 4.1 s against 4.0 s. So "the dense
+factorisations go through `DenseFactor`" is not a rule: it holds where the factor is used often or is symmetric
+positive definite. The one-off solves (`np.linalg.solve` in the frequency domain, the striated sheet's Jacobian,
+the 3 x 3 borders) stay as they are.

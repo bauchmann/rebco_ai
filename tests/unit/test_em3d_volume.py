@@ -219,6 +219,7 @@ def test_time_stepping_against_the_exact_modal_solution(path, tmp_path):
         assert [r["t"] for r in out] == pytest.approx([1e-3, 5e-3, 20e-3], rel=1e-12)
         assert max(np.abs(r["x"] - exact(r["t"])).max() for r in out) < bound * scale
         assert m.stats.get("gmres_failures", 0) == 0
+        assert path != "dense" or m._lu[1].kind == "cholesky"  # c L + R is positive definite (0.122.10: LU until then)
         steps[(scheme, rtol)] = m.stats["steps"]
         # the books: dissipated energy against the exact one, the magnetic energy from the step's own L x
         xe = exact(20e-3)

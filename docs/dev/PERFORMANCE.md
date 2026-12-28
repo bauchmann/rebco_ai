@@ -1856,6 +1856,11 @@ machine, which is not a measurement.
 **0.122.10** (one line search; the cut rules as a switch). No arithmetic changed: the sixteen test files that use
 the seven Newton loops take the same solves (259 tests, the record of every GMRES call compared). The two cut rules
 on the 25 quench tests: equal Newton iterations in every test under either rule, in both models.
+The dense volume conductor factorises by Cholesky (`DenseFactor(spd=True)`): a conducting ball in a field ramp at rtol
+1e-4, one factorisation per step, 3238 unknowns 12.9 s against 23.2 s (159 steps), 9105 unknowns 176 s against 374 s
+(154 steps), on the Mac with two test suites running beside it. Tried and not adopted: `DenseFactor` for the dense 3D
+sheet solve's kept LU, 32.5 s against 26.8 s at 3337 unknowns (its explicit inverse does not pay at 28 solves per
+factorisation).
 
 **0.122.9** (stepping, first part). No solver's arithmetic is changed, so no run is slower or faster per step.
 What moves is the number of steps where a rule changed: the strands' adaptive run takes 350 steps where it took

@@ -33,7 +33,7 @@ import scipy.sparse.linalg as spla
 from scipy.spatial import cKDTree
 
 from ..kernels import tet3d
-from ..linalg.factor import factorize, splu, splu_symmetric
+from ..linalg.factor import DenseFactor, factorize, splu, splu_symmetric
 from ..linalg.harmonic import harmonic_solve
 from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import LTEController, bdf2_weights, bdf3_weights
@@ -675,13 +675,11 @@ class VolumeModel:
         ``refactor`` (3) either way (``linalg.precond``; there is no rule on iterations, and a failure warns)."""
         if not self.compressed:
             if self._lu is None or self._lu[0] != c:
-                import scipy.linalg as sl
-
-                self._lu = (c, sl.lu_factor(c * self.L + self.R.toarray(), check_finite=False))
+                # c L + R is symmetric positive definite: Cholesky, half the work of the LU it was until 0.122.10
+                # (``DenseFactor`` falls back to LU where the factorisation finds it is not)
+                self._lu = (c, DenseFactor(c * self.L + self.R.toarray(), spd=True))
                 self.stats["factorisations"] += 1
-            import scipy.linalg as sl
-
-            return sl.lu_solve(self._lu[1], rhs, check_finite=False)
+            return self._lu[1].solve(rhs)
         from ..linalg.gmres import fgmres
 
         def build():

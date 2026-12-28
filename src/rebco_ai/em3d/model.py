@@ -1589,6 +1589,9 @@ class Model3D:
 
         def factor():
             self.stats["factorisations"] += 1
+            # LAPACK's LU as it is, not ``linalg.factor.DenseFactor``: tried in 0.122.11 and slower. That class forms
+            # the explicit inverse after four solves, which pays for a preconditioner that serves hundreds; this one
+            # serves about 28 before it is replaced (3337 unknowns: 32.5 s against 26.8 s, the same solves).
             return sla.lu_factor(self.M / dt + J.toarray(), check_finite=False), 0.0, 0.0
 
         direct = lambda lu: sla.lu_solve(lu, rhs, check_finite=False)
