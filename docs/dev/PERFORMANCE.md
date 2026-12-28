@@ -1853,6 +1853,8 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.19** (temperature as an argument of the strand model's step). The same values reach the same functions: the 32 strand unit tests take 124 s as before.
+
 **0.122.18** (the cable's own network). Where the numbers come from changed, not the numbers: identical states, nothing to time.
 
 **0.122.17** (the strand quench models ask `Strand`). The 22 strand quench unit tests: 121 s before and after on the Mac (the field is evaluated per conductor as it was per critical-current law).

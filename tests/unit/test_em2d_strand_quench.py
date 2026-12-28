@@ -129,6 +129,7 @@ def test_temperature_in_the_magnetisation_and_quench_back():
         coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
     sd = coil.dynamics(Network([Winding("magnet", "a", "0", 3000.0), R("dump", "0", "a", 0.05)]), length=1.0, strands=(1, 6), pc=True, filament_twist=0.018)
     assert sd._tau_T and sd.T_points.shape == (sd.N,)
+    T_own, T_law = sd.T_points.copy(), np.array(sd.pc.T, float).copy()
     q = StrandQuench(sd, n_value=30, heaters=[dict(turns=[2, 3, 4, 5, 6], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385, t_fire=0.0)])
     out = q.run(np.r_[0, np.geomspace(1e-4, 0.05, 24)])
     hot, cold = int(np.flatnonzero(q.cable == 4)[2]), int(np.flatnonzero(q.cable == 40)[2])
@@ -139,7 +140,10 @@ def test_temperature_in_the_magnetisation_and_quench_back():
     s = out[-1]
     assert s["T"][40] > 9.0 and s["T"][4] > s["T"][40] and s["Iw"][0] < 0.2 * 3000.0  # 4.2 K at the start: warmed without a heater
     assert max(o["P_if"][cold] for o in out) > 1.0  # W/m per point, the loss that did it
-    assert np.allclose(sd.T_points, s["T"][q.cable]) or np.abs(sd.T_points - s["T"][q.cable]).max() < 1e-3 * s["T"].max()
+    # The quench model hands its temperatures to the field step as an argument (0.122.19; D70, question 3). Until
+    # then it overwrote the strand model's ``T_points`` and the magnetisation law's ``T``, and this line checked that
+    # they held the last iteration's guess. They are the conductors' own temperature, before and after.
+    assert np.array_equal(sd.T_points, T_own) and np.array_equal(np.array(sd.pc.T, float), T_law) and sd._T_now is None
 
 
 def test_detection_validation_and_protection():

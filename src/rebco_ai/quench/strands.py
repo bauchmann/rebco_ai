@@ -318,10 +318,9 @@ class StrandQuench:
         em0 = {k: v for k, v in st.items() if k not in ("Tn", "T", "T_max", "P_joule", "R_quench", "H", "heat_prev", "E_heaters", "T_heaters")}
         for _ in range(self.max_iter):
             sd.winding_R = lambda t, I, T=T, Bm=Bm: self.resistance(np.asarray(I, float), T, Bm)
-            sd.T_points = T[self.cable]  # the interfilament time constant's copper, where it was given as tau(|B|, T)
-            if sd.pc is not None:  # and the filaments' critical current
-                sd.pc.T = T[self.cable]
-            em = sd.step(em0, t1, order)
+            # the points' temperatures as an argument: for the interfilament time constant's copper, where it was
+            # given as tau(|B|, T), and for the filaments' critical current (attributes overwritten here until 0.122.18)
+            em = sd.step(em0, t1, order, T=T[self.cable])
             Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
             Iw = np.asarray(em["Iw"], float)
             loss = np.bincount(self.cable, weights=em["P_if"], minlength=nc)  # the coupling currents' heat: per point,

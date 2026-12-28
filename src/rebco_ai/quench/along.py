@@ -285,10 +285,7 @@ class QuenchAlong(StrandQuench):
         for _ in range(self.max_iter):
             sd.winding_R = lambda t, I, quad=quad, Bm=Bm: self._R(I, quad, Bm)
             Tm0 = np.bincount(tw, weights=Tmean, minlength=n0) / self._copies  # a modelled turn sees the mean of its copies
-            sd.T_points = Tm0[self.cable]
-            if sd.pc is not None:
-                sd.pc.T = Tm0[self.cable]
-            em = sd.step(em0, t1, order)
+            em = sd.step(em0, t1, order, T=Tm0[self.cable])
             Bm = np.hypot(em["B"][:, 0], em["B"][:, 1])
             loss = np.bincount(self.cable, weights=em["P_if"], minlength=n0)
             for c, (ix, _) in enumerate(sd.cables):

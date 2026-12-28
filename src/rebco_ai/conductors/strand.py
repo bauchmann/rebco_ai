@@ -182,24 +182,26 @@ class FilamentMagnetisation:
         self._area = np.broadcast_to(np.asarray(self.sc_area, float), N).copy()
         return dict(H=np.zeros((N, LMAX)), L=np.zeros(N, np.int64), xi=np.zeros(N), virgin=np.ones(N, np.bool_))
 
-    def _F(self, Bm):
+    def _F(self, Bm, T=None):
         b = np.maximum(Bm, B_FLOOR)
-        return np.maximum(np.asarray(self.jc(b, self.T), float), 1.0) * np.sqrt(b)  # 1 A/m^2: no superconductor left, no moment
+        return np.maximum(np.asarray(self.jc(b, self.T if T is None else T), float), 1.0) * np.sqrt(b)  # 1 A/m^2: no superconductor left, no moment
 
-    def _M(self, Bm, st, commit=False):
-        return _evaluate(st["H"], st["L"], st["xi"], st["virgin"], np.ascontiguousarray(Bm), self._F(Bm), self._r, self._qmax, commit) / MU0
+    def _M(self, Bm, st, commit=False, T=None):
+        return _evaluate(st["H"], st["L"], st["xi"], st["virgin"], np.ascontiguousarray(Bm), self._F(Bm, T), self._r, self._qmax, commit) / MU0
 
-    def magnetisation(self, Bmod, state):
-        """M (A/m) of the filaments along the field, at the field moduli Bmod, the history that of ``state``."""
-        return self._M(np.asarray(Bmod, float), state)
+    def magnetisation(self, Bmod, state, T=None):
+        """M (A/m) of the filaments along the field, at the field moduli Bmod, the history that of ``state``.
+        T (here and in ``moment`` and ``commit``): the temperature (K, one value or (N,)) as an argument (0.122.19,
+        DECISIONS D70 question 3); None is the law's own ``T``, which a quench model had to overwrite until then."""
+        return self._M(np.asarray(Bmod, float), state, T=T)
 
-    def moment(self, B, state):
+    def moment(self, B, state, T=None):
         """m (N, 2) in A m and dm/dB (N, 2, 2) at the fields B (N, 2) in T, the history that of ``state`` (unchanged)."""
         Bm = np.hypot(B[:, 0], B[:, 1])
         e = B / np.maximum(Bm, 1e-300)[:, None]
         h = 1e-6 * np.maximum(Bm, 1e-2)
         lo = np.maximum(Bm - h, 0.0)
-        M0, Mp, Mm = self._M(Bm, state), self._M(Bm + h, state), self._M(lo, state)
+        M0, Mp, Mm = self._M(Bm, state, T=T), self._M(Bm + h, state, T=T), self._M(lo, state, T=T)
         # M(|B|) has a kink at the field of the last accepted state, where a reversal would begin: a difference across it
         # is the slope of neither side and lets Newton cycle. Each side gets its own slope.
         top = np.where(state["L"] > 0, state["H"][np.arange(len(Bm)), np.maximum(state["L"] - 1, 0)], 0.0)
@@ -210,10 +212,10 @@ class FilamentMagnetisation:
         D = self._area[:, None, None] * (dM[:, None, None] * ee + turn[:, None, None] * (np.eye(2)[None] - ee))
         return (self._area * M0)[:, None] * e, D
 
-    def commit(self, B, state):
+    def commit(self, B, state, T=None):
         """The state after the field B (N, 2) has been accepted."""
         new = dict(H=state["H"].copy(), L=state["L"].copy(), xi=state["xi"].copy(), virgin=state["virgin"].copy())
-        self._M(np.hypot(B[:, 0], B[:, 1]), new, commit=True)
+        self._M(np.hypot(B[:, 0], B[:, 1]), new, commit=True, T=T)
         return new
 
 

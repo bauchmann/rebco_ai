@@ -109,6 +109,10 @@ conductor (answers 1 and 2 only), so no user script breaks on the day the interf
    holds a `Strand` (today the row of the conductor table is both), and the tape cables as objects with their
    contact resistance.
 4. Temperature as an argument everywhere; `sd.T_points` and `pc.T` go.
+   **0.122.19:** `StrandDynamics.step(..., T=)` and `FilamentMagnetisation.moment / commit(..., T=)`; the quench
+   models pass their temperatures and overwrite nothing. `T_points` and the law's `T` stay as the operating
+   temperature of a run without a thermal model (the default of the argument), so they have not gone, but nothing
+   mutates them.
 5. Then package 5 (one coupling of field and heat, one coupling of a network) on top.
 
 Each is a release with the reference tests; 1 to 3 move no result, 4 none beyond rounding.

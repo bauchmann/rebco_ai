@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.19 (conductor interface: temperature is an argument on the strand side too)
+
+- **`StrandDynamics.step(st, t1, order, T=None)`** takes the points' temperatures (K, one per point), and
+  `FilamentMagnetisation.moment`, `magnetisation` and `commit` take `T=None`. The quench models pass their
+  temperatures this way. Until 0.122.18 they overwrote `sd.T_points` and `sd.pc.T` before every field step.
+- **If a script of yours read `sd.T_points` or `sd.pc.T` after a quench run to get the temperatures: they are the
+  conductors' operating temperature now, before and after.** The run's temperatures are in its states (`out[k]["T"]`,
+  per cable; `q.cable` maps points to cables). Results of the runs themselves are unchanged.
+- A magnetisation law of your own with `moment(B, state)` and `commit(B, state)` keeps working in a run without a
+  thermal model; in a quench run it is now called with a third argument, the temperatures.
+
 ## 0.122.18 (conductor interface: a cable holds its own twist pitch, Rc and Ra)
 
 - **`coil = coil.with_cable(twist_pitch=0.1, Rc=50e-6, Ra=10e-6)`** (for all blocks, or `blocks=[...]`) stores the

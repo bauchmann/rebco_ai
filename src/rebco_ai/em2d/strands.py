@@ -534,10 +534,12 @@ class StrandDynamics:
         N = self.N = ops.N
         self.area = np.broadcast_to(np.pi * ops.radius**2 if area is None else np.asarray(area, float), N).copy()
         self.tau = tau if (tau is not None and (callable(tau) or np.any(np.asarray(tau) > 0))) else None
-        # a time constant given as tau(|B|, T) follows the points' temperatures ``T_points`` (K, (N,)), which a thermal
-        # model sets between its iterations; tau(|B|) does not
+        # a time constant given as tau(|B|, T) follows the points' temperatures; tau(|B|) does not. ``T_points`` (K,
+        # (N,)) is the temperature of a run without a thermal model (the conductors' own). A thermal model gives its
+        # temperatures to ``step(..., T=)`` (0.122.19; DECISIONS D70, question 3): until then it overwrote ``T_points``
+        # and the magnetisation law's ``T`` before every field step, and whoever read them later got the last guess.
         self._tau_T = callable(self.tau) and len(inspect.signature(self.tau).parameters) >= 2
-        self.T_points = None
+        self.T_points, self._T_now = None, None
         self.weights = None if weights is None else np.asarray(weights, float)
         self._sf = MU0 / (2.0 * self.area)  # own field per unit moment of the strands' magnetisation: mu0 M / 2
         self._sc = np.zeros(N) if cell_area is None else MU0 / np.broadcast_to(np.asarray(cell_area, float), N)
@@ -579,7 +581,8 @@ class StrandDynamics:
             return 2.0 * np.broadcast_to(np.asarray(self.tau, float), self.N) * self.area / MU0, np.zeros(self.N)
         h = 1e-6 * np.maximum(Bmag, 1e-3)
         lo = np.maximum(Bmag - h, 0.0)
-        tau = (lambda b: self.tau(b, self.T_points)) if self._tau_T else self.tau  # with the points' temperatures where it takes them
+        Tp = self.T_points if self._T_now is None else self._T_now
+        tau = (lambda b: self.tau(b, Tp)) if self._tau_T else self.tau  # with the points' temperatures where it takes them
         t0, t1, t2 = (np.asarray(tau(b), float) for b in (Bmag, Bmag + h, lo))
         return 2.0 * t0 * self.area / MU0, 2.0 * (t1 - t2) / (Bmag + h - lo) * self.area / MU0
 
@@ -595,7 +598,7 @@ class StrandDynamics:
             D = D - dk[:, None, None] * dB[:, :, None] * (B / np.maximum(Bmag, 1e-300)[:, None])[:, None, :]
         m_pc = np.zeros_like(B)
         if self.pc is not None:
-            m_pc, Dpc = self.pc.moment(B, pc_state)
+            m_pc, Dpc = self.pc.moment(B, pc_state) if self._T_now is None else self.pc.moment(B, pc_state, self._T_now)
             D = D + Dpc
         m_is, i, P_is = np.zeros_like(B), np.zeros(self.N), np.zeros(len(self.cables))
         for c, (ix, Tl) in enumerate(self.cables):
@@ -907,7 +910,18 @@ class StrandDynamics:
         new.update(pc=st["pc"] if self.pc is None else self.pc.commit(new["B"], st["pc"]), prev=None, E_if=0.0, E_is=0.0, E_pc=0.0)
         return new
 
-    def step(self, st, t1, order=1):
+    def step(self, st, t1, order=1, T=None):
+        """``_step`` at the points' temperatures T (K, (N,)): for the interfilament time constant where it was given
+        as tau(|B|, T), and for the filaments' critical current. None: ``T_points`` and the magnetisation law's own."""
+        if T is None:
+            return self._step(st, t1, order)
+        keep, self._T_now = self._T_now, np.asarray(T, float)
+        try:
+            return self._step(st, t1, order)
+        finally:
+            self._T_now = keep
+
+    def _step(self, st, t1, order=1):
         """The state at t1 from ``st``: one implicit Euler step, or (order=2) a variable-step BDF2 step where the state
         has one behind it (the first step of a run, and the first after ``restart``, is implicit Euler)."""
         dt = float(t1) - st["t"]
@@ -927,7 +941,8 @@ class StrandDynamics:
             new["net"] = copy.deepcopy(self.net.state)
         else:
             new = self._solve(st, t1, sch)
-        new.update(pc=None if self.pc is None else self.pc.commit(new["B"], st["pc"]), prev=(st["B"], st["A"], dt, st["f"]),
+        commit = (lambda B, h: self.pc.commit(B, h)) if self._T_now is None else (lambda B, h: self.pc.commit(B, h, self._T_now))
+        new.update(pc=None if self.pc is None else commit(new["B"], st["pc"]), prev=(st["B"], st["A"], dt, st["f"]),
                    E_if=st["E_if"] + 0.5 * dt * (st["P_if"].sum() + new["P_if"].sum()), E_is=st["E_is"] + 0.5 * dt * (st["P_is"].sum() + new["P_is"].sum()),
                    E_pc=st["E_pc"] - 0.5 * ((new["m_pc"] + st["m_pc"]) * (new["B"] - st["B"])).sum())  # fmt: skip
         self.stats["steps"] += 1
