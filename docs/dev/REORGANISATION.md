@@ -81,6 +81,29 @@ is no page or report; `Layup` stays in `materials/thermal.py` until it is joined
 that it moves once. Left for the conductor interface (step G): the cable network's functions in `em2d/strands.py`,
 `CableLaw`, `current_sharing`, `miits`, `CableEnvelope`.
 
+**State of steps C to G at 0.122.10 (2026-12-28).** What each release did and measured is `ALGORITHMS.md`
+section 10; this is the list of what is done and what is not, for the session that goes on.
+
+| Step | Done | Not done, and why |
+|---|---|---|
+| C, linear solves | one GMRES (0.122.1); SuperLU in one place (0.122.2); one kept-preconditioner object with every model's rule as its options (0.122.3 to 0.122.7), three of the rules settled by measurement (baseline, continuation after a failure, the dense 3D solve replaced lazily); one frequency-domain solve, one equilibrated Schur block (0.122.8) | **ONE replacement rule**: the rules are options of one object, not one rule. Measured so far, they are not the same rule with different constants (dense 2D's budget against a ratio rule: 77 % more inverses). Open measurements, all at production size on the cluster: eager against lazy on the compressed paths, the counted budget for the dense 3D solve and for the compressed 2D path, the heat model's limit (never reached on its tests). The dense factorisations outside `linalg.factor` (48 calls in 13 modules) do not go through `DenseFactor` yet. Last resort after a failed continuation: section "last resort" below |
+| D, stepping | BDF coefficients once; `LTEController` with order 3 and the norms of the volume and of the strands; the volume's rule kept as an option by measurement; the striated sheet on unequal steps; every field run raises at the smallest step (0.122.9) | **the one run loop** (dup. 1): five loops still propose, land, extrapolate and book for themselves. `Lines.run` keeps its estimate (meshes that change) |
+| E, Newton | one line search; both cuts against Kc as a switch in both models, equal on every quench test (0.122.10) | one cut (needs a quench of production size); one loop per model with the border as an option (dup. 4, 26); a cell as a row of one filament (dup. 20); Kc(B) with its Jacobian term in 3D (dup. 6); one stall rule (dup. 27) |
+| F, compression | the image-box helper once (0.122.10) | one ACA, one cluster tree and partition, one shifted near matrix: each changes which blocks are compressed and to what rank, so each is measured at production size before it replaces three |
+| G, conductor interface | the note with the facts, a proposal and seven questions (`CONDUCTOR_INTERFACE.md`) | everything else waits for the owner's answers |
+| H, I, J | — | after G (H), with the session that owns `materials/` (I), last (J) |
+
+**Last resort after a failed GMRES (dup. 9), as it stands and why it is left so.** Since 0.122.5 every model goes
+on from the failed iterate once (`fgmres_continued`). What follows a second failure depends on what the model can
+afford, and that is a property of the model, not an inconsistency: where the matrix is held dense or a whole
+factorisation is cheap, an exact one is made and the system solved directly (dense `Model2D`, `Model3D` below the
+compressed path, the lines, the heat model's retry with a new factorisation); where it is compressed, no exact
+factorisation exists, so the inexact correction is returned, counted (`stats["gmres_failures"]`) and warned
+about, and the Newton iteration and the step control answer it (`Model2D` and `Model3D` with `compress=`, the
+striated sheet); the volume conductor reports and goes on (`on_fail="report"`), its problem being linear, so that
+a failed solve is a failed step and its error estimate sees it. One behaviour for all would either factorise a
+compressed operator densely or throw away an exact solve that costs nothing.
+
 A and B first, because they are safe and make the rest readable. C to F do not depend on the conductor interface and
 can start at once after A. G is the one step that needs the owner before it is built.
 
