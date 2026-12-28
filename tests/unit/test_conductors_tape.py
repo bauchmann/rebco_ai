@@ -82,3 +82,41 @@ def test_the_quench_models_take_the_heat_law_from_the_tape():
     assert a.shells[0].law is lay and np.array_equal(a.shells[0].weight, b.shells[0].weight) and np.allclose(a.shells[0].weight, t_cu)
     with pytest.raises(ValueError, match="region 0"):
         Conduction.on_model(Model3D(mesh, law), T0=20.0)
+
+
+def test_a_power_law_of_the_users_own_is_stiff_in_both_models():
+    """``sheet.is_power_law`` is the one answer to "may this law's elements be treated as stiff": ``PowerLaw`` and its
+    subclasses, or any law with ``n`` and ``Ec``. Until 0.122.22 the 2D model asked for ``n`` or the class and the 3D
+    model for the class alone, so a power law written by a user (here: one that hands every call to a ``PowerLaw``
+    without being one) was stiff in 2D and not in 3D. Now both models mark it as they mark the shipped law and
+    compute the same numbers with it, to the last bit."""
+    from rebco_ai.conductors import sheet as _sheet
+
+    class Own:
+        def __init__(self, law):
+            self._law, self.n, self.Ec, self.kc_model = law, law.n, law.Ec, law.kc_model
+
+        def kc(self, Bt, Bn, T=None):
+            return self._law.kc(Bt, Bn, T)
+
+        def E(self, K, kc, aux=None):
+            return self._law.E(K, kc, aux)
+
+    pl, stab = PowerLaw(KcConst(2.5e4), 25.0), Stabilised(KcKim(2e4, 0.1), 25.0, 40e-6, 100.0, 20.0)
+    assert [_sheet.is_power_law(x) for x in (pl, stab, Ohmic(1e-6), Own(pl))] == [True, True, False, True]
+    assert [_sheet.is_shunted(x) for x in (pl, stab, Ohmic(1e-6), Own(pl))] == [False, True, False, False]
+    field = lambda t: np.array([0.0, 0.0, 0.02 * t / 0.05])
+    res = []
+    for law in (pl, Own(pl)):
+        m = Model3D(rect_mesh(np.linspace(-2e-3, 2e-3, 7), np.linspace(-4e-3, 4e-3, 9)), law)
+        assert m.stiff.all() and not m.shunted.any()
+        res.append(m.run(field, 0.02, record=[0.02], dt_max=0.005)[-1])
+    assert np.array_equal(res[0]["x"], res[1]["x"]) and res[0]["Qtr"] == res[1]["Qtr"]
+    cur = lambda t: np.array([800.0 * np.sin(2 * np.pi * t / 4.0)])
+    out = []
+    for law in (PowerLaw(KcConst(4e5), 30.0),) * 2:
+        law = law if not out else Own(law)
+        m = Model2D([Sheet((-2e-3, 0), (2e-3, 0), law, group=0, ne=20, grade=0.6)], [dict(circuit=0, weight=1.0)])
+        assert m.pl_mask.all()
+        out.append(m.run(cur, 1.0, record=[1.0], dt_max=0.05)[-1])
+    assert np.array_equal(out[0]["x"], out[1]["x"])

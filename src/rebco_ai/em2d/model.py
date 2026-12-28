@@ -376,7 +376,7 @@ class Model2D:
         self.pl_mask = np.zeros(self.Ne, bool)  # power-law elements (Newton step cap: ``_cap_ratio``)
         self.cut_rule = "share"  # or "carried", the 3D model's: ``_cap_ratio``
         for k, sh in enumerate(sheets):
-            if hasattr(sh.law, "n") or isinstance(sh.law, _sheet.PowerLaw):
+            if _sheet.is_power_law(sh.law):
                 self.pl_mask[self.esheet == k] = True
         self.aux = np.zeros(self.Ne)  # second per-element material parameter (e.g. stack Cu conductance)
         self.Bext = None  # callable t -> (Bx, By) uniform applied field; axisymmetric: (Bz, 0)

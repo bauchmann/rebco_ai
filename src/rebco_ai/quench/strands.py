@@ -85,6 +85,11 @@ class CableLaw(Law):
     def k(self, T, B=0.0):
         return self.f_cu * np.asarray(self.k_cu(np.asarray(T, float), self.rrr, B), float)
 
+    def k_metal(self, T, B=0.0):
+        """The conductivity of the copper itself (W/m/K), which a propagation speed is written with; ``k`` is the
+        medium's, the copper's times its share."""
+        return np.asarray(self.k_cu(np.asarray(T, float), self.rrr, B), float)
+
 
 class _Fit(Law):
     """A fit pair of ``materials.cryo`` as a law of the heat model."""

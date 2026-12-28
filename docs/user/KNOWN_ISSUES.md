@@ -4,6 +4,18 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.23 (conductor interface: the last type questions leave the models)
+
+- **A power law of your own is treated alike in 2D and 3D.** A law that is not a subclass of `PowerLaw` but has `n`
+  and `Ec` is a power law to both models now (`conductors.sheet.is_power_law`): its elements get the Newton cuts
+  and, in 3D, the linearisation through the inverse law. Before, `Model2D` took any law with `n` as one and
+  `Model3D` only subclasses of `PowerLaw`, so such a law converged in 2D and was iterated as an ordinary nonlinear
+  resistance in 3D. **How to recognise it:** `model.stiff` (3D) or `model.pl_mask` (2D) is False on elements of a
+  power law you wrote. No shipped law is affected: for all of them the old and the new test agree.
+- A law of your own with `n` and WITHOUT `Ec` is no longer taken as a power law in 2D: give it `Ec` (V/m).
+- The front tracker asks the cable's heat law for the copper's conductivity (`CableLaw.k_metal`) where it divided
+  the medium's by `law.f_cu`: the same number to rounding.
+
 ## 0.122.22 (conductor interface: `Rutherford`, and the base for further strand cables)
 
 - **New: `conductors.strand_cables.Rutherford` and its base `StrandCable`.** `Rutherford.of(coil.conductor[block])`

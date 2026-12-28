@@ -29,7 +29,6 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 
 from ..conductors import sheet as _sheet
-from ..conductors.sheet import PowerLaw
 from ..conductors.tape import law_of
 from ..kernels import tet3d, tri3d
 from ..linalg.factor import factor_work, factorize, splu, splu_symmetric
@@ -401,8 +400,8 @@ class Model3D:
         self.stiff = np.zeros(mesh.Ne, bool)  # elements with a power law (the only ones linearised through the inverse law)
         self.shunted = np.zeros(mesh.Ne, bool)  # of those, the ones with a temperature-dependent parallel conductance
         for r, lw in self.laws.items():
-            self.stiff[self.rsel[r]] = isinstance(lw, PowerLaw)
-            self.shunted[self.rsel[r]] = isinstance(lw, PowerLaw) and hasattr(lw, "aux")
+            self.stiff[self.rsel[r]] = _sheet.is_power_law(lw)
+            self.shunted[self.rsel[r]] = _sheet.is_shunted(lw)
         # The primal-dual Newton (``_step_pd``; its text says why): elements that start a step above pd_overshoot Kc
         # are linearised at the threshold; an update is cut to pd_cap Kc in every element, unless it is beyond
         # pd_full Kc somewhere: then it is taken in full, from a linear system solved to pd_eta.
@@ -968,7 +967,7 @@ class Model3D:
         ls = np.log(self.kc)
         for r, lw in self.laws.items():
             el = self.rsel[r]
-            if isinstance(lw, PowerLaw):
+            if _sheet.is_power_law(lw):
                 ls[el] = np.log(self.kc[el]) + np.log(np.maximum(En[el] / lw.Ec, 1e-300)) / lw.n
         for _ in range(40):
             sv = np.exp(ls)

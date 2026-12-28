@@ -251,6 +251,21 @@ def parallel_conductance(law, aux=None):
     return aux if hasattr(law, "aux") else getattr(law, "g_cu", 0.0)
 
 
+def is_power_law(law):
+    """Whether the law is a power law E = Ec (K / Kc)^n, so that a model may treat its elements as stiff: cap a Newton
+    update by Kc and linearise through the inverse law. True for ``PowerLaw`` and its subclasses, and for a law of the
+    user's own that has ``n`` and ``Ec`` (the two numbers the inverse law needs). Until 0.122.22 ``Model2D`` asked
+    for ``n`` alone or the class, ``Model3D`` for the class alone: a user's own power law was stiff in 2D and not
+    in 3D. For every law of this module the three tests agree."""
+    return isinstance(law, PowerLaw) or (hasattr(law, "n") and hasattr(law, "Ec"))
+
+
+def is_shunted(law):
+    """A power law with a metal in parallel whose conductance is given per element (``aux``: it follows field and
+    temperature, ``Stabilised``): the elements whose share of the current the Newton cuts have to ask for."""
+    return is_power_law(law) and hasattr(law, "aux")
+
+
 # ------------------------------------------------------------------------- the self field and a fit's kind (D26)
 def fit_kind(law):
     """The kind of the critical-current fit behind a sheet law: "raw", "self_field_corrected", or None when the

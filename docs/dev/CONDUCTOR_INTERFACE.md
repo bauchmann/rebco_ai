@@ -113,8 +113,12 @@ conductor (answers 1 and 2 only), so no user script breaks on the day the interf
    `contacts=` list, `model()` the `Model3D`. Section 5 says how a further type is added.
    **0.122.22:** `strand_cables.StrandCable` and `Rutherford` (`Rutherford.of(row)`): the strand's answers in the
    cable's measure and `network()`; `Coil.dynamics` and `cable_network` ask it. The table's row stays the coil's
-   record per block. Left of step 3: nothing; of section 1's branches: the stiff and shunted masks of the sheet
-   models, `c.normal` in `coils/coil.py`, `law.f_cu` read by the front tracker.
+   record per block. Left of step 3: nothing.
+   **0.122.23:** the stiff and shunted masks of both sheet models ask `sheet.is_power_law` / `is_shunted` (one test
+   where there were two that disagreed on a user's own law); the front tracker asks `CableLaw.k_metal`. What stays,
+   on purpose: `conductor.normal` in `coils/coil.py`, which is an answer of the conductor and not a question about
+   its type, and `hasattr(law, "aux")` where a model calls a law, which is the law's own call signature.
+   Section 1's list is closed.
 4. Temperature as an argument everywhere; `sd.T_points` and `pc.T` go.
    **0.122.19:** `StrandDynamics.step(..., T=)` and `FilamentMagnetisation.moment / commit(..., T=)`; the quench
    models pass their temperatures and overwrite nothing. `T_points` and the law's `T` stay as the operating

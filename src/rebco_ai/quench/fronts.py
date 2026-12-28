@@ -294,7 +294,7 @@ class QuenchFronts(QuenchAlong):
             law = self._law_c[c[k]]
             C = float(law.cv(np.array([0.5 * (Ts[k] + Ta[k])]))[0])
             rho = float(self.rho(Ts[k], self.rrr_c[c[k]], Bc[c[k]]))
-            kcu = float(law.k(np.array([Ts[k]]), np.array([Bc[c[k]]]))[0]) / law.f_cu
+            kcu = float(law.k_metal(np.array([Ts[k]]), np.array([Bc[c[k]]]))[0])
             v[k] = Ic[k] / self._area[c[k]] / C * np.sqrt(rho * kcu / max(Ts[k] - Ta[k], 0.1 * max(Ts[k] - self.T0, 1e-3)))
         f = self.speed_factor
         if callable(f):
