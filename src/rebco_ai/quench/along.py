@@ -16,7 +16,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..thermal.lines import Lines, from_heat_model
-from .strands import StrandQuench, current_sharing
+from .strands import StrandQuench
 
 __all__ = ["QuenchAlong"]
 
@@ -98,9 +98,6 @@ class QuenchAlong(StrandQuench):
         for c in range(n0):
             ix = np.flatnonzero(self.cable == c)
             self._pts[c, : len(ix)], self._pts_on[c, : len(ix)] = ix, True
-        self._law_of = np.full(sd.N, -1)
-        for k, (_, m) in enumerate(self._jc):
-            self._law_of[m] = k
         self._wc = self.winding[self._pts[self._twin, 0]]  # the winding of every cable
         links = []
         if isinstance(order, str) and order == "coil":
@@ -157,19 +154,12 @@ class QuenchAlong(StrandQuench):
         pts, on = self._pts[tw], self._pts_on[tw]  # (..., points per cable): those of the cable's twin
         Tp = np.broadcast_to(T[..., None], pts.shape)
         Ip = np.where(on, I[self.winding[pts]] * self.share[pts], 0.0)
-        Ic = np.zeros(pts.shape)
-        law = np.where(on, self._law_of[pts], -1)
-        for k, (jc, _) in enumerate(self._jc):
-            m = law == k
-            if np.any(m):
-                Ic[m] = np.maximum(jc(np.maximum(Bm[pts[m]], 1e-3), Tp[m]), 0.0) * self._Asc_p[pts[m]]
-        rho, A = self.rho(Tp, self.rrr_c[c][..., None], Bm[pts]), np.maximum(self.A_cu[c][..., None] * self.share[pts], 1e-30)
-        E, _ = current_sharing(Ip, Ic, rho, A, self.n_value)
+        E, r = self._point_fields(Ip, Tp, Bm[pts], pts, matrix=normal is not None)  # each point's conductor answers
         P = np.where(on, E * np.abs(Ip), 0.0).sum(axis=-1)
         if normal is None:
             return P
         w, keep = normal
-        return keep * (1.0 - w) * P + w * np.where(on, rho / A * Ip * Ip, 0.0).sum(axis=-1)
+        return keep * (1.0 - w) * P + w * np.where(on, r * Ip * Ip, 0.0).sum(axis=-1)
 
     def _source(self, t, z, T, ln):
         x = self._ctx

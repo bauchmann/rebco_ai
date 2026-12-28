@@ -246,3 +246,27 @@ def test_a_set_heat_input_per_cable():
     H, nc = gain(3.0)
     assert abs(H / (nc * 3.0 * 2e-3) - 1) < 1e-3
     assert abs(gain(None)[0]) < 1e-3 * H
+
+
+def test_the_conductor_answers_for_the_current_sharing_field():
+    """``StrandQuench`` asks one ``conductors.strand.Strand`` per conductor of the input for the field along a point
+    (0.122.17, DECISIONS D70) where it put Ic, the copper's resistivity and the sharing law together itself. The
+    same numbers as that assembly, written out here: Ic = Jc(B, T) x the superconductor's area in the point, the
+    copper's area in the point, ``current_sharing``. To 1e-9 with the power law (one Newton solve either way, on a
+    current scaled by the strands in the point) and to 1e-12 with the sharp law."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    sd = coil.dynamics(Network([Winding("magnet", "a", "0", 8000.0), R("crowbar", "0", "a", 1e-5)]), length=1.0, strands=(1, 6))
+    rng = np.random.default_rng(3)
+    for n in (None, 30.0):
+        q = StrandQuench(sd, n_layer=3, n_value=n)
+        assert len(q.strands) == len({id(c) for c in coil.conductor.values()}) and all(s.n == n for s in q.strands)
+        I, T, B = np.array([9000.0]), rng.uniform(1.9, 12.0, q.nc), rng.uniform(0.0, 9.0, sd.N)
+        E, Ia = q._fields(I, T, B)
+        cond = [coil.conductor[t.group] for t in sd.turns]
+        Ip, Tp = I[q.winding] * q.share, T[q.cable]
+        Ic = np.array([max(cond[k].jc(max(b, 1e-3), t), 0.0) * cond[k].area_sc for k, b, t in zip(q.cable, B, Tp)]) * q.share
+        Er, _ = current_sharing(Ip, Ic, cryo.fit("copper", "rho")(Tp, q.rrr_c[q.cable], B), q.A_cu[q.cable] * q.share, n)
+        assert np.array_equal(Ia, np.abs(Ip)) and np.allclose(E, Er, rtol=1e-9 if n else 1e-12, atol=1e-18)
+        assert (E > 0).sum() > 0.2 * sd.N and (E == 0).sum() > 0 or n is not None  # some points share, some do not (sharp law)

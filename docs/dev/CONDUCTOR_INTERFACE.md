@@ -92,7 +92,8 @@ conductor (answers 1 and 2 only), so no user script breaks on the day the interf
    branches listed in section 1 go one by one, each with its test.
    **0.122.15: `conductors.tape.Tape`** with the five answers; `Sheet` and `Model3D` accept it in place of a law
    (bit-identical). **0.122.16: `conductors.strand.Strand`** with the same answers in amperes, tested against what
-   the strand models compute today; no model calls it yet. NEXT: `Coil.dynamics` and `StrandQuench` build their
+   the strand models compute today. **0.122.17:** `StrandQuench` (and through it `QuenchAlong`, `QuenchFronts`) and
+   `Coil.dynamics` ask it. (Before 0.122.17:) no model calls it yet. NEXT: `Coil.dynamics` and `StrandQuench` build their
    `FilamentMagnetisation`, `tau`, `Ic`, `rho` and `CableLaw` through `Strand` (each replacement bit-identical, by
    the record of solves), which removes the six `c.normal` / `c.jc is None` and the heat capacity by a string;
    then `Rutherford`. (Written before 0.122.16: `Strand` (from `rutherford.Conductor`'s strand properties, `FilamentMagnetisation`, the

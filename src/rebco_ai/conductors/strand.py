@@ -237,12 +237,14 @@ class Strand:
     parallel with the matrix; None: the superconductor carries up to Ic without a field and the matrix the rest,
     ROXIE's and LEDET's current sharing), Ec (V/m, the criterion of the fit's Ic: 1e-5 for the strand fits, D70
     question 2), T (K, the operating temperature), superconductor ("nbti", "nb3sn": whose heat capacity),
-    fill (the factor of the interfilament formula, 0.5 as in ``Coil.dynamics``)."""
+    fill (the factor of the interfilament formula, 0.5 as in ``Coil.dynamics``), sources ({(material, property):
+    source} for the fits of ``materials.cryo`` that are not to be its defaults)."""
 
-    def __init__(self, jc, diameter, cu_sc, filament_diameter=0.0, filament_twist=None, rrr=100.0, n=None, Ec=1e-5, T=1.9, superconductor="nbti", fill=0.5, name="strand"):  # fmt: skip
+    def __init__(self, jc, diameter, cu_sc, filament_diameter=0.0, filament_twist=None, rrr=100.0, n=None, Ec=1e-5, T=1.9, superconductor="nbti", fill=0.5, name="strand", sources=None):  # fmt: skip
         self.jc, self.diameter, self.cu_sc, self.filament_diameter = jc, float(diameter), float(cu_sc), float(filament_diameter)
         self.filament_twist, self.rrr, self.n, self.Ec, self.T = filament_twist, float(rrr), n, float(Ec), float(T)
         self.superconductor, self.fill, self.name = superconductor, float(fill), name
+        self.sources = dict(sources or {})  # {(material, property): source} of ``materials.cryo.fit``, where not its default
 
     @classmethod
     def of(cls, conductor, rrr=100.0, **kw):
@@ -266,6 +268,11 @@ class Strand:
     def area_cu(self):
         return self.area - self.area_sc
 
+    def _fit(self, material, prop):
+        from ..materials import cryo
+
+        return cryo.fit(material, prop, self.sources.get((material, prop)))
+
     def _T(self, T, like):
         return np.full(np.shape(like), self.T) if T is None else np.asarray(T, float)
 
@@ -281,10 +288,8 @@ class Strand:
     # 2. the electric field
     def matrix_conductance(self, B, T=None):
         """Copper area over its resistivity (S m): the conductance per metre of the matrix alone."""
-        from ..materials import cryo
-
         B = np.asarray(B, float)
-        return self.area_cu / cryo.fit("copper", "rho")(self._T(T, B), self.rrr, np.abs(B))
+        return self.area_cu / self._fit("copper", "rho")(self._T(T, B), self.rrr, np.abs(B))
 
     def electric_field(self, I, B, T=None):
         """(E, dE/dI, share): the field along the strand (V/m, with the sign of I), its slope and the share of I
@@ -309,22 +314,22 @@ class Strand:
         matrix's resistivity following field and temperature. None without a twist pitch."""
         if self.filament_twist is None or self.normal:
             return None
-        from ..materials import cryo
-
         B = np.asarray(B, float)
-        return (4e-7 * np.pi) * self.fill * (self.filament_twist / (2 * np.pi)) ** 2 / 2.0 / cryo.fit("copper", "rho")(self._T(T, B), self.rrr, np.abs(B))
+        return (4e-7 * np.pi) * self.fill * (self.filament_twist / (2 * np.pi)) ** 2 / 2.0 / self._fit("copper", "rho")(self._T(T, B), self.rrr, np.abs(B))
 
     # 4. heat
     def heat(self):
         """The strand as one medium for the heat model: copper and superconductor by their shares of its
         cross-section, conduction by the copper (``quench.strands.CableLaw``)."""
-        from ..materials import cryo
         from ..quench.strands import CableLaw
 
-        f_sc = self.area_sc / self.area
-        cv_sc = cryo.fit(self.superconductor, "cv")
-        parts = [(cryo.fit("copper", "cv"), 1.0 - f_sc)] + ([(lambda T: cv_sc(T, 0.0, superconducting=False), f_sc)] if f_sc > 0 else [])
-        return CableLaw(parts, 1.0 - f_sc, cryo.fit("copper", "k"), self.rrr, name=self.name)
+        return CableLaw(self.heat_parts(1.0 - self.area_sc / self.area, self.area_sc / self.area), 1.0 - self.area_sc / self.area, self._fit("copper", "k"), self.rrr, name=self.name)
+
+    def heat_parts(self, f_cu, f_sc):
+        """[(cv(T), share)] of copper and of this strand's superconductor (normal state) for a mixture in which they
+        fill the shares f_cu and f_sc: of the strand itself (``heat``), or of a cable's bare cross-section."""
+        cv_sc = self._fit(self.superconductor, "cv")
+        return [(self._fit("copper", "cv"), f_cu)] + ([(lambda T: cv_sc(T, 0.0, superconducting=False), f_sc)] if f_sc > 0 else [])
 
     def info(self):
         return dict(type="Strand", name=self.name, diameter=self.diameter, cu_sc=self.cu_sc, filament_diameter=self.filament_diameter, filament_twist=self.filament_twist,

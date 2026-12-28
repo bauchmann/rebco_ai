@@ -30,6 +30,7 @@ neither another cable nor a heater.
 import numpy as np
 
 from ..conductors.parallel import parallel_law
+from ..conductors.strand import Strand
 from ..materials import cryo
 from ..materials.provenance import Source
 from ..materials.thermal import SS316, Law
@@ -142,13 +143,19 @@ class StrandQuench:
         self.cable = np.asarray(sd.turn, int)
         self.share = np.asarray(sd.per_point, float) / np.array([cond[k].strands for k in self.cable])
         self.winding = np.abs(sd.weights).argmax(axis=0)
-        # the points of each critical-current law (one per conductor of the input; none for a normal conductor)
-        laws = {}
+        # One ``conductors.strand.Strand`` per conductor of the input (0.122.17; D70): it answers for the critical
+        # current, the field along it and its materials, where this model put them together from the fits until then.
+        # A point of the strand model stands for ``per_point`` strands in parallel.
+        distinct = {}
         for k, c in enumerate(cond):
-            if not c.normal:
-                laws.setdefault(id(c.jc), (c.jc, []))[1].append(k)
-        self._jc = [(jc, np.flatnonzero(np.isin(self.cable, ks))) for jc, ks in laws.values()]
-        self._Asc_p = self.A_sc[self.cable] * self.share
+            if not c.normal and c.jc is None:
+                raise ValueError(f"conductor {c.name!r} has superconductor and no critical-current fit: the quench model cannot share its current")
+            distinct.setdefault(id(c), (c, []))[1].append(k)
+        self.strands = [Strand.of(c, rrr=self.rrr, n=n_value, superconductor=superconductor, sources=src) for c, _ in distinct.values()]
+        strand_of_cable = np.zeros(nc, int)
+        for j, (_, ks) in enumerate(distinct.values()):
+            strand_of_cable[ks] = j
+        self._strand_of, self._mult = strand_of_cable[self.cable], np.asarray(sd.per_point, float)
         self.nim = len(sd.ops.images)
 
         # heat: four nodes and two triangles per cable; one law per conductor of the input
@@ -161,12 +168,13 @@ class StrandQuench:
         # a cable's four nodes share its volume as the heat model lumps it: a third of each triangle they are corners of.
         # Heat goes to them in these shares, and the cable's temperature is their mean with these weights.
         self.node_share = np.column_stack([a1 + a2, a1, a1 + a2, a2]) / (3.0 * area[:, None])
-        cv_cu, cv_sc, k_cu = law("copper", "cv"), law(superconductor, "cv"), law("copper", "k")
+        k_cu = law("copper", "k")
         blocks, names = [], sorted({c.name for c in cond})
         for nm in names:
             ks = np.array([k for k in range(nc) if cond[k].name == nm])
             f_cu, f_sc = float((self.A_cu[ks] / area[ks]).mean()), float((self.A_sc[ks] / area[ks]).mean())
-            cable_law = CableLaw([(cv_cu, f_cu), (lambda T: cv_sc(T, 0.0, superconducting=False), f_sc)], f_cu, k_cu, float(self.rrr_c[ks[0]]), name=f"cable {nm}")
+            # the conductor says which superconductor's heat capacity it is (a string of this model until 0.122.16)
+            cable_law = CableLaw(self.strands[strand_of_cable[ks[0]]].heat_parts(f_cu, f_sc), f_cu, k_cu, float(self.rrr_c[ks[0]]), name=f"cable {nm}")
             blocks.append(Block(np.vstack([quad[ks] + [0, 1, 2], quad[ks] + [0, 2, 3]]), cable_law, name=f"cable {nm}"))
         # the edges: (0, 1) the broad face towards the previous turn, (2, 3) towards the next; (1, 2) the outer narrow
         # face, (3, 0) the inner one. A turn's "next" and "outer" faces look for the "previous" and "inner" of others.
@@ -226,12 +234,22 @@ class StrandQuench:
         """Per point: E (V/m) and its own current's modulus, for the windings' currents I, the cables' temperatures T
         and the points' field moduli B."""
         Ip = I[self.winding] * self.share
-        Tp = T[self.cable]
-        Ic = np.zeros(len(Ip))
-        for jc, m in self._jc:
-            Ic[m] = np.maximum(jc(np.maximum(B[m], 1e-3), Tp[m]), 0.0) * self._Asc_p[m]  # the fits diverge at zero field
-        E, _ = current_sharing(Ip, Ic, self.rho(Tp, self.rrr_c[self.cable], B), self.A_cu[self.cable] * self.share, self.n_value)
-        return E, np.abs(Ip)
+        return self._point_fields(Ip, T[self.cable], B, np.arange(len(Ip)))[0], np.abs(Ip)
+
+    def _point_fields(self, Ip, Tp, B, pts, matrix=False):
+        """For the points ``pts`` of the strand model with the currents Ip, temperatures Tp and field moduli B (arrays
+        of one shape): E (V/m, >= 0) from each point's conductor (``Strand.electric_field``, the current of ONE of
+        the strands the point stands for), and with ``matrix`` the resistance per metre of the point's copper alone
+        (ohm/m), else None."""
+        E, r = np.zeros(np.shape(Ip)), (np.zeros(np.shape(Ip)) if matrix else None)
+        k_of, mult = self._strand_of[pts], self._mult[pts]
+        for k, s in enumerate(self.strands):
+            m = k_of == k
+            if np.any(m):
+                E[m] = np.abs(s.electric_field(Ip[m] / mult[m], B[m], Tp[m])[0])
+                if matrix:
+                    r[m] = 1.0 / (s.matrix_conductance(B[m], Tp[m]) * mult[m])
+        return E, r
 
     def joule(self, I, T, B):
         """W/m per cable."""

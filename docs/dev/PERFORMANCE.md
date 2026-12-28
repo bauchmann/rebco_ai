@@ -1853,6 +1853,8 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.17** (the strand quench models ask `Strand`). The 22 strand quench unit tests: 121 s before and after on the Mac (the field is evaluated per conductor as it was per critical-current law).
+
 **0.122.16** (`Strand`). A new object that no model calls yet: no run changes.
 
 **0.122.15** (`Tape`). A model given a tape computes with its law: identical results and time; nothing to measure.

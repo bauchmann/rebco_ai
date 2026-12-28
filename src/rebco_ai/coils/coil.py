@@ -421,24 +421,27 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         k0 += n
     xy, cur0, b = np.concatenate(pts), np.concatenate(cur), np.concatenate(blk)
     scale = np.concatenate(scale)
-    if pc is True:
-        from ..conductors.strand import FilamentMagnetisation
+    # each block's strand as one object (``conductors.strand.Strand``, DECISIONS D70): what follows asks it, where
+    # until 0.122.16 it read the conductor table's row and decided itself what a row without a fit means
+    from ..conductors.strand import FilamentMagnetisation, Strand
 
-        cs = coil.conductor
-        sc = {g for g in set(b) if not cs[g].normal}
-        if any(cs[g].jc is None for g in sc):
+    r0 = float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
+    st = {g: Strand.of(coil.conductor[g], rrr=r0, fill=fill, filament_twist=None if filament_twist is None or coil.conductor[g].normal else per(filament_twist, g)) for g in set(b)}
+    if pc is True:
+        sc = {g for g in st if np.isfinite(st[g].cu_sc)}
+        if any(st[g].jc is None for g in sc):
             raise NotSupported("persistent currents need a critical-current fit for every block")
-        if len({cs[g].T for g in sc}) > 1:
+        if len({st[g].T for g in sc}) > 1:
             raise NotSupported("persistent currents with blocks at different temperatures")
 
         def jc(B, T):
             out = np.zeros(len(B))  # nothing in a normal-conducting block
             for g in sc:
-                out[b == g] = cs[g].jc(B[b == g], T if np.ndim(T) == 0 else np.asarray(T)[b == g])
+                out[b == g] = st[g].jc(B[b == g], T if np.ndim(T) == 0 else np.asarray(T)[b == g])
             return out
 
-        rf = np.array([0.5 * cs[g].filament_diameter for g in b])
-        pc = FilamentMagnetisation(jc, cs[min(sc)].T, np.maximum(rf, 1e-9), scale * np.array([cs[g].area_sc / cs[g].strands for g in b]))
+        rf = np.array([0.5 * st[g].filament_diameter for g in b])
+        pc = FilamentMagnetisation(jc, st[min(sc)].T, np.maximum(rf, 1e-9), scale * np.array([st[g].area_sc for g in b]))
     poly = np.concatenate(poly)
     ops = StrandOperators(xy, np.concatenate(rad), images=images, compress=compress, gmd=np.concatenate(gmd), cells=poly if cells and np.isfinite(poly).any() else None)
     B0, A0 = ops.B_of_i(cur0), ops.A_of_i(cur0)
@@ -451,9 +454,9 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         if tau is not None:
             raise ValueError("give the interfilament time constant (tau) or the filaments' twist pitch, not both")
         cs = coil.conductor
-        rho_cu, lp = cryo.fit("copper", "rho"), np.array([0.0 if cs[g].normal else per(filament_twist, g) for g in b], float)
-        r0 = float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
-        r3 = np.array([cs[g].rrr or r0 for g in b])
+        # per point, from its block's strand: the twist pitch (none for a strand without superconductor) and the RRR
+        rho_cu, lp = cryo.fit("copper", "rho"), np.array([st[g].filament_twist or 0.0 for g in b], float)
+        r3 = np.array([st[g].rrr for g in b])
         # A solid copper wire w x t: its eddy currents in a transverse field have tau = mu0 t^2 / (24 rho) for the field
         # along w and mu0 w^2 / (24 rho) along t; one value here, their mean.
         a2 = np.array([(cs[g].cable.width ** 2 + cs[g].cable.t_inner ** 2) / 48.0 if cs[g].normal else 0.0 for g in b])
@@ -472,6 +475,7 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
                         pc=pc, iron=None if iron is None else iron(ops), cell_area=np.concatenate(cell), weights=weights, **kw)  # fmt: skip
     sd.currents0, sd.block, sd.turn, sd.I0, sd.per_point = cur0, b, np.concatenate(trn), I0, scale
     sd.coil, sd.turns, sd.current = coil, list(turns), current
+    sd.strands = st  # {block: conductors.strand.Strand}
     sd.T_points = np.array([coil.conductor[g].T for g in b], float)  # until a thermal model says otherwise
     sd.points = {g: ((coil.n[g]) if strands is None or coil.conductor[g].normal else per(strands, g)) for g in set(b)}
     return sd

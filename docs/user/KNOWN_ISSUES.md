@@ -4,6 +4,19 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.17 (conductor interface: the strand models ask the `Strand` object)
+
+- **`StrandQuench`, `QuenchAlong` and `QuenchFronts` take the current-sharing field, the copper's resistance and the
+  superconductor's heat capacity from one `Strand` per conductor of the input** (`quench.strands`: the attribute
+  `strands`), and `Coil.dynamics` takes the filaments' data and the twist pitch from one per block (`sd.strands`).
+  Results agree with the assembly they replace to 1e-9 (power law) and 1e-12 (sharp law), tested; no test value
+  moved.
+- A conductor with superconductor and no critical-current fit now raises a `ValueError` when a quench model is
+  built, where it failed inside the first step with a `TypeError`.
+- Removed (private): `StrandQuench._jc`, `_Asc_p`, `QuenchAlong._law_of`. `A_cu`, `A_sc`, `rrr_c`, `share` and
+  `rho` stay.
+- Next: the Rutherford cable as an object with its own Rc, Ra and twist pitch (D70, question 4).
+
 ## 0.122.16 (conductor interface: the `Strand` object)
 
 - **`rebco_ai.conductors.strand.Strand(jc, diameter, cu_sc, filament_diameter, filament_twist, rrr, n, Ec, T, ...)`**,
