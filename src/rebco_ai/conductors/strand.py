@@ -40,6 +40,8 @@ without changing its modulus (it carries the magnetisation round with it, withou
 import numba as nb
 import numpy as np
 
+from .parallel import parallel_law
+
 MU0 = 4e-7 * np.pi
 DEPTH = 2.0 * (1.0 + np.log(0.5))  # D / r
 B_FLOOR = 1e-4  # T: F is taken at this field below it (Jc sqrt(B) of the fits is finite at zero, the fits are not)
@@ -47,7 +49,7 @@ LMAX = 64  # reversals remembered per strand
 
 _GX, _GW = np.polynomial.legendre.leggauss(8)
 
-__all__ = ["FilamentMagnetisation"]
+__all__ = ["FilamentMagnetisation", "Strand"]
 
 
 @nb.njit(cache=True)
@@ -213,3 +215,117 @@ class FilamentMagnetisation:
         new = dict(H=state["H"].copy(), L=state["L"].copy(), xi=state["xi"].copy(), virgin=state["virgin"].copy())
         self._M(np.hypot(B[:, 0], B[:, 1]), new, commit=True)
         return new
+
+
+# ------------------------------------------------------------------------------------------------------------------
+class Strand:
+    """A round composite strand as one object: the second conductor type of the conductor interface
+    (``docs/dev/CONDUCTOR_INTERFACE.md``, DECISIONS D70), beside ``conductors.tape.Tape``. It answers the same
+    questions from what the package already has, and holds no new physics: the critical surface is a law of
+    ``materials.lts``, the electric field is ``conductors.parallel.parallel_law``, the filaments' magnetisation is
+    ``FilamentMagnetisation`` above, the interfilament time constant is the formula ``coils.coil`` builds as a closure,
+    the heat law is the mixture ``quench.strands.CableLaw`` over the strand's own cross-section.
+
+    Units are the strand's own measure: the current I in A, the critical current likewise, the conductance of the
+    matrix per metre of strand in S m. Only the size of the field matters to a round strand (``B``, T). ``T`` is an
+    argument, an array per point or None for the strand's operating temperature, and never an attribute that a
+    model overwrites.
+
+    jc: a law of ``materials.lts`` (jc(B, T) in A/m^2 of superconductor), or None for a strand without superconductor.
+    diameter (m), cu_sc (copper to superconductor), filament_diameter (m), filament_twist (the filaments' twist
+    pitch in m, for the interfilament time constant), rrr of the matrix, n (the exponent of the power law in
+    parallel with the matrix; None: the superconductor carries up to Ic without a field and the matrix the rest,
+    ROXIE's and LEDET's current sharing), Ec (V/m, the criterion of the fit's Ic: 1e-5 for the strand fits, D70
+    question 2), T (K, the operating temperature), superconductor ("nbti", "nb3sn": whose heat capacity),
+    fill (the factor of the interfilament formula, 0.5 as in ``Coil.dynamics``)."""
+
+    def __init__(self, jc, diameter, cu_sc, filament_diameter=0.0, filament_twist=None, rrr=100.0, n=None, Ec=1e-5, T=1.9, superconductor="nbti", fill=0.5, name="strand"):  # fmt: skip
+        self.jc, self.diameter, self.cu_sc, self.filament_diameter = jc, float(diameter), float(cu_sc), float(filament_diameter)
+        self.filament_twist, self.rrr, self.n, self.Ec, self.T = filament_twist, float(rrr), n, float(Ec), float(T)
+        self.superconductor, self.fill, self.name = superconductor, float(fill), name
+
+    @classmethod
+    def of(cls, conductor, rrr=100.0, **kw):
+        """The strand of a ``conductors.rutherford.Conductor`` (one row of ROXIE's conductor table)."""
+        return cls(conductor.jc, conductor.strand_diameter, conductor.cu_sc, conductor.filament_diameter, rrr=conductor.rrr or rrr, T=conductor.T, name=conductor.name, **kw)
+
+    @property
+    def normal(self):
+        """No superconductor in it (a copper wire)."""
+        return self.jc is None or not np.isfinite(self.cu_sc)
+
+    @property
+    def area(self):
+        return 0.25 * np.pi * self.diameter**2
+
+    @property
+    def area_sc(self):
+        return 0.0 if self.normal else self.area / (1.0 + self.cu_sc)
+
+    @property
+    def area_cu(self):
+        return self.area - self.area_sc
+
+    def _T(self, T, like):
+        return np.full(np.shape(like), self.T) if T is None else np.asarray(T, float)
+
+    # 1. the critical current
+    def critical(self, B, T=None):
+        """Ic (A) at the field's size B (T) and the temperature. The fits diverge at zero field: B is floored at 1 mT,
+        as the quench models do."""
+        B = np.asarray(B, float)
+        if self.normal:
+            return np.zeros(B.shape)
+        return np.maximum(self.jc(np.maximum(np.abs(B), 1e-3), self._T(T, B)), 0.0) * self.area_sc
+
+    # 2. the electric field
+    def matrix_conductance(self, B, T=None):
+        """Copper area over its resistivity (S m): the conductance per metre of the matrix alone."""
+        from ..materials import cryo
+
+        B = np.asarray(B, float)
+        return self.area_cu / cryo.fit("copper", "rho")(self._T(T, B), self.rrr, np.abs(B))
+
+    def electric_field(self, I, B, T=None):
+        """(E, dE/dI, share): the field along the strand (V/m, with the sign of I), its slope and the share of I
+        in the superconductor."""
+        I, B = np.broadcast_arrays(np.asarray(I, float), np.asarray(B, float))
+        Ic, g = self.critical(B, T), self.matrix_conductance(B, T)
+        if self.n is None:  # the sharp law
+            a = np.abs(I)
+            return np.sign(I) * np.maximum(a - Ic, 0.0) / g, np.where(a > Ic, 1.0 / g, 0.0), np.minimum(Ic, a) / np.maximum(a, 1e-300)
+        return parallel_law(I, Ic, g, self.n, self.Ec)
+
+    # 3. magnetisation
+    def magnetisation(self):
+        """The filaments' hysteresis law (``FilamentMagnetisation``: start, moment, commit), or None for a strand
+        without superconductor or without a filament size."""
+        if self.normal or self.filament_diameter <= 0.0:
+            return None
+        return FilamentMagnetisation(self.jc, self.T, 0.5 * self.filament_diameter, self.area_sc)
+
+    def coupling_time(self, B, T=None):
+        """The interfilament time constant (s): fill mu0 (l / 2 pi)^2 / (2 rho_Cu(T, RRR, B)), ROXIE's formula with the
+        matrix's resistivity following field and temperature. None without a twist pitch."""
+        if self.filament_twist is None or self.normal:
+            return None
+        from ..materials import cryo
+
+        B = np.asarray(B, float)
+        return (4e-7 * np.pi) * self.fill * (self.filament_twist / (2 * np.pi)) ** 2 / 2.0 / cryo.fit("copper", "rho")(self._T(T, B), self.rrr, np.abs(B))
+
+    # 4. heat
+    def heat(self):
+        """The strand as one medium for the heat model: copper and superconductor by their shares of its
+        cross-section, conduction by the copper (``quench.strands.CableLaw``)."""
+        from ..materials import cryo
+        from ..quench.strands import CableLaw
+
+        f_sc = self.area_sc / self.area
+        cv_sc = cryo.fit(self.superconductor, "cv")
+        parts = [(cryo.fit("copper", "cv"), 1.0 - f_sc)] + ([(lambda T: cv_sc(T, 0.0, superconducting=False), f_sc)] if f_sc > 0 else [])
+        return CableLaw(parts, 1.0 - f_sc, cryo.fit("copper", "k"), self.rrr, name=self.name)
+
+    def info(self):
+        return dict(type="Strand", name=self.name, diameter=self.diameter, cu_sc=self.cu_sc, filament_diameter=self.filament_diameter, filament_twist=self.filament_twist,
+                    rrr=self.rrr, n=self.n, Ec=self.Ec, T=self.T, superconductor=self.superconductor)  # fmt: skip

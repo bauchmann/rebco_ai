@@ -81,7 +81,7 @@ is no page or report; `Layup` stays in `materials/thermal.py` until it is joined
 that it moves once. Left for the conductor interface (step G): the cable network's functions in `em2d/strands.py`,
 `CableLaw`, `current_sharing`, `miits`, `CableEnvelope`.
 
-**State of steps C to G at 0.122.13 (2026-12-28).** What each release did and measured is `ALGORITHMS.md`
+**State of steps C to G at 0.122.16 (2026-12-28).** What each release did and measured is `ALGORITHMS.md`
 section 10; this is the list of what is done and what is not, for the session that goes on.
 
 | Step | Done | Not done, and why |
@@ -90,7 +90,7 @@ section 10; this is the list of what is done and what is not, for the session th
 | D, stepping | (0.122.12: the volume's step rule is an option of the sheet models' error-driven runs and gave a 10 to 60 times closer loss with transport current on small cases; a production case decides the default.) BDF coefficients once; `LTEController` with order 3 and the norms of the volume and of the strands; the volume's rule kept as an option by measurement; the striated sheet on unequal steps; every field run raises at the smallest step (0.122.9) | **the one run loop** (dup. 1): five loops still propose, land, extrapolate and book for themselves. `Lines.run` keeps its estimate (meshes that change) |
 | E, Newton | one line search; both cuts against Kc as a switch in both models, equal on every quench test (0.122.10) | one cut (needs a quench of production size); one loop per model with the border as an option (dup. 4, 26); a cell as a row of one filament (dup. 20); Kc(B) with its Jacobian term in 3D (dup. 6); one stall rule (dup. 27) |
 | F, compression | the image-box helper once (0.122.10) | one ACA, one cluster tree and partition, one shifted near matrix: each changes which blocks are compressed and to what rank, so each is measured at production size before it replaces three |
-| G, conductor interface | agreed by the owner (D70, 2026-12-28); step 1 of the note's section 3, the parallel law once (0.122.13) | steps 2 to 4 of the note: the `Tape` and `Strand` objects with the models calling them and the type branches removed one by one; the cables with their network and their own Rc, Ra, twist pitch; temperature as an argument. NEXT: step 2, starting from the list of type branches in the note's section 1 |
+| G, conductor interface | agreed by the owner (D70, 2026-12-28); step 1 of the note's section 3, the parallel law once (0.122.13); two type questions in one place (0.122.14); the `Tape` object, accepted by the sheet models (0.122.15); the `Strand` object, not yet called by a model (0.122.16) | steps 2 to 4 of the note: the `Tape` and `Strand` objects with the models calling them and the type branches removed one by one; the cables with their network and their own Rc, Ra, twist pitch; temperature as an argument. NEXT: step 2, starting from the list of type branches in the note's section 1 |
 | H, I, J | — | after G (H), with the session that owns `materials/` (I), last (J) |
 
 **Last resort after a failed GMRES (dup. 9), as it stands and why it is left so.** Since 0.122.5 every model goes

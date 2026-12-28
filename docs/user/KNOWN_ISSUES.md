@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.16 (conductor interface: the `Strand` object)
+
+- **`rebco_ai.conductors.strand.Strand(jc, diameter, cu_sc, filament_diameter, filament_twist, rrr, n, Ec, T, ...)`**,
+  or `Strand.of(conductor)` from a row of ROXIE's conductor table, is a round composite strand with the same
+  answers as `Tape`, in amperes: `critical(B, T)`, `electric_field(I, B, T)` (signed, with the superconductor's
+  share), `magnetisation()` (the filaments' hysteresis law), `coupling_time(B, T)`, `heat()`. Each is tested against
+  what `StrandQuench` and `Coil.dynamics` compute from the same pieces today.
+- **Nothing calls it yet.** `Coil.dynamics`, `StrandDynamics` and the quench models still put the pieces together
+  themselves; moving them onto `Strand`, the `Rutherford` cable with its own Rc, Ra and twist pitch, and
+  temperature as an argument in place of `sd.T_points` and `pc.T` are the next steps (`docs/dev/CONDUCTOR_INTERFACE.md`).
+
 ## 0.122.15 (conductor interface: the `Tape` object)
 
 - **`rebco_ai.conductors.tape.Tape(law, layup=None, width=None, name=)`** is a coated conductor as one object:
