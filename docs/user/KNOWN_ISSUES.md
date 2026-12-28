@@ -4,6 +4,19 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.18 (conductor interface: a cable holds its own twist pitch, Rc and Ra)
+
+- **`coil = coil.with_cable(twist_pitch=0.1, Rc=50e-6, Ra=10e-6)`** (for all blocks, or `blocks=[...]`) stores the
+  cable's transposition pitch and contact resistances with its conductor; `coil.dynamics(...)` then needs no such
+  arguments. Given as arguments they still work and override the stored values for that call (D70, question 4). The
+  states are the same to the last bit either way.
+- A coil read from a ROXIE input has none stored (the conductor table does not hold them): as before, no
+  interstrand currents unless you give `Rc`.
+- `rebco_ai.conductors.rutherford.cable_network(conductor)` gives the cable's strand-to-strand conductances.
+- Not done: the contact resistance of TAPE cables (stack, Roebel) as a property of a cable object. The tape-cable
+  generators return a mesh and a dictionary, and the contacts are an argument of `Model3D`; that needs the cable
+  classes of the interface note's section 2, which are not built.
+
 ## 0.122.17 (conductor interface: the strand models ask the `Strand` object)
 
 - **`StrandQuench`, `QuenchAlong` and `QuenchFronts` take the current-sharing field, the copper's resistance and the

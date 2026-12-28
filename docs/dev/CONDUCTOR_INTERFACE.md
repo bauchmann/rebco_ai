@@ -104,6 +104,10 @@ conductor (answers 1 and 2 only), so no user script breaks on the day the interf
    and shunted masks of the two models, the six `c.normal` / `c.jc is None` in `coils/coil.py`, the superconductor's
    heat capacity by a string, `law.f_cu` read by the front tracker; and the `Tape` and `Strand` classes themselves.
 3. `Rutherford` and the tape cables with `network()`; twist pitch, Rc, Ra move from `Coil.dynamics` to the cable.
+   **0.122.18:** twist pitch, Rc and Ra are stored properties of `rutherford.Conductor` (`Coil.with_cable`,
+   `cable_network`); `Coil.dynamics` reads them there and its arguments override. Left: a `Rutherford` class that
+   holds a `Strand` (today the row of the conductor table is both), and the tape cables as objects with their
+   contact resistance.
 4. Temperature as an argument everywhere; `sd.T_points` and `pc.T` go.
 5. Then package 5 (one coupling of field and heat, one coupling of a network) on top.
 

@@ -69,7 +69,8 @@ class Coil:
         formula with the matrix's resistivity following field AND temperature; fill default 0.5, rrr default the
         input's);
         twist_pitch, Rc, Ra: the cables' transposition pitch (m) and contact resistances (ohm), each one value or
-        {block: value}; without Rc no interstrand currents. reduced: True for two current patterns per cable
+        {block: value}; without Rc no interstrand currents. Default: the cable's own (``with_cable``, D70); given
+        here they override it for this call. reduced: True for two current patterns per cable
         (``reduced_conductance``) in place of the full network. pc: True for the persistent currents of the filaments
         (``materials.persistent.FilamentMagnetisation`` with each block's critical surface, temperature, filament diameter
         and copper ratio), or a magnetisation law of one's own. compress: as
@@ -94,6 +95,16 @@ class Coil:
         new = [replace(t, group=g) for t in turns]
         coil = replace(self, turns=list(self.turns) + new, current={**self.current, g: 0.0}, n={**self.n, g: tuple(points)}, conductor={**self.conductor, g: conductor})
         return coil, list(range(len(self.turns), len(self.turns) + len(new)))
+
+    def with_cable(self, blocks=None, **properties):
+        """The coil with its cables' own network set: twist_pitch (m), Rc, Ra (ohm), for every block or for the
+        ``blocks`` given. They are stored with the conductor (DECISIONS D70) and ``dynamics`` reads them there; an
+        argument of ``dynamics`` overrides them for that call, for a study that varies one."""
+        unknown = set(properties) - {"twist_pitch", "Rc", "Ra"}
+        if unknown:
+            raise ValueError(f"with_cable sets twist_pitch, Rc and Ra, not {sorted(unknown)}")
+        sel = set(self.conductor) if blocks is None else set(blocks)
+        return replace(self, conductor={g: replace(c, **properties) if g in sel else c for g, c in self.conductor.items()})
 
     def quench_inputs(self):
         """What the input's quench tables say, in the arguments of ``quench.strands.StrandQuench``:
@@ -377,6 +388,10 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
     )
 
     per = lambda v, b: v[b] if isinstance(v, dict) else v
+    # the cable's twist pitch and contact resistances: the argument where one is given, the cable's own otherwise
+    twist_of = lambda g: per(twist_pitch, g) if twist_pitch is not None else coil.conductor[g].twist_pitch
+    rc_of = lambda g: per(Rc, g) if Rc is not None else coil.conductor[g].Rc
+    ra_of = lambda g: per(Ra, g) if Ra is not None else coil.conductor[g].Ra
     pts, cur, rad, blk, trn, cables, taus, area, cell, gmd, scale, poly, amp = [], [], [], [], [], [], [], [], [], [], [], [], []
     k0 = 0
     for j, t in enumerate(turns):
@@ -395,7 +410,7 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         blk.append(np.full(n, t.group))
         trn.append(np.full(n, j))
         w, h = t.cable.width, 0.5 * (t.cable.t_inner + t.cable.t_outer)
-        if not whole and w / n2 > 3.0 * h and not (cells and not (Rc is not None and per(Rc, t.group))):
+        if not whole and w / n2 > 3.0 * h and not (cells and not rc_of(t.group)):
             # Found on the LHC dipole with 2 x 2 points: the cells are then 7.5 mm wide and stacked 2 mm apart, their
             # moments are no longer point moments to each other, and the system turns singular at small time steps.
             raise NotSupported(f"strands = ({n1}, {n2}) leaves cells {1e3 * w / n2:.1f} mm wide in a cable {1e3 * h:.1f} mm thick: take at least {int(np.ceil(w / (3 * h)))} points across the width")
@@ -405,12 +420,12 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         gmd.append(np.full(n, 0.5 * cd.strand_diameter * np.exp(-0.25) if whole else 0.2235 * (w / n2 + h / n1)))
         if tau is not None and not callable(tau):
             taus.append(np.full(n, per(tau, t.group)))
-        if Rc is not None and per(Rc, t.group):
+        if rc_of(t.group):
             if n1r != 2:
                 raise NotSupported(f"interstrand currents need the cable's strands in two layers; block {t.group} has {n1r}")
             pr = t.points(2, n2r).reshape(-1, 2)
             rnd = np.r_[np.arange(n2r), np.arange(2 * n2r - 1, n2r - 1, -1)]  # round the cable: along one layer, back along the other
-            T = band_conductance(2 * n2r, per(twist_pitch, t.group), per(Rc, t.group), per(Ra, t.group))
+            T = band_conductance(2 * n2r, twist_of(t.group), rc_of(t.group), ra_of(t.group))
             if reduced:
                 u = (pr[:n2r] - pr[:n2r].mean(axis=0)) @ (pr[n2r - 1] - pr[0]) / np.linalg.norm(pr[n2r - 1] - pr[0])
                 T = reduced_conductance(T, np.column_stack([np.r_[u, u[::-1]], np.r_[np.ones(n2r), -np.ones(n2r)]]))
