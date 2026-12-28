@@ -4,6 +4,14 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.28 (couplings: the heat step that fails at a quench's onset, measured and kept)
+
+- No code changes. The strand quench model's rule for a heat step that does not converge at the onset of a quench
+  (sub-steps with the Joule heat of each sub-step's start) was measured against implicit sub-steps and kept; a test
+  now checks that the rule is in fact taken on the heater case. What to know when you use `StrandQuench`:
+  **`q.stats["heat_substeps"]` above zero is normal at an onset**, and the hot spot at the end of a 50 ms heater
+  quench of the test coil is converged to about 0.15 K at 40 field steps and above (0.6 K low at 20).
+
 ## 0.122.27 (documentation: one page for the conductor types)
 
 - New page `docs/user/CONDUCTORS.md`: what a tape, a strand, a Rutherford cable, a cable of tapes and a normal

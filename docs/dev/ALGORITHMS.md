@@ -223,7 +223,7 @@ ones marked (result) can move a number and need the reference tests.
 | D30 | (LTS) Block-diagonal preconditioners | R12 and R13 | share: one in `linalg/` with the blocks' index sets given. This is the candidate D59 announced |
 | D31 | (LTS) Iron inside a conductor's Newton | N8 with `Iron.linearization` (sheets), N14 (strands) | join after a measurement on a sheet case: the strands' way is cheaper where the yoke is large |
 | D32 | DONE in 0.122.26 (section 10): one loop, three users; `QuenchAlong` keeps its own. (LTS) Coupling of field and heat | N12 (sheets, `quench.sheets2d`), N15 (strands) | join: one loop with the two field models behind it, once the conductor interface exists (D60 step 4) |
-| D33 | (LTS) What to do where a heat step fails at the onset of a quench | N16 (sub-steps), `Lines`' step control, `HeatModel.run` (halving) | join: one of them, measured on the same case |
+| D33 | MEASURED in 0.122.28 (section 10): each kept, the implicit alternative costs 5 to 6 times more. (LTS) What to do where a heat step fails at the onset of a quench | N16 (sub-steps), `Lines`' step control, `HeatModel.run` (halving) | join: one of them, measured on the same case |
 | D34 | DONE in 0.122.25 (section 10): the scheme is one; it was wrong, not only first order. (LTS) Coupling of a network | N17: `Network.solve_with` (strands, BDF2), `NetworkRows` (sheets, backward Euler) | join (result: a sheet run with a network becomes second order in it) |
 | D35 | PART DONE in 0.122.9 (section 10): the norm per block is `scale="block"`; `Lines.run` keeps its estimate. (LTS) Step control on states that live on changing meshes, and on the enthalpy | S12 against S5 | extend `LTEController` by a function that evaluates an old state where the new one lives, by a norm per block (S10) and by the enthalpy; then `Lines.run`, `StrandQuench.advance` and `LumpedWindings.run` use it (with D3) |
 | D36 | DONE in 0.122.24 (section 10). (LTS) Adiabatic hot spot | `QuenchFronts._hot` (midpoint rule), `quench.sheets2d.Adiabatic` (exact enthalpy) | join: use the enthalpy (result) |
@@ -835,4 +835,33 @@ Kept as each model's own, with the reason:
 Not joined: `QuenchAlong.step`. Its loop tests the FIELDS for agreement before the heat step and then ends without
 one (the lines were already stepped with these fields), and it replays the lines' steps on the second pass
 (`Lines.replay`). That is a different iteration with a different exit, not this loop with options.
+
+### 0.122.28: the heat step that fails at the onset of a quench (dup. 33): measured, each rule kept
+
+Three rules for a heat step that does not converge or moves too far: `StrandQuench._heat` (N16: sub-steps with the
+Joule heat of each sub-step's START, each limited to 0.5 K + 5 %), `HeatModel.run` (halves its own time step),
+`Lines.run` (its error control). The plan said "join: one of them, measured on the same case".
+
+Measured: the candidate for the strands is the heat model's own rule inside the field step, implicit sub-steps
+halved until Newton converges and the move is within the same limit (B), against the rule in the code (A). Heater
+quench of the test coil at 9 kA, 50 ms (`test_quench_heaters`), hottest cable at the end against the two finest
+runs (A at 320 field steps: 39.61 K; B at 320: 39.73 K; the truth is between, so differences below 0.1 K say nothing):
+
+| field steps | A: T_max - 39.61 | sub-steps | time | B: T_max - 39.61 | sub-steps, rejected | time |
+|---|---|---|---|---|---|---|
+| 20 | -0.60 K | 365 | 7.3 s | -0.03 K | 448, 130 | 44.1 s |
+| 40 | -0.14 K | 291 | 8.3 s | -0.03 K | 374, 110 | 38.3 s |
+| 80 | -0.17 K | 237 | 10.8 s | +0.16 K | 351, 111 | 44.5 s |
+| 320 | (reference) | 114 | 21.9 s | +0.12 K | 158, 47 | 33.2 s |
+
+B is better at 20 field steps and costs five to six times as much at every count, because each implicit sub-step
+is a Newton iteration with the source's slope by differences (five evaluations of the Joule heat per iterate) and
+a third of them are rejected. A with twice the field steps is as good as B and four times cheaper. A stays, B is
+not added as an option: it does not earn the place (D67's rule: an option has to win somewhere).
+
+Not joined, and why: the three rules belong to three loops. `HeatModel.run` and `Lines.run` own their time step
+and shorten IT; `StrandQuench._heat` is handed a step by the field model and may only divide the heat's part of
+it. The one thing they could share, a step that halves on failure, is three lines in each.
+
+Until this release no test said that rule A is taken at all; `test_quench_heaters` now asserts it.
 

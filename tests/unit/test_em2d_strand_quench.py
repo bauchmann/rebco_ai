@@ -92,7 +92,8 @@ def test_quench_heaters():
     """A steel strip behind an insulation sheet on the outer face of five cables, fired with ROXIE's pulse
     (7e5 W/m^2, 38.5 ms). Without current the pulse's energy is all found as enthalpy of strip, sheet and coil (2 % with these 60 steps, 0.6 % with 80),
     the strip is far warmer than the cables under it and those warmer than their uncovered neighbours. With 9 kA the
-    covered cables quench; with the sheet twice as thick they quench later (the delay is the heat's way through it)."""
+    covered cables quench; with the sheet twice as thick they quench later (the delay is the heat's way through it).
+    The quench's onset goes through the heat step's sub-steps (ALGORITHMS dup. 33)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
@@ -115,6 +116,10 @@ def test_quench_heaters():
         delay.append(next(o["t"] for o in out if o["P_joule"].sum() > 10.0))
         hot = np.flatnonzero(out[-1]["T"] > 20.0)
         assert set(cov) <= set(hot) and out[-1]["Iw"][0] < 9000.0
+        # the onset of the quench is where the implicit heat step has no solution near the old state and the step is
+        # made in sub-steps with the Joule heat of each sub-step's start (``StrandQuench._heat``; measured over this
+        # test: 18 heat steps fall back, in 677 sub-steps). Until 0.122.27 no test said that this path is taken at all.
+        assert q.stats.get("heat_substeps", 0) > 50
     assert delay[1] > 1.3 * delay[0] > 0
 
 
