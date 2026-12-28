@@ -746,3 +746,15 @@ operator twice, in the mixed and in the volume operator). No number is changed.
 Left: the weight of a BLAS-3 operation (1/16 in `linalg.factor`, 1/10 in the H-LU's cost model), which are two
 measurements of two different things on different machines and are not obviously one constant; and the four checks
 of an image set, which differ in what they accept.
+
+### 0.122.12: the volume's step rule measured on the sheet models (the measurement 0.122.9 left open)
+
+`run(lte=dict(estimate="extrapolation", scale="run"))` in `Model2D.run`, `run_circuit` and `Model3D.run`; the
+defaults ("lte", "state") and every reference value are unchanged. Four cases against runs with thousands of fixed
+steps, the table in `linalg/stepctl.py`. **With transport current the loss is 10 to 60 times closer at the same
+number of steps** (a strip through 1.25 periods at rtol 1e-3: +0.25 % in 100 steps against +0.93 % in 108; a stack
+of 12 tapes: +0.03 to +0.2 % against +1.1 to +3.5 %), because the local-error estimate lets the steps grow where
+the state is smooth while the power, n + 1 times as sensitive, is not. **On a field ramp with a hold the two are
+level** (2D and 3D), `scale="run"` with fewer rejected steps. Not made the default on four small cases; it is the
+first thing to try where an error-driven run's loss does not converge with rtol, and the candidate for the default
+once a production case has been run both ways.

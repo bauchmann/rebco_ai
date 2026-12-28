@@ -1354,6 +1354,11 @@ class Model2D:
         breakpoint; default 1e-3 of the span to the next one). dI_max, if given, stays a cap; dt_plateau is
         ignored. Breakpoints reset the error history (the excitation's derivative jumps there); record times
         do not, and a step cut short to land on one does not shrink the next.
+        Two more keys choose the controller's rule (0.122.12; the same in ``run_circuit`` and ``Model3D.run``):
+        ``estimate="extrapolation"`` and ``scale="run"`` are the volume conductor's rule, the defaults ("lte",
+        "state") the one of the research code. On four sheet cases the volume's rule gave the same or a much
+        better loss for the steps taken (``linalg/stepctl.py`` has the numbers); the default is unchanged until
+        it has been tried at production size.
         report: a ``rebco_ai.post.report.RunReport``; the model describes itself, counts its work and adds the
         excitation and first results to it (``report_setup``, ``report_results``).
         thermal: an ``quench.sheets2d.Adiabatic`` or ``Conduction``: the conductor's temperature is stepped with the
@@ -1436,7 +1441,7 @@ class Model2D:
         if lte is not None:
             lte = dict(lte) if isinstance(lte, dict) else dict(rtol=float(lte))
             Iscale = max([float(np.max(np.abs(np.asarray(currents(b))))) for b in bps] + [1e-9])
-            ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=lte.get("atol", 1e-4 * Iscale)), dt_min=dt_min, dt_max=dt_max, order=2 if bdf else 1)
+            ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=lte.get("atol", 1e-4 * Iscale)), dt_min=dt_min, dt_max=dt_max, order=2 if bdf else 1, estimate=lte.get("estimate", "lte"), scale=lte.get("scale", "state"))
             corners = set(np.round([b for b in breakpoints if t_start < b < t_end], 9))
             restart = lambda t_, tb_: min(dt_max, lte.get("dt_restart", 1e-3 * (tb_ - t_)))
             ctl.start(dict(x=x))
@@ -1809,7 +1814,7 @@ class Model2D:
             lte = dict(lte) if isinstance(lte, dict) else dict(rtol=float(lte))
             Iscale = max(float(np.max(np.abs(I), initial=0.0)), float(np.max(self.kc * self.h)))
             a = lte.get("atol", 1e-4 * Iscale)
-            ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=a, I=a), dt_min=dt_min, dt_max=np.inf, order=2 if bdf else 1)
+            ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=a, I=a), dt_min=dt_min, dt_max=np.inf, order=2 if bdf else 1, estimate=lte.get("estimate", "lte"), scale=lte.get("scale", "state"))
             ctl.start(dict(x=x, I=I))
             r_lte = None
         if report is not None:

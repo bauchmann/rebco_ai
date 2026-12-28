@@ -1836,7 +1836,7 @@ class Model3D:
         if lte is not None:
 
             lte = dict(lte) if isinstance(lte, dict) else dict(rtol=float(lte))
-            ctl = LTEController(rtol=lte.get("rtol", 1e-3), dt_min=dt_min, dt_max=dt_max, order=2 if bdf else 1)
+            ctl = LTEController(rtol=lte.get("rtol", 1e-3), dt_min=dt_min, dt_max=dt_max, order=2 if bdf else 1, estimate=lte.get("estimate", "lte"), scale=lte.get("scale", "state"))
             atol_given = dict(lte.get("atol") or {})
             a_, b_, N_ = self.nT, self.nT + self.npsi, self.N
 

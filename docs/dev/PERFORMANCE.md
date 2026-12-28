@@ -1853,6 +1853,10 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.12** (the volume's step rule as an option of the sheet models). Defaults unchanged, so no run moves. With
+the option, strip with transport current, rtol 1e-3: 100 steps and 7 rejected for a loss +0.25 % off, against 108
+and 39 for +0.93 % with the default; 3D strip in a field ramp and hold: 48 steps, -0.75 %, against 45, -0.66 %.
+
 **0.122.11** (constants held twice). No arithmetic and no threshold changed; nothing to time.
 
 **0.122.10** (one line search; the cut rules as a switch). No arithmetic changed: the sixteen test files that use

@@ -73,9 +73,35 @@ Measured on the conducting ball of the unit tests (largest error of the state ov
 With implicit Euler the two agree (the same steps within 2 %). At EQUAL error the extrapolation rule needs fewer
 steps: on the oscillation 488 steps for 1.4e-3 where "lte" needs about 750 (BDF2), 255 for 2.0e-4 against about 310
 (BDF3); on the ramp 15 to 20 % fewer. And its error follows rtol (0.6 to 1.4 times rtol on these cases), where
-that of "lte" is 2 to 70 times rtol and falls more slowly than rtol. So the volume keeps it. Whether the sheet models,
-which use "lte", would gain from it has not been measured: their loss books are made of the power at the step's
-end, which a power law makes n + 1 times as sensitive as the state.
+that of "lte" is 2 to 70 times rtol and falls more slowly than rtol. So the volume keeps it.
+
+The sheet models (power law, BDF2, loss from the trapezoid book), measured in 0.122.12 against runs with thousands
+of fixed steps; ``lte=dict(estimate=..., scale=...)`` of their run loops. Steps, error of the loss, error of the
+state, for rtol 1e-2 / 1e-3 / 1e-4 (the default atol, which bounds the tolerance from below at the tight end):
+
+    strip, transport current, 1.25 periods (n = 30)
+        lte, state              67 / 108 / 131 steps    loss +2.7e-2 / +9.3e-3 / +6.0e-3    state 1.1e-3 / 5.5e-4 / 4.0e-4
+        extrapolation, state    72 / 140 / 245               +1.9e-2 / +1.0e-4 / -4.8e-4          5.7e-4 / 1.1e-4 / 2.2e-5
+        extrapolation, run      38 / 100 / 225               +3.6e-2 / +2.5e-3 / -5.3e-4          9.9e-4 / 1.1e-4 / 2.2e-5
+    strip in a field: ramp, plateau, ramp down (n = 40; two corners)
+        lte, state              75 / 165 / 351               -4.1e-3 / -1.6e-3 / -5.4e-4          2.6e-3 / 9.9e-4 / 2.9e-4
+        extrapolation, state    71 / 181 / 473               -5.7e-3 / -2.2e-3 / -3.4e-4          3.4e-3 / 8.9e-4 / 1.4e-4
+        extrapolation, run      42 / 100 / 243               -1.5e-2 / -3.4e-3 / -8.0e-4          4.8e-3 / 1.1e-3 / 2.6e-4
+    stack of 12 tapes, transport current, one period (steps capped at 1/20 of it)
+        lte, state              29 /  39 /  47               +1.1e-2 / +1.9e-2 / +3.5e-2
+        extrapolation, state    34 /  74 / 104               +3.1e-4 / +1.9e-3 / +6.8e-4
+        extrapolation, run      32 /  69 / 102               +1.3e-3 / +2.2e-3 / +7.1e-4
+    strip in 3D, field ramp and hold (n = 25; rtol 1e-2 / 1e-3 / 3e-4)
+        lte, state              28 /  45 /  62               -1.8e-2 / -6.6e-3 / -3.2e-3
+        extrapolation, state    26 /  52 /  80               -2.2e-2 / -6.5e-3 / -2.4e-3
+        extrapolation, run      25 /  48 /  75               -2.3e-2 / -7.5e-3 / -2.7e-3
+
+On the transport cases the extrapolation rule's loss is 10 to 60 times closer at the same number of steps (the
+local-error estimate lets the steps grow where the state is smooth and the power, n + 1 times as sensitive, is
+not); on the two field cases with corners the two are level, in 2D and ``scale="run"`` reaches a given state error in about
+30 % fewer steps and rejects fewer. With implicit Euler the two estimates are the same rule. Not adopted as the
+default of the sheet models on four small cases: the option is there, and the reference values of the
+error-driven tests are those of "lte".
 ``fmin_accept``: the least factor after an ACCEPTED step where it differs from ``fmin`` (the volume: 0.5 against
 0.2 on a retry). ``ratio_max``: the largest dt / dt_prev for which the model takes a second-order step (2 in the
 sheet models' run loops, where a longer step is an Euler step; the volume takes BDF2 whatever the ratio).

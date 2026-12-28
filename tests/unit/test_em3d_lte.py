@@ -29,6 +29,11 @@ def test_steps_follow_the_tolerance_on_a_ramp_and_hold():
     k = int(np.argmin(np.abs(np.cumsum(d) - 0.05)))
     assert d[k + 1] == pytest.approx(5e-5) and d[k + 1] < 0.05 * d[k]  # a restart: 1e-3 of the span to the next breakpoint
     assert d[-3] > 20 * d[k + 1] and res[1e-3][2] > 0  # grown on the hold; some steps were redone
+    # the volume conductor's rule as an option (0.122.12): level with the default on a field ramp (measured 48
+    # steps, -0.75 %, against 45 and -0.66 %); it gains on transport current, which ``test_em2d_model`` shows
+    m = Model3D(strip(), PowerLaw(KcConst(2.5e4), n=25.0))
+    r = m.run(FIELD, 0.1, breakpoints=[0.05], record=[0.1], lte=dict(rtol=1e-3, estimate="extrapolation", scale="run"))[-1]
+    assert abs(r["Qtr"] / ref - 1.0) < 0.012 and m.nsteps < 1.3 * res[1e-3][1]
 
 
 def test_first_and_second_order_estimates():

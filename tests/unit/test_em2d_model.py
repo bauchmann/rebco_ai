@@ -289,3 +289,21 @@ def test_a_step_that_fails_at_the_smallest_step_raises():
     with pytest.raises(RuntimeError, match="collapsed") as e:
         m.run(cur, 1.0, record=[1.0], dt_max=0.1, dt_min=1e-3)
     assert e.value.state["t"] == 0.0 and e.value.state["x"].shape == (m.N,)
+
+
+def test_the_volume_conductors_step_rule_on_a_sheet_model():
+    """``run(lte=dict(estimate="extrapolation", scale="run"))``: the rule ``VolumeModel`` steps with, as an option
+    of the sheet models' error-driven runs. A strip with transport current through 1.25 periods at rtol 1e-3,
+    against 2500 fixed steps: with about the steps of the default estimate (measured 100 against 108) the loss is
+    within 0.5 % (measured +0.25 %) where the default's is 0.9 % off, and far fewer steps are rejected (7, 39)."""
+    cur = lambda t: np.array([1200.0 * np.sin(2 * np.pi * t / 4.0)])
+
+    def run(**kw):
+        m = strip(6e5, 30.0)
+        return m, m.run(cur, 5.0, record=[5.0], **kw)[-1]["Qtr"]
+
+    _, ref = run(dt_max=0.002, dt_plateau=(0.002, 1.0))
+    ma, qa = run(dt_max=1.0, lte=dict(rtol=1e-3))
+    mb, qb = run(dt_max=1.0, lte=dict(rtol=1e-3, estimate="extrapolation", scale="run"))
+    assert mb.nsteps < 1.1 * ma.nsteps and mb.nrej < 0.5 * ma.nrej
+    assert abs(qb / ref - 1.0) < 5e-3 < abs(qa / ref - 1.0)

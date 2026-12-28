@@ -4,6 +4,16 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.12 (error-driven steps of the sheet models: a second rule as an option)
+
+- **`run(lte=dict(rtol=..., estimate="extrapolation", scale="run"))`** on `Model2D.run`, `run_circuit` and
+  `Model3D.run` steps with the volume conductor's rule. Defaults and results are unchanged. **If you quote a loss
+  from an error-driven run with transport current, try it:** on a strip and on a stack of 12 tapes the loss was 10 to
+  60 times closer to the converged value for the same number of steps (+0.25 % against +0.93 % at rtol 1e-3 on the
+  strip). On a field ramp with a hold the two rules are level. With the default rule the loss of the stack did
+  not converge as rtol was tightened (the default `atol` bounds the tolerance): check a loss against a second
+  tolerance in either case.
+
 ## 0.122.11 (three constants that were held in several places are one number each)
 
 - No change of behaviour or results. `em3d.field.FIELD_GPU_MIN` is `linalg.device.GPU_MIN_POINTS`; a script that
