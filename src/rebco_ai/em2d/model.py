@@ -408,15 +408,7 @@ class Model2D:
         self.jc_newton = True  # Kc(B(K)) in the Newton Jacobian; False: Kc lagged (the kappa_iters Picard loop)
         self.predictor_fractions = (1.0, 0.5, 0.25, 0.0)  # of the extrapolation, tried at the start of a step; () = all of it
 
-        def _fd(law):
-            if not getattr(law, "field_dependent", True):
-                return False
-            km = getattr(law, "kc_model", None)  # a power law's field dependence is its Kc's
-            return True if km is None else getattr(km, "field_dependent", True)
-
-        # only if some law depends on B, and only if the self-field operators exist: the Jacobian term
-        # differentiates the self field only
-        self.jc_field_dep = bool(field_ops) and any(_fd(self.law_of[k]) for k in self.law_elems)
+        self.jc_field_dep = bool(field_ops) and any(_sheet.depends_on_field(self.law_of[k]) for k in self.law_elems)
         for lw in [] if self.source_only else self.law_of.values():
             # a raw fit with the self field on counts it twice, a corrected fit without it misses it (D26)
             _sheet.warn_self_field(lw, bool(field_ops))
@@ -551,7 +543,7 @@ class Model2D:
         g = np.zeros(self.Ne)
         for key, el in self.law_elems.items():
             law = self.law_of[key]
-            g[el] = self.aux[el] if hasattr(law, "aux") else getattr(law, "g_cu", 0.0)
+            g[el] = _sheet.parallel_conductance(law, self.aux[el])
         if self.cut_rule == "carried" and K is not None:  # ``Model3D``'s rule (its ``_update_size`` has the text)
             par = g > 0.0
             scale = np.where(par, np.maximum(self.kc, np.abs(K)), self.kc)

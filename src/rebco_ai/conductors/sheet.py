@@ -225,6 +225,32 @@ class Stabilised(PowerLawCu):
         return self.t_cu / rho_cu(T, self.RRR, np.hypot(Bt, Bn))
 
 
+# ------------------------------------------------------------------- what a model asks of a law it did not write
+# The first of the type questions that the conductor interface takes out of the models (DECISIONS D70,
+# ``docs/dev/CONDUCTOR_INTERFACE.md`` section 1): each was answered inline, and not in the same way, by ``Model2D``
+# and ``Model3D``.
+def depends_on_field(law):
+    """Whether the law's critical current or resistance depends on the field, so that the model has to evaluate the
+    field of its own currents. A law says so with ``field_dependent``; a power law's dependence is its Kc model's.
+    A law that says nothing is taken to depend on it: until 0.122.13 ``Model2D`` did that and ``Model3D`` took the
+    opposite, so that the same user-written law had its self field in 2D and silently not in 3D. Assuming the
+    dependence costs a field evaluation; assuming none gives a wrong Kc without a word."""
+    if not getattr(law, "field_dependent", True):
+        return False
+    km = getattr(law, "kc_model", None)
+    return True if km is None else bool(getattr(km, "field_dependent", True))
+
+
+def parallel_conductance(law, aux=None):
+    """The conductance of the metal in parallel with the law's superconductor, in S (per element where ``aux`` is):
+    what ``law.aux(Bt, Bn, T)`` gave for a law that has one (``Stabilised``), the law's own ``g_cu`` otherwise
+    (``PowerLawCu``), 0 for a law without a superconductor or without a parallel path. (``OhmicT`` has an ``aux``
+    too, and it is a RESISTANCE: the one name for two quantities is why this is asked here and not in a model.)"""
+    if not isinstance(law, PowerLaw):
+        return 0.0
+    return aux if hasattr(law, "aux") else getattr(law, "g_cu", 0.0)
+
+
 # ------------------------------------------------------------------------- the self field and a fit's kind (D26)
 def fit_kind(law):
     """The kind of the critical-current fit behind a sheet law: "raw", "self_field_corrected", or None when the

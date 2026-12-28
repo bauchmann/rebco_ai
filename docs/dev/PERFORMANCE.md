@@ -1853,6 +1853,8 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.14** (two type questions answered in one place). No arithmetic changed for any law of the package; nothing to time.
+
 **0.122.13** (one parallel law). `current_sharing` on 20 000 values with n = 40: 2.4 ms against 7.6 ms (Newton in ln e,
 at most 40 iterations and usually fewer than ten, in place of 60 bisections). The sheet laws call the same lines as
 before: no change.

@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.14 (conductor interface: two questions the models asked of a law have one answer each)
+
+- **A law you wrote yourself that has no `field_dependent` attribute now gets its self field in `Model3D` too.**
+  `Model2D` has always assumed that such a law depends on the field; `Model3D` assumed that it does not and
+  evaluated its Kc without the field of the sheet currents, without a word. Every law of the package states the
+  attribute, so no result of a packaged law moves. To keep the old 3D behaviour for your law, give it
+  `field_dependent = False` or pass `self_field=False`.
+- `rebco_ai.conductors.sheet.depends_on_field(law)` and `parallel_conductance(law, aux)` are what both models call.
+- The owner's yes to question 4 of the conductor interface is recorded (D70): twist pitch, Rc and Ra will be
+  stored in the cable object.
+
 ## 0.122.13 (the conductor interface agreed, D70; its first step: one law for a superconductor with metal in parallel)
 
 - **The owner agreed `docs/dev/CONDUCTOR_INTERFACE.md`** (DECISIONS D70). It is built in the order of its section

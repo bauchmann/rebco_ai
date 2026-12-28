@@ -58,3 +58,30 @@ def test_limits_and_the_two_callers():
     assert np.array_equal(Ei, Eq) and np.array_equal(dEi, dEq)
     Ei, dEi = current_sharing(J, Jc, rho, A)  # no n: the superconductor up to Ic, the matrix the rest
     assert np.allclose(Ei, rho / A * np.maximum(np.abs(J) - Jc, 0.0))
+
+
+def test_what_a_model_asks_of_a_law():
+    """``sheet.depends_on_field`` and ``sheet.parallel_conductance``: the two questions ``Model2D`` and ``Model3D``
+    answered inline (D70). A law that says nothing about the field is taken to depend on it, in 2D and in 3D alike:
+    until 0.122.13 the 3D model took the opposite and left such a law without its self field."""
+    from rebco_ai.conductors import sheet
+    from rebco_ai.conductors.sheet import Ohmic, OhmicT, Stabilised
+    from rebco_ai.em3d import Model3D, rect_mesh
+    from rebco_ai.materials.critical_current import KcKim
+
+    class Silent:  # a user's law: no ``field_dependent``, no ``kc_model``
+        def kc(self, Bt, Bn, T=None):
+            return np.full(np.shape(Bt), 1e4)
+
+        def E(self, K, kc, aux=None):
+            return 1e-6 * K, np.full(np.shape(K), 1e-6)
+
+    assert sheet.depends_on_field(Silent()) and not sheet.depends_on_field(Ohmic(1e-6))
+    assert not sheet.depends_on_field(PowerLaw(KcConst(1e4), 25.0)) and sheet.depends_on_field(PowerLaw(KcKim(1e4, 0.1), 25.0))
+    mesh = rect_mesh(np.linspace(0.0, 4e-3, 3), np.linspace(0.0, 4e-3, 3))
+    assert Model3D(mesh, Silent()).self_field and not Model3D(mesh, Ohmic(1e-6)).self_field
+    g = np.array([1.0, 2.0])
+    assert sheet.parallel_conductance(PowerLaw(KcConst(1e4), 25.0), g) == 0.0
+    assert sheet.parallel_conductance(PowerLawCu(KcConst(1e4), 25.0, g_cu=3e6), g) == 3e6
+    assert sheet.parallel_conductance(Stabilised(KcConst(1e4), 25.0, 40e-6, 100.0, 20.0), g) is g
+    assert sheet.parallel_conductance(OhmicT.copper(40e-6, 100.0, 20.0), g) == 0.0  # its aux is a resistance, and it has no superconductor

@@ -48,11 +48,7 @@ MU0 = operators.MU0
 __all__ = ["Model3D"]
 
 
-def _field_dependent(law):
-    if not getattr(law, "field_dependent", True):
-        return False
-    km = getattr(law, "kc_model", None)  # a power law's field dependence is its Kc's
-    return getattr(law, "field_dependent", False) if km is None else getattr(km, "field_dependent", True)
+_field_dependent = _sheet.depends_on_field  # one answer for 2D and 3D since 0.122.14 (its text says what differed)
 
 
 class Model3D:

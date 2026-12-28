@@ -90,6 +90,10 @@ conductor (answers 1 and 2 only), so no user script breaks on the day the interf
    strands' field moves at 1e-10 (Newton in place of 60 bisections) and is three times faster to evaluate.
 2. `Tape` and `Strand` with answers 1, 2 and 4; `Model2D`, `Model3D`, `StrandDynamics` call them; the type
    branches listed in section 1 go one by one, each with its test.
+   **Begun in 0.122.14:** `sheet.depends_on_field` and `sheet.parallel_conductance` replace two of the type
+   branches of section 1 (the first with one default in place of two opposite ones). Left of the list: the stiff
+   and shunted masks of the two models, the six `c.normal` / `c.jc is None` in `coils/coil.py`, the superconductor's
+   heat capacity by a string, `law.f_cu` read by the front tracker; and the `Tape` and `Strand` classes themselves.
 3. `Rutherford` and the tape cables with `network()`; twist pitch, Rc, Ra move from `Coil.dynamics` to the cable.
 4. Temperature as an argument everywhere; `sd.T_points` and `pc.T` go.
 5. Then package 5 (one coupling of field and heat, one coupling of a network) on top.
