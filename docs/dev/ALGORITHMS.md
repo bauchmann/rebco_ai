@@ -195,7 +195,7 @@ ones marked (result) can move a number and need the reference tests.
 | D2 | PART DONE in 0.122.9 (section 10): the striated sheet steps with the variable-step BDF2; the volume keeps its own form of the same coefficients, because it differences the flux and not the state. BDF2 | T2 (variable step), T3 (equal steps only), T4 (own coefficients) | extend T2 to `StriatedSheet` and `VolumeModel`: the sheet then keeps second order through a change of dt, which it loses today (result). BDF3 stays where it is, the volume's only |
 | D3 | DONE in 0.122.9 (section 10): the volume's rule is an option of `LTEController` and stays its setting, by measurement. Error-driven step control | S5 (`LTEController`) and S6 (inline in `VolumeModel.run`) | extend `LTEController` by the volume's norm (largest state of the run) and by order 3, then remove S6 (result: different constants, 2/7 against 1/6) |
 | D4 | The sheet Newton loop | N1 and N2 in 2D; N3, N4, N5 in 3D | share the loop within each model (the border as an option); give the 3D network the primal-dual path (ROADMAP N9). 2D against 3D: keep for now, the unknowns differ |
-| D5 | The cut of a Newton update against Kc, on a law with a parallel conductance | `Model2D._cap_ratio` measures the superconductor's share 1 - g dE/dK of the update (0.119.2); `Model3D._update_size` measures the update against max(Kc, the current carried) and leaves out elements whose Kc is below 1e-3 of the model's largest (0.37.0, 0.40.0); cells and rows cut against the largest Kc | two rules for ONE problem, and the 2D one was written in 0.119.2 without looking at the 3D one, which D59 asks for. Share one rule: measure both on the 2D quench case and on a 3D quench reference, keep one (result) |
+| D5 | MEASURED in 0.122.10 (section 10): the same Newton iterations on all 25 quench tests; both rules are a switch (`cut_rule`) in both models, no default changed. The cut of a Newton update against Kc, on a law with a parallel conductance | `Model2D._cap_ratio` measures the superconductor's share 1 - g dE/dK of the update (0.119.2); `Model3D._update_size` measures the update against max(Kc, the current carried) and leaves out elements whose Kc is below 1e-3 of the model's largest (0.37.0, 0.40.0); cells and rows cut against the largest Kc | two rules for ONE problem, and the 2D one was written in 0.119.2 without looking at the 3D one, which D59 asks for. Share one rule: measure both on the 2D quench case and on a 3D quench reference, keep one (result) |
 | D6 | Kc(B) | K1 with its Jacobian term (2D), K2 without (3D), K3 in three places, K4 | extend K2 by the Jacobian term or record why not; `StriatedSheet` takes Kc inside Newton and loses its passes (result) |
 | D7 | STEP 1 DONE in 0.122.3 (section 10): one object, each model's rule as its options, no behaviour changed. Compressed Newton linear solve with a kept factorisation | L2 with R2/R3, L6 with R4/R5, L9 with R7 | share: one "kept preconditioner" object in `linalg/` with ONE replacement rule (count when new, drift 1.6, dt rule, counted cost, continuation after a failure). Today: floors 40, 15 and 60; dt 30 %, 30 % and 20 %; a cost model in two of three; a continuation in one |
 | D8 | Dense Newton linear solve | L1 with R1, L5 with R6, L8 | extend R1's rule (count when new, budget) to L5 and take R6 out; L5's and L8's dense factorisations go through `linalg.factor.DenseFactor` |
@@ -209,7 +209,7 @@ ones marked (result) can move a number and need the reference tests.
 | D16 | H-matrix engines for the same 2D operators | C2 and C3 | keep C2 for a metric of one's own, as now |
 | D17 | Cross approximation and truncation for HODLR | Python and compiled, which differ (the compiled one recompresses in place) | keep the compiled one, the Python one as its test only |
 | D18 | Cartesian P entry | `hmat2d.p_cart_pair` (graded Gauss far away) and `compressed._hk_row` (closed form everywhere) | share; the far-field formula of the first is the one with a stated reason |
-| D19 | Line searches | N1/N2, N3, N6, N8, N9, N11: six, with 8 to 12 halvings and three acceptance tests | share one function with the test as an argument |
+| D19 | DONE in 0.122.10 (section 10): `linalg.linesearch.backtrack`; the cells' compiled halving stays. Line searches | N1/N2, N3, N6, N8, N9, N11: six, with 8 to 12 halvings and three acceptance tests | share one function with the test as an argument |
 | D20 | Cell and row Newton | `_cell_one`, `_row_one` | extend: a cell is a row of one filament (D57 already joined the sheets) |
 | D21 | Shifted near matrix for a preconditioner | `CompressedInductance.near_matrix`, `VolumeInductance` (one global cut-off), `MixedCompressed.near_matrix` (per pair) | share; decide the cut-off rule by measurement |
 | D22 | Field trees | C8, C9, C10 and the GPU walk | keep: different accuracy and cost per evaluation; one tree builder (D15) |
@@ -676,3 +676,45 @@ strands' (`StrandDynamics.run_adaptive`, `StrandQuench.advance`) still propose, 
 each for itself. They now share the coefficients, the controller and the rule at the smallest step. One driver
 that the models hand a step function and their books is the remaining change of this package; it touches every
 record a run makes and is done with the reference tests alone on the machine, not beside other work.
+
+### 0.122.10: one backtracking line search (dup. 19)
+
+`linalg.linesearch.backtrack(trial, accept, lam, halvings, lam_min)` replaces the loop that seven Newton iterations
+wrote out: `Model2D.step` and `step_net`, `Model3D.step`, `StriatedSheet._solve`, `em2d.iron.Iron.solve`,
+`em3d.iron.Iron3D.solve`, `HeatModel.step`, `StrandDynamics._solve`. What differs between them is an argument and
+stays with its caller, with its reason in the module's text: sufficient decrease (sheets, iron in 2D) or any
+decrease (iron in 3D, heat, strands); the 2D circuit's search that stays out while the constraints are open; the
+striated sheet's merit with the iterate's scales; 8 to 12 halvings or a smallest length (1e-3, 0.02, 1e-4); and
+what happens when no length is accepted (the last one is taken; in 3D with Kc following the step goes back to
+passes with Kc held). No behaviour is changed: two callers apply half the last length tried when none was
+accepted, as their loops did, now in a line of their own. The record of solves of the 259 tests of the sixteen
+test files that use these loops is the same before and after. The compiled halving inside the cell and row
+Newton (`striated._cell_one`, `tapecell._row_one`) is not a call of this function: it runs inside numba, on a
+residual it has just formed (dup. 20).
+
+**Not done: one stall rule (dup. 27).** `StrandDynamics` accepts after 4 iterations within 10 times the tolerance
+without telling the user, `StriatedSheet` counts its stalls, `Model2D` has none. Joining them changes when a step
+is accepted and is a result; it goes with the loops (dup. 4, 26).
+
+### 0.122.10: the two cuts of a Newton update measured against each other (dup. 5); not decided by the tests
+
+Each sheet model now has the other's rule as `cut_rule`: "share" (`Model2D`'s default: the superconductor's share
+1 - g dE/dK of the update against Kc) and "carried" (`Model3D`'s default: the update against max(Kc, the current
+carried), without the elements whose Kc is below 1e-3 of the largest). On the 25 quench tests of both models
+(`test_em2d_quench`, `test_em3d_quench`, the racetrack and the 3D pancake benchmarks), each run with each rule: **the
+same number of Newton iterations in every test, and no failed step under either** (the 2D rule's own case 77
+iterations in 36 steps either way; the normal zone along a tape in 3D 159 in 159). Both rules let a quenched tape
+go, which is what each was written for (0.37.0 and 0.40.0 in 3D, 0.119.2 in 2D), and the tests hold nothing in
+between that tells them apart. So neither default is changed and the switch stays, for the measurement that can
+decide: a quench of production size with current sharing over many elements. The share rule needs no threshold
+and follows from the law, which speaks for it if the costs stay equal.
+
+### 0.122.10: small things of package 4
+
+`em3d.iron_bem` had a copy of `linalg.hmat_point._box_images` (the boxes of a cluster tree under a symmetry map),
+the same lines; it imports it now. The rest of package 4 is not started: the three compiled ACAs differ in their
+guard against dead rows, and the two block partitions in the ORDER in which they split a pair (the larger column
+node first in the iron's), so one of each changes which blocks are compressed and to what rank. That is a
+change at the level of the ACA tolerance with a cost that only production sizes show (the parent repository's
+notes: a noise floor under a kernel sent an ACA to kmax = 96 on a block of rank 4), and is measured on the
+cluster, not on the unit tests.

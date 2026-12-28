@@ -49,6 +49,7 @@ from ..circuits import Network, bdf
 from ..kernels.log2d import Images, seg_potential, seg_seg
 from ..linalg.gmres import fgmres
 from ..linalg.hmat import KernelHMatrix
+from ..linalg.linesearch import backtrack
 from ..linalg.stepctl import LTEController
 
 MU0 = 4e-7 * np.pi
@@ -787,12 +788,10 @@ class StrandDynamics:
                 df = (-rc - row * (w @ dA)) / (e + row * (w @ yA))
                 dB, dA = dB + df * yB, dA + df * yA
             if self.pc is not None and circ is None:  # the magnetisation law has kinks where a layer is wiped out: halve until the residual falls
-                n0, lam = np.linalg.norm(rB) + np.linalg.norm(rA) / LEN, 1.0
-                for _ in range(12):
-                    r1 = self._residual(B + lam * dB, A + lam * dA, sch, st["pc"], Bs, As, f)
-                    if np.linalg.norm(r1[0]) + np.linalg.norm(r1[1]) / LEN < n0:
-                        break
-                    lam *= 0.5
+                n0 = np.linalg.norm(rB) + np.linalg.norm(rA) / LEN
+                lam, _, found = backtrack(lambda q: self._residual(B + q * dB, A + q * dA, sch, st["pc"], Bs, As, f), lambda q, r1: np.linalg.norm(r1[0]) + np.linalg.norm(r1[1]) / LEN < n0, 1.0, 12)  # noqa: B023
+                if not found:
+                    lam *= 0.5  # as the loop left it: half the last length tried
                 dB, dA = lam * dB, lam * dA
             B, A, f = B + dB, A + dA, f + df
             self.stats["newton"] += 1

@@ -138,6 +138,8 @@ the residuals of 2D and 3D, of sheets and of strands, which are different discre
 
 ## 5. The conductor interface (to be agreed, not designed here)
 
+**The written note is `CONDUCTOR_INTERFACE.md` (2026-12-28): the facts, a proposal and seven questions.**
+
 What the models ask of a conductor today, read from the code:
 
 | Asked by | Of a sheet (tape, cable layer) | Of a round strand |

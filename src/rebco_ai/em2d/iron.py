@@ -67,6 +67,7 @@ from scipy.sparse.csgraph import reverse_cuthill_mckee
 
 from ..kernels import log2d, ring
 from ..linalg.factor import PermutedLU
+from ..linalg.linesearch import backtrack
 from ..materials.bh import MU0, NU0, AnisotropicBH, BHCurve, PermanentMagnet
 
 __all__ = ["AnisotropicBH", "BHCurve", "Iron", "IronAxisymmetric", "IronCartesian", "IronMesh", "PermanentMagnet", "axi_ball_mesh", "axi_torus_mesh", "cut_face_tie", "disc_mesh", "sector_mesh"]
@@ -728,20 +729,19 @@ class Iron:
                 nit += 1
                 lu = self.factorise(Jm)
                 d = -lu.solve(np.concatenate([r1, r2]))
-                lam = 1.0
-                for ls in range(10):
+
+                def trial(lam):
                     if tied:
-                        At = A + self.T @ (lam * d[:nf])
+                        At = A + self.T @ (lam * d[:nf])  # noqa: B023
                     else:
-                        At = A.copy()
-                        At[fr] += lam * d[:nf]
-                    qt = q + lam * d[nf : nf + Nb]
+                        At = A.copy()  # noqa: B023
+                        At[fr] += lam * d[:nf]  # noqa: B023
+                    qt = q + lam * d[nf : nf + Nb]  # noqa: B023
                     r1, r2, Jm, nus, b2 = resid(At, qt)
-                    ft = np.sqrt(r1 @ r1 + r2 @ r2)
-                    if not damp or ft <= (1.0 - 1e-4 * lam) * f0 or ls == 9:
-                        break
-                    lam *= 0.5
-                A, q, f0 = At, qt, ft
+                    return At, qt, r1, r2, Jm, nus, b2, np.sqrt(r1 @ r1 + r2 @ r2)
+
+                # plain Newton takes the full step; the damped one asks for a sufficient decrease, ten lengths at most
+                lam, (A, q, r1, r2, Jm, nus, b2, f0), _ = backtrack(trial, lambda lam, v: not damp or v[7] <= (1.0 - 1e-4 * lam) * f0, 1.0, 10)  # noqa: B023
                 if self.is_linear or (lam * np.max(np.abs(d[:nf]), initial=0.0) < self.tol * scale and it > 0):
                     converged = True  # linear iron: one step is exact
                     break

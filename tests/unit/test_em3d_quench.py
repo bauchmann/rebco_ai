@@ -317,3 +317,25 @@ def test_endless_strip_heated_by_its_transport_current():
     assert r["Qtr"] == pytest.approx(P * (400 - 2.5) * tau, rel=0.01)
     dT = r["Qtr"] / (cv * w * Lp * t_cu)
     assert np.ptp(th.Tn) < 1e-6 * dT and th.Tn.mean() == pytest.approx(20.0 + dT, rel=1e-9)
+
+
+def test_the_two_cuts_of_a_newton_update_on_a_stabilised_tape():
+    """``Model3D.cut_rule``: "carried" (the default: the update against max(Kc, the current carried)) and "share"
+    (``Model2D``'s: the superconductor's share of the update against Kc). Below Kc both measure the whole update
+    against Kc; on a tape whose copper carries a thousand Kc neither cuts an update of ten Kc; the convergence
+    measure is the same under both. (On the quench tests the two take the same Newton iterations.)"""
+    m = Model3D(rect_mesh(np.linspace(0.0, W, 3), np.linspace(0.0, 4e-3, 5)), LAW)
+    m.set_temperature(np.full(m.mesh.Ne, T0))
+    kc = float(m.kc[0])
+    x0 = np.linspace(1.0, 2.0, m.N)
+    k0 = np.linalg.norm(m.g(x0), axis=1)
+    live = k0 > 1e-9 * k0.max()
+    xs = dict(below=x0 * 0.2 * kc / k0.max(), quenched=x0 * 1e3 * kc / k0[live].min())  # every live element below Kc; above 1000 Kc
+    dx = x0 * 10.0 * kc / k0.max()  # an update of ten Kc where it is largest
+    out = {}
+    for rule in ("carried", "share"):
+        m.cut_rule = rule
+        out[rule] = {k: m._update_size(m.g(dx), x) for k, x in xs.items()}
+    assert out["carried"]["below"][1] == pytest.approx(10.0, rel=1e-6) and out["share"]["below"][1] == pytest.approx(10.0, rel=1e-3)
+    assert out["carried"]["quenched"][1] <= 1e-2 * (1 + 1e-9) and out["share"]["quenched"][1] < 1e-2
+    assert out["share"]["quenched"][0] == out["carried"]["quenched"][0]

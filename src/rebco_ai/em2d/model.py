@@ -49,6 +49,7 @@ from ..kernels import cluster2d, log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
 from ..linalg.factor import EquilibratedLU, factorize, splu
 from ..linalg.gmres import basis_size, fgmres
+from ..linalg.linesearch import backtrack
 from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import LTEController, bdf2_as_euler
 from ._assemble import newton_matrix
@@ -371,6 +372,7 @@ class Model2D:
         self.law_of = {id(sh.law): sh.law for sh in sheets}
         self.kc = np.ones(self.Ne)
         self.pl_mask = np.zeros(self.Ne, bool)  # power-law elements (Newton step cap: ``_cap_ratio``)
+        self.cut_rule = "share"  # or "carried", the 3D model's: ``_cap_ratio``
         for k, sh in enumerate(sheets):
             if hasattr(sh.law, "n") or isinstance(sh.law, _sheet.PowerLaw):
                 self.pl_mask[self.esheet == k] = True
@@ -523,7 +525,7 @@ class Model2D:
                 self.aux[el] = law.aux(Bt[el], Bn[el], T)
         return np.max(np.abs(self.kc - kc_old) / np.abs(kc_old))
 
-    def _cap_ratio(self, dK, dE):
+    def _cap_ratio(self, dK, dE, K=None):
         """The largest change of a power-law element's SUPERCONDUCTOR current in a Newton update dK, in units of
         its Kc; the update is cut so that this is at most 2.
 
@@ -533,7 +535,16 @@ class Model2D:
         starts from, the share g dE/dK goes into the conductor in parallel and 1 - g dE/dK into the
         superconductor. Only the second is measured. Until 0.119.2 the whole of dK was: a quenched tape, whose
         copper rightly carries thousands of Kc, then advanced by 2 Kc per iteration. Without a parallel
-        conductance the share is 1 and nothing has changed."""
+        conductance the share is 1 and nothing has changed.
+
+        ``self.cut_rule``: "share" (this rule, the default here) or "carried" (the rule ``Model3D`` has had since
+        0.37.0: the update against max(Kc, the current carried), without the elements whose Kc is below 1e-3 of the
+        largest). Two rules for one problem, written at different times (ALGORITHMS dup. 5). Measured against each
+        other in 0.122.10 on the 25 quench tests of both models, each model with each rule: the Newton iterations
+        are the same in every test, to the last one (the case of this rule's own test: 77 in 36 steps either way;
+        the normal zone along a tape in 3D: 159 in 159). Both let a quenched tape go; the tests do not tell them
+        apart, so neither model's default was changed. This one needs no threshold and follows from the law;
+        which of the two is kept is decided on a quench of production size. K: the currents of the iterate."""
         m = self.pl_mask
         if not m.any():
             return 0.0
@@ -541,6 +552,11 @@ class Model2D:
         for key, el in self.law_elems.items():
             law = self.law_of[key]
             g[el] = self.aux[el] if hasattr(law, "aux") else getattr(law, "g_cu", 0.0)
+        if self.cut_rule == "carried" and K is not None:  # ``Model3D``'s rule (its ``_update_size`` has the text)
+            par = g > 0.0
+            scale = np.where(par, np.maximum(self.kc, np.abs(K)), self.kc)
+            mm = m & ~(par & (self.kc < 1e-3 * float(self.kc[m].max())))
+            return np.max((np.abs(dK) / scale)[mm], initial=0.0)
         share = np.ones(self.Ne)
         par = g > 0.0
         share[par] = np.clip(1.0 - g[par] * dE[par], 0.0, 1.0)
@@ -638,17 +654,16 @@ class Model2D:
                     nN += 1
                     r1, dE, iron_state = res(x, u)
                     break
-                ratio = self._cap_ratio(Dx @ dx, dE)
+                ratio = self._cap_ratio(Dx @ dx, dE, Dx @ x)
                 lam = 1.0 if ratio < 2.0 else 2.0 / ratio
-                for ls in range(12):
-                    xt = x + lam * dx
-                    ut = u + lam * du
+
+                def trial(lam):
+                    xt, ut = x + lam * dx, u + lam * du  # noqa: B023
                     r1t, dEt, stt = res(xt, ut)
-                    ft = np.linalg.norm(r1t)
-                    if ft <= (1.0 - 1e-4 * lam) * f0 or ls == 11:
-                        break
-                    lam *= 0.5
-                x, u, r1, dE, iron_state, f0 = xt, ut, r1t, dEt, stt, ft
+                    return xt, ut, r1t, dEt, stt, np.linalg.norm(r1t)
+
+                # sufficient decrease; after 12 lengths the last one is taken whatever it gives
+                lam, (x, u, r1, dE, iron_state, f0), _ = backtrack(trial, lambda lam, v: v[5] <= (1.0 - 1e-4 * lam) * f0, lam, 12)  # noqa: B023
                 nN += 1
             else:
                 ok = False
@@ -749,17 +764,17 @@ class Model2D:
                 nN += 1
                 r1, r2, r3, J3, dE, iron_state = res(x, u, I, z)
                 break
-            ratio = self._cap_ratio(Dx @ dx, dE)
+            ratio = self._cap_ratio(Dx @ dx, dE, Dx @ x)
             lam = 1.0 if ratio < 2.0 else 2.0 / ratio
             lin_open = np.max(np.abs(r2), initial=0.0) > thr2 or np.max(np.abs(r3), initial=0.0) > thr3
-            for ls in range(12):
-                xt, ut, It, zt = x + lam * dx, u + lam * du, I + lam * dI, z + lam * dz
-                r1t, r2t, r3t, J3t, dEt, stt = res(xt, ut, It, zt)
-                ft = np.linalg.norm(r1t)
-                if lin_open or ft <= (1.0 - 1e-4 * lam) * f0 or ls == 11:
-                    break
-                lam *= 0.5
-            x, u, I, z, r1, r2, r3, J3, dE, iron_state, f0 = xt, ut, It, zt, r1t, r2t, r3t, J3t, dEt, stt, ft
+
+            def trial(lam):
+                xt, ut, It, zt = x + lam * dx, u + lam * du, I + lam * dI, z + lam * dz  # noqa: B023
+                return xt, ut, It, zt, *res(xt, ut, It, zt)
+
+            # the search watches the field equations only: it stays out while the circuit's constraints are open
+            lam, (x, u, I, z, r1, r2, r3, J3, dE, iron_state), _ = backtrack(trial, lambda lam, v: lin_open or np.linalg.norm(v[4]) <= (1.0 - 1e-4 * lam) * f0, lam, 12)  # noqa: B023
+            f0 = np.linalg.norm(r1)
             nN += 1
         else:
             ok = False

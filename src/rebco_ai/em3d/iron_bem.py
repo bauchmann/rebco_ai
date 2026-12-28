@@ -27,6 +27,7 @@ import numpy as np
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
 from ..linalg.hmat import cluster_tree, compress_blocks, numba_threads, product, push_pair
+from ..linalg.hmat_point import _box_images
 from ..linalg.threads import resolve as resolve_threads
 
 __all__ = ["BEMHMatrix", "bem_block"]
@@ -275,12 +276,6 @@ def _fill(kind, rp, cp, rs_a, re_a, cs_a, ce_a, off, D, cen, V, nrm, area, hsz, 
         for i in range(rs, re_a[b]):
             for j in range(cs, ce_a[b]):
                 D[o + (i - rs) * nn + (j - cs)] = _entry(kind, rp[i], cp[j], cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near)
-
-
-def _box_images(lo, hi, R, t):
-    corners = np.stack([np.where(np.array(c)[None, :] == 0, lo, hi) for c in ((a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1))], axis=1)
-    Y = corners @ R.T + t
-    return Y.min(axis=1), Y.max(axis=1)
 
 
 def bem_block(kind, iron_data, I, J):

@@ -428,9 +428,10 @@ def test_newton_cap_measures_the_superconductors_share():
 
     W, I0, cu = 0.012, 660.0, 120e-6
 
-    def run(law, ne=1):
+    def run(law, ne=1, rule="share"):
         S = [Sheet((-W / 2, 0.100), (W / 2, 0.100), law, 0, ne=ne), Sheet((-W / 2, 0.101), (W / 2, 0.101), Ohmic(1e-14), 1, ne=1)]
         m = Model2D(S, [dict(circuit=0, weight=-1.0), dict(circuit=0, weight=-1.0)], metric="axi")
+        m.cut_rule = rule
         net = Diagonal({0: (0.0, 1.0, -I0)}, 1)
 
         def switch(state):
@@ -455,3 +456,9 @@ def test_newton_cap_measures_the_superconductors_share():
     mp = run(PowerLaw(KcConst(1e5), 25.0))[0]
     _, dE = mp.Efield(np.full(mp.Ne, 1.2e5))
     assert mp._cap_ratio(np.full(mp.Ne, 3e5), dE) == pytest.approx(3.0, rel=1e-12)
+    # the 3D model's rule (``cut_rule="carried"``: against the current carried) lets the quenched tape go as well,
+    # in the same iterations; on a law without a conductance in parallel it is the same number
+    _, n3, steps3, I3 = run(Stabilised(KcConst(0.3), 25.0, cu, 100.0, 90.0), rule="carried")
+    assert (n3, steps3) == (n, steps) and I3 == pytest.approx(I, rel=1e-9)
+    mp.cut_rule = "carried"
+    assert mp._cap_ratio(np.full(mp.Ne, 3e5), dE, np.full(mp.Ne, 1.2e5)) == pytest.approx(3.0, rel=1e-12)

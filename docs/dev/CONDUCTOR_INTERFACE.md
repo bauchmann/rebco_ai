@@ -1,0 +1,112 @@
+# The conductor interface: a proposal to be agreed before any code (D60 step 4, REORGANISATION step G)
+
+**Status: proposal, 2026-12-28. Nothing of it is built.** It is the one step of the reorganisation that is a
+formulation step, so it waits for the owner. Section 4 has the seven questions; each comes with a recommendation,
+so "agreed" or a number with a correction is enough of an answer.
+
+The aim (D60): LTS and HTS conductors side by side, and a model that never asks which superconductor it holds.
+
+## 1. What the models ask of a conductor today
+
+Read from the code at 0.122.9. K: sheet current density (A/m); I: current of a strand or cable (A).
+
+| Asked | Coated-conductor sheet | Round strand, Rutherford cable |
+|---|---|---|
+| critical current | `law.kc(Bt, Bn, T=None)` -> A/m (`conductors/sheet.py`) | `Conductor.jc(B, T)` -> A/m2, times `area_sc` by the caller (`conductors/rutherford.py`, `materials/lts.py`) |
+| margin | none | `jc.tcs(B, J)`, `jc.quench_field(B, J, T)` |
+| E(J) and its slope | `law.E(K, kc, aux=None)` -> (E, dE/dK), signed, Ec = 1e-4 V/m | `current_sharing(I, Ic, rho, A_cu, n=None, Ec=1e-5)` -> (E, dE/dI), of abs(I) (`quench/strands.py`) |
+| the metal in parallel | `law.aux(Bt, Bn, T)`: a RESISTANCE in `OhmicT`, a CONDUCTANCE in `Stabilised`; or the attribute `g_cu` | `rho(T, rrr, B)` and `area_cu`, put together by each caller |
+| magnetisation | resolved: it is the solved K | `FilamentMagnetisation.start / moment / commit`, the history in the caller's state |
+| coupling inside the conductor | none (striation: in the mesh or in `StriatedSheet`'s cells) | `tau(B, T)`, a closure built in `coils/coil.py` |
+| cable network | contacts of the model (`Model3D(contacts=)`, ohm m2) | `band_conductance(n_strands, twist_pitch, Rc, Ra)`; twist pitch, Rc and Ra are arguments of `Coil.dynamics`, not of the cable |
+| heat capacity, conduction | `Layup.cv, h, k, k_perp`, given to the heat model separately from the law | `CableLaw.cv, h, k` (no `k_perp`), built inside `StrandQuench` |
+| heat generation | the model forms E K per element | `StrandQuench.joule(I, T, B)` |
+| hot spot | `Adiabatic` marches in time | `miits(A_cu, A_sc, B, T, rrr, superconductor=)` |
+| temperature | an argument of `kc` and `aux`, per element; `None` is the law's own | an argument of `jc` and `rho`, AND the attributes `sd.T_points`, `sd.pc.T`, which the quench model overwrites in every iteration |
+
+Where a model branches on the type of what it holds (each is a place the interface has to make unnecessary):
+`isinstance(law, PowerLaw)` and `hasattr(law, "n")` to find the stiff elements (2D and 3D, with different tests);
+`hasattr(law, "aux")`, else `getattr(law, "g_cu", 0.0)`, for the parallel conductance; `field_dependent`, which a law
+without the attribute is taken to have in 2D and not to have in 3D; `c.normal` and `c.jc is None` in six places of
+`coils/coil.py`; the superconductor's heat capacity chosen by a string (`superconductor="nbti"`), not by the
+conductor; `law.f_cu` read from a thermal law by the front tracker.
+
+Three things that are one physical quantity written twice with different numbers or conventions:
+
+1. **The law of a superconductor with metal in parallel.** `PowerLawCu`, `Stabilised` and `current_sharing` solve
+   the same equation, E = Ec (I_sc / Ic)^n with I = I_sc + E A / rho. The sheets' is signed and has Ec = 1e-4 V/m,
+   the strands' is of abs(I) and has Ec = 1e-5 V/m.
+2. **Copper's resistivity.** The sheets use `materials.copper.rho_cu` (NIST), the strands `materials.cryo` (ROXIE's
+   database): the same form at zero field, a different magnetoresistance (ALGORITHMS dup. 38).
+3. **The average of a composite for heat.** `Layup` (layers by thickness) and `CableLaw` (parts by share), dup. 37.
+
+## 2. Proposal: one object per conductor type, five answers
+
+`conductors/` holds one class per TYPE. A model is given conductors and calls only the methods below.
+
+| Class | Is | Built from |
+|---|---|---|
+| `Tape` | a coated conductor: width, layers (substrate, REBCO, silver, copper), a Kc fit, n | `sheet.py`'s laws, `Layup` |
+| `Strand` | a round composite: diameter, copper ratio, filament diameter, twist pitch, a Jc fit, n, RRR | `rutherford.Conductor`'s strand fields, `FilamentMagnetisation`, the `tau` closure |
+| `Rutherford` | strands in a keystoned two-layer cable: `Strand`, number, envelope, Rc, Ra, insulation | `rutherford.Conductor`'s cable fields, `band_conductance` and the other network functions of `em2d/strands.py` |
+| `Stack`, `Roebel`, `Helical`, `Meander` | tapes on a 3D path with their contact resistance | the generators of `tape_cables.py`, which stay functions and gain the tape and the contact as arguments |
+| `Wire` | a normal conductor (copper wire, a busbar, a shim) | `copper_wire`, `Ohmic`, `OhmicT` |
+
+The five answers, the same for every class. `B` is the field in the conductor's own frame (for a tape: along the
+face and normal to it; for a strand only its size matters), `T` an array per element or point, never an attribute.
+
+1. **`critical(B, T)`**: the critical current in the conductor's own measure, A/m of width for a tape and A for a
+   strand or a cable, and the n-value there. The measure is the one the model's unknown has, so no model converts.
+2. **`electric_field(J, B, T)` -> (E, dE/dJ)**, J in the same measure, signed. ONE implementation of the parallel
+   law of point 1 above for all types, with the metal's share taken from the conductor's own layers or copper
+   area. `Ec` is a field of the conductor, because it belongs to the definition of the fit's Ic.
+   A third return value, the share of the current in the superconductor, is what the two cuts of a Newton update
+   need (ALGORITHMS dup. 5), so the models stop asking `isinstance(PowerLaw)`.
+3. **`magnetisation()`**: `None` where the model resolves it (a tape's screening currents are the solution), or the
+   object with `start / moment / commit` (filaments) and `coupling_time(B, T)` (interfilament currents).
+   A striated tape answers with its `FilamentCell`s, which is the same idea one scale up.
+4. **`heat()`** -> one composite law with `cv, h, T_of_h, k, k_perp`, made of the conductor's parts: `Layup` and
+   `CableLaw` joined (dup. 37), the superconductor's heat capacity from the conductor's own material.
+5. **`network()`** (cables only): the conductances between its strands or tapes per metre, from its own Rc, Ra,
+   twist pitch or contact resistance.
+
+What is derived from these and so written once for all types: Joule power (E J), current sharing temperature and
+field margin (from 1), the adiabatic hot spot and MIITs (from 2 and 4), the self-field check of D26 (one `kind` on
+the fit, one function in place of `sheet.self_field_check` and `lts.check_self_field`).
+
+**What stays as it is.** The field models and their residuals: a sheet and a strand are different
+discretisations, and section 4 of REORGANISATION keeps them apart on purpose. The fits in `materials/`, none of
+which is changed (D26). The existing laws: `Sheet(..., law)` keeps working, a bare law being the smallest
+conductor (answers 1 and 2 only), so no user script breaks on the day the interface lands.
+
+## 3. Order of building, once agreed
+
+1. The parallel law once, tested against the three it replaces (signed, both values of Ec). Result: none.
+2. `Tape` and `Strand` with answers 1, 2 and 4; `Model2D`, `Model3D`, `StrandDynamics` call them; the type
+   branches listed in section 1 go one by one, each with its test.
+3. `Rutherford` and the tape cables with `network()`; twist pitch, Rc, Ra move from `Coil.dynamics` to the cable.
+4. Temperature as an argument everywhere; `sd.T_points` and `pc.T` go.
+5. Then package 5 (one coupling of field and heat, one coupling of a network) on top.
+
+Each is a release with the reference tests; 1 to 3 move no result, 4 none beyond rounding.
+
+## 4. Questions for the owner
+
+1. **One signature for a sheet and a strand, each in its own measure (A/m, A)?** Recommended: yes, as above. The
+   alternative, everything in A/m2 with the model multiplying by thickness or area, puts the conversion back into
+   every model and loses the tape's width-integrated fits.
+2. **`Ec` per conductor (1e-4 V/m for the tape fits, 1e-5 V/m for the strands)?** Recommended: yes, a field of the
+   conductor, stated in every run report. Making them equal would change what "Ic" means for one family.
+3. **Temperature only as an argument, never a mutable attribute?** Recommended: yes.
+4. **Twist pitch, Rc, Ra and the contact resistance of tape cables as fields of the cable object?** Recommended:
+   yes; `Coil.dynamics(Rc=...)` stays as an override for a study that varies them.
+5. **A cable that is both** (tapes in a Rutherford-like or a Roebel cable of striated tapes): described as a cable
+   class holding `Tape`s, with `network()` from its contacts and `magnetisation()` from the tape. Recommended: yes,
+   and no special class until a study needs one.
+6. **Copper's resistivity: which fit does a conductor use?** This is package 6 and is agreed with the session that
+   owns `materials/`. Recommended meanwhile: each conductor names its source (`"nist"`, `"roxie"`), the defaults
+   stay what each family uses today, so that no result moves by the interface alone.
+7. **The n-value of a cable** (cable project, D24): does `critical` of a cable return the cable's n (depressed by
+   inhomogeneity and current transfer) or the tape's? Recommended: the constituent's for screening currents and
+   drift, the cable's only where the cable is modelled as one conductor, and the object says which it gives. The
+   parent repository's notes are clear that cable n must not be used to predict field drift.

@@ -61,6 +61,7 @@ import scipy.sparse as sp
 
 from ..linalg.factor import factorize, splu
 from ..linalg.gmres import fgmres
+from ..linalg.linesearch import backtrack
 from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import LTEController, bdf2_as_euler
 
@@ -454,16 +455,16 @@ class HeatModel:
                 dx = kept.P(-R[fi])
             else:
                 raise ValueError(f"newton must be 'full' or 'chord', not {newton!r}")
-            lam = 1.0
             r0 = np.abs(R[fi]).max() if len(fi) else 0.0
-            for _ in range(8):
-                Tn = T.copy()
-                Tn[fi] += lam * dx
-                Tn[fi] = np.maximum(Tn[fi], 0.5 * T[fi])  # never a negative temperature
-                Rn, Kn, Jdn, Qrn, qsn = resid(Tn)
-                if np.abs(Rn[fi]).max(initial=0.0) <= max(r0, Escale * tol_R) or lam < 0.02:
-                    break
-                lam *= 0.5
+
+            def trial(lam):
+                Tn = T.copy()  # noqa: B023
+                Tn[fi] += lam * dx  # noqa: B023
+                Tn[fi] = np.maximum(Tn[fi], 0.5 * T[fi])  # never a negative temperature  # noqa: B023
+                return Tn, *resid(Tn)
+
+            # not above the old residual, or below the tolerance; no length below 0.02
+            lam, (Tn, Rn, Kn, Jdn, Qrn, qsn), _ = backtrack(trial, lambda lam, v: np.abs(v[1][fi]).max(initial=0.0) <= max(r0, Escale * tol_R), 1.0, 8, 0.02)  # noqa: B023
             dT = np.abs(Tn[fi] - T[fi]).max(initial=0.0)
             r1 = np.abs(Rn[fi]).max(initial=0.0)
             T, R, K, Jd, Qr, qs = Tn, Rn, Kn, Jdn, Qrn, qsn

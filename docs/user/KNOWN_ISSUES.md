@@ -4,6 +4,18 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.10 (Newton: one line search; the two cut rules as a switch; the conductor interface proposed)
+
+- **No result changes.** The seven Newton loops share one backtracking line search
+  (`rebco_ai.linalg.linesearch.backtrack`); the record of solves of 259 tests is unchanged.
+- **New switch `cut_rule` on `Model2D` and `Model3D`** ("share", the 2D default, or "carried", the 3D default): how a
+  Newton update is cut against Kc on a tape with copper in parallel. The two were written at different times for
+  the same problem and cost the same on every quench test of the package. If a quench run of yours needs many
+  Newton iterations per step, try the other one and report which was faster: that is the case that decides.
+- **`docs/dev/CONDUCTOR_INTERFACE.md`** is a proposal, not code: one object per conductor type (tape, strand,
+  Rutherford cable, tape cables) with the same five answers, so that a model does not ask which superconductor it
+  holds. Nothing in the package has changed for it yet.
+
 ## 0.122.9 (stepping: one set of BDF coefficients, one step controller; three results move)
 
 - **`Model2D.run` raises where Newton fails down to `dt_min`.** Until 0.122.8 it took the unconverged state into

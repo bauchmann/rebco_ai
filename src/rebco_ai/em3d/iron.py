@@ -78,6 +78,7 @@ from ..kernels.tri3d import DUNAVANT7, _tri_pot
 from ..linalg.factor import factorize, splu
 from ..linalg.gmres import fgmres_continued
 from ..linalg.hodlr import Hodlr
+from ..linalg.linesearch import backtrack
 from ..materials.bh import AnisotropicBH
 from .field import _near_row
 from .iron_bem import DOUBLE, SINGLE, BEMHMatrix
@@ -860,12 +861,8 @@ class Iron3D:
                 dpsi, dq = self._linear_solve_hmat(K, rF, rB, nrmF, nB, res, min(0.1, res), 0.1 * tol)
             else:
                 dpsi, dq = self._linear_solve(K, rF, rB)
-            lam = 1.0  # mu(|H|) varies fastest at low field, where the full step overshoots
-            for _ in range(12):
-                Kt, rFt, rBt, rest, nBt = resid(psi + lam * dpsi, q + lam * dq)
-                if rest < res or lam < 1e-3:
-                    break
-                lam *= 0.5
+            # mu(|H|) varies fastest at low field, where the full step overshoots: any decrease, down to 1e-3
+            lam, (Kt, rFt, rBt, rest, nBt), _ = backtrack(lambda lam: resid(psi + lam * dpsi, q + lam * dq), lambda lam, v: v[3] < res, 1.0, 12, 1e-3)  # noqa: B023
             psi, q, K, rF, rB, res, nB = psi + lam * dpsi, q + lam * dq, Kt, rFt, rBt, rest, nBt
         self.stats["solves"] += 1
         self.stats["newton"] += it

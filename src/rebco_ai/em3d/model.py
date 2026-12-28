@@ -33,6 +33,7 @@ from ..conductors.sheet import PowerLaw
 from ..kernels import tet3d, tri3d
 from ..linalg.factor import factor_work, factorize, splu, splu_symmetric
 from ..linalg.gmres import fgmres
+from ..linalg.linesearch import backtrack
 from ..linalg.pdnewton import DualState
 from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import LTEController, bdf2_as_euler
@@ -396,6 +397,7 @@ class Model3D:
         self.kc_extrapolate = True
         self.T_elem = None
         self.predictor_fractions = (1.0, 0.5, 0.25, 0.0)  # of the extrapolation, tried at the start of a step; () = all of it
+        self.cut_rule = "carried"  # or "share", the 2D model's: ``_update_size``
         self.newton = "primal"  # or "pd": the hybrid primal-dual Newton of ``linalg.pdnewton``
         self.pd_threshold = 1.1
         self.stiff = np.zeros(mesh.Ne, bool)  # elements with a power law (the only ones linearised through the inverse law)
@@ -1196,11 +1198,9 @@ class Model3D:
                         break
                     continue
                 lam = 0.5
-            for _ls in range(11):
-                if fnorm(x + lam * dxf, Mx + lam * Md, at(lam)) <= (1.0 - 1e-4 * lam) * f0:
-                    break
-                lam *= 0.5
-            else:
+            lam, _, found = backtrack(lambda q: fnorm(x + q * dxf, Mx + q * Md, at(q)), lambda q, f: f <= (1.0 - 1e-4 * q) * f0, lam, 11)  # noqa: B023
+            if not found:
+                lam *= 0.5  # as the loop left it: half the last length tried
                 if live is not None:
                     # No step length along the update lowers the residual: the Jacobian leaves dKc/dx out, and
                     # where the self field's hold on Kc is strong (a long step, a stack) its direction is not a
@@ -1368,6 +1368,15 @@ class Model3D:
             scale = np.where(self.shunted, np.maximum(self.kc, np.linalg.norm(self.g(x), axis=1)), self.kc)
             st = st & ~(self.shunted & (self.kc < 1e-3 * float(self.kc[self.stiff].max())))
         cap = float((d[st] / scale[st]).max(initial=0.0))
+        if self.cut_rule == "share" and self.shunted.any():
+            # ``Model2D``'s rule (its ``_cap_ratio`` has the text and the measurement of one against the other: the
+            # same Newton iterations on all 25 quench tests): the superconductor's share 1 - g dE/dK of the update
+            # against Kc. The convergence test keeps this model's measure.
+            sh = np.ones(self.mesh.Ne)
+            dE = self._law(np.sqrt(np.sum(self.g(x) ** 2, axis=1) + (1e-6 * self.kc) ** 2))[1]
+            sh[self.shunted] = np.clip(1.0 - self.aux[self.shunted] * dE[self.shunted], 0.0, 1.0)
+            cut = float((d * sh / self.kc)[self.stiff].max(initial=0.0))
+            return (cap if st.all() else max(cap, float(d[~st].max(initial=0.0)) / (float(self.kc[st].max()) if st.any() else 1.0))), cut
         if st.all():
             return cap, cap
         ref = float(self.kc[st].max()) if st.any() else max(float(np.linalg.norm(self.g(x), axis=1).max(initial=0.0)), float(d.max(initial=0.0)), 1e-300)

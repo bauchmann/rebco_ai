@@ -1853,6 +1853,10 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.10** (one line search; the cut rules as a switch). No arithmetic changed: the sixteen test files that use
+the seven Newton loops take the same solves (259 tests, the record of every GMRES call compared). The two cut rules
+on the 25 quench tests: equal Newton iterations in every test under either rule, in both models.
+
 **0.122.9** (stepping, first part). No solver's arithmetic is changed, so no run is slower or faster per step.
 What moves is the number of steps where a rule changed: the strands' adaptive run takes 350 steps where it took
 287 on its unit test at rtol 1e-5 (error 6.9e-4 against 1.1e-3; equal error per step taken), the striated sheet's

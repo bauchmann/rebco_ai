@@ -32,6 +32,7 @@ import numba as nb
 import numpy as np
 
 from ..linalg.factor import CholmodFactor, factorize, have_cholmod, splu, use_dense
+from ..linalg.linesearch import backtrack
 from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import bdf2_as_euler
 
@@ -906,17 +907,16 @@ class StriatedSheet:
                 eta = min(max(fo * tol / f0, self.krylov["eta"]), self.krylov.get("eta_max", self.krylov["eta"])) if fo else None
                 d = self._krylov_step(dt, r1, r2, s1, s2, sens, rho_y, Ky, eta=eta)
             self.stats["newton"] += 1
-            lam = 1.0
-            while True:
-                xt, Bt = x.copy(), Bn + lam * d[N:]
-                xt[:N] += lam * d[:N]
+
+            def trial(lam):
+                xt, Bt = x.copy(), Bn + lam * d[N:]  # noqa: B023
+                xt[:N] += lam * d[:N]  # noqa: B023
                 t1, t2, u1, u2, _, sens_t, rho_t, Ky_t = self._residual(xt, Bt, dt, rhs0, Bn_a)
                 # the trial against the iterate with the ITERATE's scales: the residuals' own scales move with
                 # the state (the law's term as K^n), and a ratio of two moving numbers is no measure of descent
-                ft, fc = merit(t1, t2, u1, u2), merit(t1, t2, s1, s2)
-                if (np.isfinite(fc) and fc < f0) or lam < 1e-4:
-                    break
-                lam *= 0.5
+                return xt, Bt, t1, t2, u1, u2, sens_t, rho_t, Ky_t, merit(t1, t2, u1, u2), merit(t1, t2, s1, s2)  # noqa: B023
+
+            lam, (xt, Bt, t1, t2, u1, u2, sens_t, rho_t, Ky_t, ft, _fc), _ = backtrack(trial, lambda lam, v: np.isfinite(v[10]) and v[10] < f0, 1.0, 64, 1e-4)  # noqa: B023
             if self.trace is not None:
                 self.trace.append((self.t + dt, f0, ft, lam, self.stats["gmres"]))
             slow = slow + 1 if (f0 < 1e-6 and (lam < 1e-4 or ft > 0.7 * f0)) else 0
