@@ -16,7 +16,7 @@ import numpy as np
 from . import sheet as _sheet
 from .parallel import parallel_law
 
-__all__ = ["Tape", "law_of"]
+__all__ = ["Tape", "heat_of", "law_of"]
 
 
 class Tape:
@@ -78,6 +78,14 @@ class Tape:
         if self.layup is not None:
             d["layup"] = getattr(self.layup, "name", type(self.layup).__name__)
         return d
+
+
+def heat_of(conductor, what="the sheet"):
+    """(thermal law, thickness in m) of a conductor that brings its own layup: what a quench model takes where no
+    thermal law was given beside it (DECISIONS D70: the conductor answers for its heat)."""
+    if not isinstance(conductor, Tape) or conductor.layup is None:
+        raise ValueError(f"{what} was given as a bare law or as a Tape without a layup: give the thermal law and the thickness, or Tape(law, layup)")
+    return conductor.layup, float(conductor.layup.t)
 
 
 def law_of(conductor):

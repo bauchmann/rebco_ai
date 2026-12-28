@@ -38,6 +38,8 @@ coupled 2D solver.
 
 import numpy as np
 
+from ..conductors.tape import heat_of
+
 
 class _Thermal:
     couple_it, couple_tol, dT_max = 4, 0.05, 2.0
@@ -64,6 +66,8 @@ class Adiabatic(_Thermal):
 
     law: a thermal law (``materials.thermal``: its h(T) and T_of_h are used), one for all sheets or one per
     sheet; None for a sheet that stays at T0 (a sheet standing for something that is cooled well).
+    law and thickness None (0.122.20): each sheet's own, where the sheets were given as ``conductors.tape.Tape`` with a
+    layup (the layup and its total thickness); a thickness given beside that overrides the layup's.
     thickness: thermal thickness of each sheet (m), a number or one per sheet: the cross-section that heats is
     thickness x element length (times the circumference in axisymmetry). It need not be the copper's alone: it
     is everything that shares the heat within the time of interest (tape, solder, a cable's cladding).
@@ -75,8 +79,13 @@ class Adiabatic(_Thermal):
     T_stop: the run ends when a cell reaches this temperature (the hot-spot limit one designs to; without it
     a runaway is followed to temperatures at which no material law means anything)."""
 
-    def __init__(self, model, law, thickness, T0, cells="sheet", dT_max=2.0, couple_tol=0.05, couple_it=4, T_stop=None):
+    def __init__(self, model, law=None, thickness=None, T0=4.2, cells="sheet", dT_max=2.0, couple_tol=0.05, couple_it=4, T_stop=None):
         m = model
+        if law is None:  # every sheet's conductor answers for its heat (``conductors.tape.Tape`` with a layup; D70)
+            own = [heat_of(sh.conductor, f"sheet {k}") for k, sh in enumerate(m.sheets)]
+            law, thickness = [o[0] for o in own], ([o[1] for o in own] if thickness is None else thickness)
+        elif thickness is None:
+            raise ValueError("a thermal law was given without the thermal thickness of the sheets")
         laws = list(law) if isinstance(law, (list, tuple)) else [law] * m.ns
         th = np.broadcast_to(np.asarray(thickness, float), (m.ns,))
         if len(laws) != m.ns:

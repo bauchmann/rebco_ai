@@ -27,6 +27,7 @@ in the research repository).
 
 import numpy as np
 
+from ..conductors.tape import heat_of
 from ..em3d import mortar
 from ..thermal import Block, HeatModel, Interface
 from .sheets2d import _Thermal
@@ -143,10 +144,11 @@ class Conduction(_Thermal):
 
     # ------------------------------------------------------------------------------------------- set-up
     @classmethod
-    def on_model(cls, model, shells, volume=None, T0=4.2, contacts=None, interfaces=(), robin=(), links=(), extra_nodes=None, extra_blocks=(), heat_mesh=None, **kw):
+    def on_model(cls, model, shells=None, volume=None, T0=4.2, contacts=None, interfaces=(), robin=(), links=(), extra_nodes=None, extra_blocks=(), heat_mesh=None, **kw):
         """The heat model on the electromagnetic meshes, and its coupling.
 
-        shells: {mesh region: (thermal law, thickness in m)} (``materials.thermal``: a ``Layup`` for a tape).
+        shells: {mesh region: (thermal law, thickness in m)} (``materials.thermal``: a ``Layup`` for a tape). None
+        (0.122.20): every region's own, where the model was given ``conductors.tape.Tape`` with a layup (D70).
         volume: the thermal law of the volume conductor.
         contacts: {index of an electric contact of the model: dict(h= or layer=(t, law), gap=, R_extra=, n_layer=,
         cap=)}: the same two surfaces as a thermal interface (``thermal.Interface``). ``gap`` as for a contact on
@@ -166,6 +168,9 @@ class Conduction(_Thermal):
         m, vol = model.mesh, model.vol
         Nn = m.N
         heat_mesh = dict(heat_mesh or {})
+        if shells is None:  # every region's conductor answers for its heat
+            given = model.conductors if isinstance(model.conductors, dict) else {r: model.conductors for r in model.laws}
+            shells = {r: heat_of(given[r], f"region {r}") for r in model.laws}
         if any(r not in shells for r in heat_mesh):
             raise ValueError("heat_mesh: a region without a shell")
         used = np.unique(m.rep[m.t[np.isin(m.region, [r for r in shells if r not in heat_mesh])]])

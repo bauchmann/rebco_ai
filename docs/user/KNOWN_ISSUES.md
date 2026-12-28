@@ -4,6 +4,15 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.20 (conductor interface: the sheet quench models take the heat law from the tape)
+
+- **`Adiabatic(model, T0=...)` and `Conduction.on_model(model, T0=...)` need no thermal law** where the sheets or
+  regions were given as `Tape(law, layup)`: each tape answers with its layup and the layup's thickness. Given
+  beside the model as before (`Adiabatic(model, law, thickness, T0)`, `on_model(model, {region: (law, t)})`) they
+  work unchanged, and a thickness given beside a tape overrides its layup's. The same temperatures to the last bit.
+- `Adiabatic`'s `T0` has a default now (4.2 K) because `law` and `thickness` became optional before it: **pass `T0`
+  by name or check that you pass it**; positional calls with all four arguments are unchanged.
+
 ## 0.122.19 (conductor interface: temperature is an argument on the strand side too)
 
 - **`StrandDynamics.step(st, t1, order, T=None)`** takes the points' temperatures (K, one per point), and

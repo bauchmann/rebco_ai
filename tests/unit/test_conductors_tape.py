@@ -51,3 +51,34 @@ def test_a_model_given_a_tape_computes_as_with_its_law():
         res.append(m.run(field, 0.02, record=[0.02], dt_max=0.005)[-1]["Qtr"])
         assert m.laws[0] is law3 and m.conductors is c
     assert res[0] == res[1] == res[2] and res[0] > 0 and MU0 > 0
+
+
+def test_the_quench_models_take_the_heat_law_from_the_tape():
+    """``Adiabatic(model)`` and ``Conduction.on_model(model)`` without a thermal law: each sheet's or region's
+    ``Tape`` answers with its layup and the layup's thickness (0.122.20, D70). The same temperatures as with the
+    law and the thickness given beside, to the last bit; a bare law, or a tape without a layup, says what is missing."""
+    from rebco_ai.quench.sheets2d import Adiabatic
+    from rebco_ai.quench.sheets3d import Conduction
+
+    t_cu = 40e-6
+    law = Stabilised(KcConst(2e4), 25.0, t_cu, 100.0, 20.0)
+    lay = thermal.Layup([(t_cu, thermal.Copper(100.0))])
+    cur = lambda t: np.array([400.0 * min(t / 0.01, 1.0)])
+    Ts = []
+    for given in (False, True):
+        sh = Sheet((-2e-3, 0), (2e-3, 0), law if given else Tape(law, lay), group=0, ne=8)
+        m = Model2D([sh], [dict(circuit=0, weight=1.0)])
+        th = Adiabatic(m, lay, t_cu, T0=20.0) if given else Adiabatic(m, T0=20.0)
+        m.run(cur, 0.05, record=[0.05], dt_max=0.005, thermal=th)
+        Ts.append(th.T.copy())
+    assert np.array_equal(Ts[0], Ts[1]) and Ts[0].max() > 20.0
+    with pytest.raises(ValueError, match="without a layup"):
+        Adiabatic(Model2D([Sheet((-2e-3, 0), (2e-3, 0), law, group=0, ne=8)], [dict(circuit=0, weight=1.0)]), T0=20.0)
+    with pytest.raises(ValueError, match="without the thermal thickness"):
+        Adiabatic(m, lay, T0=20.0)
+    mesh = rect_mesh(np.linspace(-2e-3, 2e-3, 5), np.linspace(-4e-3, 4e-3, 9))
+    a = Conduction.on_model(Model3D(mesh, Tape(law, lay)), T0=20.0)
+    b = Conduction.on_model(Model3D(mesh, law), {0: (lay, t_cu)}, T0=20.0)
+    assert a.shells[0].law is lay and np.array_equal(a.shells[0].weight, b.shells[0].weight) and np.allclose(a.shells[0].weight, t_cu)
+    with pytest.raises(ValueError, match="region 0"):
+        Conduction.on_model(Model3D(mesh, law), T0=20.0)
