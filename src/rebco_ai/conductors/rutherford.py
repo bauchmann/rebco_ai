@@ -54,13 +54,9 @@ def cable_network(conductor, strands=None):
     """The conductances between the strands of the cable per metre (S m, ``em2d.strands.band_conductance``) from
     the cable's own twist pitch, Rc and Ra; None for a cable without Rc. strands: their number where the model's
     differs from the cable's (a model with fewer points per layer)."""
-    if not conductor.Rc:
-        return None
-    if conductor.twist_pitch is None:
-        raise ValueError(f"cable {conductor.name!r} has a contact resistance and no twist pitch")
-    from ..em2d.strands import band_conductance
+    from .strand_cables import Rutherford
 
-    return band_conductance(conductor.strands if strands is None else int(strands), conductor.twist_pitch, conductor.Rc, conductor.Ra)
+    return Rutherford.of(conductor).network(strands)
 
 
 def copper_wire(name, width, thickness, insulation=0.0, T=1.9, rrr=100.0):

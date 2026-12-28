@@ -378,10 +378,10 @@ def _symmetric_part(coil):
 
 def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, filament_twist=None, fill=0.5, rrr=None, cells=True, **kw):
     from ..circuits import Network
+    from ..conductors.strand_cables import Rutherford
     from ..em2d.strands import (
         StrandDynamics,
         StrandOperators,
-        band_conductance,
         cable_projection,
         project_conductance,
         reduced_conductance,
@@ -425,7 +425,7 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
                 raise NotSupported(f"interstrand currents need the cable's strands in two layers; block {t.group} has {n1r}")
             pr = t.points(2, n2r).reshape(-1, 2)
             rnd = np.r_[np.arange(n2r), np.arange(2 * n2r - 1, n2r - 1, -1)]  # round the cable: along one layer, back along the other
-            T = band_conductance(2 * n2r, twist_of(t.group), rc_of(t.group), ra_of(t.group))
+            T = Rutherford.of(cd, twist_pitch=twist_of(t.group), Rc=rc_of(t.group), Ra=ra_of(t.group)).network(2 * n2r)  # the cable answers (D70)
             if reduced:
                 u = (pr[:n2r] - pr[:n2r].mean(axis=0)) @ (pr[n2r - 1] - pr[0]) / np.linalg.norm(pr[n2r - 1] - pr[0])
                 T = reduced_conductance(T, np.column_stack([np.r_[u, u[::-1]], np.r_[np.ones(n2r), -np.ones(n2r)]]))

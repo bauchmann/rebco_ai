@@ -4,6 +4,20 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.22 (conductor interface: `Rutherford`, and the base for further strand cables)
+
+- **New: `conductors.strand_cables.Rutherford` and its base `StrandCable`.** `Rutherford.of(coil.conductor[block])`
+  holds one `Strand`, the number of strands, the envelope, twist pitch, Rc and Ra, and answers in the cable's
+  measure: `critical(B, T)` (A, the strands' sum), `electric_field(I, B, T)` (the current shared equally),
+  `magnetisation()`, `heat()`, `network()` (`band_conductance` of its own numbers). `Coil.dynamics` and
+  `cable_network` ask it; their results are the same to the last bit.
+- The conductor table's row (`conductors.rutherford.Conductor`) stays what a coil keeps per block and what ROXIE's
+  files are read into. Nothing a script uses has moved.
+- **The n-value a cable reports is its strand's** (`cable.n_of == "strand"`), not a measured cable n: a cable's n is
+  lowered by inhomogeneity and current transfer and overestimates field drift (D70, question 7).
+- A further strand cable (a rope, a cable in a conduit) is a subclass of `StrandCable` with its own `network()`;
+  the base's is `None`, strands insulated from each other. `docs/dev/CONDUCTOR_INTERFACE.md`, section 5.
+
 ## 0.122.21 (conductor interface: tape cables as objects with their contact resistance)
 
 - **New: `conductors.tape_cables.Stack`, `Roebel`, `T2`, `Helical`, `MeanderPair`** (and their base `TapeCable`). A cable
