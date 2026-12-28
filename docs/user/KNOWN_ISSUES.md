@@ -4,6 +4,16 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.15 (conductor interface: the `Tape` object)
+
+- **`rebco_ai.conductors.tape.Tape(law, layup=None, width=None, name=)`** is a coated conductor as one object:
+  `critical(Bt, Bn, T)`, `electric_field(K, Bt, Bn, T)` (with the share of the current in the superconductor),
+  `magnetisation()` (None: the sheet model resolves it) and `heat()` (its layup). `Sheet(..., tape)` and
+  `Model3D(mesh, tape)` or `{region: tape}` take it wherever they took a law, and compute with the tape's law: the
+  same numbers to the last bit. A bare law stays valid everywhere; no script has to change.
+- Not built yet: the `Strand` object and the cables, the heat and quench models asking the conductor for its heat
+  law (they are still given the layup separately), and temperature as an argument on the strand side.
+
 ## 0.122.14 (conductor interface: two questions the models asked of a law have one answer each)
 
 - **A law you wrote yourself that has no `field_dependent` attribute now gets its self field in `Model3D` too.**

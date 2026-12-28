@@ -45,6 +45,7 @@ import scipy.linalg as sla
 import scipy.sparse as sp
 
 from ..conductors import sheet as _sheet
+from ..conductors.tape import law_of
 from ..kernels import cluster2d, log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
 from ..linalg.factor import EquilibratedLU, factorize, splu
@@ -199,7 +200,8 @@ class Sheet:
     def __init__(self, p1, p2, law, group, ne=40, grade=0.0, nodes=None, tag=None, face=1):
         self.p1 = np.asarray(p1, float)
         self.p2 = np.asarray(p2, float)
-        self.law, self.group, self.ne, self.grade, self.tag = law, int(group), int(ne), float(grade), tag
+        # ``law``: a sheet law, or a conductor (``conductors.tape.Tape``), whose law the model computes with
+        self.conductor, self.law, self.group, self.ne, self.grade, self.tag = law, law_of(law), int(group), int(ne), float(grade), tag
         if face not in (1, -1):
             raise ValueError("face must be +1 or -1")
         self.face = int(face)

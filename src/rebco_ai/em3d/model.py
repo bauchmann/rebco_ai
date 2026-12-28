@@ -30,6 +30,7 @@ import scipy.sparse as sp
 
 from ..conductors import sheet as _sheet
 from ..conductors.sheet import PowerLaw
+from ..conductors.tape import law_of
 from ..kernels import tet3d, tri3d
 from ..linalg.factor import factor_work, factorize, splu, splu_symmetric
 from ..linalg.gmres import fgmres
@@ -114,15 +115,16 @@ class Model3D:
         self.far_points = int(far_points)
         self.mesh, self.verbose = mesh, verbose
         regions = [int(r) for r in np.unique(mesh.region)]
+        self.conductors = law  # as given: laws, or conductors (``conductors.tape.Tape``) whose laws the model computes with
         if isinstance(law, dict):
             missing = [r for r in regions if r not in law]
             if missing:
                 raise ValueError(f"no sheet law for the mesh regions {missing}")
-            self.laws = {r: law[r] for r in regions}
+            self.laws = {r: law_of(law[r]) for r in regions}
         elif len(regions) > 1:
             raise ValueError(f"the mesh has the regions {regions}: give a law for each, {{region: law}}")
         else:
-            self.laws = {regions[0]: law}
+            self.laws = {regions[0]: law_of(law)}
         self.rsel = {r: np.nonzero(mesh.region == r)[0] for r in self.laws}
         self.wdir = None  # the width direction of the tape per triangle, for signed field angles
         if angle_plane not in ("tangent", "transverse"):
