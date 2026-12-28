@@ -1386,8 +1386,8 @@ So, with the note's numbering:
 3. Temperature only as an argument, never a mutable attribute: agreed.
 4. Twist pitch, Rc, Ra and the contact resistance of tape cables stored in the cable object, with
    `Coil.dynamics(Rc=...)` as an override: the owner asked what "field" meant. It meant a data member of the
-   object, not a magnetic field; the note says "stored property" now. Built as proposed unless the owner objects
-   after that explanation; it moves no result and is undone by moving three arguments back.
+   object, not a magnetic field; the note says "stored property" now. After the explanation the
+   owner, the same day: "then 'yes' also to question 4. please go ahead". Agreed.
 5. A cable of tapes as a cable class holding `Tape`s, no special class until a study needs one: agreed.
 6. Copper's resistivity: each conductor names its source, the defaults stay what each family uses today, the
    joining is package 6 with the session that owns `materials/`: agreed.

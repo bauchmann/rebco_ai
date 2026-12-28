@@ -1,6 +1,6 @@
 # The conductor interface: a proposal to be agreed before any code (D60 step 4, REORGANISATION step G)
 
-**Status: agreed by the owner on 2026-12-28 (DECISIONS D70), question 4 after an explanation of its wording. Nothing of it is built yet.** It is the one step of the reorganisation that is a
+**Status: agreed by the owner on 2026-12-28 (DECISIONS D70), all seven questions, the fourth after an explanation of its wording. Nothing of it is built yet.** It is the one step of the reorganisation that is a
 formulation step, so it waits for the owner. Section 4 has the seven questions; each comes with a recommendation,
 so "agreed" or a number with a correction is enough of an answer.
 
