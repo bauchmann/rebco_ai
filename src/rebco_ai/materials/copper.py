@@ -86,3 +86,6 @@ def k_cu_nist(T, RRR=100.0):
     r0, r1 = Rs[j], Rs[j + 1]
     w = (np.log(R) - np.log(r0)) / (np.log(r1) - np.log(r0))
     return np.exp((1 - w) * np.log(one(r0)) + w * np.log(one(r1)))
+
+
+rho_cu.source, cv_cu.source, k_cu_nist.source = RHO_CU_SOURCE, CV_CU_SOURCE, K_CU_SOURCE

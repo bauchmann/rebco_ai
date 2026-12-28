@@ -34,6 +34,12 @@ tape.k(20.0, B=5.0), tape.k_perp(20.0), tape.cv(20.0), tape.h(20.0)
 law.info()        # source, validity range and parameters, as the run report prints them
 ```
 
+**Two coppers.** `thermal.Copper(RRR)` and the sheet laws take the copper fits of `materials/copper.py`; the strand
+models take the registry's `NIST` (ROXIE's form, `materials.cryo`). They differ by up to 1.2 % in k at RRR 100 and
+0.4 % in rho above 77 K. For a tape and a strand on one copper, name the source on one side:
+`thermal.Copper(RRR, source="NIST")` and `Stabilised(..., source="NIST")`, or
+`Strand(..., sources=cryo.COPPER_OF_THE_SHEETS)`.
+
 Angles: the sheet laws take the field as components, `Bt` in the sheet plane and `Bn` along its normal (the
 c-axis). `SenatoreFit.sigma_c` takes the angle from the tape normal; `SenatoreFit.ic` the signed angle with the
 tape surface.

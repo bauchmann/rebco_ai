@@ -113,7 +113,13 @@ class Debye3(Law):
 class Copper(Law):
     """OFHC copper. k(T, B) = k_NIST(T) rho(T, 0) / rho(T, B): the magnetoresistance is carried over to the
     thermal conductivity. Exact where conduction is electronic (low T); above ~60 K it overstates the
-    reduction, where the magnetoresistance is small anyway. cv is linear in T below 4 K (electronic)."""
+    reduction, where the magnetoresistance is small anyway. cv is linear in T below 4 K (electronic).
+
+    ``source``: None for the fits of ``copper.py`` (above), which is what this class has always been. A name of
+    ``materials.cryo``'s registry for all three properties ("NIST", "CUDI", "MATPRO"), or a dict by property
+    (``dict(k="NIST")``), takes them from there: the copper the strand models stand on is ``source="NIST"``, and
+    the two differ by up to 1.8 % in k and 0.4 % in rho (the docstring of ``materials.cryo``). ``T_range`` and the
+    enthalpy table stay 4 to 300 K whatever the source."""
 
     source = Source(
         f"k: {K_CU_SOURCE.citation}. cv: {CV_CU_SOURCE.citation}. rho: {RHO_CU_SOURCE.citation}",
@@ -123,15 +129,31 @@ class Copper(Law):
     )
     T_range = (4.0, 300.0)
 
-    def __init__(self, RRR=100.0, name=None):
+    def __init__(self, RRR=100.0, name=None, source=None):
         self.RRR = float(RRR)
         self.name = name or f"Cu RRR{RRR:g}"
+        self.sources = None
+        if source is not None:
+            from . import cryo  # here: cryo imports this module's tables
+
+            self.sources = cryo.copper_sources(source)
+            self._fits = {p: cryo.fit("copper", p, s) for p, s in self.sources.items()}
+            self.source = Source(
+                "; ".join(f"{p} ({self.sources[p]}): {f.source.citation}" for p, f in sorted(self._fits.items())),
+                "; ".join(f"{p}: {f.source.validity}" for p, f in sorted(self._fits.items())),
+            )
+            if name is None:
+                self.name += " (" + ", ".join(f"{p} {s}" for p, s in sorted(self.sources.items())) + ")"
         self._setup()
 
     def _cv(self, T):
+        if self.sources is not None:
+            return self._fits["cv"](T)
         return cv_cu(np.clip(T, 4.0, 300.0)) * np.where(T < 4.0, T / 4.0, 1.0)
 
     def k(self, T, B=0.0):
+        if self.sources is not None:
+            return self._fits["k"](T, self.RRR, B)
         T = np.asarray(T, float)
         k0 = k_cu_nist(T, self.RRR)
         B = np.abs(np.asarray(B, float))
@@ -140,6 +162,8 @@ class Copper(Law):
         return k0 * rho_cu(T, self.RRR, 0.0) / rho_cu(T, self.RRR, B)
 
     def rho(self, T, B=0.0):
+        if self.sources is not None:
+            return self._fits["rho"](T, self.RRR, B)
         return rho_cu(T, self.RRR, B)
 
 

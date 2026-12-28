@@ -176,7 +176,9 @@ class PowerLawFitN(PowerLaw):
 # use it. Without a temperature they evaluate at their reference temperature T0.
 class OhmicT(Documented):
     """Normal-conducting sheet whose resistivity follows temperature and field: E = rho(T, |B|) / thickness K.
-    ``rho``: a callable (T, B) -> Ohm m; ``copper(thickness, RRR, T0)`` builds one for copper."""
+    ``rho``: a callable (T, B) -> Ohm m; ``copper(thickness, RRR, T0)`` builds one for copper, from
+    ``materials.copper.rho_cu`` or, with ``source=``, from that source of ``materials.cryo``'s registry ("NIST" is
+    the strand models' default; 0.4 % apart above 77 K, and different below 0.1 T in a field)."""
 
     field_dependent = True  # through the magnetoresistance
     source = Source("linear resistor with the resistivity function given by the user", "that of the function")
@@ -185,11 +187,10 @@ class OhmicT(Documented):
         self.thickness, self.rho_of, self.T0, self.name = float(thickness), rho, float(T0), name
 
     @classmethod
-    def copper(cls, thickness, RRR, T0):
-        from ..materials.copper import RHO_CU_SOURCE, rho_cu
-
-        obj = cls(thickness, lambda T, B: rho_cu(T, RRR, B), T0, name=f"copper sheet, RRR {RRR:g}")
-        obj.source, obj.RRR = RHO_CU_SOURCE, float(RRR)
+    def copper(cls, thickness, RRR, T0, source=None):
+        rho_cu = _rho_cu(source)
+        obj = cls(thickness, lambda T, B: rho_cu(T, RRR, B), T0, name=f"copper sheet, RRR {RRR:g}" + (f", rho {source}" if source else ""))
+        obj.source, obj.RRR = rho_cu.source, float(RRR)
         return obj
 
     def kc(self, Bt, Bn, T=None):
@@ -209,20 +210,33 @@ class Stabilised(PowerLawCu):
     through ``kc_model(Bt, Bn, T)`` (``critical_current.KcLinearT``, ``KcOfT``), the copper's sheet conductance
     as t_cu / rho_cu(T, RRR, |B|). What a tape does when it quenches: the current moves into the copper as Kc
     falls, and the copper heats.
-    ``t_cu``: total copper thickness of the sheet (m); for a line standing for several tapes, of all of them."""
+    ``t_cu``: total copper thickness of the sheet (m); for a line standing for several tapes, of all of them.
+    ``source``: None for ``materials.copper.rho_cu``; a source of copper's resistivity in ``materials.cryo``'s
+    registry otherwise (as ``OhmicT.copper``)."""
 
-    def __init__(self, kc_model, n, t_cu, RRR, T0, Ec=EC):
+    def __init__(self, kc_model, n, t_cu, RRR, T0, Ec=EC, source=None):
         super().__init__(kc_model, n, 0.0, Ec)
         self.t_cu, self.RRR, self.T0 = float(t_cu), float(RRR), float(T0)
+        self.rho_cu = _rho_cu(source)
 
     def kc(self, Bt, Bn, T=None):
         return self.kc_model(Bt, Bn, T)
 
     def aux(self, Bt, Bn, T=None):
+        T = np.full(np.shape(Bt), self.T0) if T is None else T
+        return self.t_cu / self.rho_cu(T, self.RRR, np.hypot(Bt, Bn))
+
+
+def _rho_cu(source):
+    """Copper's resistivity (T, RRR, B) -> Ohm m: ``materials.copper.rho_cu`` when no source is named, the named
+    source of ``materials.cryo``'s registry otherwise."""
+    if source is None:
         from ..materials.copper import rho_cu
 
-        T = np.full(np.shape(Bt), self.T0) if T is None else T
-        return self.t_cu / rho_cu(T, self.RRR, np.hypot(Bt, Bn))
+        return rho_cu
+    from ..materials import cryo
+
+    return cryo.fit("copper", "rho", source)
 
 
 # ------------------------------------------------------------------- what a model asks of a law it did not write

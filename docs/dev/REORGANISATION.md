@@ -81,7 +81,7 @@ is no page or report; `Layup` stays in `materials/thermal.py` until it is joined
 that it moves once. Left for the conductor interface (step G): the cable network's functions in `em2d/strands.py`,
 `CableLaw`, `current_sharing`, `miits`, `CableEnvelope`.
 
-**State of steps C to J at 0.122.29 (2026-12-28).** What each release did and measured is `ALGORITHMS.md`
+**State of steps C to J at 0.122.30 (2026-12-28).** What each release did and measured is `ALGORITHMS.md`
 section 10; this is the list of what is done and what is not, for the session that goes on.
 
 | Step | Done | Not done, and why |
@@ -92,7 +92,7 @@ section 10; this is the list of what is done and what is not, for the session th
 | F, compression | the image-box helper once (0.122.10) | one ACA, one cluster tree and partition, one shifted near matrix: each changes which blocks are compressed and to what rank, so each is measured at production size before it replaces three |
 | G, conductor interface | agreed by the owner (D70, 2026-12-28); step 1 of the note's section 3, the parallel law once (0.122.13); two type questions in one place (0.122.14); the `Tape` object, accepted by the sheet models (0.122.15); the `Strand` object (0.122.16), asked by the strand quench models and by `Coil.dynamics` (0.122.17); the cable's twist pitch, Rc, Ra stored with it (0.122.18); temperature as an argument of the strand model's step (0.122.19); the sheet quench models take the heat law from the tape (0.122.20); the tape cables as objects with their contact resistance, and the recipe for a further cable type (0.122.21); `Rutherford` and the base of strand cables (0.122.22); one test for a power law in both sheet models (0.122.23). **Step G is done** | — (one coupling of field and heat, one coupling of a network) |
 | H, couplings | the hot spot from the enthalpy (0.122.24, dup. 36); a network's capacitors and inductors take the sheet models' BDF2 step, where they were 1.5 times their value (0.122.25, dup. 34); one loop for field and heat (0.122.26, dup. 32); the failed heat step measured and kept (0.122.28, dup. 33) | iron inside a conductor's Newton (dup. 31, a measurement) |
-| I | — | with the session that owns `materials/` |
+| I, materials | the sheets' copper in the registry under its own names, and a `source=` on `thermal.Copper`, `OhmicT.copper`, `Stabilised`; no default moved (0.122.30, D72) | which copper is the DEFAULT for a new conductor, and one mixture law for `CableLaw` and `Layup` (dup. 37): with the session that owns `materials/` |
 | J, documentation | `docs/user/CONDUCTORS.md`, a section per conductor type with a tested example (0.122.27); `USAGE.md` (1250 lines by module) into seven pages by task, text and headings unchanged, with an index and a test of it (0.122.29) | the project's name waits for the owner (D66) |
 
 **Last resort after a failed GMRES (dup. 9), as it stands and why it is left so.** Since 0.122.5 every model goes

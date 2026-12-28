@@ -20,11 +20,20 @@ gives, as in ROXIE. The tables are held at their end values, where ROXIE extrapo
 Not the same as ``copper.py``: ``copper.rho_cu`` continues the magnetoresistance to zero field where ROXIE's
 switches it off below 0.1 T, and ``copper.k_cu_nist`` is NIST's rational fit per RRR where ROXIE's is the
 closed form of NIST Monograph 177. Both pairs are compared in ``tests/unit/test_materials_cryo.py``.
+
+Since 0.122.30 the copper of ``copper.py``, which is what the sheet models use (``thermal.Copper``,
+``conductors.sheet.OhmicT.copper``, ``Stabilised``), is in the registry too, under names of its own:
+``NIST-CONTINUED`` (rho), ``NIST-RATIONAL`` (k) and ``NIST-CLAMPED`` (cv). Until then two functions were both
+called ``k_cu_nist`` and differed by up to 1.8 %, and which one a conductor got depended on whether it was a tape
+or a strand, with no way to ask for the other. No default has moved: a strand that names no source still gets
+``NIST``, a sheet still gets ``copper.py``. One copper on both: name the source on one of them
+(``Strand(sources=COPPER_OF_THE_SHEETS)``, or ``thermal.Copper(RRR, source="NIST")``).
 """
 
 import numpy as np
 
-from .copper import CP_CU_NIST, DENSITY_CU
+from .copper import CP_CU_NIST, CV_CU_SOURCE, DENSITY_CU, K_CU_SOURCE, cv_cu, rho_cu
+from .copper import k_cu_nist as _k_cu_rational_b0
 from .provenance import Source
 from .thermal import CP_G10_NIST, CP_KAPTON_NIST, K_G10_NIST, K_KAPTON_NIST, NIST_URL
 
@@ -204,6 +213,36 @@ def k_cu_nist(T, RRR=100.0, B=0.0):
 def k_cu_cudi(T, RRR=100.0, B=0.0):
     """Thermal conductivity of copper, W/(m K): k(B) = k_NIST(0) rho(0) / rho(B) with CUDI's resistivity."""
     return k_cu_nist_b0(T, RRR) * rho_cu_cudi(T, RRR, 0.0) / rho_cu_cudi(T, RRR, B)
+
+
+# The three below are the copper of ``copper.py`` in the registry's signatures: what ``thermal.Copper`` evaluates
+# when no source is named, to round-off (``tests/unit/test_materials_cryo.py``). ``rho`` needs no wrapper:
+# ``copper.rho_cu`` has the signature already and is registered as it is.
+@_documented(CV_CU_SOURCE.citation, "4-300 K; linear in T below 4 K, held at its 300 K value above",
+             notes="The polynomial of cv_cu_nist. Different outside 4-300 K only: below 4 K this one is the 4 K value "
+             "times T/4 (electronic), where cv_cu_nist evaluates the polynomial as it stands; above 300 K this one "
+             "is constant, where cv_cu_nist follows ROXIE's straight line.")  # fmt: skip
+def cv_cu_clamped(T):
+    """Volumetric heat capacity of copper, J/(m^3 K), as the sheet models take it (``thermal.Copper``)."""
+    T = np.asarray(T, float)
+    return cv_cu(np.clip(T, 4.0, 300.0)) * np.where(T < 4.0, T / 4.0, 1.0)
+
+
+@_documented(K_CU_SOURCE.citation + "; in a field k(B) = k(0) rho(0) / rho(B) with copper.rho_cu", K_CU_SOURCE.validity,
+             url=K_CU_SOURCE.url,
+             notes="Not k_cu_nist (ROXIE's closed form of NIST Monograph 177): 0.988 to 1.011 of it at RRR 100 "
+             "between 4 and 300 K at zero field, 0.990 to 1.018 at RRR 300. The scaling with the magnetoresistance "
+             "is exact where conduction is electronic (low T) and overstates the reduction above about 60 K, where "
+             "the magnetoresistance is small anyway.")  # fmt: skip
+def k_cu_rational(T, RRR=100.0, B=0.0):
+    """Thermal conductivity of copper, W/(m K), as the sheet models take it (``thermal.Copper``): NIST's rational
+    fit in sqrt(T) per RRR at zero field, scaled by the magnetoresistance of ``copper.rho_cu``."""
+    T = np.asarray(T, float)
+    k0 = _k_cu_rational_b0(T, RRR)
+    B = np.abs(np.asarray(B, float))
+    if np.all(B < 1e-6):
+        return k0
+    return k0 * rho_cu(T, RRR, 0.0) / rho_cu(T, RRR, B)
 
 
 # ------------------------------------------------------------------------------------------- superconductors
@@ -504,9 +543,9 @@ def k_glass_legacy(T):
 # -------------------------------------------------------------------------------------------------- registry
 
 FITS = {
-    ("copper", "cv"): {"MATPRO": cv_cu_matpro, "CUDI": cv_cu_cudi, "NIST": cv_cu_nist},
-    ("copper", "k"): {"MATPRO": k_cu_matpro, "CUDI": k_cu_cudi, "NIST": k_cu_nist},
-    ("copper", "rho"): {"MATPRO": rho_cu_matpro, "CUDI": rho_cu_cudi, "NIST": rho_cu_nist},
+    ("copper", "cv"): {"MATPRO": cv_cu_matpro, "CUDI": cv_cu_cudi, "NIST": cv_cu_nist, "NIST-CLAMPED": cv_cu_clamped},
+    ("copper", "k"): {"MATPRO": k_cu_matpro, "CUDI": k_cu_cudi, "NIST": k_cu_nist, "NIST-RATIONAL": k_cu_rational},
+    ("copper", "rho"): {"MATPRO": rho_cu_matpro, "CUDI": rho_cu_cudi, "NIST": rho_cu_nist, "NIST-CONTINUED": rho_cu},
     ("nbti", "cv"): {"MATPRO": cv_nbti_matpro, "CUDI": cv_nbti_cudi},
     ("nb3sn", "cv"): {"MATPRO": cv_nb3sn_matpro, "CUDI": cv_nb3sn_cudi},
     ("kapton", "cv"): {"NIST": cv_kapton_nist},
@@ -548,6 +587,28 @@ DEFAULT = {
 - helium, heater steel and the two legacy tables have one source each.
 
 The two superconductor defaults are a judgement, flagged OPEN in ``docs/dev/CRYO_MATERIALS.md``."""
+
+COPPER_OF_THE_SHEETS = {("copper", "cv"): "NIST-CLAMPED", ("copper", "k"): "NIST-RATIONAL", ("copper", "rho"): "NIST-CONTINUED"}
+"""The three sources that are the copper of the sheet models (``thermal.Copper`` with no source named), in the
+form ``conductors.strand.Strand(sources=...)`` takes: a strand given this and a tape then stand on one copper."""
+
+
+def copper_sources(source):
+    """``{property: source name}`` for copper's "cv", "k" and "rho" from what a conductor was given: one name for
+    all three ("NIST", "CUDI", "MATPRO"), or a dict by property, also in the form of ``COPPER_OF_THE_SHEETS``; a
+    property that is not named takes the sheets' copper. Raises on a name the registry does not have."""
+    out = {p: s for (_, p), s in COPPER_OF_THE_SHEETS.items()}
+    if isinstance(source, str):
+        out = dict.fromkeys(out, source)
+    else:
+        for key, s in dict(source).items():
+            p = key[1] if isinstance(key, tuple) else key
+            if p not in out or (isinstance(key, tuple) and key[0] != "copper"):
+                raise KeyError(f"{key!r} is not a property of copper; properties: {sorted(out)}")
+            out[p] = s
+    for p, s in out.items():
+        fit("copper", p, s)
+    return {p: str(s).upper() for p, s in out.items()}
 
 
 def fit(material, prop, source=None):

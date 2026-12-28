@@ -1409,3 +1409,13 @@ and answers `network()` with numbers, which is all `StrandDynamics` takes. The r
 conductor in the cable) and a rope (a network of several stages) need beyond what exists, is section 5 of
 `CONDUCTOR_INTERFACE.md`. Neither is built: no case asks for them yet (D7).
 
+## D72 (2026-12-28): the sheets' copper enters the registry; defaults stay
+
+Step I of the reorganisation (materials, once) waits for the session that owns `materials/`. Asked whether the
+part that touches no critical-current fit may go ahead, the owner: "go ahead with the copper fits".
+
+So the three functions of `materials/copper.py` are sources of `cryo.FITS` under names of their own (NIST-CLAMPED,
+NIST-RATIONAL, NIST-CONTINUED), and `thermal.Copper`, `OhmicT.copper` and `Stabilised` take a `source=`. Nothing is
+renamed or dropped, and **no default moves**: the sheets keep `copper.py`, the strands `NIST`, so no result
+changes. Left for the owning session: which copper a new conductor gets when it names none, and the one mixture
+law for `CableLaw` and `Layup` (dup. 37). No Ic fit is touched (D26).

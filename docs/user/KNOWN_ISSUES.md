@@ -4,6 +4,32 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.30 (materials: one copper for a tape and a strand, on request)
+
+- **A tape and a strand of the same copper do not have the same copper unless you ask for it.** The sheet models
+  (`thermal.Copper`, `OhmicT.copper`, `Stabilised`) take the fits of `materials/copper.py`; the strand models
+  (`Strand`, `StrandQuench`) take the registry's default, `NIST` in ROXIE's form. At RRR 100 the two differ by up
+  to 1.2 % in the thermal conductivity (1.8 % at RRR 300), by 0.4 % in the resistivity above 77 K, and in the
+  resistivity below 0.1 T in a field (ROXIE's form switches the magnetoresistance off there). The heat capacities
+  are the same from 4 to 300 K. This has been so since the strand models exist; what is new is the way to remove it:
+  - a strand on the sheets' copper: `Strand(..., sources=cryo.COPPER_OF_THE_SHEETS)`;
+  - a sheet on the strands' copper: `thermal.Copper(RRR, source="NIST")`, `OhmicT.copper(t, RRR, T0, source="NIST")`,
+    `Stabilised(..., source="NIST")`. Also `"CUDI"`, `"MATPRO"`, or one property: `Copper(RRR, source=dict(k="NIST"))`.
+- **`thermal.Copper(RRR)` conducts heat wrongly outside RRR 50 to 500, and says nothing** (found by the fitting
+  session on this release; it has always been so). Its conductivity is NIST's rational fit, which exists for RRR 50
+  to 500 and is held at the nearest of the two outside, while its resistivity follows the RRR given. At 4 K:
+  RRR 20 gives 320 W/(m K) where the resistivity and the closed form of NIST Monograph 177 both give 126 (2.5 times
+  too high; 1368 against 595 at 20 K), RRR 1000 gives 3182 where they give 6254 (half). Inside RRR 50 to 500 the
+  two fits agree to about 3 %. **Recognise it:** a stabiliser or a matrix with RRR below 50 or above 500 in a
+  thermal or quench model of sheets. **Workaround, new in this release:** `thermal.Copper(RRR, source=dict(k="NIST"))`
+  takes the closed form, which follows any RRR. Whether a warning is raised, and which fit is the default, is with
+  the owner; nothing is changed here.
+- The sheets' fits are in the registry as `NIST-CLAMPED` (cv), `NIST-RATIONAL` (k) and `NIST-CONTINUED` (rho). Two
+  functions were both called `k_cu_nist` (`copper.k_cu_nist`, `cryo.k_cu_nist`) and are two different fits; both
+  names stay importable, and the registry now tells them apart.
+- **No default has moved and no result changes**: a conductor that names no source gets what it got before. No
+  critical-current fit is touched.
+
 ## 0.122.29 (documentation: the usage page is one page per task)
 
 - No code changes. `docs/user/USAGE.md` was one page of 1250 lines ordered by module. Its sections are now seven

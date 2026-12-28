@@ -120,7 +120,7 @@ print(rho.source.citation, rho.source.validity, rho.source.notes)
 
 | Material, property | Sources | Default | Why |
 |---|---|---|---|
-| copper cv, k, rho | MATPRO, CUDI, NIST | NIST | NIST exists |
+| copper cv, k, rho | MATPRO, CUDI, NIST; and the sheet models' copper (`copper.py`) as NIST-CLAMPED (cv), NIST-RATIONAL (k), NIST-CONTINUED (rho), since 0.122.30 | NIST | NIST exists. The sheet models take `copper.py` unless a source is named (section 6) |
 | nbti cv | MATPRO, CUDI | CUDI | closed form to 1000 K, the LHC cable code's fit; MATPRO is a handbook table (OPEN 1) |
 | nb3sn cv | MATPRO, CUDI | MATPRO | published data, stated density and error, Tc0 and Bc20 of the conductor; CUDI is > 30 % lower above 50 K (OPEN 1) |
 | kapton cv | NIST | NIST | |
@@ -228,6 +228,12 @@ By reading, not by running. None of these is reproduced here.
 9. **2011 files**: the two sign errors of items 7 and 8.
 
 ## 6. Against what the toolkit already had
+
+Since 0.122.30 the three copper functions of the first rows are sources of the registry too (`NIST-CLAMPED`,
+`NIST-RATIONAL` with the magnetoresistance of `copper.rho_cu`, `NIST-CONTINUED`; together
+`cryo.COPPER_OF_THE_SHEETS`), and `thermal.Copper`, `OhmicT.copper` and `Stabilised` take a `source=`. The defaults
+are as they were on both sides (DECISIONS D72): the sheets take `copper.py`, the strands `NIST`. Which of the two a
+NEW conductor should get when it names none is open, with the session that owns `materials/`.
 
 | Toolkit | `cryo` | Relation (tested) |
 |---|---|---|
