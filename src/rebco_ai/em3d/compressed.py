@@ -60,6 +60,17 @@ def _csr_matmat(indptr, indices, data, X):
     return Y
 
 
+#: Above this many entries the near matrix times a dense array runs through ``_csr_matmat``; below it scipy's serial
+#: product is as fast and starts no threads. One number since 0.122.10: it stood in four places (the sheets'
+#: operator twice, the mixed and the volume operator).
+CSR_PAR_MIN_NNZ = 200_000
+
+
+def near_times(C, X):
+    """C X for the sparse near matrix C and a dense (n, k) array: rows in parallel above ``CSR_PAR_MIN_NNZ`` entries."""
+    return _csr_matmat(C.indptr, C.indices, C.data, X) if C.nnz > CSR_PAR_MIN_NNZ else C @ X
+
+
 @nb.njit(cache=True, nogil=True)
 def _entries_part(out, c0, step, I, F, pos, uptr, utri, uw, tptr, tunk, tw, Xs, sp_, area, R, t, wk, idm, cc, Cptr, Cidx, Cdat, scale):
     """The triangles F[c0::step] of the columns' side, added to ``out``: see ``_entries``."""
@@ -438,10 +449,10 @@ class CompressedInductance:
         out = np.zeros((self.mesh.Ne, 3))
         for C, H, cs in self.group.values():
             Qd = np.ascontiguousarray(K[:, cs])
-            out[:, cs] = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if C.nnz > 200_000 else C @ Qd)
+            out[:, cs] = A[:, None] * H.apply(A[:, None] * Qd) + near_times(C, Qd)
         for C, H, pairs, _w in self.cross:  # component c of the potential from component d of the current
             Qd = np.ascontiguousarray(K[:, [d for _, d, _ in pairs]])
-            Y = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if C.nnz > 200_000 else C @ Qd)
+            Y = A[:, None] * H.apply(A[:, None] * Qd) + near_times(C, Qd)
             for k, (c, _, sg) in enumerate(pairs):
                 out[:, c] += sg * Y[:, k]
         self.n_matvec += 1

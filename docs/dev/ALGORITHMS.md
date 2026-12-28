@@ -214,7 +214,7 @@ ones marked (result) can move a number and need the reference tests.
 | D21 | Shifted near matrix for a preconditioner | `CompressedInductance.near_matrix`, `VolumeInductance` (one global cut-off), `MixedCompressed.near_matrix` (per pair) | share; decide the cut-off rule by measurement |
 | D22 | Field trees | C8, C9, C10 and the GPU walk | keep: different accuracy and cost per evaluation; one tree builder (D15) |
 | D23 | Dense and compressed version of every operator, host and device version of every product | section 5, section 6 | keep: the dense and host ones are the references the others are tested against |
-| D24 | Small constants held twice | GPU size gate (two), CUDA `THREADS` (two), BLAS-3 weight 1/16 and 1/10, the 200 000-entry switch (two), image-set checks (four) | share |
+| D24 | PART DONE in 0.122.11 (section 10): the GPU size gate, the CUDA threads and the 200 000-entry switch are one number each. Small constants held twice | GPU size gate (two), CUDA `THREADS` (two), BLAS-3 weight 1/16 and 1/10, the 200 000-entry switch (two), image-set checks (four) | share |
 | D25 | DONE in 0.122.9 (section 10): `linalg.stepctl.bdf`, `bdf2_weights`, `bdf2_as_euler`, `bdf3_weights`. (LTS) BDF2 coefficients | T2, T4, T7, `linalg.stepctl`: seven places | share: one function in `linalg.stepctl` (with D2) |
 | D26 | (LTS) The strands' Newton loop | N13, twice; against the sheets' N1/N2 | join the two: "a prescribed current and a series circuit are networks". With `Model2D`: open, the residuals differ, the loop could be one (with D4) |
 | D27 | (LTS) Stall rules | `StrandDynamics` (not reported to the user), `StriatedSheet._solve` (counted), `Model2D` (none: a line search and a shorter step) | share one rule, with a warning (with D19) |
@@ -735,3 +735,14 @@ with the same 83 factorisations and 2367 iterations; at 1645 unknowns 4.1 s agai
 factorisations go through `DenseFactor`" is not a rule: it holds where the factor is used often or is symmetric
 positive definite. The one-off solves (`np.linalg.solve` in the frequency domain, the striated sheet's Jacobian,
 the 3 x 3 borders) stay as they are.
+
+### 0.122.11: constants that were held twice (dup. 24)
+
+One number each now: the size above which a GPU is used (`linalg.device.GPU_MIN_POINTS`; `em3d.field.FIELD_GPU_MIN`
+is that number, "so the two move together", as its comment asked), the threads per block of the two CUDA kernels
+(`linalg.device.CUDA_THREADS`), and the number of entries above which the near matrix times a dense array runs in
+parallel (`em3d.compressed.CSR_PAR_MIN_NNZ`, with the product itself as `near_times`; it stood in the sheets'
+operator twice, in the mixed and in the volume operator). No number is changed.
+Left: the weight of a BLAS-3 operation (1/16 in `linalg.factor`, 1/10 in the H-LU's cost model), which are two
+measurements of two different things on different machines and are not obviously one constant; and the four checks
+of an image set, which differ in what they accept.

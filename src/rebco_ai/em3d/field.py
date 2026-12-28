@@ -29,6 +29,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from ..kernels import needles, tet3d, tri3d
+from ..linalg.device import GPU_MIN_POINTS
 from .operators import Images
 
 MU0 = 4e-7 * np.pi
@@ -37,7 +38,7 @@ MU0 = 4e-7 * np.pi
 # NVL node against its 8 cores (job 20261130_215654_p2_field_bench2_1a2742, PERFORMANCE.md "SheetField on the GPU"):
 # the GPU is ahead at every size measured, 5.3x at 5000 triangles of a strip and 10.4x of a stack, with a floor of
 # about 1.2 ms. 4000 is the operator's GPU_MIN_POINTS too, so the two move together; below 5000 was not measured.
-FIELD_GPU_MIN = 4_000
+FIELD_GPU_MIN = GPU_MIN_POINTS
 
 
 def _build_tree(Y, leaf):

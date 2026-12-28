@@ -26,7 +26,9 @@ near part: how a machine without a GPU tests the pre-order and skip indices the 
 import numba as nb
 import numpy as np
 
-THREADS = 128
+from ..linalg.device import CUDA_THREADS
+
+THREADS = CUDA_THREADS
 
 _SRC = r"""
 extern "C" __global__ void sources(const int npt, const int* __restrict__ ptri, const int* __restrict__ pm,

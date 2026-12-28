@@ -21,6 +21,9 @@ import scipy.sparse as sp
 # measured, from 4000 points (0.9 against 1.4 ms) to 120 000 (16 against 55-98 ms). Below 4000 it was not measured,
 # and a run there is short anyway.
 GPU_MIN_POINTS = 4_000
+#: Threads per block of the CUDA kernels (the operator's product in ``linalg.hmat_gpu``, the field in
+#: ``em3d.field_gpu``): one number since 0.122.10.
+CUDA_THREADS = 128
 
 transfers = dict(to_device_calls=0, to_device_bytes=0, to_host_calls=0, to_host_bytes=0)
 

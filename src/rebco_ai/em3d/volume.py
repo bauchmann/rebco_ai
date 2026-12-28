@@ -37,7 +37,7 @@ from ..linalg.factor import DenseFactor, factorize, splu, splu_symmetric
 from ..linalg.harmonic import harmonic_solve
 from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import LTEController, bdf2_weights, bdf3_weights
-from .compressed import _csr_matmat, far_operator
+from .compressed import far_operator, near_times
 
 MU0 = 4e-7 * np.pi
 _LOC_EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
@@ -478,7 +478,7 @@ class VolumeInductance:
         # the near part with the threaded product of ``compressed``: scipy's is serial, and on TEAM 7 it was a third
         # of a time-domain run (181 of 502 s on 4 threads, beside 294 s for the far field)
         Qc = np.ascontiguousarray(Q)
-        PQ = v * self.H.apply(np.ascontiguousarray(Q * v)) + (_csr_matmat(self.C.indptr, self.C.indices, self.C.data, Qc) if self.C.nnz > 200_000 else self.C @ Qc)
+        PQ = v * self.H.apply(np.ascontiguousarray(Q * v)) + near_times(self.C, Qc)
         out = MU0 / (4.0 * np.pi) * sum(WT @ PQ[:, c * k : (c + 1) * k] for c, WT in enumerate(self.WT))
         return out[:, 0] if one else out
 

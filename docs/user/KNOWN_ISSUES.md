@@ -4,6 +4,12 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.11 (three constants that were held in several places are one number each)
+
+- No change of behaviour or results. `em3d.field.FIELD_GPU_MIN` is `linalg.device.GPU_MIN_POINTS`; a script that
+  sets one to move the size above which a GPU is used should set the device's (or pass `gpu_min=`), since the
+  field's is read at import.
+
 ## 0.122.10 (Newton: one line search; the two cut rules as a switch; the conductor interface proposed)
 
 - **`VolumeModel` without `compress=`: about twice as fast, same results.** Each step's matrix is factorised by

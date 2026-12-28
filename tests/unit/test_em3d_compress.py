@@ -237,3 +237,22 @@ def test_near_matrix_block_by_block_is_the_matrix_made_whole():
         ref = MU0 / (4.0 * np.pi) * ref
         got = C.near_matrix(pcf, shift)
         assert abs(got - ref).max() < 1e-13 * abs(ref).max()
+
+
+def test_near_matrix_times_a_dense_array_is_one_function():
+    """``compressed.near_times``: scipy's product below ``CSR_PAR_MIN_NNZ`` entries, the parallel one above; the
+    same numbers either way. (The switch stood in four places until 0.122.10.)"""
+    import scipy.sparse as sp
+
+    from rebco_ai.em3d import compressed as cp
+
+    rng = np.random.default_rng(0)
+    C = sp.random(300, 300, density=0.05, random_state=rng, format="csr")
+    X = rng.standard_normal((300, 3))
+    small = cp.near_times(C, X)
+    old, cp.CSR_PAR_MIN_NNZ = cp.CSR_PAR_MIN_NNZ, 0
+    try:
+        big = cp.near_times(C, X)
+    finally:
+        cp.CSR_PAR_MIN_NNZ = old
+    assert np.allclose(small, C @ X, rtol=0, atol=1e-13) and np.allclose(big, small, rtol=0, atol=1e-13)

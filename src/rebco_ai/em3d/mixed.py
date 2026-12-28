@@ -32,7 +32,7 @@ from scipy.spatial import cKDTree
 
 from ..kernels import tet3d, tri3d
 from . import operators
-from .compressed import _csr_matmat, far_operator
+from .compressed import far_operator, near_times
 
 MU0 = 4e-7 * np.pi
 
@@ -211,7 +211,7 @@ class MixedCompressed:
         out = np.zeros((self.Ne, 3))
         for C, H, cs in self.group.values():
             Qd = np.ascontiguousarray(K[:, cs])
-            out[:, cs] = A[:, None] * H.apply(A[:, None] * Qd) + (_csr_matmat(C.indptr, C.indices, C.data, Qd) if C.nnz > 200_000 else C @ Qd)
+            out[:, cs] = A[:, None] * H.apply(A[:, None] * Qd) + near_times(C, Qd)
         self.n_matvec += 1
         return out
 

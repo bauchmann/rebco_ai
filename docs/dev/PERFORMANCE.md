@@ -1853,6 +1853,8 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.11** (constants held twice). No arithmetic and no threshold changed; nothing to time.
+
 **0.122.10** (one line search; the cut rules as a switch). No arithmetic changed: the sixteen test files that use
 the seven Newton loops take the same solves (259 tests, the record of every GMRES call compared). The two cut rules
 on the 25 quench tests: equal Newton iterations in every test under either rule, in both models.

@@ -13,6 +13,8 @@ to rounding (tested in a GPU job, ``tests/unit/test_device_resident.py``).
 
 import numpy as np
 
+from .device import CUDA_THREADS
+
 _SRC = r"""
 extern "C" __global__ void lowrank_FT(const int nd, const int* __restrict__ rs_a, const int* __restrict__ re_a,
         const int* __restrict__ cs_a, const int* __restrict__ ce_a, const int* __restrict__ k_a,
@@ -85,7 +87,7 @@ extern "C" __global__ void dense(const int nd, const int* __restrict__ rs_a, con
 }
 """
 
-THREADS = 128
+THREADS = CUDA_THREADS
 
 
 class FusedProduct:
