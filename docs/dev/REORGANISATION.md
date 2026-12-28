@@ -100,8 +100,8 @@ factorisation is cheap, an exact one is made and the system solved directly (den
 compressed path, the lines, the heat model's retry with a new factorisation); where it is compressed, no exact
 factorisation exists, so the inexact correction is returned, counted (`stats["gmres_failures"]`) and warned
 about, and the Newton iteration and the step control answer it (`Model2D` and `Model3D` with `compress=`, the
-striated sheet); the volume conductor reports and goes on (`on_fail="report"`), its problem being linear, so that
-a failed solve is a failed step and its error estimate sees it. One behaviour for all would either factorise a
+striated sheet); the volume conductor counts the failure and goes on (`on_fail="report"`): its problem is linear, there is no
+Newton iteration to answer an inexact solve, and whether its step control should reject such a step is open. One behaviour for all would either factorise a
 compressed operator densely or throw away an exact solve that costs nothing.
 
 A and B first, because they are safe and make the rest readable. C to F do not depend on the conductor interface and
