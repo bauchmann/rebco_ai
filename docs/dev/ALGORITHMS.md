@@ -487,3 +487,116 @@ the 2D model, heat, quench, circuits and the volume conductor, 166 of which solv
 What this makes measurable, in the order of the expected gain: R8's verdict dropped at the step (one line);
 `judge_new` against a baseline for the heat rule; a drift ratio and the continuation for the volume conductor, which
 has neither; the budget against the ratio for dense 2D ("budgets of 5 to 200 change run time only", 0.8.0).
+
+### Measured after 0.122.7: three of the four rules against their alternatives
+
+Each on the rule's own tests, with the options of `KeptPreconditioner` set from outside and the solves counted.
+
+**Volume conductor (R9): the rule on the coefficient alone is right, and stays.** The problem is linear, so a
+factorisation of R + c L_near ages only through c. On the 12 tests of the volume model (720 solves, 8475
+iterations, 37 factorisations) a drift rule of 1.6 on the baseline, with or without a floor of 15, lazy or eager,
+never fires: the same solves, one for one. A new factorisation for every solve, the bound of what any rule on c
+could gain, is 8251 iterations for 721 factorisations: 3 % for twenty times the factorisations. The continuation
+after a failure changes nothing either, because no solve fails. `on_fail="report"` therefore stays untested by a
+failing case; it is to be looked at with dup. 9.
+
+**Dense 2D (R1): the budget beats the ratio, and stays.** 113 tests of the dense 2D model, its quench, circuits and
+iron (26 000 to 28 000 Newton systems, 5716 of them solved directly in every variant):
+
+| Rule | GMRES iterations | Inverses |
+|---|---|---|
+| budget 10 | 64 195 | 2148 |
+| budget 20 | 68 513 | 1379 |
+| **budget 50 (the setting)** | 79 159 | 779 |
+| budget 200 | 94 298 | 320 |
+| ratio 1.6 on the baseline, floor 3, before the next system | 78 944 | 1378 |
+| the same, at once | 96 897 | 814 |
+
+The ratio needs 77 % more inverses for the iterations of budget 50, or 22 % more iterations for its inverses. A
+ratio retires an inverse that went from 2 to 4 iterations, which costs two iterations per system, and keeps one that
+went from 20 to 30; the budget counts what the age has cost. Among the budgets the trade is the one 0.8.0 found
+("only changes run time"): which is fastest depends on the size, an inverse being cubic and an iteration quadratic,
+and these tests are too small to say (0.05 to 0.36 s of inverses in 70 s). That the budget is the better rule here
+is a reason to try it on the compressed paths, where the 3D model already has it in counted work (`gate`) and the 2D
+model has a ratio; not done.
+
+**Heat (R8): not decidable on the tests.** With or without `judge_new`, with or without the verdict dropped at the
+step: 21 263 solves, 108 895 iterations and 403 factorisations on 60 tests, the same in all four. The limit of 25
+never fires there. It needs a case with a conductivity that depends strongly on the temperature.
+
+### 0.122.8: one frequency-domain solve, the preconditioner by measurement (dup. 11)
+
+`em3d.ac.frequency_response` (sheets) and `VolumeModel.frequency` each solved (R + i w L) x = rhs with the package's
+GMRES since 0.122.1, with code of their own and different preconditioners. Both now call
+`linalg.harmonic.harmonic_solve(R, L_near, apply_L, w, rhs, tol, passes, pre)`. The record of solves of the 39 tests
+that use either is unchanged.
+
+The row D11 asked for a measurement of the two preconditioners. Each on the other model's cases:
+
+| Case | `pre="real"`: R + w L_near for both parts | `pre="complex"`: R + i w L_near |
+|---|---|---|
+| plate with a hole, 921 unknowns, 50 Hz to 100 kHz | 10, 18, 52, 66 iterations; 0.26 s | 10, 18, 56, 68; 0.28 s |
+| the same, 6919 unknowns | 11, 18, 62, 127; 1.2 s | 11, 19, 65, 142; 2.2 s |
+| sheets: helical cable, 7 frequencies at 1e-8 | 14 to 17; 0.39 s | 5 to 6; 0.65 s |
+| the same, 6 frequencies to 3 MHz at 1e-11 | 14 to 24; 0.38 s | 6 to 8; 0.57 s |
+| sheets: thin ring, 16 frequencies | 2 to 3 | 2 to 3 |
+
+**Volume conductor: real, as it was.** No more iterations than the complex one (fewer at high frequency), and half
+the time: the matrix is symmetric positive definite and real, so it is factorised by Cholesky in real arithmetic.
+**Sheets: complex, as it was**, on the iterations: a third. At this size the real one is still faster in time,
+because the factorisation is most of it; with the product costing more than the factorisation, as in every
+compressed model of production size, the iterations decide. `frequency_response(pre="real")` is there for the case
+where they do not, and the choice has to be looked at again on a cable of production size.
+Why they differ: a volume's R is as large as w L at the frequencies of interest over the whole spectrum (diffusion),
+so R + w L_near has the modulus right and the phase wrong by a bounded angle; a sheet model's contact and bridge
+resistances make R small against w L for most of the modes, where the phase is what the preconditioner must get.
+That is a reading, not a measurement.
+
+### 0.122.8: the dense 3D solve replaces an aged LU before the next system (R6; the first rule changed)
+
+`Model3D._solve` above 1500 unknowns kept the research code's scheme: when a solve needed more than 10 iterations a
+new LU was made at once, of the matrix just solved, and the next system began with GMRES and that LU. With
+`when="lazy"` the new LU is made of the NEXT matrix, which it solves directly, so that the factorisation does a
+solve's work and is of a later state. A strip in a field ramp past penetration and back, 30 steps, on the Krylov
+path (one run each, laptop on power, nothing else running):
+
+| Unknowns | Rule | Time | LU | GMRES iterations |
+|---|---|---|---|---|
+| 345 | at once (until 0.122.7) | 0.4 s | 51 | 1596 |
+| | before the next | 0.3 s | 32 | 1140 |
+| 1645 | at once | 11.1 s | 117 | 2950 |
+| | **before the next** | 8.6 s | 69 | 1838 |
+| | budget 50, before the next | 7.9 s | 50 | 2897 |
+| | budget 20, before the next | 7.0 s | 71 | 1981 |
+| 3337 | at once | 82.8 s | 138 | 3604 |
+| | **before the next** | 60.3 s | 83 | 2368 |
+| | budget 50, before the next | 68.7 s | 68 | 3636 |
+| | budget 20, before the next | 54.2 s | 87 | 2623 |
+
+Newton iterations and steps are the same in every row (233 and 30; 255 and 30) and the loss agrees to 5e-16. On
+the 58 tests of the 3D model forced onto this path: 1526 LU and 144 731 iterations against 2070 and 161 376.
+Adopted: `when="lazy"`, the count of 10 as it was. The budget of dense 2D (R1) is as good or better in time at 20
+and worse at 50, and which budget is best moves with the size (a factorisation is cubic, an iteration quadratic);
+it is not adopted without a rule for the budget, which would be the counted cost that the compressed 3D model
+already has (`gate`). That is the next thing to try here, and it would make R1 and R6 one rule (dup. 8).
+Record of solves: two tests differ, both on this path (`test_krylov_solve_gives_the_direct_answer` 56 solves and
+384 iterations against 61 and 446; one quench test 58 against 59); no result or tolerance moved.
+
+This is the measurement that "eager against lazy" (above, not decided on small compressed cases) was waiting for,
+on the dense path only. The compressed paths have no direct solve to gain, and stay as they are until a
+production-size run.
+
+### 0.122.8: what was looked at and not joined (dup. 13, dup. 30)
+
+**The dense Schur block of the 2D preconditioners (dup. 13): joined as far as it is one thing.** The hierarchical
+and the sheet-mode preconditioner each equilibrated their dense block by four sweeps and factorised it, with the
+same lines; that is `linalg.factor.EquilibratedLU`, and the record of solves is unchanged. The sweeps in
+`Model2D._scaling` are not the same computation (they scale the border of the WHOLE matrix against the group rows,
+blocks apart) and stay. The two Schur complements themselves are different eliminations (all of J by a
+hierarchical inverse; the internal nodes with the sheets' far field) and stay.
+
+**The two block preconditioners (dup. 30): not joined.** The strands' (R12) is assembled from the formulation: a
+2 x 2 inverse per strand and a dense LU per cable of that cable's own network with the operators inside it, on
+index sets that overlap the strands'. The lines' (R13) is cut out of the assembled sparse Jacobian (the entries
+inside a block of lines) and factorised as one sparse matrix. What they share is the sentence "solve block by
+block", three lines of code. Section 7 of `REORGANISATION.md`: two rules are not joined because they look alike.

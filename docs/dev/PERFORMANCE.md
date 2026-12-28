@@ -1853,6 +1853,12 @@ object). The same solves in the same order on 399 tests, so no run time is expec
 2D model, heat, quench and the volume conductor took 357 s against 287 s in one run each with other work on the
 machine, which is not a measurement.
 
+**0.122.8** (dense 3D Krylov path: an aged LU replaced before the next system). Strip in a field ramp past
+penetration and back, 30 steps, `linear="krylov"`, MacBook Pro M5 Pro on power, one run each: 1645 unknowns 8.6 s
+against 11.1 s (69 LU and 1838 iterations against 117 and 2950); 3337 unknowns 60.3 s against 82.8 s (83 and 2368
+against 138 and 3604). Loss equal to 5e-16. The frequency-domain solves are the same solves as before (39 tests).
+There is no old code to compare with: the research code has the rule that was replaced.
+
 **0.119.2** (`Model2D`: the cut of a Newton update to 2 Kc measures the superconductor's share). One stabilised
 turn at 55 kA/m with Kc = 0.3 A/m, a resistor switched in, twelve steps of 0.5 ms: 25 Newton iterations and 12 steps
 against 5642 and 103; with Kc = 30 kA/m 34 and 12 as before. The seven runs of the report's table take 0.25 s

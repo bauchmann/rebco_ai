@@ -24,8 +24,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.optimize import least_squares
 
-from ..linalg.factor import factorize, splu
-from ..linalg.gmres import basis_size, fgmres_continued
+from ..linalg.harmonic import harmonic_solve
 
 __all__ = ["debye_fit", "frequency_response", "small_signal_resistance"]
 
@@ -46,7 +45,7 @@ def small_signal_resistance(model, rho_sc=None):
     return rho
 
 
-def frequency_response(model, freqs, B=None, source_currents=None, rho_sc=None, tol=1e-8, verbose=False):
+def frequency_response(model, freqs, B=None, source_currents=None, rho_sc=None, tol=1e-8, verbose=False, pre="complex"):
     """The linear response of ``model`` (a ``Model3D``) to a uniform field of amplitude B (3,) tesla and/or source
     currents, at each frequency (Hz). Returns a list of dicts: f, x (complex amplitudes of the state), Q (loss
     per cycle in the model's domain, J), Q_sheets, Q_contacts, Q_volume, m (complex moment per period along the
@@ -68,19 +67,14 @@ def frequency_response(model, freqs, B=None, source_currents=None, rho_sc=None, 
         if not model.compressed:
             x = np.linalg.solve(1j * w * model.M + A0.toarray(), rhs)
         else:
-            Aw = (1j * w * model.Mn + A0).tocsc()
-            lu = factorize(Aw, lambda Aw=Aw: splu(Aw, permc_spec="COLAMD"))  # dense LAPACK where the near field is dense enough
             pad = np.zeros(N + model.nt)
 
             def Mv(v, pad=pad):
                 pad[:N] = v
                 return model.Mv(pad)[:N]
 
-            op = lambda v, w=w: 1j * w * (Mv(np.ascontiguousarray(v.real)) + 1j * Mv(np.ascontiguousarray(v.imag))) + A0 @ v
-            # The package's GMRES: right-preconditioned, so the residual it stops on is the true one, and with a basis
-            # by memory in place of a restart at 100. Until 0.122.0 scipy's, preconditioned from the left (it stopped on
-            # the preconditioned residual and the true one was checked afterwards) and restarted 10 times at most.
-            x, its, ok, res, _ = fgmres_continued(op, lu.solve, rhs, eta=tol, m=basis_size(N, itemsize=16), atol=0.0, passes=4)
+            Lc = lambda v: Mv(np.ascontiguousarray(v.real)) + 1j * Mv(np.ascontiguousarray(v.imag))
+            x, its, ok, res = harmonic_solve(A0, model.Mn, Lc, w, rhs, tol=tol, passes=4, pre=pre)
             if not ok:
                 warnings.warn(f"frequency_response: GMRES stopped after {its} iterations with a relative residual of {res:.1e} (asked {tol:g}) "
                               f"at {f:g} Hz; the loss returned for this frequency is not converged.", stacklevel=2)  # fmt: skip

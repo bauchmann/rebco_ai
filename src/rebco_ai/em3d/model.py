@@ -432,7 +432,9 @@ class Model3D:
         self._eta = None
         # the dense path's kept LU (``linalg.precond``): the exact factorisation of the matrix it is made for, kept until
         # GMRES needs more than krylov["refresh"] iterations with it; no ratio, no rule on the step
-        self._kept_dense = KeptPreconditioner(refresh=10.0, drift=0.0, key_change=float("inf"), baseline="converged", base_floor=0, when="eager")
+        # an aged LU is replaced before the NEXT system, which the new one then solves directly (0.122.8; until then
+        # at once, at the state just solved: 83 s against 60 s on a strip of 3337 unknowns, ALGORITHMS section 10)
+        self._kept_dense = KeptPreconditioner(refresh=10.0, drift=0.0, key_change=float("inf"), baseline="converged", base_floor=0, when="lazy")
         self.stats = dict(newton=0, steps=0, rejected=0, factorisations=0, gmres=0, gmres_failures=0, dual_elements=0, kc_passes=0, hlu_factor_s=0.0)
         self.setup_s = time.time() - tw
         self.update_kc(np.zeros(3))
@@ -1568,9 +1570,10 @@ class Model3D:
 
     def _solve(self, dt, J, rhs, decrease=None, eta=None):
         """(M / dt + J) dx = rhs. Dense, "direct": factorise and solve. Dense, "krylov": flexible GMRES on the
-        exact matrix, preconditioned by the LU factors of an earlier Newton matrix, which are replaced when
-        GMRES needs more than ``krylov["refresh"]`` iterations (the research code's scheme, with the true
-        residual as the stopping test). Compressed: ``_solve_compressed``."""
+        exact matrix, preconditioned by the LU factors of an earlier Newton matrix. After a solve that needed more
+        than ``krylov["refresh"]`` iterations the next system is factorised and solved directly, and its factors
+        are kept (the research code's scheme, with the true residual as the stopping test; until 0.122.8 the
+        new factors were made at once, of the matrix just solved). Compressed: ``_solve_compressed``."""
         if self.compressed:
             return self._solve_compressed(dt, J, rhs, decrease, eta)
 

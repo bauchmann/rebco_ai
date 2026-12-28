@@ -47,7 +47,7 @@ import scipy.sparse as sp
 from ..conductors import sheet as _sheet
 from ..kernels import cluster2d, log2d, pointsum2d, ring
 from ..linalg import hodlr as _hodlr
-from ..linalg.factor import factorize, splu
+from ..linalg.factor import EquilibratedLU, factorize, splu
 from ..linalg.gmres import basis_size, fgmres
 from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import LTEController
@@ -1209,13 +1209,7 @@ class Model2D:
         S[:ng, :ng] = -(self.C @ W)
         if nq:
             S[:ng, ng:], S[ng:, :ng], S[ng:, ng:] = ext[0], ext[1], ext[2]
-        r2, c2 = np.ones(nb), np.ones(nb)
-        for _ in range(4):  # equilibrate the border: volts, amperes and whatever the network has
-            r2 /= np.sqrt(np.max(np.abs(r2[:, None] * S * c2[None, :]), axis=1, initial=0.0).clip(1e-300))
-            c2 /= np.sqrt(np.max(np.abs(r2[:, None] * S * c2[None, :]), axis=0, initial=0.0).clip(1e-300))
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", sla.LinAlgWarning)
-            luS = sla.lu_factor(r2[:, None] * S * c2[None, :], check_finite=False) if nb else None
+        luS = EquilibratedLU(S)  # the border: volts, amperes and whatever the network has
         C = self.C
 
         def solve(v):
@@ -1225,7 +1219,7 @@ class Model2D:
             if nb:
                 b2 = r[N:].copy()
                 b2[:ng] -= C @ y
-                yb = c2 * sla.lu_solve(luS, r2 * b2, check_finite=False)
+                yb = luS.solve(b2)
                 y -= W @ yb[:ng]
                 out[N:] = yb
             out[:N] = y
@@ -1288,13 +1282,7 @@ class Model2D:
         S[:ns, ns : ns + ng], S[ns : ns + ng, :ns] = Cz.T, Cz
         if nq:
             S[ns : ns + ng, ns + ng :], S[ns + ng :, ns : ns + ng], S[ns + ng :, ns + ng :] = ext[0], ext[1], ext[2]
-        r2, c2 = np.ones(n2), np.ones(n2)
-        for _ in range(4):  # equilibrate the dense block: its rows are in volts, amperes and whatever the network has
-            r2 /= np.sqrt(np.max(np.abs(r2[:, None] * S * c2[None, :]), axis=1).clip(1e-300))
-            c2 /= np.sqrt(np.max(np.abs(r2[:, None] * S * c2[None, :]), axis=0).clip(1e-300))
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", sla.LinAlgWarning)
-            luS = sla.lu_factor(r2[:, None] * S * c2[None, :], check_finite=False)
+        luS = EquilibratedLU(S)  # the dense block: its rows are in volts, amperes and whatever the network has
         Zi, A12T = Z[:ni].tocsr(), A12s.T.tocsr()
 
         def solve(v):
@@ -1304,7 +1292,7 @@ class Model2D:
             b2[:ns] += Zi.T @ r1  # T^T
             t1 = d1 * lu11.solve(d1 * r1)
             b2[:ns] -= A12T @ t1 + (Gi.T @ t1.astype(np.float32)) * inv_dt
-            y2 = c2 * sla.lu_solve(luS, r2 * b2, check_finite=False)
+            y2 = luS.solve(b2)
             y1 = t1 - W @ y2[:ns].astype(np.float32)
             out = np.empty_like(r)
             out[:ni] = y1 + Zi @ y2[:ns]  # T

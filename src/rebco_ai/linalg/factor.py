@@ -29,13 +29,14 @@ the module that needed it first; the texts of the functions say where and what w
 """
 
 import os
+import warnings
 
 import numpy as np
 import scipy.linalg as sla
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-__all__ = ["BLAS3_WEIGHT", "DENSE_BYTES", "DENSE_FRACTION", "DENSE_SMALL", "INVERT_AFTER", "CholmodFactor", "DenseFactor", "PermutedLU", "ScaledLU", "factor_solve", "factor_work", "factorize",
+__all__ = ["BLAS3_WEIGHT", "DENSE_BYTES", "DENSE_FRACTION", "DENSE_SMALL", "INVERT_AFTER", "CholmodFactor", "DenseFactor", "EquilibratedLU", "PermutedLU", "ScaledLU", "factor_solve", "factor_work", "factorize",
            "have_cholmod", "splu", "splu_symmetric", "use_dense"]  # fmt: skip
 
 #: Least nnz / n^2 for the dense route. Measured on 8 cores (``docs/dev/profile_3d/dense_factor.py sweep``, job
@@ -242,6 +243,28 @@ class PermutedLU:
         x = np.empty_like(b, dtype=float)
         x[self.p] = self.lu.solve(np.asarray(b, float)[self.p])
         return x
+
+
+class EquilibratedLU:
+    """Dense LU of a small block whose rows and columns are in different units, after ``sweeps`` rounds of scaling
+    every row and column by the root of its largest entry. For the dense Schur complements of the 2D model's
+    compressed preconditioners (the group rows and the circuit border: volts, amperes and whatever the network
+    has; two copies of this until 0.122.8). LAPACK's warning of ill-conditioning is not raised here: the block is
+    part of a preconditioner, and GMRES's true residual is what judges it. A block of no rows solves to nothing."""
+
+    def __init__(self, S, sweeps=4):
+        n = S.shape[0]
+        r, c = np.ones(n), np.ones(n)
+        for _ in range(sweeps):
+            r /= np.sqrt(np.max(np.abs(r[:, None] * S * c[None, :]), axis=1, initial=0.0).clip(1e-300))
+            c /= np.sqrt(np.max(np.abs(r[:, None] * S * c[None, :]), axis=0, initial=0.0).clip(1e-300))
+        self.r, self.c = r, c
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", sla.LinAlgWarning)
+            self.lu = sla.lu_factor(r[:, None] * S * c[None, :], check_finite=False) if n else None
+
+    def solve(self, b):
+        return self.c * sla.lu_solve(self.lu, self.r * b, check_finite=False) if self.lu is not None else b.copy()
 
 
 def _symmetric(A, rtol=1e-12):

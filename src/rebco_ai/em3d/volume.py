@@ -34,7 +34,7 @@ from scipy.spatial import cKDTree
 
 from ..kernels import tet3d
 from ..linalg.factor import factorize, splu, splu_symmetric
-from ..linalg.gmres import basis_size, fgmres_continued
+from ..linalg.harmonic import harmonic_solve
 from ..linalg.precond import KeptPreconditioner
 from .compressed import _csr_matmat, far_operator
 
@@ -576,6 +576,7 @@ class VolumeModel:
         # The preconditioner is factorised again when c = a0 / dt has moved by this factor. 1.5 until 0.51.0: 19
         # factorisations on that case against 7 with 3, for 2 % more iterations (10: 4, and 8 % more).
         self.refactor = 3.0
+        self.harmonic_pre = "real"  # ``linalg.harmonic``
 
     def make_resident(self, kind):
         """Keep the vectors on a device ("gpu", or "batched": numpy) through the products and GMRES from now on;
@@ -648,21 +649,16 @@ class VolumeModel:
         self.stats["solves"] += 1
         if not self.compressed:
             return np.linalg.solve(self.R.toarray() + 1j * w * self.L, rhs)
-        lu = _spd_factor(self.R + w * self.op.Lnear)
         if self._res is not None:  # both parts of v in one product on the device, one transfer each way
             be = self._res["backend"]
 
             def Lc(v):
                 Y = be.host(self.op.apply_resident(be.to(np.column_stack([v.real, v.imag]))))
                 return Y[:, 0] + 1j * Y[:, 1]
-
-            A = lambda v: self.R @ v + 1j * w * Lc(v)
         else:
-            A = lambda v: self.R @ v + 1j * w * (self.op.apply(np.ascontiguousarray(v.real)) + 1j * self.op.apply(np.ascontiguousarray(v.imag)))
-        M = lambda v: lu.solve(np.ascontiguousarray(v.real)) + 1j * lu.solve(np.ascontiguousarray(v.imag))
-        # The package's GMRES (right-preconditioned, true residual, basis by memory). Until 0.122.0 scipy's, from the
-        # left and restarted at 100, up to 20 times; the true residual was checked afterwards.
-        x, its, ok, res, _ = fgmres_continued(A, M, rhs, eta=tol, m=basis_size(self.n, itemsize=16), atol=0.0, passes=5)
+            Lc = lambda v: self.op.apply(np.ascontiguousarray(v.real)) + 1j * self.op.apply(np.ascontiguousarray(v.imag))
+        # the real, positive definite R + w L_near for both parts: measured against the complex near part (0.122.8)
+        x, its, ok, res = harmonic_solve(self.R, self.op.Lnear, Lc, w, rhs, tol=tol, passes=5, pre=self.harmonic_pre, real_factor=_spd_factor)
         self.stats["gmres"] += its
         if not ok:
             import warnings

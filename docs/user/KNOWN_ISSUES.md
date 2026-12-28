@@ -4,6 +4,21 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.8 (the dense 3D Krylov solve replaces an aged LU before the next system; one frequency-domain solve)
+
+- **`Model3D` above 1500 unknowns without `compress=`: faster, same results.** An aged LU is now replaced before
+  the next Newton system, which the new LU solves directly, in place of at once. A strip of 3337 unknowns through a
+  field ramp and back: 60 s against 83 s, 83 factorisations against 138, the loss equal to 5e-16
+  (`docs/dev/ALGORITHMS.md`, section 10). `stats["gmres"]` and `stats["factorisations"]` of such a run are lower
+  than before; nothing to do.
+- **`em3d.ac.frequency_response(pre="complex")`**: new argument. "complex" is what it did; "real" is the volume
+  conductor's preconditioner, which needs about three times the iterations on a cable and less time per
+  factorisation. `VolumeModel.harmonic_pre = "real"` likewise ("complex" there costs twice the time for no fewer
+  iterations). Both call `linalg.harmonic.harmonic_solve`. Defaults and results are unchanged.
+- **The third-order scheme stays** (`VolumeModel.run(scheme="bdf3")`, DECISIONS D69), for the volume conductor only.
+- Measured and left as they are: the volume conductor's rule for its kept factorisation, and the dense 2D
+  model's budget of 50 iterations (a ratio rule needs 77 % more inverses for the same iterations).
+
 ## 0.122.7 (the last four replacement rules for a kept factorisation in the common object)
 
 - **Nothing to do, and no result changes.** The dense 2D solve, heat conduction, the compressed volume conductor

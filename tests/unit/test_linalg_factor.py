@@ -160,3 +160,21 @@ def test_factor_solve_falls_back_where_the_diagonal_cannot_carry_the_pivots():
         assert not np.all(np.isfinite(bad)) or np.abs(A @ bad - b).max() > 1e-8 * np.abs(b).max()
     except RuntimeError:
         pass
+
+
+def test_equilibrated_lu_of_a_block_in_mixed_units():
+    """Rows and columns many decades apart (volts beside amperes): the scaled LU solves to rounding where the
+    matrix as it stands is at the limit of double precision; an empty block solves to nothing."""
+    from rebco_ai.linalg.factor import EquilibratedLU
+
+    rng = np.random.default_rng(5)
+    n = 12
+    A = rng.standard_normal((n, n)) + 4.0 * np.eye(n)
+    r, c = 10.0 ** rng.uniform(-8, 8, n), 10.0 ** rng.uniform(-8, 8, n)
+    S = r[:, None] * A * c[None, :]
+    x = rng.standard_normal(n) / c
+    f = EquilibratedLU(S)
+    np.testing.assert_allclose(f.solve(S @ x), x, rtol=1e-10)  # cond(A) ~ 10: the scaling takes the 32 decades out
+    assert np.abs(f.r[:, None] * S * f.c[None, :]).max() < 2.0  # equilibrated: every row and column near 1
+    e = EquilibratedLU(np.zeros((0, 0)))
+    assert e.solve(np.zeros(0)).shape == (0,)

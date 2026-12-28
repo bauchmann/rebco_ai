@@ -1351,3 +1351,25 @@ coordinating session: "keep the old import paths until end of January, Layup sta
    `conductors/`. Every script builds a layup from the laws of `materials.thermal` in one expression. Taken by the
    session from this: when the layup and the cable average are joined (`ALGORITHMS.md` dup. 37) the joined law is
    reachable from `materials.thermal` too.
+
+## D69 (2026-12-27): the third-order scheme stays, as an option of the volume solver and of nothing else
+
+The owner, 2026-12-27: "see whether you want to keep also the third-order stepper that you once used". The choice
+was left to the session; this is its reasoning, to be overruled if the owner sees it otherwise.
+
+**Kept:** `VolumeModel.run(scheme="bdf3")` (0.53.1). By the rule of D67 a method that earns its place stays as an
+option, and this one has a measurement and tests: on a field ramp 101 steps against BDF2's 207 at half the error, on
+a forced oscillation 87 steps per period against 244 at a fifth of the error (`tests/unit/test_em3d_volume.py`
+holds both), TEAM 7 over five periods in 293 s against 687 s at the same tolerance. It is the only way the package
+reaches a periodic state of a volume conductor in the time domain at a cost near the frequency domain's.
+
+**Not extended to the sheets, the strands or heat:** it is not A-stable, which a linear diffusion problem with a
+smooth excitation does not ask for and which nothing shows to be harmless with a power law of n = 30 or with a
+quench front; and those problems have corners (ramp ends, a front that arrives), after which every multistep
+scheme starts again at first order, so the third order would be in use on a small part of the steps.
+"bdf2" stays the default everywhere.
+
+**What changes for it in package 2 (stepping):** its coefficients come from the one function for BDF
+coefficients, and its step control from `LTEController`, which gains order 3 for this (growth of at most 1.5 per
+step, error constant a quarter of the distance to the quadratic predictor). The inline controller in
+`VolumeModel.run` then goes. Its two tests are the contract for that move.
