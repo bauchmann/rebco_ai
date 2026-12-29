@@ -32,6 +32,16 @@ class Pancake:
         kw: ``region``, ``cells`` of ``spiral_winding``."""
         return spiral_winding(self.r_in, self.pitch, self.turns, height, int(n_along), n_across, z0=self.z0, ccw=self.ccw, theta0=self.theta0, **kw)
 
+    def section(self, height, group):
+        """The path in its natural plane, for ``Winding.cross_section``: the turns (``coils.Turn``) with their
+        block number ``group``, the metric, the symmetry and the turns' lengths (None where the metric gives them).
+        A pancake: the r-z plane, every turn a line along z at the mean radius of the spiral's turn."""
+        from .cross_section import CableEnvelope, Turn
+
+        outline = CableEnvelope(height, self.pitch, self.pitch)
+        r = self.r_in + self.pitch * (np.arange(round(self.turns)) + 1.0)
+        return [Turn(outline, self.z0, float(rk), 0.0, group) for rk in r], "axi", (0, 0), None
+
     def info(self):
         return dict(type="Pancake", r_in=self.r_in, pitch=self.pitch, turns=self.turns, z0=self.z0, ccw=self.ccw)
 
@@ -48,6 +58,17 @@ class Racetrack:
         height. kw: ``region``, ``refine``, ``cells`` of ``racetrack_winding``."""
         n_arc, n_straight = n_along
         return racetrack_winding(self.r_in, self.straight, self.pitch, self.turns, height, n_arc, n_straight, n_across, z0=self.z0, ccw=self.ccw, **kw)
+
+    def section(self, height, group):
+        """As ``Pancake.section``. A racetrack: the plane through the middle of its straights, with the plane's x
+        the winding's y and the plane's y its z. The turns at +x are given; the return legs at -x are their images
+        with the current reversed (symmetry (-1, 0)), and a turn's length is 2 straight + 2 pi rho of both legs
+        and both ends."""
+        from .cross_section import CableEnvelope, Turn
+
+        outline = CableEnvelope(height, self.pitch, self.pitch)
+        rho = self.r_in + self.pitch * (np.arange(round(self.turns)) + 1.0)
+        return [Turn(outline, float(rk), self.z0, 0.5 * np.pi, group) for rk in rho], "cartesian", (-1, 0), list(2.0 * self.straight + 2.0 * np.pi * rho)
 
     def info(self):
         return dict(type="Racetrack", r_in=self.r_in, straight=self.straight, pitch=self.pitch, turns=self.turns, z0=self.z0, ccw=self.ccw)
@@ -113,6 +134,23 @@ class Winding(TapeCable):
                 el["ground"] = True
             out.append(el)
         return out
+
+    def cross_section(self):
+        """The winding in the plane its paths define, a ``coils.CrossSection``: r-z for pancakes, the plane through
+        the straights for racetracks. Each path is a block (its number the path's index) of its conductor, every
+        turn a line of the tape, and the winding's contact is the cross-section's, so that a 2D and a 3D model of
+        one coil come from one description. All paths carry their current in the same sense. The reverse does not
+        exist: a cross-section does not say how its ends are wound."""
+        from .coil import CrossSection
+
+        parts = [p.section(self.height, k) for k, p in enumerate(self.paths)]
+        metric, symmetry = parts[0][1], parts[0][2]
+        if any((m, s) != (metric, symmetry) for _, m, s, _ in parts):
+            raise NotImplementedError("the paths of this winding do not share one plane and symmetry: no single cross-section")
+        turns = [t for part in parts for t in part[0]]
+        lengths = None if parts[0][3] is None else [v for part in parts for v in part[3]]
+        cond = {k: self.conductors[f"path {k}"] for k in range(len(self.paths))}
+        return CrossSection.symmetric(turns, dict.fromkeys(cond, 1.0), dict.fromkeys(cond, (1, 1)), cond, symmetry, metric=metric, contact=self.contact, turn_length=lengths)
 
     def model(self, **kw):
         """``Model3D`` of the winding. kw goes to ``Model3D``; ``contacts=`` and ``electrodes=`` there are added to

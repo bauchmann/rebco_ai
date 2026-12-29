@@ -101,9 +101,12 @@ def test_what_each_conductor_is_in_a_cross_section_and_what_is_refused():
     # tapes and strands in one coil: two models that are not coupled
     with pytest.raises(NotSupported, match="one model holds one kind"):
         CrossSection([t1, t2], 2, {1: 100.0, 2: 100.0}, {1: (4, 1), 2: (1, 1)}, {1: Stack(tape, 4, 1e-4), 2: wire}).model()
-    # a bare law is not a conductor object; lines must divide the tapes, and fewer lines need their law
-    with pytest.raises(TypeError, match="not a conductor object"):
-        CrossSection([t1], 1, {1: 100.0}, {1: (4, 1)}, {1: law}).model()
+    # a bare sheet law is the smallest conductor, one line of it, as everywhere; anything else is refused
+    bare = CrossSection([t1], 1, {1: 100.0}, {1: (1, 1)}, {1: law}).model(ne=4)
+    assert len(bare.sheets) == 1 and bare.sheets[0].law is law
+    with pytest.raises(TypeError, match="not a conductor"):
+        CrossSection([t1], 1, {1: 100.0}, {1: (4, 1)}, {1: "REBCO"}).model()
+    # lines must divide the tapes, and fewer lines need their law
     cs = CrossSection([t1], 1, {1: 100.0}, {1: (4, 1)}, {1: Stack(tape, 4, 1e-4)})
     with pytest.raises(ValueError, match="do not divide"):
         cs.model(lines=3)

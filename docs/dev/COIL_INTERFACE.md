@@ -1,6 +1,6 @@
 # The coil interface
 
-**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 and the contact of step 4 (0.122.36, 0.122.37, 0.122.39, 0.122.40).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 the contact of step 4 and the winding's cross-section of step 5 (0.122.36 to 0.122.41).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
 
 Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
@@ -135,7 +135,10 @@ and tested difference).
    r-z and the racetrack with lumped turn length of `tests/unit/test_em2d_circuit.py` come out bit for bit, run
    included. `mult` is given, not derived: the mirror image of a pancake is a copy, the return leg of a turn in
    the plane is not. `heat()` on both is not built.
-5. `winding.cross_section(plane)`, and `Magnet` for several coils and for 3D iron.
+5. `winding.cross_section(plane)`, and `Magnet` for several coils and for 3D iron. **The first is done in
+   0.122.41**, without an argument: each path says which plane is its own (`path.section`: r-z for a pancake, the
+   plane through the straights for a racetrack, with the return legs as images), and paths that do not share one
+   are refused. `Magnet` for several coils is not built.
 6. The benchmarks lose their hand-built coils; `docs/user/COILS.md`, one section per kind of coil with a tested
    example, as `CONDUCTORS.md`.
 

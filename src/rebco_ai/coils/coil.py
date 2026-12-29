@@ -85,11 +85,16 @@ class CrossSection:
           cables of round strands     ``em2d.strands.StrandDynamics``: ``model(current=...)`` is ``dynamics(current)``.
 
         A coil whose blocks give different answers is refused: the two models are not coupled."""
+        from ..conductors.section import SheetLines
+
         parts = {}
         for g, c in self.conductor.items():
-            if not hasattr(c, "in_cross_section"):
-                raise TypeError(f"block {g}: {type(c).__name__} is not a conductor object (conductors.Tape, Stack, StrandCable, ...)")
-            parts[g] = c.in_cross_section()
+            if hasattr(c, "in_cross_section"):
+                parts[g] = c.in_cross_section()
+            elif hasattr(c, "E") and hasattr(c, "kc"):  # a bare sheet law is the smallest conductor: one line of it
+                parts[g] = SheetLines(c, 1, True)
+            else:
+                raise TypeError(f"block {g}: {type(c).__name__} is not a conductor (conductors.Tape, Stack, StrandCable, ... or a sheet law)")
         kinds = {type(p) for p in parts.values()}
         if len(kinds) != 1:
             raise NotSupported(f"the blocks are {sorted(k.__name__ for k in kinds)} in the cross-section: one model holds one kind")

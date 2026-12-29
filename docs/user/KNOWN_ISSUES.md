@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.41 (coils: the cross-section of a 3D winding)
+
+- **New: `Winding.cross_section()`**, the `CrossSection` that the winding's paths define, so that a 2D and a 3D
+  model of one coil come from one description: `w.model()` is the `Model3D`, `w.cross_section().model()` the
+  `Model2D`, with the same conductor and the same contact.
+  - Pancakes: the r-z plane (`metric="axi"`), every turn a line of the tape at the mean radius of its turn of the
+    spiral, each path a block.
+  - A racetrack: the plane through the middle of its straights, the return legs as images with the current
+    reversed, the turn's length 2 straight + 2 pi rho.
+- Checked against hand-built 2D models (inductance to 1e-13), and on the pancake benchmark's geometry the field at
+  the centre of uniform turn currents is that of loops at the 3D winding's turns to 1e-4.
+- **What the 2D ladder does not have:** in the 3D model the current enters and leaves over a whole turn, so the
+  terminal turns carry about half of it; in the ladder every turn is closed by its own contact. Expect the two to
+  differ by that near the terminals.
+- All paths are taken to carry their current in the same sense. Paths of different kinds, or that do not share a
+  plane and a symmetry, have no single cross-section (refused). The reverse does not exist: a cross-section does
+  not say how its ends are wound.
+- **A bare sheet law is accepted as a block's conductor in `CrossSection`** (one line of it), as everywhere else in
+  the package; 0.122.37 refused it. Anything that is neither a conductor nor a law is still a `TypeError`.
+- A further path needs one more method for this, `section(height, group)`.
+
 ## 0.122.40 (coils: a turn-to-turn contact in a cross-section; the r-z plane)
 
 - **New on `coils.CrossSection`: `contact=`, `turn_length=`, `metric=`, and `network()`.** A no-insulation or

@@ -2032,3 +2032,6 @@ the benchmarks wrote out, and the two models are equal bit for bit, so they cost
 **0.122.40** (`contact=` on `CrossSection`). It writes the groups and the ladder that the scripts wrote; the two models
 and their runs are equal bit for bit, so nothing costs more. Its three tests take 0.5 s.
 
+**0.122.41** (`Winding.cross_section()`). A list of turns from the paths' numbers; nothing computed. Its two tests take
+under a second.
+

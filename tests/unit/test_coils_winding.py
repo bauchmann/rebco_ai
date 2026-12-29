@@ -85,3 +85,71 @@ def test_what_a_winding_takes_and_what_it_refuses():
     a, b = w.electrodes()
     assert np.all(w.s_tri[a["sheet_triangles"]] < 1) and np.all(w.s_tri[b["sheet_triangles"]] > 2) and "ground" not in a and b["ground"]
     assert len(a["sheet_triangles"]) == len(b["sheet_triangles"]) == 8 * 2 * 2
+
+
+def test_a_winding_gives_its_cross_section_so_that_2d_and_3d_come_from_one_description():
+    from rebco_ai.circuits import TurnLadder, turn_contact_resistance
+    from rebco_ai.em2d import Model2D, Sheet
+    from rebco_ai.kernels import log2d
+
+    tape = Tape(PowerLaw(KcConst(3e4), 25.0), width=4e-3)
+    r_in, pitch, turns, gap = 20e-3, 0.15e-3, 5, 1e-3
+    # a double pancake: r-z, both halves written out, every turn at the mean radius of its turn of the spiral
+    w = Winding([Pancake(r_in, pitch, turns), Pancake(r_in, pitch, turns, z0=4e-3 + gap, ccw=False)], tape, contact=1e-8, n_along=24, n_across=2)
+    cs = w.cross_section()
+    r = r_in + pitch * (np.arange(turns) + 1.0)
+    assert (cs.metric, cs.symmetry, cs.contact, len(cs.turns)) == ("axi", (0, 0), 1e-8, 2 * turns)
+    np.testing.assert_allclose([t.y for t in cs.turns], np.tile(r, 2), rtol=1e-15)
+    assert [t.x for t in cs.turns] == [0.0] * turns + [4e-3 + gap] * turns and [t.group for t in cs.turns] == [0] * turns + [1] * turns
+    for k in range(turns):  # the spiral's turn k, in the 3D mesh, has that mean radius
+        on = (w.path_of_tri == 0) & (w.s_tri >= k) & (w.s_tri < k + 1)
+        rr = np.hypot(*w.mesh.p[np.unique(w.mesh.t[on]), :2].T)
+        assert 0.5 * (rr.min() + rr.max()) == pytest.approx(r[k], rel=2e-3)
+    m = cs.model(ne=8)
+    hand = Model2D([Sheet((z, rk), (z + 4e-3, rk), tape, group=j * turns + k, ne=8) for j, z in enumerate((0.0, 4e-3 + gap)) for k, rk in enumerate(r)],
+                   [dict(circuit=c, weight=1.0) for c in range(2 * turns)], metric="axi")  # fmt: skip
+    np.testing.assert_array_equal(m.xc, hand.xc)
+    np.testing.assert_allclose(m.M, hand.M, rtol=1e-13, atol=0)  # the single image is summed as an image
+    net, ref = cs.network(m, I_T=lambda t: 10.0 * t), TurnLadder(hand.nc, range(2 * turns), turn_contact_resistance(1e-8, 4e-3, 2 * np.pi * np.tile(r, 2)), I_T=lambda t: 10.0 * t)
+    np.testing.assert_allclose(net.R, ref.R, rtol=1e-15)
+
+    # a racetrack: the plane through its straights, the return legs as images with the current reversed
+    rt = Winding(Racetrack(r_in, 0.3, pitch, turns), tape, contact=2e-7, n_along=(6, 4), n_across=2)
+    cr = rt.cross_section()
+    assert (cr.metric, cr.symmetry, cr.primary, len(cr.turns)) == ("cartesian", (-1, 0), turns, 2 * turns)
+    np.testing.assert_allclose(cr.turn_lengths()[:turns], 2 * 0.3 + 2 * np.pi * r, rtol=1e-15)
+    assert [t.sign for t in cr.turns] == [1.0] * turns + [-1.0] * turns and all(t.x > 0 for t in cr.turns[:turns])
+    m2 = cr.model(ne=8)
+    hand2 = Model2D([Sheet((rk, 0.0), (rk, 4e-3), tape, group=k, ne=8) for k, rk in enumerate(r)], [dict(circuit=k, weight=1.0, ell=float(2 * 0.3 + 2 * np.pi * rk)) for k, rk in enumerate(r)],
+                    images=log2d.Images.half_odd_x())  # fmt: skip
+    np.testing.assert_allclose(m2.xc, hand2.xc, rtol=0, atol=1e-18)
+    np.testing.assert_allclose(m2.M, hand2.M, rtol=1e-13, atol=0)
+    # insulated: one circuit; and paths that do not share a plane and a symmetry have no single cross-section
+    class Tilted(Pancake):  # a further path is a further class: here one whose section claims another symmetry
+        def section(self, height, group):
+            t, metric, _, lengths = super().section(height, group)
+            return t, metric, (1, 0), lengths
+
+    assert Winding(Pancake(r_in, pitch, turns), tape, n_along=24, n_across=2).cross_section().model(ne=4).nc == 1
+    with pytest.raises(NotImplementedError, match="no single cross-section"):
+        Winding([Pancake(r_in, pitch, turns), Tilted(r_in, pitch, turns, z0=6e-3)], tape, n_along=24, n_across=2).cross_section()
+
+
+def test_the_cross_section_of_the_pancake_benchmark_has_the_3d_windings_field():
+    """The geometry check that ties the two descriptions: the FiQuS double pancake as a ``Winding``, its
+    cross-section in r-z with uniform turn currents, against concentric loops at the turns' mean radii, each a
+    strip of the tape's height. The 3D model is held to the same loops by ``test_benchmark_pancake3d`` (with its
+    four terminal turns at half current, which a ladder in 2D does not have)."""
+    G, turns, current = P3.GEOMETRY, 6, 130.0
+    pitch = G["t_tape"] + G["t_contact"]
+    paths = [Pancake(G["r_in"], pitch, turns, z0=k * (G["height"] + G["gap"]), ccw=(k % 2 == 0)) for k in range(G["pancakes"])]
+    cs = Winding(paths, Ohmic(1e-8), contact=P3.RHO_CONTACT * G["t_contact"], height=G["height"], n_along=12, n_across=2).cross_section()
+    m = cs.model(ne=16)
+    assert m.nc == G["pancakes"] * turns
+    z_mid = 0.5 * (G["pancakes"] * G["height"] + (G["pancakes"] - 1) * G["gap"])
+    B = m.field_at(m.uniform_state(np.full(m.nc, current)), np.array([z_mid]), np.array([1e-6]))
+    zq = (np.arange(256) + 0.5) / 256 * G["height"]
+    loops = sum(current * np.mean(2e-7 * np.pi * r**2 / (r**2 + (k * (G["height"] + G["gap"]) + zq - z_mid) ** 2) ** 1.5)
+                for k in range(G["pancakes"]) for r in G["r_in"] + pitch * (np.arange(turns) + 1.0))  # fmt: skip
+    Bz = float(np.ravel(B[0])[0])
+    assert abs(Bz) == pytest.approx(loops, rel=1e-4), (B, loops)
