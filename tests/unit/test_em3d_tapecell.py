@@ -229,6 +229,145 @@ def test_rows_preconditioner_that_is_not_positive_definite():
     assert false.Q == pytest.approx(true.Q, rel=1e-5) and false.moment()[2] == pytest.approx(true.moment()[2], rel=1e-5)
 
 
+def _stacked_tapes(layers, stations=8, L=3e-3, gap=1e-4):
+    """``layers`` endless flat tapes of five filaments, one above the other ``gap`` apart, one column per filament:
+    the macro mesh, its rows and the images of the period."""
+    from rebco_ai.em3d import rect_mesh
+    from rebco_ai.em3d.mesh import join_meshes
+    from rebco_ai.linalg.hmat_point import periodic_images
+
+    nf, wf, g = 5, 0.39e-3, 0.01e-3
+    W = nf * (wf + g) - g
+    xc = np.concatenate([[-W / 2], -W / 2 - g / 2 + np.arange(1, nf) * (wf + g), [W / 2]])
+    ye = np.linspace(0.0, L, stations + 1)
+    meshes, across, width, station = [], [], [], []
+    for k in range(layers):
+        m = rect_mesh(xc, ye, periodic=True, transform=lambda p, k=k: p + np.array([0.0, 0.0, gap * k]))
+        c = np.clip(np.searchsorted(xc, m.cent[:, 0]) - 1, 0, nf - 1)
+        meshes.append(m)
+        across.append(0.5 * (xc[c] + xc[c + 1]))
+        width.append(np.diff(xc)[c])
+        station.append(k * stations + np.clip(np.searchsorted(ye, m.cent[:, 1]) - 1, 0, stations - 1))
+    macro = meshes[0] if layers == 1 else join_meshes(meshes)
+    rows = dict(across=np.concatenate(across), width=np.concatenate(width), station=np.concatenate(station))
+    return nf, wf, g, macro, rows, periodic_images(L, 10, axis=1)
+
+
+def _ramp_and_plateau(ss, plateau, amp=1.0, spy=None):
+    """Four steps of 0.25 s to a normal field of amp mu0 Kc, then the steps ``plateau``. spy(dt, sens, rho_y, Ky) is
+    called with every Newton system of the plateau."""
+    Bf = lambda t: np.array([0.0, 0.0, amp * MU0 * KC * min(t, 1.0)])
+    keep = ss._krylov_step
+
+    def watched(dt, r1, r2, s1, s2, sens, rho_y, Ky, eta=None):
+        if spy is not None and ss.t >= 1.0 - 1e-9:
+            spy(dt, sens, rho_y, Ky)
+        return keep(dt, r1, r2, s1, s2, sens, rho_y, Ky, eta=eta)
+
+    ss._krylov_step = watched
+    x = np.zeros(ss.Nd)
+    for k, h in enumerate([0.25] * 4 + list(plateau)):
+        if k == 4:
+            ss._hist = None  # the plateau begins at a corner: an Euler step, as ``relax`` takes it
+        x = ss.step(x, Bf(ss.t), Bf(ss.t + h), h)
+    ss.x = x
+    return x
+
+
+@pytest.mark.parametrize("layers", [1, 4])
+def test_why_the_rows_preconditioner_loses_definiteness(layers):
+    """The cause of 0.119.1's "not known", on the smallest case that shows it: four endless tapes of five filaments
+    stacked 0.1 mm apart, a field ramped to mu0 Kc and held. The preconditioner's matrix is the Jacobian's block on
+    the macro unknowns WITHOUT one term: near inductance / dt, less the rows' 2D potential U / dt, plus the rows'
+    tangent T (plus the crossing resistance). Where the rows are inductive, T - U / dt is NEGATIVE: with the row's
+    own currents its filaments' moments screen, and the row's exact 2D inductance is below that of the uniform
+    strips the macro model gave up (per metre and in units of mu0 / 2 pi, -0.16 to -1.16 for these five
+    filaments). In the Jacobian the same moments carry their 3D flux, (M - U) P dMc/dKm / dt, which the
+    preconditioner leaves out (it is dense): the gain is kept and what answers it is not. So the matrix goes
+    below zero on the modes on which the inductance is smaller than the gain: currents that alternate between
+    neighbouring tapes. It is neither the truncation of the near field (the whole inductance in its place gives
+    the same sign) nor the symmetric part.
+
+    Asked at the first system of the plateau's second step (a BDF2 step), with the whole inductance M for the near one, on the lowest mode v of the block
+    B = M / dt + T - U / dt + R: four tapes, v.B.v < -0.1 of v.M.v / dt (measured -0.26) with T - U below -0.6 of it
+    (-1.25), while the Jacobian's own block is above +0.3 of it (+0.74) and the Schur complement on the macro
+    unknowns above +0.5 (+1.08), all its eigenvalues with a positive real part; the search of 0.119.1 then ends at
+    a share of 0.8. One tape (a field of 0.3 mu0 Kc,
+    so that the rows stay inductive): nothing of the macro model is left between the stations but the current
+    sharing, the block is positive and the Jacobian's own block is the same to 1e-3 on its lowest mode
+    (measured 1.4e-4): no margin is lost inside a tape. Factors of two on numbers that are properties of the
+    matrices, not of a tolerance."""
+    import scipy.sparse as sp
+
+    from rebco_ai.em3d import Model3D
+    from rebco_ai.em3d.striated import StriatedSheet
+
+    nf, wf, g, macro, rows, img = _stacked_tapes(layers)
+    model = Model3D(macro, LAW, compress=dict(tol=1e-8), images=img)
+    ss = StriatedSheet(model, TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, rows=rows, scheme="bdf2")
+    seen = []
+    _ramp_and_plateau(ss, [0.25, 0.25], amp=1.0 if layers > 1 else 0.3, spy=lambda *a: seen.append(a) if abs(a[0] - 0.25 / 1.5) < 1e-9 and not seen else None)
+    dt, sens, rho_y, Ky = seen[0]
+    N, Ne, A = ss.N, ss.Ne, ss._area
+    Gy, Gs = ss.Gy[:, :N], ss.Gs[:, :N]
+    sym = lambda Z: 0.5 * (Z + Z.T)
+    J, pad = np.zeros((N + Ne, N + Ne)), np.zeros(ss.Nd)
+    for j in range(N + Ne):
+        e = np.zeros(N + Ne)
+        e[j] = 1.0
+        pad[:N] = e[:N]
+        J[:N, j], J[N:, j] = ss._lin(pad, e[N:], dt, sens, rho_y, Ky)
+    J11 = J[:N, :N]
+    schur = J11 - J[:N, N:] @ np.linalg.solve(J[N:, N:], J[N:, :N])
+    M = sym(np.array([model.Mv(e)[:N] for e in np.eye(ss.Nd)[:N]]).T) / dt
+    TU = sym((Gy.T @ sp.diags(A) @ sens.matrix(0, 0) @ Gy).toarray()) - sym(ss._Uw[:, :N].toarray()) / dt
+    R = sym((Gs.T @ sp.diags(A * rho_y) @ Gs + Gs.T @ sp.diags(A * Ky) @ sens.matrix(2, 2) @ Gs).toarray())
+    B = M + TU + R
+    w, V = np.linalg.eigh(B)
+    v = V[:, 0]
+    q = lambda Z: float(v @ Z @ v)
+    print(layers, w[0], q(M), q(TU), q(J11), q(schur), ss.stats.get("pc_potential_share"))
+    if layers == 1:
+        assert w[0] > 0.0 and q(TU) < 0.0
+        assert q(J11) == pytest.approx(w[0], rel=1e-3)
+        assert ss.stats["pc_potential_share"] == 1.0
+    else:
+        assert w[0] < -0.1 * q(M) and q(TU) < -0.6 * q(M)
+        assert q(J11) > 0.3 * q(M) and q(schur) > 0.5 * q(M)
+        assert np.linalg.eigvals(schur).real.min() > 0.0
+        assert ss.stats["pc_potential_share"] == 0.8
+
+
+def test_rows_preconditioner_clipped_station_by_station():
+    """``StriatedSheet.pc_potential`` (experimental; the default "search" is unchanged): "clip" factorises the
+    matrix as it is where it is positive definite, and where it is not takes, station by station, the rows'
+    tangent less their potential without its negative eigenvalues: what is left is positive definite if the near
+    inductance is. A number is a fixed share of the potential taken out. On eight stacked tapes (256 unknowns),
+    a ramp and a plateau of eight steps. Asked: the search ends at 0.8, the clipped matrix goes through Cholesky
+    with eigenvalues clipped; loss and moment are those of the search to 1e-6 (measured 3e-9 and 5e-9: a
+    preconditioner changes the counts, not the solution); no GMRES failure; and the clipped one needs no more
+    iterations than the search (measured 621 against 678; asked: not above 1.05 times), while the matrix as it
+    is, by LU (share 1), needs more than either (883)."""
+    from rebco_ai.em3d import Model3D
+    from rebco_ai.em3d.striated import StriatedSheet
+
+    out = {}
+    for mode in ("search", "clip", 1.0):
+        nf, wf, g, macro, rows, img = _stacked_tapes(8)
+        ss = StriatedSheet(Model3D(macro, LAW, compress=dict(tol=1e-8), images=img), TapeCell(wf, g, nf), (0.0, 1.0, 0.0), KC, n=NEXP, R_groove=1e-4, rows=rows, scheme="bdf2")
+        ss.pc_potential = mode
+        _ramp_and_plateau(ss, [0.25, 0.25, 0.5, 0.5, 1, 1, 2, 2])
+        out[mode] = ss
+    s, c, one = out["search"], out["clip"], out[1.0]
+    print(c.Q / s.Q - 1, c.moment()[2] / s.moment()[2] - 1, s.stats["gmres"], c.stats["gmres"], one.stats["gmres"], c.stats["pc_clipped"])
+    assert s.stats["pc_potential_share"] == 0.8
+    assert c.stats["pc_clipped"] > 0 and c._kept.P.kind == "cholesky"
+    assert c.stats["gmres_failures"] == 0 and one.stats["gmres_failures"] == 0
+    assert c.Q == pytest.approx(s.Q, rel=1e-6) and c.moment()[2] == pytest.approx(s.moment()[2], rel=1e-6)
+    assert one.Q == pytest.approx(s.Q, rel=1e-6)
+    assert c.stats["gmres"] <= 1.05 * s.stats["gmres"] < one.stats["gmres"]
+
+
 def test_rows_refuse_what_they_do_not_hold():
     """Columns that cross from one filament into the next (``edge_columns``' interior columns), groups= beside
     rows=, a TapeCell without rows=: refused with a sentence, not computed wrongly."""

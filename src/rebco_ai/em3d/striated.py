@@ -674,6 +674,18 @@ class StriatedSheet:
         self.normal_field = dict(tol=1e-5, leaf=32)
         self._nf = None
         self._pc_share = 1.0
+        # pc_potential (rows= only): how the preconditioner's matrix is kept positive definite where the rows are
+        # inductive (``_krylov_step`` has the cause). "search" (the default, 0.119.1): less and less of the rows' 2D
+        # potential taken out until the Cholesky factorisation goes through. A number: that share of the potential
+        # taken out, always (1: all of it, the matrix as it is; 0: none). "clip" (EXPERIMENTAL): the matrix as it is
+        # where it is positive definite, and where it is not the rows' tangent less the potential, station by
+        # station, without its negative eigenvalues (``_rows_definite``). Measured against the search, GMRES per
+        # system on a plateau: 48.4 against 54.9 on six helical layers (2339 unknowns), 43.8 against 51.3 on ten
+        # (3899); single cells need 22.1 and 27.4. But on the ten layers the FIRST step of the run (every row
+        # inductive, every station clipped) took 19 Newton iterations where the search took 3: at the same
+        # residual tolerance its tangent start was worse (residual 0.50 against 0.14) and Newton backtracked.
+        # That is why it is not the default.
+        self.pc_potential = "search"
         # the kept preconditioner with this model's rule (``linalg.precond``): retired above 60 iterations AND 1.6 times
         # its count when new, at once; a step size that moved by 20 %; after a miss GMRES goes on from its iterate
         self._kept = KeptPreconditioner(refresh=60.0, drift=1.6, key_change=0.2, key_ratio="old/new", baseline="converged", base_floor=0, when="eager", on_fail="continue")
@@ -982,6 +994,35 @@ class StriatedSheet:
         top = self._Mv(dxe) / dt + self.Gy[:, :N].T @ (A * dE0) + self.Gs[:, :N].T @ (A * (rho_y * gs - Ky * dRy))
         return top, db - self._field_o(dxe, fast=fast)
 
+    def _rows_definite(self, sens, dt):
+        """Per station, area x (dE0/dKm of the rows - their 2D potential / dt) between its triangles, symmetric
+        part, with the negative eigenvalues set to zero: sparse (Ne, Ne), positive semidefinite."""
+        import scipy.sparse as sp
+
+        r = self.rows
+        B = (sp.diags(self._area) @ (sens.matrix(0, 0) - r.Uop / dt)).tocoo()
+        if getattr(self, "_st_local", None) is None:
+            st = r.group // r.cell.nf
+            order = np.argsort(st, kind="stable")
+            start = np.searchsorted(st[order], np.arange(r.ns + 1))
+            local = np.empty(self.Ne, np.int64)
+            local[order] = np.arange(self.Ne) - start[st[order]]
+            self._st_local = st, local, int(np.diff(start).max()), order, start
+        st, local, k, order, start = self._st_local
+        D = np.zeros((r.ns, k, k))
+        np.add.at(D, (st[B.row], local[B.row], local[B.col]), B.data)
+        w, V = np.linalg.eigh(0.5 * (D + D.transpose(0, 2, 1)))
+        self.stats["pc_clipped"] = int(np.sum(w < 0.0))
+        D = np.einsum("sik,sk,sjk->sij", V, np.maximum(w, 0.0), V)
+        rows_, cols_, vals = [], [], []
+        for s_ in range(r.ns):
+            ix = order[start[s_] : start[s_ + 1]]
+            n_ = len(ix)
+            rows_.append(np.repeat(ix, n_))
+            cols_.append(np.tile(ix, n_))
+            vals.append(D[s_, :n_, :n_].ravel())
+        return sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows_), np.concatenate(cols_))), shape=(self.Ne, self.Ne))
+
     def _krylov_step(self, dt, r1, r2, s1, s2, sens, rho_y, Ky, eta=None):
         """The Newton correction (dx, dBn) by flexible GMRES on the products: the rows scaled by the residuals'
         own scales, preconditioned from the right by a sparse LU of M_near / dt + the law's tangent on the macro
@@ -1017,17 +1058,50 @@ class StriatedSheet:
             if self.Avg is not None and self.within:
                 Jl = (Jl + Gy.T @ sp.diags(A * self._rho_within(dt)) @ self.Dev @ Gy).tocsc()
             A_ = (model.Mn / dt + Jl).tocsc()
-            if self.rows is not None and (have_cholmod() or use_dense(N, A_.nnz, 8)):
+            mode = self.pc_potential
+            if self.rows is not None and mode != "search":
+                # a choice in place of the search below (experimental): "clip", or a fixed share of the potential
+                chol = lambda f: isinstance(f, CholmodFactor) or getattr(f, "kind", "") == "cholesky"
+                if mode == "clip":
+                    # the matrix as it is where it is positive definite (it is the better preconditioner there: on a
+                    # ramp of ten helical layers clipping every station cost twice the iterations); where it is
+                    # not, the rows' tangent less the potential without its negative eigenvalues, station by station
+                    f = self._timed("factor", factorize, A_, lambda: None, spd=True, cholmod=True)
+                    self.stats["pc_clipped"] = 0
+                    if not chol(f):
+                        At = (A_ - 0.5 * (Jr + Jr.T) + Gy.T @ self._rows_definite(sens, dt) @ Gy).tocsc()
+                        f = self._timed("factor", factorize, At, lambda: splu(At), spd=True, cholmod=True)
+                else:
+                    U = self._Uw[:, :N]
+                    At = A_ if float(mode) == 1.0 else (A_ + (1.0 - float(mode)) * (0.5 * (U + U.T) / dt)).tocsc()
+                    f = self._timed("factor", factorize, At, lambda: splu(At), spd=True, cholmod=True)
+            elif self.rows is not None and (have_cholmod() or use_dense(N, A_.nnz, 8)):
                 # With rows= this matrix was NOT positive definite on a cable of 21 layers where the rows are
                 # inductive (a plateau, BDF2 steps): it went to SuperLU and was a poor preconditioner, 290 to 500
                 # GMRES a step where the definite one of the step before needed 130 (0.119.1, the cable project's
                 # request 14). With less of the rows' 2D potential taken out it is definite again and good (180 to
                 # 190): the Cholesky factorisation is tried with the share that held last time plus a fifth, then
-                # a fifth less each time; with none that holds, the LU without the potential. WHY the matrix
-                # loses definiteness there is not known: near inductance minus potential is negative by itself
-                # (-5e-7 against +9e-10 on two layers), but on a single tape the rows' tangent alone carries it
-                # even with no near inductance at all. (Without CHOLMOD on the sparse route nothing can tell,
-                # and the matrix goes to SuperLU as it is.)
+                # a fifth less each time; with none that holds, the LU without the potential. (Without CHOLMOD on
+                # the sparse route nothing can tell, and the matrix goes to SuperLU as it is.)
+                # WHY it loses definiteness (found 2026-12-30; ``test_why_the_rows_preconditioner_loses_
+                # definiteness``): this matrix is the Jacobian's block on the macro unknowns less ONE term. Where
+                # the rows are inductive, their tangent less the potential is negative: the filaments' moments
+                # screen the row's own currents, so the row's exact 2D inductance is below that of the uniform
+                # strips the macro model gave up (per metre, in units of mu0 / 2 pi: -0.16 to -1.16 for five
+                # filaments with grooves of 0.026 of their width). In the Jacobian the same moments carry their 3D
+                # flux, (M - U) P dMc/dKm / dt, and that term is left out here because it is dense. The gain is
+                # kept, what answers it is not, and the matrix goes below zero on the modes whose inductance is
+                # smaller than the gain: currents that alternate between neighbouring tapes. On six helical
+                # layers (2339 unknowns, a plateau step): 24 negative eigenvalues, -3.3e-11 to -1.4e-11, on which
+                # M / dt is +1.1e-10, tangent less potential -1.3e-10 and the term left out +1.2e-10, so that the
+                # Jacobian's own block is +9.0e-11 to +1.0e-10 there and its Schur complement +8e-11 to +1.2e-10.
+                # NOT the cause: the truncation of the near field (the near and the whole inductance are both
+                # positive definite, and the whole one in its place leaves 4.5e-11 below zero), the symmetric
+                # part, the cells' identity block. A single endless tape has no such mode: its block is the
+                # Jacobian's to 1.4e-4.
+                # Tried and not better: the term left out on the near pattern (it is dense all the same, 31 % off
+                # the whole one at pc_factor 0.5 and 10 % at 2, and the sum is still indefinite: 64 to 72 GMRES a
+                # system against 55); fixed shares below 0.8 (57 to 61); see ``pc_potential`` for "clip".
                 U = self._Uw[:, :N]
                 U = (0.5 * (U + U.T) / dt).tocsc()
                 share = min(1.0, round(self._pc_share + 0.2, 1))
