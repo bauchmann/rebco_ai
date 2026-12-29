@@ -616,12 +616,15 @@ class Magnet:
     def _scaled(self):
         return replace(self.coil, current={b: self._factor[b] * v for b, v in self.coil.current.items()})
 
-    def currents(self, factor=1.0):
+    def currents(self, factor=1.0, of=None):
         """t -> the supplies' currents (A), what ``model().run`` takes: the input's (``I0``) times ``factor``, a
-        number, one number per supply, or a callable of t that gives either."""
+        number, one number per supply, or a callable of t that gives either. of: the supplies meant, in their
+        order (default all): ``model.tape_supplies`` in a magnet of tapes and round strands."""
+        names = list(self.supplies)
+        I0 = self.I0 if of is None else np.array([self.I0[names.index(n)] for n in of])
         if callable(factor):
-            return lambda t: self.I0 * np.asarray(factor(t), float)
-        fixed = self.I0 * np.asarray(factor, float)
+            return lambda t: I0 * np.asarray(factor(t), float)
+        fixed = I0 * np.asarray(factor, float) * np.ones(len(I0))
         return lambda t: fixed.copy()
 
     def model(self, **kw):
@@ -629,15 +632,24 @@ class Magnet:
         ``CrossSection.model``, with a circuit per supply in the order of ``supplies``.
 
           tapes and stacks of tapes   ``Model2D``. Its circuits' currents are prescribed by ``run(currents, ...)``,
-              ``currents(factor)`` giving them in the supplies' order, and the model is per metre; or they are
+              ``currents(factor)`` giving them in the supplies' order (``currents(factor, of=model.tape_supplies)``
+              where strands are in the magnet too), and the model is per metre; or they are
               unknowns of the network, ``run_circuit(network(model), ...)``, and the model is the whole magnet:
               ``length=`` (m) is then needed in the plane, and every circuit's voltage, energy and loss are those of
               that length of all its turns, the images' included (the groups' ``ell``; in r-z the turns have their
               length). Keywords as ``CrossSection.model``; the yoke is a new
               ``em2d.iron.Iron`` of the magnet's mesh and laws, since an ``Iron`` serves one model.
-          cables of round strands     ``dynamics(current)``, ``current=`` default the magnet's network."""
+          cables of round strands     ``dynamics(current)``, ``current=`` default the magnet's network.
+          tapes and round strands     ``Model2D`` of the tape coils, with the coils of round strands as their applied
+              field (``coils.coil.LineSources``: every strand a line current, in the equations, in the yoke and in
+              Kc(B)). The model's circuits are the supplies of tape coils (``model.tape_supplies``), per metre.
+              sources: {supply of strands: t -> its current in A}; default the input's at the magnet's factor.
+              The coupling is one way: the strands' current is prescribed and their conductor does not answer
+              the tapes (no magnetisation, no interstrand currents); every supply holds one kind."""
         from ..conductors.section import StrandPoints
 
+        if self._mixed():
+            return self._tapes_in_the_strands_field(**kw)
         kind, parts = _parts(self.coil)
         if kind is StrandPoints:
             return self.dynamics(kw.pop("current", None), **kw)
@@ -662,6 +674,56 @@ class Magnet:
             more = dict(supply=self._supply)
         iron = None if self._iron is None else Iron(self._iron[0], self._iron[1], **self._iron[2])
         return kind.model(self.coil, parts, iron=iron, **more, **kw)
+
+    def _mixed(self):
+        """True where the magnet holds tapes and round strands."""
+        return len({type(p) for p in _answers(self.coil).values()}) > 1
+
+    def _tape_part(self):
+        """(the cross-section of the tape coils alone, their supplies as {block: (circuit, current)}, the names of the
+        supplies of tapes, the names of the supplies of strands) of a magnet of tapes and round strands."""
+        from ..conductors.section import SheetLines
+
+        coil, parts = self.coil, _answers(self.coil)
+        tape = {g for g, p in parts.items() if isinstance(p, SheetLines)}
+        of = {n: {g in tape for m in members for g in self.blocks_of[m]} for n, members in self.supplies.items()}
+        if any(len(v) > 1 for v in of.values()):
+            raise NotSupported("tapes and round strands in series on one supply: the strands are the tapes' applied field, whose current is "
+                               "given when the model is built; put them on supplies of their own (circuit='separate')")  # fmt: skip
+        tapes, strands = [n for n, v in of.items() if v == {True}], [n for n, v in of.items() if v == {False}]
+        keep = lambda ts: [t for t in ts if t.group in tape]
+        sub = CrossSection(keep(coil.turns[: coil.primary]) + keep(coil.turns[coil.primary :]), len(keep(coil.turns[: coil.primary])), {g: coil.current[g] for g in tape},
+                           {g: coil.n[g] for g in tape}, {g: coil.conductor[g] for g in tape}, symmetry=coil.symmetry, metric=coil.metric)  # fmt: skip
+        number = {n: k for k, n in enumerate(tapes)}
+        names = list(self.supplies)
+        supply = {g: (number[names[k]], i0) for g, (k, i0) in self._supply.items() if g in tape}
+        return sub, supply, tapes, strands
+
+    def _tapes_in_the_strands_field(self, sources=None, **kw):
+        from ..circuits import Network
+        from ..conductors.section import SheetLines
+
+        if self.coil.metric != "cartesian":
+            raise NotSupported("tapes and round strands in one magnet in r-z: the strand model is of the plane")
+        if isinstance(self.circuit, Network) or self.coil.contact is not None:
+            raise NotSupported("tapes and round strands in one magnet with a network or with turn-to-turn contacts")
+        if "iron" in kw or "aext" in kw or "length" in kw:
+            raise ValueError("the yoke is the magnet's, the applied field is the strands', and the model is per metre: no iron=, aext=, length=")
+        sub, supply, tapes, strands = self._tape_part()
+        names = list(self.supplies)
+        given = dict(sources or {})
+        if set(given) - set(strands):
+            raise ValueError(f"sources: {sorted(set(given) - set(strands))} are no supplies of strands; those are {strands}")
+        fixed = {n: float(self.I0[names.index(n)] * (self.factor[n] if isinstance(self.factor, dict) else self.factor)) for n in strands}
+        of_t = [given.get(n, lambda t, v=fixed[n]: v) for n in strands]
+        p, cur, blk = self.coil.strands()
+        own = {g: (strands.index(names[k]), i0) for g, (k, i0) in self._supply.items() if names[k] in strands}
+        mine = np.array([g in own for g in blk])
+        field = LineSources(p[mine], cur[mine] / np.array([own[g][1] for g in blk[mine]]), [own[g][0] for g in blk[mine]], lambda t: np.array([float(f(t)) for f in of_t]))
+        iron = None if self._iron is None else Iron(self._iron[0], self._iron[1], **self._iron[2])
+        model = SheetLines.model(sub, {g: q for g, q in _answers(sub).items()}, iron=iron, supply=supply, aext=field, **kw)
+        model.applied, model.tape_supplies = field, tapes
+        return model
 
     def network(self, model, mult=1, **kw):
         """The magnet's circuit for ``model.run_circuit`` of a sheet model: the network's windings on the model's
@@ -708,7 +770,7 @@ class Magnet:
         """The heat model of the magnet's coils and its coupling to ``model`` (the magnet's ``model()`` of tapes):
         ``CrossSection.heat`` of all coils as one cross-section, so that turns of different coils that face each
         other exchange heat as the turns of one coil do."""
-        return self.coil.heat(model, T0, **kw)
+        return (self._tape_part()[0] if self._mixed() else self.coil).heat(model, T0, **kw)
 
     def sections(self):
         """{supply: the turns it feeds, as indices into the modelled turns ``turns``}: the ``sections`` of
@@ -735,6 +797,8 @@ class Magnet:
         from ..circuits import Network
         from ..em2d.strands import IronCoupling
 
+        if self._mixed():
+            raise NotSupported("the strand model of a magnet with tapes: the tapes' field on the strands is not built (the strand model takes no applied field)")
         if current is None:
             if not isinstance(self.circuit, Network):
                 raise ValueError("the strand model needs its drive: dynamics(current), or a magnet with a network (circuit=)")
@@ -831,6 +895,15 @@ def _merged(named, symmetry=None):
 def _parts(section):
     """(the kind of answer, {block: answer}) of the conductors of a cross-section to "what are you in a
     cross-section" (``conductors.section``). A bare sheet law is the smallest conductor: one line of it."""
+    parts = _answers(section)
+    kinds = {type(p) for p in parts.values()}
+    if len(kinds) != 1:
+        raise NotSupported(f"the blocks are {sorted(k.__name__ for k in kinds)} in the cross-section: one model holds one kind")
+    return kinds.pop(), parts
+
+
+def _answers(section):
+    """{block: its conductor's answer to "what are you in a cross-section"}, of whatever kinds."""
     from ..conductors.section import SheetLines
 
     parts = {}
@@ -841,10 +914,31 @@ def _parts(section):
             parts[g] = SheetLines(c, 1, True)
         else:
             raise TypeError(f"block {g}: {type(c).__name__} is not a conductor (conductors.Tape, Stack, StrandCable, ... or a sheet law)")
-    kinds = {type(p) for p in parts.values()}
-    if len(kinds) != 1:
-        raise NotSupported(f"the blocks are {sorted(k.__name__ for k in kinds)} in the cross-section: one model holds one kind")
-    return kinds.pop(), parts
+    return parts
+
+
+class LineSources:
+    """Line currents in the plane as an applied field of ``Model2D`` (its ``aext``): the potential A_z for the
+    equations and the yoke, the flux density for Kc(B).
+
+    points (k, 2) in m and currents (A) of the lines at the factor 1; supply (k,): which entry of ``factor(t)``
+    scales each line. Every line is written out, the copies under a symmetry included: no images are added."""
+
+    def __init__(self, points, currents, supply, factor):
+        self.points, self.currents = np.asarray(points, float).reshape(-1, 2), np.asarray(currents, float)
+        self.supply, self.factor = np.asarray(supply, int), factor
+
+    def at(self, t):
+        """The lines' currents (A) at the time t."""
+        return self.currents * np.asarray(self.factor(t), float)[self.supply]
+
+    def __call__(self, t, x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        r2 = (x[:, None] - self.points[None, :, 0]) ** 2 + (y[:, None] - self.points[None, :, 1]) ** 2
+        return -1e-7 * np.log(r2) @ self.at(t)  # -mu0 I / (2 pi) ln r
+
+    def B(self, t, x, y):
+        return line_field(np.column_stack([x, y]), self.points, self.at(t))
 
 
 def _unfold(mesh, c, parity_other):

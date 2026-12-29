@@ -195,6 +195,12 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
   `scale_current({supply: factor})` for others), and `model()` carries the yoke.
 - **Round strands**: `magnet.dynamics()` is the strand model with the magnet's network (`SOURCES_AND_IRON.md`),
   with the turns each winding feeds filled in.
+- **Tapes and round strands in one magnet** (an insert in an outsert): `magnet.model(sources={supply: t -> A})` is
+  the model of the tape coils with the coils of round strands as their applied field, every strand a line current:
+  in the equations, in the yoke and in Kc(B). Its circuits are the supplies of tape coils (`model.tape_supplies`;
+  `magnet.currents(factor, of=model.tape_supplies)` for `run`). The coupling is one way: the strands' currents are
+  prescribed (default: the input's) and the strands do not answer the tapes, so `magnet.dynamics()` is refused.
+  Every supply holds one kind of conductor (`circuit="separate"`).
 - **Coils with turn-to-turn contacts**: every turn of every coil is a circuit, and `magnet.network(model, I_T=, mult=)`
   is their ladder. In series (`circuit=None`) it is one `TurnLadder` of all turns with `I_T` the terminal current; with
   `circuit="separate"` a `circuits.Ladders` of one ladder per coil, `I_T={coil: function of time}`, and
@@ -212,7 +218,8 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 ## What is not built
 
 - Heat across the narrow edges of turns, from one layer to the next, in the 2D heat model.
-- A magnet of 3D windings, and 3D iron around a winding, as one object. Tapes and round strands in one magnet.
+- A magnet of 3D windings, and 3D iron around a winding, as one object. The strand model in the field of tapes
+  (tapes and round strands in one magnet are coupled one way, the tapes seeing the strands).
 - A cable of several tapes carried along a 3D path.
 - Further paths: a straight cable, a cable on a spline, flared ends, cos-theta and canted cos-theta ends. A path is
   an object with `sheet()`, `pitch`, `turns` and `section()`, so each is an addition beside the two that exist.

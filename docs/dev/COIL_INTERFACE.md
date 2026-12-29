@@ -147,6 +147,11 @@ and tested difference).
    whose windings are the supplies. The coils are merged into one cross-section, and `model()`, `network(model)`,
    `dynamics()` give the models with a circuit per supply. Not built: a magnet of 3D windings and `Iron3D`; tapes
    and round strands in one magnet (one as the other's applied field); two coils with turn-to-turn contacts.
+   **Tapes and round strands in one magnet are built one way** (the same release): `Magnet.model(sources=)` is the
+   tape coils' `Model2D` with the strand coils as its applied field (`coils.coil.LineSources`: the potential for the
+   equations and the yoke, the flux density for Kc(B)). The reverse, the tapes' field in the strand model, needs an
+   applied field in `StrandDynamics`, which it does not take; and the two models solved together are a formulation
+   step that is not taken here.
    **Two coils with turn-to-turn contacts are built** (the release after 0.122.45): the merged cross-section carries
    a contact per block and the turns' lengths of each coil; in series the ladder is one `TurnLadder` of all turns, on
    separate supplies `circuits.Ladders`, one ladder per coil on its own terminal, coupled through the field model
