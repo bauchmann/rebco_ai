@@ -4,6 +4,28 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.38 (circuit runs: a step no longer fails or not by the last bit)
+
+- **Fixed: `Model2D.run_circuit` could take steps that depended on round-off**, on circuits whose rows are small in
+  volts per ampere (a loop of nano-ohms: one turn through a contact, a short sample). How to recognise it in a
+  result from before: Newton counts of 4 to 9 per step where 2 would do, steps redone shorter for no visible reason,
+  and a result that moves by 1e-3 when an input moves by 1e-13.
+- The cause. The circuit step lets its line search act only once the linear rows (group currents, circuit rows) are
+  closed. For the circuit rows "closed" was a threshold of 1e-9 of the current scale, amperes, compared with a
+  residual in volts. With rows of 1e-9 V/A they counted as closed while the current was still 1e-6 of its scale
+  off; the search then judged each step by the field residual, which was at round-off (1e-23), and cut it at
+  random. Newton sometimes ran out of iterations, and the step was redone at half its length.
+- Now a row is closed when its residual means less than 1e-9 of the current scale through the row's own slope, or
+  is at the linear solver's accuracy on the residual the step started from.
+- Found because the pipeline of 0.122.35 failed on a test that passed on the laptop
+  (`test_a_contact_that_warms_with_its_turn_follows_the_coupled_ode`): the new copper table differs from the old by
+  1e-15 between 4 and 300 K, and that was enough. On that case: 218 Newton iterations for 100 steps where there were
+  387 to 861, and the current after the run moves by 8e-13 for a table moved by 1e-12 where it moved by 1.6e-3.
+- **0.122.35, 0.122.36 and 0.122.37 have no tag**: their commits are on `master`, but the pipeline of 0.122.35
+  failed on this, and the two after it were not pushed on their own. `v0.122.38` is the first tested release that
+  contains them.
+- The 3D circuit step (`Model3D.step_net`) has no line search and no such threshold.
+
 ## 0.122.37 (coils: a coil of tapes in the plane from its turns and its conductor)
 
 - **New: `CrossSection.model()`**, the coil as unknown currents in its conductors. For tapes and stacks of tapes it

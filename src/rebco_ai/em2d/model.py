@@ -740,7 +740,13 @@ class Model2D:
         # equations only, stays out. Closed means to the accuracy of the linear solver.
         slack = 10.0 * min(self.krylov["eta"], self.krylov["eta_circuit"]) if self.linear == "krylov" else 0.0
         thr2 = max(1e-9, slack) * scale
-        thr3 = max(1e-9 * scale, 1e-4 * np.max(np.abs(r3), initial=0.0))
+        # A circuit row is in ITS unit (volts for a loop, whatever the network's element writes), so "closed" is
+        # measured by what the row's residual means in current: below 1e-9 of the current scale through the row's
+        # own slope, or at the linear solver's accuracy on the residual the step started from. Until 0.122.38 the
+        # threshold was 1e-9 * scale, amperes compared with volts: with a loop of nano-ohms the rows counted as
+        # closed while the current was still 1e-6 of its scale away, the search then judged the step on a field
+        # residual at round-off (1e-23) and cut it at random, and a step failed or not by the last bit.
+        thr3 = max(slack, 1e-12) * np.max(np.abs(r3), initial=0.0)
         nN = 0
         ok = True
         for _it in range(maxit):
@@ -761,7 +767,8 @@ class Model2D:
                 break
             ratio = self._cap_ratio(Dx @ dx, dE, Dx @ x)
             lam = 1.0 if ratio < 2.0 else 2.0 / ratio
-            lin_open = np.max(np.abs(r2), initial=0.0) > thr2 or np.max(np.abs(r3), initial=0.0) > thr3
+            row = 1e-9 * scale * np.max(np.abs(ext[2]), axis=1, initial=0.0)  # the row's residual for 1e-9 of the current scale
+            lin_open = np.max(np.abs(r2), initial=0.0) > thr2 or bool(np.any(np.abs(r3) > np.maximum(thr3, row)))
 
             def trial(lam):
                 xt, ut, It, zt = x + lam * dx, u + lam * du, I + lam * dI, z + lam * dz  # noqa: B023

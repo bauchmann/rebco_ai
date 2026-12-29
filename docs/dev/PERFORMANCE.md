@@ -2018,3 +2018,10 @@ strand model and its magnet in a yoke bit for bit (`tests/unit/test_coils_cross_
 no yoke: the same number of unknowns (9120 with 15 lines and 8 elements, 1824 with 3 lines), B1 and the stored energy
 equal to all digits, b_n to 2.5e-13 units, the harmonics after three steps of the ramp to 6e-17 T. Building costs
 what it cost (the matrices are the same); the new tests take 14 s.
+
+**0.122.38** (the circuit rows' closing threshold in the rows' unit, `Model2D.step_net`). One turn discharging through
+a copper contact that warms with it (the unit test's case, 1 unknown, 100 steps, 109 thermal passes): 218 Newton
+iterations and 480 GMRES iterations, against 387 to 861 and 811 to 1822 before, depending on the last bit of the
+copper table; no step redone, against up to 34 extra passes. Where the rows are of order one volt per ampere the old
+threshold was already below the linear solver's accuracy and nothing changes.
+

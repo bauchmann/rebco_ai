@@ -406,6 +406,22 @@ def test_a_contact_that_warms_with_its_turn_follows_the_coupled_ode():
         assert 0.5 * L * Ia**2 - r["W"] == pytest.approx(th.energy["network"] + r["Q"] + r["Dnum"], rel=1e-8)
     assert abs(err[1][0]) < 0.005 and abs(err[1][1]) < 0.005  # measured 0.16 % and 0.14 %
     assert abs(err[1][0]) < 0.6 * abs(err[0][0]) and abs(err[1][1]) < 0.6 * abs(err[0][1])  # first order
+    # The run does not depend on the last bit (0.122.38). The loop's rows are of the order of nano-volts per ampere here,
+    # and the circuit step judged them closed by a threshold in amperes: the line search then cut steps by a field
+    # residual at round-off, Newton took 4 to 9 iterations a pass and failed now and then, and a failed step is
+    # redone at half the length for the rest of the run (growth 1). A copper table moved by 1e-13 changed the
+    # current by 1.6e-3 that way, and CI and a laptop disagreed on this test. Now: two iterations a pass, always.
+    seen = []
+    for k in range(6):
+        cu = thermal.Copper(RRR)
+        cu._c = cu._c * (1.0 + 1e-13 * k)
+        cu._h = np.concatenate([[0.0], np.cumsum(0.5 * (cu._c[1:] + cu._c[:-1]) * cu._dT)])
+        n0, p0 = m.stats["newton"], m.stats["thermal_iterations"]
+        r = m.run_circuit(TurnLadder(1, [0], R, I_T=lambda t: 0.0, T0=T0), t_end, state=st, record=[t_end], dt0=t_end / 100, growth=1.0,
+                          thermal=Adiabatic(m, cu, t_cu, T0, dT_max=20.0), scheme="euler")[-1]  # fmt: skip
+        seen.append((r["I"][0], m.stats["newton"] - n0, m.stats["thermal_iterations"] - p0))
+    assert len({s_[1:] for s_ in seen}) == 1 and seen[0][1] == 2 * seen[0][2], seen
+    assert np.ptp([s_[0] for s_ in seen]) < 1e-9 * seen[0][0]
     # the same contact frozen at its start temperature: a different answer
     th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
     r = m.run_circuit(TurnLadder(1, [0], [R0], I_T=lambda t: 0.0), t_end, state=st, record=[t_end], dt0=t_end / 200, growth=1.0, thermal=th, scheme="euler")[-1]
