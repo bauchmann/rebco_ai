@@ -64,7 +64,11 @@ def test_lines_meet_over_the_thickness_they_share():
     by a quarter of their thickness share three quarters of it; shifted by more than their thickness they do not
     meet. In r-z a link carries the edge's circumference."""
     t = 200e-6
-    G = lambda cs: (lambda L: (L.i.tolist(), L.j.tolist(), (L.G(np.full(len(L.i), T0)) * GAP / thermal.Kapton().k(T0)).tolist()))(cs._edge_links(cs.model(ne=2), thermal.Kapton()))
+
+    def G(cs):  # the links' nodes, and their areas from the conductance at T0
+        L = cs._edge_links(cs.model(ne=2), thermal.Kapton())
+        return L.i.tolist(), L.j.tolist(), (L.G(np.full(len(L.i), T0)) * GAP / thermal.Kapton().k(T0)).tolist()
+
     i, j, area = G(side_by_side(first=Stack(Tape(LAW, width=W), 2, 0.5 * t), thickness=t))  # nodes: 0-2 and 3-5 the two lines, 6-8 the neighbour
     assert (i, j) == ([2, 5], [6, 6]) and area == pytest.approx([0.5 * t, 0.5 * t], rel=1e-12)
     i, j, area = G(side_by_side(shift=0.25 * t, thickness=t))
