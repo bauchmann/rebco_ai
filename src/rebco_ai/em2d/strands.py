@@ -394,7 +394,7 @@ class IronCoupling:
         nf, Nb, fr = fe.nf, fe.Nb, fe.free
         scale = max(float(np.abs(As).max()), 1e-30)
         worst = 0
-        floor = 1e-12 * scale / MU0 * np.sqrt(nf + Nb)  # absolute, of the sources: near convergence a relative target is below round-off
+        floor = 1e-14 * scale / MU0 * np.sqrt(nf + Nb)  # absolute, of the sources: near convergence a relative target is below round-off
         for _ in range(self.chord_max):
             r, Jm, _, nu, b2 = fe._fem(A)
             rhs = np.concatenate([(r - fe.fpm + fe.Mq @ q)[fr], (fe.BA @ A[fe.gnodes] - fe.V @ q - As) / MU0])

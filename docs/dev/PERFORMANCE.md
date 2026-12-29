@@ -2003,3 +2003,6 @@ factorisations, 80708 GMRES; (40, 1e-8) 125.8 s, 2299 and 145757; (20, 1e-4) 110
 107.6 s, 697 factorisations, 10 solves damped. The absolute floor of the step's residual: 1e-12 of the source's
 scale changed a cold static solve by 8e-8 against the old code (the iron rows are scaled by its reluctivity);
 1e-14 gives the Newton counts of before and is what is used; 1e-16 costs 1 s more.
+
+**0.122.34** (the residual floor of the strands' iron correction, 1e-12 to 1e-14). Yoke of the tests, 6 steps of the
+ramp: 57 corrections of the iron by Newton against 56, 4 full solves as before; no time measurable.

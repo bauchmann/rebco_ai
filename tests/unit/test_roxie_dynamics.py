@@ -72,6 +72,14 @@ def test_the_yoke_in_the_loop(coil):
     # Newton: within 15 % here (5 % measured), which costs iterations, not accuracy
     assert np.abs(aged - tB).max() < 0.15 * np.abs(tB).max()
     assert ic.chord > 5 * ic.full  # the iron is corrected with the factorisation it has; its own damped Newton is the exception
+    # the corrected iron is the converged iron: against its own solve from a cold start, factorised at every step.
+    # 1e-10 of the largest potential, the Newton tolerance (6e-13 measured; 2.5e-9 until 0.122.33, when a residual
+    # floor of 1e-12 of the sources' scale stopped the correction early: the iron's rows are scaled by its reluctivity)
+    ic.solve(1.0, mm, ii)
+    A = ic.state["A"].copy()
+    ic.iron.stale = 0
+    ref = ic.iron.solve(1.0 * ic.K0, A_ext_coll=ic.Cm @ mm.ravel() + ic.Ci @ ii)
+    assert ref["converged"] and np.abs(A - ref["A"]).max() < 1e-10 * np.abs(ref["A"]).max()
     assert np.abs(tA - 0.5 * (A1 - A2)).max() < 1e-2 * np.abs(tA).max()
 
 

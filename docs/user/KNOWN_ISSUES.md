@@ -4,6 +4,16 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.34 (strands with a yoke: the iron's correction stopped early)
+
+- Small correction to strand models with a yoke (`Coil.dynamics` of a magnet with iron). The iron's correction
+  between strand iterations (`em2d.strands.IronCoupling`) treated a residual below 1e-12 of the sources' scale as
+  converged. The iron's rows are scaled by its reluctivity, a thousand times smaller than air's, so that floor was
+  reached before the potential was converged: on the yoke of the tests (4577 free nodes) the iron's potential was
+  2.5e-9 of its largest value away from the iron's own solve, 25 times the Newton tolerance of 1e-10. With the
+  floor at 1e-14 (the value found for `Iron.solve` in 0.122.33) it is 6e-13, for one Newton iteration more in 56.
+  No shipped result or test tolerance moved; fields and losses of such a run change in the ninth digit.
+
 ## 0.122.33 (iron: the Newton steps keep their factorisation)
 
 - A model with a saturating yoke is faster and its results move by round-off only. `Iron.solve` factorised its
