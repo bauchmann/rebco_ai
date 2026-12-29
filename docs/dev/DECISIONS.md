@@ -1467,3 +1467,27 @@ bezier spline, racetracks, flared ends, cos theta, canted cos theta etc will fol
 that will conclude the roxie functionality implementation". So a `Winding`'s path is built to be extended by further
 path types (as D71 keeps the conductor open to further cable types): a path is an object of its own that a winding
 is given, and nothing in a model may ask which kind it is.
+
+## D76 (2026-12-29): coils on separate supplies are a `Magnet`, not a field of the cross-section
+
+Asked how coils on separate supplies should be described, a circuit per block on `CrossSection` (the smaller step,
+recommended by the session) or the `Magnet(coils, iron, symmetry, circuit)` object of `COIL_INTERFACE.md`, the owner
+chose the object: "do the larger step now".
+
+So a coil stays what carries one current, and what joins coils is the magnet:
+
+- `Magnet(coils, iron=None, laws=None, symmetry=None, circuit=None, sections=None)` holds one cross-section, a
+  list or {name: cross-section}. `circuit` is None (all coils in series on one supply), "separate" (a supply per
+  coil) or a `circuits.Network` whose windings are the supplies, each the coil of its name or the coils `sections`
+  puts in it.
+- The yoke and the symmetry are the magnet's (D75, question 3). A coil's own symmetry is its default.
+- A model's circuits are the supplies, in their order. With a network a sheet model is the whole magnet (its
+  `length`, all copies of a turn in series); with prescribed currents it stays per metre.
+- In the strand model an ampere in a winding is an ampere in its own supply's blocks, where one coil with
+  `sections` takes the largest block current of the whole coil as the unit.
+- The source model that `Magnet` solves when it is built is the attribute `static`; `model` is now the method
+  every coil object has.
+
+Not part of this decision and not built: a magnet of 3D windings with `Iron3D`; tapes and round strands in one
+magnet; a magnet of two coils that each have turn-to-turn contacts.
+

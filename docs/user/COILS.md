@@ -10,6 +10,7 @@ sheets, writes groups or picks the triangles of a terminal by hand. Every exampl
 | in the plane of a long magnet, or in r-z | `coils.CrossSection` | `Model2D` for tapes; the strand model for round strands |
 | the same, read from a ROXIE input | `coils.Coil` (a `CrossSection` with the input's record) | as above; `SOURCES_AND_IRON.md` |
 | in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack` | `Model3D` |
+| several coils in the plane, their yoke and their circuit | `coils.Magnet` | the same models, a circuit per supply |
 
 What a coil is asked:
 
@@ -126,6 +127,46 @@ model2d = section.model(ne=8)
   the 2D ladder every turn has its own contact. Expect the two to differ by that near the terminals.
 - The reverse does not exist: a cross-section does not say how its ends are wound.
 
+## A magnet: several coils, their yoke and their circuit
+
+A coil carries one current. Coils on different supplies, or in a network, are a `coils.Magnet`: it merges them into
+one cross-section and gives the models a circuit per supply. The yoke and the symmetry are the magnet's.
+
+```python
+from rebco_ai.circuits import Network, R, V, Winding
+from rebco_ai.coils import Magnet
+
+leg = lambda x0: [Turn(outline, x0 + k * 1e-3, 1e-3, np.pi / 2) for k in range(3)]
+inner = CrossSection.symmetric(leg(10e-3), {0: 200.0}, {0: (5, 1)}, {0: stack}, symmetry=(-1, 1))
+outer = CrossSection.symmetric(leg(20e-3), {0: 100.0}, {0: (5, 1)}, {0: stack}, symmetry=(-1, 1))
+
+magnet = Magnet(dict(inner=inner, outer=outer), circuit="separate")
+both = magnet.model(ne=10)                             # a circuit per coil, in the order of magnet.supplies
+up = lambda t: np.array([min(t, 25.0) / 25.0, max(t - 25.0, 0.0) / 25.0])   # the inner coil first, then the outer
+trim = both.run(magnet.currents(up), 50.0, dt_max=10.0, record=[25.0, 50.0])
+
+net = Network([Winding("inner", "a", "0"), R("lead", "a", "s", 1e-4), V("source", "s", "0", 1e-3),
+               Winding("outer", "b", "0"), R("short", "b", "0", 1e-5)])
+wired = Magnet(dict(inner=inner, outer=outer), circuit=net)
+whole = wired.model(ne=10, length=1.0)                 # one metre of all four quarters
+induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
+```
+
+- **`circuit`** says how the coils are supplied. None: all in series on one supply, each block in the ratio of
+  its `current`. `"separate"`: a supply per coil, of the coil's name. A `circuits.Network`: its windings are the
+  supplies, each the coil of its name; `sections={winding: [coils]}` puts several coils in one winding.
+- **Prescribed currents**: `run(magnet.currents(factor), ...)`, the factor on the input's currents a number, one
+  per supply, or a function of time. The supplies' input currents are `magnet.I0`. The model is per metre.
+- **A network**: `run_circuit(magnet.network(model), ...)`. The model is then the whole magnet and needs its
+  length, `model(length=...)`: voltage, energy and loss are those of that length of every turn, the images' too.
+  Above, the shorted outer coil answers the rise of the inner one with a current of the other sign.
+- **A yoke**: `Magnet(coils, mesh, laws)` with an `em2d.iron.IronMesh` of the part the symmetry leaves. The static
+  field at the input's currents is solved at once (`harmonics`, `margins`, `reaction`; `scale_current(factor)` or
+  `scale_current({supply: factor})` for others), and `model()` carries the yoke.
+- **Round strands**: `magnet.dynamics()` is the strand model with the magnet's network (`SOURCES_AND_IRON.md`),
+  with the turns each winding feeds filled in.
+- A coil with turn-to-turn contacts is a magnet of its own; two of them in one magnet are refused.
+
 ## A coil of round strands
 
 The same object with a strand cable as conductor: `model(current=...)` is the strand model,
@@ -136,7 +177,7 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 ## What is not built
 
 - The heat model of a coil in 2D (`CrossSection`): `quench.sheets2d` is still given its blocks by the script.
-- A magnet of several coils with separate supplies, and 3D iron around a winding, as one object.
+- A magnet of 3D windings, and 3D iron around a winding, as one object. Tapes and round strands in one magnet.
 - A cable of several tapes carried along a 3D path.
 - Further paths: a straight cable, a cable on a spline, flared ends, cos-theta and canted cos-theta ends. A path is
   an object with `sheet()`, `pitch`, `turns` and `section()`, so each is an addition beside the two that exist.

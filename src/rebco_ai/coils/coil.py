@@ -85,20 +85,8 @@ class CrossSection:
           cables of round strands     ``em2d.strands.StrandDynamics``: ``model(current=...)`` is ``dynamics(current)``.
 
         A coil whose blocks give different answers is refused: the two models are not coupled."""
-        from ..conductors.section import SheetLines
-
-        parts = {}
-        for g, c in self.conductor.items():
-            if hasattr(c, "in_cross_section"):
-                parts[g] = c.in_cross_section()
-            elif hasattr(c, "E") and hasattr(c, "kc"):  # a bare sheet law is the smallest conductor: one line of it
-                parts[g] = SheetLines(c, 1, True)
-            else:
-                raise TypeError(f"block {g}: {type(c).__name__} is not a conductor (conductors.Tape, Stack, StrandCable, ... or a sheet law)")
-        kinds = {type(p) for p in parts.values()}
-        if len(kinds) != 1:
-            raise NotSupported(f"the blocks are {sorted(k.__name__ for k in kinds)} in the cross-section: one model holds one kind")
-        return kinds.pop().model(self, parts, **kw)
+        kind, parts = _parts(self)
+        return kind.model(self, parts, **kw)
 
     def turn_lengths(self):
         """The length of every turn of ``turns`` (m): 2 pi r of its middle in "axi", ``turn_length`` in the plane."""
@@ -418,11 +406,42 @@ class Coil(CrossSection):
 
 
 class Magnet:
-    """A coil in nonlinear iron at the input's currents: the iron's reaction from ``em2d.iron`` to the cables' layers as
-    sheets, the coil's own field from its strands as line currents, as ROXIE's. ``scale_current`` computes another current."""
+    """Coils in what they sit in: their yoke, their symmetry and their circuit (``docs/dev/COIL_INTERFACE.md``,
+    DECISIONS D75 and D76). Until 0.122.42 this was one coil of round strands in its yoke; that is still
+    ``Magnet(coil, mesh, laws)``, and what ``CrossSection.with_iron`` returns.
 
-    def __init__(self, coil, mesh, laws, **kw):
-        self.coil, self.factor = coil, 1.0
+    coils: one ``CrossSection`` (a ``Coil`` is one), a list of them, or {name: coil}; a list is named "coil1",
+        "coil2", ... Their blocks are renumbered in the order given (``blocks_of``), their turns kept
+        (``turns_of``: indices into ``coil.turns`` of the magnet's one cross-section, ``coil``).
+    iron: an ``em2d.iron.IronMesh`` of the part of the plane the symmetry leaves, with laws = {region: law};
+        None for no yoke. kw: for ``em2d.iron.Iron``.
+    symmetry: (about x = 0, about y = 0), as ``CrossSection.symmetry``; default the coils' own, which then have to
+        agree. Given, it is checked against the turns as they are written out.
+    circuit: how the coils are supplied.
+        None         all coils in series on one supply (named "magnet"): every block carries the supply's current
+                     in the ratio of its ``current`` to the largest. What a single coil is.
+        "separate"   a supply per coil, of the coil's name.
+        a ``circuits.Network``   its windings are the supplies. A winding is the coil of its name, or the coils
+                     that ``sections`` = {winding: a coil's name or a list of names} puts in series in it; a
+                     network of one winding holds all coils where nothing else is said.
+        ``supplies`` is {supply: its coils} in the order of the models' circuits, ``I0`` the supplies' currents
+        of the input (A): the largest block current of each.
+
+    The magnet at the input's currents is solved when it is built (``state`` of the source model ``static``, which
+    until 0.122.42 was the attribute ``model``; ``scale_current`` for other currents): the
+    iron's reaction from ``em2d.iron`` to the cables' layers as sheets, the coils' own field from their strands
+    as line currents, as ROXIE's. The models of the transient are ``model()`` and ``dynamics()``.
+
+    A magnet of several coils keeps no ROXIE record (``Coil.quench_inputs``, the file's self-field rule): those
+    are read from each coil. A coil with turn-to-turn contacts is a magnet of its own: two ladders in one model
+    are not built."""
+
+    def __init__(self, coils, iron=None, laws=None, symmetry=None, circuit=None, sections=None, **kw):
+        from ..circuits import Network
+
+        self.coils = _named(coils)
+        self.coil, self.turns_of, self.blocks_of = _merged(self.coils, symmetry)
+        coil, self.circuit, self.factor = self.coil, circuit, 1.0
         px, py = coil.symmetry
         p, cur, _ = coil.strands()
         for parity, m in ((px, (-1.0, 1.0)), (py, (1.0, -1.0))):
@@ -430,6 +449,34 @@ class Magnet:
                 d, j = cKDTree(p).query(p * m)
                 if d.max() > 1e-3 * np.ptp(p) or np.abs(cur[j] - parity * cur).max() > 1e-6 * np.abs(cur).max():
                     raise ValueError(f"the input says that the field is {'even' if parity > 0 else 'odd'} about {'x' if m[0] < 0 else 'y'} = 0, and the coil is not: the iron cannot be reduced to one side")
+        # ---- the supplies: which coils each feeds
+        names = list(self.coils)
+        if circuit is None:
+            self.supplies = {"magnet": names}
+        elif isinstance(circuit, str):
+            if circuit != "separate":
+                raise ValueError(f"circuit is None (in series), 'separate' or a circuits.Network, not {circuit!r}")
+            self.supplies = {n: [n] for n in names}
+        elif isinstance(circuit, Network):
+            w = [e.name for e in circuit.windings]
+            sec = {k: ([v] if isinstance(v, str) else list(v)) for k, v in (sections or {}).items()}
+            if not sec:
+                sec = {w[0]: names} if len(w) == 1 else {n: [n] for n in w}
+            fed = [n for v in sec.values() for n in v]
+            if set(sec) != set(w) or sorted(fed) != sorted(names):
+                raise ValueError(f"the network's windings {w} and the coils {names} do not match: name a winding as its coil, or give sections = {{winding: its coils}} with every coil in one winding")
+            self.supplies = {n: sec[n] for n in w}
+        else:
+            raise TypeError(f"circuit is None, 'separate' or a circuits.Network, not {type(circuit).__name__}")
+        if coil.contact is not None and (len(self.supplies) > 1 or isinstance(circuit, Network)):
+            raise NotSupported("a coil with turn-to-turn contacts has its ladder as its network (CrossSection.network): it takes no other circuit")
+        self._supply = {}  # {block: (circuit, the supply's current of the input)}
+        self.I0 = np.zeros(len(self.supplies))
+        for k, members in enumerate(self.supplies.values()):
+            blocks = [g for n in members for g in self.blocks_of[n]]
+            self.I0[k] = max(abs(coil.current[g]) for g in blocks)
+            self._supply.update({g: (k, self.I0[k]) for g in blocks})
+        # ---- the magnet at the input's currents
         turns, self.images = _symmetric_part(coil)
         self.turns = turns
         sheets, groups = [], []
@@ -438,37 +485,142 @@ class Magnet:
             for q in s:
                 q.group += len(groups)
             sheets, groups = sheets + s, groups + g
-        self.iron = Iron(mesh, laws, **kw)
-        self.model = Model2D(sheets, groups, images=self.images, iron=self.iron, source_only=True)
-        self._I = np.zeros(max(coil.current) + 1)
-        for b, v in coil.current.items():
-            self._I[b] = v
+        self._iron = None if iron is None else (iron, laws, kw)
+        if iron is None and (laws is not None or kw):
+            raise ValueError("laws and the keywords of Iron belong to a yoke: give its mesh (iron=)")
+        self.iron = None if iron is None else Iron(iron, laws, **kw)
+        self.static = Model2D(sheets, groups, images=self.images, iron=self.iron, source_only=True, **({"metric": "axi"} if coil.metric == "axi" else {}))
         self.scale_current(1.0)
 
     def scale_current(self, factor):
-        """Solve for the input's currents times ``factor``. Returns the magnet."""
-        self.factor = float(factor)
-        self.state = self.model.iron_state(self.model.uniform_state(self.factor * self._I))
+        """Solve for the input's currents times ``factor``: one number, or {supply: factor} (the supplies not
+        named stay at 1). Returns the magnet."""
+        f = np.ones(len(self.supplies))
+        if isinstance(factor, dict):
+            unknown = set(factor) - set(self.supplies)
+            if unknown:
+                raise ValueError(f"no supply {sorted(unknown)}: the supplies are {list(self.supplies)}")
+            for k, n in enumerate(self.supplies):
+                f[k] = float(factor.get(n, 1.0))
+            self.factor = dict(zip(self.supplies, f.tolist(), strict=True))
+        else:
+            f[:] = float(factor)
+            self.factor = float(factor)
+        self._factor = {g: f[k] for g, (k, _) in self._supply.items()}
+        self._I = np.zeros(max(self.coil.current) + 1)  # at the factor 1: what ``dynamics`` scales
+        now = np.zeros(len(self._I))
+        for b, v in self.coil.current.items():
+            self._I[b], now[b] = v, self._factor[b] * v
+        if self.iron is None:
+            self.state = None
+            return self
+        self.state = self.static.iron_state(self.static.uniform_state(now))
         if not self.state["converged"]:
             raise RuntimeError("the iron did not converge")
         return self
 
     def _scaled(self):
-        return replace(self.coil, current={b: self.factor * v for b, v in self.coil.current.items()})
+        return replace(self.coil, current={b: self._factor[b] * v for b, v in self.coil.current.items()})
+
+    def currents(self, factor=1.0):
+        """t -> the supplies' currents (A), what ``model().run`` takes: the input's (``I0``) times ``factor``, a
+        number, one number per supply, or a callable of t that gives either."""
+        if callable(factor):
+            return lambda t: self.I0 * np.asarray(factor(t), float)
+        fixed = self.I0 * np.asarray(factor, float)
+        return lambda t: fixed.copy()
+
+    def model(self, **kw):
+        """The coils as unknown currents in their conductors, with the yoke and the symmetry: as
+        ``CrossSection.model``, with a circuit per supply in the order of ``supplies``.
+
+          tapes and stacks of tapes   ``Model2D``. Its circuits' currents are prescribed by ``run(currents, ...)``,
+              ``currents(factor)`` giving them in the supplies' order, and the model is per metre; or they are
+              unknowns of the network, ``run_circuit(network(model), ...)``, and the model is the whole magnet:
+              ``length=`` (m) is then needed in the plane, and every circuit's voltage, energy and loss are those of
+              that length of all its turns, the images' included (the groups' ``ell``; in r-z the turns have their
+              length). Keywords as ``CrossSection.model``; the yoke is a new
+              ``em2d.iron.Iron`` of the magnet's mesh and laws, since an ``Iron`` serves one model.
+          cables of round strands     ``dynamics(current)``, ``current=`` default the magnet's network."""
+        from ..conductors.section import StrandPoints
+
+        kind, parts = _parts(self.coil)
+        if kind is StrandPoints:
+            return self.dynamics(kw.pop("current", None), **kw)
+        if "iron" in kw:
+            raise ValueError("the yoke is the magnet's: Magnet(coils, iron=mesh, laws=...)")
+        from ..circuits import Network
+
+        length = kw.pop("length", None)
+        if self.coil.contact is not None:
+            if length is not None:
+                raise ValueError("a coil with turn-to-turn contacts has its turns' lengths (turn_length), not the magnet's")
+            more = {}
+        elif isinstance(self.circuit, Network):
+            if self.coil.metric == "cartesian" and length is None:
+                raise ValueError("a network sees the magnet's voltage, which needs its length: model(length=...) in m")
+            if self.coil.metric != "cartesian" and length is not None:
+                raise ValueError("in r-z the turns have their length: no length=")
+            more = dict(supply=self._supply, ell=len(self.images) * (1.0 if length is None else float(length)))
+        elif length is not None:
+            raise ValueError("length belongs to a magnet with a network; with prescribed currents the model is per metre")
+        else:
+            more = dict(supply=self._supply)
+        iron = None if self._iron is None else Iron(self._iron[0], self._iron[1], **self._iron[2])
+        return kind.model(self.coil, parts, iron=iron, **more, **kw)
+
+    def network(self, model, mult=1, **kw):
+        """The magnet's circuit for ``model.run_circuit`` of a sheet model: the network's windings on the model's
+        circuits (``circuits.Network.rows_for``). mult: the identical copies in series that the model stands for.
+        For a coil with turn-to-turn contacts it is the coil's ladder (``CrossSection.network``, with its keywords)."""
+        from ..circuits import Network
+
+        if self.coil.contact is not None:
+            return self.coil.network(model, mult=mult, **kw)
+        if not isinstance(self.circuit, Network):
+            raise NotSupported("the magnet has no network: its supplies' currents are prescribed, model.run(magnet.currents(factor), ...)")
+        return self.circuit.rows_for({n: k for k, n in enumerate(self.supplies)}, model.nc, mult)
+
+    def sections(self):
+        """{supply: the turns it feeds, as indices into the modelled turns ``turns``}: the ``sections`` of
+        ``dynamics`` with the magnet's network."""
+        idx, _ = _symmetric_indices(self.coil)
+        where = {int(i): k for k, i in enumerate(idx)}
+        return {s: [where[i] for n in members for i in self.turns_of[n] if i in where] for s, members in self.supplies.items()}
 
     def reaction(self, at):
         """(Bx, By) of the iron alone at points (k, 2) in the air."""
         at = np.asarray(at, float).reshape(-1, 2)
+        if self.iron is None:
+            return np.zeros(len(at)), np.zeros(len(at))
         return self.iron.B_points(self.state, at[:, 0].copy(), at[:, 1].copy())
 
-    def dynamics(self, current, **kw):
-        """As ``Coil.dynamics``, with the yoke in the loop: it answers the transport current, the strands'
+    def dynamics(self, current=None, **kw):
+        """As ``CrossSection.dynamics``, with the yoke in the loop: it answers the transport current, the strands'
         magnetisation and the interstrand currents (``em2d.strands.IronCoupling``). Only the turns of the symmetric part
-        are unknowns, the others their images."""
+        are unknowns, the others their images.
+        current: default the magnet's network. With a network whose windings are the magnet's supplies, ``sections``
+        is filled in (``sections()``), and an ampere in a winding is an ampere in the blocks that carry their supply's
+        largest current of the input. Supplies with prescribed currents that differ in time are a network with a
+        source in each loop: one factor on all currents is ``current=callable(t)``."""
+        from ..circuits import Network
         from ..em2d.strands import IronCoupling
 
-        K0 = self.model.Dx @ self.model.uniform_state(self._I)
-        return _dynamics(self.coil, self.turns, self.images, current, iron=lambda ops: IronCoupling(self.iron, ops, K0), **kw)
+        if current is None:
+            if not isinstance(self.circuit, Network):
+                raise ValueError("the strand model needs its drive: dynamics(current), or a magnet with a network (circuit=)")
+            current = self.circuit
+        if isinstance(current, Network):
+            if "sections" not in kw and {w.name for w in current.windings} == set(self.supplies):
+                kw["sections"] = self.sections()
+            if len(self.supplies) > 1:
+                kw.setdefault("supply_current", {g: i0 for g, (_, i0) in self._supply.items()})
+        elif len(self.supplies) > 1:
+            raise NotSupported("one factor drives all supplies alike; supplies that differ are a circuits.Network with a source in each loop")
+        if self.iron is not None:
+            K0 = self.static.Dx @ self.static.uniform_state(self._I)
+            kw["iron"] = lambda ops: IronCoupling(self.iron, ops, K0)
+        return _dynamics(self.coil, self.turns, self.images, current, **kw)
 
     def harmonics(self, R_ref, x0=0.0, y0=0.0, nmax=20, npts=256):
         """B_n + i A_n (T) about (x0, y0): the strands' by the closed form, the iron's from its field on the circle."""
@@ -480,6 +632,67 @@ class Magnet:
         """As ``Coil.margins``, the iron's field included. The load line is the straight one through this working point:
         with saturating iron the real one bends, so near the limit solve at the current in question (``scale_current``)."""
         return self._scaled().margins(self_field, extra_field=self.reaction, every=every)
+
+
+def _named(coils):
+    """{name: cross-section} of what ``Magnet`` was given."""
+    if isinstance(coils, CrossSection):
+        return {"coil": coils}
+    if isinstance(coils, dict):
+        named = dict(coils)
+    else:
+        named = {f"coil{k}": c for k, c in enumerate(coils, start=1)}
+    if not named or not all(isinstance(c, CrossSection) for c in named.values()):
+        raise TypeError("coils: a coils.CrossSection, a list of them or {name: cross-section}")
+    return named
+
+
+def _merged(named, symmetry=None):
+    """(the one cross-section of the coils, {name: its turns in it}, {name: its blocks in it}). The blocks are
+    renumbered coil by coil; the coils' own turns come first, then their copies, as in any cross-section."""
+    coils = list(named.values())
+    sym = {tuple(c.symmetry) for c in coils}
+    if symmetry is None:
+        if len(sym) != 1:
+            raise ValueError(f"the coils' symmetries differ ({sorted(sym)}): give the magnet's, symmetry=(about x = 0, about y = 0)")
+        symmetry = sym.pop()
+    symmetry = tuple(symmetry)
+    if len(coils) == 1:
+        c = coils[0] if tuple(coils[0].symmetry) == symmetry else replace(coils[0], symmetry=symmetry)
+        return c, {next(iter(named)): list(range(len(c.turns)))}, {next(iter(named)): sorted(c.current)}
+    if len({c.metric for c in coils}) != 1:
+        raise ValueError("coils in the plane and coils in r-z in one magnet")
+    if any(c.contact is not None for c in coils):
+        raise NotSupported("a coil with turn-to-turn contacts in a magnet of several coils: two ladders in one model are not built")
+    current, n, conductor, blocks_of, own, copies = {}, {}, {}, {}, [], []
+    for name, c in named.items():
+        new = {g: len(current) + k for k, g in enumerate(sorted(c.current), start=1)}
+        blocks_of[name] = list(new.values())
+        for g, k in new.items():
+            current[k], n[k], conductor[k] = c.current[g], c.n[g], c.conductor[g]
+        own += [(name, replace(t, group=new[t.group])) for t in c.turns[: c.primary]]
+        copies += [(name, replace(t, group=new[t.group])) for t in c.turns[c.primary :]]
+    turns_of = {name: [i for i, (m, _) in enumerate(own + copies) if m == name] for name in named}
+    return CrossSection([t for _, t in own + copies], len(own), current, n, conductor, symmetry=symmetry, metric=coils[0].metric), turns_of, blocks_of
+
+
+def _parts(section):
+    """(the kind of answer, {block: answer}) of the conductors of a cross-section to "what are you in a
+    cross-section" (``conductors.section``). A bare sheet law is the smallest conductor: one line of it."""
+    from ..conductors.section import SheetLines
+
+    parts = {}
+    for g, c in section.conductor.items():
+        if hasattr(c, "in_cross_section"):
+            parts[g] = c.in_cross_section()
+        elif hasattr(c, "E") and hasattr(c, "kc"):
+            parts[g] = SheetLines(c, 1, True)
+        else:
+            raise TypeError(f"block {g}: {type(c).__name__} is not a conductor (conductors.Tape, Stack, StrandCable, ... or a sheet law)")
+    kinds = {type(p) for p in parts.values()}
+    if len(kinds) != 1:
+        raise NotSupported(f"the blocks are {sorted(k.__name__ for k in kinds)} in the cross-section: one model holds one kind")
+    return kinds.pop(), parts
 
 
 def _unfold(mesh, c, parity_other):
@@ -509,8 +722,11 @@ def _symmetric_indices(coil):
     return np.nonzero(keep)[0], Images(terms)
 
 
-def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=None, **kw):
-    """``Model2D`` of a cross-section whose conductors are lines of sheet (``conductors.section.SheetLines``)."""
+def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=None, supply=None, ell=None, **kw):
+    """``Model2D`` of a cross-section whose conductors are lines of sheet (``conductors.section.SheetLines``).
+    supply: {block: (circuit, its current in A)} where the blocks are on several supplies (``Magnet``); default one
+    circuit, whose current is that of the block with the largest. ell: the length that every group's voltage and
+    books are lumped with (m), where a network closes the circuits; default per metre of the modelled part."""
     from ..em2d.model import Sheet
 
     per = lambda v, g: v[g] if isinstance(v, dict) else v
@@ -521,10 +737,11 @@ def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=No
     ladder = section.contact is not None
     if ladder:  # every turn a circuit of its own, with its length where the plane does not give it
         length = section.turn_lengths()[idx] if section.metric == "cartesian" else None
-    else:
+    elif supply is None:
         I0 = max(abs(v) for v in section.current.values())
         if not I0 > 0.0:
             raise ValueError("no block carries a current: the circuit's current is that of the block with the largest")
+        supply = {g: (0, I0) for g in section.current}
     if section.metric == "axi":
         kw.setdefault("metric", "axi")
     sheets, groups = [], []
@@ -541,7 +758,9 @@ def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=No
             if length is not None:
                 g["ell"] = float(length[k])
         else:
-            g = dict(circuit=0, weight=t.sign * section.current[t.group] / I0)
+            g = dict(circuit=supply[t.group][0], weight=t.sign * section.current[t.group] / supply[t.group][1])
+            if ell is not None:
+                g["ell"] = float(ell)
         if p.joined:
             groups.append(g)
         for j, (a, b) in enumerate(t.layers(nl)):
@@ -551,7 +770,7 @@ def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=No
     return Model2D(sheets, groups, images=images, iron=iron, **kw)
 
 
-def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, filament_twist=None, fill=0.5, rrr=None, cells=True, **kw):
+def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, filament_twist=None, fill=0.5, rrr=None, cells=True, supply_current=None, **kw):
     from ..circuits import Network
     from ..conductors.strand_cables import Rutherford
     from ..em2d.strands import (
@@ -672,7 +891,10 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
         if sections is None or set(sections) != set(names):
             raise ValueError(f"sections: the turns (indices into the modelled turns) of each of the network's windings {names}")
         which = np.concatenate(trn)
-        per_amp = np.where(np.array([coil.current[g] for g in b]) == 0.0, np.concatenate(amp), cur0 / I0)  # a block without current in the input carries its winding's
+        # a block without current in the input carries its winding's; the others the winding's in the ratio of the
+        # input's currents, to the largest of the coil or, in a magnet of several supplies, of the block's own supply
+        unit_I = I0 if supply_current is None else np.array([supply_current[g] for g in b])
+        per_amp = np.where(np.array([coil.current[g] for g in b]) == 0.0, np.concatenate(amp), cur0 / unit_I)
         share = [np.where(np.isin(which, list(sections[n])), per_amp, 0.0) for n in names]
         unit, weights = [(ops.B_of_i(c), ops.A_of_i(c)) for c in share], len(ops.images) * np.array(share)
     sd = StrandDynamics(ops, unit=unit, drive=current, I_unit=I0, area=np.concatenate(area), tau=tau_all, cables=cables,

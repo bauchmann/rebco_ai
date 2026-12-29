@@ -2039,3 +2039,8 @@ under a second.
 bit and cost the same. HTS14's first ramp and the tape stack (reference tests, 13 cases, 340 s with other jobs on
 the machine) pass with their lines in the other order; no runtime moved beyond the noise of a shared machine.
 
+**0.122.43** (`Magnet` for several coils). No solver changed: a magnet's models are the ones a script built before,
+with the same sheets in the same order (bit for bit on two tape coils). Building a magnet solves its source model
+once, as before; `model()` assembles a second `Iron` where there is a yoke (an `Iron` serves one model), which is the
+iron's assembly again and no more. The nine new tests take 10 s together.
+

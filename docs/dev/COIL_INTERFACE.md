@@ -1,6 +1,6 @@
 # The coil interface
 
-**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 the contact of step 4, the winding's cross-section of step 5, the winding's heat model and step 6 (0.122.36 to 0.122.42). Open: `heat()` of a cross-section, and `Magnet` for several coils.** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 the contact of step 4, the winding's cross-section of step 5, the winding's heat model, step 6, and `Magnet` for several coils in 2D (0.122.36 to 0.122.43; D76). Open: `heat()` of a cross-section; a magnet of 3D windings with 3D iron.** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
 
 Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
@@ -138,7 +138,11 @@ and tested difference).
 5. `winding.cross_section(plane)`, and `Magnet` for several coils and for 3D iron. **The first is done in
    0.122.41**, without an argument: each path says which plane is its own (`path.section`: r-z for a pancake, the
    plane through the straights for a racetrack, with the return legs as images), and paths that do not share one
-   are refused. `Magnet` for several coils is not built.
+   are refused. **`Magnet` for several coils is done in 0.122.43 in 2D** (DECISIONS D76): `Magnet(coils, iron, laws,
+   symmetry=, circuit=)`, with `circuit` None (all in series), "separate" (a supply per coil) or a `circuits.Network`
+   whose windings are the supplies. The coils are merged into one cross-section, and `model()`, `network(model)`,
+   `dynamics()` give the models with a circuit per supply. Not built: a magnet of 3D windings and `Iron3D`; tapes
+   and round strands in one magnet (one as the other's applied field); two coils with turn-to-turn contacts.
 6. The benchmarks lose their hand-built coils; `docs/user/COILS.md`, one section per kind of coil with a tested
    example, as `CONDUCTORS.md`. **Done in 0.122.42.** The hand-built constructions are in the tests now, as the
    reference each object is compared with. `Winding.heat()` came with it (the 3D half of step 4's `heat()`).

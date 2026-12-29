@@ -4,6 +4,33 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.43 (coils: a magnet of several coils, each on its supply or in a network)
+
+- **New: `coils.Magnet` holds several coils** (DECISIONS D76; `COILS.md`: A magnet). `Magnet(coils, iron, laws,
+  symmetry=, circuit=)` with one cross-section, a list or {name: cross-section}.
+  - `circuit=None`: all coils in series on one supply. `"separate"`: a supply per coil. A `circuits.Network`: its
+    windings are the supplies, each the coil of its name (`sections=` puts several coils in one winding).
+  - `model()` gives the field model with a circuit per supply, the yoke and the symmetry included; `currents(factor)`
+    the supplies' currents for `run`; `network(model)` the network's rows for `run_circuit`; `dynamics()` the strand
+    model with the network, its `sections` filled in.
+  - `scale_current` takes one factor or {supply: factor}.
+- **With a network a sheet model needs the magnet's length**, `model(length=...)` in the plane. The circuit
+  voltage, the energy and the loss are then those of that length of all turns, the images included. Without it the
+  voltage a network saw would be that of one metre of the modelled part only.
+- **Changed: the source model of a `Magnet` is the attribute `static`**, where it was `model`. `model` is now the
+  method. Nothing in the package or its tests read the attribute from outside.
+- **A magnet without a yoke exists**: `Magnet(coils)`. Its `reaction` is zero and its `dynamics` models the
+  symmetric part with the others as images.
+- In the strand model with a network of several supplies, an ampere in a winding is an ampere in the blocks that
+  carry their own supply's largest input current. One coil with `sections` written out keeps its unit, the largest
+  block current of the whole coil.
+- Compared with models written out by hand: two coils of tapes on two circuits bit for bit; a network of two
+  windings against coupled inductors to 2.4e-5; a CLIQ discharge across one of two strand coils to 1e-9 of the
+  current; two coils in a yoke against the one coil in it to 1e-9.
+- Not built: a magnet of 3D windings and 3D iron; tapes and round strands in one magnet; two coils with
+  turn-to-turn contacts in one magnet; a merged magnet keeps no ROXIE record (`quench_inputs`, the file's
+  self-field rule), which stay with each coil.
+
 ## 0.122.42 (coils: the benchmarks are built through the coil objects; a winding's heat model; the coils page)
 
 - **New page `docs/user/COILS.md`**: a coil of tapes in the plane, a no-insulation coil in r-z, a 3D winding with

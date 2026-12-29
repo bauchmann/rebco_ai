@@ -86,9 +86,12 @@ def test_the_examples_of_the_coils_page_run():
     run one after the other as one script, and give what the text beside them says."""
     ns = {}
     blocks = _code_blocks((ROOT / "docs" / "user" / "COILS.md").read_text())
-    assert len(blocks) == 5
+    assert len(blocks) == 6
     for b in blocks:
         exec(compile(b, "COILS.md", "exec"), ns)  # noqa: S102
+    assert ns["both"].nc == 2 and list(ns["magnet"].supplies) == ["inner", "outer"]
+    assert np.allclose(ns["trim"][0]["I"][[0, -1]], [40.0, 0.0], atol=1e-9) and np.allclose(ns["trim"][1]["I"][[0, -1]], [40.0, 20.0])  # per tape
+    assert ns["induced"][-1]["I"][0] > 1.0 and ns["induced"][-1]["I"][1] < -0.5
     assert len(ns["model"].sheets) == 15 and ns["model"].nc == 1 and ns["ramp"][-1]["Q"] > 0.0
     I = ns["charge"][-1]["I"]
     assert ns["ni"].nc == 6 and np.all(I > 0.0) and np.all(I < 50.0) and np.ptp(I) > 0.0  # the turns lag, and not alike

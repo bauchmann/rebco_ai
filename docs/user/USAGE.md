@@ -7,7 +7,7 @@ this repository (decisions D7, D24). It installs the package at a version it nam
 code produced it:
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.42"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.43"
 ```
 
 (The repository is public: no Kerberos ticket and no CERN account are needed to install it.) Where a study needs
@@ -36,7 +36,7 @@ unchanged, so a reference to "`USAGE.md`, section ..." is found through this tab
 | [`LARGE_MODELS.md`](LARGE_MODELS.md) | Large models: compressed operators | Large models: compressed operators |
 | [`QUENCH.md`](QUENCH.md) | Quench: temperature coupled to the currents | Quench: the conductor's temperature coupled to the currents |
 | [`CONDUCTORS.md`](CONDUCTORS.md) | Describing a tape, a strand or a cable to a model | one section per conductor type |
-| [`COILS.md`](COILS.md) | Describing a coil to a model, in 2D and in 3D | A coil of tapes in the plane; A no-insulation coil in r-z; A winding in 3D; The same coil in 2D and in 3D; A coil of round strands; What is not built |
+| [`COILS.md`](COILS.md) | Describing a coil to a model, in 2D and in 3D | A coil of tapes in the plane; A no-insulation coil in r-z; A winding in 3D; The same coil in 2D and in 3D; A magnet: several coils, their yoke and their circuit; A coil of round strands; What is not built |
 
 ## Running on the cluster (HTCondor at CERN)
 
