@@ -18,13 +18,15 @@ from ..em3d.mesh import rect_mesh
 __all__ = ["cylinder", "racetrack_winding", "spiral_winding", "turn_coordinate"]
 
 
-def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, theta0=0.0, region=None, cells="tri"):
+def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, theta0=0.0, region=None, cells="tri", offset=0.0):
     """A spiral pancake as a ``SurfaceMesh``: n_az elements per turn along the tape, n_z across its height.
     ccw: the sense in which the radius grows (successive pancakes of a double pancake wind in opposite senses,
     so that the current turns the same way in both when they are joined at the inner turn).
     region: a function of the turn coordinate of each cell (0 at the inner end, ``turns`` at the outer one) and
     of its relative height (0 .. 1) -> region number; default 0 everywhere.
     The triangles are oriented consistently (the normal points inwards for ccw, outwards otherwise).
+    offset: the sheet lies this far (m) outside the winding's own line, turn by turn: one tape of a cable of
+    several that is wound as one (``coils.Winding`` with a ``Stack``). The turn coordinate stays the winding's.
     Returns the mesh and a dict with the turn coordinate of every node (``s``) and triangle (``s_tri``)."""
     nth = round(turns * n_az)
     th = np.linspace(0.0, 2.0 * np.pi * turns, nth + 1)
@@ -32,7 +34,7 @@ def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, thet
     sgn = 1.0 if ccw else -1.0
 
     def wind(q):
-        r = r_in + 0.5 * pitch + pitch * q[:, 1] / (2.0 * np.pi)
+        r = r_in + 0.5 * pitch + pitch * q[:, 1] / (2.0 * np.pi) + offset
         phi = theta0 + sgn * q[:, 1]
         return np.column_stack([r * np.cos(phi), r * np.sin(phi), q[:, 0]])
 
@@ -42,11 +44,11 @@ def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, thet
         zc = (0.5 * (z[:-1] + z[1:]) - z0) / height
         reg = np.array([[int(region(s_, u_)) for u_ in zc] for s_ in sc])
     mesh = rect_mesh(z, th, transform=wind, region=reg, cells=cells)  # cells="quad": ``rect_mesh``
-    s = turn_coordinate(mesh.p, r_in, pitch)
+    s = turn_coordinate(mesh.p, r_in + offset, pitch)
     return mesh, dict(s=s, s_tri=s[mesh.t].mean(axis=1), pitch=pitch, turns=turns, r_in=r_in, z0=z0, height=height, ccw=ccw)
 
 
-def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z, z0=0.0, ccw=True, region=None, refine=None, cells="tri"):
+def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z, z0=0.0, ccw=True, region=None, refine=None, cells="tri", offset=0.0):
     """A spiral racetrack pancake as a ``SurfaceMesh``: per turn two straights of length ``straight`` along x and
     two half circles about (-+ straight / 2, 0), wound outwards from the radius r_in + pitch / 2 by ``pitch`` per
     turn. The distance from the path's centre line grows linearly along the turn (each stretch by its share of
@@ -62,6 +64,8 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
     are cut into k along the tape, in EVERY turn: a mesh that is fine along the tape at one place round the coil
     (a hot spot goes through all turns of a thin winding) and coarse elsewhere. A list of such windows: each
     element is cut by the largest k of the windows it is in.
+    offset: as ``spiral_winding``: the sheet this far outside the winding's own line, with the same stations
+    along the turn, so that the tapes of a cable lie side by side at one distance all the way round.
     Returns the mesh and a dict: the turn coordinate of every node (``s``) and triangle (``s_tri``), the length
     along the tape from its inner end at every triangle (``length_tri``, m), the stretch of the turn a triangle
     is on (``stretch_tri``: 0 and 2 the straights at +y and -y, 1 and 3 the half circles at -x and +x), and the
@@ -101,7 +105,7 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
     sgn = 1.0 if ccw else -1.0
 
     def centre_line(qq):
-        rho = r_in + 0.5 * pitch + pitch * qq
+        rho = r_in + 0.5 * pitch + pitch * qq + offset
         u = qq - np.floor(qq + 1e-12)
         k = np.clip(np.searchsorted(ub, u + 1e-12, side="right") - 1, 0, 3)
         w = (u - ub[k]) / np.where(seg_u[k] > 0.0, seg_u[k], 1.0)  # 0 .. 1 along the stretch

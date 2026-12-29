@@ -126,7 +126,10 @@ and tested difference).
    `coils.winding`. A path is an object with `sheet()`, `pitch` and `turns`, and `Winding(path or paths, conductor,
    contact=, terminals=)` is a `TapeCable` whose sheets touch themselves one turn further on. Both benchmarks' models
    come out bit for bit (mesh, contact quadrature, electrode nodes, inductance). A cable of several tapes along a
-   path is refused until it is built. The name: `circuits.Winding` (a branch of a network) exists too; the two are
+   path: **a `Stack(tape, N, d, contact=)` is built** (the release after 0.122.45), every tape a sheet offset from
+   the path's line with the path's own stations, the cable's contact between the tapes of a turn and the winding's
+   from the outermost tape of a turn to the innermost of the next, told apart by the side of the sheet's normal.
+   Cables whose tapes change places along their length are refused. The name: `circuits.Winding` (a branch of a network) exists too; the two are
    told apart by their package.
 4. `contact=` on `CrossSection` (the turn ladder with the lumped perimeter), and `heat()` on both. Test: the
    discharge of the no-insulation benchmark, and the two quench benchmarks. **The contact is done in 0.122.40:**

@@ -96,10 +96,10 @@ def test_what_a_winding_takes_and_what_it_refuses():
     with pytest.raises(ValueError, match="width"):
         Winding(p, Ohmic(1e-6), n_along=8, n_across=2)
     assert Winding(p, Ohmic(1e-6), height=4e-3, n_along=8, n_across=2).height == 4e-3
-    # one conductor, or one per path; a cable of several tapes along the path is not built
+    # one conductor, or one per path; a cable has to fit in the pitch (``test_coils_winding_cable.py`` winds one)
     with pytest.raises(ValueError, match="one per path"):
         Winding([p, Pancake(10e-3, 0.2e-3, 3, z0=5e-3)], [tape], n_along=8, n_across=2)
-    with pytest.raises(NotImplementedError, match="one tape per path"):
+    with pytest.raises(ValueError, match="does not fit in a pitch"):
         Winding(p, Stack(tape, 3, 1e-4), n_along=8, n_across=2)
     with pytest.raises(ValueError, match="a terminal is"):
         Winding(p, tape, n_along=8, n_across=2, terminals=[dict(name="in", end="top", rho=1e-9)])

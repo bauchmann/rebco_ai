@@ -29,16 +29,18 @@ class Pancake:
 
     def sheet(self, height, n_along, n_across, **kw):
         """(mesh, info) of the tape's mid-surface: n_along elements per turn, n_across over the tape's height.
-        kw: ``region``, ``cells`` of ``spiral_winding``."""
+        kw: ``region``, ``cells``, ``offset`` of ``spiral_winding``."""
         return spiral_winding(self.r_in, self.pitch, self.turns, height, int(n_along), n_across, z0=self.z0, ccw=self.ccw, theta0=self.theta0, **kw)
 
-    def section(self, height, group):
+    def section(self, height, group, thickness=None):
         """The path in its natural plane, for ``Winding.cross_section``: the turns (``coils.Turn``) with their
         block number ``group``, the metric, the symmetry and the turns' lengths (None where the metric gives them).
-        A pancake: the r-z plane, every turn a line along z at the mean radius of the spiral's turn."""
-        from .cross_section import CableEnvelope, Turn
+        A pancake: the r-z plane, every turn a line along z at the mean radius of the spiral's turn.
+        thickness: of the bare conductor (m) where it is a cable of several tapes, whose lines then lie as far
+        apart as its tapes; the rest of the pitch is the turn's insulation."""
+        from .cross_section import Turn
 
-        outline = CableEnvelope(height, self.pitch, self.pitch)
+        outline = _outline(height, self.pitch, thickness)
         r = self.r_in + self.pitch * (np.arange(round(self.turns)) + 1.0)
         return [Turn(outline, self.z0, float(rk), 0.0, group) for rk in r], "axi", (0, 0), None
 
@@ -55,18 +57,18 @@ class Racetrack:
 
     def sheet(self, height, n_along, n_across, **kw):
         """(mesh, info): n_along = (elements per half circle, elements per straight), n_across over the tape's
-        height. kw: ``region``, ``refine``, ``cells`` of ``racetrack_winding``."""
+        height. kw: ``region``, ``refine``, ``cells``, ``offset`` of ``racetrack_winding``."""
         n_arc, n_straight = n_along
         return racetrack_winding(self.r_in, self.straight, self.pitch, self.turns, height, n_arc, n_straight, n_across, z0=self.z0, ccw=self.ccw, **kw)
 
-    def section(self, height, group):
+    def section(self, height, group, thickness=None):
         """As ``Pancake.section``. A racetrack: the plane through the middle of its straights, with the plane's x
         the winding's y and the plane's y its z. The turns at +x are given; the return legs at -x are their images
         with the current reversed (symmetry (-1, 0)), and a turn's length is 2 straight + 2 pi rho of both legs
         and both ends."""
-        from .cross_section import CableEnvelope, Turn
+        from .cross_section import Turn
 
-        outline = CableEnvelope(height, self.pitch, self.pitch)
+        outline = _outline(height, self.pitch, thickness)
         rho = self.r_in + self.pitch * (np.arange(round(self.turns)) + 1.0)
         return [Turn(outline, float(rk), self.z0, 0.5 * np.pi, group) for rk in rho], "cartesian", (-1, 0), list(2.0 * self.straight + 2.0 * np.pi * rho)
 
@@ -74,10 +76,33 @@ class Racetrack:
         return dict(type="Racetrack", r_in=self.r_in, straight=self.straight, pitch=self.pitch, turns=self.turns, z0=self.z0, ccw=self.ccw)
 
 
+def _outline(height, pitch, thickness):
+    from .cross_section import CableEnvelope
+
+    if thickness is None:
+        return CableEnvelope(height, pitch, pitch)
+    return CableEnvelope(height, thickness, thickness, 0.0, 0.5 * (pitch - thickness))
+
+
+def _wound(c):
+    """(tapes, distance between them, the tape, the contact between them) of what is wound along a path."""
+    if getattr(c, "N", None) is not None and hasattr(c, "d") and getattr(c, "kind", None) == "stack":
+        if c.mesh is not None:
+            raise ValueError("a Stack with a period (L=) is a straight cable with its own mesh: wind Stack(tape, N, d), which is its cross-section only")
+        return c.N, c.d, c.conductors["tape"], c.contact
+    if getattr(c, "kind", None) in ("tape cable", "roebel", "t2", "helical", "meander pair") or (hasattr(c, "touching") and hasattr(c, "roles")):
+        raise NotImplementedError(f"{type(c).__name__} along a winding's path is not built: its tapes change places along the cable. A Stack(tape, N, d) is")
+    return 1, 0.0, c, None
+
+
 class Winding(TapeCable):
     """path: a path (``Pancake``, ``Racetrack``) or a list of them, one sheet each (a double pancake is two).
     conductor: what is wound, a ``Tape`` or a sheet law, one for all paths or a list with one per path; the tape's
-        width is the sheet's height (``height=`` where the conductor does not say).
+        width is the sheet's height (``height=`` where the conductor does not say). Or a cable of several tapes,
+        ``conductors.tape_cables.Stack(tape, N, d, contact=)`` without a period: every tape a sheet of its own, d
+        apart and centred on the path's line, all of them under the terminals. The stack's ``contact`` is between
+        its tapes within a turn; the winding's ``contact`` is then between the outermost tape of a turn and the
+        innermost of the next, which are pitch - (N - 1) d apart.
     contact: the resistance times area between a turn and the next (ohm m^2), None for insulated turns. It is a
         property of how the coil was wound, as a cable's contact is of the cable.
     terminals: where the current enters and leaves, a list of dict(name, end="inner" or "outer", paths=None (all) or
@@ -97,29 +122,54 @@ class Winding(TapeCable):
         each = list(conductor) if isinstance(conductor, (list, tuple)) else [conductor] * len(self.paths)
         if len(each) != len(self.paths):
             raise ValueError(f"{len(self.paths)} paths and {len(each)} conductors: give one conductor, or one per path")
-        for c in each:
-            answer = getattr(c, "in_cross_section", None)  # a bare sheet law is the smallest conductor: one sheet
-            if answer is not None and answer().count != 1:
-                raise NotImplementedError("a cable of several tapes carried along a winding's path is not built: one tape per path")
-        h = _width(each[0], height, "Winding")
-        built = [p.sheet(h, n_along, n_across, **mesh) for p in self.paths]
+        self.wound = each
+        self.cables = [_wound(c) for c in each]  # per path: (tapes, their distance, the tape, the contact between them)
+        for p, (N, d, _, _) in zip(self.paths, self.cables, strict=True):
+            if N > 1 and not p.pitch > (N - 1) * d:
+                raise ValueError(f"a cable of {N} tapes {d:g} m apart does not fit in a pitch of {p.pitch:g} m")
+        h = _width(self.cables[0][2], height, "Winding")
+        built, of_path, of_tape = [], [], []
+        for k, (p, (N, d, _, _)) in enumerate(zip(self.paths, self.cables, strict=True)):
+            for j in range(N):  # a tape alone lies on the path's line; the tapes of a cable d apart about it
+                built.append(p.sheet(h, n_along, n_across, **(mesh if N == 1 else dict(mesh, offset=(j - 0.5 * (N - 1)) * d))))
+                of_path.append(k)
+                of_tape.append(j)
         m = built[0][0] if len(built) == 1 else join_meshes([b[0] for b in built], regions="part")
         self.sheets, self.height = [b[1] for b in built], h
         self.s_tri = np.concatenate([b[1]["s_tri"] for b in built])
-        self.path_of_tri = np.concatenate([np.full(b[0].Ne, k) for k, b in enumerate(built)])
+        self.path_of_tri = np.concatenate([np.full(b[0].Ne, k) for k, b in zip(of_path, built, strict=True)])
+        self.tape_of_tri = np.concatenate([np.full(b[0].Ne, j) for j, b in zip(of_tape, built, strict=True)])
+        self.regions_of_path = [[r for r, q in enumerate(of_path) if q == k] for k in range(len(self.paths))]  # a path's tapes from the inside out
         self.terminals = [dict(t) for t in terminals]
         for t in self.terminals:
             if t.get("end") not in ("inner", "outer") or "name" not in t or "rho" not in t:
                 raise ValueError("a terminal is dict(name=, end='inner' or 'outer', rho=, paths=None, ground=False)")
-        tape = {"tape": each[0], **{f"path {k}": c for k, c in enumerate(each)}}
-        super().__init__(m, {}, tape, {k: f"path {k}" for k in range(len(built))}, [((k,), (k,)) for k in range(len(built))], contact, None, 2, name)
+        tape = {"tape": self.cables[0][2], **{f"path {k}": c[2] for k, c in enumerate(self.cables)}}
+        super().__init__(m, {}, tape, {r: f"path {k}" for r, k in enumerate(of_path)}, [(tuple(rs), tuple(rs)) for rs in self.regions_of_path], contact, None, 2, name)
+
+    def _contacts(self):
+        """[(kind, path, the contact as ``Model3D(contacts=)`` takes it)], kind "cable" (two tapes of a turn) or
+        "turn" (a turn and the next), in the order of ``network()``."""
+        out = []
+        for k, (p, (N, d, _, inside)) in enumerate(zip(self.paths, self.cables, strict=True)):
+            rs = self.regions_of_path[k]
+            inward = bool(getattr(p, "ccw", True))  # the sheets' normal points inwards on a path wound counter-clockwise
+            if inside is not None:  # tape j against tape j + 1, d outside it: the pair seen from the tape whose normal points at the other
+                for j in range(N - 1):
+                    a, b = (rs[j + 1], rs[j]) if inward else (rs[j], rs[j + 1])
+                    out.append(("cable", k, dict(regions=(a, b), rho=float(inside), gap=1.5 * d, gap_min=0.5 * d, oneside=True)))
+            if self.contact is not None:  # the outermost tape of a turn against the innermost of the next
+                D = p.pitch - (N - 1) * d
+                a, b = (rs[0], rs[-1]) if inward else (rs[-1], rs[0])
+                out.append(("turn", k, dict(regions=(a, b), rho=float(self.contact), gap=1.5 * D, gap_min=0.5 * D, oneside=True)))
+        return out
 
     def network(self):
-        """The contact of every sheet with itself one turn further on, as ``Model3D(contacts=)`` takes it: faces
-        between half a pitch and one and a half pitches apart, each pair once. Empty for insulated turns."""
-        if self.contact is None:
-            return []
-        return [dict(regions=(k, k), rho=float(self.contact), gap=1.5 * p.pitch, gap_min=0.5 * p.pitch, oneside=True) for k, p in enumerate(self.paths)]
+        """The contacts as ``Model3D(contacts=)`` takes them. Of a tape alone: the sheet with itself one turn further
+        on, faces between half a pitch and one and a half pitches apart, each pair once. Of a cable: its tapes
+        with their neighbours in the turn (the cable's contact), and the outermost tape of a turn with the
+        innermost of the next (the winding's). Empty where both are insulated."""
+        return [c for _, _, c in self._contacts()]
 
     def electrodes(self):
         """The terminals as ``Model3D(electrodes=)`` takes them."""
@@ -143,14 +193,14 @@ class Winding(TapeCable):
         exist: a cross-section does not say how its ends are wound."""
         from .coil import CrossSection
 
-        parts = [p.section(self.height, k) for k, p in enumerate(self.paths)]
+        parts = [p.section(self.height, k, **({} if N == 1 else {"thickness": N * d})) for k, (p, (N, d, _, _)) in enumerate(zip(self.paths, self.cables, strict=True))]
         metric, symmetry = parts[0][1], parts[0][2]
         if any((m, s) != (metric, symmetry) for _, m, s, _ in parts):
             raise NotImplementedError("the paths of this winding do not share one plane and symmetry: no single cross-section")
         turns = [t for part in parts for t in part[0]]
         lengths = None if parts[0][3] is None else [v for part in parts for v in part[3]]
-        cond = {k: self.conductors[f"path {k}"] for k in range(len(self.paths))}
-        return CrossSection.symmetric(turns, dict.fromkeys(cond, 1.0), dict.fromkeys(cond, (1, 1)), cond, symmetry, metric=metric, contact=self.contact, turn_length=lengths)
+        cond = dict(enumerate(self.wound))
+        return CrossSection.symmetric(turns, dict.fromkeys(cond, 1.0), {k: (N, 1) for k, (N, _, _, _) in enumerate(self.cables)}, cond, symmetry, metric=metric, contact=self.contact, turn_length=lengths)
 
     def model(self, **kw):
         """``Model3D`` of the winding. kw goes to ``Model3D``; ``contacts=`` and ``electrodes=`` there are added to
@@ -161,28 +211,42 @@ class Winding(TapeCable):
         el = self.electrodes() + list(kw.pop("electrodes", None) or [])
         return Model3D(self.mesh, self.laws(), contacts=con or None, electrodes=el or None, **kw)
 
-    def heat(self, model, T0, between=None, shells=None, **kw):
+    def heat(self, model, T0, between=None, shells=None, inside=None, **kw):
         """The heat model of the winding and its coupling to ``model`` (this winding's ``model()``),
         ``quench.sheets3d.Conduction``: every path a shell of its conductor's layup, and the turns exchanging heat
         through what lies between two wraps.
 
         T0: the start temperature (K). between: (thickness in m, thermal law) of the layer between two wraps, e.g.
         (10e-6, thermal.SS316()); None: the turns exchange no heat. It is made on the faces of the turn-to-turn
-        contact, so a winding without ``contact`` has none to offer and is refused. shells: {path: (thermal law,
+        contact, so a winding without ``contact`` has none to offer and is refused. inside: the same between the
+        tapes of a cable within a turn, on the faces of the cable's own contact. shells: {path: (thermal law,
         thickness)} where the conductors do not bring their layup (``Tape(law, layup)`` does, D70). Further
         keywords go to ``Conduction.on_model``: terminals and other bodies (``interfaces``, ``extra_nodes``,
         ``extra_blocks``, ``fixed``), a heat mesh of its own, ``dT_max``, ``T_stop``."""
         from ..quench.sheets3d import Conduction
 
         contacts = dict(kw.pop("contacts", None) or {})
-        if between is not None:
-            if self.contact is None:
-                raise NotImplementedError("heat between the turns is made on the faces of the turn-to-turn contact: a winding without contact has none")
-            for k in range(len(self.paths)):
-                contacts.setdefault(k, dict(layer=between, name=f"path {k} turn to turn"))
+        for i, spec in self._heat_contacts(between, inside).items():
+            contacts.setdefault(i, spec)
+        if shells is not None:  # a path's shell is that of each of its tapes
+            shells = {r: v for k, v in shells.items() for r in self.regions_of_path[k]}
         return Conduction.on_model(model, shells, T0=T0, contacts=contacts or None, **kw)
+
+    def _heat_contacts(self, between, inside):
+        """{index of the winding's contact in ``network()``: the thermal layer on its faces}."""
+        if between is not None and self.contact is None:
+            raise NotImplementedError("heat between the turns is made on the faces of the turn-to-turn contact: a winding without contact has none")
+        if inside is not None and not any(c[3] is not None for c in self.cables):
+            raise NotImplementedError("heat between the tapes of a cable is made on the faces of the cable's own contact: Stack(tape, N, d, contact=)")
+        out = {}
+        for i, (kind, k, _) in enumerate(self._contacts()):
+            layer = between if kind == "turn" else inside
+            if layer is not None:
+                out[i] = dict(layer=layer, name=f"path {k} turn to turn" if kind == "turn" else f"path {k} contact {i} in the cable")
+        return out
 
     def info(self):
         cond = {role: (c.info() if hasattr(c, "info") else type(c).__name__) for role, c in self.conductors.items() if role in set(self.roles.values())}
-        return dict(type="Winding", name=self.name, paths=[p.info() for p in self.paths], height_m=self.height, triangles=int(self.mesh.Ne), conductors=cond,
+        return dict(type="Winding", name=self.name, paths=[p.info() for p in self.paths], tapes_per_turn=[c[0] for c in self.cables], tape_distance_m=[c[1] for c in self.cables],
+                    cable_contact_ohm_m2=[c[3] for c in self.cables], height_m=self.height, triangles=int(self.mesh.Ne), conductors=cond,
                     contact_ohm_m2=self.contact, terminals=[dict(name=t["name"], end=t["end"], paths=t.get("paths"), rho_ohm_m2=float(t["rho"]), ground=bool(t.get("ground", False))) for t in self.terminals])  # fmt: skip

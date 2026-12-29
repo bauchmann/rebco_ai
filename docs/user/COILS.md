@@ -124,6 +124,12 @@ track = Winding(Racetrack(20e-3, 60e-3, 0.15e-3, 3), tape, n_along=(6, 4), n_acr
 - `double.s_tri` is the turn coordinate of every triangle (0 at the inner end), `double.path_of_tri` its path.
 - A terminal is the innermost or outermost turn of the paths named, under one electrode with its contact layer.
 - Large windings need `model(compress={})` (`LARGE_MODELS.md`).
+- **A cable of several tapes**: `Winding(path, Stack(tape, N, d, contact=), contact=...)` with a
+  `conductors.tape_cables.Stack` that has no period. Every tape is a sheet of its own, d apart and centred on the
+  path's line, and all of them lie under the terminals. The stack's `contact` is between its tapes within a turn,
+  the winding's between the outermost tape of a turn and the innermost of the next (pitch - (N - 1) d apart).
+  `tape_of_tri` and `regions_of_path` say which sheet is which; `heat(..., inside=)` puts a layer between the
+  tapes, `between=` between the turns. Cables whose tapes change places (Roebel, helical) are refused.
 - `coils.Winding` is not `circuits.Winding`, which is a branch of a circuit network.
 
 For a quench, `heat()` is the heat model of the winding and its coupling to the field model: every path a shell of
@@ -237,6 +243,6 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 - 3D iron round a winding that carries a transport current (terminals or turn-to-turn contacts): it needs the
   iron's vector potential. The strand model in the field of tapes (tapes and round strands in one magnet are coupled
   one way, the tapes seeing the strands). A joint between two windings of a magnet.
-- A cable of several tapes carried along a 3D path.
+- A cable whose tapes change places (Roebel, T2, helical) carried along a winding's path; a stack is.
 - Further paths: a straight cable, a cable on a spline, flared ends, cos-theta and canted cos-theta ends. A path is
   an object with `sheet()`, `pitch`, `turns` and `section()`, so each is an addition beside the two that exist.

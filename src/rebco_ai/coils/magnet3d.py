@@ -25,7 +25,7 @@ class Magnet3D:
 
     The windings stay what they are (their paths, conductors, contacts and terminals); the magnet puts them into one
     mesh (``mesh``; ``coil_of_tri``, ``path_of_tri``, ``s_tri`` per triangle; ``regions_of`` = {coil: its mesh
-    regions, one per path}) and names their terminals "coil: terminal". The coils are coupled through the field
+    regions, one per tape of every path}) and names their terminals "coil: terminal". The coils are coupled through the field
     and the yoke; a joint between two coils is not modelled.
 
     How a coil takes its supply's current: through its terminals. The first terminal of a coil that is not
@@ -40,11 +40,12 @@ class Magnet3D:
         self.iron, self.images, self.circuit = iron, images, circuit
         names, ws = list(self.coils), list(self.coils.values())
         self.mesh = ws[0].mesh if len(ws) == 1 else join_meshes([w.mesh for w in ws], regions="offset")
-        r0 = np.cumsum([0] + [len(w.paths) for w in ws])
+        r0 = np.cumsum([0] + [len(w.sheets) for w in ws])
+        p0 = np.cumsum([0] + [len(w.paths) for w in ws])
         t0 = np.cumsum([0] + [w.mesh.Ne for w in ws])
         self.regions_of = {n: list(range(r0[k], r0[k + 1])) for k, n in enumerate(names)}
         self.coil_of_tri = np.concatenate([np.full(w.mesh.Ne, k) for k, w in enumerate(ws)])
-        self.path_of_tri = np.concatenate([w.path_of_tri + r0[k] for k, w in enumerate(ws)])
+        self.path_of_tri = np.concatenate([w.path_of_tri + p0[k] for k, w in enumerate(ws)])
         self.s_tri = np.concatenate([w.s_tri for w in ws])
         self._laws, self._contacts, self._electrodes, self.inlet = {}, [], [], {}
         for k, (n, w) in enumerate(self.coils.items()):
@@ -119,24 +120,22 @@ class Magnet3D:
         self._check_terminals()
         return self.circuit.rows_for({n: model.circuit_names.index(self.inlet[n]) for n in self.supplies}, model.nc, mult)
 
-    def heat(self, model, T0, between=None, shells=None, **kw):
+    def heat(self, model, T0, between=None, shells=None, inside=None, **kw):
         """The heat model of the windings and its coupling to ``model`` (this magnet's ``model()``), as
-        ``Winding.heat``: every path a shell of its conductor's layup, and ``between`` = (thickness in m, thermal
-        law) on the faces of every turn-to-turn contact. shells: {coil: {path: (thermal law, thickness)}} where a
+        ``Winding.heat``: every path a shell of its conductor's layup, ``between`` = (thickness in m, thermal
+        law) on the faces of every turn-to-turn contact, ``inside`` on those between the tapes of a cable. shells: {coil: {path: (thermal law, thickness)}} where a
         conductor does not bring its layup. The coils exchange heat only through what ``kw`` adds
         (``quench.sheets3d.Conduction.on_model``)."""
         from ..quench.sheets3d import Conduction
 
-        contacts = dict(kw.pop("contacts", None) or {})
-        if between is not None:
-            for n, w in self.coils.items():
-                if w.contact is None:
-                    raise NotImplementedError(f"coil {n!r}: heat between the turns is made on the faces of the turn-to-turn contact: a winding without contact has none")
-                for r in self.regions_of[n]:
-                    contacts.setdefault(r, dict(layer=between, name=f"{n} path {r - self.regions_of[n][0]} turn to turn"))
+        contacts, c0 = dict(kw.pop("contacts", None) or {}), 0
+        for n, w in self.coils.items():
+            for i, spec in w._heat_contacts(between, inside if any(c[3] is not None for c in w.cables) else None).items():
+                contacts.setdefault(c0 + i, dict(spec, name=f"{n}: {spec['name']}"))
+            c0 += len(w.network())
         each = None
         if shells:
-            each = {self.regions_of[n][p]: v for n, per in shells.items() for p, v in per.items()}
+            each = {self.regions_of[n][0] + r: v for n, per in shells.items() for p, v in per.items() for r in self.coils[n].regions_of_path[p]}
         return Conduction.on_model(model, each, T0=T0, contacts=contacts or None, **kw)
 
     def info(self):
