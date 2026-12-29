@@ -301,3 +301,27 @@ def test_time_domain_reaches_the_frequency_domain_state():
     assert mean == pytest.approx(m.power(X), rel=5e-3)
     with pytest.raises(RuntimeError, match="more than 5 steps"):
         m.run(1e-2, B=B, max_steps=5)
+
+
+def test_after_a_failed_solve_gmres_goes_on_from_its_iterate():
+    """The volume's last resort (0.122.46): after ``krylov_m`` iterations GMRES goes on once from its iterate, as in
+    every other model; until then a failure was counted and the inexact step taken ("report"). Failures are forced
+    here by a basis of 10 vectors on a field ramp that needs about 11 iterations per step. Measured: 33 failures
+    with the continuation against 99 without, 4 rejected steps against 14, and the 173 steps of the run that never
+    fails against 184; the dissipated energy within 5e-7 either way. The bounds leave a factor of 1.5 to 2."""
+    import warnings
+
+    B = lambda t: np.array([2.0 * t, 0.0, 0.0])
+    res = {}
+    for name, mk, fail in (("free", 200, "continue"), ("report", 10, "report"), ("continue", 10, "continue")):
+        m = ball_model(compress=dict(tol=1e-8, near_factor=2.0))
+        m.krylov_m, m._kept.on_fail = mk, fail
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # "the step is inexact": counted below
+            Q = m.run(20e-3, B=B, rtol=1e-4, record=[20e-3])[-1]["Q"]
+        res[name] = (Q, dict(m.stats))
+    free, rep, con = (res[k][1] for k in ("free", "report", "continue"))
+    assert free["gmres_failures"] == 0 and ball_model(compress={})._kept.on_fail == "continue"
+    assert con["gmres_failures"] < 0.5 * rep["gmres_failures"] and rep["gmres_failures"] > 50
+    assert con["rejected"] < rep["rejected"] and abs(con["steps"] - free["steps"]) <= 0.03 * free["steps"]
+    assert res["continue"][0] == pytest.approx(res["free"][0], rel=1e-5)

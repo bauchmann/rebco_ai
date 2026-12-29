@@ -37,7 +37,8 @@ from ..linalg.gmres import fgmres
 from ..linalg.linesearch import backtrack
 from ..linalg.pdnewton import DualState
 from ..linalg.precond import KeptPreconditioner
-from ..linalg.stepctl import LTEController, bdf2_as_euler
+from ..linalg.runloop import History, RunLoop, Stops
+from ..linalg.stepctl import LTEController
 from ..linalg.threads import resolve as resolve_threads
 from . import mortar, operators
 from .compressed import CompressedInductance
@@ -1646,6 +1647,12 @@ class Model3D:
             # LAPACK's LU as it is, not ``linalg.factor.DenseFactor``: tried in 0.122.11 and slower. That class forms
             # the explicit inverse after four solves, which pays for a preconditioner that serves hundreds; this one
             # serves about 28 before it is replaced (3337 unknowns: 32.5 s against 26.8 s, the same solves).
+            # No counted cost is returned, because the rule that would use it was measured and earns nothing
+            # (0.122.46, ALGORITHMS dup. 8): the dense 2D model's budget rule here, with an LU counted as n^3 2/3
+            # multiply-adds at the BLAS-3 weight against 2 n^2 per iteration (worth n / 48 iterations), on a strip
+            # through a field cycle with 78 steps. 1501 unknowns: 77 factorisations and 2983 iterations against 74
+            # and 2555 with the count of 10 (7.0 s, 6.3 s); 2997 unknowns: 69 and 4498 against 92 and 3078 (38.5 s,
+            # 40.2 s). The same cost, split differently. A count of 20: 38 and 4427 at 1501 (8.2 s).
             return sla.lu_factor(self.M / dt + J.toarray(), check_finite=False), 0.0, 0.0
 
         direct = lambda lu: sla.lu_solve(lu, rhs, check_finite=False)
@@ -1801,9 +1808,8 @@ class Model3D:
 
         tw = time.time()
         bdf = scheme == "bdf2"
-        corner_set = set(np.round([b for b in breakpoints if t_start < b < t_end], 9))
-        bps = sorted({t_start, t_end, *[b for b in breakpoints if t_start < b < t_end], *([r for r in record if t_start < r < t_end] if record is not None else [])})
-        rec_set = set(np.round(record, 9)) if record is not None else set()
+        stops = Stops(t_start, t_end, breakpoints, record)
+        bps = stops.times
         Bf = (lambda t_: np.zeros(3)) if B is None else (lambda t_: np.asarray(B(t_), float))
         if B is not None and self.images.n > 1:
             # The image m sees the field s R^T B, so a uniform field must satisfy s R B = B for every image, or the
@@ -1895,7 +1901,7 @@ class Model3D:
             if on_record is not None:
                 on_record(r)
 
-        if record is None or round(t_start, 9) in rec_set or record_all:
+        if record is None or stops.is_record(t_start) or record_all:
             rec()
         explicit_corner = dt_corner is not None and dt_corner is not False
         corner_recovery = False
@@ -1925,36 +1931,36 @@ class Model3D:
             self.stats["lte_rejected"] = self.stats.get("lte_rejected", 0)
         if dt_start is not None:
             dt = min(dt, float(dt_start))
-        x_prev = B_prev = S_prev = dt_prev = None
-        hist_ok = False
-        nsteps = nrej = 0
-        ib = 1
+        x_prev = B_prev = S_prev = None
+        hist = History(bdf)  # the last step, and whether two states of one smooth stretch are there
         t_ckpt = time.time()
-        while t < t_end - 1e-12 * max(1.0, abs(t_end)):
-            tb = bps[ib]
-            h = h_wanted = min(dt, dt_max)
-            nrem = (tb - t) / h
-            land = nrem <= 1.0 + 1e-9
-            t1 = tb if land else (t + 0.5 * (tb - t) if nrem < 2.0 else t + h)
+        loop = RunLoop(stops, dt_min, "Model3D.run")
+
+        def propose(t, tb):
+            return min(dt, dt_max)
+
+        def attempt(t, t1, _, land):
             h = t1 - t
             B1, S1 = Bf(t1), Sf(t1)
             kc_save, Bi_save = self.kc.copy(), self._B_iron
-            guess = None if x_prev is None else x + (x - x_prev) * min(h / dt_prev, 2.0)
+            f = hist.factor(h)
+            guess = None if f is None else x + (x - x_prev) * f
             xo, Bo, So, he = x, Bt, St, h
-            if bdf and hist_ok and (net is None or zc_prev is not None) and h <= 2.0 * dt_prev * (1.0 + 1e-12):
-                c1, c2, a0 = bdf2_as_euler(h, dt_prev)
+            c = hist.bdf2(h) if net is None or zc_prev is not None else None
+            if c is not None:
+                c1, c2, a0 = c
                 xo, Bo, So, he = c1 * x + c2 * x_prev, c1 * Bt + c2 * B_prev, c1 * St + c2 * S_prev, h / a0
             flux_rate = self.src_phi @ (S1 - So) / he if ns else 0.0
             if ne_:  # the electrodes' currents enter the conservation of charge (not a rate: an algebraic row)
                 flux_rate = flux_rate + self.inj @ Ef(t1)
-            n_pass = max(1, self.kappa_iters if hist_ok and self.kc_extrapolate else max(self.kappa_iters, self.kappa_iters_corner)) if self.self_field else 1
+            n_pass = max(1, self.kappa_iters if hist.smooth and self.kc_extrapolate else max(self.kappa_iters, self.kappa_iters_corner)) if self.self_field else 1
 
             if net is not None:  # the currents the network does not close, the old ones the rates are taken from, a guess
                 Ip1 = np.concatenate([If(t1), Ef(t1), S1])
                 Ico = Ic if Bo is Bt else c1 * Ic + c2 * Ic_prev
                 # the network's history combined like the currents' (0.122.25): see ``Model2D.run_circuit``
                 zco = zc if Bo is Bt else c1 * zc + c2 * zc_prev
-                Ig = Ic if Ic_prev is None else Ic + (Ic - Ic_prev) * min(h / dt_prev, 2.0)
+                Ig = Ic if Ic_prev is None else Ic + (Ic - Ic_prev) * f
                 S1 = np.where(np.isin(np.arange(nt_ + ne_, self.nc), list(net.free)), Ig[nt_ + ne_ :], S1)  # for Kc: the guessed currents of free sources
             else:
                 Ip1 = Ico = Ig = zco = None
@@ -2025,29 +2031,34 @@ class Model3D:
                 (xn, info), th_ok = do_step(), True
             else:
                 xn, info, th_ok = self._coupled(thermal, do_step, x, t, h, bdf)
-            if not info["ok"] or not th_ok:
-                self.kc, self._B_iron = kc_save, Bi_save
-                if thermal is not None:
-                    self.set_temperature(thermal.T_elem)
-                nrej += 1
-                dt = 0.5 * h
-                if dt < dt_min:
-                    raise RuntimeError(f"Model3D.run: the step collapsed at t = {t:.6g} s")
-                continue
-            r_lte = None
-            if ctl is not None:
-                st_new = state_of(xn, info["net"][0] if net is not None else None, None if thermal is None else thermal._pending[0])
-                for key, v in st_new.items():  # an absolute floor per block: what rtol means for its largest entry
-                    ctl.atol[key] = atol_given.get(key, ctl.rtol * float(np.max(np.abs(v), initial=0.0)))
-                r_lte = ctl.ratio(st_new, h)
-                if r_lte is not None and r_lte > 1.0 and h > dt_min:
-                    self.kc, self._B_iron = kc_save, Bi_save
-                    if thermal is not None:
-                        self.set_temperature(thermal.T_elem)
-                    nrej += 1
-                    self.stats["lte_rejected"] += 1
-                    dt = ctl.retry_dt(h, r_lte)
-                    continue
+            return bool(info["ok"] and th_ok), dict(xn=xn, info=info, kc=kc_save, Bi=Bi_save, B1=B1, S1=S1)
+
+        def undo(res):
+            self.kc, self._B_iron = res["kc"], res["Bi"]
+            if thermal is not None:
+                self.set_temperature(thermal.T_elem)
+
+        def failed(t, t1, _, res):
+            nonlocal dt
+            dt = 0.5 * (t1 - t)
+
+        def judge(res, h):
+            xn, info = res["xn"], res["info"]
+            st_new = res["state"] = state_of(xn, info["net"][0] if net is not None else None, None if thermal is None else thermal._pending[0])
+            for key, v in st_new.items():  # an absolute floor per block: what rtol means for its largest entry
+                ctl.atol[key] = atol_given.get(key, ctl.rtol * float(np.max(np.abs(v), initial=0.0)))
+            return ctl.ratio(st_new, h)
+
+        def retry(h, ratio):
+            nonlocal dt
+            self.stats["lte_rejected"] += 1
+            dt = ctl.retry_dt(h, ratio)
+
+        def commit(res, t0, t1, _, land, h_wanted, r_lte):
+            nonlocal x, t, Bt, St, x_prev, B_prev, S_prev, dt, corner_recovery, P_prev, Pc_prev, Pv_prev, Psrc_prev, Q, Qtr, Qc, Qctr, Qv, Qvtr, Wext, Wexttr, Wsrc, Wsrctr, Dnum, V, t_ckpt
+            nonlocal Ic, Ic_prev, zc, zc_prev, Vc, Wnet, Wnettr, Pnet_prev, st_iron, bi, bi_prev, Wiron, Wirontr
+            xn, info, B1, S1 = res["xn"], res["info"], res["B1"], res["S1"]
+            h = t1 - t
             p = float((self.mesh.area * info["E"] * info["s"]).sum())
             Q += h * p
             Qtr += 0.5 * h * (P_prev + p)
@@ -2092,50 +2103,56 @@ class Model3D:
                 thermal.commit()
                 self._heat_prev = self._heat_last
                 self.set_temperature(thermal.T_elem)
-            x_prev, B_prev, S_prev, dt_prev = x, Bt, St, h
+            x_prev, B_prev, S_prev = x, Bt, St
+            hist.accepted(h)
             x, t, Bt, St = xn, t1, B1, S1
-            hist_ok = True
-            nsteps += 1
             if h >= dt_max:
                 corner_recovery = False
             # back from a default corner step by at least 1.3 per step, whatever ``growth`` is
             dt = min(dt_max, h * (max(growth, 1.3) if corner_recovery else growth)) if h < dt_max else dt_max
             if ctl is not None:
-                ctl.accept(st_new, h)
+                ctl.accept(res["state"], h)
                 dt = ctl.next_dt(h, r_lte, h_wanted if h < h_wanted else None)
-            if land:
-                ib += 1
-                if round(t, 9) in corner_set:
-                    hist_ok = False
-                    if ctl is not None:
-                        ctl.reset(st_new)  # the excitation's derivative jumps: no estimate across it
-                        if ib < len(bps):
-                            dt = restart(t, bps[ib])
-                    elif explicit_corner:
-                        dt = min(dt_max, dt_corner)
-                    elif bdf and dt_corner is None:
-                        dt = min(dt, dt_max / 20.0)  # never longer than the step that would follow anyway
-                        corner_recovery = True
+            if land and stops.is_corner(t):
+                hist.corner()
+                if ctl is not None:
+                    ctl.reset(res["state"])  # the excitation's derivative jumps: no estimate across it
+                    if not stops.done:
+                        dt = restart(t, stops.next)
+                elif explicit_corner:
+                    dt = min(dt_max, dt_corner)
+                elif bdf and dt_corner is None:
+                    dt = min(dt, dt_max / 20.0)  # never longer than the step that would follow anyway
+                    corner_recovery = True
             for k, v in (("t", t), ("B", Bt.copy()), ("Q", Q), ("Qtr", Qtr), ("Qctr", Qctr), ("Qvtr", Qvtr), ("W", self.energy(x)), ("m", self.moment(x)), ("I", x[self.N :].copy()), ("V", V.copy())):
                 trace[k].append(v)
             hot = thermal is not None and thermal.T_stop is not None and float(thermal.T_elem.max()) >= thermal.T_stop
             if thermal is not None:
                 trace["Tmax"].append(float(thermal.T_elem.max()))
-            if record_all or round(t, 9) in rec_set or hot:
+            if record_all or stops.is_record(t) or hot:
                 rec()
             if callback is not None:
                 callback(self, x, t)
             if hot:
-                self.stopped = dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
-                break
+                return dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
             why = stop(self, x, t) if stop is not None else None
             if why:
-                self.stopped = dict(t=t, reason=str(why))
-                break
+                return dict(t=t, reason=str(why))
             if report is not None and time.time() - t_ckpt > 120.0:
                 t_ckpt = time.time()
-                self.report_results(report, trace, x, nsteps, nrej, partial=True)
+                self.report_results(report, trace, x, loop.nsteps, loop.nrej, partial=True)
                 report.checkpoint()
+            return None
+
+        def last_good():
+            st = dict(t=t, x=x.copy(), dt=dt)
+            if net is not None:
+                st.update(I=Ic.copy(), z=zc.copy(), V=Vc.copy())
+            return st
+
+        loop.run(t, propose, attempt, commit, undo=undo, failed=failed, judge=None if ctl is None else judge, retry=retry, state=last_good)
+        self.stopped = loop.stopped
+        nsteps, nrej = loop.nsteps, loop.nrej
         self.nsteps, self.nrej = nsteps, nrej
         self.stats["steps"] += nsteps
         self.stats["rejected"] += nrej

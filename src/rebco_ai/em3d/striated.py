@@ -163,166 +163,204 @@ def _gauss(A, R):
 
 
 @nb.njit(cache=True)
-def _cell_one(y, h, ym, Mff, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens):
-    """One cell, one implicit Euler step. th (n + 1,): theta, in and out (its ends are set here to -+ a Km / 2).
-    A_old (n,): the cell's vector potential at the start of the step, in and out. out: E0, Mc, the dissipation per
-    area, the filament's resistance to a crossing current (E_y,fil / Ky), Newton iterations (negative: not
-    converged). sens (9,): dE0/dKm, dMc/dKm, dE0/dBn, dMc/dBn, then with respect to the crossing current dE0/dKy,
-    dMc/dKy, and of the filament's resistance to it dRy/dKm, dRy/dBn, dRy/dKy. Kc (n,): per element of the
-    filament."""
-    n = len(h)
-    Kcm = Kc.max()
-    th0 = th.copy()
-    # start: the old profile plus the change of the linear part
-    lin_old = (th0[n] - th0[0]) / a
-    for i in range(n + 1):
-        th[i] = th0[i] + (Km - lin_old) * y[i] * a / (y[n] - y[0])
-    th[0], th[n] = -0.5 * a * Km, 0.5 * a * Km
-    k = np.empty(n)
-    q = np.empty(n)
-    dE = np.empty(n)
-    J = np.empty((n - 1, n - 1))
-    r, rhs = np.empty(n - 1), np.empty((n - 1, 1))
-    Qt = np.empty((n, n + 1))
-    its, ok = 0, False
-    fprev = 1e300
-    step = np.zeros(n - 1)
-    lam = 1.0
-    scale = 0.0
-    for _ in range(200):
-        for e in range(n):
-            k[e] = (th[e + 1] - th[e]) / h[e]
-        for e in range(n):
-            s = math.sqrt(k[e] * k[e] + Ky * Ky)
-            A = cvec[e] * Km
-            for f in range(n):
-                A += Mff[e, f] * k[f]
-            if s > 0.0:
-                p = Ec / Kc[e] * (s / Kc[e]) ** (nexp - 1.0)
-                E = p * k[e]
-                dE[e] = p * (1.0 + (nexp - 1.0) * k[e] * k[e] / (s * s))
-            else:
-                E, dE[e] = 0.0, 0.0
-            q[e] = E + (A - A_old[e]) / dt - dBn / dt * ym[e]
-        f0, scale = 0.0, 0.0
-        for i in range(1, n):
-            r[i - 1] = q[i - 1] - q[i]
-            f0 += r[i - 1] * r[i - 1]
-            scale += q[i - 1] * q[i - 1] + q[i] * q[i]
-        f0 = math.sqrt(f0)
-        scale = math.sqrt(scale) + abs(dBn / dt) * a + Ec * 1e-12
-        if its > 0 and f0 > fprev and lam > 1e-4:  # the step made it worse: go back half of it
-            lam *= 0.5
-            for i in range(1, n):
-                th[i] -= lam * step[i - 1]
-            continue
-        if f0 < 1e-12 * scale:
-            ok = True
-            break
-        if its > 0 and f0 < 1e-9 * scale and f0 > 0.5 * fprev:  # at the rounding of its terms: no further
-            ok = True
-            break
-        fprev = f0
-        for e in range(n):  # dq_e / d theta_j
+def _row_tangent(G, h, dE, dt, nf, n, Qt, J):
+    """Qt[u, c] = dq_u / d theta_c (c = g (n + 1) + j) and the Newton matrix J of the interior nodes."""
+    N = nf * n
+    for u in range(N):
+        for g in range(nf):
             for j in range(n + 1):
                 v = 0.0
                 if j >= 1:
-                    v += Mff[e, j - 1] / h[j - 1]
+                    v += G[u, g * n + j - 1] / h[j - 1]
                 if j < n:
-                    v -= Mff[e, j] / h[j]
-                Qt[e, j] = v / dt
-            Qt[e, e + 1] += dE[e] / h[e]
-            Qt[e, e] -= dE[e] / h[e]
+                    v -= G[u, g * n + j] / h[j]
+                Qt[u, g * (n + 1) + j] = v / dt
+        f, e = u // n, u % n
+        Qt[u, f * (n + 1) + e + 1] += dE[u] / h[e]
+        Qt[u, f * (n + 1) + e] -= dE[u] / h[e]
+    for f in range(nf):
         for i in range(1, n):
-            for j in range(1, n):
-                J[i - 1, j - 1] = Qt[i - 1, j] - Qt[i, j]
-        for i in range(n - 1):
+            u = f * n + i
+            for g in range(nf):
+                for j in range(1, n):
+                    c = g * (n + 1) + j
+                    J[f * (n - 1) + i - 1, g * (n - 1) + j - 1] = Qt[u - 1, c] - Qt[u, c]
+
+
+@nb.njit(cache=True)
+def _row_one(y, h, ym, G, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens):
+    """THE Newton iteration across filaments (ALGORITHMS N7; one since 0.122.46, where a single cell had its own
+    copy, ``_cell_one``: a cell is a row of one filament whose kernel is the periodic one).
+
+    G (nf n, nf n): the mean potential on an element per unit current density on another: the free 2D kernel of
+    a tape's row (``TapeCell.G``), or the kernel of an endless array of equal filaments (``FilamentCell.Mff``,
+    with nf = 1). cvec (nf n,): the potential per unit of the filament's own mean current Km that the kernel
+    does not hold (the periodic cell's; zero for a row).
+
+    The rules, each kept from where it was found: no element is taken further than 2 Kc past where it stands in
+    one iteration (the power law's Newton); where an update raised the residual, half of it is taken back, down
+    to 1e-4; the iteration ends at 1e-12 of the size of its own terms, or at 1e-9 once the residual no longer
+    halves (the rounding of its terms); 300 iterations at most (200 for a single cell until 0.122.46; none of the
+    tests comes near either). The size of the terms is sqrt(sum q^2 + sum (dBn a / dt)^2) + 1e-12 Ec: until
+    0.122.46 the single cell took sqrt(sum q^2) + |dBn a / dt|, up to sqrt(2) larger, so its test is by that
+    much sharper now.
+
+    One row, one implicit Euler step. th (nf, n + 1): theta, in and out. Km, Ky, dBn (nf,): the macro current
+    along the filaments, the crossing current and the change of the normal field, per filament. Kc (nf, n).
+    A_old (nf, n): the potential at the start of the step, in and out. out (nf, 5): E0, the moment per period
+    about the filament's centre, the dissipation per area, the filament's resistance to a crossing current,
+    Newton iterations (negative: not converged). sens (3, 3, nf, nf): sens[o, i, f, g] is the derivative of
+    output o of filament f (0: E0, 1: the moment, 2: the resistance to a crossing current) with respect to input
+    i of filament g (0: Km, 1: the normal field at the end of the step, 2: Ky)."""
+    nf, n = th.shape[0], len(h)
+    N, M = nf * n, nf * (n - 1)
+    Kcm = Kc.max()
+    for f in range(nf):  # start: the old profile plus the change of the linear part
+        lin_old = (th[f, n] - th[f, 0]) / a
+        for i in range(n + 1):
+            th[f, i] += (Km[f] - lin_old) * y[i] * a / (y[n] - y[0])
+        th[f, 0], th[f, n] = -0.5 * a * Km[f], 0.5 * a * Km[f]
+    k, q, dE, A = np.empty(N), np.empty(N), np.empty(N), np.empty(N)
+    J, r, step, rhs = np.empty((M, M)), np.empty(M), np.zeros(M), np.empty((M, 1))
+    Qt = np.empty((N, nf * (n + 1)))
+    its, ok, fprev, lam, scale = 0, False, 1e300, 1.0, 0.0
+    for _ in range(300):
+        for f in range(nf):
+            for e in range(n):
+                k[f * n + e] = (th[f, e + 1] - th[f, e]) / h[e]
+        for u in range(N):
+            v = 0.0
+            for w in range(N):
+                v += G[u, w] * k[w]
+            A[u] = v + cvec[u] * Km[u // n]
+        for f in range(nf):
+            for e in range(n):
+                u = f * n + e
+                s = math.sqrt(k[u] * k[u] + Ky[f] * Ky[f])
+                if s > 0.0:
+                    p = Ec / Kc[f, e] * (s / Kc[f, e]) ** (nexp - 1.0)
+                    E = p * k[u]
+                    dE[u] = p * (1.0 + (nexp - 1.0) * k[u] * k[u] / (s * s))
+                else:
+                    E, dE[u] = 0.0, 0.0
+                q[u] = E + (A[u] - A_old[f, e]) / dt - dBn[f] / dt * ym[e]
+        f0, scale = 0.0, 0.0
+        for f in range(nf):
+            for i in range(1, n):
+                u = f * n + i
+                r[f * (n - 1) + i - 1] = q[u - 1] - q[u]
+                f0 += (q[u - 1] - q[u]) ** 2
+                scale += q[u - 1] * q[u - 1] + q[u] * q[u]
+            scale += (dBn[f] / dt * a) ** 2
+        f0, scale = math.sqrt(f0), math.sqrt(scale) + Ec * 1e-12
+        if its > 0 and f0 > fprev and lam > 1e-4:  # the step made it worse: go back half of it
+            lam *= 0.5
+            for f in range(nf):
+                for i in range(1, n):
+                    th[f, i] -= lam * step[f * (n - 1) + i - 1]
+            continue
+        if f0 < 1e-12 * scale or (its > 0 and f0 < 1e-9 * scale and f0 > 0.5 * fprev):
+            ok = True
+            break
+        fprev = f0
+        _row_tangent(G, h, dE, dt, nf, n, Qt, J)
+        for i in range(M):
             rhs[i, 0] = -r[i]
         _gauss(J, rhs)
-        for i in range(n - 1):
+        for i in range(M):
             step[i] = rhs[i, 0]
         lam = 1.0
-        # no element is taken further than 2 Kc past where it stands in one iteration (the power law's Newton)
-        for e in range(n):
-            lo = step[e - 1] if e >= 1 else 0.0
-            hi = step[e] if e < n - 1 else 0.0
-            dk = abs(hi - lo) / h[e]
-            if dk * lam > 2.0 * Kcm:
-                lam = 2.0 * Kcm / dk
-        for i in range(1, n):
-            th[i] += lam * step[i - 1]
+        for f in range(nf):  # no element further than 2 Kc past where it stands in one iteration
+            for e in range(n):
+                lo = step[f * (n - 1) + e - 1] if e >= 1 else 0.0
+                hi = step[f * (n - 1) + e] if e < n - 1 else 0.0
+                dk = abs(hi - lo) / h[e]
+                if dk * lam > 2.0 * Kcm:
+                    lam = 2.0 * Kcm / dk
+        for f in range(nf):
+            for i in range(1, n):
+                th[f, i] += lam * step[f * (n - 1) + i - 1]
         its += 1
-    # outputs and sensitivities at the converged state
-    pk, py = np.empty(n), np.empty(n)
-    wsum, E0, Mc, P, Ry = 0.0, 0.0, 0.0, 0.0, 0.0
-    for e in range(n):
-        k[e] = (th[e + 1] - th[e]) / h[e]
-    for e in range(n):
-        s = math.sqrt(k[e] * k[e] + Ky * Ky)
-        A = cvec[e] * Km
-        for f in range(n):
-            A += Mff[e, f] * k[f]
-        p = Ec / Kc[e] * (s / Kc[e]) ** (nexp - 1.0) if s > 0.0 else 0.0
-        dE[e] = p * (1.0 + (nexp - 1.0) * k[e] * k[e] / (s * s)) if s > 0.0 else 0.0
-        pk[e] = p * (nexp - 1.0) * k[e] / (s * s) if s > 0.0 else 0.0  # dp / dk and dp / dKy
-        py[e] = p * (nexp - 1.0) * Ky / (s * s) if s > 0.0 else 0.0
-        q[e] = p * k[e] + (A - A_old[e]) / dt - dBn / dt * ym[e]
-        E0 += h[e] * q[e]
-        wsum += h[e]
-        Mc += h[e] * 0.5 * (th[e] + th[e + 1])
-        P += h[e] * p * (k[e] * k[e] + Ky * Ky)
-        Ry += h[e] * p
-        A_old[e] = A
-    out[0], out[1], out[2], out[3], out[4] = E0 / wsum, Mc / a, P / a, Ry / a, its if ok else -its
-    for e in range(n):
-        for j in range(n + 1):
-            v = 0.0
-            if j >= 1:
-                v += Mff[e, j - 1] / h[j - 1]
-            if j < n:
-                v -= Mff[e, j] / h[j]
-            Qt[e, j] = v / dt
-        Qt[e, e + 1] += dE[e] / h[e]
-        Qt[e, e] -= dE[e] / h[e]
-    for i in range(1, n):
-        for j in range(1, n):
-            J[i - 1, j - 1] = Qt[i - 1, j] - Qt[i, j]
-    dqs, sol = np.empty((3, n)), np.empty((n - 1, 3))
-    for which in range(3):  # 0: Km, 1: Bn at the end of the step, 2: the crossing current Ky
-        dq = dqs[which]
+    for f in range(nf):
         for e in range(n):
-            if which == 0:
-                dq[e] = 0.5 * a * (Qt[e, n] - Qt[e, 0]) + cvec[e] / dt
-            elif which == 1:
-                dq[e] = -ym[e] / dt
-            else:
-                dq[e] = k[e] * py[e]
-        for i in range(1, n):
-            sol[i - 1, which] = dq[i] - dq[i - 1]
+            k[f * n + e] = (th[f, e + 1] - th[f, e]) / h[e]
+    for u in range(N):
+        v = 0.0
+        for w in range(N):
+            v += G[u, w] * k[w]
+        A[u] = v + cvec[u] * Km[u // n]
+    pk, py = np.empty(N), np.empty(N)
+    wsum = 0.0
+    for e in range(n):
+        wsum += h[e]
+    for f in range(nf):
+        E0, Mc, P, Ry = 0.0, 0.0, 0.0, 0.0
+        for e in range(n):
+            u = f * n + e
+            s = math.sqrt(k[u] * k[u] + Ky[f] * Ky[f])
+            p = Ec / Kc[f, e] * (s / Kc[f, e]) ** (nexp - 1.0) if s > 0.0 else 0.0
+            dE[u] = p * (1.0 + (nexp - 1.0) * k[u] * k[u] / (s * s)) if s > 0.0 else 0.0
+            pk[u] = p * (nexp - 1.0) * k[u] / (s * s) if s > 0.0 else 0.0  # dp / dk and dp / dKy
+            py[u] = p * (nexp - 1.0) * Ky[f] / (s * s) if s > 0.0 else 0.0
+            E0 += h[e] * (p * k[u] + (A[u] - A_old[f, e]) / dt - dBn[f] / dt * ym[e])
+            Mc += h[e] * 0.5 * (th[f, e] + th[f, e + 1])
+            P += h[e] * p * (k[u] * k[u] + Ky[f] * Ky[f])
+            Ry += h[e] * p
+            A_old[f, e] = A[u]
+        out[f, 0], out[f, 1], out[f, 2], out[f, 3], out[f, 4] = E0 / wsum, Mc / a, P / a, Ry / a, its if ok else -its
+    # the answers of every filament to the three inputs of every filament, at the converged state
+    _row_tangent(G, h, dE, dt, nf, n, Qt, J)
+    dqs, sol, dth = np.empty((3, nf, N)), np.empty((M, 3 * nf)), np.empty(nf * (n + 1))
+    for which in range(3):
+        for g in range(nf):
+            dq = dqs[which, g]
+            for u in range(N):
+                if which == 0:
+                    dq[u] = 0.5 * a * (Qt[u, g * (n + 1) + n] - Qt[u, g * (n + 1)]) + (cvec[u] / dt if u // n == g else 0.0)
+                elif u // n != g:
+                    dq[u] = 0.0
+                elif which == 1:
+                    dq[u] = -ym[u % n] / dt
+                else:
+                    dq[u] = k[u] * py[u]
+            for f in range(nf):
+                for i in range(1, n):
+                    sol[f * (n - 1) + i - 1, which * nf + g] = dq[f * n + i] - dq[f * n + i - 1]
     _gauss(J, sol)
     for which in range(3):
-        dq = dqs[which]
-        dth = np.zeros(n + 1)
-        if which == 0:
-            dth[0], dth[n] = -0.5 * a, 0.5 * a
-        for i in range(1, n):
-            dth[i] = sol[i - 1, which]
-        dE0, dMc, dRy = 0.0, 0.0, 0.0
-        for e in range(n):
-            v = dq[e]
-            for j in range(1, n):
-                v += Qt[e, j] * dth[j]
-            dE0 += h[e] * v
-            dMc += h[e] * 0.5 * (dth[e] + dth[e + 1])
-            dRy += pk[e] * (dth[e + 1] - dth[e]) + (h[e] * py[e] if which == 2 else 0.0)
-        sens[2 * which], sens[2 * which + 1], sens[6 + which] = dE0 / wsum, dMc / a, dRy / a
+        for g in range(nf):
+            dq = dqs[which, g]
+            for f in range(nf):
+                dth[f * (n + 1)], dth[f * (n + 1) + n] = 0.0, 0.0
+                for i in range(1, n):
+                    dth[f * (n + 1) + i] = sol[f * (n - 1) + i - 1, which * nf + g]
+            if which == 0:
+                dth[g * (n + 1)], dth[g * (n + 1) + n] = -0.5 * a, 0.5 * a
+            for f in range(nf):
+                dE0, dMc, dRy = 0.0, 0.0, 0.0
+                for e in range(n):
+                    u = f * n + e
+                    v = dq[u]
+                    for g2 in range(nf):
+                        for j in range(1, n):
+                            c = g2 * (n + 1) + j
+                            v += Qt[u, c] * dth[c]
+                    dE0 += h[e] * v
+                    dMc += h[e] * 0.5 * (dth[f * (n + 1) + e] + dth[f * (n + 1) + e + 1])
+                    dRy += pk[u] * (dth[f * (n + 1) + e + 1] - dth[f * (n + 1) + e]) + (h[e] * py[u] if (which == 2 and f == g) else 0.0)
+                sens[0, which, f, g], sens[1, which, f, g], sens[2, which, f, g] = dE0 / wsum, dMc / a, dRy / a
 
 
 @nb.njit(parallel=True, cache=True)
 def _cells(y, h, ym, Mff, cvec, a, kindex, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens):
+    """Every cell as a row of one filament (``_row_one``). sens (ne, 9): dE0/dKm, dMc/dKm, dE0/dBn, dMc/dBn,
+    dE0/dKy, dMc/dKy, dRy/dKm, dRy/dBn, dRy/dKy."""
     for e in nb.prange(len(Km)):
         c = kindex[e]
-        _cell_one(y, h, ym, Mff[c], cvec[c], a, th[e], Km[e], Ky[e], dBn[e], dt, Kc[e], Ec, nexp, A_old[e], out[e], sens[e])
+        s4 = np.empty((3, 3, 1, 1))
+        _row_one(y, h, ym, Mff[c], cvec[c], a, th[e : e + 1], Km[e : e + 1], Ky[e : e + 1], dBn[e : e + 1], dt, Kc[e : e + 1], Ec, nexp, A_old[e : e + 1], out[e : e + 1], s4)
+        for which in range(3):
+            sens[e, 2 * which], sens[e, 2 * which + 1], sens[e, 6 + which] = s4[0, which, 0, 0], s4[1, which, 0, 0], s4[2, which, 0, 0]
 
 
 class CellStates:

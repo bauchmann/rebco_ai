@@ -63,6 +63,7 @@ from ..linalg.factor import factorize, splu
 from ..linalg.gmres import fgmres
 from ..linalg.linesearch import backtrack
 from ..linalg.precond import KeptPreconditioner
+from ..linalg.runloop import RunLoop, Stops
 from ..linalg.stepctl import LTEController, bdf2_as_euler
 
 
@@ -519,27 +520,40 @@ class HeatModel:
         span = t_end - t_start
         hist = None  # (the temperatures one step back, that step's length), for the second-order step
         snaps = [(t, T.copy())]  # for the report's temperature movie: thinned as they accumulate
-        while t < t_end - 1e-12 * max(abs(span), abs(t_end)):
-            dt = min(dt, dt_max, t_end - t)
+        # The loop is ``linalg.runloop``'s, with two choices of this model's own: the step is cut to what is left
+        # ("clip": no breakpoints here, and the coupled loops that call this run decide where it ends), and a step
+        # that fails at dt_min is accepted and counted (0.122.28: measured and kept; the residual of its energy is
+        # booked, and the warning below names the count).
+        stops = Stops(t_start, t_end, rule="clip")
+        stops.tol = 1e-12 * max(abs(span), abs(t_end))
+        loop = RunLoop(stops, dt_min, "HeatModel.run", at_dt_min="accept")
+
+        def attempt(t, t1, h, land):
+            nonlocal dt
+            dt = h
             F = F_of_t(t, t + dt) if F_of_t is not None else None
             Tf = T_fixed_of_t(t + dt) if T_fixed_of_t is not None else None
             Tn, info = self.step(T, dt, F=F, qfun=qfun, fixed=fixed, T_fixed=Tf, commit=False, prev=hist if order == 2 else None)
             move = np.abs(Tn - T).max()
-            if (move > dT_max or not info["ok"]) and dt > dt_min:
-                self.stats["rejected_steps"] += 1
-                dt *= 0.5
-                continue
-            r = None
-            if ctl is not None:
-                r = ctl.ratio(dict(T=Tn), dt)
-                if r is not None and r > 1.0 and dt > dt_min:
-                    self.stats["rejected_steps"] += 1
-                    dt = ctl.retry_dt(dt, r)
-                    continue
+            return not (move > dT_max or not info["ok"]), (Tn, info, move, Tf)
+
+        def failed(t, t1, h, res):
+            nonlocal dt
+            self.stats["rejected_steps"] += 1
+            dt *= 0.5
+
+        def retry(h, ratio):
+            nonlocal dt
+            self.stats["rejected_steps"] += 1
+            dt = ctl.retry_dt(dt, ratio)
+
+        def commit(res, t0, t1, h, land, wanted, r):
+            nonlocal t, T, hist, dt, snaps
+            Tn, info, move, Tf = res
             self.commit(info["book"])
             self.stats["steps"] += 1
             self.stats["unconverged_steps"] += not info["ok"]
-            t += dt
+            t = t1
             hist, T = (T, dt), Tn
             trace["t"].append(t)
             trace["Tmax"].append(T.max())
@@ -560,6 +574,8 @@ class HeatModel:
                 dt = ctl.next_dt(dt, r)
             elif move < 0.5 * dT_max:
                 dt *= grow
+
+        loop.run(t, lambda t_, tb: min(dt, dt_max), attempt, commit, failed=failed, judge=None if ctl is None else (lambda res, h: ctl.ratio(dict(T=res[0]), dt)), retry=retry)
         self.trace = {k: np.array(v) for k, v in trace.items()}
         if self.stats["unconverged_steps"] > stats0["unconverged_steps"]:
             warnings.warn(f"heat run: {self.stats['unconverged_steps'] - stats0['unconverged_steps']} steps were accepted at dt_min "

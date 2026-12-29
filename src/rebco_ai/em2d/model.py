@@ -53,7 +53,8 @@ from ..linalg.fixedpoint import alternate
 from ..linalg.gmres import basis_size, fgmres
 from ..linalg.linesearch import backtrack
 from ..linalg.precond import KeptPreconditioner
-from ..linalg.stepctl import LTEController, bdf2_as_euler
+from ..linalg.runloop import History, RunLoop, Stops
+from ..linalg.stepctl import LTEController
 from ._assemble import newton_matrix
 
 MU0 = 4e-7 * np.pi
@@ -603,74 +604,152 @@ class Model2D:
         (A BDF2 step is this step from a combination of the last two states over a shortened interval, see
         ``linalg.stepctl.bdf2_as_euler``: then x_old, Ar_old and Aext_old, the applied potential's ``Aext_int`` in place of its value
         at t_old, are those combinations.)
-        Newton with a backtracking line search on the residual norm; the start value satisfies the group
+        Newton with a backtracking line search on the residual norm (``_newton``, the loop that ``step_net``
+        runs with a network's rows as a border); the start value satisfies the group
         currents exactly (current increments added as uniform K), so every Newton update keeps them.
         With iron: Ar_old is its reaction potential on the sheets at t_old (``iron.Ar_sheets``); the iron is
         solved at every residual evaluation and its linearization enters the Jacobian; info["iron"] is its
         state at the solution.
+        Where Kc(B) is not in the Jacobian (``jc_newton`` off) the step is solved up to ``kappa_iters`` times,
+        Kc updated in between, until it moves by less than ``kappa_tol``.
         x_guess: an extrapolated state; x_last: the last accepted state. With both, the iteration starts
         between them where the residual is smallest (``_start``); with x_guess alone, at x_guess."""
         self._no_source_only("step")
-        dt = t - t_old
-        Dx = self.Dx
-        nN = 0
-        ok = True
-        u = np.zeros(self.ng) if u0 is None else u0.copy()
         scale = max(np.max(np.abs(I_groups)) if len(I_groups) else 0.0, float(np.max(self.kc * self.h)), 1e-3)
+        x, u, _, _, info = self._newton(x_old, t_old, t, None, I_groups, None, None, None, scale, x_guess, u0, x_last, None, tol, maxit, Ar_old, Aext_old, kappa_iters, kappa_tol)
+        del info["r3"]
+        return x, u, info
+
+    def _newton(self, x_old, t_old, t, net, I, I_old, z, z_old, scale, x_guess, u0, x_last, I_last, tol, maxit, Ar_old, Aext_old, passes, kappa_tol):
+        """THE Newton loop of the model (ALGORITHMS dup. 4; one loop since 0.122.46, where ``step`` and ``step_net``
+        each had their own): field equations and group voltages, and with ``net`` the circuit network's rows as
+        a border (the free circuits' currents and the network's unknowns z are then unknowns too).
+
+        net None: ``I`` holds the GROUP currents, which are prescribed. Otherwise ``I`` (nc,) holds the circuit
+        currents, the free ones at their start value. Returns x, u, I, z, info (newton, ok, r3, iron).
+
+        What differs between the two uses, and why it is an argument and not made one:
+        - **The line search stays out while the circuit's constraints are open** (``lin_open``): it watches the
+          field equations only, and a step that closes a constraint raises the field residual on purpose.
+          Without a network the start value satisfies the group currents exactly and every update keeps them, so
+          the search is always on.
+        - **Passes over Kc** (``passes``): where Kc(B) is not in the Jacobian, ``step`` solves the step again
+          with Kc updated until it moves by less than ``kappa_tol``; ``run_circuit`` lets Kc lag by a step
+          instead (one pass), because every pass with a network costs the bordered solves again.
+        - **The scale of the convergence test** is the caller's: the group currents, or the circuit currents
+          and z, each with the sheets' largest critical current."""
+        dt = t - t_old
+        Dx, N, ng = self.Dx, self.N, self.ng
+        bordered = net is not None
+        u = np.zeros(ng) if u0 is None else u0.copy()
         jcn = self.jc_newton and self.jc_field_dep
+        none = np.zeros(0)
+        if bordered:
+            fc = list(net.free)
+            nfc = len(fc)
+            A0 = np.zeros((ng, nfc + int(net.nz)))
+            A0[:, :nfc] = -self.Wgc[:, fc]
+        else:
+            z = z_old = none
 
         iron_state = None
 
-        def res(xx, uu):
+        def res(xx, uu, II, zz):
             st = self.iron_state(xx, t, warm=iron_state) if self.iron is not None else None
             if jcn:  # Kc consistent with the current iterate
                 self.update_kc(xx, t, st)
             a, dE = self.residual(xx, x_old, dt, t, t_old, Ar_old, st, Aext_old)
-            return a + self.C.T @ uu, dE, st
+            if not bordered:
+                return a + self.C.T @ uu, self.C @ xx - II, none, None, dE, st
+            r3, jV, jI, jz = net.rows(t, dt, self.circuit_voltage(uu, II, I_old, dt), II, zz, z_old)
+            return a + self.C.T @ uu, self.C @ xx - self.Wgc @ II, r3, (jV, jI, jz), dE, st
 
         xg = x_old if x_guess is None else x_guess
         have_last = x_guess is not None and x_last is not None and bool(np.any(x_guess != x_last))
-        x, first, current = self._start(lambda xx: res(xx, u), lambda th: self._project_currents(
-            xg.copy() if not have_last or th == 1.0 else x_last + th * (xg - x_last), I_groups), have_last)  # fmt: skip
+        I_full = I
+        groups = (lambda II: self.Wgc @ II) if bordered else (lambda II: II)
+
+        def make(th):  # the fraction th of the extrapolation, of the field and of the free currents alike
+            if not have_last or th == 1.0:
+                return self._project_currents(xg.copy(), groups(I_full)), I_full
+            Ith = I_full
+            if bordered:
+                Ith = I_full.copy()
+                if I_last is not None:
+                    Ith[fc] = (np.asarray(I_last, float) + th * (I_full - I_last))[fc]
+            return self._project_currents(x_last + th * (xg - x_last), groups(Ith)), Ith
+
+        (x, I), first, current = self._start(lambda s_: res(s_[0], u, s_[1], z), make, have_last)
         if jcn and not current:
-            self.update_kc(x, t, first[2])
-        for _kit in range(1 if jcn else max(1, kappa_iters)):
-            r1, dE, iron_state = res(x, u) if first is None else first
+            self.update_kc(x, t, first[5])
+        nN = 0
+        ok = True
+        for _kit in range(1 if jcn else max(1, passes)):
+            r1, r2, r3, J3, dE, iron_state = res(x, u, I, z) if first is None else first
             first = None
             f0 = np.linalg.norm(r1)
+            if bordered:
+                # The linear constraints (group currents, circuit rows) are "open" until a full Newton step has closed
+                # them; while they are, the step is taken as it is and the line search, which watches the field
+                # equations only, stays out. Closed means to the accuracy of the linear solver.
+                slack = 10.0 * min(self.krylov["eta"], self.krylov["eta_circuit"]) if self.linear == "krylov" else 0.0
+                thr2 = max(1e-9, slack) * scale
+                # A circuit row is in ITS unit (volts for a loop, whatever the network's element writes), so "closed" is
+                # measured by what the row's residual means in current: below 1e-9 of the current scale through the row's
+                # own slope, or at the linear solver's accuracy on the residual the step started from. Until 0.122.38 the
+                # threshold was 1e-9 * scale, amperes compared with volts: with a loop of nano-ohms the rows counted as
+                # closed while the current was still 1e-6 of its scale away, the search then judged the step on a field
+                # residual at round-off (1e-23) and cut it at random, and a step failed or not by the last bit.
+                thr3 = max(slack, 1e-12) * np.max(np.abs(r3), initial=0.0)
             for _it in range(maxit):
                 UW = self.iron.linearization(iron_state) if self.iron is not None else None
                 R = self._kc_jacobian(x, t, dE, iron_state) if jcn else None
-                d = self._lin_solve(dt, dE, -np.concatenate([r1, self.C @ x - I_groups]), R, UW=UW)
-                dx, du = d[: self.N], d[self.N :]
-                if np.max(np.abs(dx)) < tol * scale:  # converged: take the (tiny) full step
-                    x = x + dx
-                    u = u + du
+                ext = None
+                if bordered:
+                    jV, jI, jz = J3
+                    ext = (A0, jV @ self.Vu, np.hstack([jI[:, fc] + jV @ self.Llump[:, fc] / dt, jz]))
+                d = self._lin_solve(dt, dE, -np.concatenate([r1, r2, r3]), R, ext, UW=UW)
+                dx, du = d[:N], d[N : N + ng]
+                dI, dz = none, none
+                small = np.max(np.abs(dx))
+                if bordered:
+                    dI = np.zeros(self.nc)
+                    dI[fc] = d[N + ng : N + ng + nfc]
+                    dz = d[N + ng + nfc :]
+                    small = max(small, np.max(np.abs(dI), initial=0.0), np.max(np.abs(dz), initial=0.0))
+                if small < tol * scale:  # converged: take the (tiny) full step
+                    x, u, z = x + dx, u + du, z + dz
+                    I = I + dI if bordered else I
                     nN += 1
-                    r1, dE, iron_state = res(x, u)
+                    r1, r2, r3, J3, dE, iron_state = res(x, u, I, z)
                     break
                 ratio = self._cap_ratio(Dx @ dx, dE, Dx @ x)
                 lam = 1.0 if ratio < 2.0 else 2.0 / ratio
+                lin_open = False
+                if bordered:
+                    row = 1e-9 * scale * np.max(np.abs(ext[2]), axis=1, initial=0.0)  # the row's residual for 1e-9 of the current scale
+                    lin_open = np.max(np.abs(r2), initial=0.0) > thr2 or bool(np.any(np.abs(r3) > np.maximum(thr3, row)))
 
                 def trial(lam):
-                    xt, ut = x + lam * dx, u + lam * du  # noqa: B023
-                    r1t, dEt, stt = res(xt, ut)
-                    return xt, ut, r1t, dEt, stt, np.linalg.norm(r1t)
+                    xt, ut, It, zt = x + lam * dx, u + lam * du, (I + lam * dI if bordered else I), z + lam * dz  # noqa: B023
+                    return xt, ut, It, zt, *res(xt, ut, It, zt)
 
-                # sufficient decrease; after 12 lengths the last one is taken whatever it gives
-                lam, (x, u, r1, dE, iron_state, f0), _ = backtrack(trial, lambda lam, v: v[5] <= (1.0 - 1e-4 * lam) * f0, lam, 12)  # noqa: B023
+                # sufficient decrease of the field residual; after 12 lengths the last one is taken whatever it gives.
+                # The search stays out while the circuit's constraints are open
+                lam, (x, u, I, z, r1, r2, r3, J3, dE, iron_state), _ = backtrack(trial, lambda lam, v: lin_open or np.linalg.norm(v[4]) <= (1.0 - 1e-4 * lam) * f0, lam, 12)  # noqa: B023
+                f0 = np.linalg.norm(r1)
                 nN += 1
             else:
                 ok = False
-            if kappa_iters <= 1 or jcn:
+            if passes <= 1 or jcn:
                 break
             ch = self.update_kc(x, t, iron_state)
             if ch < kappa_tol:
                 break
+        # the iron's own Newton did not converge, or the state is not finite: the step is redone shorter
+        ok = ok and bool(np.all(np.isfinite(x))) and (iron_state is None or iron_state["converged"])
         self.stats["newton"] += nN
-        if iron_state is not None and not iron_state["converged"]:
-            ok = False  # the iron's own Newton did not converge: the step is redone shorter
-        return x, u, dict(newton=nN, ok=ok, iron=iron_state)
+        return x, u, I, z, dict(newton=nN, ok=ok, r3=float(np.max(np.abs(r3), initial=0.0)), iron=iron_state)
 
     # ------------------------------------------------------------------------- steps with free circuits
     def circuit_voltage(self, u, I, I_old, dt):
@@ -679,20 +758,21 @@ class Model2D:
         return self.Vu @ u + self.Llump @ (np.asarray(I, float) - I_old) / dt
 
     def step_net(self, x_old, t_old, t, I_presc, net, I_old, z_old, x_guess=None, u0=None, I_guess=None,
-                 z_guess=None, tol=1e-8, maxit=60, Ar_old=None, Aext_old=None, x_last=None, I_last=None):  # fmt: skip
+                 z_guess=None, tol=1e-8, maxit=60, Ar_old=None, Aext_old=None, x_last=None, I_last=None, kappa_iters=1, kappa_tol=1e-4):  # fmt: skip
         """Implicit Euler step t_old -> t with a circuit network (``circuits``) closing the circuits in
         ``net.free``; the others carry ``I_presc`` (nc,), whose entries for the free circuits are ignored.
         ``net.nz`` extra network unknowns z; ``net.rows(t, dt, V, I, z, z_old)`` -> r (len(free) + nz,),
         dr/dV (., nc), dr/dI (., nc), dr/dz (., nz), which may be nonlinear (diodes). V are the circuit
         voltages (``circuit_voltage``). I_old (nc,), z_old (nz,): the values at t_old.
 
-        One Newton system for the field, the group voltages, the free currents and z. Kc(B) is in the Jacobian
-        when ``jc_newton`` is set; otherwise Kc stays at its last ``update_kc`` (no fixed-point loop here).
+        One Newton system for the field, the group voltages, the free currents and z (``_newton``, the loop of
+        ``step`` with the network's rows as its border). Kc(B) is in the Jacobian
+        when ``jc_newton`` is set; otherwise Kc stays at its last ``update_kc`` (kappa_iters = 1: no fixed-point
+        loop, ``run_circuit`` lets Kc lag by a step; more passes are ``step``'s rule, an option here).
         Returns x, u, I (nc,), z, V (nc,), info."""
         self._no_source_only("step_net")
-        dt = t - t_old
         fc = list(net.free)
-        nfc, nz = len(fc), int(net.nz)
+        nz = int(net.nz)
         I_old = np.asarray(I_old, float)
         I = np.array(I_presc, float)
         I[fc] = (I_old if I_guess is None else np.asarray(I_guess, float))[fc]
@@ -700,90 +780,9 @@ class Model2D:
             raise ValueError("I_presc must be finite for every circuit that the network does not close")
         z_old = np.asarray(z_old, float).reshape(nz)
         z = np.array(z_old if z_guess is None else z_guess, float).reshape(nz)
-        u = np.zeros(self.ng) if u0 is None else u0.copy()
-        Dx = self.Dx
-        N, ng = self.N, self.ng
         scale = max(np.max(np.abs(I), initial=0.0), np.max(np.abs(z), initial=0.0), float(np.max(self.kc * self.h)), 1e-3)
-        A0 = np.zeros((ng, nfc + nz))
-        A0[:, :nfc] = -self.Wgc[:, fc]
-        jcn = self.jc_newton and self.jc_field_dep
-
-        iron_state = None
-
-        def res(xx, uu, II, zz):
-            st = self.iron_state(xx, t, warm=iron_state) if self.iron is not None else None
-            if jcn:
-                self.update_kc(xx, t, st)
-            a, dE = self.residual(xx, x_old, dt, t, t_old, Ar_old, st, Aext_old)
-            r3, jV, jI, jz = net.rows(t, dt, self.circuit_voltage(uu, II, I_old, dt), II, zz, z_old)
-            return a + self.C.T @ uu, self.C @ xx - self.Wgc @ II, r3, (jV, jI, jz), dE, st
-
-        xg = x_old if x_guess is None else x_guess
-        have_last = x_guess is not None and x_last is not None and bool(np.any(x_guess != x_last))
-        I_full = I
-
-        def make(th):  # the fraction th of the extrapolation, of the field and of the free currents alike
-            if not have_last or th == 1.0:
-                return self._project_currents(xg.copy(), self.Wgc @ I_full), I_full
-            Ith = I_full.copy()
-            if I_last is not None:
-                Ith[fc] = (np.asarray(I_last, float) + th * (I_full - I_last))[fc]
-            return self._project_currents(x_last + th * (xg - x_last), self.Wgc @ Ith), Ith
-
-        (x, I), first, current = self._start(lambda s_: res(s_[0], u, s_[1], z), make, have_last)
-        if jcn and not current:
-            self.update_kc(x, t, first[5])
-        r1, r2, r3, J3, dE, iron_state = first
-        f0 = np.linalg.norm(r1)
-        # The linear constraints (group currents, circuit rows) are "open" until a full Newton step has closed
-        # them; while they are, the step is taken as it is and the line search, which watches the field
-        # equations only, stays out. Closed means to the accuracy of the linear solver.
-        slack = 10.0 * min(self.krylov["eta"], self.krylov["eta_circuit"]) if self.linear == "krylov" else 0.0
-        thr2 = max(1e-9, slack) * scale
-        # A circuit row is in ITS unit (volts for a loop, whatever the network's element writes), so "closed" is
-        # measured by what the row's residual means in current: below 1e-9 of the current scale through the row's
-        # own slope, or at the linear solver's accuracy on the residual the step started from. Until 0.122.38 the
-        # threshold was 1e-9 * scale, amperes compared with volts: with a loop of nano-ohms the rows counted as
-        # closed while the current was still 1e-6 of its scale away, the search then judged the step on a field
-        # residual at round-off (1e-23) and cut it at random, and a step failed or not by the last bit.
-        thr3 = max(slack, 1e-12) * np.max(np.abs(r3), initial=0.0)
-        nN = 0
-        ok = True
-        for _it in range(maxit):
-            UW = self.iron.linearization(iron_state) if self.iron is not None else None
-            R = self._kc_jacobian(x, t, dE, iron_state) if jcn else None
-            jV, jI, jz = J3
-            ext = (A0, jV @ self.Vu, np.hstack([jI[:, fc] + jV @ self.Llump[:, fc] / dt, jz]))
-            d = self._lin_solve(dt, dE, -np.concatenate([r1, r2, r3]), R, ext, UW=UW)
-            dx, du = d[:N], d[N : N + ng]
-            dI = np.zeros(self.nc)
-            dI[fc] = d[N + ng : N + ng + nfc]
-            dz = d[N + ng + nfc :]
-            small = max(np.max(np.abs(dx)), np.max(np.abs(dI), initial=0.0), np.max(np.abs(dz), initial=0.0))
-            if small < tol * scale:  # converged: take the (tiny) full step
-                x, u, I, z = x + dx, u + du, I + dI, z + dz
-                nN += 1
-                r1, r2, r3, J3, dE, iron_state = res(x, u, I, z)
-                break
-            ratio = self._cap_ratio(Dx @ dx, dE, Dx @ x)
-            lam = 1.0 if ratio < 2.0 else 2.0 / ratio
-            row = 1e-9 * scale * np.max(np.abs(ext[2]), axis=1, initial=0.0)  # the row's residual for 1e-9 of the current scale
-            lin_open = np.max(np.abs(r2), initial=0.0) > thr2 or bool(np.any(np.abs(r3) > np.maximum(thr3, row)))
-
-            def trial(lam):
-                xt, ut, It, zt = x + lam * dx, u + lam * du, I + lam * dI, z + lam * dz  # noqa: B023
-                return xt, ut, It, zt, *res(xt, ut, It, zt)
-
-            # the search watches the field equations only: it stays out while the circuit's constraints are open
-            lam, (x, u, I, z, r1, r2, r3, J3, dE, iron_state), _ = backtrack(trial, lambda lam, v: lin_open or np.linalg.norm(v[4]) <= (1.0 - 1e-4 * lam) * f0, lam, 12)  # noqa: B023
-            f0 = np.linalg.norm(r1)
-            nN += 1
-        else:
-            ok = False
-        ok = ok and bool(np.all(np.isfinite(x))) and (iron_state is None or iron_state["converged"])
-        self.stats["newton"] += nN
-        V = self.circuit_voltage(u, I, I_old, dt)
-        return x, u, I, z, V, dict(newton=nN, ok=ok, r3=float(np.max(np.abs(r3), initial=0.0)), iron=iron_state)
+        x, u, I, z, info = self._newton(x_old, t_old, t, net, I, I_old, z, z_old, scale, x_guess, u0, x_last, I_last, tol, maxit, Ar_old, Aext_old, kappa_iters, kappa_tol)
+        return x, u, I, z, self.circuit_voltage(u, I, I_old, t - t_old), info
 
     def step_circ(self, x_old, t_old, t, I_presc, free, I_old, x_guess=None, u0=None, I_guess=None, tol=1e-8, maxit=60, Ar_old=None):
         """``step_net`` for independent circuit rows: free = {c: (alpha, beta, gamma)} with
@@ -1386,10 +1385,8 @@ class Model2D:
             raise ValueError("scheme must be 'euler' or 'bdf2'")
         bdf = scheme == "bdf2"
         self.scheme = scheme
-        bps = sorted(set([t_start, t_end] + [b for b in breakpoints if t_start < b < t_end]
-                         + ([r for r in record if t_start < r < t_end] if record is not None else [])))  # fmt: skip
-        rec_set = set(np.round(record, 9)) if record is not None else set()
-        corner_set = set(np.round([b for b in breakpoints if t_start < b < t_end], 9))
+        stops = Stops(t_start, t_end, breakpoints, record)
+        bps = stops.times
         x = np.zeros(self.N) if x0 is None else x0.copy()
         t = t_start
         Ig = self.group_currents(currents(t))
@@ -1415,7 +1412,6 @@ class Model2D:
         P_prev = float((self.hw * _E0 * _K0).sum())
         self._heat_prev = (self.hw * _E0 * _K0, None)
         Ar_prev = None
-        bdf_ok = False  # two states of one smooth stretch are there
         out = []
         u = np.zeros(self.ng)
         trace = dict(t=[t], I=[np.asarray(currents(t), float).copy()], Q=[0.0], Qtr=[0.0], W=[self.energy(x)])
@@ -1436,38 +1432,34 @@ class Model2D:
             if on_record is not None:
                 on_record(r)
 
-        if record is None or t_start in rec_set or record_all:
+        if record is None or stops.is_record(t_start) or record_all:
             rec()
         dt = dt_plateau[0]
-        nsteps = 0
         nnewt = 0
-        nrej = 0
         ctl = None
         if lte is not None:
             lte = dict(lte) if isinstance(lte, dict) else dict(rtol=float(lte))
             Iscale = max([float(np.max(np.abs(np.asarray(currents(b))))) for b in bps] + [1e-9])
             ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=lte.get("atol", 1e-4 * Iscale)), dt_min=dt_min, dt_max=dt_max, order=2 if bdf else 1, estimate=lte.get("estimate", "lte"), scale=lte.get("scale", "state"))
-            corners = set(np.round([b for b in breakpoints if t_start < b < t_end], 9))
             restart = lambda t_, tb_: min(dt_max, lte.get("dt_restart", 1e-3 * (tb_ - t_)))
             ctl.start(dict(x=x))
             dt_lte = restart(t, bps[1])
-            r_lte = None
         if report is not None:
             self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), dt_max=dt_max, dI_max=dI_max, dt_corner="a twentieth of the nominal step" if bdf and dt_corner is None else dt_corner,
                                            dt_min=dt_min, dt_plateau=list(dt_plateau), kappa_iters=kappa_iters, lte=lte,
                                            record=None if record is None else list(record), record_all=record_all))  # fmt: skip
         x_prev = None
-        dt_prev = None
+        hist = History(bdf)  # the last step and whether two states of one smooth stretch are there
         dt_cap = np.inf  # lowered after a rejected step, relaxed afterwards
         explicit_corner = dt_corner is not None and dt_corner is not False
         dt_floor = min(dt_plateau[0], dt_corner) if explicit_corner else dt_plateau[0]  # lower bound of a plateau's step
         dt_nominal, dt_regrow = dt_max, None
         t_last_print = time.time()
         t_last_ckpt = time.time()
-        ib = 1
-        while t < t_end - 1e-12 * max(1.0, abs(t_end)):
-            tb = bps[ib]
-            # proposed step
+        loop = RunLoop(stops, dt_min, "Model2D.run")
+
+        def propose(t, tb):
+            nonlocal dt, dt_nominal
             I0 = np.asarray(currents(t))
             I1 = np.asarray(currents(tb))
             if ctl is not None:
@@ -1482,54 +1474,46 @@ class Model2D:
                 dt = min(dt_max, max(dt, dt_floor))
                 dt_nominal = dt_max
             dt = min(dt, dt_cap)
-            dt_wanted = dt
-            nrem = (tb - t) / dt
-            land = False
-            if nrem <= 1.0 + 1e-9:
-                dt = tb - t
-                land = True
-            elif nrem < 2.0:
-                dt = 0.5 * (tb - t)
-            t1 = tb if land else t + dt
+            return dt
+
+        def attempt(t, t1, h, land):
+            nonlocal dt, nnewt
+            dt = h
             Ig1 = self.group_currents(currents(t1))
-            guess = None
-            if x_prev is not None:
-                guess = x + (x - x_prev) * min(dt / dt_prev, 2.0)
+            f = hist.factor(dt)
+            guess = None if f is None else x + (x - x_prev) * f
             kc_save = self.kc.copy()
             xo, to, Aro, Aeo = x, t, Ar, None
-            if bdf and bdf_ok and dt <= 2.0 * dt_prev * (1.0 + 1e-12):
-                c1, c2, a0 = bdf2_as_euler(dt, dt_prev)
+            c = hist.bdf2(dt)
+            if c is not None:
+                c1, c2, a0 = c
                 xo, to = c1 * x + c2 * x_prev, t1 - dt / a0
                 Aro = None if Ar is None else c1 * Ar + c2 * Ar_prev
-                Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - dt_prev)
-            do_step = lambda: self.step(xo, to, t1, Ig1, kappa_iters=kappa_iters, x_guess=x if guess is None else guess, u0=u, Ar_old=Aro, Aext_old=Aeo, x_last=x)  # noqa: B023
+                Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - hist.dt)
+            do_step = lambda: self.step(xo, to, t1, Ig1, kappa_iters=kappa_iters, x_guess=x if guess is None else guess, u0=u, Ar_old=Aro, Aext_old=Aeo, x_last=x)
             (xn, un, info), th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1, trapezoid=bdf)
             nnewt += info["newton"]
-            if not (info["ok"] and th_ok) and dt > dt_min:
-                self.kc = kc_save
-                if thermal is not None:
-                    self._thermal_reject(thermal, x, t)
-                nrej += 1
-                dt_cap = 0.5 * dt
-                dt = dt_cap
-                if verbose:
-                    print(f"  step {t:.6g} -> {t1:.6g} rejected ({info['newton']} Newton), dt -> {dt_cap:.3g}", flush=True)
-                continue
-            if not (info["ok"] and th_ok):
-                # Until 0.122.8 this step was ACCEPTED, without a count or a warning, where `run_circuit` and
-                # `Model3D.run` raise: a state that Newton did not find went into the records as if it had.
-                err = RuntimeError(f"Model2D.run: the step collapsed at t = {t:.6g} s (Newton fails down to dt = {dt:.3g} s); the last good state is in the exception's .state")
-                err.state = dict(t=t, x=x.copy())
-                raise err
-            if ctl is not None:
-                r_lte = ctl.ratio(dict(x=xn), t1 - t)
-                if r_lte is not None and r_lte > 1.0 and t1 - t > dt_min:
-                    self.kc = kc_save
-                    if thermal is not None:
-                        self._thermal_reject(thermal, x, t)
-                    nrej += 1
-                    dt_lte = ctl.retry_dt(t1 - t, r_lte)
-                    continue
+            return bool(info["ok"] and th_ok), (xn, un, info, Ig1, kc_save)
+
+        def undo(res):
+            self.kc = res[4]
+            if thermal is not None:
+                self._thermal_reject(thermal, x, t)
+
+        def failed(t, t1, h, res):
+            nonlocal dt, dt_cap
+            dt_cap = 0.5 * h
+            dt = dt_cap
+            if verbose:
+                print(f"  step {t:.6g} -> {t1:.6g} rejected ({res[2]['newton']} Newton), dt -> {dt_cap:.3g}", flush=True)
+
+        def retry(h, ratio):
+            nonlocal dt_lte
+            dt_lte = ctl.retry_dt(h, ratio)
+
+        def commit(res, t0, t1, h, land, dt_wanted, r_lte):
+            nonlocal x, u, t, x_prev, Ar, Ar_prev, dt, dt_cap, dt_lte, dt_regrow, dt_floor, src_prev, P_prev, Q, Qel, Qtr, Wsrc, Wsrctr, Dnum, Wext, t_last_print, t_last_ckpt
+            xn, un, info, Ig1, _ = res
             dt_cap = dt_cap * 2.0 if np.isfinite(dt_cap) else dt_cap
             # loss and source work (implicit Euler: end-of-step values)
             K = self.Dx @ xn
@@ -1553,29 +1537,28 @@ class Model2D:
                 Ar_prev, Ar = Ar, Ar_new
             if bdf:
                 Dnum = float("nan")  # the identity it closes is implicit Euler's
-            x_prev, dt_prev = x, dt
+            x_prev = x
+            hist.accepted(dt)
             x, u, t = xn, un, t1
-            bdf_ok = True
-            at_corner = land and round(t, 9) in corner_set
+            at_corner = land and stops.is_corner(t)
             if at_corner:  # the excitation's derivative jumps: the next step starts afresh
-                bdf_ok, src_prev = False, None
+                hist.corner()
+                src_prev = None
             if thermal is not None:
                 thermal.commit()
                 self._heat_prev = self._heat_last
                 self.T = thermal.T_elem.copy()
                 trace["Tmax"].append(float(self.T.max()))
                 trace["Tmean"].append(float(np.average(self.T, weights=self.hw)))
-            nsteps += 1
-            if land:
-                ib += 1
+            nsteps = loop.nsteps
             if ctl is not None:
                 ctl.accept(dict(x=x), dt)
-                if land and round(t, 9) in corners and ib < len(bps):
+                if at_corner and not stops.done:
                     ctl.reset(dict(x=x))
-                    dt_lte = restart(t, bps[ib])
+                    dt_lte = restart(t, stops.next)
                 else:
                     dt_lte = ctl.next_dt(dt, r_lte, dt_wanted if dt < dt_wanted else None)
-            if record_all or round(t, 9) in rec_set:
+            if record_all or stops.is_record(t):
                 rec()
             trace["t"].append(t)
             trace["I"].append(np.asarray(currents(t), float).copy())
@@ -1589,13 +1572,12 @@ class Model2D:
                 print(f"  t = {t:.6g} s, I = {np.asarray(currents(t))}, {nsteps} steps, {nnewt} Newton, {time.time() - tw:.0f} s", flush=True)
             if report is not None and time.time() - t_last_ckpt > 120.0:  # a killed run leaves its report
                 t_last_ckpt = time.time()
-                self.report_results(report, trace, x, u, nsteps, nrej, stats0, partial=True)
+                self.report_results(report, trace, x, u, nsteps, loop.nrej, stats0, partial=True)
                 report.checkpoint()
             if thermal is not None and thermal.T_stop is not None and trace["Tmax"][-1] >= thermal.T_stop:
-                if not (record_all or round(t, 9) in rec_set):
+                if not (record_all or stops.is_record(t)):
                     rec()
-                self.stopped = dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
-                break
+                return dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
             # plateau growth
             if ctl is None and (dI_max is None or np.max(np.abs(np.asarray(currents(min(t + 1e-6, t_end))) - np.asarray(currents(t)))) < 1e-12):
                 if dt_regrow is not None and dt < dt_regrow:
@@ -1613,6 +1595,14 @@ class Model2D:
                     dt_regrow = dt if dt_regrow is None else max(dt_regrow, dt)
                     dt = dt_nominal / 20.0
                     dt_floor = min(dt_floor, dt)
+            return None
+
+        # Until 0.122.8 a step that failed at dt_min was ACCEPTED here, without a count or a warning: a state that
+        # Newton did not find went into the records as if it had. The loop raises, with the last good state.
+        loop.run(t, propose, attempt, commit, undo=undo, failed=failed, judge=None if ctl is None else (lambda res, h: ctl.ratio(dict(x=res[0]), h)), retry=retry,
+                 state=lambda: dict(t=t, x=x.copy()))  # fmt: skip
+        self.stopped = loop.stopped
+        nsteps, nrej = loop.nsteps, loop.nrej
         if verbose:
             print(f"  run {t_start:g} -> {t_end:g} s: {nsteps} steps, {nnewt} Newton, {nrej} rejected, {time.time() - tw:.1f} s"
                   + (" (error-driven steps)" if ctl is not None else ""), flush=True)  # fmt: skip
@@ -1744,10 +1734,7 @@ class Model2D:
         bdf = scheme == "bdf2"
         self.scheme = scheme
         events = dict(events or {})
-        hard = sorted(set([b for b in breakpoints if t_start < b < t_end] + [b for b in events if t_start < b < t_end]))
-        bps = sorted(set([t_start, t_end, *hard] + ([r for r in record if t_start < r < t_end] if record is not None else [])))
-        hard_set = set(np.round(hard, 9))
-        rec_set = set(np.round(record, 9)) if record is not None else set()
+        stops = Stops(t_start, t_end, breakpoints, record, hard=[*breakpoints, *events])  # events restart the step like breakpoints
         ev = {round(float(k), 9): f for k, f in events.items()}
         mult = float(getattr(net, "mult", 1))
         fc = list(net.free)
@@ -1811,7 +1798,7 @@ class Model2D:
             if on_record is not None:
                 on_record(r)
 
-        if record is None or round(t_start, 9) in rec_set or record_all:
+        if record is None or stops.is_record(t_start) or record_all:
             rec()
         cap = dt_max if callable(dt_max) else (lambda t_: dt_max)
         ctl = None
@@ -1821,7 +1808,6 @@ class Model2D:
             a = lte.get("atol", 1e-4 * Iscale)
             ctl = LTEController(rtol=lte.get("rtol", 1e-3), atol=dict(x=a, I=a), dt_min=dt_min, dt_max=np.inf, order=2 if bdf else 1, estimate=lte.get("estimate", "lte"), scale=lte.get("scale", "state"))
             ctl.start(dict(x=x, I=I))
-            r_lte = None
         if report is not None:
             self.report_setup(report, dict(scheme=scheme, t_start=t_start, t_end=t_end, breakpoints=list(breakpoints), events=sorted(events), dt0=dt0,
                                            dt_max=None if callable(dt_max) else dt_max, growth=growth, dt_min=dt_min, lte=lte,
@@ -1829,26 +1815,28 @@ class Model2D:
             report.add_inputs(dict(type=type(net).__name__, free_circuits=len(fc), unknowns_z=int(net.nz), mult=mult,
                                    **(net.describe() if hasattr(net, "describe") else {})), group="circuit network")  # fmt: skip
         dt = dt0
-        x_prev = I_prev = z_prev = dt_prev = None
-        nsteps = nnewt = nrej = 0
+        x_prev = I_prev = z_prev = None
+        hist = History(bdf)
+        nnewt = 0
         t_last_ckpt = time.time()
-        ib = 1
-        while t < t_end - 1e-12 * max(1.0, abs(t_end)):
-            tb = bps[ib]
-            dt_try = min(dt, float(cap(t)))
-            nrem = (tb - t) / dt_try
-            land = nrem <= 1.0 + 1e-9
-            t1 = tb if land else (t + 0.5 * (tb - t) if nrem < 2.0 else t + dt_try)
+        loop = RunLoop(stops, dt_min, "run_circuit")
+
+        def propose(t, tb):
+            return min(dt, float(cap(t)))
+
+        def attempt(t, t1, _, land):
+            nonlocal nnewt
             h = t1 - t
             Ip = cur(t1)
             xg, Ig = x, I
-            if x_prev is not None:
-                f = min(h / dt_prev, 2.0)
+            f = hist.factor(h)
+            if f is not None:
                 xg, Ig = x + (x - x_prev) * f, I + (I - I_prev) * f
             kc_save = self.kc.copy()
             xo, Io, zo, to, Aro, Aeo = x, I, z, t, Ar, None
-            if bdf and x_prev is not None and z_prev is not None and h <= 2.0 * dt_prev * (1.0 + 1e-12):
-                c1, c2, a0 = bdf2_as_euler(h, dt_prev)
+            c = hist.bdf2(h) if z_prev is not None else None
+            if c is not None:
+                c1, c2, a0 = c
                 xo, Io, to = c1 * x + c2 * x_prev, c1 * I + c2 * I_prev, t1 - h / a0
                 # The network's own history, combined like the currents': its capacitors and inductors then take
                 # the same BDF2 step. Until 0.122.24 the network was handed z of the last step with the BDF2
@@ -1856,32 +1844,32 @@ class Model2D:
                 # capacitor or an inductor of the network acted as 1.5 times its value (ALGORITHMS dup. 34).
                 zo = c1 * z + c2 * z_prev
                 Aro = None if Ar is None else c1 * Ar + c2 * Ar_prev
-                Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - dt_prev)
-            do_step = lambda: self.step_net(xo, to, t1, Ip, net, Io, zo, x_guess=xg, u0=u, I_guess=Ig, z_guess=z, Ar_old=Aro, Aext_old=Aeo, x_last=x, I_last=I)  # noqa: B023
-            net_heat = lambda res: self.network_heat(net, t1, res[2], res[3])  # noqa: B023
-            (xn, un, In, zn, Vn, info), th_ok = ((do_step(), True) if thermal is None
-                                                 else self._coupled(thermal, do_step, x, t, t1, net_heat, trapezoid=bdf))  # fmt: skip
-            nnewt += info["newton"]
-            if not (info["ok"] and th_ok):
-                self.kc = kc_save
-                if thermal is not None:
-                    self._thermal_reject(thermal, x, t)
-                nrej += 1
-                dt = 0.5 * h
-                if dt < dt_min:
-                    raise RuntimeError(f"run_circuit: the step collapsed at t = {t:.6g} s (Newton fails down to dt = {dt:.3g} s)")
-                if verbose:
-                    print(f"  step {t:.6g} -> {t1:.6g} rejected ({info['newton']} Newton), dt -> {dt:.3g}", flush=True)
-                continue
-            if ctl is not None:
-                r_lte = ctl.ratio(dict(x=xn, I=In), h)
-                if r_lte is not None and r_lte > 1.0 and h > dt_min:
-                    self.kc = kc_save
-                    if thermal is not None:
-                        self._thermal_reject(thermal, x, t)
-                    nrej += 1
-                    dt = ctl.retry_dt(h, r_lte)
-                    continue
+                Aeo = c1 * self.Aext_int(t) + c2 * self.Aext_int(t - hist.dt)
+            do_step = lambda: self.step_net(xo, to, t1, Ip, net, Io, zo, x_guess=xg, u0=u, I_guess=Ig, z_guess=z, Ar_old=Aro, Aext_old=Aeo, x_last=x, I_last=I)
+            net_heat = lambda res: self.network_heat(net, t1, res[2], res[3])
+            res, th_ok = (do_step(), True) if thermal is None else self._coupled(thermal, do_step, x, t, t1, net_heat, trapezoid=bdf)
+            nnewt += res[5]["newton"]
+            return bool(res[5]["ok"] and th_ok), (res, kc_save)
+
+        def undo(res):
+            self.kc = res[1]
+            if thermal is not None:
+                self._thermal_reject(thermal, x, t)
+
+        def failed(t, t1, _, res):
+            nonlocal dt
+            dt = 0.5 * (t1 - t)
+            if verbose:
+                print(f"  step {t:.6g} -> {t1:.6g} rejected ({res[0][5]['newton']} Newton), dt -> {dt:.3g}", flush=True)
+
+        def retry(h, ratio):
+            nonlocal dt
+            dt = ctl.retry_dt(h, ratio)
+
+        def commit(res, t0, t1, _, land, dt_try, r_lte):
+            nonlocal x, u, I, z, V, t, P_prev, x_prev, I_prev, z_prev, Ar, Ar_prev, dt, src_prev, Q, Qtr, Wsrc, Wsrctr, Dnum, t_last_ckpt
+            xn, un, In, zn, Vn, info = res[0]
+            h = t1 - t
             if self.iron is not None:
                 self.iron.state = info["iron"]
                 Ar_prev, Ar = Ar, self.iron.Ar_sheets(info["iron"])
@@ -1902,7 +1890,8 @@ class Model2D:
                 Dnum = float("nan")  # the identity it closes is implicit Euler's
             # a z of all zeros is the network's START (its elements have their initial values, which z does not hold):
             # no history to combine, so the step after it is an Euler step as well
-            x_prev, I_prev, z_prev, dt_prev = x, I, (z if np.any(z) or not net.nz else None), h
+            x_prev, I_prev, z_prev = x, I, (z if np.any(z) or not net.nz else None)
+            hist.accepted(h)
             x, u, I, z, V, t, P_prev = xn, un, In, zn, Vn, t1, P
             if thermal is not None:
                 thermal.commit()
@@ -1910,10 +1899,8 @@ class Model2D:
                 self._set_temperature(thermal.T_elem.copy())
                 trace["Tmax"].append(float(self.T.max()))
                 trace["Tmean"].append(float(np.average(self.T, weights=self.hw)))
-            nsteps += 1
             restart = False
             if land:
-                ib += 1
                 key = round(t, 9)
                 if key in ev:
                     st = dict(x=x, u=u, I=I, z=z, V=V, t=t)
@@ -1927,10 +1914,12 @@ class Model2D:
                     for k in P_prev:
                         if k != "sheets":
                             Enet.setdefault(k, 0.0)
-                restart = key in hard_set
+                restart = stops.is_corner(t)
             if restart:
+                # no extrapolated start value either: a switch may have opened, and the currents' rate with it
                 dt = dt0
-                x_prev = I_prev = z_prev = dt_prev = src_prev = None
+                x_prev = I_prev = z_prev = src_prev = None
+                hist.corner(forget=True)
                 if ctl is not None:
                     ctl.reset(dict(x=x, I=I))
             elif ctl is not None:
@@ -1938,7 +1927,7 @@ class Model2D:
                 dt = ctl.next_dt(h, r_lte, dt_try if h < dt_try else None)
             else:
                 dt = dt_try * growth  # also after a step cut short to land: the proposal is what grows
-            if record_all or round(t, 9) in rec_set:
+            if record_all or stops.is_record(t):
                 rec()
             for k, v in (("t", t), ("dt", h), ("I", I.copy()), ("V", V.copy()), ("z", z.copy()), ("Q", Q), ("Qtr", Qtr),
                          ("Wsrc", Wsrc), ("Wsrctr", Wsrctr), ("Dnum", Dnum), ("W", mult * self.energy_circuits(x, I)), ("P", dict(P_prev))):  # fmt: skip
@@ -1949,14 +1938,19 @@ class Model2D:
             if callback is not None:
                 callback(self, dict(x=x, u=u, I=I, z=z, V=V, t=t))
             if thermal is not None and thermal.T_stop is not None and trace["Tmax"][-1] >= thermal.T_stop:
-                if not (record_all or round(t, 9) in rec_set):
+                if not (record_all or stops.is_record(t)):
                     rec()
-                self.stopped = dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
-                break
+                return dict(t=t, reason=f"an element reached T_stop = {thermal.T_stop:g} K")
             if report is not None and time.time() - t_last_ckpt > 120.0:
                 t_last_ckpt = time.time()
-                self.report_circuit_results(report, net, trace, x, nsteps, nrej, stats0, partial=True)
+                self.report_circuit_results(report, net, trace, x, loop.nsteps, loop.nrej, stats0, partial=True)
                 report.checkpoint()
+            return None
+
+        loop.run(t, propose, attempt, commit, undo=undo, failed=failed, judge=None if ctl is None else (lambda res, h: ctl.ratio(dict(x=res[0][0], I=res[0][2]), h)), retry=retry,
+                 state=lambda: dict(t=t, x=x.copy(), u=u.copy(), I=I.copy(), z=z.copy(), V=V.copy()))  # fmt: skip
+        self.stopped = loop.stopped
+        nsteps, nrej = loop.nsteps, loop.nrej
         if verbose:
             print(f"  run_circuit {t_start:g} -> {t_end:g} s: {nsteps} steps, {nnewt} Newton, {nrej} rejected, {time.time() - tw:.1f} s", flush=True)
         self.nsteps, self.nrej = nsteps, nrej

@@ -4,6 +4,51 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.46 (one run loop, one Newton loop in 2D; magnets of several kinds of coil; why `rows=` needs twice the iterations)
+
+**Coils (`COILS.md`), new:**
+- **Two coils with turn-to-turn contacts in one magnet.** In series they are one ladder of all turns;
+  `Magnet(..., circuit="separate")` gives a ladder per coil on its own terminal (`circuits.Ladders`). Still
+  refused: a coil with contacts beside an insulated one, and a `circuits.Network` on top of ladders.
+- **Tape coils and round-strand coils in one magnet, one way.** `Magnet.model(sources={supply: t -> A})` is the
+  tape coils' model with the strand coils as applied field (in the equations, at the yoke and in Kc(B)).
+  The other way is refused: `Magnet.dynamics()` of such a magnet, because the strand model takes no applied field.
+- **A magnet of 3D windings**: `Magnet(windings, ...)` returns one `Model3D` with the terminals named
+  "coil: terminal". **A yoke round a winding that carries a transport current is refused**: `Model3D(iron=)`
+  cannot hold contacts or electrodes. Iron works round windings without terminals, in an applied field.
+  Not tested: `images=` and `compress=` passed through such a magnet.
+- **A stack of tapes along a winding's path**: `Winding(path, Stack(tape, N, d, contact=), contact=)`. Cables
+  whose tapes change places (Roebel, T2, helical) are refused there. A stack along a `Racetrack` is tested for
+  its geometry only.
+- **Heat across the narrow edges of turns in 2D**: `CrossSection.heat(edges=)`, a conductance between the end
+  nodes of the lines that meet. The edge layer's heat capacity is not in it.
+
+**Striated sheets with `rows=`: why GMRES needs twice the iterations, found; nothing changes in a run.** The
+preconditioner keeps the gain a row has from its filaments screening each other and leaves out the dense term
+that answers that gain between neighbouring tapes; on a cable its matrix is then not positive definite, which
+the share of the 2D potential (0.119.1) repairs at the price of the iterations. `ss.pc_potential = "clip"` is an
+experimental alternative: 48 against 55 and 44 against 51 GMRES per system on plateaus of six and ten helical
+layers, but on the ten layers the first step of the run took 19 Newton iterations against 3. Keep the default
+unless your run is mostly plateaus, and compare the counts if you try it.
+
+**Solvers:**
+
+- **The time loops of `Model2D.run`, `run_circuit`, `Model3D.run` and `HeatModel.run` are one loop now.** Every run
+  of the unit tests takes the same steps and gives the same numbers as before, to the last bit. Two things differ
+  where a run breaks down:
+  - `run_circuit` and `Model3D.run` try a failed step once more often before they give up (a step is redone at
+    half its length as long as it was longer than `dt_min`; before, they stopped when the half would be shorter).
+  - When Newton fails down to `dt_min`, all three raise `rebco_ai.linalg.runloop.Collapsed` (a `RuntimeError`, so
+    code that caught that still does) with the last good state in `.state`. `Model2D.run` did so already.
+- **Striated sheets with single cells (`FilamentCell`, no `rows=`): results move by about 1e-12**, and the cells
+  take 0.1 % more iterations. A cell is now solved by the code that solves a row of filaments; its convergence
+  test is up to a factor 1.4 sharper.
+- **`VolumeModel`: after a linear solve that fails, GMRES goes on once from where it stopped** (as the other models
+  do) before the step is taken as inexact, counted in `stats["gmres_failures"]` and warned about. A run in which
+  no solve fails is unchanged. The warning now reads "in 2 x 200 iterations".
+- New, for measurements: `Model2D.step_net(kappa_iters=)` and `VolumeInductance(pc_rule=)`. The defaults are what
+  the code did before; `pc_rule="pair"` is measurably worse and is there to show it.
+
 ## 0.122.45 (solver options from the reorganisation; no result changes)
 
 - **New option: `Model3D.kc_jacobian = True`** puts the dependence of Kc on the conductor's own field into the
@@ -954,7 +999,7 @@ every pair):
 The plateau of steps of 1 s took 127 s against 804 s. On the doubling plateau a BDF2 step took 21 to 23 s against 33
 to 48 s; the whole of it was not timed on a quiet machine. On the ramp nothing changes (the same counts).
 
-**What is NOT repaired: with `rows=` GMRES needs about twice the iterations of single cells on a plateau** (45 per
+**What is NOT repaired (the cause was found in 0.122.46, see there): with `rows=` GMRES needs about twice the iterations of single cells on a plateau** (45 per
 Newton system against 25 on the coarse cable), and WHY the matrix loses definiteness is not known. What was measured,
 on two to six layers of the same cable:
 - near inductance minus the rows' 2D potential is negative by itself (-5e-7 against +9e-10 on two layers), and the

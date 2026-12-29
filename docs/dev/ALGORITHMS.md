@@ -139,7 +139,7 @@ code; the five scipy calls check the true residual afterwards, three of them pas
 | R4 | factorisation of the shifted near field + law tangent (`pc="near"`, default; `pc_factor`) | L6 | (dt moved by 30 % or iterations above max(15, 1.6 x when new)) AND the extra iterations have cost a factorisation (`patience`); a failure | "with a volume conductor a factorisation costs as much as hundreds of iterations, with sheets alone a few" |
 | R5 | hierarchical factorisation (`pc="hlu"`) | L6, asked for, sheets only | as R4 with any drift counted | — |
 | R6 | an earlier dense LU | L5 above 1500 unknowns | GMRES failed or needed more than 10 iterations. No rule on dt, no count when new | "seven times faster at 3100" |
-| R7 | near field + symmetric part of the law tangent, identity on the cells' field; with `rows=` a share of the rows' 2D potential left in to keep it positive definite | L9 | dt moved by 20 %; iterations above max(60, 1.6 x when new); a failure (then GMRES goes on once from its residual) | 0.119.1: with 60 alone, "104 of them in 140 steps". Why the matrix loses definiteness is not known |
+| R7 | near field + symmetric part of the law tangent, identity on the cells' field; with `rows=` a share of the rows' 2D potential left in to keep it positive definite | L9 | dt moved by 20 %; iterations above max(60, 1.6 x when new); a failure (then GMRES goes on once from its residual) | 0.119.1: with 60 alone, "104 of them in 140 steps". Why the matrix loses definiteness (found in 0.122.46, section 10): it is the Jacobian's block less the 3D flux of the moments the rows answer the macro currents with (dense). Where the rows are inductive their tangent less the potential is negative (the row's screening gain, to -1.16 mu0 / 2 pi per metre on five filaments) and that flux is what answers it between tapes: without it the matrix is below zero on modes with opposite currents in neighbouring tapes (24 of 2339 on six helical layers). Not the truncation of the near field. `pc_potential="clip"` takes the gain out station by station instead: 12 to 15 % fewer GMRES on a plateau, 19 Newton iterations against 3 on one first step; not the default |
 | R8 | factorisation of the symmetric part of the heat Jacobian | L20 | (dt, number of free nodes) changed; more than 25 iterations; a stale one failed (once); a new one failed: exact Jacobian | "the symmetric part is no preconditioner here" for the last case |
 | R9 | factorisation of R + c L_near (shifted kernel, `pc_factor` 0.25) | L15 | c moved by more than a factor 3. No rule on iterations, a failure only warns | "19 factorisations against 7 with 3, for 2 % more iterations" |
 | R10 | real factorisation of R + w L_near (L16); complex factorisation of i w M_near + A0 (L18) | per frequency, not kept | — | none stated for the difference |
@@ -191,15 +191,15 @@ ones marked (result) can move a number and need the reference tests.
 
 | # | Duplicate | Members | Proposal |
 |---|---|---|---|
-| D1 | The run loop: proposal, landing, extrapolation, BDF2 composition, reject and halve, the error-driven branch, the books | `Model2D.run`, `Model2D.run_circuit`, `Model3D.run` (and, smaller, `HeatModel.run`, `StriatedSheet.run`/`relax`) | share: one stepping driver in `linalg/` that the models give a step function and their books. The differences in S7 (accept or raise at the smallest step) and in whether the extrapolation is dropped at a corner are to be DECIDED, not carried over (result) |
+| D1 | DONE in 0.122.46 (section 10) for the four loops that can fail a step. The run loop: proposal, landing, extrapolation, BDF2 composition, reject and halve, the error-driven branch, the books | `Model2D.run`, `Model2D.run_circuit`, `Model3D.run` (and, smaller, `HeatModel.run`, `StriatedSheet.run`/`relax`) | share: one stepping driver in `linalg/` that the models give a step function and their books. The differences in S7 (accept or raise at the smallest step) and in whether the extrapolation is dropped at a corner are to be DECIDED, not carried over (result) |
 | D2 | PART DONE in 0.122.9 (section 10): the striated sheet steps with the variable-step BDF2; the volume keeps its own form of the same coefficients, because it differences the flux and not the state. BDF2 | T2 (variable step), T3 (equal steps only), T4 (own coefficients) | extend T2 to `StriatedSheet` and `VolumeModel`: the sheet then keeps second order through a change of dt, which it loses today (result). BDF3 stays where it is, the volume's only |
 | D3 | DONE in 0.122.9 (section 10): the volume's rule is an option of `LTEController` and stays its setting, by measurement. Error-driven step control | S5 (`LTEController`) and S6 (inline in `VolumeModel.run`) | extend `LTEController` by the volume's norm (largest state of the run) and by order 3, then remove S6 (result: different constants, 2/7 against 1/6) |
-| D4 | The sheet Newton loop | N1 and N2 in 2D; N3, N4, N5 in 3D | share the loop within each model (the border as an option); give the 3D network the primal-dual path (ROADMAP N9). 2D against 3D: keep for now, the unknowns differ |
+| D4 | 2D DONE in 0.122.46 (section 10); 3D open. The sheet Newton loop | N1 and N2 in 2D; N3, N4, N5 in 3D | share the loop within each model (the border as an option); give the 3D network the primal-dual path (ROADMAP N9). 2D against 3D: keep for now, the unknowns differ |
 | D5 | MEASURED in 0.122.10 (section 10): the same Newton iterations on all 25 quench tests; both rules are a switch (`cut_rule`) in both models, no default changed. The cut of a Newton update against Kc, on a law with a parallel conductance | `Model2D._cap_ratio` measures the superconductor's share 1 - g dE/dK of the update (0.119.2); `Model3D._update_size` measures the update against max(Kc, the current carried) and leaves out elements whose Kc is below 1e-3 of the model's largest (0.37.0, 0.40.0); cells and rows cut against the largest Kc | two rules for ONE problem, and the 2D one was written in 0.119.2 without looking at the 3D one, which D59 asks for. Share one rule: measure both on the 2D quench case and on a 3D quench reference, keep one (result) |
 | D6 | Kc(B) | K1 with its Jacobian term (2D), K2 without (3D), K3 in three places, K4 | extend K2 by the Jacobian term or record why not; `StriatedSheet` takes Kc inside Newton and loses its passes (result) |
 | D7 | STEP 1 DONE in 0.122.3 (section 10): one object, each model's rule as its options, no behaviour changed. Compressed Newton linear solve with a kept factorisation | L2 with R2/R3, L6 with R4/R5, L9 with R7 | share: one "kept preconditioner" object in `linalg/` with ONE replacement rule (count when new, drift 1.6, dt rule, counted cost, continuation after a failure). Today: floors 40, 15 and 60; dt 30 %, 30 % and 20 %; a cost model in two of three; a continuation in one |
-| D8 | Dense Newton linear solve | L1 with R1, L5 with R6, L8 | extend R1's rule (count when new, budget) to L5 and take R6 out; L5's and L8's dense factorisations go through `linalg.factor.DenseFactor` |
-| D9 | Last resort after a failed GMRES | direct solve (L1, L20), dense Schur complement (L12), a warning and an inexact step (L2, L6, L9, L15) | decide one behaviour and where it cannot be afforded |
+| D8 | MEASURED in 0.122.46 (section 10): the two rules stay two. Dense Newton linear solve | L1 with R1, L5 with R6, L8 | extend R1's rule (count when new, budget) to L5 and take R6 out; L5's and L8's dense factorisations go through `linalg.factor.DenseFactor` |
+| D9 | DECIDED (0.122.5 and 0.122.46; REORGANISATION, "last resort"). Last resort after a failed GMRES | direct solve (L1, L20), dense Schur complement (L12), a warning and an inexact step (L2, L6, L9, L15) | decide one behaviour and where it cannot be afforded |
 | D10 | Two GMRES | `fgmres`; scipy's in L12, L13, L14, L16, L18 | DONE in 0.122.1: `fgmres` takes complex vectors and a start value (`x0`), `fgmres_continued` goes on from the iterate; the seven scipy calls are gone. Section 10 has what was measured |
 | D11 | Frequency-domain solve | L16 and L18 | share one function; decide real or complex preconditioner by measurement |
 | D12 | PART DONE in 0.122.2: every SuperLU call is in `linalg.factor` (section 10); the dense ones follow with D8. Direct factorisations outside `linalg.factor` | the list in section 3b | extend: route them through `factorize` (sparse) and `DenseFactor` (dense); `_spd_factor`'s scaled symmetric SuperLU becomes an option of `factorize`. The small ones (2x2, 3x3, set-up least squares) stay |
@@ -210,8 +210,8 @@ ones marked (result) can move a number and need the reference tests.
 | D17 | Cross approximation and truncation for HODLR | Python and compiled, which differ (the compiled one recompresses in place) | keep the compiled one, the Python one as its test only |
 | D18 | Cartesian P entry | `hmat2d.p_cart_pair` (graded Gauss far away) and `compressed._hk_row` (closed form everywhere) | share; the far-field formula of the first is the one with a stated reason |
 | D19 | DONE in 0.122.10 (section 10): `linalg.linesearch.backtrack`; the cells' compiled halving stays. Line searches | N1/N2, N3, N6, N8, N9, N11: six, with 8 to 12 halvings and three acceptance tests | share one function with the test as an argument |
-| D20 | Cell and row Newton | `_cell_one`, `_row_one` | extend: a cell is a row of one filament (D57 already joined the sheets) |
-| D21 | Shifted near matrix for a preconditioner | `CompressedInductance.near_matrix`, `VolumeInductance` (one global cut-off), `MixedCompressed.near_matrix` (per pair) | share; decide the cut-off rule by measurement |
+| D20 | DONE in 0.122.46 (section 10). Cell and row Newton | `_cell_one`, `_row_one` | extend: a cell is a row of one filament (D57 already joined the sheets) |
+| D21 | DONE in 0.122.46 (section 10); the cut-off stays an argument, by measurement. Shifted near matrix for a preconditioner | `CompressedInductance.near_matrix`, `VolumeInductance` (one global cut-off), `MixedCompressed.near_matrix` (per pair) | share; decide the cut-off rule by measurement |
 | D22 | Field trees | C8, C9, C10 and the GPU walk | keep: different accuracy and cost per evaluation; one tree builder (D15) |
 | D23 | Dense and compressed version of every operator, host and device version of every product | section 5, section 6 | keep: the dense and host ones are the references the others are tested against |
 | D24 | PART DONE in 0.122.11 (section 10): the GPU size gate, the CUDA threads and the 200 000-entry switch are one number each. Small constants held twice | GPU size gate (two), CUDA `THREADS` (two), BLAS-3 weight 1/16 and 1/10, the 200 000-entry switch (two), image-set checks (four) | share |
@@ -669,7 +669,7 @@ warning, where `run_circuit` and `Model3D.run` raise. It raises now, with the la
 nothing is hidden, and a heat step at the onset of a quench is the one place where the implicit balance can have
 no solution near the old state.
 
-### Package 2, what is left: the run loop (dup. 1)
+### Package 2, what was left until 0.122.46 (below): the run loop (dup. 1)
 
 Five loops (`Model2D.run`, `run_circuit`, `Model3D.run`, `HeatModel.run`, `StriatedSheet.run` / `relax`) and the
 strands' (`StrandDynamics.run_adaptive`, `StrandQuench.advance`) still propose, land, extrapolate, reject and book
@@ -937,4 +937,115 @@ tolerance (2.5e-4 and 1.5e-4) and rejects one in six. Both reach in about 430 st
 about 900. **The default stays** ("lte", "state"): no result of a run with the default tolerance gets better by
 the change, and the same accuracy is available from either. The volume's rule is the one to take where the cost
 should follow the tolerance; `rtol=1e-3` with it is a run of a third of the steps and five times the error.
+
+
+### 0.122.46: the run loop, the 2D Newton loop, the cell as a row, the near matrix; two rules measured and left
+
+**The run loop, once (dup. 1).** `linalg.runloop`: `Stops` (the times a run lands on and the landing rule),
+`History` (the last step and whether a second-order step may be taken) and `RunLoop`, which a model hands four
+functions: propose a step, attempt it, undo an attempt, commit an accepted one. `Model2D.run`, `run_circuit`,
+`Model3D.run` and `HeatModel.run` are on it. Checked by recording, in every run of a time loop that the unit suite
+makes (635 runs in 314 tests), the step counts and a hash of every array of the run's trace, with the old loops
+and with the new: all 635 are identical to the last bit (two compressed 3D runs differ between two passes of the
+whole suite with EITHER code and are identical in a pass of their own).
+
+What became one rule, with what it was before:
+
+| | before | now |
+|---|---|---|
+| landing on a stop | the same three lines in three loops | `Stops.land`, rule "even"; the heat model keeps "clip" (no breakpoints; its sequence is in every quench reference value) |
+| a failed step | `Model2D.run`, heat: redone at half while it was longer than dt_min. `run_circuit`, `Model3D.run`: raised already when the HALF would be shorter | redone at half while it was longer than dt_min, everywhere: every step a run is allowed to take is tried |
+| at the smallest step | all field runs raise (0.122.9), `Model2D.run` with the last good state | all three with the state (`runloop.Collapsed`, a `RuntimeError`); the heat model accepts and counts (0.122.28) |
+| start value and BDF2 | `min(h / dt_prev, 2)` and `h <= 2 dt_prev` written out in each loop | `History.factor`, `History.bdf2` |
+
+What stays with the model, and is not three copies of one thing: the PROPOSAL (the cap on the change of current
+on a ramp and the geometric growth on a plateau in `Model2D.run`; growth from a restart step in the other two; the
+largest nodal move in the heat model).
+
+**Whether the extrapolated start value is dropped at a corner (left open in section 7): it need not be decided.**
+`Model2D.run` and `Model3D.run` keep it, `run_circuit` forgets it at its hard stops (an event may have opened a
+switch). Measured with the history forgotten at every corner in the first two (a stack of 8 tapes through two
+periods of a triangular current, with the current cap and with error-driven steps; a strip in a field cycle, both
+ways): steps, rejections, Newton iterations and loss are identical to every digit, 384 / 0 / 1695 and 506 / 168 /
+2947 in 2D, 196 / 0 / 975 and 354 / 54 / 1756 in 3D. The start rule (`_start`) tries the fractions 1,
+1/2, 1/4 and 0 of the extrapolation and takes the one with the smallest residual; behind a corner that is 0.
+So the rule that exists already decides, step by step, and a second one would only save its trials.
+
+**One Newton loop in `Model2D` (dup. 4).** `_newton` is the loop of `step` and of `step_net`: field equations
+and group voltages, and with a network its rows as a border. The same iterates as before in both uses (the 2D
+runs among the 635 above). What differs between the two uses is an argument with its reason in the docstring:
+the line search stays out while the circuit's constraints are open; passes over Kc where it is not in the
+Jacobian (`step_net(kappa_iters=)`, one by default as before); the scale of the convergence test.
+In 3D `step` and `step_net` remain two loops (REORGANISATION, row E).
+
+**A cell is a row of one filament (dup. 20).** `striated._cell_one` is gone; `_cells` calls `_row_one` with one
+filament, the periodic kernel and the cell's own term `cvec` (the potential of the filament's mean current, zero
+for a row). 20 000 cells through five steps: outputs, sensitivities and profiles agree to 1e-12 of their largest
+value; 0.1 % more iterations, because the row's measure of the size of its terms is sqrt(sum q^2 + (dBn a / dt)^2)
+where the cell took sqrt(sum q^2) + |dBn a / dt|, up to sqrt(2) larger; the same time within the scatter of
+three runs each (0.11 to 0.16 s). At most 300 iterations for both (200 for a cell before; no test comes near).
+
+**One shifted near matrix (dup. 21), and where its cut-off sits decided by measurement.** `shifted_near`: of the
+pairs within `factor` sizes the exact value less what a point kernel gives at the cut-off. The sheets and the
+mixed operator put the cut-off at each pair's own reach, the volume at the reach of the mesh's largest element.
+Each keeps its rule:
+- the volume with the cut-off per pair: at its reach of a quarter of a size the shift comes off the self terms
+  almost alone and the matrix is indefinite (smallest over largest eigenvalue -8.6e-2 against +2.1e-3 on a ball
+  of 757 tetrahedra, -8.2e-2 against +6.9e-4 on one of 3581); a field ramp takes 5289 GMRES iterations against
+  1961, and 5937 with 7 failures against 1975. At a reach of half a size both are definite and the mesh's rule
+  still wins (1065 against 1314; 1274 against 1522). On TEAM 7 at 50 and 200 Hz: 56 against 57.
+- the sheets with the mesh's cut-off: no difference on a uniform strip (948 iterations either way), 4 % more on
+  one graded 1 : 1.3 (1001 against 964).
+
+**The counted budget for the dense 3D solve (dup. 8): measured, not taken.** The dense 2D model keeps an inverse
+until it has cost a budget of iterations; the dense 3D model replaces its LU after a solve of more than 10. With
+2D's rule in 3D (an LU counted as n^3 2/3 multiply-adds at the BLAS-3 weight against 2 n^2 per iteration, worth
+n / 48 iterations), a strip through a field cycle in 78 steps: at 1501 unknowns 77 factorisations and 2983
+iterations against 74 and 2555 (7.0 s, 6.3 s); at 2997 unknowns 69 and 4498 against 92 and 3078 (38.5 s,
+40.2 s). The same cost, split differently, so the rule stays and the option was not added. With the other
+measurement (the ratio rule in the dense 2D model: 77 % more inverses, section 10 above) the two dense rules are
+settled as two.
+
+**The volume's last resort (dup. 9).** After a failed solve GMRES goes on once from its iterate, with a new
+factorisation where the kept one is of another step (`on_fail="continue"`, every other model's rule since
+0.122.5). With failures forced by a basis of 10 vectors on a field ramp: 33 failures against 99, 4 rejected steps
+against 14, the 173 steps of the run that never fails against 184. What is NOT done is to redo the step shorter:
+(c L + R) with c = a0 / h is more and more L as the step shrinks, and the near field is then a weaker
+preconditioner: 3, 5, 12, 31, 63, 83, 87 iterations at h = 1e-1 to 1e-7 s on a ball of 3238 unknowns.
+
+**Why the striated sheet's preconditioner with `rows=` loses definiteness (R7, unexplained since 0.119.1).** The
+matrix that is factorised is `Mn / dt + T - U / dt + R`: near inductance, the rows' tangent, the 2D potential `U`
+of the uniform strips that the macro model gives up, the crossing resistance. The Jacobian's own block on the
+macro unknowns is `(M - U)(1 + P dMc/dKm) / dt + T + R`: the preconditioner has it less ONE term,
+`(M - U) P dMc/dKm / dt`, the 3D flux of the moments with which the rows answer the macro currents, left out
+because it is dense. Where the rows are inductive, `T - U / dt` is negative: a row's filaments screen each
+other's field, so its exact 2D inductance is below that of the uniform strips (five filaments of 0.39 mm, per
+metre in units of mu0 / 2 pi: -1.16 to -0.16 with grooves of 0.026 of the filament, -0.69 to -0.06 at 0.128). For
+a tape by itself that gain is real. Between tapes it is answered by the term left out: on a mode with opposite
+currents in neighbouring tapes `M` is small, the gain is as large as ever, and the moments' flux restores what the
+gain took. The preconditioner keeps the gain and not its answer.
+
+| a plateau step after a ramp | block as factorised, lowest | on that mode: M / dt | T - U / dt | term left out | Jacobian's block |
+|---|---|---|---|---|---|
+| four stacked endless tapes, 128 unknowns | -7.4e-11 | +1.2e-10 | -2.0e-10 | +1.3e-10 | +5.9e-11 |
+| six helical layers, 2339 unknowns | -3.3e-11 (24 negative) | +1.1e-10 | -1.3e-10 | +1.2e-10 | +9.3e-11 |
+| one endless tape | +5.7e-10 | +8.2e-10 | -2.5e-10 | 0 | the block itself |
+
+Checked on the dense matrices and excluded: the truncation of the near field (the whole inductance in its place
+still leaves -4.5e-11), the symmetric part (the asymmetry is 2e-4), a sign or a transpose (with the term put back
+the block is the Jacobian's to 2.5e-6). The share of 0.119.1 works because a fifth of `U` is large on every mode
+(about 7 mu0 / 2 pi on a net current, against the 1 that is missing): it repairs the sign and distorts the rest
+a little, which is why less share is not better.
+
+Tried on the cause, GMRES per Newton system on a plateau (six and ten helical layers; single cells need 22.1 and
+27.4): the search of 0.119.1, the default, 54.9 and 51.3; the matrix as it is by LU 83.1; fixed shares 0.6 to 0,
+56.7 to 61.2; the term left out on the near pattern 71.8 and 63.7 (it is dense all the same, and the sum is still
+indefinite); the gain removed station by station where the matrix is not definite (`pc_potential="clip"`) 48.4
+and 43.8. "clip" is 12 to 15 % better on plateaus, but on the ten layers the first step of the run took 19 Newton
+iterations against 3 (its tangent start is worse at the same residual tolerance), so the search stays the default
+and "clip" an option. Reversing the negative part was 10 % better still on one case; no reason was found for it
+and it was not kept. With `rows=` GMRES still needs about twice the iterations of single cells: what would close
+that is the term left out together with the coupling to the cells' field (0.119.1 on a dense Jacobian), and no
+sparse form of it was found. Two runs of a generic cable of 21 layers are on the cluster (`rowspd_search`,
+`rowspd_clip`).
 

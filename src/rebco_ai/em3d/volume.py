@@ -37,7 +37,7 @@ from ..linalg.factor import DenseFactor, factorize, splu, splu_symmetric
 from ..linalg.harmonic import harmonic_solve
 from ..linalg.precond import KeptPreconditioner
 from ..linalg.stepctl import LTEController, bdf2_weights, bdf3_weights
-from .compressed import far_operator, near_times
+from .compressed import far_operator, near_times, shifted_near
 
 MU0 = 4e-7 * np.pi
 _LOC_EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
@@ -448,17 +448,15 @@ class VolumeInductance:
     MLFMM ignores tol: its accuracy is ``far_options``' num_exp, large_ilist and prec."""
 
     def __init__(self, mesh, near_factor=1.5, nq=3, tol=1e-5, shift=True, pc_factor=0.25, threads=None, leaf=64, eta=1.5, device=None, far="hmat", far_options=None,
-                 far_dtype=None, near_rule="graded", gpu_kernel="fused"):  # fmt: skip
+                 far_dtype=None, near_rule="graded", gpu_kernel="fused", pc_rule="global"):  # fmt: skip
         self.mesh, Nt = mesh, mesh.Nt
         II, JJ, ex, d = near_values(mesh, near_factor, nq, near_rule)
         off = d > 0
         corr = ex.copy()
         corr[off] -= mesh.vol[II[off]] * mesh.vol[JJ[off]] / d[off]
         self.C = sp.csr_matrix((corr, (II, JJ)), shape=(Nt, Nt))
-        dm = np.maximum(mesh.diam[II], mesh.diam[JJ])
-        keep = d <= pc_factor * dm
-        rc = max(pc_factor, 1e-30) * mesh.diam.max() * 1.0001
-        pn = ex - (mesh.vol[II] * mesh.vol[JJ] / rc if (shift and pc_factor > 0) else 0.0)
+        # the self terms are among the pairs here (d = 0), so they take the same rule
+        keep, pn = shifted_near(ex, d, mesh.vol[II], mesh.vol[JJ], mesh.diam[II], mesh.diam[JJ], pc_factor, shift, pc_rule, mesh.diam.max())
         Pn = sp.csr_matrix((pn[keep], (II[keep], JJ[keep])), shape=(Nt, Nt))
         self.far = far
         self.H = far_operator(far, mesh.cent, None, tol=tol, leaf=leaf, eta=eta, threads=threads, device=device, far_options=far_options, far_dtype=far_dtype,
@@ -568,8 +566,15 @@ class VolumeModel:
         self.stats = dict(gmres=0, solves=0)
         self._lu = None  # dense: (c, LU), a direct solve, made again when c differs at all
         # compressed: the sparse factorisation of R + c L_near, replaced on the coefficient alone and never on iterations
+        # After a failed solve GMRES goes on once from its iterate, with a new factorisation where the kept one is of
+        # another coefficient (``on_fail="continue"``, the rule of every other model since 0.122.5; "report" here
+        # until 0.122.46: counted, warned, nothing done). What is NOT done is to reject the step: the shorter the
+        # step, the larger c = a0 / h, the more the matrix is L and the weaker the near field is as its
+        # preconditioner (a ball of 3238 unknowns, a new factorisation each time: 3, 5, 12, 31, 63, 83, 87
+        # iterations at h = 1e-1 ... 1e-7 s). A step redone at half its length after a failure would fail harder.
         self._kept = KeptPreconditioner(refresh=np.inf, drift=0.0, key_change=2.0, key_ratio="larger", baseline="converged",
-                                        base_floor=0, when="lazy", on_fail="report")  # fmt: skip
+                                        base_floor=0, when="lazy", on_fail="continue")  # fmt: skip
+        self.krylov_m = 200  # GMRES iterations of a time step's solve before it counts as failed
         # The linear solves of ``run`` (compressed path), relative to the right-hand side. None: a hundredth of the
         # step control's rtol, at most 1e-6. It was 1e-8 whatever the step tolerance: on RAT-EC's sphere case
         # (rtol 1e-4) half of the 2887 GMRES iterations bought nothing; the dissipated energy moved by 2e-9.
@@ -672,7 +677,8 @@ class VolumeModel:
     def _solve_real(self, c, rhs, x0):
         """(c L + R) x = rhs for real vectors. Dense: LU, kept while c stays. Compressed: flexible GMRES from x0,
         preconditioned by a sparse LU of R + c L_near that is replaced when c has moved by more than a factor
-        ``refactor`` (3) either way (``linalg.precond``; there is no rule on iterations, and a failure warns)."""
+        ``refactor`` (3) either way (``linalg.precond``; there is no rule on iterations; after ``krylov_m``
+        iterations GMRES goes on once from its iterate, and a second failure is counted and warned of)."""
         if not self.compressed:
             if self._lu is None or self._lu[0] != c:
                 # c L + R is symmetric positive definite: Cholesky, half the work of the LU it was until 0.122.10
@@ -693,25 +699,26 @@ class VolumeModel:
             A = lambda v: c * self.op.apply_resident(v) + Rd @ v
             r0 = be.to(rhs) - A(be.to(x0))
 
-            def run(P, _):
-                dx, its, ok, _r = fgmres(A, be.wrap_host(P.solve), r0, self._lin_tol * scale / max(float(xp.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale, xp=xp)
+            def run(P, y0):
+                dx, its, ok, _r = fgmres(A, be.wrap_host(P.solve), r0, self._lin_tol * scale / max(float(xp.linalg.norm(r0)), 1e-300), self.krylov_m, atol=1e-14 * scale, xp=xp,
+                                         x0=None if y0 is None else be.to(y0))  # fmt: skip
                 return be.host(dx), its, ok
         else:
             A = lambda v: c * self.op.apply(v) + self.R @ v
             r0 = rhs - A(x0)  # solve for the correction to the predictor: its right-hand side is small
 
-            def run(P, _):
-                dx, its, ok, _r = fgmres(A, P.solve, r0, self._lin_tol * scale / max(float(np.linalg.norm(r0)), 1e-300), 200, atol=1e-14 * scale)
+            def run(P, y0):
+                dx, its, ok, _r = fgmres(A, P.solve, r0, self._lin_tol * scale / max(float(np.linalg.norm(r0)), 1e-300), self.krylov_m, atol=1e-14 * scale, x0=y0)
                 return dx, its, ok
 
         self._kept.key_change = self.refactor - 1.0
-        dx, its, ok = self._kept.solve(c, build, run, 200)
+        dx, its, ok = self._kept.solve(c, build, run, self.krylov_m)
         self.stats["gmres"] += its
         if not ok:
             self.stats["gmres_failures"] += 1
             import warnings
 
-            warnings.warn("VolumeModel.run: GMRES did not converge in 200 iterations; the step is inexact.", stacklevel=3)
+            warnings.warn(f"VolumeModel.run: GMRES did not converge in 2 x {self.krylov_m} iterations; the step is inexact.", stacklevel=3)
         return x0 + dx
 
     def run(self, t_end, B=None, source_currents=None, t_start=0.0, x0=None, dt0=None, dt_max=np.inf, rtol=1e-4, atol=0.0,

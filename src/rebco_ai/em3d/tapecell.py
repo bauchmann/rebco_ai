@@ -25,12 +25,10 @@ row's own). The potential of a row with a net current has a constant that depend
 drops out of the profiles and stays in E0, where the model that uses this has to take out its own share of it.
 """
 
-import math
-
 import numba as nb
 import numpy as np
 
-from .striated import MU0, _gauss, _log_pairs
+from .striated import MU0, _log_pairs, _row_one
 
 __all__ = ["RowStates", "SheetRows", "TapeCell"]
 
@@ -57,183 +55,10 @@ class TapeCell:
         self.B = np.ascontiguousarray(-(An(y1) - An(y0)) / (y1 - y0)[:, None])
 
 
-@nb.njit(cache=True)
-def _row_tangent(G, h, dE, dt, nf, n, Qt, J):
-    """Qt[u, c] = dq_u / d theta_c (c = g (n + 1) + j) and the Newton matrix J of the interior nodes."""
-    N = nf * n
-    for u in range(N):
-        for g in range(nf):
-            for j in range(n + 1):
-                v = 0.0
-                if j >= 1:
-                    v += G[u, g * n + j - 1] / h[j - 1]
-                if j < n:
-                    v -= G[u, g * n + j] / h[j]
-                Qt[u, g * (n + 1) + j] = v / dt
-        f, e = u // n, u % n
-        Qt[u, f * (n + 1) + e + 1] += dE[u] / h[e]
-        Qt[u, f * (n + 1) + e] -= dE[u] / h[e]
-    for f in range(nf):
-        for i in range(1, n):
-            u = f * n + i
-            for g in range(nf):
-                for j in range(1, n):
-                    c = g * (n + 1) + j
-                    J[f * (n - 1) + i - 1, g * (n - 1) + j - 1] = Qt[u - 1, c] - Qt[u, c]
-
-
-@nb.njit(cache=True)
-def _row_one(y, h, ym, G, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens):
-    """One row, one implicit Euler step. th (nf, n + 1): theta, in and out. Km, Ky, dBn (nf,): the macro current
-    along the filaments, the crossing current and the change of the normal field, per filament. Kc (nf, n).
-    A_old (nf, n): the potential at the start of the step, in and out. out (nf, 5): E0, the moment per period
-    about the filament's centre, the dissipation per area, the filament's resistance to a crossing current,
-    Newton iterations (negative: not converged). sens (3, 3, nf, nf): sens[o, i, f, g] is the derivative of
-    output o of filament f (0: E0, 1: the moment, 2: the resistance to a crossing current) with respect to input
-    i of filament g (0: Km, 1: the normal field at the end of the step, 2: Ky)."""
-    nf, n = th.shape[0], len(h)
-    N, M = nf * n, nf * (n - 1)
-    Kcm = Kc.max()
-    for f in range(nf):  # start: the old profile plus the change of the linear part
-        lin_old = (th[f, n] - th[f, 0]) / a
-        for i in range(n + 1):
-            th[f, i] += (Km[f] - lin_old) * y[i] * a / (y[n] - y[0])
-        th[f, 0], th[f, n] = -0.5 * a * Km[f], 0.5 * a * Km[f]
-    k, q, dE, A = np.empty(N), np.empty(N), np.empty(N), np.empty(N)
-    J, r, step, rhs = np.empty((M, M)), np.empty(M), np.zeros(M), np.empty((M, 1))
-    Qt = np.empty((N, nf * (n + 1)))
-    its, ok, fprev, lam, scale = 0, False, 1e300, 1.0, 0.0
-    for _ in range(300):
-        for f in range(nf):
-            for e in range(n):
-                k[f * n + e] = (th[f, e + 1] - th[f, e]) / h[e]
-        for u in range(N):
-            v = 0.0
-            for w in range(N):
-                v += G[u, w] * k[w]
-            A[u] = v
-        for f in range(nf):
-            for e in range(n):
-                u = f * n + e
-                s = math.sqrt(k[u] * k[u] + Ky[f] * Ky[f])
-                if s > 0.0:
-                    p = Ec / Kc[f, e] * (s / Kc[f, e]) ** (nexp - 1.0)
-                    E = p * k[u]
-                    dE[u] = p * (1.0 + (nexp - 1.0) * k[u] * k[u] / (s * s))
-                else:
-                    E, dE[u] = 0.0, 0.0
-                q[u] = E + (A[u] - A_old[f, e]) / dt - dBn[f] / dt * ym[e]
-        f0, scale = 0.0, 0.0
-        for f in range(nf):
-            for i in range(1, n):
-                u = f * n + i
-                r[f * (n - 1) + i - 1] = q[u - 1] - q[u]
-                f0 += (q[u - 1] - q[u]) ** 2
-                scale += q[u - 1] * q[u - 1] + q[u] * q[u]
-            scale += (dBn[f] / dt * a) ** 2
-        f0, scale = math.sqrt(f0), math.sqrt(scale) + Ec * 1e-12
-        if its > 0 and f0 > fprev and lam > 1e-4:  # the step made it worse: go back half of it
-            lam *= 0.5
-            for f in range(nf):
-                for i in range(1, n):
-                    th[f, i] -= lam * step[f * (n - 1) + i - 1]
-            continue
-        if f0 < 1e-12 * scale or (its > 0 and f0 < 1e-9 * scale and f0 > 0.5 * fprev):
-            ok = True
-            break
-        fprev = f0
-        _row_tangent(G, h, dE, dt, nf, n, Qt, J)
-        for i in range(M):
-            rhs[i, 0] = -r[i]
-        _gauss(J, rhs)
-        for i in range(M):
-            step[i] = rhs[i, 0]
-        lam = 1.0
-        for f in range(nf):  # no element further than 2 Kc past where it stands in one iteration
-            for e in range(n):
-                lo = step[f * (n - 1) + e - 1] if e >= 1 else 0.0
-                hi = step[f * (n - 1) + e] if e < n - 1 else 0.0
-                dk = abs(hi - lo) / h[e]
-                if dk * lam > 2.0 * Kcm:
-                    lam = 2.0 * Kcm / dk
-        for f in range(nf):
-            for i in range(1, n):
-                th[f, i] += lam * step[f * (n - 1) + i - 1]
-        its += 1
-    for f in range(nf):
-        for e in range(n):
-            k[f * n + e] = (th[f, e + 1] - th[f, e]) / h[e]
-    for u in range(N):
-        v = 0.0
-        for w in range(N):
-            v += G[u, w] * k[w]
-        A[u] = v
-    pk, py = np.empty(N), np.empty(N)
-    wsum = 0.0
-    for e in range(n):
-        wsum += h[e]
-    for f in range(nf):
-        E0, Mc, P, Ry = 0.0, 0.0, 0.0, 0.0
-        for e in range(n):
-            u = f * n + e
-            s = math.sqrt(k[u] * k[u] + Ky[f] * Ky[f])
-            p = Ec / Kc[f, e] * (s / Kc[f, e]) ** (nexp - 1.0) if s > 0.0 else 0.0
-            dE[u] = p * (1.0 + (nexp - 1.0) * k[u] * k[u] / (s * s)) if s > 0.0 else 0.0
-            pk[u] = p * (nexp - 1.0) * k[u] / (s * s) if s > 0.0 else 0.0  # dp / dk and dp / dKy
-            py[u] = p * (nexp - 1.0) * Ky[f] / (s * s) if s > 0.0 else 0.0
-            E0 += h[e] * (p * k[u] + (A[u] - A_old[f, e]) / dt - dBn[f] / dt * ym[e])
-            Mc += h[e] * 0.5 * (th[f, e] + th[f, e + 1])
-            P += h[e] * p * (k[u] * k[u] + Ky[f] * Ky[f])
-            Ry += h[e] * p
-            A_old[f, e] = A[u]
-        out[f, 0], out[f, 1], out[f, 2], out[f, 3], out[f, 4] = E0 / wsum, Mc / a, P / a, Ry / a, its if ok else -its
-    # the answers of every filament to the three inputs of every filament, at the converged state
-    _row_tangent(G, h, dE, dt, nf, n, Qt, J)
-    dqs, sol, dth = np.empty((3, nf, N)), np.empty((M, 3 * nf)), np.empty(nf * (n + 1))
-    for which in range(3):
-        for g in range(nf):
-            dq = dqs[which, g]
-            for u in range(N):
-                if which == 0:
-                    dq[u] = 0.5 * a * (Qt[u, g * (n + 1) + n] - Qt[u, g * (n + 1)])
-                elif u // n != g:
-                    dq[u] = 0.0
-                elif which == 1:
-                    dq[u] = -ym[u % n] / dt
-                else:
-                    dq[u] = k[u] * py[u]
-            for f in range(nf):
-                for i in range(1, n):
-                    sol[f * (n - 1) + i - 1, which * nf + g] = dq[f * n + i] - dq[f * n + i - 1]
-    _gauss(J, sol)
-    for which in range(3):
-        for g in range(nf):
-            dq = dqs[which, g]
-            for f in range(nf):
-                dth[f * (n + 1)], dth[f * (n + 1) + n] = 0.0, 0.0
-                for i in range(1, n):
-                    dth[f * (n + 1) + i] = sol[f * (n - 1) + i - 1, which * nf + g]
-            if which == 0:
-                dth[g * (n + 1)], dth[g * (n + 1) + n] = -0.5 * a, 0.5 * a
-            for f in range(nf):
-                dE0, dMc, dRy = 0.0, 0.0, 0.0
-                for e in range(n):
-                    u = f * n + e
-                    v = dq[u]
-                    for g2 in range(nf):
-                        for j in range(1, n):
-                            c = g2 * (n + 1) + j
-                            v += Qt[u, c] * dth[c]
-                    dE0 += h[e] * v
-                    dMc += h[e] * 0.5 * (dth[f * (n + 1) + e] + dth[f * (n + 1) + e + 1])
-                    dRy += pk[u] * (dth[f * (n + 1) + e + 1] - dth[f * (n + 1) + e]) + (h[e] * py[u] if (which == 2 and f == g) else 0.0)
-                sens[0, which, f, g], sens[1, which, f, g], sens[2, which, f, g] = dE0 / wsum, dMc / a, dRy / a
-
-
 @nb.njit(parallel=True, cache=True)
-def _rows(y, h, ym, G, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens):
+def _rows(y, h, ym, G, cvec, a, th, Km, Ky, dBn, dt, Kc, Ec, nexp, A_old, out, sens):
     for s in nb.prange(th.shape[0]):
-        _row_one(y, h, ym, G, a, th[s], Km[s], Ky[s], dBn[s], dt, Kc[s], Ec, nexp, A_old[s], out[s], sens[s])
+        _row_one(y, h, ym, G, cvec, a, th[s], Km[s], Ky[s], dBn[s], dt, Kc[s], Ec, nexp, A_old[s], out[s], sens[s])
 
 
 class RowStates:
@@ -256,7 +81,7 @@ class RowStates:
         Kc3 = np.ascontiguousarray(np.broadcast_to(Kc if Kc.ndim == 3 else Kc.reshape(Kc.shape + (1,) * (3 - Kc.ndim)) if Kc.ndim else Kc, (self.ns, c.nf, c.n)))
         th, A = self.theta.copy(), self.A.copy()
         out, sens = np.zeros((self.ns, c.nf, 5)), np.zeros((self.ns, 3, 3, c.nf, c.nf))
-        _rows(c.y, c.h, c.ym, c.G, c.a, th, f(Km), f(Ky), f(dBn), float(dt), Kc3, float(Ec), float(nexp), A, out, sens)
+        _rows(c.y, c.h, c.ym, c.G, np.zeros(c.nf * c.n), c.a, th, f(Km), f(Ky), f(dBn), float(dt), Kc3, float(Ec), float(nexp), A, out, sens)
         if commit:
             self.theta, self.A = th, A
         return out, sens

@@ -2058,3 +2058,17 @@ loop for three kernels, since numba keeps no cache of a loop that takes a functi
 iterations against 237, 1507 field evaluations against 221). The step rules on the block coil: `ALGORITHMS.md`,
 section 10, 0.122.45.
 
+**0.122.46** (one run loop, one Newton loop in 2D, a cell as a row, one near-matrix rule). No run of the unit
+suite takes another step or another Newton iteration (635 runs compared by hash), so run times are those of
+0.122.45. The cells of a striated sheet, 20 000 cells through five steps, three runs each way with the machine
+under the same load: 0.11, 0.13, 0.16 s before and 0.16, 0.12, 0.12 s after. Measured and not adopted: the dense
+2D model's budget rule in the dense 3D solve (7.0 s against 6.3 s at 1501 unknowns, 38.5 s against 40.2 s at
+2997), the cut-off per pair in the volume's near matrix (2.7 times the GMRES iterations). `ALGORITHMS.md`,
+section 10, 0.122.46 has the counts.
+The coil objects added in 0.122.46 change no existing path; their tests take 0.5 to 2.3 s a file (five files,
+22 tests). The striated sheet with `rows=`, generic cables of helical layers (2 mm tapes of five filaments, 16
+elements a pitch, a ramp of four steps and a plateau of eight, BDF2), GMRES per Newton system on the plateau and
+on the ramp in all: six layers (2339 unknowns) single cells 22.1 and 238, the default 54.9 and 308,
+`pc_potential="clip"` 48.4 and 301; ten layers (3899 unknowns) 27.4 and 864, 51.3 and 894, 43.8 and 1880 (the
+first step: 19 Newton iterations against 3). The runs take 10 to 16 s and 49 to 62 s.
+

@@ -126,7 +126,7 @@ and tested difference).
    `coils.winding`. A path is an object with `sheet()`, `pitch` and `turns`, and `Winding(path or paths, conductor,
    contact=, terminals=)` is a `TapeCable` whose sheets touch themselves one turn further on. Both benchmarks' models
    come out bit for bit (mesh, contact quadrature, electrode nodes, inductance). A cable of several tapes along a
-   path: **a `Stack(tape, N, d, contact=)` is built** (the release after 0.122.45), every tape a sheet offset from
+   path: **a `Stack(tape, N, d, contact=)` is built** (0.122.46), every tape a sheet offset from
    the path's line with the path's own stations, the cable's contact between the tapes of a turn and the winding's
    from the outermost tape of a turn to the innermost of the next, told apart by the side of the sheet's normal.
    Cables whose tapes change places along their length are refused. The name: `circuits.Winding` (a branch of a network) exists too; the two are
@@ -141,7 +141,7 @@ and tested difference).
    `CrossSection.heat(model, T0, between=, inside=, shells=)` gives `quench.sheets2d.Conduction` on the model's own
    lines (`Conduction.on_model`), with the turns that face each other across their broad faces found from the
    geometry (`facing_turns`). The two hand-built conduction cases of `tests/unit/test_em2d_quench.py` come out to
-   round-off. Heat across the narrow edges (from a layer to the next): **`heat(edges=)`, the release after 0.122.45**, a lumped
+   round-off. Heat across the narrow edges (from a layer to the next): **`heat(edges=)`, 0.122.46**, a lumped
    conductance (`thermal.Links`) between the end nodes of the lines that meet, over the bare thickness they share;
    the edge layer's heat capacity is not in it.
 5. `winding.cross_section(plane)`, and `Magnet` for several coils and for 3D iron. **The first is done in
@@ -163,7 +163,7 @@ and tested difference).
    equations and the yoke, the flux density for Kc(B)). The reverse, the tapes' field in the strand model, needs an
    applied field in `StrandDynamics`, which it does not take; and the two models solved together are a formulation
    step that is not taken here.
-   **Two coils with turn-to-turn contacts are built** (the release after 0.122.45): the merged cross-section carries
+   **Two coils with turn-to-turn contacts are built** (0.122.46): the merged cross-section carries
    a contact per block and the turns' lengths of each coil; in series the ladder is one `TurnLadder` of all turns, on
    separate supplies `circuits.Ladders`, one ladder per coil on its own terminal, coupled through the field model
    only. Refused: a ladder coil beside an insulated one (in series its terminal current would need a row of its

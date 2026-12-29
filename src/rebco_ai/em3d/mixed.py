@@ -32,7 +32,7 @@ from scipy.spatial import cKDTree
 
 from ..kernels import tet3d, tri3d
 from . import operators
-from .compressed import far_operator, near_times
+from .compressed import far_operator, near_times, shifted_near, shifted_self
 
 MU0 = 4e-7 * np.pi
 
@@ -227,11 +227,9 @@ class MixedCompressed:
             c0 = cs[0]
             Pn = sp.csr_matrix((Ne, Ne))
             for m, (I, J, ex, d) in enumerate(self.pairs):
-                rc = pc_factor * np.maximum(diam[I], diam[J])
-                k = d < rc
-                vals = ex[k] - (A[I[k]] * A[J[k]] / rc[k] if shift else 0.0)
-                Pn = Pn + sp.coo_matrix((img.W[c0, m] * vals, (I[k], J[k])), shape=(Ne, Ne)).tocsr()
-            sv = self.selfv - (A * A / (pc_factor * diam) if shift else 0.0)
+                k, vals = shifted_near(ex, d, A[I], A[J], diam[I], diam[J], pc_factor, shift)
+                Pn = Pn + sp.coo_matrix((img.W[c0, m] * vals[k], (I[k], J[k])), shape=(Ne, Ne)).tocsr()
+            sv = shifted_self(self.selfv, A, diam, pc_factor, shift)
             Pn = Pn + sp.diags(img.W[c0, img.idm] * sv)
             Pn = 0.5 * (Pn + Pn.T)
             for c in cs:

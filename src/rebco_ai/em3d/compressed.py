@@ -66,6 +66,40 @@ def _csr_matmat(indptr, indices, data, X):
 CSR_PAR_MIN_NNZ = 200_000
 
 
+def shifted_near(ex, d, mi, mj, di, dj, factor, shift=True, rule="pair", dmax=None):
+    """THE near matrix of a 1/r operator for a preconditioner (ALGORITHMS dup. 21; one rule in one place since
+    0.122.46, where the sheets, the mixed operator and the volume each wrote it out).
+
+    Of the pairs (ex: their exact values, d: the distance of their centres, mi and mj: the two elements' measures,
+    area or volume, di and dj: their sizes) those within ``factor`` sizes of the larger element are kept, and the
+    kernel is SHIFTED: what a point kernel would give at the cut-off, mi mj / r_c, is taken off, so that the kept
+    part goes to zero at the cut-off instead of breaking off. A 1/r matrix that is simply truncated is not
+    positive definite (the parent repository's research code met it; a factorisation that assumes it then
+    fails); 1/r - 1/r_c on r < r_c is the kernel of a positive operator.
+
+    rule: where the cut-off r_c is.
+      "pair"    factor x the larger of the two sizes: every pair's kernel vanishes at its own cut-off. The sheets
+                and the mixed operator, whose meshes are graded by factors of ten and more.
+      "global"  factor x ``dmax``, the largest size of the mesh, for every pair (and the pairs AT the reach are
+                kept, d <= reach): the volume conductor, ported so from the research code. On a mesh of one size
+                the two are the same rule.
+    Returns (keep, values): the mask of the kept pairs and the values of all (use ``values[keep]``).
+    The self terms are ``shifted_self``."""
+    reach = factor * np.maximum(di, dj)
+    if rule == "pair":
+        keep, rc = d < reach, reach
+    elif rule == "global":
+        keep, rc = d <= reach, max(factor, 1e-30) * dmax * 1.0001
+    else:
+        raise ValueError(f"shifted_near: rule is 'pair' or 'global', not {rule!r}")
+    return keep, ex - (mi * mj / rc if shift and factor > 0 else 0.0)
+
+
+def shifted_self(selfv, m, diam, factor, shift=True):
+    """The diagonal that goes with ``shifted_near`` (rule "pair"): the exact self terms less m^2 / (factor diam)."""
+    return selfv - (m * m / (factor * diam) if shift else 0.0)
+
+
 def near_times(C, X):
     """C X for the sparse near matrix C and a dense (n, k) array: rows in parallel above ``CSR_PAR_MIN_NNZ`` entries."""
     return _csr_matmat(C.indptr, C.indices, C.data, X) if C.nnz > CSR_PAR_MIN_NNZ else C @ X
@@ -528,12 +562,12 @@ class CompressedInductance:
                     continue
                 for a0 in range(0, len(I), block):
                     Ib, Jb = I[a0 : a0 + block], J[a0 : a0 + block]
-                    rc = pc_factor * np.maximum(diam[Ib], diam[Jb])
-                    k = np.nonzero(d[a0 : a0 + block] < rc)[0]
+                    keep, vals = shifted_near(ex[a0 : a0 + block], d[a0 : a0 + block], A[Ib], A[Jb], diam[Ib], diam[Jb], pc_factor, shift)
+                    k = np.nonzero(keep)[0]
                     if not len(k):
                         continue
                     Ik, Jk = Ib[k], Jb[k]
-                    v = weights[m] * (ex[a0 : a0 + block][k] - (A[Ik] * A[Jk] / rc[k] if shift else 0.0))
+                    v = weights[m] * vals[k]
                     Pb = sp.coo_matrix((v, (Ik, Jk)), shape=(Ne, Ne)).tocsr()
                     for left, right, sg in terms:
                         Z = left @ (Pb @ right)
@@ -546,7 +580,7 @@ class CompressedInductance:
 
         for _C, _H, cs in self.group.values():
             c0 = cs[0]
-            sv = sp.diags(img.W[c0, img.idm] * (self.selfv - (A * A / (pc_factor * diam) if shift else 0.0)))
+            sv = sp.diags(img.W[c0, img.idm] * shifted_self(self.selfv, A, diam, pc_factor, shift))
             X = congruence([(WcT[c], Wc[c], 1.0) for c in cs], img.W[c0]).tocsr()
             # the symmetric part of Pn, taken after the products (W^T (Pn + Pn^T) W / 2 = (X + X^T) / 2), in place
             X.sort_indices()

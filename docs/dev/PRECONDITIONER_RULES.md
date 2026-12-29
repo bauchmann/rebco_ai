@@ -659,6 +659,16 @@ dense, lines).
 
 ---
 
+## 12a. The striated sheet's `rows=` matrix: why it is not positive definite (0.122.46)
+
+The cause is in `ALGORITHMS.md`, section 10, 0.122.46: the preconditioner keeps the rows' screening gain (tangent
+less 2D potential, negative where the rows are inductive) and leaves out the dense term that answers it between
+tapes, the 3D flux of the rows' moments. **Tried and not better, so that it is not tried again:** the term left
+out on the near pattern (dense anyway, still indefinite: 71.8 and 63.7 GMRES per system against 54.9); fixed
+shares of the potential below 0.8 (56.7 to 61.2); a partly kept negative part (49.1 to 66.1) or a reversed one
+(41 to 47, no reason found). `pc_potential="clip"` (the gain removed station by station where the matrix is not
+definite) is 12 to 15 % better on plateaus and cost 19 Newton iterations against 3 on one first step: an option.
+
 ## 13. Entries in the documents
 
 ### docs/user/KNOWN_ISSUES.md (heading: gist)
