@@ -4,6 +4,24 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.33 (iron: the Newton steps keep their factorisation)
+
+- A model with a saturating yoke is faster and its results move by round-off only. `Iron.solve` factorised its
+  Jacobian at every iteration of its own Newton, and a sheet model calls it at every residual of its Newton: on the
+  HTS14 benchmark's first ramp (4560 unknowns, the shipped yoke) that was 7353 factorisations and 42 s of 138.6 s.
+  The steps are now solved by GMRES on the true Jacobian, preconditioned by the factorisation that is kept and
+  replaced when a step takes more than 12 iterations (`Iron.direction`; the rule of the strand models' iron). Same
+  case: 3268 factorisations, the same 7353 Newton iterations, 119.2 s, b3 at the two plateaus to 4e-13 of before.
+  Linear iron is factorised once for all solves, and solved directly as before.
+- **What a user may notice:** two solves of the same state of a saturating yoke are no longer identical to the last
+  bit, since each is preconditioned by what the solve before it left; they agree to the Newton tolerance (1e-10 of
+  the potential). `Iron.stale = 0` gives a factorisation at every step again. `Iron.stats` has two new counts,
+  `factorisations` and `gmres`.
+- The gain is 14 % and not more because a yoke's Jacobian changes much between the first iterates of each solve:
+  raising the threshold to 20 or 40 iterations saves factorisations and spends the time in GMRES (118.5 s, 125.8 s);
+  solving the steps to 1e-4 instead of 1e-8 is faster (107.6 s) but sends some solves to the damped Newton, and
+  was not taken.
+
 ## 0.122.32 (materials: one mixture law)
 
 - No result changes. `materials.thermal.Layup` (layers by thickness) and `quench.strands.CableLaw` (shares of a

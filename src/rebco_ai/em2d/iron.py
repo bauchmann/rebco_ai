@@ -67,6 +67,7 @@ from scipy.sparse.csgraph import reverse_cuthill_mckee
 
 from ..kernels import log2d, ring
 from ..linalg.factor import PermutedLU
+from ..linalg.gmres import fgmres
 from ..linalg.linesearch import backtrack
 from ..materials.bh import MU0, NU0, AnisotropicBH, BHCurve, PermanentMagnet
 
@@ -422,7 +423,10 @@ class Iron:
         self.aniso = []
         self._lin_cache = None
         self._BAf = None
-        self.stats = dict(solves=0, newton=0, damped=0, linearizations=0, unconverged=0)
+        self._lu = None  # the factorisation the Newton steps are preconditioned with (``direction``)
+        self.stale = 12  # GMRES iterations of one Newton step beyond which that factorisation is replaced
+        self.eta = 1e-8  # the relative residual of a Newton step
+        self.stats = dict(solves=0, newton=0, damped=0, linearizations=0, unconverged=0, factorisations=0, gmres=0)
 
     # ----------------------------------------------------------------------------- setup
     def attach(self, model):
@@ -698,6 +702,7 @@ class Iron:
         # the scale of the potential: the sources', or the magnets' (remanence times the size of the mesh)
         scale = max(np.max(np.abs(As), initial=0.0), abs(magnet) * float(np.max(np.abs(self.Brem), initial=0.0)) * float(np.ptp(self.mesh.p, axis=0).max()), 1e-30)
         tied = self.tie is not None
+        floor = 1e-14 * scale * NU0 * np.sqrt(nf + Nb)  # absolute, of the sources: a converged residual has no relative target
         if self._BAf is None:
             if tied:
                 self._BAf = sp.csr_matrix(NU0 * (self.BA @ self.T[self.gnodes].toarray()))
@@ -710,6 +715,7 @@ class Iron:
                 self._Mqf = self.Mq[fr]
             self._Vs = -NU0 * np.asarray(self.V)
             self._order = None
+            self._lu = None
         reduce = (lambda v: self.TT @ v) if tied else (lambda v: v[fr])
 
         def resid(A_, q_):
@@ -727,8 +733,7 @@ class Iron:
             f0 = np.sqrt(r1 @ r1 + r2 @ r2)
             for it in range(maxit if damp else min(plain, maxit)):
                 nit += 1
-                lu = self.factorise(Jm)
-                d = -lu.solve(np.concatenate([r1, r2]))
+                d, lu = self.direction(Jm, -np.concatenate([r1, r2]), floor)
 
                 def trial(lam):
                     if tied:
@@ -754,16 +759,47 @@ class Iron:
         self.stats["unconverged"] += not converged
         return dict(A=A, q=q, c=0.0, As=As, nu=nus[0], nu_across=nus[1], b2=b2, lu=lu, its=it + 1, converged=converged, magnet=float(magnet))
 
-    def factorise(self, Jm):
-        """The factorisation of the Jacobian of ``solve`` for the FEM tangent ``Jm`` (of ``_fem``, all nodes): an object
-        with ``solve``. For callers that iterate on a state of ``solve`` themselves (``em2d.strands.IronCoupling``)."""
-        J11 = (self.TT @ Jm @ self.T) if self.tie is not None else Jm[self.free][:, self.free]
+    def direction(self, Jm, rhs, floor=0.0):
+        """The Newton step d of ``solve``, J d = rhs for the FEM tangent ``Jm``, and the factorisation it was made with.
+
+        The Jacobian is not factorised at every step: GMRES on the true Jacobian, preconditioned by the last
+        factorisation (``linalg.fgmres``, from the right, to 1e-8 of the right-hand side or ``floor``), which is
+        replaced, at this tangent, when a step took more than ``stale`` iterations or did not converge. The step is
+        then the direct solve. So the steps are Newton's, to 1e-8, whatever the age of the factorisation: this is
+        the rule of ``em2d.strands.IronCoupling``, where it was measured first. Linear iron is factorised once. ``stale = 0``: a factorisation at every step, as until 0.122.32.
+        ``stats["factorisations"]`` and ``stats["gmres"]`` count."""
+        if self.is_linear and self._lu is not None:  # the Jacobian of linear iron is the one that was factorised
+            return self._lu.solve(rhs), self._lu
+        J11 = self._J11(Jm)
+        nf = self.nf
+        if self._lu is not None and self.stale > 0:
+
+            def op(v):
+                return np.concatenate([J11 @ v[:nf] + self._Mqf @ v[nf:], self._BAf @ v[:nf] + self._Vs @ v[nf:]])
+
+            d, its, ok, _ = fgmres(op, self._lu.solve, rhs, eta=self.eta, m=self.stale + 1, atol=floor)
+            self.stats["gmres"] += its
+            if ok and its <= self.stale:
+                return d, self._lu
+        self._lu = self._factor(J11)
+        return self._lu.solve(rhs), self._lu
+
+    def _J11(self, Jm):
+        return (self.TT @ Jm @ self.T) if self.tie is not None else Jm[self.free][:, self.free]
+
+    def _factor(self, J11):
         if self._order is None:  # the unknowns the boundary elements touch go last
             G = np.zeros(self.nf, bool)
             G[np.unique(self._BAf.nonzero()[1])] = True
             G[np.unique(sp.csr_matrix(self._Mqf).nonzero()[0])] = True
             self._order = _BorderedLU.ordering(J11, G)
+        self.stats["factorisations"] += 1
         return _BorderedLU(J11, self._Mqf, self._BAf, self._Vs, self._order)
+
+    def factorise(self, Jm):
+        """The factorisation of the Jacobian of ``solve`` for the FEM tangent ``Jm`` (of ``_fem``, all nodes): an object
+        with ``solve``. For callers that iterate on a state of ``solve`` themselves (``em2d.strands.IronCoupling``)."""
+        return self._factor(self._J11(Jm))
 
     # ----------------------------------------------------------------------------- outputs
     def Ar_sheets(self, st):
@@ -809,7 +845,9 @@ class Iron:
             return c[1], c[2]
         rhs = np.zeros((self.nf + self.Nb, self.Nb))
         rhs[self.nf : self.nf + self.Nb] = NU0 * np.eye(self.Nb)
-        Z = st["lu"].solve(rhs)
+        # at the state itself: the factorisation a state carries is the one its last step was preconditioned with
+        lu = self._lu = self.factorise(self._fem(st["A"])[1])
+        Z = lu.solve(rhs)
         if self.tie is not None:
             dAg = self.T[self.gnodes] @ Z[: self.nf]
         else:

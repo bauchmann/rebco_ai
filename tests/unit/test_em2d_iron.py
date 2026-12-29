@@ -715,3 +715,34 @@ def test_bordered_factorisation_against_a_dense_solve():
     for b in (rng.normal(size=n + nb), rng.normal(size=(n + nb, 4))):
         x = lu.solve(b)
         assert np.abs(x - np.linalg.solve(full, b)).max() < 1e-10 * np.abs(x).max()
+
+
+def test_the_iron_newton_keeps_its_factorisation_and_takes_the_same_steps():
+    """A saturating ring driven through a ramp of currents, each solve warm from the last, as a sheet model's Newton
+    does. With the factorisation kept and the steps solved by GMRES on the true Jacobian (``Iron.direction``), the
+    states are those of a factorisation at every step (``stale = 0``, the code until 0.122.32): the potential to 1e-7
+    of its largest value (each step is solved to 1e-8 and the Newton tolerance is 1e-10), in the same number of Newton
+    iterations give or take one, with fewer factorisations. Linear iron is factorised once for all solves."""
+    currents = np.linspace(2e4, 1.2e5, 11)
+    states, stats = {}, {}
+    for stale in (0, 12):
+        fe = Iron(stored_mesh("cart_ring_nl"), BHCurve(BH_B, BH_H))
+        fe.stale = stale
+        m = Model2D([Sheet((0.08, -2e-3), (0.08, 2e-3), Ohmic(1e-9), group=0, ne=6)], [dict(circuit=0, weight=1.0)], iron=fe)
+        st, out = None, []
+        for I in currents:
+            st = fe.solve(m.Dx @ (m.Uinc @ np.array([I])), warm=st)
+            assert st["converged"]
+            out.append((st["A"].copy(), st["its"]))
+        states[stale], stats[stale] = out, dict(fe.stats)
+    for (A0, i0), (A1, i1) in zip(states[0], states[12], strict=True):
+        assert np.abs(A1 - A0).max() < 1e-7 * np.abs(A0).max() and abs(i1 - i0) <= 1
+    assert stats[0]["factorisations"] == stats[0]["newton"] and stats[0]["gmres"] == 0
+    assert stats[12]["factorisations"] < 0.7 * stats[12]["newton"] and stats[12]["unconverged"] == 0
+    assert stats[12]["damped"] == stats[0]["damped"]
+
+    fe = Iron(stored_mesh("cart_ring_nl"), BHCurve.linear(1000.0))
+    m = Model2D([Sheet((0.08, -2e-3), (0.08, 2e-3), Ohmic(1e-9), group=0, ne=6)], [dict(circuit=0, weight=1.0)], iron=fe)
+    for I in currents[:4]:
+        assert fe.solve(m.Dx @ (m.Uinc @ np.array([I])))["converged"]
+    assert fe.stats["factorisations"] == 1 and fe.stats["gmres"] == 0
