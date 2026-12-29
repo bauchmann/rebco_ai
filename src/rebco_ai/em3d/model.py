@@ -391,6 +391,11 @@ class Model3D:
         # Jacobian leaves dKc/dx out, so the last iterations converge linearly, at the rate of the self field's
         # hold on Kc; the iteration stops at max |dK| / Kc < kc_newton_tol.
         self.kc_in_newton, self.kc_newton_tol = True, 1e-4
+        # ``kc_jacobian = True`` puts dKc/dx into the Newton matrix (``_kc_term``): the term is a product with the
+        # field evaluation, so it is in the operator of the Krylov solve and not in its preconditioner, and every
+        # Krylov iteration costs one field evaluation more. Off by default until a case of production size says
+        # which is cheaper: fewer Newton iterations and no step redone with Kc held, or cheaper iterations.
+        self.kc_jacobian, self._extra = False, None
         self._kc_live = None
         self.kc_extrapolate = True
         self.T_elem = None
@@ -943,6 +948,49 @@ class Model3D:
         rho = E / s
         return rho[:, None] * g, rho, dE - rho, g / s[:, None]
 
+    def _kc_term(self, live, Bx, x):
+        """The term of the Newton matrix that Kc(B(x)) adds, as a product: v (N,) -> dF/dKc . dKc/dB . dB/dx . v on
+        the unknowns. dB/dx is the field of the sheet currents (one evaluation per product; the applied field,
+        the sources' and the iron's do not depend on x within the iteration). dKc/dB per triangle by central
+        differences of the laws' Kc in the three components of B (six evaluations of the fits per Newton
+        iteration, steps of 0.1 mT), dE/dKc by a central difference of the law in Kc (it holds for a law with a
+        parallel conductance too, where E is not a function of K / Kc alone). The laws' auxiliary value (a
+        stabiliser's conductance in the field) is not differentiated. Kc must be the one of (x, Bx)."""
+        m, N = self.mesh, self.N
+        B = np.broadcast_to(np.asarray(live[0], float)[None, :], m.n.shape).copy()
+        if live[1] is not None and len(self.sources):
+            B += np.einsum("k,kec->ec", np.asarray(live[1], float), self.src_B)
+        B += Bx
+        if self._B_iron is not None:
+            B += self._B_iron
+        h = 1e-4
+        grad = np.empty((m.Ne, 3))
+        for c in range(3):
+            d = np.zeros(3)
+            d[c] = h
+            grad[:, c] = (self._kc_of(B + d, None, self.T_elem)[0] - self._kc_of(B - d, None, self.T_elem)[0]) / (2.0 * h)
+        g = self.g(x)
+        s = np.sqrt(np.sum(g * g, axis=1) + (1e-6 * self.kc) ** 2)
+        kc0, eps = self.kc.copy(), 1e-6
+        try:
+            self.kc[:] = kc0 * (1.0 + eps)
+            Ep = self._law(s)[0]
+            self.kc[:] = kc0 * (1.0 - eps)
+            Em = self._law(s)[0]
+        finally:
+            self.kc[:] = kc0
+        w = (Ep - Em) / (2.0 * eps * kc0) / s  # dE/dKc / |K|: times g, the change of the field E with Kc
+        pad = np.zeros(N + self.nt)
+        self.stats["kc_jacobians"] = self.stats.get("kc_jacobians", 0) + 1
+
+        def term(v):
+            pad[:N] = v
+            self.stats["kc_evaluations"] = self.stats.get("kc_evaluations", 0) + 1
+            dk = np.einsum("ec,ec->e", grad, self.self_field_at_centroids(pad))
+            return self._F((w * dk)[:, None] * g)[:N]
+
+        return term
+
     def _law(self, s):
         """E and dE/dK per triangle for the magnitudes s of K."""
         E, dE = np.empty(len(s)), np.empty(len(s))
@@ -1168,7 +1216,11 @@ class Model3D:
             if nN == 0 and self._residual_at_rounding(r, self._terms):
                 ok = True  # the starting point solves the step already (a steady state): nothing to iterate on
                 break
-            dxf[:N] = self._solve(dt, self._jac(J), -r[:N], None if f_prev is None else f0 / f_prev)
+            self._extra = self._kc_term(live, Bs, x) if live is not None and self.kc_jacobian else None
+            try:
+                dxf[:N] = self._solve(dt, self._jac(J), -r[:N], None if f_prev is None else f0 / f_prev)
+            finally:
+                self._extra = None
             f_prev = f0
             ratio, cap = self._update_size(self.g(dxf), x)
             nN += 1
@@ -1456,10 +1508,12 @@ class Model3D:
             e_new, guard = kr["gamma"] * decrease**2, kr["gamma"] * self._eta**2
             eta = self._eta = float(min(max(max(e_new, guard) if guard > 0.1 else e_new, kr["eta_min"]), kr["eta_max"]))
         pad = np.zeros(N + self.nt)
+        extra = self._extra  # the term of Kc(B(x)), where it is asked for: in the operator, not in the preconditioner
 
         def op(v):
             pad[:N] = v
-            return self.Mv(pad)[:N] / dt + J @ v
+            y = self.Mv(pad)[:N] / dt + J @ v
+            return y if extra is None else y + extra(v)
 
         def factor():
             if self.pc == "hlu":
@@ -1515,7 +1569,8 @@ class Model3D:
 
             def op_d(v):
                 padd[:N] = v
-                return self._Mv_resident(padd)[:N] / dt + Jd @ v
+                y = self._Mv_resident(padd)[:N] / dt + Jd @ v
+                return y if extra is None else y + be.to(extra(be.host(v)))  # the field evaluation has its own device
 
             def run(P, x0):
                 y, its, ok, _ = fgmres(op_d, be.wrap_host(P.solve), be.to(rhs), eta, kr["m"], atol=atol, xp=xp, x0=None if x0 is None else be.to(x0))
@@ -1595,6 +1650,19 @@ class Model3D:
 
         direct = lambda lu: sla.lu_solve(lu, rhs, check_finite=False)
         kept = self._kept_dense
+        extra = self._extra
+        if extra is not None:
+            # with the term of Kc(B(x)) the matrix is not assembled: GMRES on the whole of it, preconditioned by the
+            # factors of the matrix without the term, made new for this solve (a dense model is small)
+            kept.reset()
+            kept.make(dt, factor)
+            lu = kept.P
+            y, its, ok, _ = fgmres(lambda v: self.M @ v / dt + J @ v + extra(v), lambda v: sla.lu_solve(lu, v, check_finite=False), rhs, self.krylov["eta"],
+                                   self.krylov["m"], atol=1e-14 * self._scale + 1e-300)  # fmt: skip
+            self.stats["gmres"] += its
+            if not ok:
+                self.stats["gmres_failures"] = self.stats.get("gmres_failures", 0) + 1
+            return y
         if self.linear == "direct" or (self.linear == "auto" and self.N < self.linear_auto):
             kept.reset()  # factorise and solve, every time; nothing is kept on this path
             kept.make(dt, factor)

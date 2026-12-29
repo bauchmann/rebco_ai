@@ -6,6 +6,8 @@ ALL triangles (no tree, no point sources); the closed-form field of an endless s
 2D solver for a strip with a Kim law in its own field. Tolerances are stated with the measured values.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -370,3 +372,67 @@ def test_far_points_with_needles_and_in_a_model():
         assert m.field.info()["far_points"] == (field["far_points"] if field else 6)  # the default since D42: 6 points, 2 edges
         assert m.field.info()["near_factor"] == (field["near_factor"] if field else 2.0)
     assert out[1] == pytest.approx(out[0], rel=1e-3) and out[2] == pytest.approx(out[0], rel=1e-3)
+
+
+def _three_tapes(**kw):
+    from rebco_ai.conductors.sheet import KcFromFit
+    from rebco_ai.conductors.tape_cables import stack_cable
+    from rebco_ai.materials import senatore
+
+    L = 12e-3
+    mesh, info = stack_cable(3, 2e-3, 0.1e-3, L, nz=4, nu=6, parallel="all")
+    law = PowerLaw(KcFromFit(senatore.superox(77.5), Bfloor=0.0, signed=True), n=25.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # a raw fit with the self field on: the case of the test above, kept as it is
+        return Model3D(mesh, {r: law for r in range(3)}, images=periodic_images(L, 3, axis=2), tape_direction=info["direction"], angle_plane="transverse", **kw), L
+
+
+def test_the_term_of_kc_in_the_newton_matrix_is_the_derivative_of_the_residual():
+    """``Model3D._kc_term``: its product with v against the central difference of the resistive term F along v with
+    Kc following the field of the state and the currents held (the part of dF/dx that the sparse Jacobian leaves
+    out). 1e-5 of the term measured (the fit's Kc by differences of 0.1 mT, the law's by 1e-6 of Kc); asked 1e-3."""
+    m, _ = _three_tapes()
+    rng = np.random.default_rng(3)
+    Ba = np.array([0.0, 0.03, 0.0])
+    x = np.zeros(m.N + m.nt)
+    x[: m.N] = 0.4 * rng.standard_normal(m.N)
+    x[: m.N] *= 0.6 * np.median(m.kc_on(np.arange(m.mesh.Ne), Ba, self_field=np.zeros((m.mesh.Ne, 3)))) / np.abs(m.g(x)).max()
+    v = np.zeros_like(x)
+    v[: m.N] = rng.standard_normal(m.N) * np.abs(x[: m.N]).max()
+    Bx, Bv = m.self_field_at_centroids(x), m.self_field_at_centroids(v)
+    g = m.g(x)
+
+    def F(eps):
+        m.update_kc(Ba, self_field=Bx + eps * Bv)
+        return m._F(m.law(g)[0])[: m.N]
+
+    eps = 1e-4
+    fd = (F(eps) - F(-eps)) / (2.0 * eps)
+    m.update_kc(Ba, self_field=Bx)
+    got = m._kc_term((Ba, None), Bx, x)(v[: m.N])
+    assert np.abs(fd).max() > 0.0
+    np.testing.assert_allclose(got, fd, rtol=1e-3, atol=1e-3 * np.abs(fd).max())
+
+
+@pytest.mark.parametrize("kw", [{}, dict(compress=dict(tol=1e-8))], ids=["dense", "compressed"])
+def test_kc_in_the_newton_matrix_leaves_no_step_to_be_redone(kw):
+    """The three tapes of the test above with ``kc_jacobian = True``: the update is a Newton update of the
+    residual with Kc following, so the line search finds a length on every step and none is redone with Kc held
+    (7 of 40 without the term), in fewer Newton iterations (181 against 232 dense, 192 against 237 compressed).
+    The price is a field evaluation in every Krylov iteration (1243 against 212), which is why it is an option:
+    on this case it is faster dense (the redone steps cost more) and no faster compressed. The loss moves by
+    0.4 %, the difference between Kc at the new state on every step and Kc held on the seven."""
+    f = 65.44
+    T = 1.0 / f
+    out = {}
+    for jac in (False, True):
+        m, L = _three_tapes(**kw)
+        m.kc_jacobian = jac
+        o = m.run(lambda t: np.array([0.0, 0.05 * np.sin(2 * np.pi * f * t), 0.0]), 1.25 * T, record=[0.25 * T, 1.25 * T], dt_max=1.25 * T / 40)
+        out[jac] = ((o[1]["Qtr"] - o[0]["Qtr"]) / L, dict(m.stats))
+    (q0, s0), (q1, s1) = out[False], out[True]
+    assert s1["steps"] == 40 and s1["rejected"] == 0 and s1.get("kc_fallbacks", 0) == 0 and s0["kc_fallbacks"] >= 3
+    assert s1["newton"] < 0.9 * s0["newton"]  # measured 0.78 and 0.81
+    assert s1["kc_jacobians"] == s1["newton"] and s1.get("gmres_failures", 0) == 0 and "kc_jacobians" not in s0
+    assert q1 == pytest.approx(q0, rel=0.01)  # measured 0.43 %
+    assert q1 == pytest.approx(5.4135e-3, rel=0.03)  # the loss with 400 steps: +2.2 %
