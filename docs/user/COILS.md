@@ -99,8 +99,13 @@ heated = hot.run_circuit(supply, 2.0, dt0=0.1, record=[2.0], scheme="euler", the
   as the two turns' insulation, `CableEnvelope(..., ins_thick)`), `(thickness, law)`, or a dict for
   `thermal.Interface` (`h=`, `n_layer=`). Without it the turns exchange no heat.
 - **`inside`** is the same between the lines of one turn, a stack of tapes; it has no default thickness.
-- **Which turns are neighbours** is found from the geometry: `facing_turns(model)` lists them. Turns edge to edge
-  in two layers are not paired: heat across the narrow edges is not modelled.
+- **`edges`** is what lies between two turns that meet at their narrow edges, a turn and the one beside it in the
+  next layer: a thermal law (as thick as the two turns' edge insulation, `CableEnvelope(..., ins_width)`),
+  `(thickness, law)`, or `dict(h=, gap=)`. A line of sheet ends in one node at the edge, so this is a lumped
+  conductance between the ends of the lines that meet, over the bare thickness they share. The layer's own heat
+  capacity is not counted.
+- **Which turns are neighbours** is found from the geometry: `facing_turns(model)` lists those across broad faces,
+  `edge_turns(model, gap)` those edge to edge.
 - `heated[-1]["T"]` is the temperature per element; the heat of the turn-to-turn contacts is part of the source.
 - Cooling and other bodies: `robin=`, `links=`, `interfaces=`, `extra_nodes=`, `extra_blocks=`, each a list on the
   heat model's nodes or a function `(p, blocks)` that returns one. A magnet of several coils: `Magnet.heat`.
@@ -239,7 +244,6 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 
 ## What is not built
 
-- Heat across the narrow edges of turns, from one layer to the next, in the 2D heat model.
 - 3D iron round a winding that carries a transport current (terminals or turn-to-turn contacts): it needs the
   iron's vector potential. The strand model in the field of tapes (tapes and round strands in one magnet are coupled
   one way, the tapes seeing the strands). A joint between two windings of a magnet.

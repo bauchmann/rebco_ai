@@ -126,7 +126,7 @@ class CrossSection:
             return np.array([float(c) for c in per]) / area
         return lambda T: np.array([float(c(Tk)) if callable(c) else float(c) for c, Tk in zip(per, np.broadcast_to(np.asarray(T, float), (len(per),)), strict=True)]) / area
 
-    def heat(self, model, T0, between=None, inside=None, shells=None, **kw):
+    def heat(self, model, T0, between=None, inside=None, shells=None, edges=None, **kw):
         """The heat model of the coil and its coupling to ``model`` (this cross-section's ``model()`` of tapes),
         ``quench.sheets2d.Conduction`` for ``model.run(..., thermal=)`` and ``run_circuit``: every line of sheet a
         line of the heat model with its conductor's layup, the lines of a turn and the turns exchanging heat.
@@ -137,13 +137,21 @@ class CrossSection:
             dict for ``thermal.Interface`` (h=, layer=, R_extra=, n_layer=, cap=). None: the turns exchange no heat.
             Which turns face each other is found from the geometry (``facing_turns``).
         inside: the same between neighbouring lines of one turn, with no default thickness. None: none.
+        edges: what lies between two turns that meet at their narrow edges (a turn and the one beside it in the
+            next layer). A thermal law: a layer of it as thick as the two turns' edge insulation
+            (``CableEnvelope.ins_width``); (thickness in m, law); or dict(h=, gap=) with h in W/(m^2 K), a number or
+            a callable of T, and gap the largest distance between the edges that counts. None: none.
+            Each line of sheet ends in one node at the edge, so this is a lumped conductance from the end of a
+            line to the ends of the lines it meets, k / thickness times the part of their bare thickness that
+            overlaps (times 2 pi r in r-z): ``thermal.Links`` named "edges". The layer's own heat capacity is
+            not in it. Which turns meet is found from the geometry (``edge_turns``).
         shells: {block: (thermal law, thickness in m of ONE tape)} where the conductors do not bring their layup
             (``Tape(law, layup)`` does, D70). A line that stands for several tapes has their thickness.
         Further keywords go to ``Conduction.on_model``: cooling and other bodies (``robin``, ``links``,
         ``interfaces``, ``extra_nodes``, ``extra_blocks``), ``fixed``, ``dT_max``, ``T_stop``, ``order``.
 
-        Not in it: heat across the narrow edges, from a turn to the one beside it in the next layer; and the
-        turns that are images, which by the symmetry have the temperatures of their originals."""
+        Not in it: the turns that are images, which by the symmetry have the temperatures of their originals (so no
+        heat crosses a symmetry line)."""
         from ..conductors.tape import heat_of
         from ..quench.sheets2d import Conduction
 
@@ -166,7 +174,86 @@ class CrossSection:
                 idx, _ = _symmetric_indices(self)
                 ins = self.turns[idx[k]].cable.ins_thick + self.turns[idx[q]].cable.ins_thick
                 pairs.append((a, b, _layer(between, ins, f"turns {k + 1}-{q + 1}", 1.5 * d0)))
+        if edges is not None:
+            given = kw.pop("links", ())
+            link = self._edge_links(model, edges)
+            kw["links"] = (lambda p, blocks: [*(given(p, blocks) if callable(given) else given), link]) if link is not None else given
         return Conduction.on_model(model, sheet_shells, T0=T0, pairs=pairs, **kw)
+
+    def edge_turns(self, model, gap, reach=1.5):
+        """[(turn k, its end, turn q, its end, offset, sense)]: the pairs of modelled turns that meet at their narrow
+        edges. An end is 0 (the inner edge, where a line of sheet starts) or 1 (the outer one). Two turns meet if
+        they are parallel (within 25 degrees), the edge of q lies beyond the edge of k along k's width by no more
+        than ``reach`` x gap, and their thicknesses overlap there. offset: the position of q's mid-plane in k's
+        thickness coordinate (m); sense: +1 if q's thickness coordinate runs as k's, -1 if against it."""
+        sec = model.section
+        idx, _ = _symmetric_indices(self)
+        ks = sorted({int(k) for k in sec["turn"]})
+        frame = {}
+        for k in ks:
+            t = self.turns[idx[k]]
+            e = np.array([np.cos(t.angle), np.sin(t.angle)])
+            frame[k] = (t, e, np.array([-e[1], e[0]]), [t.to_global(0.0, 0.0), t.to_global(t.cable.width, 0.0)], [t.cable.half(0.0), t.cable.half(t.cable.width)])
+        out = []
+        for k in ks:
+            _, ek, nk, ends_k, half_k = frame[k]
+            for q in ks:
+                if q <= k:
+                    continue
+                _, eq, nq, ends_q, half_q = frame[q]
+                if abs(ek @ eq) < 0.9:
+                    continue
+                for a in (0, 1):
+                    for b in (0, 1):
+                        d = ends_q[b] - ends_k[a]
+                        along, across = float(d @ ek) * (1.0 if a else -1.0), float(d @ nk)
+                        beyond = float((ends_q[1 - b] - ends_q[b]) @ ek) * (1.0 if a else -1.0)  # q extends away from k
+                        if 0.0 < along <= reach * gap and beyond > 0.0 and abs(across) < half_k[a] + half_q[b]:
+                            out.append((k, a, q, b, across, 1.0 if nk @ nq > 0.0 else -1.0))
+        return out
+
+    def _edge_links(self, model, edges):
+        """The lumped conductances across the narrow edges as ``thermal.Links``, or None where no turns meet."""
+        from ..quench.sheets2d import Conduction
+        from ..thermal import Links
+
+        sec = model.section
+        idx, _ = _symmetric_indices(self)
+        first = {int(k): i for i, (k, j) in enumerate(zip(sec["turn"], sec["line"], strict=True)) if j == 0}
+        nl = {k: int(sec["lines"][i]) for k, i in first.items()}
+        cab = {k: self.turns[idx[k]].cable for k in first}
+        if isinstance(edges, dict):
+            if "h" not in edges or "gap" not in edges:
+                raise ValueError("edges as a dict is dict(h=, gap=): the conductance per area in W/(m^2 K) and the largest distance between two edges that meet")
+            h, gap_of = edges["h"], lambda k, q: float(edges["gap"])
+            per_area = (lambda T, t: np.asarray(h(T), float)) if callable(h) else (lambda T, t: np.full(np.shape(T), float(h)))
+            thick = lambda k, q: 1.0
+        else:
+            given, law = (float(edges[0]), edges[1]) if isinstance(edges, (tuple, list)) else (None, edges)
+            thick = lambda k, q: given if given is not None else cab[k].ins_width + cab[q].ins_width
+            gap_of = thick
+            per_area = lambda T, t: law.k(T) / t
+        if any(not thick(k, q) > 0.0 for k in first for q in first if q > k):
+            raise ValueError("edges: the turns' envelopes have no edge insulation to take the layer's thickness from: give (thickness in m, thermal law)")
+        ni, nj, area, tk = [], [], [], []
+        node = lambda k, j, end: Conduction.first_node(model, first[k] + j) + (model.sheets[first[k] + j].ne if end else 0)
+        for k, a, q, b, off, sense in self.edge_turns(model, max(gap_of(k, q) for k in first for q in first if q > k)):
+            hk, hq = cab[k].half(cab[k].width if a else 0.0), cab[q].half(cab[q].width if b else 0.0)
+            depth = 2.0 * np.pi * float(self.turns[idx[k]].to_global(cab[k].width if a else 0.0, 0.0)[1]) if self.metric == "axi" else 1.0
+            for i in range(nl[k]):  # line i of k spans [-hk + 2 hk i / n, -hk + 2 hk (i + 1) / n] of k's thickness
+                lo, hi = -hk + 2.0 * hk * i / nl[k], -hk + 2.0 * hk * (i + 1) / nl[k]
+                for j in range(nl[q]):
+                    c = np.sort(off + sense * np.array([-hq + 2.0 * hq * j / nl[q], -hq + 2.0 * hq * (j + 1) / nl[q]]))
+                    ov = min(hi, c[1]) - max(lo, c[0])
+                    if ov > 1e-12 * (hk + hq):
+                        ni.append(node(k, i, a))
+                        nj.append(node(q, j, b))
+                        area.append(ov * depth)
+                        tk.append(thick(k, q))
+        if not ni:
+            return None
+        area, tk = np.array(area), np.array(tk)
+        return Links(ni, nj, lambda T: per_area(T, tk) * area, name="edges")
 
     def facing_turns(self, model, reach=1.5):
         """[(turn k, turn q, sheet a, sheet b, d0)]: the pairs of modelled turns that face each other across their
