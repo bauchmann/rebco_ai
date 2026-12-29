@@ -2025,3 +2025,7 @@ iterations and 480 GMRES iterations, against 387 to 861 and 811 to 1822 before, 
 copper table; no step redone, against up to 34 extra passes. Where the rows are of order one volt per ampere the old
 threshold was already below the linear solver's accuracy and nothing changes.
 
+**0.122.39** (`coils.Winding`). No computation of its own: it calls the generators and `Model3D` with the arguments
+the benchmarks wrote out, and the two models are equal bit for bit, so they cost the same. Its three tests take
+0.5 s.
+

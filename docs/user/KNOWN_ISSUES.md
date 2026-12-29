@@ -4,6 +4,31 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.39 (coils: a 3D winding from its path, its conductor, its contact and its terminals)
+
+- **New: `coils.Winding`, with the paths `coils.Pancake` and `coils.Racetrack`.** Until now a 3D winding was a mesh
+  generator's result, and each case added the law, the contact of the sheet with itself, the electrodes and their
+  triangles by hand (`benchmarks/pancake3d.py`, `racetrack_quench.py`).
+
+  ```python
+  from rebco_ai.coils import Pancake, Winding
+  halves = [Pancake(r_in, pitch, turns, z0=k * (height + gap), ccw=(k == 0)) for k in range(2)]   # a double pancake
+  w = Winding(halves, tape, contact=rho_ct, n_along=30, n_across=4,                               # ohm m2 from turn to turn
+              terminals=[dict(name="in", end="outer", paths=[0], rho=rho_t), dict(name="mid", end="inner", rho=rho_t),
+                         dict(name="out", end="outer", paths=[1], rho=rho_t, ground=True)])
+  model = w.model(compress={})                                                                    # Model3D
+  ```
+
+  `w.s_tri` is the turn coordinate of every triangle, `w.path_of_tri` its path, `w.info()` the description for a
+  run report. The height of the sheet is the tape's width (`Tape(law, width=)`), or `height=`.
+- Both benchmarks built this way give the hand-built models bit for bit: mesh, contact quadrature, electrode
+  nodes, inductance (`tests/unit/test_coils_winding.py`). The benchmarks keep their own code as the reference.
+- **A path is an object of its own** (`sheet()`, `pitch`, `turns`), so that further paths (a straight cable, a
+  cable on a spline, flared ends, cos-theta, canted cos-theta) are additions beside these two.
+- Not built: a cable of several tapes carried along a path (refused); the heat model of a winding (`heat()`), which
+  the benchmarks still assemble; the cross-section of a winding in a plane.
+- `coils.Winding` is not `circuits.Winding` (a branch of a circuit network). Import each from its package.
+
 ## 0.122.38 (circuit runs: a step no longer fails or not by the last bit)
 
 - **Fixed: `Model2D.run_circuit` could take steps that depended on round-off**, on circuits whose rows are small in

@@ -1,6 +1,6 @@
 # The coil interface
 
-**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 and 2 of section 3 (0.122.36, 0.122.37).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 (0.122.36, 0.122.37, 0.122.39).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
 
 Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
@@ -122,7 +122,12 @@ and tested difference).
    in the ratio of `current`. A contact between the tapes of a stack is refused in a cross-section (step 4 is the
    turn-to-turn contact, which has the turn's length).
 3. `Winding`, `Pancake`, `Racetrack` on `TapeCable`'s base. Test: `benchmarks/pancake3d` and `racetrack_quench`
-   built through them give the same model (mesh, contacts, terminals) as built by hand.
+   built through them give the same model (mesh, contacts, terminals) as built by hand. **Done in 0.122.39:**
+   `coils.winding`. A path is an object with `sheet()`, `pitch` and `turns`, and `Winding(path or paths, conductor,
+   contact=, terminals=)` is a `TapeCable` whose sheets touch themselves one turn further on. Both benchmarks' models
+   come out bit for bit (mesh, contact quadrature, electrode nodes, inductance). A cable of several tapes along a
+   path is refused until it is built. The name: `circuits.Winding` (a branch of a network) exists too; the two are
+   told apart by their package.
 4. `contact=` on `CrossSection` (the turn ladder with the lumped perimeter), and `heat()` on both. Test: the
    discharge of the no-insulation benchmark, and the two quench benchmarks.
 5. `winding.cross_section(plane)`, and `Magnet` for several coils and for 3D iron.
