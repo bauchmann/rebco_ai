@@ -9,7 +9,7 @@ map. It is checked by a test (`tests/unit/test_docs_examples.py`): the two examp
 
 ## What it is, and what it is not
 
-`rebco_ai` (0.122.43) computes screening currents, coupling currents, AC loss, field quality and heat transport in
+`rebco_ai` (0.122.44) computes screening currents, coupling currents, AC loss, field quality and heat transport in
 REBCO tapes, cables and magnets. Tapes are thin sheets (a stream function on a line in 2D, on a triangulated
 surface in 3D); the air is never meshed. Python, with compiled kernels (numba). SI units throughout.
 
@@ -24,13 +24,13 @@ surface in 3D); the air is never meshed. Python, with compiled kernels (numba). 
 The repository is public; no CERN account, no Kerberos and no VPN are needed.
 
 ```bash
-pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.43"
+pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.44"
 ```
 
 The same code, with the same tags, is mirrored at https://github.com/bauchmann/rebco_ai for use outside CERN:
 
 ```bash
-pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.122.43"
+pip install "rebco_ai @ git+https://github.com/bauchmann/rebco_ai.git@v0.122.44"
 ```
 
 The mirror is one-way: nothing is committed there and no pipeline runs there. Issues and merge requests go to
@@ -183,6 +183,7 @@ says whether something exists at all, with the test behind each entry.
 | to describe a tape, a strand, a Rutherford cable or a cable of tapes to a model | `docs/user/CONDUCTORS.md` (its own page) | `conductors.tape.Tape`, `strand.Strand`, `strand_cables.Rutherford`, `tape_cables.Roebel` ... |
 | to describe a coil to a model: a cross-section of tapes, a no-insulation coil, a 3D winding | `docs/user/COILS.md` (its own page) | `coils.CrossSection`, `coils.Winding`, `Pancake`, `Racetrack` |
 | several coils on separate supplies or in a network, with their yoke | `COILS.md`: A magnet | `coils.Magnet` |
+| a quench in a coil's cross-section, the turns exchanging heat | `COILS.md`: The heat model of a coil in 2D | `CrossSection.heat`, `Magnet.heat` |
 | a cable (stack, Roebel, CORC-like, striated) | `MODELS_3D.md`: 3D: thin sheets (cables); `CONDUCTORS.md` | `conductors.tape_cables`: `Stack`, `Roebel`, `T2`, `Helical`, `MeanderPair`, or the generators |
 | coupling time constants | `MODELS_3D.md`: Coupling time constants | `em3d.ac` |
 | eddy currents in bulk metal | `MODELS_3D.md`: Eddy currents in a volume conductor | `em3d.volume.VolumeModel` |

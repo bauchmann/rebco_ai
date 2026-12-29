@@ -4,6 +4,30 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.44 (coils: the heat model of a coil in 2D)
+
+- **New: `CrossSection.heat(model, T0, between=, inside=, shells=)`** (`COILS.md`: The heat model of a coil in
+  2D), and `Magnet.heat` for several coils. It gives the heat model coupled to the coil's field model
+  (`quench.sheets2d.Conduction`) for `run(..., thermal=)` and `run_circuit`.
+  - Every line of sheet is a line of the heat model with its conductor's layup. A line that stands for several
+    tapes has their thickness.
+  - `between`: what lies between two turns. A thermal law alone takes the thickness of the two turns' insulation
+    from their envelopes; `(thickness, law)` or a dict for `thermal.Interface` say it otherwise.
+  - `inside`: the same between neighbouring lines of one turn.
+  - Cooling and other bodies go in as keywords (`robin`, `links`, `interfaces`, `extra_nodes`, `extra_blocks`).
+- **New: `CrossSection.facing_turns(model)`** lists the turns that face each other across their broad faces, with
+  the two lines through which they do. Rule: the nearest outer lines are parallel within 25 degrees, overlap
+  along their width, and are no further apart than 1.5 times the distance they have when the insulated turns touch.
+- **New: `quench.sheets2d.Conduction.on_model(model, shells, T0, pairs=...)`** builds the heat model on any
+  `Model2D`'s own lines, as the 3D classmethod of the same name does. Until now a script wrote out the lines, their
+  blocks and the pairs.
+- A model made by `CrossSection.model()` now records which turn, line and block each sheet is (`model.section`).
+- **Not in the heat model:** heat across the narrow edges, from a turn to the one beside it in the next layer; so
+  two layers exchange heat only through what you add (`links`, `interfaces`). Turns that are images have the
+  temperatures of their originals and are not modelled.
+- Compared with the two conduction cases built by hand in `tests/unit/test_em2d_quench.py`: two tapes across
+  Kapton, temperatures to 1e-12; a no-insulation pancake in r-z with the heat of its contacts, to 1e-10.
+
 ## 0.122.43 (coils: a magnet of several coils, each on its supply or in a network)
 
 - **New: `coils.Magnet` holds several coils** (DECISIONS D76; `COILS.md`: A magnet). `Magnet(coils, iron, laws,

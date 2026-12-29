@@ -115,6 +115,84 @@ class CrossSection:
         R = (lambda T: np.asarray(rho(np.asarray(T, float)), float) / area) if callable(rho) else float(rho) / area
         return TurnLadder(model.nc, range(len(idx)), R, mult=mult, I_T=I_T, **kw)
 
+    def heat(self, model, T0, between=None, inside=None, shells=None, **kw):
+        """The heat model of the coil and its coupling to ``model`` (this cross-section's ``model()`` of tapes),
+        ``quench.sheets2d.Conduction`` for ``model.run(..., thermal=)`` and ``run_circuit``: every line of sheet a
+        line of the heat model with its conductor's layup, the lines of a turn and the turns exchanging heat.
+
+        T0: the start temperature (K).
+        between: what lies between two turns that face each other across their broad faces. A thermal law: a layer
+            of it as thick as the two turns' insulation (``CableEnvelope.ins_thick``); (thickness in m, law); or a
+            dict for ``thermal.Interface`` (h=, layer=, R_extra=, n_layer=, cap=). None: the turns exchange no heat.
+            Which turns face each other is found from the geometry (``facing_turns``).
+        inside: the same between neighbouring lines of one turn, with no default thickness. None: none.
+        shells: {block: (thermal law, thickness in m of ONE tape)} where the conductors do not bring their layup
+            (``Tape(law, layup)`` does, D70). A line that stands for several tapes has their thickness.
+        Further keywords go to ``Conduction.on_model``: cooling and other bodies (``robin``, ``links``,
+        ``interfaces``, ``extra_nodes``, ``extra_blocks``), ``fixed``, ``dT_max``, ``T_stop``, ``order``.
+
+        Not in it: heat across the narrow edges, from a turn to the one beside it in the next layer; and the
+        turns that are images, which by the symmetry have the temperatures of their originals."""
+        from ..conductors.tape import heat_of
+        from ..quench.sheets2d import Conduction
+
+        sec = getattr(model, "section", None)
+        if sec is None or len(sec["turn"]) != len(model.sheets):
+            raise ValueError("heat() takes the model that this cross-section's model() made of its tapes")
+        _, parts = _parts(self)
+        own = {g: (tuple(shells[g]) if shells and g in shells else heat_of(parts[g].conductor, f"block {g}")) for g in parts}
+        sheet_shells = {k: (own[g][0], own[g][1] * n) for k, (g, n) in enumerate(zip(sec["block"].tolist(), sec["tapes"].tolist(), strict=True))}
+        first = {int(k): i for i, (k, j) in enumerate(zip(sec["turn"], sec["line"], strict=True)) if j == 0}
+        pairs = list(kw.pop("pairs", ()))
+        if inside is not None:
+            idx, _ = _symmetric_indices(self)
+            for k, i in first.items():
+                nl, c = int(sec["lines"][i]), self.turns[idx[k]].cable
+                step = 0.5 * (c.t_inner + c.t_outer) / nl
+                pairs += [(i + j, i + j + 1, _layer(inside, 0.0, f"turn {k + 1} lines {j + 1}-{j + 2}", 1.5 * step)) for j in range(nl - 1)]
+        if between is not None:
+            for k, q, a, b, d0 in self.facing_turns(model):
+                idx, _ = _symmetric_indices(self)
+                ins = self.turns[idx[k]].cable.ins_thick + self.turns[idx[q]].cable.ins_thick
+                pairs.append((a, b, _layer(between, ins, f"turns {k + 1}-{q + 1}", 1.5 * d0)))
+        return Conduction.on_model(model, sheet_shells, T0=T0, pairs=pairs, **kw)
+
+    def facing_turns(self, model, reach=1.5):
+        """[(turn k, turn q, sheet a, sheet b, d0)]: the pairs of modelled turns that face each other across their
+        broad faces, with the outer lines of sheet through which they do and the distance d0 (m) those lines have
+        when the two insulated turns touch. Two turns face each other if their nearest outer lines are parallel
+        (within 25 degrees), overlap along their width and are no further apart than ``reach`` x d0: a turn's
+        second neighbour is at least 2 d0 away."""
+        sec = model.section
+        idx, _ = _symmetric_indices(self)
+        first = {int(k): i for i, (k, j) in enumerate(zip(sec["turn"], sec["line"], strict=True)) if j == 0}
+        nl = {k: int(sec["lines"][i]) for k, i in first.items()}
+        cab = {k: self.turns[idx[k]].cable for k in first}
+        thick = {k: 0.5 * (c.t_inner + c.t_outer) for k, c in cab.items()}
+        mid = np.array([self.turns[idx[k]].to_global(0.5 * cab[k].width, 0.0) for k in sorted(first)])
+        far = max(thick[k] / nl[k] + 2.0 * cab[k].ins_thick for k in first)
+        out = []
+        for k, q in sorted(cKDTree(mid).query_pairs(float(np.hypot(reach * far, max(c.width for c in cab.values()))))):
+            d0 = 0.5 * (thick[k] / nl[k] + thick[q] / nl[q]) + cab[k].ins_thick + cab[q].ins_thick
+            best = None
+            for a in {first[k], first[k] + nl[k] - 1}:
+                for b in {first[q], first[q] + nl[q] - 1}:
+                    sa, sb = model.sheets[a], model.sheets[b]
+                    ta, tb = sa.p2 - sa.p1, sb.p2 - sb.p1
+                    La, Lb = np.linalg.norm(ta), np.linalg.norm(tb)
+                    if abs(ta @ tb) < 0.9 * La * Lb:
+                        continue
+                    u = np.sort([(sb.p1 - sa.p1) @ ta, (sb.p2 - sa.p1) @ ta]) / La**2
+                    if min(u[1], 1.0) - max(u[0], 0.0) <= 1e-6:
+                        continue
+                    r = 0.5 * (sb.p1 + sb.p2) - sa.p1
+                    d = abs(ta[0] * r[1] - ta[1] * r[0]) / La
+                    if d <= reach * d0 and (best is None or d < best[0]):
+                        best = (d, a, b)
+            if best is not None:
+                out.append((k, q, best[1], best[2], d0))
+        return out
+
     def default_rrr(self):
         """The RRR of the copper where neither the call nor the conductor names one: None here (the models' own
         default); the input's for a coil read from a file."""
@@ -581,6 +659,12 @@ class Magnet:
             raise NotSupported("the magnet has no network: its supplies' currents are prescribed, model.run(magnet.currents(factor), ...)")
         return self.circuit.rows_for({n: k for k, n in enumerate(self.supplies)}, model.nc, mult)
 
+    def heat(self, model, T0, **kw):
+        """The heat model of the magnet's coils and its coupling to ``model`` (the magnet's ``model()`` of tapes):
+        ``CrossSection.heat`` of all coils as one cross-section, so that turns of different coils that face each
+        other exchange heat as the turns of one coil do."""
+        return self.coil.heat(model, T0, **kw)
+
     def sections(self):
         """{supply: the turns it feeds, as indices into the modelled turns ``turns``}: the ``sections`` of
         ``dynamics`` with the magnet's network."""
@@ -632,6 +716,21 @@ class Magnet:
         """As ``Coil.margins``, the iron's field included. The load line is the straight one through this working point:
         with saturating iron the real one bends, so near the limit solve at the current in question (``scale_current``)."""
         return self._scaled().margins(self_field, extra_field=self.reaction, every=every)
+
+
+def _layer(spec, thickness, name, gap):
+    """What lies between two lines of sheet, as the keywords of ``thermal.Interface`` plus the reach of the pairing."""
+    if isinstance(spec, dict):
+        d = dict(spec)
+    elif isinstance(spec, (tuple, list)):
+        d = dict(layer=tuple(spec))
+    elif thickness > 0.0:
+        d = dict(layer=(thickness, spec))
+    else:
+        raise ValueError(f"{name}: no insulation thickness to take for the layer (the turns' envelopes have none): give (thickness in m, thermal law)")
+    d.setdefault("name", name)
+    d.setdefault("gap", gap)
+    return d
 
 
 def _named(coils):
@@ -744,7 +843,7 @@ def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=No
         supply = {g: (0, I0) for g in section.current}
     if section.metric == "axi":
         kw.setdefault("metric", "axi")
-    sheets, groups = [], []
+    sheets, groups, record = [], [], []
     for k, t in enumerate(turns):
         p = parts[t.group]
         nl = p.count if lines is None else int(per(lines, t.group))
@@ -767,7 +866,11 @@ def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=No
             if not p.joined:
                 groups.append(dict(g, weight=g["weight"] / nl))
             sheets.append(Sheet(a, b, what, len(groups) - 1, ne=ne, grade=grade, tag=f"turn {k + 1} line {j + 1}"))
-    return Model2D(sheets, groups, images=images, iron=iron, **kw)
+            record.append((k, j, t.group, p.count // nl, nl))
+    model = Model2D(sheets, groups, images=images, iron=iron, **kw)
+    # per sheet: its turn (of the modelled ones), its line in the turn, its block, the tapes it stands for, the turn's lines
+    model.section = dict(zip(("turn", "line", "block", "tapes", "lines"), np.array(record).T, strict=True))
+    return model
 
 
 def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, filament_twist=None, fill=0.5, rrr=None, cells=True, supply_current=None, **kw):

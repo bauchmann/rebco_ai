@@ -2044,3 +2044,8 @@ with the same sheets in the same order (bit for bit on two tape coils). Building
 once, as before; `model()` assembles a second `Iron` where there is a yoke (an `Iron` serves one model), which is the
 iron's assembly again and no more. The nine new tests take 10 s together.
 
+**0.122.44** (`CrossSection.heat`). No solver changed. Building the heat model of the HTS14 quarter (76 turns): the
+facing turns are found in 5 ms (a k-d tree on the turns' centres, then four candidate line pairs per pair of turns);
+the whole heat model takes 0.16 s with 3 lines per turn (1140 nodes, 220 interfaces) and 0.20 s with all 15 tapes
+(5700 nodes, 1132 interfaces). The two cases compared with their hand-built form run in the same time.
+

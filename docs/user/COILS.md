@@ -19,7 +19,7 @@ What a coil is asked:
 | the model with unknown currents | `model(**kw)` | the conductor decides what that is; keywords go to the model |
 | how the turns are joined | `network(...)` | the ladder of turn-to-turn contacts (2D); contacts and electrodes (3D) |
 | the coil in another dimension | `Winding.cross_section()` | the `CrossSection` its paths define |
-| its heat model (3D) | `Winding.heat(model, T0, between=)` | `quench.sheets3d.Conduction`, coupled to the field model |
+| its heat model | `heat(model, T0, between=)` | `quench.sheets2d.Conduction` (2D), `quench.sheets3d.Conduction` (3D), coupled to the field model |
 | what it is | `info()` (3D), the dataclass's fields (2D) | for the run report |
 
 ## A coil of tapes in the plane
@@ -74,6 +74,36 @@ charge = ni.run_circuit(ladder, 2.0, dt0=0.1, record=[2.0], scheme="euler")
 - **In the plane the turn's length has to be given**, `turn_length=` (a number, one per turn, or a callable of
   the turn): a cross-section does not know how its ends are wound.
 - A contact that follows the temperature: `contact=lambda T: rho_metal(T) * d`, with `network(..., T0=)`.
+
+## The heat model of a coil in 2D
+
+`heat()` gives the conductor's temperature coupled to the coil's own model (`QUENCH.md`): every line of sheet a line
+of the heat model, the turns exchanging heat through what lies between them.
+
+```python
+from rebco_ai.materials import thermal
+
+layup = thermal.Layup([(20e-6, thermal.Copper(50.0)), (50e-6, thermal.Hastelloy())])
+wrapped = CableEnvelope(4e-3, 0.1e-3, 0.1e-3, 0.0, 25e-6)       # 25 um of insulation on each broad face
+warm = CrossSection.symmetric([Turn(wrapped, 0.2e-3, r, 0.0) for r in radii], {0: 1.0}, {0: (1, 1)},
+                              {0: Tape(tape.law, layup, width=4e-3)}, symmetry=(1, 0), metric="axi", contact=1e-8)
+hot = warm.model(ne=12)
+quench = warm.heat(hot, 20.0, between=thermal.Kapton())        # 50 um of Kapton from turn to turn
+supply = warm.network(hot, I_T=lambda t: 50.0 * min(t, 1.0), mult=2)
+heated = hot.run_circuit(supply, 2.0, dt0=0.1, record=[2.0], scheme="euler", thermal=quench)
+```
+
+- **The conductor brings its heat**: `Tape(law, layup)`. Without a layup give `shells={block: (thermal law,
+  thickness of one tape)}`. A line that stands for several tapes has their thickness.
+- **`between`** is what lies between two turns across their broad faces: a thermal law (the layer is then as thick
+  as the two turns' insulation, `CableEnvelope(..., ins_thick)`), `(thickness, law)`, or a dict for
+  `thermal.Interface` (`h=`, `n_layer=`). Without it the turns exchange no heat.
+- **`inside`** is the same between the lines of one turn, a stack of tapes; it has no default thickness.
+- **Which turns are neighbours** is found from the geometry: `facing_turns(model)` lists them. Turns edge to edge
+  in two layers are not paired: heat across the narrow edges is not modelled.
+- `heated[-1]["T"]` is the temperature per element; the heat of the turn-to-turn contacts is part of the source.
+- Cooling and other bodies: `robin=`, `links=`, `interfaces=`, `extra_nodes=`, `extra_blocks=`, each a list on the
+  heat model's nodes or a function `(p, blocks)` that returns one. A magnet of several coils: `Magnet.heat`.
 
 ## A winding in 3D
 
@@ -176,7 +206,7 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 
 ## What is not built
 
-- The heat model of a coil in 2D (`CrossSection`): `quench.sheets2d` is still given its blocks by the script.
+- Heat across the narrow edges of turns, from one layer to the next, in the 2D heat model.
 - A magnet of 3D windings, and 3D iron around a winding, as one object. Tapes and round strands in one magnet.
 - A cable of several tapes carried along a 3D path.
 - Further paths: a straight cable, a cable on a spline, flared ends, cos-theta and canted cos-theta ends. A path is

@@ -24,6 +24,9 @@ out[-1]["T"]            # K per element; model.trace["Tmax"]; model.stopped if T
   with the same end points, `ne` and `grade`), plus whatever insulation, interfaces and cooling you give it.
   The example `examples/quench_pancake_report.py` runs both from the same start: adiabatically the hot turn
   reaches 250 K in 48 ms; with conduction to its neighbours it recovers.
+- **From a coil** (0.122.44): `CrossSection.heat(model, T0, between=...)` builds the `Conduction` model with its
+  lines, blocks and the pairs of facing turns (`COILS.md`: The heat model of a coil in 2D). On any `Model2D`:
+  `Conduction.on_model(model, shells, T0, pairs=[(sheet a, sheet b, dict(layer=(t, law), gap=...))])`.
 - **Laws that follow the temperature:** `sheet.Stabilised` (power law in parallel with copper of rho(T, B));
   `sheet.OhmicT` (a normal sheet); `critical_current.KcLinearT` (Ic linear from T0 to Tc: a textbook
   approximation, labelled as one) and `KcOfT({T: kc_model})` (interpolation between models at several

@@ -195,6 +195,55 @@ class Conduction(_Thermal):
         self._Ne = m.Ne
         self.snaps = []
 
+    @classmethod
+    def on_model(cls, model, shells=None, T0=4.2, pairs=(), interfaces=(), robin=(), links=(), extra_nodes=None, extra_blocks=(), **kw):
+        """The heat model on the model's own lines of elements, and its coupling (0.122.44; until then a script
+        wrote the lines, their blocks and the pairs out).
+
+        shells: {sheet: (thermal law, thickness in m)}, or one (law, thickness) for every sheet; a sheet that is
+        not named stays at T0 and its dissipation is booked as ``unheated``. None: every sheet's own, where the
+        sheets were given as ``conductors.tape.Tape`` with a layup (D70).
+        pairs: [(sheet a, sheet b, dict(h= or layer=(t, law), gap=, R_extra=, n_layer=, cap=, name=))]: the two
+        sheets exchange heat where they face each other within ``gap`` (m; ``thermal.edge_edge``: between the
+        layer's thickness and the distance to the next sheet behind).
+        interfaces, robin, links: further ones on the heat model's nodes, or a function (p, blocks) -> list, the
+        blocks being {sheet: its block}. extra_nodes (n, 2), extra_blocks: bodies that only conduct heat; their
+        blocks number the extra nodes from ``first_node(model, len(model.sheets))`` on.
+        Node numbers: sheet k's ne + 1 nodes follow those of sheet k - 1 (``first_node(model, k)``).
+        Further arguments go to ``Conduction``."""
+        from ..thermal import Block, HeatModel, Interface, axi_width, edge_edge
+
+        m, axi = model, bool(model.metric.axisym)
+        if shells is None:
+            shells = {k: heat_of(sh.conductor, f"sheet {k}") for k, sh in enumerate(m.sheets)}
+        elif not isinstance(shells, dict):
+            shells = dict.fromkeys(range(m.ns), tuple(shells))
+        pts, els = [], []
+        for k, sh in enumerate(m.sheets):
+            pts.append(sh.p1[None, :] + sh.s[:, None] * (sh.p2 - sh.p1)[None, :])
+            els.append(cls.first_node(m, k) + np.column_stack([np.arange(sh.ne), np.arange(1, sh.ne + 1)]))
+        if extra_nodes is not None:
+            pts.append(np.asarray(extra_nodes, float).reshape(-1, 2))
+        p = np.vstack(pts)
+        blocks = {k: Block(els[k], law, weight=t, axisym=axi, name=m.sheets[k].tag or f"sheet {k}") for k, (law, t) in shells.items()}
+        made = []
+        for a, b, spec in pairs:
+            d = dict(spec)
+            if a not in blocks or b not in blocks:
+                raise ValueError(f"sheets {a} and {b} exchange heat, and one of them has no shell")
+            pr = edge_edge(p, els[a], els[b], gap=d.pop("gap"))
+            if len(pr["na"]) == 0:
+                raise ValueError(f"sheets {a} and {b} do not face each other within the gap given")
+            made.append(Interface(pr, width=axi_width(pr, p) if axi else 1.0, **d))
+        more = lambda v: list(v(p, blocks)) if callable(v) else list(v)
+        heat = HeatModel(p, list(blocks.values()) + list(extra_blocks), links=more(links), robin=more(robin), interfaces=made + more(interfaces))
+        return cls(model, heat, blocks, T0, **kw)
+
+    @staticmethod
+    def first_node(model, k):
+        """The heat model's number of the first node of sheet k in a model made by ``on_model``."""
+        return int(sum(sh.ne + 1 for sh in model.sheets[:k]))
+
     def _elem(self, Tn):
         T = self.T0_elem.copy()
         for k, b in self.blocks.items():
