@@ -34,6 +34,7 @@ import numpy as np
 from ..linalg.factor import CholmodFactor, factorize, have_cholmod, splu, use_dense
 from ..linalg.linesearch import backtrack
 from ..linalg.precond import KeptPreconditioner
+from ..linalg.stall import Stall
 from ..linalg.stepctl import bdf2_as_euler
 
 MU0 = 4e-7 * np.pi
@@ -679,6 +680,8 @@ class StriatedSheet:
         self.x_eff = np.zeros(self.Nd)
         self.Bn = np.zeros(m.Ne)
         self.Q, self.t, self.stats = 0.0, 0.0, dict(steps=0, newton=0, cell_fail=0, kc_passes=0, gmres=0, gmres_failures=0, factorisations=0, seconds=dict(field=0.0, inductance=0.0, cells=0.0, kc=0.0, precond=0.0, factor=0.0))
+        # twice in a row: the residual below 1e-6 and not brought under 0.7 of itself, or no step length found
+        self._stall = Stall(below=1e-6, rate=0.7, patience=2, what="StriatedSheet", stats=self.stats)
         self._kc_ready = False
         self._smax = (0.0, 0.0)
         # trace: set it to a list and every Newton iteration appends (t, residual before, residual after, the
@@ -891,9 +894,10 @@ class StriatedSheet:
             else:
                 r1, r2, s1, s2, _, sens, rho_y, Ky = self._residual(x, Bn, dt, rhs0, Bn_a)
         merit = lambda a, b, sa, sb: math.hypot(np.linalg.norm(a) / sa, np.linalg.norm(b) / sb)
-        f0, ok, slow = merit(r1, r2, s1, s2), False, 0
+        f0, ok = merit(r1, r2, s1, s2), False
+        self._stall.start()
         tol = tol if self.dense else max(tol, 30.0 * self.krylov["eta"])  # the inexact corrections' own floor
-        for _ in range(maxit):
+        for it in range(maxit):
             if f0 < tol:
                 ok = True
                 break
@@ -919,13 +923,11 @@ class StriatedSheet:
             lam, (xt, Bt, t1, t2, u1, u2, sens_t, rho_t, Ky_t, ft, _fc), _ = backtrack(trial, lambda lam, v: np.isfinite(v[10]) and v[10] < f0, 1.0, 64, 1e-4)  # noqa: B023
             if self.trace is not None:
                 self.trace.append((self.t + dt, f0, ft, lam, self.stats["gmres"]))
-            slow = slow + 1 if (f0 < 1e-6 and (lam < 1e-4 or ft > 0.7 * f0)) else 0
-            if slow >= 2:
+            if self._stall.stalled(it, ft, f0, level=f0, forced=lam < 1e-4):
                 # the residual is small and no longer falls: what is left is the rounding of the cells' own solves
                 # in a macro residual whose large terms cancel (filaments near saturation on a plateau: the
                 # resistive term is the same in every cell and only its differences count)
                 x, Bn, ok = xt, Bt, True
-                self.stats["stalled"] = self.stats.get("stalled", 0) + 1
                 break
             x, Bn, r1, r2, s1, s2, sens, rho_y, Ky, f0 = xt, Bt, t1, t2, u1, u2, sens_t, rho_t, Ky_t, ft
         if not ok:

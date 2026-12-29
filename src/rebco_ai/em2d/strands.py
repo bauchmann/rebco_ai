@@ -50,6 +50,7 @@ from ..kernels.log2d import Images, seg_potential, seg_seg
 from ..linalg.gmres import fgmres
 from ..linalg.hmat import KernelHMatrix
 from ..linalg.linesearch import backtrack
+from ..linalg.stall import Stall
 from ..linalg.stepctl import LTEController
 
 MU0 = 4e-7 * np.pi
@@ -571,6 +572,8 @@ class StrandDynamics:
         self.dense_newton = 300  # points up to which a nonlinear problem refactors a dense Jacobian in every iteration
         self._lu = self._Kd = self._Kloc = self._own_cell = None
         self.stats = dict(steps=0, newton=0, gmres=0, gmres_fail=0, rejected=0, stalled=0)
+        # after 4 iterations, within ten times the tolerance, not halved by the last iteration
+        self._stall = Stall(below=10.0, rate=0.5, after=4, what="StrandDynamics", stats=self.stats)
 
     # -- the local laws
     def _k(self, Bmag):
@@ -770,9 +773,8 @@ class StrandDynamics:
                 size = max(size, abs(rc) / (self.rtol * terms + 1e-12))
             if size <= 1.0:
                 break
-            if it >= 4 and size <= 10.0 and size > 0.5 * last:  # stalled within ten times the tolerance: the magnetisation
-                self.stats["stalled"] += 1  # law's slope is a difference and its kinks are real; counted, not hidden
-                break
+            if self._stall.stalled(it, size, last):  # within ten times the tolerance: the magnetisation law's slope is a
+                break  # difference and its kinks are real; counted and said (``linalg.stall``)
             last = size
             if it == self.max_newton:
                 raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(rA).max():.3g} T m")
@@ -851,8 +853,7 @@ class StrandDynamics:
                     size = max(size, (rn / (self.rtol * (np.abs(NA) @ np.abs(x) + np.abs(Nb) + np.abs(NB) @ np.abs(f)) + 1e-12)).max())
                 if size <= 1.0:
                     break
-                if it >= 4 and size <= 10.0 and size > 0.5 * last:
-                    self.stats["stalled"] += 1
+                if self._stall.stalled(it, size, last):
                     break
                 last = size
                 if it == self.max_newton:
