@@ -1,6 +1,6 @@
 # The coil interface
 
-**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 the contact of step 4, the winding's cross-section of step 5, the winding's heat model, step 6, `Magnet` for several coils in 2D (D76) and `heat()` of a cross-section (0.122.36 to 0.122.44). Open: a magnet of 3D windings with 3D iron.** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 the contact of step 4, the winding's cross-section of step 5, the winding's heat model, step 6, `Magnet` for several coils in 2D (D76) and `heat()` of a cross-section (0.122.36 to 0.122.44). Open: 3D iron round a winding with terminals or contacts (the iron's vector potential: a formulation step).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
 
 Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
@@ -147,6 +147,12 @@ and tested difference).
    whose windings are the supplies. The coils are merged into one cross-section, and `model()`, `network(model)`,
    `dynamics()` give the models with a circuit per supply. Not built: a magnet of 3D windings and `Iron3D`; tapes
    and round strands in one magnet (one as the other's applied field); two coils with turn-to-turn contacts.
+   **A magnet of 3D windings is built, its yoke in part** (the same release): `Magnet(windings, iron=, images=,
+   circuit=)` is `coils.magnet3d.Magnet3D`, one `Model3D` of the windings with their contacts and terminals, the
+   supplies' currents through the terminals or a network on them. **Open, and a formulation step:** `Model3D(iron=)`
+   refuses contacts, electrodes and a volume conductor ("their equations need the iron's vector potential, which the
+   scalar-potential formulation does not give"), so a yoke round a winding that carries a transport current does
+   not exist in 3D. A yoke round windings without terminals (screening currents in an applied field) works.
    **Tapes and round strands in one magnet are built one way** (the same release): `Magnet.model(sources=)` is the
    tape coils' `Model2D` with the strand coils as its applied field (`coils.coil.LineSources`: the potential for the
    equations and the yoke, the flux density for Kc(B)). The reverse, the tapes' field in the strand model, needs an

@@ -208,6 +208,22 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
   hands over its current). The coils may differ in `contact`; `magnet.turn_circuits()` says which circuits are
   whose. A coil with contacts beside an insulated one, and a `circuits.Network` on top of ladders, are refused.
 
+### Windings in 3D
+
+`Magnet(windings, iron=, images=, circuit=)` with `coils.Winding`s is a `coils.Magnet3D`: one `Model3D` of all of them
+(`magnet.model()`), each winding with its own conductor, contact and terminals, the terminals named "coil: terminal".
+
+- **Prescribed currents**: `model.run(None, ..., electrode_currents=magnet.currents(I))`, `I` a function of time that
+  gives one current for all or one per supply. A coil's first terminal that is not grounded takes its supply's
+  current, a grounded one lets it out, and further terminals are taps at no current.
+- **A network**: `Magnet(dict(primary=a, secondary=b), circuit=Network([...]))` with `circuits.Winding` branches named
+  as the coils, and `model.run(None, ..., network=magnet.network(model))`.
+- **A yoke** is an `em3d.iron.Iron3D`, with `images=` the model's and the yoke's symmetry. It is refused round windings
+  with terminals or turn-to-turn contacts: the 3D iron reaches the sheets through their stream function only. What
+  works with a yoke is windings without either, in an applied field.
+- `magnet.heat(model, T0, between=)` as `Winding.heat`; `magnet.regions_of`, `coil_of_tri`, `path_of_tri`, `s_tri` say
+  what every triangle is.
+
 ## A coil of round strands
 
 The same object with a strand cable as conductor: `model(current=...)` is the strand model,
@@ -218,8 +234,9 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 ## What is not built
 
 - Heat across the narrow edges of turns, from one layer to the next, in the 2D heat model.
-- A magnet of 3D windings, and 3D iron around a winding, as one object. The strand model in the field of tapes
-  (tapes and round strands in one magnet are coupled one way, the tapes seeing the strands).
+- 3D iron round a winding that carries a transport current (terminals or turn-to-turn contacts): it needs the
+  iron's vector potential. The strand model in the field of tapes (tapes and round strands in one magnet are coupled
+  one way, the tapes seeing the strands). A joint between two windings of a magnet.
 - A cable of several tapes carried along a 3D path.
 - Further paths: a straight cable, a cable on a spline, flared ends, cos-theta and canted cos-theta ends. A path is
   an object with `sheet()`, `pitch`, `turns` and `section()`, so each is an addition beside the two that exist.

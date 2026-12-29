@@ -524,11 +524,23 @@ class Magnet:
     A magnet of several coils keeps no ROXIE record (``Coil.quench_inputs``, the file's self-field rule): those
     are read from each coil.
 
+    3D windings (``coils.Winding``) instead of cross-sections: ``Magnet(windings, iron=Iron3D, images=, circuit=)``
+    is a ``coils.magnet3d.Magnet3D``, with ``model()`` the ``Model3D`` of all of them.
+
     Coils with turn-to-turn contacts (``CrossSection(contact=)``): every turn of every coil is a circuit of the
     model, and ``network(model, I_T=)`` is their ladder. In series (``circuit=None``) it is one ``TurnLadder`` of all
     turns on one terminal; on separate supplies a ``circuits.Ladders`` of one ladder per coil, each with its
     terminal current. The coils may differ in their contact. A ``circuits.Network`` on top of ladders, and a
     coil with contacts beside an insulated one, are refused."""
+
+    def __new__(cls, coils=None, iron=None, laws=None, symmetry=None, circuit=None, sections=None, **kw):
+        if cls is Magnet and coils is not None and _all_windings(coils):  # 3D windings: the magnet of ``coils.magnet3d``
+            from .magnet3d import Magnet3D
+
+            if laws is not None or symmetry is not None or sections is not None or set(kw) - {"images"}:
+                raise ValueError("a magnet of 3D windings takes iron= (an em3d.iron.Iron3D, which has its law), images= and circuit=; no laws, symmetry or sections")
+            return Magnet3D(coils, iron=iron, circuit=circuit, **kw)
+        return super().__new__(cls)
 
     def __init__(self, coils, iron=None, laws=None, symmetry=None, circuit=None, sections=None, **kw):
         from ..circuits import Network
@@ -844,15 +856,27 @@ def _layer(spec, thickness, name, gap):
 
 def _named(coils):
     """{name: cross-section} of what ``Magnet`` was given."""
-    if isinstance(coils, CrossSection):
+    return _named_any(coils, CrossSection, "a coils.CrossSection, a list of them or {name: cross-section}")
+
+
+def _named_any(coils, kind, what):
+    if isinstance(coils, kind):
         return {"coil": coils}
     if isinstance(coils, dict):
         named = dict(coils)
     else:
         named = {f"coil{k}": c for k, c in enumerate(coils, start=1)}
-    if not named or not all(isinstance(c, CrossSection) for c in named.values()):
-        raise TypeError("coils: a coils.CrossSection, a list of them or {name: cross-section}")
+    if not named or not all(isinstance(c, kind) for c in named.values()):
+        raise TypeError(f"coils: {what}")
     return named
+
+
+def _all_windings(coils):
+    """True if what ``Magnet`` was given are 3D windings."""
+    from .winding import Winding
+
+    each = [coils] if isinstance(coils, Winding) else list(coils.values()) if isinstance(coils, dict) else list(coils) if isinstance(coils, (list, tuple)) else []
+    return bool(each) and all(isinstance(c, Winding) for c in each)
 
 
 def _merged(named, symmetry=None):

@@ -10,6 +10,7 @@ from .cross_section import (
     line_harmonics,
     sheets_of,
 )
+from .magnet3d import Magnet3D
 from .winding import Pancake, Racetrack, Winding
 
-__all__ = ["CableEnvelope", "Coil", "CrossSection", "Magnet", "NotSupported", "Pancake", "Racetrack", "Turn", "Winding", "arc_layer", "cos_theta_block", "line_field", "line_harmonics", "sheets_of"]
+__all__ = ["CableEnvelope", "Coil", "CrossSection", "Magnet", "Magnet3D", "NotSupported", "Pancake", "Racetrack", "Turn", "Winding", "arc_layer", "cos_theta_block", "line_field", "line_harmonics", "sheets_of"]

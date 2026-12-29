@@ -356,10 +356,14 @@ def join_meshes(parts, regions=None):
     """One mesh from several: the nodes and triangles of ``parts`` (SurfaceMesh) one after the other, seams
     kept, nothing merged between the parts (they stay separate sheets; coupling between them is by the
     inductance and by ``contacts``). regions: None keeps each part's own region numbers; "part" gives the
-    triangles of part k the region k; or a list with one region number per part."""
+    triangles of part k the region k; "offset" keeps each part's regions apart (its own numbers, counted on from
+    the largest of the parts before); or a list with one region number per part."""
     off = np.cumsum([0] + [m.N for m in parts])
     if regions is None:
         reg = np.concatenate([m.region for m in parts])
+    elif isinstance(regions, str) and regions == "offset":
+        start = np.cumsum([0] + [int(m.region.max()) + 1 for m in parts])
+        reg = np.concatenate([m.region + o for m, o in zip(parts, start, strict=False)])
     else:
         ids = range(len(parts)) if isinstance(regions, str) and regions == "part" else regions
         reg = np.concatenate([np.full(m.Ne, int(r)) for m, r in zip(parts, ids, strict=True)])
