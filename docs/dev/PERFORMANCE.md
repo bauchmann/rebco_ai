@@ -2049,3 +2049,12 @@ facing turns are found in 5 ms (a k-d tree on the turns' centres, then four cand
 the whole heat model takes 0.16 s with 3 lines per turn (1140 nodes, 220 interfaces) and 0.20 s with all 15 tapes
 (5700 nodes, 1132 interfaces). The two cases compared with their hand-built form run in the same time.
 
+**0.122.45** (one ACA, one partition, Kc(B) in the 3D Newton matrix as an option). The compressed operators'
+set-up is unchanged in a warm process (the same machine code: 900 points with three image sets, 400 segments with
+two kernels, four iron bodies: 0.4 s, 0.4 s, 1.0 s before and after, compilation apart). New: the ACA loop is
+compiled in every process, 3.3 s (point kernel), 1.8 s (2D), 4.8 s (boundary elements) on the M5; the price of one
+loop for three kernels, since numba keeps no cache of a loop that takes a function. `kc_jacobian` on three tapes
+0.1 mm apart (40 steps): dense 1.9 s against 5.1 s (no step redone), compressed 2.3 s against 2.3 s (192 Newton
+iterations against 237, 1507 field evaluations against 221). The step rules on the block coil: `ALGORITHMS.md`,
+section 10, 0.122.45.
+

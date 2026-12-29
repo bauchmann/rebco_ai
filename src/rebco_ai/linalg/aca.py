@@ -12,8 +12,8 @@ loop is here once and a kernel is
         ...
 
 The price: numba does not keep such a loop in its cache on disk (the key holds the kernel function, which is a
-new object in every process), so each kernel's loop is compiled when a process first uses it (``COMPILE_SECONDS``
-in the tests' text; the kernels themselves stay cached).
+new object in every process), so each kernel's loop is compiled when a process first uses it (3.3 s for the point
+kernel, 1.8 s in 2D, 4.8 s for the boundary elements on an M5; the kernels themselves stay cached).
 
 **The guards against dead rows are an argument, because the three loops differed in nothing else and the
 difference is a result** (which blocks are compressed and to what rank):

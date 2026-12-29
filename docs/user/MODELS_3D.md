@@ -116,7 +116,8 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   by default for such laws), at the new state of every step (`model.kc_in_newton`, `model.kc_newton_tol = 1e-4`;
   tighten the tolerance where an energy balance is the check; `model.stats["kc_fallbacks"]` counts the steps
   on which that iteration did not converge and Kc was held at the extrapolated state: shorten the steps if they
-  are not few). For a fit with a tilted ab peak
+  are not few, or set `model.kc_jacobian = True`, which puts the field's hold on Kc into the Newton matrix at the
+  price of a field evaluation per Krylov iteration; off by default, `KNOWN_ISSUES.md`, 0.122.45). For a fit with a tilted ab peak
   (`KcFromFit(fit, signed=True)`) give `Model3D(tape_direction=info["direction"])`. `model.field_at(x, X)` is the sheet currents' field at points off the sheets;
   records carry `Bself` at the triangles. Accuracy and cost: `KNOWN_ISSUES.md`, 0.26.0.
 - A source field that is not uniform: `Model3D(mesh, law, sources=[circular_loop(0.1, center=(0, 0, 0.05))])`

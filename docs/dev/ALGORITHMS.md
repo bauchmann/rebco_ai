@@ -692,7 +692,7 @@ test files that use these loops is the same before and after. The compiled halvi
 Newton (`striated._cell_one`, `tapecell._row_one`) is not a call of this function: it runs inside numba, on a
 residual it has just formed (dup. 20).
 
-**Not done: one stall rule (dup. 27).** `StrandDynamics` accepts after 4 iterations within 10 times the tolerance
+**Not done here, done in 0.122.45 (below): one stall rule (dup. 27).** `StrandDynamics` accepts after 4 iterations within 10 times the tolerance
 without telling the user, `StriatedSheet` counts its stalls, `Model2D` has none. Joining them changes when a step
 is accepted and is a result; it goes with the loops (dup. 4, 26).
 
@@ -712,7 +712,7 @@ and follows from the law, which speaks for it if the costs stay equal.
 ### 0.122.10: small things of package 4
 
 `em3d.iron_bem` had a copy of `linalg.hmat_point._box_images` (the boxes of a cluster tree under a symmetry map),
-the same lines; it imports it now. The rest of package 4 is not started: the three compiled ACAs differ in their
+the same lines; it imports it now. The rest of package 4 was not started (the ACA and the partition: 0.122.45, below): the three compiled ACAs differ in their
 guard against dead rows, and the two block partitions in the ORDER in which they split a pair (the larger column
 node first in the iron's), so one of each changes which blocks are compressed and to what rank. That is a
 change at the level of the ACA tolerance with a cost that only production sizes show (the parent repository's
@@ -864,4 +864,77 @@ and shorten IT; `StrandQuench._heat` is handed a step by the field model and may
 it. The one thing they could share, a step that halves on failure, is three lines in each.
 
 Until this release no test said that rule A is taken at all; `test_quench_heaters` now asserts it.
+
+
+### 0.122.45: the leftovers that needed code before they could be measured
+
+**One stall rule that warns (dup. 27).** `linalg.stall.Stall(below, rate, patience, after)`: an iteration has
+stalled when, `patience` times in a row, its measure is at most `below` and has not fallen under `rate` times its
+value one iteration before (or no step length was found), not counting the first `after` iterations. The strands
+use it with (10 times the tolerance, 0.5, once, after 4), the striated sheet with (1e-6, 0.7, twice, from the
+start): the steps accepted are the ones accepted before. New: the first stall of a model warns
+(`StalledWarning`); the strands counted in silence. `Model2D` and `Model3D` get no such rule: they stop on the
+size of the update and can always redo a step shorter, which the two models above cannot use (a kink of the
+magnetisation law, a rounding floor of the cells' own solves).
+
+**Kc(B) in the Newton matrix in 3D (dup. 6), as an option.** `Model3D.kc_jacobian = True` adds
+dF/dKc . dKc/dB . dB/dx to the matrix as a product (`_kc_term`): dB/dx is the field evaluation, dKc/dB a central
+difference of the fits in the three components of B (0.1 mT), dE/dKc a central difference of the law (so a law
+with a parallel conductance is covered). The term is in the operator of the Krylov solve and not in its
+preconditioner; a dense model solves by GMRES with the LU of the matrix without it. Three tapes 0.1 mm apart in
+50 mT at 65 Hz, 40 steps: without the term 7 steps find no step length and are redone with Kc held (232 Newton
+iterations, 212 field evaluations); with it none (181 iterations, 1243 evaluations; compressed 192 against 237).
+The 2D model has had the term from the start, assembled (its field matrix exists). Off by default in 3D: every
+Krylov iteration costs a field evaluation, about what a product with the operator costs, so it pays only where
+steps are redone; stacks of 16 and 32 tapes are running both ways.
+
+**One compiled ACA (dup. 14).** `linalg.aca.aca_into(entry, args, ...)`: numba compiles a loop that takes its
+kernel as an argument once per kernel, with the kernel inlined (the time of the loop written out, to the digit).
+The three loops (point kernel, 2D kernels, boundary elements) differed only in their guard against dead rows,
+which is now an argument: `STOP` (a dead row ends the block as not compressible; the point kernel), `PROBE` (the
+next pivot row is looked for on eight columns of the residual; the 2D kernels and the Python ACA), `CHECK` (the
+worst of all unused rows, and 16 unused rows checked in full when the stopping test is met; the boundary
+elements, for the double layer of a body with flat faces). Each operator keeps its guard. The stored factors of
+55 arrays of the three operators, 3.6 million numbers, are bit for bit the old ones. What it costs: numba does
+not cache a loop that takes a function (the key holds the function object, new in every process), so each
+kernel's loop is compiled in every process that uses it: 3.3 s (point), 1.8 s (2D), 4.8 s (boundary elements) on
+the M5. Not taken: one module per kernel generated from a template, which would cache, because two kernels whose
+arguments have the same types would then share a cache entry.
+
+**One block partition (dup. 15).** `linalg.hmat.partition` replaces two compiled and two Python traversals, in 2D
+and 3D, one tree against itself or two trees, with images. What they differed in is an argument: a pair of two
+inner nodes becomes the four pairs of their children (`SPLIT_BOTH`, the sheet operators) or the larger column node
+is split first (`SPLIT_LARGER`, the boundary elements, whose trees differ). The same pairs in the same order,
+also on regular grids, where a diameter equals eta times a distance and the last bit decides (tested). For an
+operator of one tree against itself the order is not a choice: `SPLIT_LARGER` gives a partition that is not
+mirrored, and the symmetric storage is lost.
+
+**Switches for the measurement, not for use:** `REBCO_AI_ACA_GUARD` (stop, probe, check) and
+`REBCO_AI_PARTITION_SPLIT` (both, larger; two-tree operators only) set one guard or split order for every operator
+built while they are set. Whether one guard serves all (`CHECK` costs 16 rows per block and can only raise a
+rank) and which split order the iron should have is read from the pancake, the block coil and the yoke on the
+cluster. `docs/dev/profile_3d/set_rules.py` is the wrapper all these measurements run through: it sets a rule of
+a model from outside a profile driver and prints the solvers' counters and the operators' sizes at the end.
+
+**The volume's step rule on a production case (the measurement 0.122.12 left open).** The first ramp of the 14 T
+block coil to 27 485 A and 600 s of flat top (`docs/dev/profile_2d/step_rule.py`, 3 lines per turn, 4560 unknowns,
+nonlinear yoke, Kc(B), BDF2), against fixed steps of 0.5 s (3868 steps). Error of the loss (trapezoid book) at the
+end of the ramp and after the flat top, of b3 after the flat top (units), steps (rejected), wall time on 4 cores:
+
+| run | loss, end of ramp | loss, after the flat top | b3 | steps | wall |
+|---|---|---|---|---|---|
+| fixed 10 s | -2.4e-4 | +2.4e-3 | -4e-4 | 194 | 612 s |
+| fixed 2 s | -5e-6 | +1.3e-4 | -5e-5 | 967 | 865 s |
+| sheets' rule ("lte", "state"), rtol 1e-3 | -3.2e-5 | -2.5e-4 | +1.8e-3 | 409 (74) | 900 s |
+| sheets' rule, rtol 1e-4 | -1.0e-5 | -1.5e-4 | +1.1e-3 | 478 (82) | 689 s |
+| volume's rule ("extrapolation", "run"), rtol 1e-3 | -3.0e-4 | -1.2e-3 | +8.2e-3 | 147 (12) | 348 s |
+| volume's rule, rtol 1e-4 | -1.1e-5 | -1.8e-4 | +1.4e-3 | 426 (47) | 671 s |
+
+The four error-driven runs lie on one curve of error against steps: the "10 to 60 times closer loss" of the small
+cases with transport current is not there at this size. What differs: the volume's rule does what its tolerance
+says (1.2e-3 at 1e-3, 1.8e-4 at 1e-4) and rejects one step in nine; the sheets' rule barely answers to the
+tolerance (2.5e-4 and 1.5e-4) and rejects one in six. Both reach in about 430 steps what fixed steps reach in
+about 900. **The default stays** ("lte", "state"): no result of a run with the default tolerance gets better by
+the change, and the same accuracy is available from either. The volume's rule is the one to take where the cost
+should follow the tolerance; `rtol=1e-3` with it is a run of a third of the steps and five times the error.
 

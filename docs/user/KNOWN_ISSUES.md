@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.45 (solver options from the reorganisation; no result changes)
+
+- **New option: `Model3D.kc_jacobian = True`** puts the dependence of Kc on the conductor's own field into the
+  Newton matrix (`MODELS_3D.md`). Use it where `model.stats["kc_fallbacks"]` is not small: on stacked tapes at
+  long steps, some steps find no Newton update with Kc following the field and are redone with Kc held.
+  - With the option none are redone on the test case (three tapes 0.1 mm apart, 7 of 40 steps without it), and
+    the run takes 181 Newton iterations in place of 232.
+  - It costs one field evaluation in every Krylov iteration. Off by default until runs of production size say
+    where it pays.
+  - The loss of that case moves by 0.4 %: with the option Kc is at the new state in every step.
+- **A warning the first time a Newton iteration is accepted without having converged** (`StalledWarning`), in the
+  strand models and the striated sheet. Both accepted such steps before, counted in `stats["stalled"]`; the strand
+  models said nothing. The steps accepted are the same.
+- **Start-up: a few seconds more in a process that builds a compressed operator** (3 s for 3D sheets, 2 s in 2D,
+  5 s for the iron's boundary elements, once per process). The three compressed operators now share one
+  compiled ACA and one block partition; their results are bit for bit what they were.
+- `REBCO_AI_ACA_GUARD` and `REBCO_AI_PARTITION_SPLIT` are switches for measurements of the code itself. Do not set
+  them for a study: they change which blocks are compressed.
+- Error-driven steps (`run(lte=...)`): measured on the first ramp of the 14 T block coil, the default rule and
+  `lte=dict(estimate="extrapolation", scale="run")` reach the same accuracy for the same number of steps. The
+  second follows its tolerance (error 1.2e-3 at `rtol=1e-3`, 1.8e-4 at 1e-4, of the loss) and rejects fewer
+  steps; the default gives 2.5e-4 and 1.5e-4. The default is unchanged.
+
 ## 0.122.44 (coils: the heat model of a coil in 2D)
 
 - **New: `CrossSection.heat(model, T0, between=, inside=, shells=)`** (`COILS.md`: The heat model of a coil in
