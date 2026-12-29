@@ -32,7 +32,7 @@ path of its own checkout of this repository:
 Check the installed version with `python -c "import rebco_ai; print(rebco_ai.__version__)"` and read
 the known issues for that version.
 
-**Status (0.122.34, 2026-12-26):** the 2D solvers (Cartesian and axisymmetric, with iron, circuits, heat, compressed
+**Status (0.122.35, 2026-12-26):** the 2D solvers (Cartesian and axisymmetric, with iron, circuits, heat, compressed
 operators) and the 3D solvers (thin sheets, cables, contacts, volume conductors, iron, quench) are tested and faster
 than the research code they came from; `CAPABILITIES.md` is the list, with the test behind every entry.
 

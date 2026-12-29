@@ -31,7 +31,7 @@ def build(name):
     axisym, n_layer = name.startswith("axi"), 3 if name.endswith("layer3") else 1
     p = np.array(r["p"])
     tA, tB, tape = np.array(r["tA"]), np.array(r["tB"]), np.array(r["tape"])
-    cu, steel, kap = HM.Copper(100.0, source=dict(k="NIST-RATIONAL")), HM.SS316(), HM.Kapton()  # the old code's copper (the default until 0.122.31)
+    cu, steel, kap = HM.Copper(100.0, source=dict(k="NIST-RATIONAL", cv="NIST-CLAMPED")), HM.SS316(), HM.Kapton()  # the old code's copper (k the default until 0.122.31, cv until 0.122.35)
     lay = HM.Layup([(20e-6, cu), (50e-6, steel)])  # not Hastelloy: its k was replaced in 0.4.0 and differs from the old code's
     blocks = [Block(tA, cu, axisym=axisym, name="A"), Block(tB, lay, axis=np.tile([1.0, 0.0], (len(tB), 1)), axisym=axisym, name="B"),
               Block(tape, cu, weight=50e-6, axisym=axisym, name="tape")]  # fmt: skip

@@ -14,7 +14,7 @@ REF = json.loads((Path(__file__).parent / "data" / "materials_reference.json").r
 T = np.array(REF["T"])
 close = lambda a, b, rtol=1e-10: np.testing.assert_allclose(a, b, rtol=rtol)
 
-OLD_CU = dict(k="NIST-RATIONAL")  # the old code's copper: NIST's rational fit, the sheets' default until 0.122.31 (D73)
+OLD_CU = dict(k="NIST-RATIONAL", cv="NIST-CLAMPED")  # the old code's copper: the sheets' default k until 0.122.31 (D73) and cv until 0.122.35 (D74)
 LAWS = dict(
     Const=lambda: thermal.Const(k=3.0, cv=2.0e3),
     Debye3=lambda: thermal.Debye3(a=0.7, k=1.5),

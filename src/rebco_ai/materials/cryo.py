@@ -26,7 +26,8 @@ Since 0.122.30 the fits of ``copper.py`` are in the registry too, under names of
 and differed by up to 3 %, and which one a conductor got depended on whether it was a tape or a strand.
 
 **One copper for every conductor that names none, since 0.122.31 (DECISIONS D73):** ``DEFAULT`` for copper is
-k ``NIST-CLOSED-FORM`` and rho ``NIST-CONTINUED``, and the sheet models (``thermal.Copper``,
+k ``NIST-CLOSED-FORM`` and rho ``NIST-CONTINUED``, and since 0.122.35 cv ``NIST`` for the sheets too (D74; until then
+they took ``NIST-CLAMPED``, the same from 4 to 300 K, 1.85 times higher at 1.9 K and 2.3 % lower at 400 K), and the sheet models (``thermal.Copper``,
 ``conductors.sheet.OhmicT.copper``, ``Stabilised``) and the strand models (``conductors.strand.Strand``,
 ``quench.strands``) both ask this registry. Why these two:
 
@@ -235,7 +236,8 @@ def k_cu_cudi(T, RRR=100.0, B=0.0):
              "times T/4 (electronic), where cv_cu_nist evaluates the polynomial as it stands; above 300 K this one "
              "is constant, where cv_cu_nist follows ROXIE's straight line.")  # fmt: skip
 def cv_cu_clamped(T):
-    """Volumetric heat capacity of copper, J/(m^3 K), as the sheet models take it (``thermal.Copper``)."""
+    """Volumetric heat capacity of copper, J/(m^3 K), as the sheet models took it until 0.122.35: NIST's polynomial
+    from 4 to 300 K, linear in T below 4 K and held above 300 K."""
     T = np.asarray(T, float)
     return cv_cu(np.clip(T, 4.0, 300.0)) * np.where(T < 4.0, T / 4.0, 1.0)
 
@@ -622,17 +624,12 @@ COPPER_ROXIE = {("copper", "cv"): "NIST", ("copper", "k"): "NIST", ("copper", "r
 ``conductors.strand.Strand(sources=...)`` and ``quench.strands.StrandQuench(sources=...)`` take. What a conductor
 read from a ROXIE file carries when its cable database selects nothing else."""
 
-SHEET_CV = "NIST-CLAMPED"
-"""The heat capacity ``thermal.Copper`` takes when none is named: the polynomial of ``DEFAULT``'s, and different
-from it outside 4 to 300 K only (linear in T below, held above), which is outside that law's range."""
-
-
 def copper_sources(source=None):
     """``{property: source name}`` for copper's "cv", "k" and "rho" from what a sheet-side conductor was given: None
-    (``DEFAULT`` for k and rho, ``SHEET_CV`` for cv), one name for all three ("NIST", "CUDI", "MATPRO"), or a dict
+    (``DEFAULT``, as a strand gets it), one name for all three ("NIST", "CUDI", "MATPRO"), or a dict
     by property, also in the form of ``COPPER_ROXIE``; a property that is not named takes its default. Raises on a
     name the registry does not have."""
-    out = dict(cv=SHEET_CV, k=DEFAULT["copper", "k"], rho=DEFAULT["copper", "rho"])
+    out = {p: DEFAULT["copper", p] for p in ("cv", "k", "rho")}
     if source is None:
         pass
     elif isinstance(source, str):

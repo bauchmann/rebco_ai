@@ -114,7 +114,9 @@ class Copper(Law):
 
     ``source``: None for the package's copper, which a strand gets too (``cryo.DEFAULT``: k from the closed form
     of NIST Monograph 177, at any RRR; rho with the magnetoresistance continued to zero field; cv from NIST's
-    polynomial, linear in T below 4 K). A name of the registry for all three properties ("NIST": ROXIE's choice;
+    polynomial to 300 K and cp = 361.5 + 0.093 T J/(kg K) above). **Until 0.122.35 the heat capacity was linear in T
+    below 4 K and held above 300 K** (``source=dict(cv="NIST-CLAMPED")``): 1.85 times higher at 1.9 K, 2.3 % lower
+    at 400 K, the same in between. A name of the registry for all three properties ("NIST": ROXIE's choice;
     "CUDI", "MATPRO"), or a dict by property. **Until 0.122.31 the conductivity was NIST's rational fit**, which is
     held at RRR 50 and 500 outside that range (2.5 times too high at 4 K for RRR 20) and differs from the closed
     form by up to 3 % inside it: ``source=dict(k="NIST-RATIONAL")`` is that copper.

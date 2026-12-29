@@ -363,7 +363,7 @@ def test_one_copper_for_a_tape_and_a_strand_that_name_none():
     strand = Strand(lambda B, T: 2e9 + 0 * B, 0.825e-3, 1.95, rrr=100.0)
     for RRR in (20.0, 100.0, 300.0, 1000.0):
         cu = thermal.Copper(RRR)
-        assert cu.sources == dict(cv="NIST-CLAMPED", k="NIST-CLOSED-FORM", rho="NIST-CONTINUED") and cu.name == f"Cu RRR{RRR:g}"
+        assert cu.sources == dict(cv="NIST", k="NIST-CLOSED-FORM", rho="NIST-CONTINUED") and cu.name == f"Cu RRR{RRR:g}"
         for B in (0.0, 0.05, 5.0, 12.0):
             np.testing.assert_allclose(cu.k(T, B), strand._fit("copper", "k")(T, RRR, B), rtol=1e-13)
             np.testing.assert_allclose(cu.rho(T, B), strand._fit("copper", "rho")(T, RRR, B), rtol=1e-13)
@@ -371,14 +371,26 @@ def test_one_copper_for_a_tape_and_a_strand_that_name_none():
         np.testing.assert_allclose(cu.k(T), cryo.k_cu_nist_b0(T, RRR), rtol=1e-13)
         # the closed form sits on Wiedemann-Franz with this resistivity at 4 K (residual resistance), at ANY RRR: 1 %
         np.testing.assert_allclose(cu.k(4.0), 2.44e-8 * 4.0 / cu.rho(4.0), rtol=0.01)
-    np.testing.assert_allclose(thermal.Copper(100.0).cv(Tin[1:]), strand._fit("copper", "cv")(Tin[1:]), rtol=1e-5)  # from 4.2 K: a law's cv is read from its table (2e-6), which has a kink at 4 K
+    # the heat capacity too, since 0.122.35 (D74), outside 4 to 300 K as well: 2e-4, a law's cv is read from its table
+    cu, c_strand = thermal.Copper(100.0), strand._fit("copper", "cv")
+    assert c_strand is cryo.cv_cu_nist and cu._fits["cv"] is c_strand
+    np.testing.assert_allclose(cu.cv(T), c_strand(T), rtol=2e-4)
+    # what moved for a sheet that names none: nothing from 4 to 300 K; below and above, the clamped one is off
+    was = thermal.Copper(100.0, source=dict(cv="NIST-CLAMPED"))
+    assert was.sources == dict(cv="NIST-CLAMPED", k="NIST-CLOSED-FORM", rho="NIST-CONTINUED")
+    np.testing.assert_allclose(was.cv(Tin[1:]), cu.cv(Tin[1:]), rtol=1e-5)  # from 4.2 K: the clamped table has a kink at 4 K
+    assert 1.8 < was.cv(1.9) / cu.cv(1.9) < 1.9 and 0.975 < was.cv(400.0) / cu.cv(400.0) < 0.979
+    # the enthalpy from 4 K, which is what a hot spot integrates: 1.2e-3 lower at 350 K, 4e-3 at 400 K
+    dh = lambda law, T1: float(law.h(T1) - law.h(4.0))
+    assert abs(dh(was, 300.0) / dh(cu, 300.0) - 1.0) < 1e-6
+    assert 0.9985 < dh(was, 350.0) / dh(cu, 350.0) < 0.9992 and 0.9955 < dh(was, 400.0) / dh(cu, 400.0) < 0.9965
     # in a field the conductivity falls with the magnetoresistance, and has no step at 0.1 T (ROXIE's form: 1.3 % at 4.2 K)
     k = cryo.fit("copper", "k")
     assert abs(k(4.2, 100.0, 0.1001) / k(4.2, 100.0, 0.0999) - 1.0) < 1e-4 < abs(cryo.k_cu_nist(4.2, 100.0, 0.1001) / cryo.k_cu_nist(4.2, 100.0, 0.0999) - 1.0)
 
     # the sheets' copper before 0.122.31, by name: NIST's rational fit, to round-off the function of copper.py
     old = thermal.Copper(100.0, source=dict(k="NIST-RATIONAL"))
-    assert old.sources == dict(cv="NIST-CLAMPED", k="NIST-RATIONAL", rho="NIST-CONTINUED") and "NIST-RATIONAL" in old.name
+    assert old.sources == dict(cv="NIST", k="NIST-RATIONAL", rho="NIST-CONTINUED") and "NIST-RATIONAL" in old.name
     np.testing.assert_allclose(old.k(T), copper.k_cu_nist(T, 100.0), rtol=1e-13)
     np.testing.assert_allclose(old.k(T, 5.0), copper.k_cu_nist(T, 100.0) * copper.rho_cu(T, 100.0, 0.0) / copper.rho_cu(T, 100.0, 5.0), rtol=1e-13)
     np.testing.assert_allclose(cryo.fit("copper", "cv", "nist-clamped")(T), copper.cv_cu(np.clip(T, 4.0, 300.0)) * np.where(T < 4.0, T / 4.0, 1.0), rtol=1e-13)
@@ -408,7 +420,7 @@ def test_one_copper_for_a_tape_and_a_strand_that_name_none():
     np.testing.assert_allclose(dh, np.sum(0.5 * (cryo.cv_cu_nist(Tq)[1:] + cryo.cv_cu_nist(Tq)[:-1]) * np.diff(Tq)), rtol=1e-3)
 
     # one property named: the others stay; a wrong name or property is refused
-    assert thermal.Copper(100.0, source=dict(rho="CUDI")).sources == dict(cv="NIST-CLAMPED", k="NIST-CLOSED-FORM", rho="CUDI")
+    assert thermal.Copper(100.0, source=dict(rho="CUDI")).sources == dict(cv="NIST", k="NIST-CLOSED-FORM", rho="CUDI")
     for bad in ("NIST-RATIONAL", dict(k="WIEDEMANN"), dict(density="NIST"), {("nbti", "cv"): "CUDI"}):
         with pytest.raises(KeyError):
             thermal.Copper(100.0, source=bad)

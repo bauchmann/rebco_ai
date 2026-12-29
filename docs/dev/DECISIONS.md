@@ -1440,3 +1440,30 @@ them unless the caller names others.
 **Not built: the heat capacity.** After the owner's answer both sessions found that the clamped cv is 1.85 times
 too high at 1.9 K and 2.3 % low at 400 K, where strands go, and now recommend `NIST` for both. The owner's yes was
 to the clamped one, so cv is left as it was on each side until the owner answers.
+
+## D74 (2026-12-29): the default heat capacity of copper is NIST, for tape and strand
+
+The question D73 left open. The sheets' heat capacity (`NIST-CLAMPED`) is NIST's polynomial held to its range of 4
+to 300 K: linear in T below, constant above. The strands' (`NIST`) is the same polynomial, evaluated below 4 K as
+it stands, with cp = 361.5 + 0.093 T J/(kg K) above 300 K. Both sessions recommended the second: the first is 1.85
+times too high at 1.9 K, where a Nb-Ti magnet operates, and 2.3 % low at 400 K, where a hot spot ends. Owner:
+"yes to nist copper cp".
+
+Built in 0.122.35: `cryo.DEFAULT["copper", "cv"]` is what `thermal.Copper` takes; `cryo.SHEET_CV` is removed. A
+tape model moves outside 4 to 300 K only, where it flagged its temperatures as out of range and still does.
+`source=dict(cv="NIST-CLAMPED")` gives the copper of before.
+
+
+## D75 (2026-12-29): the coil interface of `COIL_INTERFACE.md` is agreed
+
+Owner, on its seven questions: "yes to all". So: two descriptions of a coil, `CrossSection` (2D) and `Winding` (3D),
+linked by `winding.cross_section(plane)`; a coil carries its turn-to-turn contact (`contact=`, None for insulated);
+iron and symmetry belong to the magnet; `Coil` stays the name of the 2D object; the pancake and the racetrack come
+first in 3D; a strand cable in 3D stays a source; every conductor answers a sixth question, what it is in a
+cross-section.
+
+On the order (question 5) the owner added what follows this reorganisation: "straight cables and cables following a
+bezier spline, racetracks, flared ends, cos theta, canted cos theta etc will follow right after this refactoring -
+that will conclude the roxie functionality implementation". So a `Winding`'s path is built to be extended by further
+path types (as D71 keeps the conductor open to further cable types): a path is an object of its own that a winding
+is given, and nothing in a model may ask which kind it is.

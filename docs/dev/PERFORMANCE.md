@@ -2006,3 +2006,7 @@ scale changed a cold static solve by 8e-8 against the old code (the iron rows ar
 
 **0.122.34** (the residual floor of the strands' iron correction, 1e-12 to 1e-14). Yoke of the tests, 6 steps of the
 ramp: 57 corrections of the iron by Newton against 56, 4 full solves as before; no time measurable.
+
+**0.122.35** (the sheets' copper takes the heat capacity `NIST`). A change of one table entry: the heat capacity is
+tabulated once per law as before, and no runtime moved. The unit suite takes the time of 0.122.34.
+

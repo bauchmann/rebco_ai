@@ -4,6 +4,20 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.35 (materials: the copper of a tape has the strands' heat capacity)
+
+- **Results of a tape model move outside 4 to 300 K only** (DECISIONS D74). `thermal.Copper`, and with it every
+  layup, cable law and quench model that names no source, takes the heat capacity `NIST` as a strand does: NIST's
+  polynomial down to 1 K and cp = 361.5 + 0.093 T J/(kg K) above 300 K. Until now it was linear in T below 4 K and
+  held at its 300 K value above (`NIST-CLAMPED`): 1.85 times higher at 1.9 K, 2.3 % lower at 400 K, the same from
+  4 to 300 K. The enthalpy from 4 K, which a hot spot integrates, is unchanged at 300 K, 0.12 % higher at 350 K and
+  0.39 % at 400 K. `thermal.Copper(RRR, source=dict(cv="NIST-CLAMPED"))` is the copper of before.
+- `Copper.T_range` stays 4 to 300 K, so a run report still flags temperatures outside it: the conductivity and the
+  other layers of a tape have no source there.
+- `cryo.SHEET_CV` is gone; `cryo.DEFAULT["copper", "cv"]` is the one default, and `cryo.copper_sources()` says what
+  a `thermal.Copper` takes.
+- With this a tape and a strand that name no source stand on the same copper in all three properties.
+
 ## 0.122.34 (strands with a yoke: the iron's correction stopped early)
 
 - Small correction to strand models with a yoke (`Coil.dynamics` of a magnet with iron). The iron's correction
@@ -76,7 +90,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   now. `cryo.copper_sources()` says what a `thermal.Copper` takes.
 - **`copper.k_cu_nist` (source `NIST-RATIONAL`) warns outside RRR 50 to 500** (`MaterialRangeWarning`); its values
   are unchanged. The default does not use it and does not warn.
-- **Open, with the owner: the heat capacity.** It is the one property that is still not the same for a tape
+- **The heat capacity (open here, decided in 0.122.35: `NIST` for both).** In this release it is the one property that is still not the same for a tape
   (`NIST-CLAMPED`) and a strand (`NIST`). The two are the same polynomial from 4 to 300 K. Outside, the tape's is
   1.85 times too high at 1.9 K and 2.3 % low at 400 K; a tape model flags temperatures outside 4 to 300 K
   (`in_range`), and `thermal.Copper(RRR, source=dict(cv="NIST"))` takes the strands'.

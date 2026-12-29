@@ -1,6 +1,8 @@
-# The coil interface: a proposal to be agreed before any code
+# The coil interface
 
-**Status: proposal, 2026-12-28. Nothing of it is built.** The owner asked, after the conductor and the cable
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Nothing of it is built yet.** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+
+Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
 did foresee in your data structures?" This note answers that and proposes the step. Section 4 has the questions;
 each comes with a recommendation, so "agreed" or a number with a correction is enough of an answer.
