@@ -182,15 +182,16 @@ def _python_partition(lo, hi, kids, ilo, ihi, diam, eta):
 
 @pytest.mark.parametrize("name", ["none", "mirror odd even", "one-sided chain"])
 def test_compiled_partition_is_the_python_loop(name):
-    from rebco_ai.linalg.hmat import cluster_tree
-    from rebco_ai.linalg.hmat_point import _box_images, _partition
+    from rebco_ai.linalg.hmat import SPLIT_BOTH, cluster_tree, partition
+    from rebco_ai.linalg.hmat_point import _box_images
 
     imgs = SETS[name] or [(np.eye(3), np.zeros(3), 1.0)]
     _, _, _, lo, hi, kids = cluster_tree(X, 32)
     ib = [_box_images(lo, hi, np.asarray(R, float), np.asarray(t, float)) for R, t, _ in imgs]
     ilo, ihi = np.ascontiguousarray(np.stack([b[0] for b in ib], axis=1)), np.ascontiguousarray(np.stack([b[1] for b in ib], axis=1))
     diam = np.linalg.norm(hi - lo, axis=1)
-    lr, dn = _partition(lo, hi, np.array(kids, np.int64), ilo, ihi, diam, 1.5)
+    kid = np.array(kids, np.int64)
+    lr, dn = partition(lo, hi, kid, ilo, ihi, kid, diam, diam, 1.5, SPLIT_BOTH)
     lr0, dn0 = _python_partition(lo, hi, kids, ilo, ihi, diam, 1.5)
     assert len(lr) > 100 and np.array_equal(lr, lr0) and np.array_equal(dn, dn0)  # the same pairs in the same order
 

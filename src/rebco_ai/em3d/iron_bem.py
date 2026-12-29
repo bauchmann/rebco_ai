@@ -26,7 +26,16 @@ import numba as nb
 import numpy as np
 
 from ..kernels.tri3d import DUNAVANT7, _tri_pot
-from ..linalg.hmat import cluster_tree, compress_blocks, numba_threads, product, push_pair
+from ..linalg.aca import CHECK, aca_par, guard_for
+from ..linalg.hmat import (
+    SPLIT_LARGER,
+    cluster_tree,
+    compress_blocks,
+    numba_threads,
+    partition,
+    product,
+    split_for,
+)
 from ..linalg.hmat_point import _box_images
 from ..linalg.threads import resolve as resolve_threads
 
@@ -93,178 +102,10 @@ def _block(kind, I, J, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, nea
 
 
 @nb.njit(cache=True, nogil=True)
-def _aca(kind, rp, cp, rs, re, cs, ce, tol, kmax, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near):
-    """ACA with partial pivoting of the block rows rs:re, columns cs:ce (positions in the permutations rp, cp).
-    (U, V, k); k = -1: not converged within kmax, or a vanishing row was met (the caller stores it exactly)."""
-    U = np.zeros((re - rs, kmax))
-    Vv = np.zeros((ce - cs, kmax))
-    k = _aca_into(kind, rp, cp, rs, re, cs, ce, tol, kmax, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near, U, Vv)
-    return U, Vv, k
-
-
-@nb.njit(cache=True, nogil=True)
-def _aca_into(kind, rp, cp, rs, re, cs, ce, tol, kmax, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near, U, Vv):
-    """``_aca`` into the slots U (m, >= kmax) and Vv (n, >= kmax); only the first k columns are written. Returns k."""
-    m = re - rs
-    n = ce - cs
-    used = np.zeros(m, np.bool_)
-    row = np.empty(n)
-    k = 0
-    norm2 = 0.0
-    i = 0
-    nprobe = 0
-    while k < kmax:
-        used[i] = True
-        for j in range(n):
-            s = _entry(kind, rp[rs + i], cp[cs + j], cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near)
-            for q in range(k):
-                s -= U[i, q] * Vv[j, q]
-            row[j] = s
-        jm = 0
-        am = 0.0
-        for j in range(n):
-            if abs(row[j]) > am:
-                am = abs(row[j])
-                jm = j
-        if am < 1e-300:
-            # A dead row (a flat face: r . n = 0 between coplanar triangles) is neither a failure nor the end of
-            # the block: every unused row's residual is looked at, and the worst is the next pivot; only if all
-            # vanish is the block finished.
-            best, ib = _worst_row(kind, rp, cp, rs, cs, m, n, used, U, Vv, k, m, 0, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near)
-            if ib < 0 or best < 1e-300:
-                return k
-            i = ib
-            continue
-        piv = row[jm]
-        for j in range(n):
-            Vv[j, k] = row[j] / piv
-        for ii in range(m):
-            s = _entry(kind, rp[rs + ii], cp[cs + jm], cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near)
-            for q in range(k):
-                s -= U[ii, q] * Vv[jm, q]
-            U[ii, k] = s
-        nu2 = 0.0
-        nv2 = 0.0
-        for ii in range(m):
-            nu2 += U[ii, k] * U[ii, k]
-        for j in range(n):
-            nv2 += Vv[j, k] * Vv[j, k]
-        cr = 0.0
-        for q in range(k):
-            a = 0.0
-            b = 0.0
-            for ii in range(m):
-                a += U[ii, k] * U[ii, q]
-            for j in range(n):
-                b += Vv[j, k] * Vv[j, q]
-            cr += a * b
-        norm2 += nu2 * nv2 + 2.0 * cr
-        k += 1
-        am = -1.0
-        nxt = -1
-        for ii in range(m):
-            if not used[ii] and abs(U[ii, k - 1]) > am:
-                am = abs(U[ii, k - 1])
-                nxt = ii
-        if nxt < 0 or np.sqrt(nu2 * nv2) <= tol * np.sqrt(abs(norm2)):
-            # The stopping test sees only the crosses taken. On the double layer of a body with flat faces the
-            # kernel vanishes on whole sub-blocks (coplanar triangles), and partial pivoting can meet the test with
-            # rows it never visited still unresolved: 8e-3 of the operator on a yoke, at any tolerance (found
-            # 2026-11-29). So a sample of the unused rows is checked in full first; a row whose residual exceeds
-            # four times its share of the tolerance is the next pivot (``linalg.hodlr`` guards the same way).
-            if nxt < 0:
-                return k
-            best, ib = _worst_row(kind, rp, cp, rs, cs, m, n, used, U, Vv, k, 16, nprobe, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near)
-            nprobe += 1
-            if ib < 0 or best <= 16.0 * tol * tol * abs(norm2) / m:
-                return k
-            nxt = ib
-        i = nxt
-    return -1
-
-
-@nb.njit(cache=True, nogil=True)
-def _aca_lane(kind, rp, cp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w,
-              Q, near, p):  # fmt: skip
-    for a in range(lane_ptr[p], lane_ptr[p + 1]):
-        b = lane_idx[a]
-        m, n, km = re_a[b] - rs_a[b], ce_a[b] - cs_a[b], km_a[b]
-        U = Uw[wu[b] : wu[b] + m * km].reshape((m, km))
-        Vv = Vw[wv[b] : wv[b] + n * km].reshape((n, km))
-        kout[b] = _aca_into(kind, rp, cp, rs_a[b], re_a[b], cs_a[b], ce_a[b], tol, km, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near, U, Vv)
-
-
-@nb.njit(parallel=True, cache=True)
-def _aca_par(kind, rp, cp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w,
-             Q, near):  # fmt: skip
-    """The lanes of one batch of blocks (``linalg.hmat.compress_blocks``) in a prange."""
-    for p in nb.prange(len(lane_ptr) - 1):
-        _aca_lane(kind, rp, cp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t,
-                  w, Q, near, p)  # fmt: skip
-
-
-@nb.njit(cache=True)
-def _partition(rlo, rhi, rkids, ilo, ihi, ckids, dr, dc, eta):
-    """The dual-tree traversal of the row tree against the column tree and its images: (admissible (L, 2),
-    inadmissible (D, 2)) pairs (row node, column node), in the order of the Python loop it replaces. The larger
-    column node is split first, the row node otherwise."""
-    nimg = ilo.shape[1]
-    stack = np.empty((64, 2), np.int64)
-    stack = push_pair(stack, 0, 0, 0)
-    ns = 1
-    lr = np.empty((1024, 2), np.int64)
-    dn = np.empty((1024, 2), np.int64)
-    nl = nd = 0
-    while ns > 0:
-        ns -= 1
-        s, c = stack[ns, 0], stack[ns, 1]
-        dist = np.inf
-        for m in range(nimg):
-            g2 = 0.0
-            for x in range(3):
-                g = max(0.0, max(rlo[s, x] - ihi[c, m, x], ilo[c, m, x] - rhi[s, x]))
-                g2 += g * g
-            dist = min(dist, np.sqrt(g2))
-        if dist > 0 and min(dr[s], dc[c]) <= eta * dist:
-            lr = push_pair(lr, nl, s, c)
-            nl += 1
-            continue
-        ls, rs_, lc, rc = rkids[s, 0], rkids[s, 1], ckids[c, 0], ckids[c, 1]
-        if ls < 0 and lc < 0:
-            dn = push_pair(dn, nd, s, c)
-            nd += 1
-        elif ls < 0 or (lc >= 0 and dc[c] > dr[s]):
-            stack = push_pair(stack, ns, s, lc)
-            stack = push_pair(stack, ns + 1, s, rc)
-            ns += 2
-        else:
-            stack = push_pair(stack, ns, ls, c)
-            stack = push_pair(stack, ns + 1, rs_, c)
-            ns += 2
-    return lr[:nl].copy(), dn[:nd].copy()
-
-
-@nb.njit(cache=True, nogil=True)
-def _worst_row(kind, rp, cp, rs, cs, m, n, used, U, Vv, k, nsample, shift, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near):
-    """The squared norm of the residual row and its index, worst over ``nsample`` unused rows spread evenly over
-    the block (all of them if nsample >= the unused count); (0, -1) if none is unused."""
-    free = np.nonzero(~used)[0]
-    nf = len(free)
-    if nf == 0:
-        return 0.0, -1
-    ns = min(nf, nsample)
-    best, ib = -1.0, -1
-    for a in range(ns):
-        ii = free[(a * nf // ns + shift) % nf]
-        r2 = 0.0
-        for j in range(n):
-            s = _entry(kind, rp[rs + ii], cp[cs + j], cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near)
-            for q in range(k):
-                s -= U[ii, q] * Vv[j, q]
-            r2 += s * s
-        if r2 > best:
-            best, ib = r2, ii
-    return best, ib
+def _bem_entry(args, i, j):
+    """``_entry`` at the positions i, j of the row and column permutations, as ``linalg.aca`` calls a kernel."""
+    kind, rp, cp, cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near = args
+    return _entry(kind, rp[i], cp[j], cen, V, nrm, area, hsz, pptr, ptri, pcor, R, t, w, Q, near)
 
 
 @nb.njit(parallel=True, cache=True)
@@ -338,15 +179,20 @@ class BEMHMatrix:
         ilo, ihi = np.ascontiguousarray(np.stack([b[0] for b in ib], axis=1)), np.ascontiguousarray(np.stack([b[1] for b in ib], axis=1))
         rk = np.ascontiguousarray(np.array(rkids, np.int64).reshape(-1, 2))
         ck = np.ascontiguousarray(np.array(ckids, np.int64).reshape(-1, 2))
-        lr, dn = _partition(np.ascontiguousarray(rlo, float), np.ascontiguousarray(rhi, float), rk, ilo, ihi, ck, dr, dc, float(eta))
+        # the trees differ (triangles against nodes or triangles): the larger column node is split first, the row node otherwise
+        lr, dn = partition(np.ascontiguousarray(rlo, float), np.ascontiguousarray(rhi, float), rk, ilo, ihi, ck, dr, dc, float(eta), split_for(SPLIT_LARGER))
         rst, ren, cst, cen_ = (np.asarray(a, np.int64) for a in (rst, ren, cst, cen_))
         rp, cp, kind_, args = self.rperm, self.cperm, self.kind, self.data
         # the admissible blocks, compressed in one prange per batch into bounded slots and compacted (hmat.compress_blocks)
         rs_a, re_a, cs_a, ce_a = (np.ascontiguousarray(a) for a in (rst[lr[:, 0]], ren[lr[:, 0]], cst[lr[:, 1]], cen_[lr[:, 1]]))
         km_a = np.minimum(np.minimum(re_a - rs_a, ce_a - cs_a), int(kmax)).astype(np.int64)
 
+        # the strongest guard (``linalg.aca.CHECK``): on the double layer of a body with flat faces the kernel vanishes
+        # on whole sub-blocks, and the stopping test alone left rows unresolved (8e-3 of the operator on a yoke)
+        kargs, guard = (kind_, rp, cp, *args), guard_for(CHECK)
+
         def run(b0, b1, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout):
-            _aca_par(kind_, rp, cp, rs_a[b0:b1], re_a[b0:b1], cs_a[b0:b1], ce_a[b0:b1], km_a[b0:b1], lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, *args)
+            aca_par(_bem_entry, kargs, rs_a[b0:b1], re_a[b0:b1], cs_a[b0:b1], ce_a[b0:b1], km_a[b0:b1], lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, guard)
 
         kk, keep, self.Uf, self.Vf, uo, vo = compress_blocks(re_a - rs_a, ce_a - cs_a, km_a, run, self.threads, "float64")
         zero = kk == 0  # the kernel vanishes on the block (coplanar triangles in the double layer): not stored at all

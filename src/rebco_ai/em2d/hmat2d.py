@@ -49,7 +49,8 @@ import numba as nb
 import numpy as np
 
 from ..kernels import log2d, ring
-from ..linalg.hmat import KernelHMatrix, cluster_tree, far_factors
+from ..linalg.aca import PROBE, aca_into, guard_for
+from ..linalg.hmat import SPLIT_BOTH, KernelHMatrix, cluster_tree, far_factors, partition
 from ..linalg.threads import resolve as resolve_threads
 
 TWO_PI = 2.0 * np.pi
@@ -374,100 +375,22 @@ def block(kind, R, F, sg, rows, cols, prm):
 
 
 @nb.njit(cache=True, nogil=True)
-def aca(kind, R, F, sg, prm, rows, cols, tol, kmax):
-    """``linalg.hmat.aca`` compiled, on the entries of ``entry``: (U (m, k), V (n, k), converged). The same pivots,
-    the same stopping test, and the same treatment of a dead row (probe columns of the residual, not a stop)."""
+def _entry_at(args, i, j):
+    """``entry`` at the positions i, j of a block's rows and columns, as ``linalg.aca`` calls a kernel."""
+    kind, R, F, sg, prm, rows, cols = args
+    return entry(kind, R, F, sg, rows[i], cols[j], prm)
+
+
+def aca(kind, R, F, sg, prm, rows, cols, tol, kmax, guard=None):
+    """``linalg.hmat.aca`` compiled, on the entries of ``entry``: (U (m, k), V (n, k), converged), by the one
+    compiled loop (``linalg.aca``) with the guard that probes columns of the residual for a live row (a field
+    component of collinear elements vanishes on whole rows). The factors are views of (m, kmax) work arrays."""
     m, n = len(rows), len(cols)
-    U = np.zeros((m, kmax))
-    V = np.zeros((n, kmax))
-    used = np.zeros(m, np.bool_)
-    row = np.empty(n)
-    col = np.empty(m)
-    i = 0
-    k = 0
-    nprobe = 0
-    norm2 = 0.0
-    while k < kmax:
-        used[i] = True
-        for j in range(n):
-            s = entry(kind, R, F, sg, rows[i], cols[j], prm)
-            for q in range(k):
-                s -= U[i, q] * V[j, q]
-            row[j] = s
-        jm = 0
-        am = -1.0
-        for j in range(n):
-            if abs(row[j]) > am:
-                am = abs(row[j])
-                jm = j
-        if am < 1e-300:  # a dead row: find a live one on probe columns of the residual
-            nfree = 0
-            for ii in range(m):
-                if not used[ii]:
-                    nfree += 1
-            if nfree == 0:
-                return U[:, :k], V[:, :k], True
-            npc = min(n, 8)
-            pcs = np.empty(npc, np.int64)
-            for c in range(npc):
-                pcs[c] = (np.int64(np.linspace(0.0, n - 1.0, npc)[c]) + nprobe) % n
-            nprobe += 1
-            best = -1.0
-            bi = -1
-            for ii in range(m):
-                if used[ii]:
-                    continue
-                a = 0.0
-                for c in range(npc):
-                    s = entry(kind, R, F, sg, rows[ii], cols[pcs[c]], prm)
-                    for q in range(k):
-                        s -= U[ii, q] * V[pcs[c], q]
-                    a = max(a, abs(s))
-                if a > best:
-                    best = a
-                    bi = ii
-            if best < 1e-300:
-                return U[:, :k], V[:, :k], True
-            i = bi
-            continue
-        piv = row[jm]
-        for j in range(n):
-            V[j, k] = row[j] / piv
-        for ii in range(m):
-            s = entry(kind, R, F, sg, rows[ii], cols[jm], prm)
-            for q in range(k):
-                s -= U[ii, q] * V[jm, q]
-            col[ii] = s
-            U[ii, k] = s
-        nu2 = 0.0
-        nv2 = 0.0
-        for ii in range(m):
-            nu2 += col[ii] * col[ii]
-        for j in range(n):
-            nv2 += V[j, k] * V[j, k]
-        cr = 0.0
-        for q in range(k):
-            a = 0.0
-            b = 0.0
-            for ii in range(m):
-                a += U[ii, q] * col[ii]
-            for j in range(n):
-                b += V[j, q] * V[j, k]
-            cr += a * b
-        norm2 += nu2 * nv2 + 2.0 * cr
-        k += 1
-        if np.sqrt(nu2 * nv2) <= tol * np.sqrt(abs(norm2)):
-            return U[:, :k], V[:, :k], True
-        am = -1.0
-        nxt = -1
-        for ii in range(m):
-            if not used[ii] and abs(U[ii, k - 1]) > am:
-                am = abs(U[ii, k - 1])
-                nxt = ii
-        if nxt < 0:
-            return U[:, :k], V[:, :k], True
-        i = nxt
-    return U[:, :k], V[:, :k], False
+    U, V = np.zeros((m, kmax)), np.zeros((n, kmax))
+    k = aca_into(_entry_at, (kind, R, F, sg, prm, rows, cols), 0, m, 0, n, tol, kmax, U, V, guard_for(PROBE) if guard is None else guard)
+    conv = k >= 0
+    k = k if conv else -k - 1
+    return U[:, :k], V[:, :k], conv
 
 
 @nb.njit(parallel=True, cache=True)
@@ -503,28 +426,15 @@ def _box_images(lo, hi, A):
 
 def block_partition_images(lo, hi, kids, maps, eta=1.5):
     """(admissible, inadmissible) pairs of nodes of one tree, (s, t) admissible if min(diam_s, diam_t) <= eta x the
-    distance from the box of s to the box of the image of t, for EVERY map A (2 x 2) in ``maps``."""
+    distance from the box of s to the box of the image of t, for EVERY map A (2 x 2) in ``maps``: ``linalg.hmat``'s
+    one partition with the boxes of the images, as lists of tuples."""
+    lo, hi = np.ascontiguousarray(lo, float), np.ascontiguousarray(hi, float)
     diam = np.linalg.norm(hi - lo, axis=1)
     ib = [_box_images(lo, hi, A) for A in maps]
-    ilo, ihi = np.stack([b[0] for b in ib], axis=1), np.stack([b[1] for b in ib], axis=1)  # (nc, nimg, 2)
-    lr, dn, stack = [], [], [(0, 0)]
-    while stack:
-        s, t = stack.pop()
-        gap = np.maximum(0.0, np.maximum(lo[s][None, :] - ihi[t], ilo[t] - hi[s][None, :]))
-        dist = float(np.min(np.linalg.norm(gap, axis=1)))
-        if dist > 0 and min(diam[s], diam[t]) <= eta * dist:
-            lr.append((s, t))
-            continue
-        (ls, rs_), (lt, rt) = kids[s], kids[t]
-        if ls < 0 and lt < 0:
-            dn.append((s, t))
-        elif ls < 0:
-            stack += [(s, lt), (s, rt)]
-        elif lt < 0:
-            stack += [(ls, t), (rs_, t)]
-        else:
-            stack += [(ls, lt), (ls, rt), (rs_, lt), (rs_, rt)]
-    return lr, dn
+    ilo, ihi = np.ascontiguousarray(np.stack([b[0] for b in ib], axis=1)), np.ascontiguousarray(np.stack([b[1] for b in ib], axis=1))  # (nc, nimg, 2)
+    kid = np.ascontiguousarray(np.array(kids, np.int64).reshape(-1, 2))
+    lr, dn = partition(lo, hi, kid, ilo, ihi, kid, diam, diam, float(eta), SPLIT_BOTH)
+    return [tuple(q) for q in lr.tolist()], [tuple(q) for q in dn.tolist()]
 
 
 def closed_under_inversion(maps, signs):

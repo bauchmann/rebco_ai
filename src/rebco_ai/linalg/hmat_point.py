@@ -23,7 +23,8 @@ import time
 import numba as nb
 import numpy as np
 
-from .hmat import cluster_tree, compress_blocks, numba_threads, product, push_pair
+from .aca import STOP, aca_par, guard_for
+from .hmat import SPLIT_BOTH, cluster_tree, compress_blocks, numba_threads, partition, product
 from .threads import resolve as resolve_threads
 
 # The smallest ACA tolerance at which the low-rank factors are stored in float32 by default (D40). float32 rounds a
@@ -113,142 +114,10 @@ def _k(X, sp, i, j, R, t, w, idm):
 
 
 @nb.njit(cache=True, nogil=True)
-def _aca(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm):
-    """ACA with partial pivoting of the block rows rs:re, columns cs:ce. Returns (U, V, k); k = -1: not
-    converged within kmax, or a vanishing row was met (the block is then stored exactly by the caller)."""
-    U = np.zeros((re - rs, kmax))
-    V = np.zeros((ce - cs, kmax))
-    k = _aca_into(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm, U, V)
-    return U, V, k
-
-
-@nb.njit(cache=True, nogil=True)
-def _aca_into(X, sp, rs, re, cs, ce, tol, kmax, R, t, w, idm, U, V):
-    """``_aca`` into the slots U (m, >= kmax) and V (n, >= kmax); only the first k columns are written. Returns k."""
-    m = re - rs
-    n = ce - cs
-    used = np.zeros(m, np.bool_)
-    row = np.empty(n)
-    k = 0
-    norm2 = 0.0
-    i = 0
-    while k < kmax:
-        used[i] = True
-        for j in range(n):
-            s = _k(X, sp, rs + i, cs + j, R, t, w, idm)
-            for q in range(k):
-                s -= U[i, q] * V[j, q]
-            row[j] = s
-        jm = 0
-        am = 0.0
-        for j in range(n):
-            if abs(row[j]) > am:
-                am = abs(row[j])
-                jm = j
-        if am < 1e-300:
-            return -1
-        piv = row[jm]
-        for j in range(n):
-            V[j, k] = row[j] / piv
-        for ii in range(m):
-            s = _k(X, sp, rs + ii, cs + jm, R, t, w, idm)
-            for q in range(k):
-                s -= U[ii, q] * V[jm, q]
-            U[ii, k] = s
-        nu2 = 0.0
-        nv2 = 0.0
-        for ii in range(m):
-            nu2 += U[ii, k] * U[ii, k]
-        for j in range(n):
-            nv2 += V[j, k] * V[j, k]
-        cr = 0.0
-        for q in range(k):
-            a = 0.0
-            b = 0.0
-            for ii in range(m):
-                a += U[ii, k] * U[ii, q]
-            for j in range(n):
-                b += V[j, k] * V[j, q]
-            cr += a * b
-        norm2 += nu2 * nv2 + 2.0 * cr
-        k += 1
-        if np.sqrt(nu2 * nv2) <= tol * np.sqrt(abs(norm2)):
-            return k
-        am = -1.0
-        nxt = -1
-        for ii in range(m):
-            if not used[ii] and abs(U[ii, k - 1]) > am:
-                am = abs(U[ii, k - 1])
-                nxt = ii
-        if nxt < 0:
-            return k
-        i = nxt
-    return -1
-
-
-@nb.njit(cache=True, nogil=True)
-def _aca_lane(X, sp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, R, t, w, idm, p):
-    for a in range(lane_ptr[p], lane_ptr[p + 1]):
-        b = lane_idx[a]
-        m, n, km = re_a[b] - rs_a[b], ce_a[b] - cs_a[b], km_a[b]
-        U = Uw[wu[b] : wu[b] + m * km].reshape((m, km))
-        V = Vw[wv[b] : wv[b] + n * km].reshape((n, km))
-        kout[b] = _aca_into(X, sp, rs_a[b], re_a[b], cs_a[b], ce_a[b], tol, km, R, t, w, idm, U, V)
-
-
-@nb.njit(parallel=True, cache=True)
-def _aca_par(X, sp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, R, t, w, idm):
-    for p in nb.prange(len(lane_ptr) - 1):
-        _aca_lane(X, sp, rs_a, re_a, cs_a, ce_a, km_a, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, R, t, w, idm, p)
-
-
-@nb.njit(cache=True)
-def _partition(lo, hi, kids, ilo, ihi, diam, eta):
-    """The dual-tree traversal of one cluster tree against itself and its images: (admissible (L, 2), inadmissible
-    (D, 2)) pairs of nodes, in the order of the Python loop it replaces (a stack, children pushed in the order
-    (ls, lt), (ls, rt), (rs, lt), (rs, rt)). A pair is admissible if it is apart from EVERY image of the column
-    node and min(diam) <= eta x the smallest such distance."""
-    nimg = ilo.shape[1]
-    stack = np.empty((64, 2), np.int64)
-    ns = 0
-    stack = push_pair(stack, ns, 0, 0)
-    ns = 1
-    lr = np.empty((1024, 2), np.int64)
-    dn = np.empty((1024, 2), np.int64)
-    nl = nd = 0
-    while ns > 0:
-        ns -= 1
-        s, t = stack[ns, 0], stack[ns, 1]
-        dist = np.inf
-        for m in range(nimg):
-            g2 = 0.0
-            for c in range(3):
-                g = max(0.0, max(lo[s, c] - ihi[t, m, c], ilo[t, m, c] - hi[s, c]))
-                g2 += g * g
-            dist = min(dist, np.sqrt(g2))
-        if dist > 0 and min(diam[s], diam[t]) <= eta * dist:
-            lr = push_pair(lr, nl, s, t)
-            nl += 1
-            continue
-        ls, rs_, lt, rt = kids[s, 0], kids[s, 1], kids[t, 0], kids[t, 1]
-        if ls < 0 and lt < 0:
-            dn = push_pair(dn, nd, s, t)
-            nd += 1
-        elif ls < 0:
-            stack = push_pair(stack, ns, s, lt)
-            stack = push_pair(stack, ns + 1, s, rt)
-            ns += 2
-        elif lt < 0:
-            stack = push_pair(stack, ns, ls, t)
-            stack = push_pair(stack, ns + 1, rs_, t)
-            ns += 2
-        else:
-            stack = push_pair(stack, ns, ls, lt)
-            stack = push_pair(stack, ns + 1, ls, rt)
-            stack = push_pair(stack, ns + 2, rs_, lt)
-            stack = push_pair(stack, ns + 3, rs_, rt)
-            ns += 4
-    return lr[:nl].copy(), dn[:nd].copy()
+def _k_entry(args, i, j):
+    """``_k`` as ``linalg.aca`` calls a kernel."""
+    X, sp, R, t, w, idm = args
+    return _k(X, sp, i, j, R, t, w, idm)
 
 
 def _mirrored(pairs, nc):
@@ -330,7 +199,7 @@ class PointHMatrix:
         ilo, ihi = np.ascontiguousarray(np.stack([b[0] for b in ib], axis=1)), np.ascontiguousarray(np.stack([b[1] for b in ib], axis=1))  # (nc, nimg, 3)
         nc = len(st)
         kid = np.ascontiguousarray(np.array(kids, np.int64).reshape(-1, 2))
-        lr, dn = _partition(np.ascontiguousarray(lo, float), np.ascontiguousarray(hi, float), kid, ilo, ihi, diam, float(eta))
+        lr, dn = partition(np.ascontiguousarray(lo, float), np.ascontiguousarray(hi, float), kid, ilo, ihi, kid, diam, diam, float(eta), SPLIT_BOTH)
         if sym and not (_mirrored(lr, nc) and _mirrored(dn, nc)):
             sym = False  # boxes of images need not mirror exactly: store everything
         if sym:
@@ -342,8 +211,11 @@ class PointHMatrix:
         rs_a, re_a, cs_a, ce_a = (np.ascontiguousarray(a) for a in (st[lr[:, 0]], en[lr[:, 0]], st[lr[:, 1]], en[lr[:, 1]]))
         km_a = np.minimum(np.minimum(re_a - rs_a, ce_a - cs_a), int(kmax)).astype(np.int64)
 
+        # a dead row ends a block as not compressible (1 / r never vanishes; two images that cancel): ``linalg.aca``
+        kargs, guard = (Xs, sp, Rm, tm, wm, idm), guard_for(STOP)
+
         def run(b0, b1, lane_ptr, lane_idx, wu, wv, Uw, Vw, kout):
-            _aca_par(Xs, sp, rs_a[b0:b1], re_a[b0:b1], cs_a[b0:b1], ce_a[b0:b1], km_a[b0:b1], lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, Rm, tm, wm, idm)
+            aca_par(_k_entry, kargs, rs_a[b0:b1], re_a[b0:b1], cs_a[b0:b1], ce_a[b0:b1], km_a[b0:b1], lane_ptr, lane_idx, wu, wv, Uw, Vw, kout, tol, guard)
 
         kk, keep, self.Uf, self.Vf, uo, vo = compress_blocks(re_a - rs_a, ce_a - cs_a, km_a, run, self.threads, far_dtype)
         self.far_dtype = str(self.Uf.dtype)

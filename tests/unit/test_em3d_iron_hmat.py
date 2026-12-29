@@ -246,3 +246,23 @@ def test_yoke_with_a_hole_dense_against_compressed():
     assert np.abs(Bh - Bd).max() < 1e-5 * np.abs(Bd).max()
     assert np.abs(sh.psi - sd.psi).max() < 1e-5 * np.abs(sd.psi).max()
     assert fh.stats["gmres"] / fh.stats["linear"] <= 6
+
+
+@pytest.mark.parametrize("switch", [("REBCO_AI_PARTITION_SPLIT", "both"), ("REBCO_AI_ACA_GUARD", "probe")])
+def test_the_switches_of_the_measurements_give_the_same_operator(switch, monkeypatch):
+    """The split order of the partition and the guard of the ACA are arguments of the one partition and the one
+    ACA (``linalg.hmat.partition``, ``linalg.aca``), and an environment variable sets them for the measurement
+    that decides between them: with the other split order the blocks differ and the single layer of the brick
+    is the dense one to the same tolerance (measured 0.3 of it either way); so it is with the weaker guard on
+    a body this small (the guard's own case is the yoke's double layer, above)."""
+    make, images = GEOMETRIES["brick, odd mirror in z"]
+    fe = Iron3D(*make(), STEEL, images=images)
+    geo = dict(cen=fe.cen, V=fe.V, nrm=fe.n, area=fe.area, tnode=fe.tnode, nb=fe.nb)
+    x = np.random.default_rng(1).standard_normal(fe.nt)
+    own = BEMHMatrix(SINGLE, geo, fe.images, tol=1e-6, leaf=32)
+    monkeypatch.setenv(*switch)
+    other = BEMHMatrix(SINGLE, geo, fe.images, tol=1e-6, leaf=32)
+    for H in (own, other):
+        assert np.linalg.norm(H @ x - fe.S @ x) < 3e-6 * np.linalg.norm(fe.S @ x)
+    if switch[0] == "REBCO_AI_PARTITION_SPLIT":
+        assert (other.nlr, other.ndn) != (own.nlr, own.ndn)  # other blocks

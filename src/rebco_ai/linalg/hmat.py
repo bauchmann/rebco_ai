@@ -37,6 +37,7 @@ the 3D solvers comes with them).
 """
 
 import itertools
+import os
 import sys
 import time
 
@@ -79,33 +80,92 @@ def cluster_tree(X, leaf=64):
     return perm, np.array(starts), np.array(ends), np.array(lo), np.array(hi), kids
 
 
+SPLIT_BOTH, SPLIT_LARGER = 0, 1
+
+
+def split_for(own):
+    """The split order an operator with two different trees uses: its own, unless ``REBCO_AI_PARTITION_SPLIT`` (both
+    or larger) names one, for the measurement that decides between them. An operator of one tree against itself
+    does not ask: SPLIT_LARGER would give it a partition that is not mirrored, and its symmetric storage is lost."""
+    name = os.environ.get("REBCO_AI_PARTITION_SPLIT", "").strip().lower()
+    if not name:
+        return own
+    if name not in ("both", "larger"):
+        raise ValueError(f"REBCO_AI_PARTITION_SPLIT is both or larger, not {name!r}")
+    return SPLIT_BOTH if name == "both" else SPLIT_LARGER
+
+
 def block_partition(lo, hi, kids, eta=1.5, lo2=None, hi2=None, kids2=None):
-    """(admissible, inadmissible) pairs of node indices. With a second tree (lo2, hi2, kids2) the partition is
-    between two point sets, which an image term needs: its sources sit at mirrored coordinates, and the image
-    of a near pair can be far, the image of a far pair near."""
+    """(admissible, inadmissible) pairs of node indices, as lists of tuples. With a second tree (lo2, hi2, kids2)
+    the partition is between two point sets, which an image term needs: its sources sit at mirrored coordinates,
+    and the image of a near pair can be far, the image of a far pair near. (``partition`` with one image, the
+    identity, and both nodes of a pair split together.)"""
     two = lo2 is not None
     lo_t, hi_t, kids_t = (lo2, hi2, kids2) if two else (lo, hi, kids)
-    diam_s = np.linalg.norm(hi - lo, axis=1)
-    diam_t = np.linalg.norm(hi_t - lo_t, axis=1)
-    lr, dn = [], []
-    stack = [(0, 0)]
-    while stack:
-        s, t = stack.pop()
-        dist = np.linalg.norm(np.maximum(0.0, np.maximum(lo[s] - hi_t[t], lo_t[t] - hi[s])))
-        if dist > 0 and min(diam_s[s], diam_t[t]) <= eta * dist:
-            lr.append((s, t))
+    lo, hi, lo_t, hi_t = (np.ascontiguousarray(a, float) for a in (lo, hi, lo_t, hi_t))
+    lr, dn = partition(lo, hi, _kid_array(kids), lo_t[:, None, :], hi_t[:, None, :], _kid_array(kids_t), np.linalg.norm(hi - lo, axis=1),
+                       np.linalg.norm(hi_t - lo_t, axis=1), float(eta), SPLIT_BOTH)  # fmt: skip
+    return [tuple(q) for q in lr.tolist()], [tuple(q) for q in dn.tolist()]
+
+
+def _kid_array(kids):
+    return np.ascontiguousarray(np.array(kids, np.int64).reshape(-1, 2))
+
+
+@nb.njit(cache=True)
+def partition(rlo, rhi, rkids, ilo, ihi, ckids, dr, dc, eta, split):
+    """The one block partition (REORGANISATION package 4): the dual traversal of a row tree against a column tree
+    and its images. rlo, rhi (nr, d): the row nodes' boxes; ilo, ihi (nc, nimg, d): the boxes of every image of
+    every column node (one image, the identity, where there is no symmetry); rkids, ckids (n, 2): the children,
+    -1 for a leaf; dr, dc: the boxes' diameters. Returns (admissible (L, 2), inadmissible (D, 2)) pairs (row node,
+    column node). A pair is admissible if the row box is apart from EVERY image of the column box and
+    min(diameters) <= eta x the smallest such distance. In 2D and 3D (d is the boxes' own).
+
+    ``split``, the one thing the partitions it replaces differed in, and a result (which blocks exist):
+    ``SPLIT_BOTH``: a pair of two inner nodes becomes the four pairs of their children (the sheet operators, whose
+    row and column trees are the same tree); ``SPLIT_LARGER``: the column node is split where it is the larger,
+    the row node otherwise (the boundary elements', whose trees differ: triangles against nodes).
+    The pairs come in the order of a stack, children pushed in the order (ls, lt), (ls, rt), (rs, lt), (rs, rt)."""
+    nimg, d = ilo.shape[1], rlo.shape[1]
+    stack = np.empty((64, 2), np.int64)
+    stack = push_pair(stack, 0, 0, 0)
+    ns = 1
+    lr = np.empty((1024, 2), np.int64)
+    dn = np.empty((1024, 2), np.int64)
+    nl = nd = 0
+    while ns > 0:
+        ns -= 1
+        s, t = stack[ns, 0], stack[ns, 1]
+        dist = np.inf
+        for m in range(nimg):
+            g2 = 0.0
+            for c in range(d):
+                g = max(0.0, max(rlo[s, c] - ihi[t, m, c], ilo[t, m, c] - rhi[s, c]))
+                g2 += g * g
+            dist = min(dist, np.sqrt(g2))
+        if dist > 0 and min(dr[s], dc[t]) <= eta * dist:
+            lr = push_pair(lr, nl, s, t)
+            nl += 1
             continue
-        ls, rs_ = kids[s]
-        lt, rt = kids_t[t]
+        ls, rs_, lt, rt = rkids[s, 0], rkids[s, 1], ckids[t, 0], ckids[t, 1]
         if ls < 0 and lt < 0:
-            dn.append((s, t))
-        elif ls < 0:
-            stack += [(s, lt), (s, rt)]
-        elif lt < 0:
-            stack += [(ls, t), (rs_, t)]
+            dn = push_pair(dn, nd, s, t)
+            nd += 1
+        elif ls < 0 or (split == SPLIT_LARGER and lt >= 0 and dc[t] > dr[s]):
+            stack = push_pair(stack, ns, s, lt)
+            stack = push_pair(stack, ns + 1, s, rt)
+            ns += 2
+        elif lt < 0 or split == SPLIT_LARGER:
+            stack = push_pair(stack, ns, ls, t)
+            stack = push_pair(stack, ns + 1, rs_, t)
+            ns += 2
         else:
-            stack += [(ls, lt), (ls, rt), (rs_, lt), (rs_, rt)]
-    return lr, dn
+            stack = push_pair(stack, ns, ls, lt)
+            stack = push_pair(stack, ns + 1, ls, rt)
+            stack = push_pair(stack, ns + 2, rs_, lt)
+            stack = push_pair(stack, ns + 3, rs_, rt)
+            ns += 4
+    return lr[:nl].copy(), dn[:nd].copy()
 
 
 def aca(kernel, rows, cols, tol, kmax):

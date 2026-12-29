@@ -256,3 +256,56 @@ def test_a_block_on_which_the_kernel_vanishes_is_not_stored():
     h = KernelHMatrix(X, lambda I, J: K[np.ix_(I, J)], leaf=32, tol=1e-10)
     assert h.n_zero > 0
     assert np.abs(h.to_dense() - K).max() < 1e-9
+
+
+def _python_block_partition(lo, hi, kids, eta=1.5, lo2=None, hi2=None, kids2=None):
+    """``block_partition`` as it was until 0.122.45 (a Python loop of its own), for the one compiled partition to be
+    checked against."""
+    two = lo2 is not None
+    lo_t, hi_t, kids_t = (lo2, hi2, kids2) if two else (lo, hi, kids)
+    diam_s = np.linalg.norm(hi - lo, axis=1)
+    diam_t = np.linalg.norm(hi_t - lo_t, axis=1)
+    lr, dn = [], []
+    stack = [(0, 0)]
+    while stack:
+        s, t = stack.pop()
+        dist = np.linalg.norm(np.maximum(0.0, np.maximum(lo[s] - hi_t[t], lo_t[t] - hi[s])))
+        if dist > 0 and min(diam_s[s], diam_t[t]) <= eta * dist:
+            lr.append((s, t))
+            continue
+        ls, rs_ = kids[s]
+        lt, rt = kids_t[t]
+        if ls < 0 and lt < 0:
+            dn.append((s, t))
+        elif ls < 0:
+            stack += [(s, lt), (s, rt)]
+        elif lt < 0:
+            stack += [(ls, t), (rs_, t)]
+        else:
+            stack += [(ls, lt), (ls, rt), (rs_, lt), (rs_, rt)]
+    return lr, dn
+
+
+@pytest.mark.parametrize("d", [2, 3])
+@pytest.mark.parametrize("grid", [False, True])
+def test_the_one_partition_is_the_python_loop_it_replaced(d, grid):
+    """``linalg.hmat.partition`` behind ``block_partition``: the same pairs in the same order as the Python loop, on
+    one tree and between two, in 2D and 3D, on random points and on a regular grid, where a box's diameter EQUALS
+    eta times a distance and the last bit of the distance decides (the reason this is tested: the compiled sum
+    of squares against numpy's norm)."""
+    rng = np.random.default_rng(11 + d)
+    if grid:
+        ax = [np.arange(n) * 1e-3 for n in ((48, 32) if d == 2 else (16, 12, 8))]
+        X = np.stack(np.meshgrid(*ax, indexing="ij"), axis=-1).reshape(-1, d)
+    else:
+        X = rng.uniform(0.0, 1.0, (1500, d)) * np.array([1.0, 0.4, 0.1][:d])
+    Y = X * np.array([1.0, -1.0, 1.0][:d]) + np.array([0.0, -2e-3, 0.0][:d])  # a mirror image just below
+    _, _, _, lo, hi, kids = cluster_tree(X, 16)
+    _, _, _, lo2, hi2, kids2 = cluster_tree(Y, 24)
+    for eta in (1.5, 1.0, 2.0):
+        lr, dn = block_partition(lo, hi, kids, eta)
+        lr0, dn0 = _python_block_partition(lo, hi, kids, eta)
+        assert len(lr) > 50 and lr == lr0 and dn == dn0
+        lr, dn = block_partition(lo, hi, kids, eta, lo2, hi2, kids2)
+        lr0, dn0 = _python_block_partition(lo, hi, kids, eta, lo2, hi2, kids2)
+        assert len(lr) > 50 and lr == lr0 and dn == dn0
