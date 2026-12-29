@@ -8,9 +8,11 @@ import pytest
 from rebco_ai.benchmarks import pancake3d as P3
 from rebco_ai.benchmarks import racetrack_quench as RQ
 from rebco_ai.coils import Pancake, Racetrack, Winding
+from rebco_ai.coils.windings import racetrack_winding, spiral_winding
 from rebco_ai.conductors.sheet import Ohmic, PowerLaw, Stabilised
 from rebco_ai.conductors.tape import Tape
 from rebco_ai.conductors.tape_cables import Stack
+from rebco_ai.em3d import Model3D, join_meshes
 from rebco_ai.materials.critical_current import KcConst
 
 
@@ -32,8 +34,20 @@ def same_model(a, b):
 
 def test_the_double_pancake_through_a_winding_is_the_benchmark_built_by_hand():
     G, turns = P3.GEOMETRY, 4
-    hand, info = P3.build(n_az=12, n_z=2, turns=turns)
     pitch, th = G["t_tape"] + G["t_contact"], P3.thicknesses(turns)
+    # by hand, as ``benchmarks.pancake3d.build`` wrote it out until 0.122.42: the reference
+    made = [spiral_winding(G["r_in"], pitch, turns, G["height"], 12, 2, z0=k * (G["height"] + G["gap"]), ccw=(k % 2 == 0)) for k in range(G["pancakes"])]
+    mesh = join_meshes([m_ for m_, _ in made], regions="part")
+    s_tri, pancake, rc0 = np.concatenate([i_["s_tri"] for _, i_ in made]), mesh.region.copy(), P3.RHO_CONTACT * G["t_contact"]
+    hand = Model3D(mesh, {k: P3.Tape(th["cu"], th["hastelloy"]) for k in range(G["pancakes"])},
+                   contacts=[dict(regions=(k, k), rho=rc0, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True) for k in range(G["pancakes"])],
+                   electrodes=[dict(name="in", sheet_triangles=np.nonzero((pancake == 0) & (s_tri > turns - 1))[0], rho=rc0),
+                               dict(name="mid", sheet_triangles=np.nonzero(s_tri < 1)[0], rho=rc0),
+                               dict(name="out", sheet_triangles=np.nonzero((pancake == G["pancakes"] - 1) & (s_tri > turns - 1))[0], rho=rc0, ground=True)])  # fmt: skip
+    info = dict(s_tri=s_tri, pancake=pancake)
+    built, binfo = P3.build(n_az=12, n_z=2, turns=turns)  # the benchmark, through the object
+    same_model(built, hand)
+    assert binfo["winding"].info()["type"] == "Winding"
     paths = [Pancake(G["r_in"], pitch, turns, z0=k * (G["height"] + G["gap"]), ccw=(k % 2 == 0)) for k in range(G["pancakes"])]
     rc = P3.RHO_CONTACT * G["t_contact"]
     last = G["pancakes"] - 1
@@ -52,8 +66,17 @@ def test_the_double_pancake_through_a_winding_is_the_benchmark_built_by_hand():
 
 def test_the_racetrack_through_a_winding_is_the_benchmark_built_by_hand():
     G, turns = RQ.GEOMETRY, 3
-    hand, info = RQ.build(6, 4, 2, turns=turns)
     pitch = G["t_tape"] + G["t_contact"]
+    # by hand, as ``benchmarks.racetrack_quench.build`` wrote it out until 0.122.42: the reference
+    mesh, info = racetrack_winding(G["r_in"], G["straight"], pitch, turns, G["height"], 6, 4, 2, refine=RQ.heater_window(None, turns))
+    s = info["s_tri"]
+    hand = Model3D(mesh, {0: Stabilised(RQ.kc_model(), RQ.N_VALUE, RQ.T_CU, RQ.RRR, RQ.T_START)},
+                   contacts=[dict(regions=(0, 0), rho=RQ.RHO_CONTACT, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)],
+                   electrodes=[dict(name="in", sheet_triangles=np.nonzero(s > turns - 1)[0], rho=RQ.RHO_TERMINAL),
+                               dict(name="out", sheet_triangles=np.nonzero(s < 1)[0], rho=RQ.RHO_TERMINAL, ground=True)])  # fmt: skip
+    built, binfo = RQ.build(6, 4, 2, turns=turns)  # the benchmark, through the object
+    same_model(built, hand)
+    np.testing.assert_array_equal(binfo["length_tri"], info["length_tri"])
     w = Winding(Racetrack(G["r_in"], G["straight"], pitch, turns), Stabilised(RQ.kc_model(), RQ.N_VALUE, RQ.T_CU, RQ.RRR, RQ.T_START), contact=RQ.RHO_CONTACT,
                 height=G["height"], n_along=(6, 4), n_across=2, refine=RQ.heater_window(None, turns),
                 terminals=[dict(name="in", end="outer", rho=RQ.RHO_TERMINAL), dict(name="out", end="inner", rho=RQ.RHO_TERMINAL, ground=True)])  # fmt: skip
@@ -153,3 +176,33 @@ def test_the_cross_section_of_the_pancake_benchmark_has_the_3d_windings_field():
                 for k in range(G["pancakes"]) for r in G["r_in"] + pitch * (np.arange(turns) + 1.0))  # fmt: skip
     Bz = float(np.ravel(B[0])[0])
     assert abs(Bz) == pytest.approx(loops, rel=1e-4), (B, loops)
+
+
+def test_the_heat_model_of_a_winding_is_the_one_assembled_by_hand():
+    """``Winding.heat``: the paths as shells of the conductor's layup, the layer between the wraps on the faces of the
+    turn-to-turn contact. Against ``Conduction.on_model`` called as the racetrack benchmark called it until 0.122.42."""
+    from rebco_ai.materials import thermal as HM
+    from rebco_ai.quench.sheets3d import Conduction
+
+    G, turns = RQ.GEOMETRY, 3
+    model, info = RQ.build(6, 4, 2, turns=turns)
+    layup = HM.Layup([(RQ.T_CU, HM.Copper(RQ.RRR)), (RQ.T_HASTELLOY, HM.Hastelloy())])
+    hand = Conduction.on_model(model, {0: (layup, G["t_tape"])}, T0=RQ.T_START, contacts={0: dict(layer=(G["t_contact"], HM.SS316()), name="turn to turn")})
+    w = info["winding"]
+    th = w.heat(model, RQ.T_START, between=(G["t_contact"], HM.SS316()), shells={0: (layup, G["t_tape"])})
+    np.testing.assert_array_equal(th.heat.p, hand.heat.p)
+    assert len(th.heat.ifaces) == len(hand.heat.ifaces) == 1 and th.heat.volume() == hand.heat.volume() > 0.0
+    lumped = lambda h: np.concatenate([b.lv for b in h.heat.blocks])  # the shells' nodal volumes: the capacity's weights
+    np.testing.assert_array_equal(lumped(th), lumped(hand))
+    assert np.array_equal(th.heat.ifaces[0].na, hand.heat.ifaces[0].na) and th.heat.N == hand.heat.N  # the same faces and nodes; the benchmark's own test runs the quench
+    # a conductor that brings its layup needs no shells (D70); the layup's thickness is the shell's
+    tape = Tape(Stabilised(RQ.kc_model(), RQ.N_VALUE, RQ.T_CU, RQ.RRR, RQ.T_START), layup=layup, width=G["height"])
+    w2 = Winding(Racetrack(G["r_in"], G["straight"], G["t_tape"] + G["t_contact"], turns), tape, contact=RQ.RHO_CONTACT, n_along=(6, 4), n_across=2,
+                 terminals=[dict(name="in", end="outer", rho=RQ.RHO_TERMINAL), dict(name="out", end="inner", rho=RQ.RHO_TERMINAL, ground=True)])  # fmt: skip
+    own = w2.heat(w2.model(), RQ.T_START, between=(G["t_contact"], HM.SS316()))
+    assert own.heat.volume() == pytest.approx(hand.heat.volume(), rel=1e-12) and len(own.heat.ifaces) == 1
+    # without a layer between the wraps the turns exchange no heat; an insulated winding has no faces for one
+    assert len(w2.heat(w2.model(), RQ.T_START).heat.ifaces) == 0
+    bare = Winding(Racetrack(G["r_in"], G["straight"], 1.1e-4, turns), tape, n_along=(6, 4), n_across=2)
+    with pytest.raises(NotImplementedError, match="has none"):
+        bare.heat(bare.model(), RQ.T_START, between=(G["t_contact"], HM.SS316()))

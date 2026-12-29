@@ -2035,3 +2035,7 @@ and their runs are equal bit for bit, so nothing costs more. Its three tests tak
 **0.122.41** (`Winding.cross_section()`). A list of turns from the paths' numbers; nothing computed. Its two tests take
 under a second.
 
+**0.122.42** (the benchmarks through the coil objects; `Winding.heat`). The 3D benchmarks' models are the same bit for
+bit and cost the same. HTS14's first ramp and the tape stack (reference tests, 13 cases, 340 s with other jobs on
+the machine) pass with their lines in the other order; no runtime moved beyond the noise of a shared machine.
+

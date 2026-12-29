@@ -44,9 +44,9 @@ template and does not honour it), so the like-for-like case is ``build(defect=0.
 
 import numpy as np
 
-from ..coils.windings import cylinder, spiral_winding
+from ..coils.winding import Pancake, Winding
+from ..coils.windings import cylinder
 from ..conductors.sheet import Stabilised
-from ..em3d import Model3D, join_meshes
 from ..materials import thermal as HM
 from ..materials.provenance import Documented, Source
 from ..quench.sheets3d import Conduction
@@ -180,40 +180,33 @@ def build(n_az=30, n_z=4, turns=40, defect=0.0, defect_turn=None, ohmic=None, no
     G = GEOMETRY
     pitch = G["t_tape"] + G["t_contact"]
     defect_turn = min(DEFECT_TURN, float(turns // 2)) if defect_turn is None else float(defect_turn)
-    parts, infos = [], []
-    for k in range(G["pancakes"]):
-        m, inf = spiral_winding(G["r_in"], pitch, turns, G["height"], n_az, n_z, z0=k * (G["height"] + G["gap"]), ccw=(k % 2 == 0))
-        parts.append(m)
-        infos.append(inf)
-    mesh = join_meshes(parts, regions="part")
-    s_tri = np.concatenate([inf["s_tri"] for inf in infos])
-    pancake = mesh.region.copy()
     th = thicknesses(turns)
-    laws, tape = {}, None
+    tape = None
     if ohmic is None:
-        for k in range(G["pancakes"]):
-            laws[k] = Tape(th["cu"], th["hastelloy"])
+        laws = [Tape(th["cu"], th["hastelloy"]) for _ in range(G["pancakes"])]
         tape = laws[0]
-        if defect > 0:
-            s0 = s_tri[pancake == 0]
-            tape.kc_model.mask = np.where((s0 >= defect_turn) & (s0 <= defect_turn + defect), tape.kc_model.floor, 1.0)
     else:
         from ..conductors.sheet import Ohmic
 
-        laws = {k: Ohmic(float(ohmic)) for k in range(G["pancakes"])}
+        laws = [Ohmic(float(ohmic)) for _ in range(G["pancakes"])]
     rc = RHO_CONTACT * G["t_contact"]
     rt = rc / (1.0 - float(notch) * (1.0 - RHO_CONTACT / RHO_NOTCH))  # under the terminals, with the notch
-    outer, inner = s_tri > turns - 1, s_tri < 1
-    model = Model3D(mesh, laws,
-                    contacts=[dict(regions=(k, k), rho=rc, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True) for k in range(G["pancakes"])],
-                    electrodes=[dict(name="in", sheet_triangles=np.nonzero((pancake == 0) & outer)[0], rho=rt),
-                                dict(name="mid", sheet_triangles=np.nonzero(inner)[0], rho=rt),
-                                dict(name="out", sheet_triangles=np.nonzero((pancake == G["pancakes"] - 1) & outer)[0], rho=rt, ground=True)],
-                    **kw)  # fmt: skip
+    # the coil as an object (``coils.Winding``, 0.122.39): two spiral paths wound in opposite senses, the layer
+    # between the wraps as the turn-to-turn contact, and three terminals. Until 0.122.42 this function wrote the
+    # mesh, the contacts and the electrodes out itself; the model is the same bit for bit.
+    winding = Winding([Pancake(G["r_in"], pitch, turns, z0=k * (G["height"] + G["gap"]), ccw=(k % 2 == 0)) for k in range(G["pancakes"])], laws,
+                      contact=rc, height=G["height"], n_along=n_az, n_across=n_z,
+                      terminals=[dict(name="in", end="outer", paths=[0], rho=rt), dict(name="mid", end="inner", rho=rt),
+                                 dict(name="out", end="outer", paths=[G["pancakes"] - 1], rho=rt, ground=True)])  # fmt: skip
+    s_tri, pancake, infos = winding.s_tri, winding.path_of_tri, winding.sheets
+    if tape is not None and defect > 0:
+        s0 = s_tri[pancake == 0]
+        tape.kc_model.mask = np.where((s0 >= defect_turn) & (s0 <= defect_turn + defect), tape.kc_model.floor, 1.0)
+    model = winding.model(**kw)
     z_mid = 0.5 * (G["pancakes"] * G["height"] + (G["pancakes"] - 1) * G["gap"])
     probe = np.nonzero((pancake == 0) & (np.abs(s_tri - (defect_turn + 0.2)) < 0.5 / n_az + 1e-9))[0]
     return model, dict(s_tri=s_tri, pancake=pancake, probe=probe, centre=np.array([[0.0, 0.0, z_mid]]), tape=tape, pitch=pitch, turns=turns,
-                       n_az=n_az, n_z=n_z, thicknesses=th, infos=infos)  # fmt: skip
+                       n_az=n_az, n_z=n_z, thicknesses=th, infos=infos, winding=winding)  # fmt: skip
 
 
 def currents(t):
@@ -265,9 +258,10 @@ def heat(model, info, n_ext=8, T_terminal=T_START, **kw):
             tb["touch"] = np.unique(np.concatenate(touch))
         return out
 
-    th_ = Conduction.on_model(model, {k: (tape, th["w"]) for k in range(G["pancakes"])}, T0=T_START,
-                              contacts={k: dict(layer=(G["t_contact"], ss), name=f"pancake {k} turn to turn") for k in range(G["pancakes"])},
-                              interfaces=interfaces, extra_nodes=np.vstack(extra), extra_blocks=blocks, fixed=np.concatenate(fixed), T_fixed=T_terminal, **kw)  # fmt: skip
+    # the winding's own heat model (``coils.Winding.heat``, 0.122.42): its shells and the steel between the wraps;
+    # the three tubes are this benchmark's and go in as further bodies
+    th_ = info["winding"].heat(model, T_START, between=(G["t_contact"], ss), shells={k: (tape, th["w"]) for k in range(G["pancakes"])},
+                               interfaces=interfaces, extra_nodes=np.vstack(extra), extra_blocks=blocks, fixed=np.concatenate(fixed), T_fixed=T_terminal, **kw)  # fmt: skip
     # the tubes' halves of the terminal layers' heat: on the nodes that touch the winding, by their lumped areas
     p = th_.heat.p
     for tb in tubes:

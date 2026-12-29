@@ -2,7 +2,7 @@
 
 > Solvers for screening currents, coupling currents, AC loss, field quality and heat transport in REBCO tapes,
 > cables and magnets, in 2D and 3D. Python with compiled kernels; GPL-3.0-or-later, Copyright CERN. Public repository.
-> Current version (0.122.41): `pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.41"`.
+> Current version (0.122.42): `pip install "rebco_ai @ git+https://gitlab.cern.ch/auchmann/rebco_ai.git@v0.122.42"`.
 > One-way mirror with the same tags: https://github.com/bauchmann/rebco_ai (no pipeline, no issues there; those are on gitlab.cern.ch).
 
 Start with AGENTS.md: it has the install, two examples that run as written, a task-to-page map and the rules a
@@ -16,6 +16,7 @@ user cannot afford to miss.
 - [docs/user/USAGE.md](docs/user/USAGE.md): installing, the cluster, run reports, and the index of the pages by task
 - [docs/user/MATERIALS.md](docs/user/MATERIALS.md): critical-current laws and fits
 - [docs/user/CONDUCTORS.md](docs/user/CONDUCTORS.md): a tape, a strand or a cable as an object, one example per type
+- [docs/user/COILS.md](docs/user/COILS.md): a coil as an object, in the plane, in r-z and in 3D, one example each
 - [docs/user/MODELS_2D.md](docs/user/MODELS_2D.md): cross-sections and axisymmetric windings, circuits, heat
 - [docs/user/MODELS_3D.md](docs/user/MODELS_3D.md): thin sheets, cables, volume conductors in 3D
 - [docs/user/SOURCES_AND_IRON.md](docs/user/SOURCES_AND_IRON.md): source fields, coils from ROXIE files, iron, permanent magnets

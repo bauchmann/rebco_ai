@@ -39,12 +39,10 @@ that is above ``T_FRONT``.
 
 import numpy as np
 
-from ..coils.windings import racetrack_winding
+from ..coils.winding import Racetrack, Winding
 from ..conductors.sheet import Stabilised
-from ..em3d import Model3D
 from ..materials import thermal as HM
 from ..materials.critical_current import KcKim, KcLinearT
-from ..quench.sheets3d import Conduction
 
 GEOMETRY = dict(r_in=20e-3, straight=60e-3, t_tape=100e-6, t_contact=10e-6, height=4e-3, turns=12)
 T_CU, T_HASTELLOY, RRR = 10e-6, 90e-6, 50.0
@@ -81,12 +79,14 @@ def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rh
     G = GEOMETRY
     turns = G["turns"] if turns is None else turns
     pitch = G["t_tape"] + G["t_contact"]
-    mesh, info = racetrack_winding(G["r_in"], G["straight"], pitch, turns, G["height"], n_arc, n_straight, n_z, refine=heater_window(refine, turns), cells=cells)
     law = Stabilised(kc_model(), N_VALUE, T_CU, RRR, T_START)
-    s = info["s_tri"]
-    model = Model3D(mesh, {0: law}, contacts=[dict(regions=(0, 0), rho=rho_contact, gap=1.5 * pitch, gap_min=0.5 * pitch, oneside=True)],
-                    electrodes=[dict(name="in", sheet_triangles=np.nonzero(s > turns - 1)[0], rho=rho_terminal),
-                                dict(name="out", sheet_triangles=np.nonzero(s < 1)[0], rho=rho_terminal, ground=True)], **kw)  # fmt: skip
+    # the coil as an object (``coils.Winding``, 0.122.39), where this function wrote the mesh, the contact of the
+    # sheet with itself and the electrodes out until 0.122.42; the model is the same bit for bit
+    winding = Winding(Racetrack(G["r_in"], G["straight"], pitch, turns), law, contact=rho_contact, height=G["height"], n_along=(n_arc, n_straight), n_across=n_z,
+                      refine=heater_window(refine, turns), cells=cells,
+                      terminals=[dict(name="in", end="outer", rho=rho_terminal), dict(name="out", end="inner", rho=rho_terminal, ground=True)])  # fmt: skip
+    mesh, info, s = winding.mesh, winding.sheets[0], winding.s_tri
+    model = winding.model(**kw)
     # the heater: HEATER_LENGTH of the inner turn about the middle of the half circle at -x
     inner = s < 1
     mid = float(np.mean(info["length_tri"][inner & (info["stretch_tri"] == 1)]))
@@ -97,7 +97,7 @@ def build(n_arc=12, n_straight=8, n_z=4, turns=None, rho_contact=RHO_CONTACT, rh
     # the chart is (height, turn coordinate x a length per turn); the same on every mesh of the winding, which the
     # polyline's own length is not
     per = 2.0 * G["straight"] + 2.0 * np.pi * (G["r_in"] + 0.5 * pitch * (turns + 1.0))
-    info.update(heater=heater, heater_at=mid, centre=np.array([[0.0, 0.0, 0.5 * G["height"]]]), law=law, n=(n_arc, n_straight, n_z),
+    info.update(winding=winding, heater=heater, heater_at=mid, centre=np.array([[0.0, 0.0, 0.5 * G["height"]]]), law=law, n=(n_arc, n_straight, n_z),
                 chart=np.column_stack([mesh.p[:, 2], info["s"] * per]), build=dict(turns=turns, rho_contact=rho_contact, rho_terminal=rho_terminal, cells=cells, **kw))  # fmt: skip
     return model, info
 
@@ -131,10 +131,10 @@ def heat(model, info, energy=HEATER_ENERGY, heat_n=None, heat_refine=None, **kw)
     own = None
     if heat_n is not None:
         pitch = G["t_tape"] + G["t_contact"]
-        hm, hi = racetrack_winding(G["r_in"], G["straight"], pitch, info["turns"], G["height"], *heat_n, refine=heater_window(heat_refine, info["turns"]))
+        hm, hi = Racetrack(G["r_in"], G["straight"], pitch, info["turns"]).sheet(G["height"], heat_n[:2], heat_n[2], refine=heater_window(heat_refine, info["turns"]))
         per = 2.0 * G["straight"] + 2.0 * np.pi * (G["r_in"] + 0.5 * pitch * (info["turns"] + 1.0))
         own = {0: dict(p=hm.p, t=hm.t, chart=np.column_stack([hm.p[:, 2], hi["s"] * per]), chart_em=info["chart"])}
-    th = Conduction.on_model(model, {0: (tape, G["t_tape"])}, T0=T_START, contacts={0: dict(layer=(G["t_contact"], HM.SS316()), name="turn to turn")}, heat_mesh=own, **kw)
+    th = info["winding"].heat(model, T_START, between=(G["t_contact"], HM.SS316()), shells={0: (tape, G["t_tape"])}, heat_mesh=own, **kw)
     p_heater = np.zeros(m.Ne)
     p_heater[info["heater"]] = m.area[info["heater"]] / m.area[info["heater"]].sum()
     load = th.triangle_load(p_heater)

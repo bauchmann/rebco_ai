@@ -1,6 +1,6 @@
 # The coil interface
 
-**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 the contact of step 4 and the winding's cross-section of step 5 (0.122.36 to 0.122.41).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 the contact of step 4, the winding's cross-section of step 5, the winding's heat model and step 6 (0.122.36 to 0.122.42). Open: `heat()` of a cross-section, and `Magnet` for several coils.** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
 
 Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
@@ -140,7 +140,8 @@ and tested difference).
    plane through the straights for a racetrack, with the return legs as images), and paths that do not share one
    are refused. `Magnet` for several coils is not built.
 6. The benchmarks lose their hand-built coils; `docs/user/COILS.md`, one section per kind of coil with a tested
-   example, as `CONDUCTORS.md`.
+   example, as `CONDUCTORS.md`. **Done in 0.122.42.** The hand-built constructions are in the tests now, as the
+   reference each object is compared with. `Winding.heat()` came with it (the 3D half of step 4's `heat()`).
 
 Steps 1 to 3 are a few days each on the laptop. Steps 4 and 5 touch the quench models and want the cluster for
 their reference runs.

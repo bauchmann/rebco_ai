@@ -14,10 +14,29 @@ from rebco_ai.conductors.section import SheetLines, StrandPoints
 from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.conductors.tape import Tape
 from rebco_ai.conductors.tape_cables import Roebel, Stack
+from rebco_ai.em2d import Model2D, Sheet
+from rebco_ai.kernels.log2d import Images
 from rebco_ai.materials import SelfFieldMismatchWarning
 from rebco_ai.materials.critical_current import KcFleiter, KcKim
 
 C = hts14.CABLE
+
+
+def hts14_by_hand(n_lines, ne, circuit):
+    """The benchmark's model as ``benchmarks.hts14.build`` wrote it out until 0.122.42, sheet by sheet: the reference."""
+    mult, pitch, h = C["n_tapes"] // n_lines, C["bare_w"] / n_lines, C["bare_h"]
+    law = PowerLaw(KcFleiter.hts14(T=20.0, layers=mult), n=30.0)
+    sheets, groups = [], []
+    for k, t in enumerate(hts14.turns()):
+        for j in range(n_lines):
+            x = t["xc"] + (j - (n_lines - 1) / 2) * pitch
+            g = k if circuit == "parallel" else len(groups)
+            if circuit == "ins":
+                groups.append(dict(circuit=0, weight=mult / C["n_tapes"]))
+            sheets.append(Sheet((x, t["yc"] - h / 2), (x, t["yc"] + h / 2), law, group=g, ne=ne, grade=0.78, tag=f"turn {k + 1} line {j + 1}"))
+        if circuit == "parallel":
+            groups.append(dict(circuit=0, weight=1.0))
+    return Model2D(sheets, groups, images=Images.quarter_odd(), aperture=dict(x0=0.0, y0=hts14.Y_AP, R_ref=hts14.R_REF, npts=128))
 
 
 def hts14_section(parallel):
@@ -42,7 +61,9 @@ def test_hts14_through_the_cross_section_is_the_benchmark_built_by_hand(circuit,
         kw.update(lines=lines, law=PowerLaw(KcFleiter.hts14(T=20.0, layers=C["n_tapes"] // lines), n=30.0))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SelfFieldMismatchWarning)  # the benchmark's fit is a raw one, in both
-        m, h = cs.model(**kw), hts14.build(n_lines=lines, ne=ne, circuit=circuit, iron=False)
+        m, h = cs.model(**kw), hts14_by_hand(lines, ne, circuit)
+        b = hts14.build(n_lines=lines, ne=ne, circuit=circuit, iron=False) if lines == 3 else m  # the benchmark is built through the object
+    assert b.N == m.N and np.array_equal(b.xc, m.xc) and (lines != 3 or np.array_equal(b.M, m.M))
     assert (m.N, len(m.groups), len(m.sheets)) == (h.N, len(h.groups), len(h.sheets))
     np.testing.assert_allclose(np.sort(m.xc), np.sort(h.xc), rtol=0, atol=1e-15)
     a, b = hts14.geometric(m, hts14.I_NOM), hts14.geometric(h, hts14.I_NOM)
@@ -59,7 +80,10 @@ def test_hts14_through_the_cross_section_is_the_benchmark_built_by_hand(circuit,
 def test_a_stack_of_tapes_without_symmetry_is_the_stack_benchmark():
     """``benchmarks.psi_stack``: five tapes 76 um apart carrying equal currents, no symmetry line, no images."""
     p = dict(psi_stack.DEFAULT, ne=30)
-    hand, _ = psi_stack.build(ne=30)
+    law = PowerLaw(KcKim(p["Jc0"], p["B0"], p["alpha"], p["k"], p["delta"], p["Beps"]), n=p["n"], Ec=p["Ec"])
+    hand = Model2D([Sheet(((j - (p["n_tapes"] - 1) / 2) * p["pitch"], -p["width"] / 2), ((j - (p["n_tapes"] - 1) / 2) * p["pitch"], p["width"] / 2), law, group=j, ne=30, grade=p["grade"])
+                    for j in range(p["n_tapes"])], [dict(circuit=0, weight=1.0 / p["n_tapes"]) for _ in range(p["n_tapes"])])  # fmt: skip
+    assert psi_stack.build(ne=30)[0].N == hand.N  # the benchmark itself is built through the object since 0.122.42
     tape = Tape(PowerLaw(KcKim(p["Jc0"], p["B0"], p["alpha"], p["k"], p["delta"], p["Beps"]), n=p["n"], Ec=p["Ec"]), width=p["width"])
     nt, d = p["n_tapes"], p["pitch"]
     turn = Turn(CableEnvelope(p["width"], nt * d, nt * d), 0.0, -p["width"] / 2, np.pi / 2)

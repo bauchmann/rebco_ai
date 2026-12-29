@@ -135,6 +135,8 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   for joints, contacts and volumes.
 - A terminal that touches a winding over a whole turn through a contact layer:
   `electrodes=[dict(name="in", sheet_triangles=mask_or_indices, rho=1.12e-9), ...]`.
+- **A winding as an object, with its contact, terminals and heat model: `coils.Winding` (`COILS.md`, since 0.122.39).**
+  The two generators below return the bare mesh and stay available.
 - Spiral racetracks: `coils.windings.racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z)`,
   as the spiral pancake below with two straights per turn; `info` also has the length along the tape and the
   stretch of the turn per triangle. `benchmarks.racetrack_quench` is a case built on it (charge, heater, quench).

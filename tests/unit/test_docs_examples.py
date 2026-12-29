@@ -81,6 +81,23 @@ def test_the_examples_of_the_conductors_page_run():
     assert len(ns["plane"].sheets) == 15 and len(ns["coil"].turns) == 12 and ns["out"][-1]["Q"] > 0.0
 
 
+def test_the_examples_of_the_coils_page_run():
+    """``docs/user/COILS.md``: a coil in the plane, a no-insulation coil in r-z, a 3D winding and its cross-section,
+    run one after the other as one script, and give what the text beside them says."""
+    ns = {}
+    blocks = _code_blocks((ROOT / "docs" / "user" / "COILS.md").read_text())
+    assert len(blocks) == 5
+    for b in blocks:
+        exec(compile(b, "COILS.md", "exec"), ns)  # noqa: S102
+    assert len(ns["model"].sheets) == 15 and ns["model"].nc == 1 and ns["ramp"][-1]["Q"] > 0.0
+    I = ns["charge"][-1]["I"]
+    assert ns["ni"].nc == 6 and np.all(I > 0.0) and np.all(I < 50.0) and np.ptp(I) > 0.0  # the turns lag, and not alike
+    assert len(ns["model3d"].contacts) == 2 and [e["name"] for e in ns["model3d"].electrodes] == ["in", "mid", "out"]
+    assert ns["track"].network() == [] and ns["double"].s_tri.max() <= 4.0
+    assert (ns["section"].metric, len(ns["section"].turns), ns["model2d"].nc) == ("axi", 8, 8)
+    assert len(ns["heat"].heat.ifaces) == 1 and ns["heat"].heat.volume() > 0.0
+
+
 def test_the_task_map_points_at_pages_and_headings_that_exist():
     """``AGENTS.md`` sends a reader to "a page: a heading in it", and ``USAGE.md`` lists every page with its
     sections (one long page until 0.122.28, pages per task since). A heading that is renamed, or a section that

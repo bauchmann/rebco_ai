@@ -31,10 +31,11 @@ from importlib import resources
 
 import numpy as np
 
+from ..coils import CableEnvelope, CrossSection, Turn
 from ..conductors.sheet import PowerLaw
-from ..em2d import Model2D, Sheet
+from ..conductors.tape import Tape
+from ..conductors.tape_cables import Stack
 from ..em2d.iron import Iron, IronMesh
-from ..kernels.log2d import Images
 from ..materials.bh import BHCurve
 from ..materials.critical_current import KcFleiter
 
@@ -119,24 +120,25 @@ def build(n_lines=15, ne=40, grade=0.78, circuit="parallel", n=30.0, T=20.0, del
     if circuit not in ("parallel", "ins"):
         raise ValueError("circuit must be 'parallel' or 'ins'")
     mult = CABLE["n_tapes"] // n_lines
-    pitch = CABLE["bare_w"] / n_lines
     law = law if law is not None else PowerLaw(KcFleiter.hts14(T=T, delta=delta, Beps=Beps, layers=mult), n=n)
-    sheets, groups = [], []
-    h = CABLE["bare_h"]
-    for k, t in enumerate(turns()):
-        for j in range(n_lines):
-            x = t["xc"] + (j - (n_lines - 1) / 2) * pitch
-            g = k if circuit == "parallel" else len(groups)
-            if circuit == "ins":
-                groups.append(dict(circuit=0, weight=mult / CABLE["n_tapes"]))
-            sheets.append(Sheet((x, t["yc"] - h / 2), (x, t["yc"] + h / 2), law, group=g, ne=ne, grade=grade, tag=f"turn {k + 1} line {j + 1}"))
-        if circuit == "parallel":
-            groups.append(dict(circuit=0, weight=1.0))
     fe = None
     if iron:
         fe = Iron(yoke_mesh(yoke) if isinstance(yoke, str) else yoke, bh_curve(), verbose=verbose)
-    return Model2D(sheets, groups, images=Images.quarter_odd(), iron=fe, aperture=dict(x0=0.0, y0=Y_AP, R_ref=R_REF, npts=npts),
-                   verbose=verbose, field_ops=field_ops, compress=compress)  # fmt: skip
+    return cross_section(circuit).model(lines=n_lines, law=law, ne=ne, grade=grade, iron=fe, aperture=dict(x0=0.0, y0=Y_AP, R_ref=R_REF, npts=npts),
+                                        verbose=verbose, field_ops=field_ops, compress=compress)  # fmt: skip
+
+
+def cross_section(circuit="parallel", tape=None):
+    """The coil as an object, ``coils.CrossSection`` (0.122.37): the 76 turns of the quarter, each a stack of 15
+    tapes with their 12 mm upright, odd under both mirrors. circuit: "parallel" (the tapes of a turn joined at
+    their ends) or "ins" (each tape its share). tape: the conductor of one tape; default the benchmark's law at
+    20 K. Until 0.122.42 ``build`` placed every sheet itself; the lines of a turn are now counted from its other
+    side, which changes results at round-off."""
+    env = CableEnvelope(CABLE["bare_h"], CABLE["bare_w"], CABLE["bare_w"], CABLE["ins"], CABLE["ins"])
+    placed = [Turn(env, t["xc"], t["yc"] - CABLE["bare_h"] / 2, np.pi / 2, 1, 1.0) for t in turns()]
+    tape = tape if tape is not None else Tape(PowerLaw(KcFleiter.hts14(T=20.0), n=30.0), width=CABLE["bare_h"])
+    stack = Stack(tape, CABLE["n_tapes"], CABLE["bare_w"] / CABLE["n_tapes"], parallel="all" if circuit == "parallel" else None)
+    return CrossSection.symmetric(placed, {1: I_NOM}, {1: (CABLE["n_tapes"], 8)}, {1: stack}, (-1, -1))
 
 
 def uniform_state(model, current):

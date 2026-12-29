@@ -1,0 +1,142 @@
+# Coils: where the turns put the conductor, and how the turns are joined
+
+One object per coil (`rebco_ai.coils`, since 0.122.36), as there is one per conductor (`CONDUCTORS.md`). A coil
+holds its turns, a conductor and the contact from turn to turn, and builds the model; a study no longer places
+sheets, writes groups or picks the triangles of a terminal by hand. Every example on this page runs as written
+(`tests/unit/test_docs_examples.py`). The index of the pages is `USAGE.md`.
+
+| Coil | Class | Its model |
+|---|---|---|
+| in the plane of a long magnet, or in r-z | `coils.CrossSection` | `Model2D` for tapes; the strand model for round strands |
+| the same, read from a ROXIE input | `coils.Coil` (a `CrossSection` with the input's record) | as above; `SOURCES_AND_IRON.md` |
+| in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack` | `Model3D` |
+
+What a coil is asked:
+
+| Asked | Method | Answer |
+|---|---|---|
+| the model with unknown currents | `model(**kw)` | the conductor decides what that is; keywords go to the model |
+| how the turns are joined | `network(...)` | the ladder of turn-to-turn contacts (2D); contacts and electrodes (3D) |
+| the coil in another dimension | `Winding.cross_section()` | the `CrossSection` its paths define |
+| its heat model (3D) | `Winding.heat(model, T0, between=)` | `quench.sheets3d.Conduction`, coupled to the field model |
+| what it is | `info()` (3D), the dataclass's fields (2D) | for the run report |
+
+## A coil of tapes in the plane
+
+Turns (`coils.Turn`: an outline placed with an angle), a conductor per block, and the symmetry. `CrossSection.symmetric`
+takes the turns of the part with x > 0 and y > 0 and writes out their copies.
+
+```python
+import numpy as np
+from rebco_ai.coils import CableEnvelope, CrossSection, Turn
+from rebco_ai.conductors.sheet import PowerLaw
+from rebco_ai.conductors.tape import Tape
+from rebco_ai.conductors.tape_cables import Stack
+from rebco_ai.materials.critical_current import KcConst
+
+tape = Tape(PowerLaw(KcConst(3.0e4), n=30.0), width=4e-3)
+stack = Stack(tape, 5, 76e-6)                          # five tapes 76 um apart, each with its share of the current
+outline = CableEnvelope(4e-3, 5 * 76e-6, 5 * 76e-6)    # 4 mm along the tapes, 0.38 mm across the stack
+turns = [Turn(outline, 10e-3 + k * 1e-3, 1e-3, np.pi / 2) for k in range(3)]   # upright, side by side
+dipole = CrossSection.symmetric(turns, {0: 200.0}, {0: (5, 1)}, {0: stack}, symmetry=(-1, 1))
+model = dipole.model(ne=10)                            # 15 lines of sheet; the other three quarters are images
+ramp = model.run(lambda t: np.array([2.0 * t]), 50.0, dt_max=10.0, record=[50.0])
+```
+
+- **The current** of `run` is the coil's, in amperes: one circuit. A block whose `current` is half the largest
+  carries half.
+- **The tapes of a turn** each carry their share, or share the turn's current as the field decides with
+  `Stack(..., parallel="all")`. A contact resistance between the tapes of one turn is refused: per unit length it
+  has no equation, and only these two limits exist.
+- **Symmetry** is the parity of the potential about x = 0 and y = 0: -1 odd (the current reverses), +1 even, 0 no
+  symmetry line. A yoke is `model(iron=Iron(mesh, laws))`, reduced by the same symmetry.
+- Fewer lines than tapes: `model(lines=1, law=...)` with the law of the lumped line (a Kc fit has `layers=`).
+
+## A no-insulation coil in r-z
+
+With `contact=` (ohm m^2 from one turn to the next) every turn is a circuit of its own, and `network()` is the
+ladder that closes them. In `metric="axi"` a turn's x is z and its y is r, and its length is 2 pi r.
+
+```python
+radii = 20e-3 + 0.15e-3 * np.arange(6)
+flat = CableEnvelope(4e-3, 0.1e-3, 0.1e-3)
+pancake = CrossSection.symmetric([Turn(flat, 0.2e-3, r, 0.0) for r in radii], {0: 1.0}, {0: (1, 1)}, {0: tape},
+                                 symmetry=(1, 0), metric="axi", contact=1e-8)   # the second pancake: the mirror image in z
+ni = pancake.model(ne=12)
+ladder = pancake.network(ni, I_T=lambda t: 50.0 * min(t, 1.0), mult=2)   # two pancakes in series
+charge = ni.run_circuit(ladder, 2.0, dt0=0.1, record=[2.0], scheme="euler")
+```
+
+- `charge[-1]["I"]` is the current of every turn: they lag the terminal current and are not alike.
+- **`mult`** is the number of identical copies in series that the modelled turns stand for. It is given, not
+  derived: the mirror image of a pancake is a copy, the return leg of a turn in the plane is not.
+- **In the plane the turn's length has to be given**, `turn_length=` (a number, one per turn, or a callable of
+  the turn): a cross-section does not know how its ends are wound.
+- A contact that follows the temperature: `contact=lambda T: rho_metal(T) * d`, with `network(..., T0=)`.
+
+## A winding in 3D
+
+A path, the conductor wound along it, the contact from turn to turn and the terminals.
+
+```python
+from rebco_ai.coils import Pancake, Racetrack, Winding
+
+halves = [Pancake(20e-3, 0.15e-3, 4), Pancake(20e-3, 0.15e-3, 4, z0=5e-3, ccw=False)]   # a double pancake
+double = Winding(halves, tape, contact=1e-8, n_along=16, n_across=2,
+                 terminals=[dict(name="in", end="outer", paths=[0], rho=1e-8), dict(name="mid", end="inner", rho=1e-8),
+                            dict(name="out", end="outer", paths=[1], rho=1e-8, ground=True)])
+model3d = double.model()                               # Model3D: the sheets, their contact with themselves, the electrodes
+track = Winding(Racetrack(20e-3, 60e-3, 0.15e-3, 3), tape, n_along=(6, 4), n_across=2)   # insulated, no terminals
+```
+
+- The sheet's height is the tape's width (`Tape(law, width=)`), or `height=`.
+- `double.s_tri` is the turn coordinate of every triangle (0 at the inner end), `double.path_of_tri` its path.
+- A terminal is the innermost or outermost turn of the paths named, under one electrode with its contact layer.
+- Large windings need `model(compress={})` (`LARGE_MODELS.md`).
+- `coils.Winding` is not `circuits.Winding`, which is a branch of a circuit network.
+
+For a quench, `heat()` is the heat model of the winding and its coupling to the field model: every path a shell of
+its conductor's layup, and the layer between two wraps on the faces of the turn-to-turn contact.
+
+```python
+from rebco_ai.materials import thermal
+
+layup = thermal.Layup([(10e-6, thermal.Copper(50.0)), (90e-6, thermal.Hastelloy())])
+warm = Winding(Pancake(20e-3, 0.11e-3, 3), Tape(tape.law, layup=layup, width=4e-3), contact=1e-8, n_along=12, n_across=2,
+               terminals=[dict(name="in", end="outer", rho=1e-8), dict(name="out", end="inner", rho=1e-8, ground=True)])
+field = warm.model()
+heat = warm.heat(field, T0=20.0, between=(10e-6, thermal.SS316()))   # 10 um of steel between the wraps
+```
+
+- `between=None`: the turns exchange no heat. A winding without `contact` has no faces to put the layer on (refused).
+- Terminals and other bodies that only conduct heat go in as keywords of `quench.sheets3d.Conduction.on_model`
+  (`benchmarks/pancake3d.py` adds its three copper tubes this way).
+
+## The same coil in 2D and in 3D
+
+A winding gives the cross-section its paths define, so that both models come from one description.
+
+```python
+section = double.cross_section()                       # r-z, both pancakes written out, the winding's contact
+model2d = section.model(ne=8)
+```
+
+- Pancakes give the r-z plane; a racetrack the plane through its straights, the return legs as images.
+- The 3D model's current enters and leaves over a whole turn, so its terminal turns carry about half of it; in
+  the 2D ladder every turn has its own contact. Expect the two to differ by that near the terminals.
+- The reverse does not exist: a cross-section does not say how its ends are wound.
+
+## A coil of round strands
+
+The same object with a strand cable as conductor: `model(current=...)` is the strand model,
+`CrossSection.dynamics(current)`. The usual source is a ROXIE input (`SOURCES_AND_IRON.md`: A coil from a ROXIE
+file), which gives a `coils.Coil`: a `CrossSection` with the input's record (quench tables, layers, LSELF).
+Tapes and strands in one coil are refused: the two models are not coupled.
+
+## What is not built
+
+- The heat model of a coil in 2D (`CrossSection`): `quench.sheets2d` is still given its blocks by the script.
+- A magnet of several coils with separate supplies, and 3D iron around a winding, as one object.
+- A cable of several tapes carried along a 3D path.
+- Further paths: a straight cable, a cable on a spline, flared ends, cos-theta and canted cos-theta ends. A path is
+  an object with `sheet()`, `pitch`, `turns` and `section()`, so each is an addition beside the two that exist.

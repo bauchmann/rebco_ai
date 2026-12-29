@@ -8,8 +8,10 @@ circuit "INS": every tape carries I/5 (insulated); "NI": tapes joined at the end
 
 import numpy as np
 
+from ..coils import CableEnvelope, CrossSection, Turn
 from ..conductors.sheet import PowerLaw
-from ..em2d import Model2D, Sheet
+from ..conductors.tape import Tape
+from ..conductors.tape_cables import Stack
 from ..materials.critical_current import KcKim
 
 DEFAULT = dict(n_tapes=5, width=4e-3, pitch=76e-6, ne=100, grade=0.78, delta=2e-6, Jc0=3e11, B0=42.65e-3, alpha=0.7,
@@ -23,13 +25,11 @@ def build(**over):
     p = dict(DEFAULT, **over)
     law = PowerLaw(KcKim(p["Jc0"], p["B0"], p["alpha"], p["k"], p["delta"], p["Beps"]), n=p["n"], Ec=p["Ec"])
     nt, w, pitch = p["n_tapes"], p["width"], p["pitch"]
-    sheets = []
-    for j in range(nt):
-        x = (j - (nt - 1) / 2) * pitch
-        g = j if p["circuit"] == "INS" else 0
-        sheets.append(Sheet((x, -w / 2), (x, w / 2), law, group=g, ne=p["ne"], grade=p["grade"], tag=f"tape{j + 1}"))
-    groups = [dict(circuit=0, weight=1.0 / nt) for _ in range(nt)] if p["circuit"] == "INS" else [dict(circuit=0, weight=1.0)]
-    return Model2D(sheets, groups), p
+    # the stack as an object (``coils.CrossSection`` with a ``Stack``, 0.122.37): one turn of nt tapes upright,
+    # each with its share ("INS") or joined at the ends; until 0.122.42 the sheets were placed here
+    stack = Stack(Tape(law, width=w), nt, pitch, parallel=None if p["circuit"] == "INS" else "all")
+    turn = Turn(CableEnvelope(w, nt * pitch, nt * pitch), 0.0, -w / 2, np.pi / 2)
+    return CrossSection([turn], 1, {0: 1.0}, {0: (nt, 1)}, {0: stack}).model(ne=p["ne"], grade=p["grade"]), p
 
 
 def run(verbose=False, dt=1.0, report=None, **over):

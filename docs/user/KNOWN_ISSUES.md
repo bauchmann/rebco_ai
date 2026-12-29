@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.42 (coils: the benchmarks are built through the coil objects; a winding's heat model; the coils page)
+
+- **New page `docs/user/COILS.md`**: a coil of tapes in the plane, a no-insulation coil in r-z, a 3D winding with
+  its heat model, the same coil in 2D and 3D, each with an example that runs as written.
+- **New: `Winding.heat(model, T0, between=)`**, the heat model of a winding and its coupling to the field model
+  (`quench.sheets3d.Conduction`): every path a shell of its conductor's layup, the layer between two wraps on the
+  faces of the turn-to-turn contact. Terminals and other bodies go in as keywords. A winding without `contact`
+  has no faces for the layer and is refused.
+- **`benchmarks.hts14`, `psi_stack`, `pancake3d` and `racetrack_quench` build their coils through the objects.**
+  - The two 3D benchmarks give the same models bit for bit. Their `info` has a new entry, `winding`.
+  - HTS14 and the tape stack count the lines of a turn from its other side, so their unknowns come in another
+    order and **their results move at round-off** (1e-13 on B1, on the stored energy and on b_n in units). Both
+    reference tests pass unchanged. `hts14.cross_section()` gives the coil as an object.
+  - In a run report the thermal contact between the wraps is now named `path k turn to turn`.
+  - The sheets of a `CrossSection.model()` are tagged `turn k line j`, as HTS14's were, where 0.122.37 gave a tuple.
+- The constructions the benchmarks used to write out are kept in the tests, as the reference the objects are
+  compared with (`tests/unit/test_coils_cross_section_model.py`, `test_coils_winding.py`).
+- Not built: the heat model of a coil in 2D; a magnet of several coils with separate supplies as one object.
+
 ## 0.122.41 (coils: the cross-section of a 3D winding)
 
 - **New: `Winding.cross_section()`**, the `CrossSection` that the winding's paths define, so that a 2D and a 3D

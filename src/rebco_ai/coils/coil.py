@@ -547,7 +547,7 @@ def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=No
         for j, (a, b) in enumerate(t.layers(nl)):
             if not p.joined:
                 groups.append(dict(g, weight=g["weight"] / nl))
-            sheets.append(Sheet(a, b, what, len(groups) - 1, ne=ne, grade=grade, tag=(k, j)))
+            sheets.append(Sheet(a, b, what, len(groups) - 1, ne=ne, grade=grade, tag=f"turn {k + 1} line {j + 1}"))
     return Model2D(sheets, groups, images=images, iron=iron, **kw)
 
 

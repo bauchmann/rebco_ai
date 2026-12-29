@@ -161,6 +161,27 @@ class Winding(TapeCable):
         el = self.electrodes() + list(kw.pop("electrodes", None) or [])
         return Model3D(self.mesh, self.laws(), contacts=con or None, electrodes=el or None, **kw)
 
+    def heat(self, model, T0, between=None, shells=None, **kw):
+        """The heat model of the winding and its coupling to ``model`` (this winding's ``model()``),
+        ``quench.sheets3d.Conduction``: every path a shell of its conductor's layup, and the turns exchanging heat
+        through what lies between two wraps.
+
+        T0: the start temperature (K). between: (thickness in m, thermal law) of the layer between two wraps, e.g.
+        (10e-6, thermal.SS316()); None: the turns exchange no heat. It is made on the faces of the turn-to-turn
+        contact, so a winding without ``contact`` has none to offer and is refused. shells: {path: (thermal law,
+        thickness)} where the conductors do not bring their layup (``Tape(law, layup)`` does, D70). Further
+        keywords go to ``Conduction.on_model``: terminals and other bodies (``interfaces``, ``extra_nodes``,
+        ``extra_blocks``, ``fixed``), a heat mesh of its own, ``dT_max``, ``T_stop``."""
+        from ..quench.sheets3d import Conduction
+
+        contacts = dict(kw.pop("contacts", None) or {})
+        if between is not None:
+            if self.contact is None:
+                raise NotImplementedError("heat between the turns is made on the faces of the turn-to-turn contact: a winding without contact has none")
+            for k in range(len(self.paths)):
+                contacts.setdefault(k, dict(layer=between, name=f"path {k} turn to turn"))
+        return Conduction.on_model(model, shells, T0=T0, contacts=contacts or None, **kw)
+
     def info(self):
         cond = {role: (c.info() if hasattr(c, "info") else type(c).__name__) for role, c in self.conductors.items() if role in set(self.roles.values())}
         return dict(type="Winding", name=self.name, paths=[p.info() for p in self.paths], height_m=self.height, triangles=int(self.mesh.Ne), conductors=cond,
