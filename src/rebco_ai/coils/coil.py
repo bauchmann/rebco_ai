@@ -34,6 +34,14 @@ class CrossSection:
     come first (the others are their copies under the coil's symmetry); current: A per block; n: {block: (n1, n2)},
     the points across and along a cable; conductor: {block: its conductor}; symmetry: (about x = 0, about y = 0), the
     parity of the potential there, +1 even, -1 odd, 0 for no symmetry line: what a yoke may be reduced by.
+    metric: "cartesian" (the plane of a long magnet; currents per metre of length) or "axi" (the r-z plane of a
+    winding about the axis: a turn's x is z and its y is r).
+    contact: the resistance times area between a turn and the next (ohm m^2; a number or a callable of the
+    temperature), None for insulated turns in series. With a contact every turn is a circuit of its own and the
+    turns form a ladder (``network``), which needs the length of a turn: 2 pi r in "axi"; in "cartesian" it has to
+    be given, ``turn_length`` (m: one number, one per turn of ``turns``, or a callable of the turn), since a
+    cross-section does not know how its ends are wound. Per unit length a contact has no equation; with the
+    turn's length lumped it has (``circuits.TurnLadder``).
 
     ``Coil`` is this with what a ROXIE input says beyond it. Built by hand it needs no file:
     ``CrossSection(turns, len(turns), {1: I}, {1: (2, 18)}, {1: conductor})`` with the turns of ``cos_theta_block``
@@ -45,15 +53,21 @@ class CrossSection:
     n: dict
     conductor: dict
     symmetry: tuple = (0, 0)
+    metric: str = "cartesian"
+    contact: object = None
+    turn_length: object = None
 
     @classmethod
-    def symmetric(cls, turns, current, n, conductor, symmetry):
+    def symmetric(cls, turns, current, n, conductor, symmetry, **kw):
         """The cross-section from the turns of its symmetric part (x > 0 where x = 0 is a symmetry line, y > 0
-        likewise): the copies are written out, each with the sign the parity gives its current."""
+        likewise): the copies are written out, each with the sign the parity gives its current. kw: ``metric``,
+        ``contact``, ``turn_length`` (a list there is per turn of the part given; the copies take their turn's)."""
         px, py = symmetry
         maps = [(sx, 0.0, 0.0, sy, (px if sx < 0 else 1.0) * (py if sy < 0 else 1.0)) for sx in ((1.0, -1.0) if px else (1.0,)) for sy in ((1.0, -1.0) if py else (1.0,))]
         turns = list(turns)
-        return cls(turns + [t.mapped(m) for m in maps[1:] for t in turns], len(turns), dict(current), dict(n), dict(conductor), symmetry=(px, py))
+        if np.ndim(kw.get("turn_length")) == 1:
+            kw["turn_length"] = list(kw["turn_length"]) * len(maps)
+        return cls(turns + [t.mapped(m) for m in maps[1:] for t in turns], len(turns), dict(current), dict(n), dict(conductor), symmetry=(px, py), **kw)
 
     def model(self, **kw):
         """The coil as unknown currents in its conductors. Every conductor says what it is in a cross-section
@@ -62,6 +76,9 @@ class CrossSection:
           tapes and stacks of tapes   ``em2d.model.Model2D``: every tape a line of sheet across its turn, the turns of
               the symmetric part as unknowns and the others as images. One circuit, whose current (A) is that of the
               block with the largest ``current``; the other blocks carry it in the ratio of their ``current``.
+              With a ``contact`` every turn of the symmetric part is a circuit of its own, in the order of
+              ``turns``, with its length lumped (``ell``) in the Cartesian plane; ``network(model)`` is the ladder
+              that closes them, for ``Model2D.run_circuit``.
               lines: lines per turn (or {block: lines}) where fewer than the tapes are to be modelled; each then
               stands for several tapes and needs their law, ``law=`` (or {block: law}). ne, grade: elements along a
               line and their grading towards the edges; iron: an ``em2d.iron.Iron``; further keywords go to ``Model2D``.
@@ -77,6 +94,33 @@ class CrossSection:
         if len(kinds) != 1:
             raise NotSupported(f"the blocks are {sorted(k.__name__ for k in kinds)} in the cross-section: one model holds one kind")
         return kinds.pop().model(self, parts, **kw)
+
+    def turn_lengths(self):
+        """The length of every turn of ``turns`` (m): 2 pi r of its middle in "axi", ``turn_length`` in the plane."""
+        if self.metric == "axi":
+            return np.array([2.0 * np.pi * t.to_global(0.5 * t.cable.width, 0.0)[1] for t in self.turns])
+        L = self.turn_length
+        if L is None:
+            raise ValueError("a cross-section in the plane does not know the length of its turns: give turn_length (m)")
+        if callable(L):
+            return np.array([float(L(t)) for t in self.turns])
+        return np.broadcast_to(np.asarray(L, float), (len(self.turns),)).copy()
+
+    def network(self, model, I_T=None, mult=1, **kw):
+        """The ladder of the turn-to-turn contacts, ``circuits.TurnLadder``, for ``model.run_circuit``: turn k of
+        the model's turns has the contact resistance ``contact`` over its width times its length. I_T: the terminal
+        current, callable(t). mult: the identical copies in series that the modelled turns stand for (a model of one
+        of two pancakes with the other as its mirror image: 2; the return leg of a turn in the plane is NOT a
+        copy, its length is in ``turn_length``). kw: ``loops``, ``contact_heat``, ``T0`` of ``TurnLadder``."""
+        from ..circuits import TurnLadder
+
+        if self.contact is None:
+            raise ValueError("insulated turns in series have no network: the model's one circuit carries the coil's current")
+        idx, _ = _symmetric_indices(self)
+        area = np.array([self.turns[i].cable.width for i in idx]) * self.turn_lengths()[idx]
+        rho = self.contact
+        R = (lambda T: np.asarray(rho(np.asarray(T, float)), float) / area) if callable(rho) else float(rho) / area
+        return TurnLadder(model.nc, range(len(idx)), R, mult=mult, I_T=I_T, **kw)
 
     def default_rrr(self):
         """The RRR of the copper where neither the call nor the conductor names one: None here (the models' own
@@ -447,11 +491,17 @@ def _unfold(mesh, c, parity_other):
 def _symmetric_part(coil):
     """The turns in the part of the plane the input's symmetry lines leave (x > 0, y > 0 where there is one), and the
     images that make up the rest."""
+    idx, images = _symmetric_indices(coil)
+    return [coil.turns[i] for i in idx], images
+
+
+def _symmetric_indices(coil):
+    """As ``_symmetric_part``, the turns as indices into ``coil.turns``."""
     px, py = coil.symmetry
     mid = np.array([t.to_global(0.5 * t.cable.width, 0.0) for t in coil.turns])
     keep = (mid[:, 0] > 0 if px else True) & (mid[:, 1] > 0 if py else True) & np.ones(len(mid), bool)
     terms = [(sx, sy, (px if sx < 0 else 1.0) * (py if sy < 0 else 1.0)) for sx in ((1, -1) if px else (1,)) for sy in ((1, -1) if py else (1,))]
-    return [t for t, k in zip(coil.turns, keep, strict=True) if k], Images(terms)
+    return np.nonzero(keep)[0], Images(terms)
 
 
 def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=None, **kw):
@@ -459,10 +509,19 @@ def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=No
     from ..em2d.model import Sheet
 
     per = lambda v, g: v[g] if isinstance(v, dict) else v
-    turns, images = _symmetric_part(section)
-    I0 = max(abs(v) for v in section.current.values())
-    if not I0 > 0.0:
-        raise ValueError("no block carries a current: the circuit's current is that of the block with the largest")
+    if section.metric not in ("cartesian", "axi"):
+        raise ValueError(f"metric is 'cartesian' or 'axi', not {section.metric!r}")
+    idx, images = _symmetric_indices(section)
+    turns = [section.turns[i] for i in idx]
+    ladder = section.contact is not None
+    if ladder:  # every turn a circuit of its own, with its length where the plane does not give it
+        length = section.turn_lengths()[idx] if section.metric == "cartesian" else None
+    else:
+        I0 = max(abs(v) for v in section.current.values())
+        if not I0 > 0.0:
+            raise ValueError("no block carries a current: the circuit's current is that of the block with the largest")
+    if section.metric == "axi":
+        kw.setdefault("metric", "axi")
     sheets, groups = [], []
     for k, t in enumerate(turns):
         p = parts[t.group]
@@ -472,12 +531,17 @@ def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=No
         if nl != p.count and law is None:
             raise ValueError(f"block {t.group}: a line that stands for {p.count // nl} tapes needs their law (law=)")
         what = p.conductor if law is None else per(law, t.group)
-        w = t.sign * section.current[t.group] / I0
+        if ladder:
+            g = dict(circuit=k, weight=t.sign)
+            if length is not None:
+                g["ell"] = float(length[k])
+        else:
+            g = dict(circuit=0, weight=t.sign * section.current[t.group] / I0)
         if p.joined:
-            groups.append(dict(circuit=0, weight=w))
+            groups.append(g)
         for j, (a, b) in enumerate(t.layers(nl)):
             if not p.joined:
-                groups.append(dict(circuit=0, weight=w / nl))
+                groups.append(dict(g, weight=g["weight"] / nl))
             sheets.append(Sheet(a, b, what, len(groups) - 1, ne=ne, grade=grade, tag=(k, j)))
     return Model2D(sheets, groups, images=images, iron=iron, **kw)
 

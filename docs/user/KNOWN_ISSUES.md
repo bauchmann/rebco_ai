@@ -4,6 +4,33 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.40 (coils: a turn-to-turn contact in a cross-section; the r-z plane)
+
+- **New on `coils.CrossSection`: `contact=`, `turn_length=`, `metric=`, and `network()`.** A no-insulation or
+  metal-insulation coil in 2D was a list of groups with `ell` and a `TurnLadder` put together by each script.
+
+  ```python
+  outline = CableEnvelope(w, t, t)
+  turns = [Turn(outline, z0, r, 0.0) for r in radii]            # "axi": a turn's x is z and its y is r
+  coil = CrossSection.symmetric(turns, {0: 1.0}, {0: (1, 1)}, {0: Tape(law, width=w)}, (1, 0),
+                                metric="axi", contact=1e-8)     # ohm m2 from turn to turn; the other pancake the mirror image
+  model = coil.model(ne=12)                                     # every turn a circuit of its own
+  out = model.run_circuit(coil.network(model, I_T=supply, mult=2), t_end)
+  ```
+
+- With a contact every turn of the symmetric part is a circuit, in the order of `turns`; without one the coil is
+  one circuit as before. `network()` refuses a coil without contact.
+- **In the plane the turn's length has to be given** (`turn_length=`: a number, one per turn, or a callable of
+  the turn): a cross-section does not know how its ends are wound. In `"axi"` it is 2 pi r. This is the lumped
+  length that makes a finite contact resistance possible in 2D at all; a contact between the tapes INSIDE a turn
+  still has no equation there and stays refused.
+- `mult` of `network()` is the number of identical copies in series that the modelled turns stand for. It is
+  given, not derived: the mirror image of a pancake is a copy (2), the return leg of a turn in the plane is not
+  (its length is in `turn_length`).
+- Both hand-built cases of `tests/unit/test_em2d_circuit.py` built this way are equal bit for bit, a charge
+  through the contacts included.
+- Not built: the heat model of a coil (`heat()`), and a contact or the r-z plane for the strand model (refused).
+
 ## 0.122.39 (coils: a 3D winding from its path, its conductor, its contact and its terminals)
 
 - **New: `coils.Winding`, with the paths `coils.Pancake` and `coils.Racetrack`.** Until now a 3D winding was a mesh

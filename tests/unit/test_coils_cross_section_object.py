@@ -28,7 +28,7 @@ def coil():
 def test_a_cross_section_by_hand_answers_as_the_coil_read_from_a_file(coil):
     cs = by_hand(coil)
     assert isinstance(coil, CrossSection) and type(cs) is CrossSection and not isinstance(cs, Coil)
-    assert [f.name for f in dataclasses.fields(CrossSection)] == ["turns", "primary", "current", "n", "conductor", "symmetry"]
+    assert [f.name for f in dataclasses.fields(CrossSection)] == ["turns", "primary", "current", "n", "conductor", "symmetry", "metric", "contact", "turn_length"]
     for a, b in zip(cs.strands(), coil.strands(), strict=True):
         np.testing.assert_array_equal(a, b)
     np.testing.assert_array_equal(cs.harmonics(17e-3), coil.harmonics(17e-3))

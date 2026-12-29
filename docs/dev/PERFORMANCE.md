@@ -2029,3 +2029,6 @@ threshold was already below the linear solver's accuracy and nothing changes.
 the benchmarks wrote out, and the two models are equal bit for bit, so they cost the same. Its three tests take
 0.5 s.
 
+**0.122.40** (`contact=` on `CrossSection`). It writes the groups and the ladder that the scripts wrote; the two models
+and their runs are equal bit for bit, so nothing costs more. Its three tests take 0.5 s.
+

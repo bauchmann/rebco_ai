@@ -1,6 +1,6 @@
 # The coil interface
 
-**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 (0.122.36, 0.122.37, 0.122.39).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 and the contact of step 4 (0.122.36, 0.122.37, 0.122.39, 0.122.40).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
 
 Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
@@ -129,7 +129,12 @@ and tested difference).
    path is refused until it is built. The name: `circuits.Winding` (a branch of a network) exists too; the two are
    told apart by their package.
 4. `contact=` on `CrossSection` (the turn ladder with the lumped perimeter), and `heat()` on both. Test: the
-   discharge of the no-insulation benchmark, and the two quench benchmarks.
+   discharge of the no-insulation benchmark, and the two quench benchmarks. **The contact is done in 0.122.40:**
+   `CrossSection(..., contact=, turn_length=, metric=)`; with a contact `model()` makes every turn a circuit (its
+   length as `ell` in the plane) and `network(model, I_T=, mult=)` is the `TurnLadder`. The no-insulation pancake in
+   r-z and the racetrack with lumped turn length of `tests/unit/test_em2d_circuit.py` come out bit for bit, run
+   included. `mult` is given, not derived: the mirror image of a pancake is a copy, the return leg of a turn in
+   the plane is not. `heat()` on both is not built.
 5. `winding.cross_section(plane)`, and `Magnet` for several coils and for 3D iron.
 6. The benchmarks lose their hand-built coils; `docs/user/COILS.md`, one section per kind of coil with a tested
    example, as `CONDUCTORS.md`.

@@ -43,4 +43,6 @@ class StrandPoints:
 
         if current is None:
             raise ValueError("the strand model needs its drive: model(current=...), as CrossSection.dynamics")
+        if section.contact is not None or section.metric != "cartesian":
+            raise NotImplementedError("the strand model has no turn-to-turn contact and no axisymmetric metric")
         return _dynamics(section, section.turns, None, current, **kw)
