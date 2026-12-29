@@ -1,6 +1,6 @@
 # The coil interface
 
-**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Nothing of it is built yet.** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: step 1 of section 3 (0.122.36).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
 
 Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
@@ -111,7 +111,8 @@ Each step is a release with its test, and each leaves every existing result wher
 and tested difference).
 
 1. `CrossSection` as the base of `Coil`, with ROXIE's record moved to the reader's result. No behaviour changes:
-   the test is that every `Coil` test passes untouched.
+   the test is that every `Coil` test passes untouched. **Done in 0.122.36:** `Coil(CrossSection)` holds the record
+   and the methods that read it; the symmetry is the cross-section's own field, which `Magnet` asks.
 2. The conductor's sixth answer, "what are you in a cross-section", on `Tape`, `TapeCable`, `Strand`,
    `StrandCable`; `CrossSection.model()` for tapes. Test: `benchmarks/hts14` and `psi_stack` built through it give
    the same matrices as built by hand.

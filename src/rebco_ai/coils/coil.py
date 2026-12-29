@@ -1,4 +1,4 @@
-"""A coil in the cross-section as an object: its turns, blocks, conductors and currents, and what is computed from
+"""A coil in the cross-section as an object (``CrossSection``; ``Coil`` with a ROXIE input's record): its turns, blocks, conductors and currents, and what is computed from
 them: the strands' positions and currents, harmonics, margins on the load line, the electrical order of the turns,
 the inputs of a quench model, a strand model of the dynamic effects, and the coil in its yoke (``Magnet``).
 
@@ -17,7 +17,7 @@ from ..kernels.log2d import Images
 from ..materials.lts import check_self_field
 from .cross_section import line_field, line_harmonics, sheets_of
 
-__all__ = ["Coil", "Magnet", "NotSupported"]
+__all__ = ["Coil", "CrossSection", "Magnet", "NotSupported"]
 
 
 class NotSupported(NotImplementedError):
@@ -26,22 +26,37 @@ class NotSupported(NotImplementedError):
 
 
 @dataclass
-class Coil:
-    """turns: every turn of the cross-section, symmetric ones written out, with ``group`` the block's number as ROXIE
-    counts the input (from 1) and ``sign`` the symmetry's; current: A per block; n: {block: (n1, n2)}; primary: how many of
-    the turns are those of the input, which come first."""
+class CrossSection:
+    """A coil in the plane, whatever it was read or built from (``docs/dev/COIL_INTERFACE.md``, DECISIONS D75).
+
+    turns: every turn of the cross-section (``coils.Turn``), symmetric ones written out, with ``group`` the number of
+    its block and ``sign`` the direction of its current; primary: how many of the turns are the coil's own, which
+    come first (the others are their copies under the coil's symmetry); current: A per block; n: {block: (n1, n2)},
+    the points across and along a cable; conductor: {block: its conductor}; symmetry: (about x = 0, about y = 0), the
+    parity of the potential there, +1 even, -1 odd, 0 for no symmetry line: what a yoke may be reduced by.
+
+    ``Coil`` is this with what a ROXIE input says beyond it. Built by hand it needs no file:
+    ``CrossSection(turns, len(turns), {1: I}, {1: (2, 18)}, {1: conductor})`` with the turns of ``cos_theta_block``
+    or ``arc_layer``."""
 
     turns: list
     primary: int
     current: dict
     n: dict
     conductor: dict
-    not_read: list = field(default_factory=list)
-    lself: bool = False  # the input's LSELF: the strands' self field
-    iron_options: dict = field(default_factory=dict)  # scale (m per unit of the .iron file), mirror_x, mirror_y, design
-    title: str = ""
-    quench: dict = field(default_factory=dict)  # the input's quench tables, as ``quench_inputs`` reads them; empty without any
-    winding: dict = field(default_factory=dict)  # layers: the blocks of every block group, in the LAYER table's order; reversed: the blocks with a negative number of conductors; copies: {block: copies the symmetry made}; rrr
+    symmetry: tuple = (0, 0)
+
+    def default_rrr(self):
+        """The RRR of the copper where neither the call nor the conductor names one: None here (the models' own
+        default); the input's for a coil read from a file."""
+        return
+
+    def _file_self_field(self):
+        return "none"
+
+    def _without_symmetry(self, c):
+        """The coil without its symmetry line x = 0 (c = 0) or y = 0 (c = 1)."""
+        return replace(self, symmetry=tuple(0 if k == c else v for k, v in enumerate(self.symmetry)))
 
     def strands(self, primary=False):
         """Positions (k, 2) in m, currents (A) and block numbers of the line currents, turn by turn; primary: of the
@@ -105,6 +120,120 @@ class Coil:
             raise ValueError(f"with_cable sets twist_pitch, Rc and Ra, not {sorted(unknown)}")
         sel = set(self.conductor) if blocks is None else set(blocks)
         return replace(self, conductor={g: replace(c, **properties) if g in sel else c for g, c in self.conductor.items()})
+
+    def harmonics(self, R_ref, x0=0.0, y0=0.0, nmax=20):
+        """B_n + i A_n (T) about (x0, y0) of the coil alone."""
+        p, cur, _ = self.strands()
+        return line_harmonics(p - np.array([x0, y0]), cur, R_ref, nmax=nmax)
+
+    def with_iron(self, mesh, laws, unfold="", **kw):
+        """The coil in its yoke, ``Magnet``. mesh: an ``em2d.iron.IronMesh``, reduced by the coil's ``symmetry``;
+        laws: {region: law}; kw: for ``em2d.iron.Iron``.
+        unfold: "x", "y" or "xy": the symmetry lines (x = 0, y = 0) to give up. The yoke is mirrored across them and
+        joined, and the turns on both sides are the model's own: for what the symmetry forbids, as the two poles of a
+        dipole carrying different currents (a CLIQ unit from pole to pole), where ``dynamics`` needs both as
+        ``sections``. The static field is the folded model's; the cost is that of twice the turns and iron per line."""
+        coil = self
+        for c in unfold:
+            if c not in "xy" or not coil.symmetry["xy".index(c)]:
+                raise ValueError(f"unfold={unfold!r}: {c} = 0 is not a symmetry line of the input (unfold takes 'x', 'y' or 'xy')")
+            mesh = _unfold(mesh, "xy".index(c), coil.symmetry["yx".index(c)])
+            coil = coil._without_symmetry("xy".index(c))
+        return Magnet(coil, mesh, laws, **kw)
+
+    def cells(self, every=True):
+        """(k, 4, 2): the corners of every strand's cell, the cable cut into n1 x n2 cells, in the order of ``strands``."""
+        out = []
+        for t in self.turns if every else self.turns[: self.primary]:
+            n1, n2 = self.n[t.group]
+            f, s = np.meshgrid(2.0 * np.arange(n1) / n1 - 1.0, np.arange(n2) / n2, indexing="ij")
+            w = t.cable.width
+            corner = [(f, s), (f, s + 1.0 / n2), (f + 2.0 / n1, s + 1.0 / n2), (f + 2.0 / n1, s)]
+            out.append(np.stack([t.to_global(w * sk, fk * t.cable.half(w * sk)) for fk, sk in corner], axis=2).reshape(-1, 4, 2))
+        return np.concatenate(out)
+
+    def _cell_sides(self, every=False):
+        """(k, 4, 2): the middles of the four sides of every strand's cell, the cable cut into n1 x n2 cells."""
+        out = []
+        for t in self.turns if every else self.turns[: self.primary]:
+            n1, n2 = self.n[t.group]
+            f, s = np.meshgrid((2.0 * np.arange(n1) + 1.0) / n1 - 1.0, (np.arange(n2) + 0.5) / n2, indexing="ij")
+            side = [(f - 1.0 / n1, s), (f + 1.0 / n1, s), (f, s - 0.5 / n2), (f, s + 0.5 / n2)]
+            w = t.cable.width
+            out.append(np.stack([t.to_global(w * sk, fk * t.cable.half(w * sk)) for fk, sk in side], axis=2).reshape(-1, 4, 2))
+        return np.concatenate(out)
+
+    def margins(self, self_field="file", extra_field=None, every=False):
+        """Per strand of the input's turns (``every``: of all turns, the symmetric ones too), a dict of arrays: x, y, block, Bx, By, B (T), J (A/m^2 of superconductor), load_line
+        (the fraction of the load line in use), margin (1 minus that), dT (K, the temperature margin).
+
+        self_field: what a strand's own current adds to the field its Jc is taken at. It must be what was taken out of the
+        critical-current DATA (``materials.lts``; a mismatch warns):
+          "none"    nothing: the field of all other strands at the strand's centre. For raw data. ROXIE with LSELF=F
+          "cell"    ROXIE with LSELF=T: the largest |B| at the middles of the four sides of the strand's cell (the cable
+                    cut into n1 x n2), all currents as lines, its own included. Near the field at the strand's radius,
+                    which ROXIE's help names, if n1 x n2 is the number of strands, and not otherwise
+          "strand"  |B| of the others at the centre + mu0 I / (2 pi a) at the strand's radius a
+          a number  the same at that radius (m), for instance that of the filament zone
+          "file"    "cell" or "none" as the input's LSELF says; "none" for a coil that was not read from a file
+        I in the last three is the current of one of the n1 x n2 lines for "cell", of a real strand otherwise.
+        extra_field: a function of the points (k, 2) -> (Bx, By), for instance an iron's reaction. It is then part
+        of a field taken as proportional to the current on the load line, which saturating iron is not."""
+        rule = self._file_self_field() if self_field == "file" else self_field
+        if not (rule in ("none", "cell", "strand") or (not isinstance(rule, str) and rule > 0.0)):
+            raise ValueError("self_field is 'file', 'none', 'cell', 'strand' or a radius in m")
+        at, _, blk = self.strands(primary=not every)
+        p, cur, _ = self.strands()
+        if rule == "cell":
+            side = self._cell_sides(every)
+            bx, by = (v.reshape(-1, 4) for v in line_field(side.reshape(-1, 2), p, cur))
+            k = np.arange(len(at)), np.argmax(bx**2 + by**2, axis=1)
+            Bx, By = bx[k], by[k]
+        else:
+            Bx, By = line_field(at, p, cur)
+        if extra_field is not None:
+            ex, ey = extra_field(at)
+            Bx, By = Bx + ex, By + ey
+        B = np.hypot(Bx, By)
+        J, Bq, dT = np.zeros(len(B)), np.full(len(B), np.nan), np.full(len(B), np.nan)
+        for b in np.unique(blk):
+            s, c = blk == b, self.conductor[b]
+            if rule not in ("none", "cell"):
+                B[s] += 2e-7 * abs(self.current[b]) / c.strands / (0.5 * c.strand_diameter if rule == "strand" else rule)
+            J[s] = abs(self.current[b]) / c.area_sc
+            if c.jc is not None:
+                Bq[s] = c.jc.quench_field(B[s], J[s], c.T)
+                dT[s] = c.jc.tcs(B[s], J[s]) - c.T
+        for law in {id(c.jc): c.jc for c in self.conductor.values() if c.jc is not None}.values():
+            check_self_field(law, None if rule == "none" else str(rule))
+        return dict(x=at[:, 0], y=at[:, 1], block=blk, Bx=Bx, By=By, B=B, J=J, load_line=B / Bq, margin=1.0 - B / Bq, dT=dT, self_field=rule)
+
+
+@dataclass
+class Coil(CrossSection):
+    """A cross-section as a ROXIE input describes it: ``CrossSection`` and what the file says beyond it. ``group`` of a
+    turn is the block's number as ROXIE counts the input (from 1); ``primary`` counts the turns of the input. The
+    symmetry is that of ``iron_options`` (the input's IRONYOKEOPTIONS)."""
+
+    not_read: list = field(default_factory=list)
+    lself: bool = False  # the input's LSELF: the strands' self field
+    iron_options: dict = field(default_factory=dict)  # scale (m per unit of the .iron file), mirror_x, mirror_y, design
+    title: str = ""
+    quench: dict = field(default_factory=dict)  # the input's quench tables, as ``quench_inputs`` reads them; empty without any
+    winding: dict = field(default_factory=dict)  # layers: the blocks of every block group, in the LAYER table's order; reversed: the blocks with a negative number of conductors; copies: {block: copies the symmetry made}; rrr
+
+    def __post_init__(self):
+        if "mirror_x" in self.iron_options:  # one statement of the symmetry: the file's
+            self.symmetry = (self.iron_options["mirror_x"], self.iron_options["mirror_y"])
+
+    def default_rrr(self):
+        return self.winding.get("rrr")
+
+    def _file_self_field(self):
+        return "cell" if self.lself else "none"
+
+    def _without_symmetry(self, c):
+        return replace(self, iron_options=dict(self.iron_options, **{f"mirror_{'xy'[c]}": 0}))
 
     def quench_inputs(self):
         """What the input's quench tables say, in the arguments of ``quench.strands.StrandQuench``:
@@ -189,20 +318,12 @@ class Coil:
                         sign.append(s0 * self.turns[k].sign)
         return np.array(order, int), np.array(sign)
 
-    def harmonics(self, R_ref, x0=0.0, y0=0.0, nmax=20):
-        """B_n + i A_n (T) about (x0, y0) of the coil alone."""
-        p, cur, _ = self.strands()
-        return line_harmonics(p - np.array([x0, y0]), cur, R_ref, nmax=nmax)
-
     def with_iron(self, iron, curves, h=None, per_element=2, half_circles="roxie", unfold="", **kw):
         """The coil in its yoke, ``Magnet``. iron: the path of the .iron file, or an ``IronGeometry``, or an
         ``IronMesh`` of one's own with the region numbers of ``curves``; curves: the path of the .bhdata file, {material name:
         law}, or for an ``IronMesh`` {region: law}. The unit of length, the symmetry lines and the design variables are those of
         the .data file. h, per_element: how fine, as ``IronGeometry.mesh``; half_circles: as ``read_iron``; kw: for ``em2d.iron.Iron``.
-        unfold: "x", "y" or "xy": the symmetry lines (x = 0, y = 0) to give up. The yoke of the input is mirrored across
-        them and joined, and the turns on both sides are the model's own: for what the symmetry forbids, as the two poles
-        of a dipole carrying different currents (a CLIQ unit from pole to pole), where ``dynamics`` needs both as
-        ``sections``. The static field is the folded model's; the cost is that of twice the turns and iron per line."""
+        unfold: as ``CrossSection.with_iron``."""
         from ..io.roxie_iron import IronGeometry, read_bhdata, read_iron
 
         o = self.iron_options
@@ -212,80 +333,7 @@ class Coil:
             if not isinstance(curves, dict):
                 curves = read_bhdata(curves, iron.materials)
             iron, curves = iron.mesh(h, per_element, o["mirror_x"], o["mirror_y"]), iron.laws(curves)
-        coil = self
-        for c in unfold:
-            if c not in "xy" or not coil.iron_options[f"mirror_{c}"]:
-                raise ValueError(f"unfold={unfold!r}: {c} = 0 is not a symmetry line of the input (unfold takes 'x', 'y' or 'xy')")
-            iron = _unfold(iron, "xy".index(c), coil.iron_options["mirror_y" if c == "x" else "mirror_x"])
-            coil = replace(coil, iron_options=dict(coil.iron_options, **{f"mirror_{c}": 0}))
-        return Magnet(coil, iron, curves, **kw)
-
-    def cells(self, every=True):
-        """(k, 4, 2): the corners of every strand's cell, the cable cut into n1 x n2 cells, in the order of ``strands``."""
-        out = []
-        for t in self.turns if every else self.turns[: self.primary]:
-            n1, n2 = self.n[t.group]
-            f, s = np.meshgrid(2.0 * np.arange(n1) / n1 - 1.0, np.arange(n2) / n2, indexing="ij")
-            w = t.cable.width
-            corner = [(f, s), (f, s + 1.0 / n2), (f + 2.0 / n1, s + 1.0 / n2), (f + 2.0 / n1, s)]
-            out.append(np.stack([t.to_global(w * sk, fk * t.cable.half(w * sk)) for fk, sk in corner], axis=2).reshape(-1, 4, 2))
-        return np.concatenate(out)
-
-    def _cell_sides(self, every=False):
-        """(k, 4, 2): the middles of the four sides of every strand's cell, the cable cut into n1 x n2 cells."""
-        out = []
-        for t in self.turns if every else self.turns[: self.primary]:
-            n1, n2 = self.n[t.group]
-            f, s = np.meshgrid((2.0 * np.arange(n1) + 1.0) / n1 - 1.0, (np.arange(n2) + 0.5) / n2, indexing="ij")
-            side = [(f - 1.0 / n1, s), (f + 1.0 / n1, s), (f, s - 0.5 / n2), (f, s + 0.5 / n2)]
-            w = t.cable.width
-            out.append(np.stack([t.to_global(w * sk, fk * t.cable.half(w * sk)) for fk, sk in side], axis=2).reshape(-1, 4, 2))
-        return np.concatenate(out)
-
-    def margins(self, self_field="file", extra_field=None, every=False):
-        """Per strand of the input's turns (``every``: of all turns, the symmetric ones too), a dict of arrays: x, y, block, Bx, By, B (T), J (A/m^2 of superconductor), load_line
-        (the fraction of the load line in use), margin (1 minus that), dT (K, the temperature margin).
-
-        self_field: what a strand's own current adds to the field its Jc is taken at. It must be what was taken out of the
-        critical-current DATA (``materials.lts``; a mismatch warns):
-          "none"    nothing: the field of all other strands at the strand's centre. For raw data. ROXIE with LSELF=F
-          "cell"    ROXIE with LSELF=T: the largest |B| at the middles of the four sides of the strand's cell (the cable
-                    cut into n1 x n2), all currents as lines, its own included. Near the field at the strand's radius,
-                    which ROXIE's help names, if n1 x n2 is the number of strands, and not otherwise
-          "strand"  |B| of the others at the centre + mu0 I / (2 pi a) at the strand's radius a
-          a number  the same at that radius (m), for instance that of the filament zone
-          "file"    "cell" or "none" as the input's LSELF says
-        I in the last three is the current of one of the n1 x n2 lines for "cell", of a real strand otherwise.
-        extra_field: a function of the points (k, 2) -> (Bx, By), for instance an iron's reaction. It is then part
-        of a field taken as proportional to the current on the load line, which saturating iron is not."""
-        rule = ("cell" if self.lself else "none") if self_field == "file" else self_field
-        if not (rule in ("none", "cell", "strand") or (not isinstance(rule, str) and rule > 0.0)):
-            raise ValueError("self_field is 'file', 'none', 'cell', 'strand' or a radius in m")
-        at, _, blk = self.strands(primary=not every)
-        p, cur, _ = self.strands()
-        if rule == "cell":
-            side = self._cell_sides(every)
-            bx, by = (v.reshape(-1, 4) for v in line_field(side.reshape(-1, 2), p, cur))
-            k = np.arange(len(at)), np.argmax(bx**2 + by**2, axis=1)
-            Bx, By = bx[k], by[k]
-        else:
-            Bx, By = line_field(at, p, cur)
-        if extra_field is not None:
-            ex, ey = extra_field(at)
-            Bx, By = Bx + ex, By + ey
-        B = np.hypot(Bx, By)
-        J, Bq, dT = np.zeros(len(B)), np.full(len(B), np.nan), np.full(len(B), np.nan)
-        for b in np.unique(blk):
-            s, c = blk == b, self.conductor[b]
-            if rule not in ("none", "cell"):
-                B[s] += 2e-7 * abs(self.current[b]) / c.strands / (0.5 * c.strand_diameter if rule == "strand" else rule)
-            J[s] = abs(self.current[b]) / c.area_sc
-            if c.jc is not None:
-                Bq[s] = c.jc.quench_field(B[s], J[s], c.T)
-                dT[s] = c.jc.tcs(B[s], J[s]) - c.T
-        for law in {id(c.jc): c.jc for c in self.conductor.values() if c.jc is not None}.values():
-            check_self_field(law, None if rule == "none" else str(rule))
-        return dict(x=at[:, 0], y=at[:, 1], block=blk, Bx=Bx, By=By, B=B, J=J, load_line=B / Bq, margin=1.0 - B / Bq, dT=dT, self_field=rule)
+        return CrossSection.with_iron(self, iron, curves, unfold=unfold, **kw)
 
 
 class Magnet:
@@ -293,9 +341,8 @@ class Magnet:
     sheets, the coil's own field from its strands as line currents, as ROXIE's. ``scale_current`` computes another current."""
 
     def __init__(self, coil, mesh, laws, **kw):
-        o = coil.iron_options
         self.coil, self.factor = coil, 1.0
-        px, py = o["mirror_x"], o["mirror_y"]
+        px, py = coil.symmetry
         p, cur, _ = coil.strands()
         for parity, m in ((px, (-1.0, 1.0)), (py, (1.0, -1.0))):
             if parity:
@@ -368,8 +415,7 @@ def _unfold(mesh, c, parity_other):
 def _symmetric_part(coil):
     """The turns in the part of the plane the input's symmetry lines leave (x > 0, y > 0 where there is one), and the
     images that make up the rest."""
-    o = coil.iron_options
-    px, py = o["mirror_x"], o["mirror_y"]
+    px, py = coil.symmetry
     mid = np.array([t.to_global(0.5 * t.cable.width, 0.0) for t in coil.turns])
     keep = (mid[:, 0] > 0 if px else True) & (mid[:, 1] > 0 if py else True) & np.ones(len(mid), bool)
     terms = [(sx, sy, (px if sx < 0 else 1.0) * (py if sy < 0 else 1.0)) for sx in ((1, -1) if px else (1,)) for sy in ((1, -1) if py else (1,))]
@@ -440,7 +486,7 @@ def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None,
     # until 0.122.16 it read the conductor table's row and decided itself what a row without a fit means
     from ..conductors.strand import FilamentMagnetisation, Strand
 
-    r0 = float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
+    r0 = float(rrr if rrr is not None else (coil.default_rrr() or 100.0))
     st = {g: Strand.of(coil.conductor[g], rrr=r0, fill=fill, filament_twist=None if filament_twist is None or coil.conductor[g].normal else per(filament_twist, g)) for g in set(b)}
     if pc is True:
         sc = {g for g in st if np.isfinite(st[g].cu_sc)}

@@ -2010,3 +2010,7 @@ ramp: 57 corrections of the iron by Newton against 56, 4 full solves as before; 
 **0.122.35** (the sheets' copper takes the heat capacity `NIST`). A change of one table entry: the heat capacity is
 tabulated once per law as before, and no runtime moved. The unit suite takes the time of 0.122.34.
 
+**0.122.36** (`coils.CrossSection` as the base of `Coil`). A split of one class in two, no computation touched: the
+154 unit tests on coils, strands and quench take 413 s as before, and a hand-built cross-section gives the coil's
+strand model and its magnet in a yoke bit for bit (`tests/unit/test_coils_cross_section_object.py`, 5 s).
+

@@ -116,7 +116,7 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_re
     d1, d2 = cells[:, 2] - cells[:, 0], cells[:, 3] - cells[:, 1]
     area = 0.5 * np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0])
     turn = np.concatenate([np.full(int(np.prod(coil.n[t.group])), k) for k, t in enumerate(coil.turns)])
-    px, py = (magnet.coil.iron_options["mirror_x"], magnet.coil.iron_options["mirror_y"]) if with_iron else (0, 0)
+    px, py = magnet.coil.symmetry if with_iron else (0, 0)
     yoke = _yoke(magnet, px, py) if with_iron else None
 
     def matrix(lo, hi):
@@ -133,7 +133,7 @@ def write_viewer(magnet, path, self_field="file", title=None, points=14000, R_re
     inside = c[((c[:, 0] >= 0) | (px == 0)) & ((c[:, 1] >= 0) | (py == 0))]
     grids = [matrix(*box(np.vstack([inside, yoke["p"]]) if with_iron else inside, 0.06)), matrix(*box(inside, 0.03))]
     data = dict(
-        title=title if title is not None else coil.title, date=datetime.datetime.now().strftime("%y/%m/%d  %H:%M"),
+        title=title if title is not None else getattr(coil, "title", ""), date=datetime.datetime.now().strftime("%y/%m/%d  %H:%M"),
         note=f"rebco_ai {__version__}, strands' self field: {g['self_field']}" + (f", {len(magnet.iron.mesh.tri)} triangles" if with_iron else ", no iron"),
         mirror=[int(px), int(py)], grids=grids,
         coil=dict(cells=_pack(1e3 * cells, "<f4"), n=len(cells), turn=_pack(turn, "<i4"), block=_pack(blk, "<i4"),
@@ -407,7 +407,7 @@ def write_transient_viewer(model, states, path, title=None, R_ref=0.017, origin=
                 data_profiles.append(dict(group="Temperature along the hottest cable", name=f"t = {1e3 * states[k]['t']:.1f} ms", unit="T (K)", xunit="z (m)",
                                           x=[float(v) for v in zz], y=[float(v) for v in ls["mesh"].eval(ls["coef"], np.full(len(zz), 4 * c), zz)]))  # fmt: skip
     data = dict(
-        title=title if title is not None else coil.title, date=datetime.datetime.now().strftime("%y/%m/%d  %H:%M"),
+        title=title if title is not None else getattr(coil, "title", ""), date=datetime.datetime.now().strftime("%y/%m/%d  %H:%M"),
         note=f"rebco_ai {__version__}, {sd.N} points and {nim - 1} images, {len(states)} times" + (", in the yoke" if sd.iron is not None else ", no iron"),
         mirror=[px, py],
         coil=dict(cells=_pack(1e3 * cells, "<f4"), n=len(cells), turn=_pack(sd.turn, "<i4"), block=_pack(sd.block, "<i4"),

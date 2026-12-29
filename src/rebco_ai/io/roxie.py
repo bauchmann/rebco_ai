@@ -193,6 +193,6 @@ def read_coil(data, cadata, jc_data="not stated", correction=None):
         plane = {1: 0, 2: 1, 3: -1}  # none; tangential H = 0: the potential is even; normal B = 0: it is odd
         iron.update(scale=1e-3 if int(io["scale"]) == 1 else 1.0, mirror_x=plane[int(io["yzplane"])], mirror_y=plane[int(io["zxplane"])])
     return Coil(first + copies, len(first), {no: float(b["current"]) for no, b in blocks.items()}, {no: (int(b["n1"]), int(b["n2"])) for no, b in blocks.items()},
-                     {no: cond[b["condname"]] for no, b in blocks.items()}, sorted(set(not_read)), bool(f.options.get("LSELF")), iron, (f.comment or "").strip(),
-                     {k: rows(k) for k in ("QUENCHG", "QUENCHEN", "QUENCHTM", "QUENCHP", "QUENCHS") if rows(k)},
-                     dict(layers=[list(lay["blocks"]) for lay in rows("LAYER")] if f.options.get("LAYER") else [], reversed=[no for no, b in blocks.items() if int(b["nco"]) < 0], copies=ncopy, rrr=rrr))  # fmt: skip
+                     {no: cond[b["condname"]] for no, b in blocks.items()}, not_read=sorted(set(not_read)), lself=bool(f.options.get("LSELF")), iron_options=iron, title=(f.comment or "").strip(),
+                     quench={k: rows(k) for k in ("QUENCHG", "QUENCHEN", "QUENCHTM", "QUENCHP", "QUENCHS") if rows(k)},
+                     winding=dict(layers=[list(lay["blocks"]) for lay in rows("LAYER")] if f.options.get("LAYER") else [], reversed=[no for no, b in blocks.items() if int(b["nco"]) < 0], copies=ncopy, rrr=rrr))  # fmt: skip

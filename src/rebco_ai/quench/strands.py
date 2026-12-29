@@ -151,7 +151,7 @@ class StrandQuench:
             sources = named_sources(cond)
         src = self.sources = dict(sources)
         law = lambda m, p: cryo.fit(m, p, src.get((m, p)))
-        self.rho, self.rrr = law("copper", "rho"), float(rrr if rrr is not None else (coil.winding.get("rrr") or 100.0))
+        self.rho, self.rrr = law("copper", "rho"), float(rrr if rrr is not None else (coil.default_rrr() or 100.0))
         nc = self.nc = len(turns)
         self.T0 = float(T0 if T0 is not None else cond[0].T)
         self.A_cu = np.array([c.area_cu for c in cond])

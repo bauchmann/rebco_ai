@@ -4,6 +4,22 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.36 (coils: a cross-section needs no ROXIE file)
+
+- **New: `coils.CrossSection`**, the coil in the plane as an object of its own: turns, currents and conductors per
+  block, and the symmetry that a yoke may be reduced by. It has `strands`, `harmonics`, `margins`, `cells`,
+  `dynamics`, `with_winding`, `with_cable` and `with_iron(mesh, laws)`. First step of the coil interface
+  (`docs/dev/COIL_INTERFACE.md`, DECISIONS D75).
+- **`coils.Coil` is a `CrossSection` with a ROXIE input's record** (`lself`, `iron_options`, `title`, `quench`,
+  `winding`, `not_read`, and the methods that read them: `quench_inputs`, `electrical_order`, `with_iron` from an
+  .iron file). Nothing a study does with a coil from `read_coil` changes, and no result moved.
+- Two things differ for code that builds a `Coil` itself, which only the reader did: the record's fields are given
+  by keyword (`Coil(turns, primary, current, n, conductor, lself=True, ...)`; the sixth positional argument is now
+  `symmetry`), and `coil.symmetry` is `(iron_options["mirror_x"], iron_options["mirror_y"])` and follows them.
+- `margins(self_field="file")` of a cross-section without a file is `"none"`: there is no LSELF to ask.
+- Not yet: a cross-section of tapes (HTS14, a pancake in r-z) is still built by hand as sheets and groups. That is
+  the next step.
+
 ## 0.122.35 (materials: the copper of a tape has the strands' heat capacity)
 
 - **Results of a tape model move outside 4 to 300 K only** (DECISIONS D74). `thermal.Copper`, and with it every
