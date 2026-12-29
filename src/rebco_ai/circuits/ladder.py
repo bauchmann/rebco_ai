@@ -233,3 +233,77 @@ class TurnLadder:
             if self.diode is not None:
                 out["diode"] = self.diode.V(IT)[0] * IT
         return out
+
+
+class Ladders:
+    """Several ``TurnLadder``s on the circuits of one model, each on its own terminal: coils with turn-to-turn
+    contacts on separate supplies (``coils.Magnet(circuit="separate")``). The coils are coupled through the field
+    model's inductances and through nothing else; coils in series on one terminal are ONE ladder of all their turns.
+
+    ladders: {name: TurnLadder}, of the same ``nc`` and ``mult``, no circuit in two of them. The network's unknowns
+    z are the terminal currents of the ladders that are in extraction, in the ladders' order: ``z_of(name=I_T, ...)``
+    builds them for an event that switches one (``net[name].extract(R_ee)``; ``return net.z_of(name=I_T(t))``).
+    ``power`` and the books of a run carry every ladder's elements under "name: element"; a network of several
+    terminals has no ``terminal_current``: ask ``net[name]``."""
+
+    def __init__(self, ladders):
+        self.ladders = dict(ladders)
+        if not self.ladders:
+            raise ValueError("no ladder")
+        first = next(iter(self.ladders.values()))
+        self.nc, self.mult = first.nc, first.mult
+        free = [c for lad in self.ladders.values() for c in lad.free]
+        if any(lad.nc != self.nc or lad.mult != self.mult for lad in self.ladders.values()):
+            raise ValueError("the ladders are on one model: the same nc, and the same mult (the copies the model stands for)")
+        if len(set(free)) != len(free):
+            raise ValueError("a circuit can be in one ladder only")
+        self.free = sorted(free)
+
+    def __getitem__(self, name):
+        return self.ladders[name]
+
+    @property
+    def nz(self):
+        return sum(lad.nz for lad in self.ladders.values())
+
+    def _split(self, z):
+        z, out, a = np.asarray(z, float).reshape(-1), {}, 0
+        for n, lad in self.ladders.items():
+            out[n] = z[a : a + lad.nz]
+            a += lad.nz
+        return out
+
+    def z_of(self, **currents):
+        """The unknowns z from the terminal currents (A) of the ladders that are in extraction, by name."""
+        need = [n for n, lad in self.ladders.items() if lad.nz]
+        if set(currents) != set(need):
+            raise ValueError(f"the ladders in extraction are {need}: give the terminal current of each, and of no other")
+        return np.array([float(currents[n]) for n in need])
+
+    def rows(self, t, dt, V, I, z, z_old):
+        zs, zo = self._split(z), self._split(z_old if z_old is not None else z)
+        r, jV, jI, jz, a = [], [], [], [], 0
+        for n, lad in self.ladders.items():
+            r_, jV_, jI_, jz_ = lad.rows(t, dt, V, I, zs[n], zo[n])
+            full = np.zeros((len(r_), self.nz))
+            full[:, a : a + lad.nz] = jz_
+            a += lad.nz
+            r, jV, jI, jz = [*r, r_], [*jV, jV_], [*jI, jI_], [*jz, full]
+        return np.concatenate(r), np.vstack(jV), np.vstack(jI), np.vstack(jz)
+
+    def set_temperature(self, T_circuit):
+        for lad in self.ladders.values():
+            lad.set_temperature(T_circuit)
+
+    def heat(self, t, I, z):
+        zs = self._split(z)
+        parts = [lad.heat(t, I, zs[n]) for n, lad in self.ladders.items()]
+        parts = [p for p in parts if p is not None]
+        return sum(parts) if parts else None
+
+    def power(self, t, I, z):
+        zs = self._split(z)
+        return {f"{n}: {k}": v for n, lad in self.ladders.items() for k, v in lad.power(t, I, zs[n]).items()}
+
+    def describe(self):
+        return {f"{n}: {k}": v for n, lad in self.ladders.items() for k, v in lad.describe().items()}

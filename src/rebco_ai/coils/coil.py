@@ -37,7 +37,7 @@ class CrossSection:
     metric: "cartesian" (the plane of a long magnet; currents per metre of length) or "axi" (the r-z plane of a
     winding about the axis: a turn's x is z and its y is r).
     contact: the resistance times area between a turn and the next (ohm m^2; a number or a callable of the
-    temperature), None for insulated turns in series. With a contact every turn is a circuit of its own and the
+    temperature; or {block: either} where the blocks differ), None for insulated turns in series. With a contact every turn is a circuit of its own and the
     turns form a ladder (``network``), which needs the length of a turn: 2 pi r in "axi"; in "cartesian" it has to
     be given, ``turn_length`` (m: one number, one per turn of ``turns``, or a callable of the turn), since a
     cross-section does not know how its ends are wound. Per unit length a contact has no equation; with the
@@ -110,10 +110,21 @@ class CrossSection:
         if self.contact is None:
             raise ValueError("insulated turns in series have no network: the model's one circuit carries the coil's current")
         idx, _ = _symmetric_indices(self)
+        return TurnLadder(model.nc, range(len(idx)), self._contact_resistance(range(len(idx))), mult=mult, I_T=I_T, **kw)
+
+    def _contact_resistance(self, which):
+        """The contact resistances (ohm) of the modelled turns ``which`` (their numbers among the modelled ones): one
+        per turn, or a callable of their temperatures where a contact follows the temperature."""
+        idx, _ = _symmetric_indices(self)
+        idx = idx[np.asarray(list(which), int)]
         area = np.array([self.turns[i].cable.width for i in idx]) * self.turn_lengths()[idx]
         rho = self.contact
-        R = (lambda T: np.asarray(rho(np.asarray(T, float)), float) / area) if callable(rho) else float(rho) / area
-        return TurnLadder(model.nc, range(len(idx)), R, mult=mult, I_T=I_T, **kw)
+        if not isinstance(rho, dict):
+            return (lambda T: np.asarray(rho(np.asarray(T, float)), float) / area) if callable(rho) else float(rho) / area
+        per = [rho[self.turns[i].group] for i in idx]
+        if not any(callable(c) for c in per):
+            return np.array([float(c) for c in per]) / area
+        return lambda T: np.array([float(c(Tk)) if callable(c) else float(c) for c, Tk in zip(per, np.broadcast_to(np.asarray(T, float), (len(per),)), strict=True)]) / area
 
     def heat(self, model, T0, between=None, inside=None, shells=None, **kw):
         """The heat model of the coil and its coupling to ``model`` (this cross-section's ``model()`` of tapes),
@@ -511,8 +522,13 @@ class Magnet:
     as line currents, as ROXIE's. The models of the transient are ``model()`` and ``dynamics()``.
 
     A magnet of several coils keeps no ROXIE record (``Coil.quench_inputs``, the file's self-field rule): those
-    are read from each coil. A coil with turn-to-turn contacts is a magnet of its own: two ladders in one model
-    are not built."""
+    are read from each coil.
+
+    Coils with turn-to-turn contacts (``CrossSection(contact=)``): every turn of every coil is a circuit of the
+    model, and ``network(model, I_T=)`` is their ladder. In series (``circuit=None``) it is one ``TurnLadder`` of all
+    turns on one terminal; on separate supplies a ``circuits.Ladders`` of one ladder per coil, each with its
+    terminal current. The coils may differ in their contact. A ``circuits.Network`` on top of ladders, and a
+    coil with contacts beside an insulated one, are refused."""
 
     def __init__(self, coils, iron=None, laws=None, symmetry=None, circuit=None, sections=None, **kw):
         from ..circuits import Network
@@ -546,8 +562,8 @@ class Magnet:
             self.supplies = {n: sec[n] for n in w}
         else:
             raise TypeError(f"circuit is None, 'separate' or a circuits.Network, not {type(circuit).__name__}")
-        if coil.contact is not None and (len(self.supplies) > 1 or isinstance(circuit, Network)):
-            raise NotSupported("a coil with turn-to-turn contacts has its ladder as its network (CrossSection.network): it takes no other circuit")
+        if coil.contact is not None and isinstance(circuit, Network):
+            raise NotSupported("coils with turn-to-turn contacts have their ladders as their network (Magnet.network): they take no other circuit")
         self._supply = {}  # {block: (circuit, the supply's current of the input)}
         self.I0 = np.zeros(len(self.supplies))
         for k, members in enumerate(self.supplies.values()):
@@ -650,14 +666,43 @@ class Magnet:
     def network(self, model, mult=1, **kw):
         """The magnet's circuit for ``model.run_circuit`` of a sheet model: the network's windings on the model's
         circuits (``circuits.Network.rows_for``). mult: the identical copies in series that the model stands for.
-        For a coil with turn-to-turn contacts it is the coil's ladder (``CrossSection.network``, with its keywords)."""
+        For coils with turn-to-turn contacts it is their ladder, with the keywords of ``CrossSection.network``: one
+        ``TurnLadder`` of all turns where the coils are in series (``I_T``: the terminal current, callable), a
+        ``circuits.Ladders`` of one per coil on separate supplies (``I_T``: {coil: callable}). ``contact_heat="split"``
+        shares a contact's heat with the next turn of the SAME coil."""
         from ..circuits import Network
 
         if self.coil.contact is not None:
-            return self.coil.network(model, mult=mult, **kw)
+            return self._ladders(model, mult, **kw)
         if not isinstance(self.circuit, Network):
             raise NotSupported("the magnet has no network: its supplies' currents are prescribed, model.run(magnet.currents(factor), ...)")
         return self.circuit.rows_for({n: k for k, n in enumerate(self.supplies)}, model.nc, mult)
+
+    def turn_circuits(self):
+        """{coil: the model's circuits of its turns, in the coil's order} for coils with turn-to-turn contacts."""
+        idx, _ = _symmetric_indices(self.coil)
+        where = {int(i): k for k, i in enumerate(idx)}
+        return {n: [where[i] for i in self.turns_of[n] if i in where] for n in self.coils}
+
+    def _ladders(self, model, mult, I_T=None, contact_heat="turn", **kw):
+        from ..circuits import Ladders, TurnLadder
+
+        of = self.turn_circuits()
+        if contact_heat == "split" and len(of) > 1:  # with the next turn of the same coil, not with the next coil's first
+            share = np.zeros((model.nc, model.nc))
+            for turns in of.values():
+                for k, c in enumerate(turns):
+                    share[c, c] += 0.5
+                    share[c, turns[k + 1] if k + 1 < len(turns) else c] += 0.5
+            contact_heat = share
+        heat = lambda turns: contact_heat[np.asarray(turns)] if isinstance(contact_heat, np.ndarray) else contact_heat
+        if len(self.supplies) == 1:
+            every = sorted(c for turns in of.values() for c in turns)
+            return TurnLadder(model.nc, every, self.coil._contact_resistance(every), mult=mult, I_T=I_T, contact_heat=heat(every), **kw)
+        I_T = dict(I_T or {})
+        if set(I_T) - set(of):
+            raise ValueError(f"I_T: no coil {sorted(set(I_T) - set(of))}; the coils are {list(of)}")
+        return Ladders({n: TurnLadder(model.nc, turns, self.coil._contact_resistance(turns), mult=mult, I_T=I_T.get(n), contact_heat=heat(turns), **kw) for n, turns in of.items()})
 
     def heat(self, model, T0, **kw):
         """The heat model of the magnet's coils and its coupling to ``model`` (the magnet's ``model()`` of tapes):
@@ -761,18 +806,26 @@ def _merged(named, symmetry=None):
         return c, {next(iter(named)): list(range(len(c.turns)))}, {next(iter(named)): sorted(c.current)}
     if len({c.metric for c in coils}) != 1:
         raise ValueError("coils in the plane and coils in r-z in one magnet")
-    if any(c.contact is not None for c in coils):
-        raise NotSupported("a coil with turn-to-turn contacts in a magnet of several coils: two ladders in one model are not built")
+    ladders = [c.contact is not None for c in coils]
+    if any(ladders) and not all(ladders):
+        raise NotSupported("coils with turn-to-turn contacts and insulated coils in one magnet: a ladder in series with insulated turns is not built")
     current, n, conductor, blocks_of, own, copies = {}, {}, {}, {}, [], []
+    contact, len_own, len_copies = {}, [], []
     for name, c in named.items():
         new = {g: len(current) + k for k, g in enumerate(sorted(c.current), start=1)}
         blocks_of[name] = list(new.values())
         for g, k in new.items():
             current[k], n[k], conductor[k] = c.current[g], c.n[g], c.conductor[g]
+            if c.contact is not None:
+                contact[k] = c.contact[g] if isinstance(c.contact, dict) else c.contact
+        if c.contact is not None and c.metric == "cartesian":  # the turns' lengths, each coil's own
+            L = c.turn_lengths()
+            len_own, len_copies = [*len_own, *L[: c.primary]], [*len_copies, *L[c.primary :]]
         own += [(name, replace(t, group=new[t.group])) for t in c.turns[: c.primary]]
         copies += [(name, replace(t, group=new[t.group])) for t in c.turns[c.primary :]]
     turns_of = {name: [i for i, (m, _) in enumerate(own + copies) if m == name] for name in named}
-    return CrossSection([t for _, t in own + copies], len(own), current, n, conductor, symmetry=symmetry, metric=coils[0].metric), turns_of, blocks_of
+    more = dict(contact=contact, turn_length=(len_own + len_copies) or None) if contact else {}
+    return CrossSection([t for _, t in own + copies], len(own), current, n, conductor, symmetry=symmetry, metric=coils[0].metric, **more), turns_of, blocks_of
 
 
 def _parts(section):

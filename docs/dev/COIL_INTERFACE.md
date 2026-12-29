@@ -147,6 +147,11 @@ and tested difference).
    whose windings are the supplies. The coils are merged into one cross-section, and `model()`, `network(model)`,
    `dynamics()` give the models with a circuit per supply. Not built: a magnet of 3D windings and `Iron3D`; tapes
    and round strands in one magnet (one as the other's applied field); two coils with turn-to-turn contacts.
+   **Two coils with turn-to-turn contacts are built** (the release after 0.122.45): the merged cross-section carries
+   a contact per block and the turns' lengths of each coil; in series the ladder is one `TurnLadder` of all turns, on
+   separate supplies `circuits.Ladders`, one ladder per coil on its own terminal, coupled through the field model
+   only. Refused: a ladder coil beside an insulated one (in series its terminal current would need a row of its
+   own once the terminal is opened), and a `circuits.Network` on top of ladders.
 6. The benchmarks lose their hand-built coils; `docs/user/COILS.md`, one section per kind of coil with a tested
    example, as `CONDUCTORS.md`. **Done in 0.122.42.** The hand-built constructions are in the tests now, as the
    reference each object is compared with. `Winding.heat()` came with it (the 3D half of step 4's `heat()`).

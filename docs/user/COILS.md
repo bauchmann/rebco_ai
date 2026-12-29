@@ -195,7 +195,12 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
   `scale_current({supply: factor})` for others), and `model()` carries the yoke.
 - **Round strands**: `magnet.dynamics()` is the strand model with the magnet's network (`SOURCES_AND_IRON.md`),
   with the turns each winding feeds filled in.
-- A coil with turn-to-turn contacts is a magnet of its own; two of them in one magnet are refused.
+- **Coils with turn-to-turn contacts**: every turn of every coil is a circuit, and `magnet.network(model, I_T=, mult=)`
+  is their ladder. In series (`circuit=None`) it is one `TurnLadder` of all turns with `I_T` the terminal current; with
+  `circuit="separate"` a `circuits.Ladders` of one ladder per coil, `I_T={coil: function of time}`, and
+  `net["outer"].extract(R_ee)` in an event of `run_circuit` opens one coil's terminal (`return net.z_of(outer=I)`
+  hands over its current). The coils may differ in `contact`; `magnet.turn_circuits()` says which circuits are
+  whose. A coil with contacts beside an insulated one, and a `circuits.Network` on top of ladders, are refused.
 
 ## A coil of round strands
 

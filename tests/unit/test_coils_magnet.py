@@ -105,7 +105,7 @@ def test_what_a_magnet_refuses():
         Magnet([a, replace(b, symmetry=(0, 0))])
     with pytest.raises(ValueError, match="do not match"):
         Magnet(dict(inner=a, outer=b), circuit=Network([Winding("A", "a", "0"), R("r", "a", "0", 1.0), Winding("B", "b", "0"), R("q", "b", "0", 1.0)]))
-    with pytest.raises(NotSupported, match="ladders"):
+    with pytest.raises(NotSupported, match="insulated coils in one magnet"):
         Magnet([replace(a, contact=1e-8, turn_length=1.0), b])
     with pytest.raises(ValueError, match="'separate'"):
         Magnet([a, b], circuit="parallel")

@@ -71,14 +71,15 @@ network serves the sheet models and the strand model. ``Diagonal``, ``TurnLadder
 ``sc2d/circuit.py`` of the research code and lived in ``em2d.circuit`` until 2026-12-19.
 
 One module until 0.120.0; since 0.121.0 ``network`` (elements, ``Network``, ``NetworkRows``, ``LumpedWindings``),
-``protection`` (energy extraction, CLIQ, ESC) and ``ladder`` (``Diagonal``, ``DiodeString``, ``TurnLadder``). Every name is
+``protection`` (energy extraction, CLIQ, ESC) and ``ladder`` (``Diagonal``, ``DiodeString``, ``TurnLadder``, and ``Ladders``:
+several ladders on one model, each on its own terminal). Every name is
 imported from ``rebco_ai.circuits`` as before.
 Not here yet: varistors, and the localisation of switching events inside a step.
 """
 
-from .ladder import Diagonal, DiodeString, TurnLadder, turn_contact_resistance
+from .ladder import Diagonal, DiodeString, Ladders, TurnLadder, turn_contact_resistance
 from .network import C, Diode, L, LumpedWindings, Network, NetworkRows, R, Switch, V, Winding, bdf
 from .protection import cliq, energy_extraction, esc
 
-__all__ = ["C", "Diagonal", "Diode", "DiodeString", "L", "LumpedWindings", "Network", "NetworkRows", "R", "Switch", "TurnLadder", "V", "Winding", "bdf", "cliq", "energy_extraction", "esc",
+__all__ = ["C", "Diagonal", "Diode", "DiodeString", "L", "Ladders", "LumpedWindings", "Network", "NetworkRows", "R", "Switch", "TurnLadder", "V", "Winding", "bdf", "cliq", "energy_extraction", "esc",
            "turn_contact_resistance"]  # fmt: skip
