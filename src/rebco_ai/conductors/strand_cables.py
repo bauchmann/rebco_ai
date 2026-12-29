@@ -82,6 +82,12 @@ class StrandCable:
         are taken as insulated from each other. A cable type gives its own."""
         return
 
+    def in_cross_section(self):
+        """Points in the turn, one per strand or per group of strands (D75)."""
+        from .section import StrandPoints
+
+        return StrandPoints(self)
+
     def info(self):
         return dict(type=type(self).__name__, name=self.name, strands=self.strands, n_value_of=self.n_of, strand=self.strand.info())
 

@@ -21,6 +21,7 @@ The questions, the same for every type:
 | magnetisation | `magnetisation()` | `None` where the model resolves it (a tape's screening currents are the solution), or the filaments' law |
 | heat | `heat()` | one law with `cv`, `h`, `T_of_h`, `k` for the heat model |
 | network (cables) | `network()` | what connects the cable's strands or tapes |
+| in a cross-section | `in_cross_section()` | lines of sheet (a tape, a stack) or points (strands): what a coil in the plane builds its model from |
 
 A bare sheet law (`PowerLaw(...)`, `Ohmic(...)`) given where a conductor is expected still works everywhere: it is
 the smallest conductor.
@@ -110,6 +111,33 @@ pairs = [a + b for a, b in roebel.touching]  # the neighbours round the loop of 
 With a contact the tapes are joined at the cable's ends (one voltage per period), so `currents=` has one entry for
 the cable; insulated, every tape has its own. The generators (`roebel_cable`, `stack_cable`, `helical_layers`, ...)
 return the bare mesh and stay available.
+
+## In a coil's cross-section
+
+A coil in the plane is its turns and a conductor per block (`coils.CrossSection`, since 0.122.36); `model()` asks each
+conductor what it is there. A `Stack` without a period is a cross-section only: its tapes are lines across the
+turn, each carrying its share, or sharing the turn's current with `parallel="all"`.
+
+```python
+import numpy as np
+from rebco_ai.coils import CableEnvelope, CrossSection, Turn
+from rebco_ai.conductors.sheet import PowerLaw
+from rebco_ai.conductors.tape import Tape
+from rebco_ai.conductors.tape_cables import Stack
+from rebco_ai.materials.critical_current import KcConst
+
+wide = Tape(PowerLaw(KcConst(3.0e4), n=30.0), width=4e-3)
+stack = Stack(wide, 5, 76e-6)                      # five tapes 76 um apart; no period L: a cross-section only
+outline = CableEnvelope(4e-3, 5 * 76e-6, 5 * 76e-6)  # 4 mm along the tapes, 0.38 mm across the stack
+turns = [Turn(outline, 10e-3 + k * 1e-3, 1e-3, np.pi / 2) for k in range(3)]  # upright, in x > 0 and y > 0
+coil = CrossSection.symmetric(turns, {0: 200.0}, {0: (5, 1)}, {0: stack}, symmetry=(-1, 1))  # a dipole: odd about x = 0
+plane = coil.model(ne=10)                          # Model2D: 15 lines of sheet, the other three quarters as images
+out = plane.run(lambda t: np.array([2.0 * t]), 50.0, dt_max=10.0, record=[50.0])
+print(len(plane.sheets), out[-1]["Q"])             # lines, and the loss per metre of the quarter's turns (J/m)
+```
+
+The current of `run` is the coil's (A): one circuit, and a block whose `current` is half the largest carries half.
+A contact resistance between the tapes is refused here: per unit length only its two limits exist.
 
 ## A normal conductor
 

@@ -1,6 +1,6 @@
 # The coil interface
 
-**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: step 1 of section 3 (0.122.36).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 and 2 of section 3 (0.122.36, 0.122.37).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
 
 Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
@@ -115,7 +115,12 @@ and tested difference).
    and the methods that read it; the symmetry is the cross-section's own field, which `Magnet` asks.
 2. The conductor's sixth answer, "what are you in a cross-section", on `Tape`, `TapeCable`, `Strand`,
    `StrandCable`; `CrossSection.model()` for tapes. Test: `benchmarks/hts14` and `psi_stack` built through it give
-   the same matrices as built by hand.
+   the same matrices as built by hand. **Done in 0.122.37:** `conductors.section.SheetLines` and `StrandPoints` are
+   the two answers, each with the model of a cross-section whose blocks gave it; `Stack(tape, N, d)` without a
+   period is a cross-section only. The comparison is on the models' results (field of the uniform currents, a
+   transient), since the lines of a turn are counted from its other side. One circuit: the blocks carry its current
+   in the ratio of `current`. A contact between the tapes of a stack is refused in a cross-section (step 4 is the
+   turn-to-turn contact, which has the turn's length).
 3. `Winding`, `Pancake`, `Racetrack` on `TapeCable`'s base. Test: `benchmarks/pancake3d` and `racetrack_quench`
    built through them give the same model (mesh, contacts, terminals) as built by hand.
 4. `contact=` on `CrossSection` (the turn ladder with the lumped perimeter), and `heat()` on both. Test: the

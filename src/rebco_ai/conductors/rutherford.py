@@ -38,6 +38,12 @@ class Conductor:
     # default copper of the package is not ROXIE's, and a ROXIE input is to give ROXIE's numbers.
     sources: dict | None = None
 
+    def in_cross_section(self):
+        """Points in the turn, the cable's strands (D75)."""
+        from .section import StrandPoints
+
+        return StrandPoints(self)
+
     @property
     def normal(self):
         """No superconductor in it: a copper wire (cu_sc infinite)."""

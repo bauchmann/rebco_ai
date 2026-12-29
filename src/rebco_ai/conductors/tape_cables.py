@@ -705,6 +705,11 @@ class TapeCable:
         con = self.network() + list(kw.pop("contacts", None) or [])
         return Model3D(self.mesh, self.laws(), images=self.images(images) if np.isscalar(images) else images, contacts=con or None, **kw)
 
+    def in_cross_section(self):
+        """What the cable is in a cross-section (D75). A cable whose tapes change places along its length (Roebel,
+        T2, helical, meander) has no one cross-section; a ``Stack`` has."""
+        raise NotImplementedError(f"{self.name}: a {self.kind} has no single cross-section (its tapes change places along the cable); a Stack has one")
+
     def info(self):
         cond = {role: (c.info() if hasattr(c, "info") else type(c).__name__) for role, c in self.conductors.items() if role in set(self.roles.values())}
         return dict(type=type(self).__name__, name=self.name, tapes=self.tapes, period_m=self.period, triangles=int(self.mesh.Ne), conductors=cond,
@@ -737,13 +742,50 @@ def facing_pairs(XL, XR, Y, reach):
 
 
 class Stack(TapeCable):
-    """N straight tapes stacked d apart, one period L of the endless stack (``stack_cable``). Neighbours touch."""
+    """N straight tapes stacked d apart, one period L of the endless stack (``stack_cable``). Neighbours touch.
+
+    Without L the stack is its cross-section only: it has no mesh and no 3D model, and answers a coil in the plane
+    (``in_cross_section``; ``coils.CrossSection``)."""
 
     kind = "stack"
 
-    def __init__(self, tape, N, d, L, w=None, contact=None, nz=48, nu=12, parallel=None, name=None):
+    def __init__(self, tape, N, d, L=None, w=None, contact=None, nz=48, nu=12, parallel=None, name=None):
+        self.N, self.d, self.joined = int(N), float(d), _joined(parallel, contact) is not None
+        if L is None:
+            if contact is not None and not float(contact) > 0.0:
+                raise ValueError("the contact resistance times area is positive (ohm m^2), or None for insulated tapes")
+            self.mesh, self.info_mesh, self.contact, self.gap, self.axis = None, {}, contact, None, 2
+            self.roles, self.touching, self.name = {k: "tape" for k in range(self.N)}, [((k,), (k + 1,)) for k in range(self.N - 1)], name or self.kind
+            self.conductors = {"tape": tape, "filament": tape}
+            return
         mesh, info = stack_cable(N, _width(tape, w, "Stack"), d, L, nz=nz, nu=nu, parallel=_joined(parallel, contact))
         super().__init__(mesh, info, tape, {k: "tape" for k in range(N)}, [((k,), (k + 1,)) for k in range(N - 1)], contact, None, 2, name)
+
+    @property
+    def tapes(self):
+        return self.N
+
+    def in_cross_section(self):
+        """N lines of the tape across the turn: sharing the turn's current if the tapes are joined at their ends
+        (``parallel="all"``), each with its equal share otherwise. A contact resistance between the tapes is refused:
+        per unit length it has no equation, and only its two limits exist in a cross-section."""
+        from .section import SheetLines
+
+        if self.contact is not None:
+            raise NotImplementedError(f"{self.name}: a contact resistance between the tapes has no equation in a cross-section per unit length. "
+                                      "Its limits are Stack(..., parallel=\"all\") (the tapes share the current) and neither argument (each tape its share)")  # fmt: skip
+        return SheetLines(self.conductors["tape"], self.N, self.joined)
+
+    def model(self, images=2, **kw):
+        if self.mesh is None:
+            raise ValueError(f"{self.name}: a stack without a period L is a cross-section only; give L for a 3D model")
+        return super().model(images, **kw)
+
+    def info(self):
+        if self.mesh is not None:
+            return super().info()
+        c = self.conductors["tape"]
+        return dict(type="Stack", name=self.name, tapes=self.N, pitch_m=self.d, joined=self.joined, conductors={"tape": c.info() if hasattr(c, "info") else type(c).__name__})
 
 
 class Roebel(TapeCable):

@@ -2014,3 +2014,7 @@ tabulated once per law as before, and no runtime moved. The unit suite takes the
 154 unit tests on coils, strands and quench take 413 s as before, and a hand-built cross-section gives the coil's
 strand model and its magnet in a yoke bit for bit (`tests/unit/test_coils_cross_section_object.py`, 5 s).
 
+**0.122.37** (`CrossSection.model()` for tapes). HTS14 through the cross-section against `benchmarks.hts14.build`,
+no yoke: the same number of unknowns (9120 with 15 lines and 8 elements, 1824 with 3 lines), B1 and the stored energy
+equal to all digits, b_n to 2.5e-13 units, the harmonics after three steps of the ramp to 6e-17 T. Building costs
+what it cost (the matrices are the same); the new tests take 14 s.

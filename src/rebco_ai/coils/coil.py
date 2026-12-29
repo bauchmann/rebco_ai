@@ -46,6 +46,38 @@ class CrossSection:
     conductor: dict
     symmetry: tuple = (0, 0)
 
+    @classmethod
+    def symmetric(cls, turns, current, n, conductor, symmetry):
+        """The cross-section from the turns of its symmetric part (x > 0 where x = 0 is a symmetry line, y > 0
+        likewise): the copies are written out, each with the sign the parity gives its current."""
+        px, py = symmetry
+        maps = [(sx, 0.0, 0.0, sy, (px if sx < 0 else 1.0) * (py if sy < 0 else 1.0)) for sx in ((1.0, -1.0) if px else (1.0,)) for sy in ((1.0, -1.0) if py else (1.0,))]
+        turns = list(turns)
+        return cls(turns + [t.mapped(m) for m in maps[1:] for t in turns], len(turns), dict(current), dict(n), dict(conductor), symmetry=(px, py))
+
+    def model(self, **kw):
+        """The coil as unknown currents in its conductors. Every conductor says what it is in a cross-section
+        (``in_cross_section``, DECISIONS D75), and the model is the one of that answer:
+
+          tapes and stacks of tapes   ``em2d.model.Model2D``: every tape a line of sheet across its turn, the turns of
+              the symmetric part as unknowns and the others as images. One circuit, whose current (A) is that of the
+              block with the largest ``current``; the other blocks carry it in the ratio of their ``current``.
+              lines: lines per turn (or {block: lines}) where fewer than the tapes are to be modelled; each then
+              stands for several tapes and needs their law, ``law=`` (or {block: law}). ne, grade: elements along a
+              line and their grading towards the edges; iron: an ``em2d.iron.Iron``; further keywords go to ``Model2D``.
+          cables of round strands     ``em2d.strands.StrandDynamics``: ``model(current=...)`` is ``dynamics(current)``.
+
+        A coil whose blocks give different answers is refused: the two models are not coupled."""
+        parts = {}
+        for g, c in self.conductor.items():
+            if not hasattr(c, "in_cross_section"):
+                raise TypeError(f"block {g}: {type(c).__name__} is not a conductor object (conductors.Tape, Stack, StrandCable, ...)")
+            parts[g] = c.in_cross_section()
+        kinds = {type(p) for p in parts.values()}
+        if len(kinds) != 1:
+            raise NotSupported(f"the blocks are {sorted(k.__name__ for k in kinds)} in the cross-section: one model holds one kind")
+        return kinds.pop().model(self, parts, **kw)
+
     def default_rrr(self):
         """The RRR of the copper where neither the call nor the conductor names one: None here (the models' own
         default); the input's for a coil read from a file."""
@@ -420,6 +452,34 @@ def _symmetric_part(coil):
     keep = (mid[:, 0] > 0 if px else True) & (mid[:, 1] > 0 if py else True) & np.ones(len(mid), bool)
     terms = [(sx, sy, (px if sx < 0 else 1.0) * (py if sy < 0 else 1.0)) for sx in ((1, -1) if px else (1,)) for sy in ((1, -1) if py else (1,))]
     return [t for t, k in zip(coil.turns, keep, strict=True) if k], Images(terms)
+
+
+def _sheet_model(section, parts, lines=None, law=None, ne=40, grade=0.0, iron=None, **kw):
+    """``Model2D`` of a cross-section whose conductors are lines of sheet (``conductors.section.SheetLines``)."""
+    from ..em2d.model import Sheet
+
+    per = lambda v, g: v[g] if isinstance(v, dict) else v
+    turns, images = _symmetric_part(section)
+    I0 = max(abs(v) for v in section.current.values())
+    if not I0 > 0.0:
+        raise ValueError("no block carries a current: the circuit's current is that of the block with the largest")
+    sheets, groups = [], []
+    for k, t in enumerate(turns):
+        p = parts[t.group]
+        nl = p.count if lines is None else int(per(lines, t.group))
+        if nl < 1 or p.count % nl:
+            raise ValueError(f"block {t.group}: {nl} lines do not divide its {p.count} tapes")
+        if nl != p.count and law is None:
+            raise ValueError(f"block {t.group}: a line that stands for {p.count // nl} tapes needs their law (law=)")
+        what = p.conductor if law is None else per(law, t.group)
+        w = t.sign * section.current[t.group] / I0
+        if p.joined:
+            groups.append(dict(circuit=0, weight=w))
+        for j, (a, b) in enumerate(t.layers(nl)):
+            if not p.joined:
+                groups.append(dict(circuit=0, weight=w / nl))
+            sheets.append(Sheet(a, b, what, len(groups) - 1, ne=ne, grade=grade, tag=(k, j)))
+    return Model2D(sheets, groups, images=images, iron=iron, **kw)
 
 
 def _dynamics(coil, turns, images, current, tau=None, twist_pitch=None, Rc=None, Ra=None, reduced=False, pc=None, compress=None, iron=None, strands=None, sections=None, filament_twist=None, fill=0.5, rrr=None, cells=True, **kw):

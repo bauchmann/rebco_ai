@@ -4,6 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.37 (coils: a coil of tapes in the plane from its turns and its conductor)
+
+- **New: `CrossSection.model()`**, the coil as unknown currents in its conductors. For tapes and stacks of tapes it
+  is a `Model2D` with every tape a line of sheet across its turn, the symmetric part as unknowns and the rest as
+  images; for cables of round strands `model(current=...)` is `dynamics(current)`. Until now a coil of tapes was
+  built sheet by sheet in every script (`benchmarks/hts14.py`, `psi_stack.py`). Example: `CONDUCTORS.md`, "In a
+  coil's cross-section".
+- **New: every conductor answers `in_cross_section()`** (the sixth question, DECISIONS D75): lines of sheet for a
+  `Tape` and a `Stack`, points for a strand cable. `CrossSection.symmetric(turns, ...)` writes out the copies of
+  the turns under the symmetry.
+- **`Stack(tape, N, d)` without a period `L`** is a cross-section only: no mesh, and `model()` says so. With `L` it
+  is the 3D cable it was. `L` is no longer a required argument; the order of the arguments is unchanged.
+- **One circuit.** The model's current (A) is that of the block with the largest `current`; other blocks carry it
+  in the ratio of their `current`. Blocks on separate supplies are not built.
+- **A contact resistance between the tapes of a stack is refused in a cross-section** (`NotImplementedError`): per
+  unit length it has no equation. Its two limits are `parallel="all"` (the tapes share the turn's current) and
+  neither argument (each tape carries its share). Roebel, T2, helical and meander cables have no single
+  cross-section and say so.
+- `lines=` fewer than the tapes needs the law of the lumped line (`law=`): there is no general way to scale a law
+  to several tapes (a Kc fit has `layers=`).
+- The two benchmarks still build their sheets by hand; they are the reference of the test and lose that code in
+  the last step of the coil interface. Tapes and strands in one coil are refused.
+
 ## 0.122.36 (coils: a cross-section needs no ROXIE file)
 
 - **New: `coils.CrossSection`**, the coil in the plane as an object of its own: turns, currents and conductors per

@@ -70,6 +70,13 @@ class Tape:
             raise ValueError(f"{self.name}: no layup was given, so the tape has no heat capacity or conduction to offer")
         return self.layup
 
+    # 6. in a cross-section (D75)
+    def in_cross_section(self):
+        """One line of sheet across the turn."""
+        from .section import SheetLines
+
+        return SheetLines(self, 1, True)
+
     def depends_on_field(self):
         return _sheet.depends_on_field(self.law)
 
