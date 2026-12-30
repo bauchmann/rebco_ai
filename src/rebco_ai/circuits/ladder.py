@@ -373,6 +373,15 @@ class LadderNetwork:
             out[self.inner.nz + list(self.ladders).index(n)] = float(v)
         return out
 
+    def at_start(self, z):
+        """Whether z is the network's start: its own unknowns all zero, whatever the terminal currents are. Its
+        capacitors and inductors then have their initial values, which z does not hold, and z is no history for the
+        step after (``NetworkRows``). ``z_of(I_T=...)`` without ``z=`` is such a start: a magnet at current handed
+        to a network at its initial state. (Until 0.122.53 the time loop asked whether ALL of z was zero, so a
+        terminal current made a history of it, and the second step of a BDF2 run combined an inductor's current
+        or a capacitor's voltage with zero instead of its initial value.)"""
+        return not np.any(np.asarray(z, float)[: self.inner.nz])
+
     def terminal_currents(self, z):
         return dict(zip(self.ladders, np.asarray(z, float)[self.inner.nz :].tolist(), strict=True))
 
