@@ -141,7 +141,34 @@ class _NetBorder:
         scale = float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + np.linalg.norm(rhs0[:N]))
         self.V = self._voltages(r, x, self.Ic)
         self.rows = self.net.rows(self.t, self.he, self.V, self.Ic, self.z, self.z_old)
+        self.terms = (Mx, F, rhs0, 0.0 if m.Lin is None else m._absLin @ np.abs(x))
+        self.x = x
         return r, J, s_, E, scale
+
+    def at_rounding(self, r, tol=1e-10):
+        """The field residual r of the last ``res`` is at rounding (``Model3D._residual_at_rounding``, the plain
+        step's test), and so is every row of the network: below tol of the size of the row's own terms, which is
+        that of the circuit voltages (the sum of the sizes of what each is made of), the currents and z, each
+        times the size of the row's derivative. A row whose terms are all zero passes only with a residual of
+        exactly zero."""
+        m, he = self.m, self.he
+        if not m._residual_at_rounding(r, self.terms, tol):
+            return False
+        r3, jV, jI, jz = self.rows
+        if not len(r3):
+            return True
+        N, nt, ne, ns = m.N, m.nt, len(m.driven), len(m.sources)
+        Va = (np.abs(m.Llump) @ np.abs(self.Ic - self.I_old)) / he
+        if nt:
+            Va[:nt] += sum(np.abs(np.asarray(q)[N:]) for q in self.terms if np.ndim(q))
+        if ne:
+            Va[nt : nt + ne] += np.abs(self.x[self.eidx])
+        if ns:
+            Va[nt + ne :] += np.abs(m.src_phi).T @ np.abs(self.x - self.x_old) / he
+            if self.source_flux_rate is not None:
+                Va[nt + ne :] += np.abs(self.source_flux_rate)
+        size = np.abs(jV) @ Va + np.abs(jI) @ np.abs(self.Ic) + (np.abs(jz) @ np.abs(self.z) if self.nz else 0.0)
+        return bool(np.all(np.abs(r3) <= tol * size))
 
     def solve(self, dxf, r, J, f0, f_prev):
         """The bordered system: fills dxf and keeps the updates of the currents and of z."""
@@ -1416,12 +1443,21 @@ class Model3D:
         for _ in range(maxit):
             if bordered:
                 # the field equations bordered by the network's rows; the border is eliminated with one more solve
-                # per free circuit. The update is capped like every other and taken as it is: NO line search and no
-                # test for a residual at rounding, because the network's rows are part of the system and the norm of
-                # the field residual alone does not judge a step (in ``Model2D`` the search stays out for the same
-                # reason while the circuit's constraints are open, and comes back once they are closed: that rule
-                # is not carried over here unmeasured). Converged when the full update is small in the sheet
-                # currents, in the free currents and z, and in the potentials.
+                # per free circuit. The update is capped like every other and taken as it is: NO line search,
+                # because the network's rows are part of the system and the norm of the field residual alone does
+                # not judge a step (in ``Model2D`` the search stays out for the same reason while the circuit's
+                # constraints are open, and comes back once they are closed: that rule is not carried over here
+                # unmeasured). Converged when the full update is small in the sheet currents, in the free currents
+                # and z, and in the potentials; or, as in the plain step, when the residual is at rounding, here
+                # that of the field AND of the network's rows (``_NetBorder.at_rounding``), at the start or after
+                # a full update. The border had no such test at first (0.122.47 to 0.122.54): GMRES stops at an
+                # absolute floor (``krylov_compressed["floor"]``), and on a no-insulation pancake the update
+                # computed from a residual at that floor is 1e-8 to 4e-8 Kc against the 1e-8 asked for, so that the
+                # iteration went on until one fell below by chance, or to maxit and a rejected step (measured: 35
+                # iterations a step and a third of the steps redone, where 1 to 3 iterations had converged).
+                if nN == 0 and bd.at_rounding(r):
+                    ok = True
+                    break
                 bd.solve(dxf, r, J, f0, f_prev)
                 f_prev = f0
                 ratio, cap = self._update_size(self.g(dxf), x)
@@ -1433,7 +1469,7 @@ class Model3D:
                 done = lam == 1.0 and ratio < tol and small and self._potential_settled(dxf, x)
                 r, J, s, E, self._scale = bd.res(x, Mx)
                 f0 = float(np.linalg.norm(r[:N]))
-                if done:
+                if done or (lam == 1.0 and bd.at_rounding(r)):
                     ok = True
                     break
                 continue
@@ -1499,7 +1535,8 @@ class Model3D:
         One Newton system for the field, the free currents and z (``_newton`` with a ``_NetBorder``): the field
         equations are bordered by the network's rows, and the border is eliminated with one more linear solve per
         free circuit. The update is capped at |dK| <= 2 Kc; there is no line search (the network rows are part of
-        the system, and the norm of the field residual alone does not judge a step).
+        the system, and the norm of the field residual alone does not judge a step). The iteration ends on a small
+        full update, or on a residual at rounding in the field's rows and in the network's (``_NetBorder.at_rounding``).
         I_last (nc,): the currents of the last accepted state; with ``net_start`` set the iteration starts between that
         state and the extrapolated one where the field residual is smallest (``_start``'s rule; otherwise at the guess).
         Returns x, I (nc,), z, V (nc,), info (as ``step``; its V is the terminals' part)."""
@@ -2092,6 +2129,7 @@ class Model3D:
                 # the self field of the extrapolated state (of the last one on a first step): corrected by the passes below
                 self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
                 xg = x if guess is None else guess
+                Igs, zgs = Ig, zc  # a network's start: the extrapolated currents, and from the second pass on those of the pass before (as xg)
                 bi_new, st_new = bi, st_iron
                 b_prev = f_prev = None
                 for itp in range(self.iron_maxit if fe is not None else 1):
@@ -2113,10 +2151,12 @@ class Model3D:
                                 self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
                                 xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=fr)
                         else:
-                            xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zco, x_guess=xg, x_last=x, I_guess=Ig, z_guess=zc, flux_rate=fi, I_last=Ic,
+                            xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zco, x_guess=xg, x_last=x, I_guess=Igs, z_guess=zgs, flux_rate=fi, I_last=Ic,
                                                                        source_flux_rate=None if fe is None or not ns else (bi_new - bio)[nd_:] / he)  # the sources' and electrodes' own flux is the network step's
                             info["net"] = (In_, zn_, Vn_)
                             S_now = In_[nt_ + ne_ :]
+                            if info["ok"]:
+                                Igs, zgs = In_, zn_
                         if not info["ok"] or kit == n_pass - 1:
                             break
                         self.stats["kc_passes"] += 1
