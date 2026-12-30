@@ -669,7 +669,7 @@ shares of the potential below 0.8 (56.7 to 61.2); a partly kept negative part (4
 (41 to 47, no reason found). `pc_potential="clip"` (the gain removed station by station where the matrix is not
 definite) is 12 to 15 % better on plateaus and cost 19 Newton iterations against 3 on one first step: an option.
 
-### 12b. A Newton loop that tests the update needs the residual's exit too (0.122.55)
+## 12b. A Newton loop that tests the update needs the residual's exit too (0.122.55)
 
 Where the linear solver stops at a floor of the residual (GMRES with `atol`, every compressed path), the update it
 returns near convergence is the floor's image under the inverse Jacobian, and that can sit above the loop's bound on
