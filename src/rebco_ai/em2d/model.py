@@ -1826,7 +1826,13 @@ class Model2D:
         # are then those of the network's unknowns AS HANDED OVER, and a state without them, or with the nodes'
         # potentials left at zero, had the first trapezoid start from a network at rest (a dump's energy half a
         # step short). With a consistent state the one step costs half a step times the change of the power in it.
-        net_jump = self._net_jump = state is not None
+        # The same on the first step of a run from rest whose network is not at rest: a charged capacitor, an
+        # inductor with a current, a source that is on at the start. The unknowns z are zero then and do not
+        # satisfy the network's rows, so the powers at the start are not the network's (until 0.122.53 the first
+        # trapezoid started from them: a capacitor discharged through contacts with a time constant of 12 steps
+        # had 7.5 % of its energy missing from ``Enet``). A network without unknowns has its powers from the
+        # currents and the time alone, which are known at the start: the trapezoid stays.
+        net_jump = self._net_jump = state is not None or (net.nz > 0 and bool(np.any(net.rows(t, dt0, np.zeros(self.nc), I, z, z)[0] != 0.0)))
         t_last_ckpt = time.time()
         loop = RunLoop(stops, dt_min, "run_circuit")
 
@@ -1905,7 +1911,8 @@ class Model2D:
                 Dnum = float("nan")  # the identity it closes is implicit Euler's
             # a z of all zeros is the network's START (its elements have their initial values, which z does not hold):
             # no history to combine, so the step after it is an Euler step as well
-            x_prev, I_prev, z_prev = x, I, (z if np.any(z) or not net.nz else None)
+            # (a network whose z holds more than its elements' unknowns says itself which part counts: ``at_start``)
+            x_prev, I_prev, z_prev = x, I, (z if not net.nz or not (net.at_start(z) if hasattr(net, "at_start") else not np.any(z)) else None)
             hist.accepted(h)
             x, u, I, z, V, t, P_prev = xn, un, In, zn, Vn, t1, P
             if thermal is not None:
