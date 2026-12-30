@@ -4,6 +4,18 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.53 (an applied field is refused in the presence of a yoke)
+
+- **Refused: `StrandDynamics(source=, iron=)`**, any applied field with a yoke in the strand model's loop, a function
+  or a field object. Until now it ran, and the yoke answered the strands only: the applied field passed the yoke
+  as if it were air. **Affected:** a strand run that gave both; none is known (no test, no example, and
+  `Coil.dynamics` gives no source of its own). Rerun such a case with the field's source as strands.
+- **Refused: a boundary field with iron**, `Model2D(aext=BoundaryField2D, iron=)` and
+  `Model3D(sources=[BoundaryField3D], iron=)`. They were allowed in 0.122.52 and never run.
+- **Unchanged:** a uniform applied field, a field table and source coils with iron in `Model2D` and `Model3D`. There
+  the iron does see the applied field and answers it, and these cases have their tests. Owner's instruction was
+  "refuse applied fields in presence of a yoke" (D79); whether it is meant for these too is asked.
+
 ## 0.122.52 (an applied field from data on a closed boundary)
 
 - **New: `em3d.BoundaryField3D`, `em2d.BoundaryField2D`** (SOURCES_AND_IRON, "A source field from data on a
@@ -13,7 +25,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   `BoundaryField2D`. `StrandDynamics(source=)` has always taken a function t -> (B, A) at the strands; no test
   used it with a field that varies in space, and nothing made one from a field map.
   - **A yoke in the loop does not see an applied field** (`IronCoupling` answers the strands' currents and moments
-    only). With a yoke, give the field with the yoke's answer to it in it.
+    only). Refused together since 0.122.53.
   - With images the applied field must have the images' symmetry itself; it is not checked.
 - **Accuracy is set by the boundary's elements, not by the model's**: the field is good from about two elements
   inside the boundary. A box is worse than a sphere near its edges (a loop through a box with 7 mm edges 1 mm from

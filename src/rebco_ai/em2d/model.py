@@ -383,6 +383,9 @@ class Model2D:
         self.aux = np.zeros(self.Ne)  # second per-element material parameter (e.g. stack Cu conductance)
         self.Bext = None  # callable t -> (Bx, By) uniform applied field; axisymmetric: (Bz, 0)
         self.aext = aext
+        if getattr(aext, "boundary", False) and iron is not None:
+            raise ValueError("a boundary field (aext=BoundaryField2D) with iron: refused (DECISIONS D79). A field given on a boundary round a "
+                             "yoke does not say whether it holds the yoke's answer; give the field's sources (a coil, strands) instead")  # fmt: skip
         # Newton systems: "krylov" = GMRES on the exact Jacobian, preconditioned by a single-precision inverse
         # that is kept until it has cost ``budget`` extra iterations; "direct" = a dense solve per iteration
         self.linear = "krylov"

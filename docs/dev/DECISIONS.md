@@ -1525,3 +1525,13 @@ and for the strand model. Owner: "build all three". Built in 0.122.52.
 A correction of the session's own statement in that exchange: it said that the strand model has no applied field.
 It has one, `StrandDynamics(source=)`, a function of the time. What was missing is a field object for it.
 
+## D79 (2026-12-30): an applied field is refused in the presence of a yoke
+
+Owner, after 0.122.52 documented that a yoke in the strand model's loop does not see an applied field: "refuse
+applied fields in presence of a yoke".
+
+Built in 0.122.53 where the yoke does not see the field or the combination had never run: the strand model with a
+source and a yoke, and the boundary fields of 0.122.52 with iron in the 2D and the 3D model. Not changed, and put to
+the owner: a uniform field, a field table and source coils with iron in `Model2D` and `Model3D`, where the iron is
+magnetised by the applied field and the cases are tested.
+

@@ -145,3 +145,23 @@ def test_a_field_through_a_curve_drives_the_2d_model_and_a_strand_as_the_field_i
     out = StrandDynamics(StrandOperators([[0.0, 0.0]], r), bf, tau=tau).run(np.linspace(0.0, 1.0, 201))
     m = out[-1]["m_if"][0]
     assert m[1] / (np.pi * r * r) == pytest.approx(-2 * tau / MU0 * rate, rel=1.5e-3) and abs(m[0]) < 1e-12 * abs(m[1])
+
+
+def test_an_applied_field_is_refused_beside_a_yoke():
+    """DECISIONS D79. The strand model's yoke answers the strands only, so a source beside it is refused, a function
+    as much as a field object; and a boundary field is refused with iron in the 2D and the 3D model."""
+    from rebco_ai.em3d.iron import Iron3D
+    from rebco_ai.em3d.volume import box_tets
+    from rebco_ai.materials.bh import BHCurve
+
+    ops = StrandOperators([[0.0, 0.0]], 4e-4)
+    with pytest.raises(ValueError, match="the yoke does not see the applied field"):
+        StrandDynamics(ops, lambda t: (np.zeros((1, 2)), np.zeros(1)), tau=0.02, iron=object())
+    fe = Iron3D(*box_tets(np.linspace(-1e-3, 1e-3, 3), np.linspace(-1e-3, 1e-3, 3), np.linspace(2e-3, 4e-3, 3)), BHCurve.linear(100.0))
+    bf = BoundaryField3D(*sphere_surface((0.0, 0.0, 0.0), 0.012, 100), lambda X: np.tile([0.0, 0.0, 1.0], (len(X), 1)))
+    with pytest.raises(ValueError, match="boundary field .* with iron"):
+        Model3D(rect_mesh(np.linspace(-2e-3, 2e-3, 5), np.linspace(-4e-3, 4e-3, 7)), LAW(), sources=[bf], iron=fe)
+    b2 = BoundaryField2D(circle_curve((0.0, 0.0), 4e-3, 16), B=lambda x, y: (0.0 * x, 1.0 + 0.0 * x))
+    with pytest.raises(ValueError, match="boundary field .* with iron"):
+        Model2D([Sheet((-2e-3, 0.0), (2e-3, 0.0), LAW(), group=0, ne=8)], [dict(circuit=0, weight=1.0)], aext=b2, iron=object())
+

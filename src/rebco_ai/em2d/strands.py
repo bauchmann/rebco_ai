@@ -102,8 +102,8 @@ def applied_field(field, xy):
     """The ``source`` of ``StrandDynamics`` from a field object in the plane: anything with ``field(t, x, y)`` (A_z,
     T m) and ``field.B(t, x, y)`` ((Bx, By), T), as ``kernels.tables.FieldTable2D`` and
     ``em2d.boundary.BoundaryField2D`` (Cartesian). xy (N, 2): the strands' points. The field is applied: the strands
-    do not act on it, and a yoke in the loop (``IronCoupling``) does not see it, so with a yoke give the field with
-    the yoke's answer to it in it. With images the field must have the images' symmetry itself."""
+    do not act on it, and a yoke in the loop (``IronCoupling``) would not see it: ``StrandDynamics`` refuses an
+    applied field together with a yoke (0.122.53). With images the field must have the images' symmetry itself."""
     if getattr(field, "metric", "cart") != "cart":
         raise ValueError("the strand model is Cartesian: an applied field in the axisymmetric metric is not its field")
     x, y = np.array(xy[:, 0], float), np.array(xy[:, 1], float)
@@ -639,6 +639,11 @@ class StrandDynamics:
     def __init__(self, ops, source=None, area=None, tau=None, cables=(), pc=None, iron=None, cell_area=None, weights=None, rtol=1e-9,
                  atol_B=1e-13, atol_A=1e-16, max_newton=30, gmres_rtol=1e-11, gmres_m=300, unit=None, drive=None, I_unit=1.0, length=1.0, winding_R=None):  # fmt: skip
         self.ops, self.pc, self.iron = ops, pc, iron
+        if source is not None and iron is not None:
+            # owner, 2026-12-30 (D79): the yoke of the loop answers the strands' currents and moments only, so an applied
+            # field beside it would be a field the yoke does not see
+            raise ValueError("an applied field (source=) with a yoke in the loop (iron=): the yoke does not see the applied field. Make the "
+                             "field's source of strands, or model the strands without the yoke in a field that holds the yoke's answer")  # fmt: skip
         self.source = applied_field(source, ops.xy) if hasattr(source, "B") else source
         self.net = drive if isinstance(drive, Network) else None
         if self.net is not None:  # one unit field, one row of weights and one current per winding of the network

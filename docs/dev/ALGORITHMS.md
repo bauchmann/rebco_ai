@@ -1351,3 +1351,13 @@ segments (the prototype with the midpoint value as the mean of the corners' and 
 **Inside or outside** is the surface's solid angle (3D, van Oosterom and Strackee) or the angle the segments
 subtend (2D), summed in the same loop as the potential: a point outside is refused.
 
+
+### 0.122.53: no applied field beside a yoke that does not see it
+
+`em2d.strands.IronCoupling` eliminates the yoke: it is magnetised by the transport current, the strands' moments and
+the interstrand currents, and by nothing else. A prescribed field (`source=`) entered the strands' equations beside
+it and never reached the yoke, which is wrong by the yoke's whole answer to that field. The combination is refused
+(D79) rather than built: a field that is prescribed inside a yoke is either the field without the yoke, which the
+yoke would have to answer, or the field with it, which it must not answer again, and the model cannot tell. The
+boundary fields of 0.122.52 are refused with iron for the same reason.
+

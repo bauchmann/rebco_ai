@@ -2103,3 +2103,4 @@ prototype through `Model3D`. Evaluation is every triangle against every point (e
 sphere's build included: 0.2 s for ten steps. `BoundaryField2D`: one dense solve of the number of segments.
 Laptop, on battery.
 
+**0.122.53** (refusals of an applied field with a yoke). No solve changes, so no run time does.
