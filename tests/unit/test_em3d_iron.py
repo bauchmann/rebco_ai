@@ -189,7 +189,7 @@ def test_superconducting_strip_next_to_an_iron_block(tmp_path):
     with_iron = m.field_at(r["x"], X, B=field(0.05), iron_state=r["iron"])
     assert abs(with_iron[0, 2] - m.field_at(r["x"], X, B=field(0.05))[0, 2]) > 1e-4
     assert m.stats["iron_passes"] >= 10 and m.nrej == 0
-    # electrodes beside iron are a model since 0.122.51 (``test_em3d_iron_potential.py``); a volume conductor is not
+    # electrodes beside iron are a model since 0.122.51 (``test_em3d_iron_potential.py``), a volume conductor in ``test_em3d_iron_volume.py``
     me = Model3D(strip(), law(), iron=fe, electrodes=[dict(name="a", sheet_nodes=lambda q: q[:, 1] < -6e-3 + 1e-9), dict(name="b", sheet_nodes=lambda q: q[:, 1] > 6e-3 - 1e-9, ground=True)])
     assert me.npsi > 0 and me._iron_psi is not None and m._iron_psi is None
 

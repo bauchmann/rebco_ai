@@ -308,8 +308,8 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 ## What is not built
 
 - A true hybrid magnet of tapes and round strands as one coupled Newton system: the two are coupled one way, the
-  tapes seeing the strands' field (DECISIONS D77). A joint between two windings of a magnet. 3D iron with a volume
-  conductor. (3D iron round windings with terminals or turn-to-turn contacts is built since 0.122.51; KNOWN_ISSUES
+  tapes seeing the strands' field (DECISIONS D77). A joint between two windings of a magnet. (3D iron with a volume
+  conductor is built, without images: `SOURCES_AND_IRON.md`. 3D iron round windings with terminals or turn-to-turn contacts is built since 0.122.51; KNOWN_ISSUES
   says how accurate the iron's part of their voltage is.)
 - A cable whose tapes change places (Roebel, T2, helical) carried along a winding's path; a stack is.
 - The ends of a cos-theta coil, and every 3D shape as ROXIE defines it: ROXIE's own end geometry (its end types,

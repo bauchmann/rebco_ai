@@ -481,9 +481,9 @@ class Model3D:
         self.nc = len(self.circuit_names)
         self.Llump = np.zeros((self.nc, self.nc)) if lumped_inductance is None else np.asarray(lumped_inductance, float).reshape(self.nc, self.nc)
         self._Mcol = None  # Mall on the terminals' unit currents, made when a network first needs it
-        # Iron and permanent magnets (``em3d.iron.Iron3D``): magnetised by the field of the model's currents, of
-        # the sources and of the applied field; its reaction enters the sheets' equations as a flux through
-        # their stream function, like an applied field that is not uniform, and Kc(B). Within a step the two
+        # Iron and permanent magnets (``em3d.iron.Iron3D``): magnetised by the field of the model's currents (the
+        # sheets' and the volume conductor's), of the sources and of the applied field; its reaction enters the
+        # equations as a flux linked with the unknowns, like an applied field that is not uniform, and Kc(B). Within a step the two
         # are iterated (sheets with the iron's flux frozen, iron in the sheets' field) until the flux changes by
         # less than iron_tol of itself.
         self.iron = iron
@@ -491,9 +491,8 @@ class Model3D:
         self._B_iron = None  # the iron's field at the triangles' centroids (T), for Kc(B)
         self.iron_state = None  # the iron's state at the last accepted time of a run
         if iron is not None:
-            if volume is not None:
-                raise NotImplementedError("iron with a volume conductor: the iron's vector potential in the volume's equations and the volume's "
-                                          "field at the iron are not built")  # fmt: skip
+            if volume is not None and self.images.n > 1:
+                raise NotImplementedError("iron with a volume conductor and images: the field of the volume's currents with images is not built")
             self._iron_op = iron.field_operator(mesh.cent, method="auto")  # a tree where the dense one would exceed 8 GB (0.85.0)
             # the sources' field per ampere at the iron's tetrahedra: the iron's flux through a source coil is
             # sum (moment of a tetrahedron) . (that field), by reciprocity
@@ -514,6 +513,13 @@ class Model3D:
                 v = [mesh.p[mesh.t[on, k]] for k in range(3)]
                 pts = np.concatenate([(4.0 * v[k] + v[(k + 1) % 3] + v[(k + 2) % 3]) / 6.0 for k in range(3)])
                 self._iron_psi = (on, pts, [(G_[on].T.tocsr() @ sp.diags(mesh.area[on] / 3.0)).tocsr() for G_ in Gp])
+            # a volume conductor (refused with iron until it was built): its rows take int J_i . A with the iron's vector
+            # potential, by the 8-point rule on every tetrahedron (J_i = curl T + grad psi is constant in it), as
+            # the sources' potential is taken (``src_phi``); and its currents' field is part of the iron's source
+            self._iron_vol = None
+            if volume is not None:
+                Bq, wq = tet3d.tet_rule(2)
+                self._iron_vol = (np.einsum("qa,tac->qtc", Bq, volume.p[volume.t]).reshape(-1, 3), wq, [(Dv[c].T.tocsr() @ sp.diags(volume.vol)).tocsr() for c in range(3)])
         self.Gg_rows = np.repeat(np.arange(mesh.Ne), 3)
         self.kc = np.ones(mesh.Ne)
         self.aux = np.zeros(mesh.Ne)
@@ -884,9 +890,12 @@ class Model3D:
 
     def iron_source(self, x, B=None, source_currents=None):
         """H_s (A/m) at the centroids of the iron's boundary triangles: the field of the sheet currents of the
-        state x, of the sources at the given currents and the uniform applied field B."""
+        state x (and of the volume conductor's currents), of the sources at the given currents and the uniform
+        applied field B."""
         X = self.iron.cen
         Bs = self.field.at_points(self.K(x), X)
+        if self.vol is not None:
+            Bs = Bs + self._volume_field(x, X)
         if source_currents is not None:
             for src, cur in zip(self.sources, np.asarray(source_currents, float), strict=True):
                 Bs = Bs + cur * src.B(X)
@@ -912,7 +921,14 @@ class Model3D:
         on a strip mesh four times as fine (the sheet's quadrature). Only for a sector whose two cut faces
         carry different triangles is A still the magnetisation's (``Iron3D.boundary_potential()`` is False),
         which differs from the boundary elements' by the discretisation of the iron: 2 to 13 % of the iron's
-        flux on the meshes of the tests, 1.05 % between the two feeds of that strip."""
+        flux on the meshes of the tests, 1.05 % between the two feeds of that strip.
+
+        A volume conductor's rows (its edge unknowns, hole currents and psi) take int J_i . A dV with the same
+        potential, J_i = curl T + grad psi constant per tetrahedron and A by the 8-point rule on it. For a
+        current round a ring of tetrahedra inside which a sphere sits, x . flux is the flux of ``field_at``
+        through the current's loops to 3.7e-5, and the iron adds the inductance it adds to the same ring as a
+        sheet to 0.13 % (``tests/unit/test_em3d_iron_volume.py``). Cost: the potential at 8 points of EVERY
+        tetrahedron of the conductor, by direct sums, in every pass of the iron iteration."""
         m = self.mesh
         Bi = self.iron.field_from(self._iron_op, state)
         nodal = np.bincount(m.t.ravel(), weights=np.repeat(np.einsum("ek,ek->e", Bi, m.n) * m.area / 3.0, 3), minlength=m.N)
@@ -925,6 +941,10 @@ class Model3D:
             on, pts, GT = self._iron_psi
             A = self.iron.vector_potential_at(state, pts).reshape(3, len(on), 3).sum(axis=0)
             out = out + sum(GT[c] @ A[:, c] for c in range(3))
+        if self._iron_vol is not None:
+            pts, wq, DT = self._iron_vol
+            A = np.einsum("q,qtc->tc", wq, self.iron.vector_potential_at(state, pts).reshape(len(wq), self.vol.Nt, 3))
+            out = out + sum(DT[c] @ A[:, c] for c in range(3))
         return out, Bi
 
     def iron_flux_sources(self, state):
