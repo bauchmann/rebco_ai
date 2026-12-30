@@ -57,7 +57,8 @@ def _across(t, ref, what):
 class _Curve:
     """A path that is a centre line with a frame. A subclass gives ``_line(n_along)`` -> (q, r, t, b): the turn
     coordinate of the stations along the tape, and there the position, the unit tangent and the unit vector
-    across the tape."""
+    across the tape. It may give a fifth array, the skew: the mesh lines across the tape then run along b + skew t
+    (the generators of a developable strip, ``coils.strip``), the point at w across still w from the line."""
 
     wraps = False  # no turn lies against the next: a winding's turn-to-turn contact has no faces here
 
@@ -68,13 +69,14 @@ class _Curve:
         offset: the sheet this far (m) from the path's line along t x b, with the same stations: one tape of a
         cable of several. info: the turn coordinate of every node (``s``) and triangle (``s_tri``), the length
         along the path's line at every triangle (``length_tri``, m) and in all (``length``)."""
-        q, r, t, b = self._line(n_along)
+        q, r, t, b, *skew = self._line(n_along)
         w = np.linspace(-0.5 * height, 0.5 * height, n_across + 1)
         out, nx = np.cross(t, b), n_across + 1
+        gen = b + skew[0][:, None] * t if skew else b  # the mesh line across the tape, per unit of w
 
         def place(pq):  # ``rect_mesh`` numbers its nodes j * nx + i, j along and i across
             j = np.repeat(np.arange(len(q)), nx)
-            return r[j] + offset * out[j] + pq[:, :1] * b[j]
+            return r[j] + offset * out[j] + pq[:, :1] * gen[j]
 
         reg = None
         if region is not None:
@@ -94,7 +96,7 @@ class _Curve:
         (rad/m about the path). Signs: easy > 0 where the path turns towards the sheet's normal n = b x t, hard > 0
         where it turns towards the width b, twist > 0 where the width turns right-handed about the direction
         (towards t x b). By differences of the frame between stations, so to second order in their distance."""
-        _, r, t, b = self._line(n_along)
+        _, r, t, b, *_ = self._line(n_along)
         n = np.cross(b, t)
         ds = np.linalg.norm(np.diff(r, axis=0), axis=1)[:, None]
         k, bm, nm = np.diff(t, axis=0) / ds, 0.5 * (b[:-1] + b[1:]), 0.5 * (n[:-1] + n[1:])
@@ -189,27 +191,43 @@ class Spline(_Open):
 
     @staticmethod
     def _bezier(p, u, d=0):
-        """The Bezier curve of the control points p at the parameters u (d = 0), or its derivative by u (d = 1)."""
-        if d:
+        """The Bezier curve of the control points p at the parameters u (d = 0), or its d-th derivative by u."""
+        for _ in range(d):
+            if len(p) == 1:
+                return np.zeros((len(u), p.shape[1]))
             p = (len(p) - 1) * np.diff(p, axis=0)
         n = len(p) - 1
         B = np.stack([comb(n, k) * u**k * (1.0 - u) ** (n - k) for k in range(n + 1)], axis=1)
         return B @ p
 
-    def _at(self, L):
-        """Position and unit tangent at the lengths L along the spline."""
+    def _param(self, L):
+        """(segment, parameter in it) at the lengths L along the spline."""
         k = np.clip(np.searchsorted(self._L0, L, side="right") - 1, 0, len(self.segments) - 1)
-        r, t = np.empty((len(L), 3)), np.empty((len(L), 3))
+        u = np.empty(len(L))
         for j, p in enumerate(self.segments):
             on = k == j
             if on.any():
-                u = np.interp(L[on] - self._L0[j], self._len[j], self._u)
+                uj = np.interp(L[on] - self._L0[j], self._len[j], self._u)
                 for _ in range(2):  # Newton on the table's interpolation: the distances equal to the table's second order
-                    S = np.interp(u, self._u, self._len[j])
-                    v = np.linalg.norm(self._bezier(p, u, 1), axis=1)
-                    u = np.clip(u - (S - (L[on] - self._L0[j])) / np.where(v > 0.0, v, 1.0), 0.0, 1.0)
-                r[on], t[on] = self._bezier(p, u), _unit(self._bezier(p, u, 1))
-        return r, t
+                    S = np.interp(uj, self._u, self._len[j])
+                    v = np.linalg.norm(self._bezier(p, uj, 1), axis=1)
+                    uj = np.clip(uj - (S - (L[on] - self._L0[j])) / np.where(v > 0.0, v, 1.0), 0.0, 1.0)
+                u[on] = uj
+        return k, u
+
+    def _derivative(self, k, u, d):
+        """The d-th derivative by the segment's parameter at (segment, parameter)."""
+        out = np.empty((len(u), 3))
+        for j, p in enumerate(self.segments):
+            on = k == j
+            if on.any():
+                out[on] = self._bezier(p, u[on], d)
+        return out
+
+    def _at(self, L):
+        """Position and unit tangent at the lengths L along the spline."""
+        k, u = self._param(L)
+        return self._derivative(k, u, 0), _unit(self._derivative(k, u, 1))
 
     def _line(self, n_along):
         n = int(n_along)
