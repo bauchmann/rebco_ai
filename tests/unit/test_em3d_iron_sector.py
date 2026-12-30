@@ -70,8 +70,9 @@ FIELDS["quadrupole_z"] = lambda Y: np.column_stack([Y[:, 1] * Y[:, 2], Y[:, 0] *
 @pytest.mark.parametrize("steel", ["linear", "saturating"])
 def test_one_sector_against_the_whole_body(case, steel):
     """One sector with the same triangles on its two cut faces against the whole body: the reaction field in the
-    air, the reduced potential and the vector potential of the magnetisation to 1e-9 (measured 1e-12 to 1e-11),
-    linear and far into saturation, in the same number of Newton iterations; the potential in the iron of every
+    air, the reduced potential and the vector potential (the boundary elements', whose charge solve ties the two
+    cut faces face to face; and the magnetisation's) to 1e-9 (measured 1e-12 to 1e-11), linear and far into
+    saturation, in the same number of Newton iterations; the potential in the iron of every
     copy up to the constant that a periodic body leaves free."""
     images, field, r, z, nphi = CASES[case]
     n = sum(1 for R, _, _ in images if R[2, 2] > 0)
@@ -89,8 +90,10 @@ def test_one_sector_against_the_whole_body(case, steel):
     Bp, Bw = part.field_at(sp_, X), whole.field_at(sw, X)
     assert np.abs(Bp - Bw).max() < 1e-9 * np.abs(Bw).max()
     assert np.abs(part.potential_at(sp_, X) - whole.potential_at(sw, X)).max() < 1e-9 * np.abs(whole.potential_at(sw, X)).max()
-    Ap, Aw = part.vector_potential_at(sp_, 3 * X), whole.vector_potential_at(sw, 3 * X)
-    assert np.abs(Ap - Aw).max() < 1e-9 * np.abs(Aw).max()
+    assert part.boundary_potential() and whole.boundary_potential()
+    for source in ("boundary", "magnetisation"):
+        Ap, Aw = part.vector_potential_at(sp_, 3 * X, source=source), whole.vector_potential_at(sw, 3 * X, source=source)
+        assert np.abs(Ap - Aw).max() < 1e-9 * np.abs(Aw).max()
     odd = any(sg < 0 for _, _, sg in images)
     const = np.mean([sw.psi[nodes] - sg * sp_.psi for sg, nodes in copies])  # the whole body's own free constant
     for sg, nodes in copies:
@@ -179,8 +182,14 @@ def test_cut_faces_with_different_meshes(mesh):
     assert tie["nodes"][0] <= tie["nodes"][1]
     on_first = np.abs(part.p[tie["master"]][:, 1]).max() < 1e-12  # the first face is the plane y = 0
     assert on_first == (mesh != "a node more on the first face")
-    Bq, Br = part.field_at(part.solve(Hq), X), ref.field_at(ref.solve(Hq), X)
+    sq = part.solve(Hq)
+    Bq, Br = part.field_at(sq, X), ref.field_at(ref.solve(Hq), X)
     apart = np.abs(Bq - Br).max() / np.abs(Br).max()
+    # the boundary elements' vector potential needs the same triangles on both cut faces: here the magnetisation's
+    assert ref.boundary_potential() and not part.boundary_potential()
+    np.testing.assert_array_equal(part.vector_potential_at(sq, 3 * X), part.vector_potential_at(sq, 3 * X, source="magnetisation"))
+    with pytest.raises(NotImplementedError, match="same triangles"):
+        part.vector_potential_at(sq, 3 * X, source="boundary")
     assert apart < (1e-2 if "moved" in mesh else 1e-9)
     if "moved" in mesh:
         fine = [np.linspace(v[0], v[-1], 2 * len(v) - 1) for v in QUARTER]

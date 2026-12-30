@@ -40,7 +40,7 @@ triangles (``em3d.mortar``'s clipping). The master a is the face with the fewer 
 unknowns: all nodal values are T a with T = [I; s P], and the equations are T^T (...). The flux through the cut
 needs no equation (the natural condition). Nodes on the axis are their own image: held at zero where s = -1,
 free and in both faces where s = +1 (they stay unknowns, and enter the projection of the others as data).
-The boundary elements, the field operators and the magnetisation's vector potential take rotated images as they
+The boundary elements, the field operators and the vector potentials take rotated images as they
 took mirrors. The source's surface potential u has the same parity: on the rim of b it is s times the value on
 the rim of a, carried over by linear interpolation along the rim (u is the source's own trace, fitted by least
 squares; it is not an unknown of the iron). A piece of iron that does not reach the sector's edge has no cut
@@ -182,6 +182,23 @@ def _tet_A(X, C, mom, F, Mn, reach2):
                     ax += Mn[j, k, 0] * s_
                     ay += Mn[j, k, 1] * s_
                     az += Mn[j, k, 2] * s_
+        out[i, 0], out[i, 1], out[i, 2] = 1e-7 * ax, 1e-7 * ay, 1e-7 * az
+    return out
+
+
+@nb.njit(parallel=True, cache=True)
+def _tri_A(X, V, K):
+    """Vector potential (T m) at the points X of the uniform surface currents K (m, 3) in A/m on the triangles
+    V (m, 3, 3): mu0 / (4 pi) sum K int dS / |x - y|, exact."""
+    n, m = len(X), len(V)
+    out = np.zeros((n, 3))
+    for i in nb.prange(n):
+        ax = ay = az = 0.0
+        for j in range(m):
+            s_ = _tri_pot(X[i, 0], X[i, 1], X[i, 2], V[j])
+            ax += K[j, 0] * s_
+            ay += K[j, 1] * s_
+            az += K[j, 2] * s_
         out[i, 0], out[i, 1], out[i, 2] = 1e-7 * ax, 1e-7 * ay, 1e-7 * az
     return out
 
@@ -1062,21 +1079,67 @@ class Iron3D:
         magnetisation (in a magnet it includes the remanence)."""
         return self.B_iron(state) / MU0 - self.H_iron(state)
 
-    def vector_potential_at(self, state, X, near=None):
-        """A (n, 3) in T m of the iron's reaction at points X in the air, from its magnetisation, which is
-        uniform in a tetrahedron (Coulomb gauge). A tetrahedron further from a point than ``near`` times its
-        longest edge is the dipole of its moment at its centroid; a nearer one is taken exactly, as the
-        surface current M x n on its four faces. near: None for ``self.A_near`` (4: within 1e-3 of all
-        tetrahedra taken exactly, measured in ``tests/unit/test_em3d_iron_potential.py``), 0 for dipoles
-        everywhere (what this was before 0.122.51: right for the edges of sheets far from the iron, 1 to 4 %
-        off at half an element from it and 7 to 16 % at 0.15 of one).
+    def vector_potential_at(self, state, X, near=None, source=None):
+        """A (n, 3) in T m of the iron's reaction at points X in the air (Coulomb gauge).
 
-        This is the potential of the MAGNETISATION, M = B / mu0 - H per tetrahedron, not of the boundary
-        elements that ``field_at`` uses: its circulation differs from the flux of that field by the
-        discretisation of the iron (2 to 13 % on the blocks of the tests, falling with the element size)."""
+        source="boundary" (the default wherever it is built): the potential of the BOUNDARY ELEMENTS' field, the
+        one ``field_at`` gives. In the air that field is -mu0 grad (D[phi] - S[q]), and each part is the field
+        of currents that are known exactly from the state:
+
+            D[phi], phi = psi + u linear on a boundary triangle: a magnetic shell of strength phi on Gamma,
+                which is the surface current K = grad_s phi x n, constant per triangle (n out of the iron);
+                on the closed surface the currents along the triangles' edges cancel. No solve.
+            -S[q]: the field of the magnetic surface charge -q. It is the field of ANY magnetisation in the
+                iron without divergence and with M . n = -q on Gamma. One that is constant per tetrahedron
+                with a continuous normal component is M = grad w, w the Crouzeix-Raviart solution (one value
+                per face) of int grad w . grad v = -int_Gamma q v: its rows ARE the continuity of M . n across
+                the inner faces and M . n = -q on Gamma. A sparse symmetric system on the faces, factorised
+                once (``_charge_setup``); its potential is that of tetrahedra with a uniform magnetisation,
+                the same sum as for source="magnetisation", with the same ``near``.
+
+        Its circulation round a loop is the flux of the boundary elements' field through it, to the accuracy
+        with which THAT is evaluated: measured under a saturating block of 3456 tetrahedra with every
+        tetrahedron taken exactly, 1.2e-7 of the flux 2 mm under it, and 0.4 mm under it 6e-8 against the field
+        with each boundary triangle split in 16 (2.7e-6 against ``field_at`` as it is, and 1.7 % on 432
+        tetrahedra, where the double layer's 7-point rule is off a fifth of an element from the surface);
+        2e-4 with the default ``near`` (``tests/unit/test_em3d_iron_potential.py``). A body's charge must add up to zero (div B = 0);
+        what the solve leaves (1e-11 of int |q| on those blocks) is taken off uniformly over the body's surface.
+        Images: the mirrored and turned shells and tetrahedra, with phi(g x) = s phi(x) and M(g x) = s R M(x).
+        Where Gamma ends on a mirror plane the shell's rim current cancels against the image's (s = +1: phi
+        is the same on both sides) or vanishes (s = -1: phi = 0 there), and w takes the plane's condition (free,
+        or zero on the faces in an odd plane). On a sector's cut faces w is tied as psi is, face to face.
+        Magnets and several bodies need nothing of their own. NOT built for a sector whose two cut faces carry
+        different triangles (the shell's rims would not cancel, and w would need a projection): there
+        ``boundary_potential()`` is False, the default is source="magnetisation", and "boundary" is refused.
+
+        source="magnetisation": the potential of M = B / mu0 - H per tetrahedron (0.122.51; the only one before the boundary source).
+        Its circulation differs from the flux of ``field_at`` by the discretisation of the iron: +12.9 %
+        with 432 tetrahedra, +3.8 % with 3456, +2.2 % with 11 664 on the blocks of the tests, because
+        M = (mu_r - 1) H multiplies the iron's small, first-order H.
+
+        A tetrahedron further from a point than ``near`` times its longest edge is the dipole of its moment at
+        its centroid; a nearer one is taken exactly, as the surface current M x n on its four faces. near:
+        None for ``self.A_near`` (4), 0 for dipoles everywhere, large for none."""
         X = np.ascontiguousarray(X, float).reshape(-1, 3)
         near = self.A_near if near is None else float(near)
-        M = self.magnetisation(state)
+        if source is None:
+            source = "boundary" if self.boundary_potential() else "magnetisation"
+        if source not in ("boundary", "magnetisation"):
+            raise ValueError(f"source is 'boundary' or 'magnetisation', not {source!r}")
+        if source == "magnetisation":
+            return self._tets_A(self.magnetisation(state), X, near)
+        if not self.boundary_potential():
+            raise NotImplementedError("the boundary elements' vector potential is not built for a sector whose two cut faces do not carry the same "
+                                      "triangles: source='magnetisation'")  # fmt: skip
+        out = self._tets_A(self.charge_magnetisation(state.q), X, near)
+        phiG = state.psi[self.bnodes] + state.u
+        g = np.einsum("tjk,tj->tk", self._Gs, phiG[self.tnode])  # grad_s phi per boundary triangle
+        for R, t_, sg in self.images:  # the image of the shell: phi(g x) = s phi(x), with the image of the outward normal
+            out += _tri_A(X, np.ascontiguousarray(self.V @ R.T + t_), np.ascontiguousarray(sg * np.cross(g @ R.T, self.n @ R.T)))
+        return out
+
+    def _tets_A(self, M, X, near):
+        """The vector potential at X of the magnetisation M (m, 3), uniform per tetrahedron, and of its images."""
         mom = M * self.vol[:, None]
         out = np.zeros_like(X)
         for R, t_, sg in self.images:  # the magnetisation of the image: M(g x) = s R M(x), as H
@@ -1092,6 +1155,87 @@ class Iron3D:
                           np.ascontiguousarray(np.cross(Mi[:, None, :], nrm)), (near * edge) ** 2)  # fmt: skip
         return out
 
+    def _charge_setup(self):
+        """What ``charge_magnetisation`` needs, geometry only, built at its first call: the faces of the
+        tetrahedra, the Crouzeix-Raviart stiffness on them (the shape function of the face opposite the vertex k
+        is 1 - 3 lambda_k) and its factorisation. Faces in an odd mirror plane are held at zero. On a sector's
+        cut faces w has the parity of psi, w(g x) = s w(x): a face of b is the face of a it is the image of,
+        times s, which makes M . n continuous from the sector into its image. That needs the same triangles on
+        both cut faces; where they differ ``_charge`` is False and the boundary source is not offered. A piece
+        of iron (tetrahedra joined through faces and ties) without a held face and without an odd tie has a
+        free constant and is pinned at one face."""
+        tet, scale = self.tet, float(np.ptp(self.p, axis=0).max())
+        f = np.sort(np.concatenate([tet[:, self._TET_FACES[k]] for k in range(4)] + [self.tri]), axis=1)
+        uniq, inv, cnt = np.unique(f, axis=0, return_inverse=True, return_counts=True)
+        inv = inv.ravel()
+        nf, m = len(uniq), len(tet)
+        tf = np.ascontiguousarray(inv[: 4 * m].reshape(4, m).T)  # (m, 4): the face opposite each vertex
+        gam = inv[4 * m :]  # the faces that are Gamma's triangles
+        Ke = 9.0 * np.einsum("t,tik,tjk->tij", self.vol, self.gradN, self.gradN)
+        K = sp.csr_matrix((Ke.ravel(), (np.repeat(tf, 4, axis=1).ravel(), np.tile(tf, (1, 4)).ravel())), shape=(nf, nf))
+        outer = cnt == 1  # with Gamma's own rows appended its faces count 2, as the inner ones: 1 is a face in a plane or on a cut
+        zero = np.zeros(nf, bool)
+        for R, t_, sg in self.images[1:]:
+            if sg < 0:
+                fixed = np.linalg.norm(self.p @ R.T + t_ - self.p, axis=1) < 1e-9 * scale
+                zero |= outer & fixed[uniq].all(axis=1)
+        rep, sgn, slave = np.arange(nf), np.ones(nf), np.zeros(nf, bool)
+        cand = np.nonzero(outer & ~zero)[0]
+        cen = self.p[uniq[cand]].mean(axis=1)
+        for tie in self.ties:
+            if not np.all(np.isin(np.abs(np.asarray(tie["sP"])), [0.0, 1.0])):
+                self._charge = False
+                return
+            on_a = cand[np.isin(uniq[cand], tie["master"]).all(axis=1)]
+            d, j = cKDTree(cen).query(self.p[uniq[on_a]].mean(axis=1) @ tie["R"].T + tie["t"])
+            ok = (d < 1e-9 * scale) & (cand[j] != on_a)
+            fa, fb = on_a[ok], cand[j[ok]]
+            if len(fa) != tie["triangles"][0] or len(fa) != tie["triangles"][1] or slave[fb].any() or slave[fa].any():
+                self._charge = False
+                return
+            rep[fb], sgn[fb], slave[fb] = fa, tie["s"], True
+        T = sp.csr_matrix((sgn, (np.arange(nf), rep)), shape=(nf, nf))
+        Kt = (T.T @ K @ T).tocsr()
+        ncomp, lab = connected_components(Kt, directed=False)
+        floating = np.ones(ncomp, bool)
+        floating[lab[zero]] = False
+        floating[lab[slave]] = False  # a slave's own column is empty: a component by itself, no unknown
+        floating[lab[rep[slave & (sgn < 0)]]] = False
+        pin = zero | slave
+        for k in np.nonzero(floating)[0]:
+            pin[np.nonzero(lab == k)[0][0]] = True
+        free = np.nonzero(~pin)[0]
+        Kf = Kt[free][:, free].tocsc()
+        self._charge = dict(tf=tf, gam=gam, nf=nf, free=free, lab=lab[gam], floating=floating, T=T, lu=factorize(Kf, lambda: splu(Kf), spd=True, cholmod=True))
+
+    def boundary_potential(self):
+        """Whether ``vector_potential_at`` has its boundary source: always, but for a sector whose two cut faces
+        do not carry the same triangles."""
+        if self._charge is None:
+            self._charge_setup()
+        return self._charge is not False
+
+    def charge_magnetisation(self, q):
+        """M (m, 3) in A/m per tetrahedron: a magnetisation without divergence, its normal component continuous
+        from one tetrahedron to the next and M . n = -q on the boundary triangles, so that its field in the air
+        is exactly that of the boundary elements' single layer, -mu0 grad (-S[q]) (``vector_potential_at``).
+        It is not the iron's magnetisation (``magnetisation``), and means nothing inside the iron."""
+        if not self.boundary_potential():
+            raise NotImplementedError("not built for a sector whose two cut faces do not carry the same triangles")
+        c = self._charge
+        load = -np.asarray(q, float) * self.area
+        for k in np.nonzero(c["floating"])[0]:  # a body without a face in an odd plane: its charge adds up to zero
+            on = c["lab"] == k
+            if on.any():
+                load[on] -= load[on].sum() * self.area[on] / self.area[on].sum()
+        rhs = np.zeros(c["nf"])
+        rhs[c["gam"]] = load
+        w = np.zeros(c["nf"])
+        w[c["free"]] = c["lu"].solve((c["T"].T @ rhs)[c["free"]])
+        w = c["T"] @ w
+        return -3.0 * np.einsum("tk,tkc->tc", w[c["tf"]], self.gradN)
+
+    _charge = None
     _TET_FACES = np.array([[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]])
     _TET_EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
     A_near = 4.0

@@ -112,10 +112,15 @@ def ring_and_sphere(mur, n_shells=6, **kw):
 def test_ring_round_a_sphere_gains_the_inductance_of_the_series():
     """The sphere answers every multipole l of the ring's field with (mu_r - 1) l / (mu_r l + l + 1) of it, which
     adds mu0 pi a sum_k beta_l c_k (l + 1) (R / a)^(2l + 1) int_0^1 P_l to the inductance of a loop of radius a
-    (l = 2k + 1, c_k = binom(-1/2, k)): 18.5 nH on 67.8 nH here. The model: -1.6 % (the polyhedron's volume).
+    (l = 2k + 1, c_k = binom(-1/2, k)): 18.5 nH on 67.8 nH here. The model: -0.59 % (the polyhedron's volume;
+    -2.66 % with 4 shells, +0.05 % with 8. With the magnetisation's potential along the ring, as before the
+    boundary elements' was built: -3.39 %, -0.93 %, -0.16 %).
     The iron's flux through the HOLE is the line integral of its vector potential along the ring; the flux
     through the ring's own surface alone gave -1.3 nH: an iron core that LOWERED the inductance.
-    A sphere of mu_r = 1 adds nothing (-0.02 %: the discrete traces of the source are not exactly compatible)."""
+    A sphere of mu_r = 1 adds +0.082 % of the ring's own inductance: the discrete traces of the source are not
+    exactly compatible, so the boundary elements have a small field of their own there, whose flux through a
+    hemisphere on the ring is 0.079 %. The potential now reports it; the magnetisation's, which is zero at
+    mu_r = 1, did not (-0.017 % then, from the ring's own surface alone). Tolerance 0.1 %."""
     a, Rs = 0.015, 0.01
     m, fe = ring_and_sphere(1000.0)
     e = np.ones(1)

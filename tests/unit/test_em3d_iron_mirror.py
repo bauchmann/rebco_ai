@@ -40,8 +40,9 @@ CASES = {  # the planes, the signs, the part of a brick of 40 x 30 x 20 mm, a un
 @pytest.mark.parametrize("steel", ["linear", "saturating"])
 def test_part_of_a_brick_against_the_whole_brick(case, steel):
     """A brick in a uniform source field, meshed as a half, a quarter or an eighth with mirror images, against the
-    whole brick: the reaction field in the air, the reduced potential and the vector potential of the
-    magnetisation to 1e-9 (measured 1e-12), linear and far into saturation; the potential in the iron up to the
+    whole brick: the reaction field in the air, the reduced potential and the vector potential (the boundary
+    elements', with its shell ending on the planes and its charge solve held on the odd ones; and the
+    magnetisation's) to 1e-9 (measured 1e-12), linear and far into saturation; the potential in the iron up to the
     constant that the whole body leaves free and an odd plane fixes."""
     planes, signs, grid, Hdir = CASES[case]
     images = mirror_images(planes, signs=signs)
@@ -59,8 +60,9 @@ def test_part_of_a_brick_against_the_whole_brick(case, steel):
     Bp, Bw = part.field_at(sp_, X), whole.field_at(sw, X)
     assert np.abs(Bp - Bw).max() < 1e-9 * np.abs(Bw).max()
     assert np.abs(part.potential_at(sp_, X) - whole.potential_at(sw, X)).max() < 1e-9 * np.abs(whole.potential_at(sw, X)).max()
-    Ap, Aw = part.vector_potential_at(sp_, 3 * X[:3]), whole.vector_potential_at(sw, 3 * X[:3])
-    assert np.abs(Ap - Aw).max() < 1e-9 * np.abs(Aw).max()
+    for source in ("boundary", "magnetisation"):
+        Ap, Aw = part.vector_potential_at(sp_, 3 * X[:3], source=source), whole.vector_potential_at(sw, 3 * X[:3], source=source)
+        assert np.abs(Ap - Aw).max() < 1e-9 * np.abs(Aw).max()
     const = sw.psi[copies[0][1][part.held[0]]] if len(part.held) else np.mean([sw.psi[nodes] - sg * sp_.psi for sg, nodes in copies])
     for sg, nodes in copies:
         assert np.abs(sw.psi[nodes] - const - sg * sp_.psi).max() < 1e-8 * np.abs(sp_.psi).max()
