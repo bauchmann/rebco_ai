@@ -60,7 +60,7 @@ METIS (Apache-2.0). All compatible with GPL-3.0-or-later. Without it the code us
 Linked, not copied: an optional dependency (`pip install rebco_ai[roxie]`), CERN's MIT-licensed parser of ROXIE's file
 formats. ROXIE itself is CERN's and licensed separately. One part of it is in this repository, adapted: `src/rebco_ai/coils/cos_theta.py` is ROXIE's coil-end routine
 `coil_` (file `plancton.c`, Copyright CERN) written again in Python, and `tests/unit/data/roxie_coil_end_reference.json` holds that routine's results
-for invented blocks (DECISIONS D81: on the owner's instruction; its publication under this repository's licence is the owner's decision). The values in
+for invented blocks (DECISIONS D81: on the owner's instruction, and published under this repository's licence with the owner's agreement of 2026-12-30). The values in
 `tests/unit/test_coils_cross_section.py`, `tests/unit/test_roxie_iron.py` and `tests/unit/data/roxie/*_roxie.txt` are results of ROXIE 26.1 run by
 us on invented magnets.
 

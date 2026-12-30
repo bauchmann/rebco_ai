@@ -1566,9 +1566,11 @@ check the owner asked for found that ROXIE's end alone is NOT the 2D block for a
 and that ROXIE replaces the first section by the 2D corners for that reason; the package does the same
 (`cos_theta_block_end`), so the straight part is the 2D block.
 
-**Open, the owner's to decide: the licence.** `THIRD_PARTY.md` said until now that nothing of ROXIE is in this
-repository. This file is an adaptation of ROXIE's source (Copyright CERN, licensed separately), and the test data
-are results of ROXIE's routine. The repository is GPL-3.0-or-later, Copyright CERN, and its master is mirrored to a
-public GitHub project. Until the owner says that ROXIE's coil-end routine may be published under this licence, the
-release that contains it is not pushed.
+**The licence, decided by the owner (2026-12-30).** `THIRD_PARTY.md` said until this release that nothing of ROXIE
+is in this repository. This file is an adaptation of ROXIE's source (Copyright CERN, licensed separately), and the
+test data are results of ROXIE's routine. The repository is GPL-3.0-or-later, Copyright CERN, and its master is
+mirrored to a public GitHub project. Asked whether the adapted coil-end routine and its test tables may be
+published under GPL-3.0-or-later in this repository and its public mirror, the owner answered: "Yes, release it".
+The release was held on a local branch until that answer. The answer covers this routine and these tables; any
+further part of ROXIE's source is asked for again.
 
