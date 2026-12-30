@@ -101,9 +101,10 @@ heated = hot.run_circuit(supply, 2.0, dt0=0.1, record=[2.0], scheme="euler", the
 - **`inside`** is the same between the lines of one turn, a stack of tapes; it has no default thickness.
 - **`edges`** is what lies between two turns that meet at their narrow edges, a turn and the one beside it in the
   next layer: a thermal law (as thick as the two turns' edge insulation, `CableEnvelope(..., ins_width)`),
-  `(thickness, law)`, or `dict(h=, gap=)`. A line of sheet ends in one node at the edge, so this is a lumped
-  conductance between the ends of the lines that meet, over the bare thickness they share. The layer's own heat
-  capacity is not counted.
+  `(thickness, law)`, or `dict(h=, gap=)`. A line of sheet ends in one node at the edge, so this is lumped:
+  between the ends of the lines that meet, over the bare thickness they share. A law is one element of the layer
+  through its thickness: its conductance, and its heat capacity, half at each end (since 0.122.47; in 0.122.46 the
+  conductance alone). `dict(h=, gap=)` is a conductance and no capacity.
 - **Which turns are neighbours** is found from the geometry: `facing_turns(model)` lists those across broad faces,
   `edge_turns(model, gap)` those edge to edge.
 - `heated[-1]["T"]` is the temperature per element; the heat of the turn-to-turn contacts is part of the source.

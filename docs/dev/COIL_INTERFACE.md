@@ -141,9 +141,10 @@ and tested difference).
    `CrossSection.heat(model, T0, between=, inside=, shells=)` gives `quench.sheets2d.Conduction` on the model's own
    lines (`Conduction.on_model`), with the turns that face each other across their broad faces found from the
    geometry (`facing_turns`). The two hand-built conduction cases of `tests/unit/test_em2d_quench.py` come out to
-   round-off. Heat across the narrow edges (from a layer to the next): **`heat(edges=)`, 0.122.46**, a lumped
-   conductance (`thermal.Links`) between the end nodes of the lines that meet, over the bare thickness they share;
-   the edge layer's heat capacity is not in it.
+   round-off. Heat across the narrow edges (from a layer to the next): **`heat(edges=)`, 0.122.46**, lumped
+   between the end nodes of the lines that meet, over the bare thickness they share: a layer is one line element
+   through its thickness (`thermal.Block` "edges": conductance and, since 0.122.47, its heat capacity, half at each
+   end), a conductance per area a `thermal.Links`.
 5. `winding.cross_section(plane)`, and `Magnet` for several coils and for 3D iron. **The first is done in
    0.122.41**, without an argument: each path says which plane is its own (`path.section`: r-z for a pancake, the
    plane through the straights for a racetrack, with the return legs as images), and paths that do not share one

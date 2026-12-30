@@ -141,10 +141,13 @@ class CrossSection:
             next layer). A thermal law: a layer of it as thick as the two turns' edge insulation
             (``CableEnvelope.ins_width``); (thickness in m, law); or dict(h=, gap=) with h in W/(m^2 K), a number or
             a callable of T, and gap the largest distance between the edges that counts. None: none.
-            Each line of sheet ends in one node at the edge, so this is a lumped conductance from the end of a
-            line to the ends of the lines it meets, k / thickness times the part of their bare thickness that
-            overlaps (times 2 pi r in r-z): ``thermal.Links`` named "edges". The layer's own heat capacity is
-            not in it. Which turns meet is found from the geometry (``edge_turns``).
+            Each line of sheet ends in one node at the edge, so this is lumped: from the end of a line to the
+            ends of the lines it meets, over the part of their bare thickness that overlaps (times 2 pi r in r-z).
+            A layer (a law, or (thickness, law)) is one element of it through its thickness, a block named
+            "edges": the conductance k(T) / thickness, and the layer's heat capacity, half at each of the two
+            ends, so that the heat book counts what the layer stores (0.122.47; before, a conductance alone).
+            dict(h=, gap=) is a conductance and nothing else, ``thermal.Links`` named "edges": it names no
+            material whose capacity could be taken. Which turns meet is found from the geometry (``edge_turns``).
         shells: {block: (thermal law, thickness in m of ONE tape)} where the conductors do not bring their layup
             (``Tape(law, layup)`` does, D70). A line that stands for several tapes has their thickness.
         Further keywords go to ``Conduction.on_model``: cooling and other bodies (``robin``, ``links``,
@@ -176,8 +179,10 @@ class CrossSection:
                 pairs.append((a, b, _layer(between, ins, f"turns {k + 1}-{q + 1}", 1.5 * d0)))
         if edges is not None:
             given = kw.pop("links", ())
-            link = self._edge_links(model, edges)
+            link, layer = self._edge_links(model, edges)
             kw["links"] = (lambda p, blocks: [*(given(p, blocks) if callable(given) else given), link]) if link is not None else given
+            if layer is not None:
+                kw["extra_blocks"] = [*kw.get("extra_blocks", ()), layer]
         return Conduction.on_model(model, sheet_shells, T0=T0, pairs=pairs, **kw)
 
     def edge_turns(self, model, gap, reach=1.5):
@@ -213,9 +218,12 @@ class CrossSection:
         return out
 
     def _edge_links(self, model, edges):
-        """The lumped conductances across the narrow edges as ``thermal.Links``, or None where no turns meet."""
+        """What crosses the narrow edges, (links, block): of a conductance per area the ``thermal.Links``; of a
+        layer a ``thermal.Block`` of one line element per pair of ends, as long as the layer is thick and as wide
+        as the two lines overlap, which conducts as the link would and holds the layer's heat capacity. (None,
+        None) where no turns meet."""
         from ..quench.sheets2d import Conduction
-        from ..thermal import Links
+        from ..thermal import Block, Links
 
         sec = model.section
         idx, _ = _symmetric_indices(self)
@@ -225,7 +233,7 @@ class CrossSection:
         if isinstance(edges, dict):
             if "h" not in edges or "gap" not in edges:
                 raise ValueError("edges as a dict is dict(h=, gap=): the conductance per area in W/(m^2 K) and the largest distance between two edges that meet")
-            h, gap_of = edges["h"], lambda k, q: float(edges["gap"])
+            law, h, gap_of = None, edges["h"], lambda k, q: float(edges["gap"])
             per_area = (lambda T, t: np.asarray(h(T), float)) if callable(h) else (lambda T, t: np.full(np.shape(T), float(h)))
             thick = lambda k, q: 1.0
         else:
@@ -235,11 +243,12 @@ class CrossSection:
             per_area = lambda T, t: law.k(T) / t
         if any(not thick(k, q) > 0.0 for k in first for q in first if q > k):
             raise ValueError("edges: the turns' envelopes have no edge insulation to take the layer's thickness from: give (thickness in m, thermal law)")
-        ni, nj, area, tk = [], [], [], []
+        ni, nj, area, tk, ov_, rad = [], [], [], [], [], []
         node = lambda k, j, end: Conduction.first_node(model, first[k] + j) + (model.sheets[first[k] + j].ne if end else 0)
         for k, a, q, b, off, sense in self.edge_turns(model, max(gap_of(k, q) for k in first for q in first if q > k)):
             hk, hq = cab[k].half(cab[k].width if a else 0.0), cab[q].half(cab[q].width if b else 0.0)
-            depth = 2.0 * np.pi * float(self.turns[idx[k]].to_global(cab[k].width if a else 0.0, 0.0)[1]) if self.metric == "axi" else 1.0
+            radius = float(self.turns[idx[k]].to_global(cab[k].width if a else 0.0, 0.0)[1]) if self.metric == "axi" else 0.0
+            depth = 2.0 * np.pi * radius if self.metric == "axi" else 1.0
             for i in range(nl[k]):  # line i of k spans [-hk + 2 hk i / n, -hk + 2 hk (i + 1) / n] of k's thickness
                 lo, hi = -hk + 2.0 * hk * i / nl[k], -hk + 2.0 * hk * (i + 1) / nl[k]
                 for j in range(nl[q]):
@@ -250,10 +259,19 @@ class CrossSection:
                         nj.append(node(q, j, b))
                         area.append(ov * depth)
                         tk.append(thick(k, q))
+                        ov_.append(ov)
+                        rad.append(radius)
         if not ni:
-            return None
+            return None, None
         area, tk = np.array(area), np.array(tk)
-        return Links(ni, nj, lambda T: per_area(T, tk) * area, name="edges")
+        if law is None:
+            return Links(ni, nj, lambda T: per_area(T, tk) * area, name="edges"), None
+        # the layer as elements of their own geometry: the two ends are where the lines end, the element is as
+        # long as the layer is thick (in r-z at the edge's radius), whatever the distance of the two nodes
+        coords = np.zeros((len(ni), 2, 2))
+        coords[:, 1, 0] = tk
+        coords[:, :, 1] = np.array(rad)[:, None]
+        return None, Block(np.column_stack([ni, nj]), law, weight=np.array(ov_), name="edges", axisym=self.metric == "axi", coords=coords)
 
     def facing_turns(self, model, reach=1.5):
         """[(turn k, turn q, sheet a, sheet b, d0)]: the pairs of modelled turns that face each other across their
