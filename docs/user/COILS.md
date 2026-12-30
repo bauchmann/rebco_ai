@@ -282,7 +282,7 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
 
 ### Windings in 3D
 
-`Magnet(windings, iron=, images=, circuit=)` with `coils.Winding`s is a `coils.Magnet3D`: one `Model3D` of all of them
+`Magnet(windings, iron=, images=, circuit=, joints=)` with `coils.Winding`s is a `coils.Magnet3D`: one `Model3D` of all of them
 (`magnet.model()`), each winding with its own conductor, contact and terminals, the terminals named "coil: terminal".
 
 - **Prescribed currents**: `model.run(None, ..., electrode_currents=magnet.currents(I))`, `I` a function of time that
@@ -294,8 +294,33 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
   turn-to-turn contacts take it since 0.122.51. Since 0.122.54 the iron's part of their voltage is consistent with its
   flux through screening currents (KNOWN_ISSUES 0.122.54; from 0.122.51 to 0.122.53 it was 2 to 13 % off on coarse
   iron meshes).
-- `magnet.heat(model, T0, between=)` as `Winding.heat`; `magnet.regions_of`, `coil_of_tri`, `path_of_tri`, `s_tri` say
-  what every triangle is.
+- **A joint** between two windings, through which the current of one passes into the other (`joints=`, tested in
+  `test_coils_joints.py`). The joined coils are supplied as one: the first terminal of theirs that is not grounded
+  takes the current, one grounded terminal among them lets it out, so each coil has one terminal only. Two kinds:
+
+  ```python
+  a = Winding(Straight((0, 0, 0), (0.04, 0, 0), terminal=5e-3), tape, terminals=[dict(name="in", end="start", rho=2e-9)])
+  b = Winding(Straight((0.02, 1e-4, 0), (0.06, 1e-4, 0), terminal=5e-3), tape, terminals=[dict(name="out", end="end", rho=2e-9, ground=True)])
+  lap = Magnet(dict(a=a, b=b), joints=[dict(between=("a", "b"), rho=4e-10, gap=1e-4)])     # soldered over the 20 mm they overlap
+  lap.joints[0]["area"]                                                                   # m^2: where they face
+
+  dp = Magnet(dict(lower=lower, upper=upper),                                             # two pancakes side by side
+              joints=[dict(name="mid", between=("lower", "upper"), ends=("inner", "inner"), rho=1e-8)])
+  ```
+
+  `gap=` is a lap joint: wherever a tape of one winding lies face to face with a tape of the other, between half
+  and one and a half times `gap` apart, the current crosses a contact of `rho` (ohm m^2). You place the windings so
+  that they face; nothing is added to connect them, and a joint without faces is refused. Check `joints[k]["area"]`
+  against the area you mean: every pair of tapes of the two windings that face within that window is in the joint.
+  `ends=` is a piece at one potential that touches an end of each winding through a layer of `rho`, over what a
+  terminal covers there; the piece has no resistance of its own and no place in space. It is the model's electrode
+  "joint: name" at no current, and its potential is in `electrode_potential`. It is for ends that cannot face, as
+  the inner turns of a double pancake, which lie side by side. Under `circuit="separate"` or a network the joined
+  coils are one supply named "a+b". Measured against the line model of resistive strips: a lap of two straight
+  tapes to 3e-4 and 4e-4 with 1 mm elements (second order), a lap round one turn of two nested pancakes to 5e-4, a
+  double pancake with a piece to 6e-4 and 8e-4 (48 elements per turn, whose chords are 7e-4 short).
+- `magnet.heat(model, T0, between=)` as `Winding.heat` (a joint exchanges no heat);
+  `magnet.regions_of`, `coil_of_tri`, `path_of_tri`, `s_tri` say what every triangle is.
 
 ## A coil of round strands
 
@@ -307,7 +332,9 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 ## What is not built
 
 - A true hybrid magnet of tapes and round strands as one coupled Newton system: the two are coupled one way, the
-  tapes seeing the strands' field (DECISIONS D77). A joint between two windings of a magnet. 3D iron with a volume
+  tapes seeing the strands' field (DECISIONS D77). A joint that is a body of its own (a copper piece with its resistance and its place, a
+  splice between two cables of several tapes with the current shared among them tape by tape as the joint is made),
+  and a second joint between two coils that are joined already; a lap and a piece at one potential are built. 3D iron with a volume
   conductor. (3D iron round windings with terminals or turn-to-turn contacts is built since 0.122.51; KNOWN_ISSUES
   says how accurate the iron's part of their voltage is.)
 - A cable whose tapes change places (Roebel, T2, helical) carried along a winding's path; a stack is.

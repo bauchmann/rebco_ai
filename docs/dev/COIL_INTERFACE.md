@@ -159,6 +159,16 @@ and tested difference).
    takes contacts and electrodes, their rows with the iron's vector potential (the magnetisation's; since 0.122.54 the boundary elements' own), so a yoke round a
    winding that carries a transport current exists in 3D (accuracy: KNOWN_ISSUES 0.122.51). A volume conductor with
    iron is still refused.
+   **A joint between two windings is built** (branch `todo-coil6`): `Magnet(windings, joints=[dict(between=(a, b),
+   rho=, gap=)])` is a lap joint, a `Model3D` contact between every pair of tapes of the two windings that face
+   each other between 0.5 and 1.5 `gap` apart (the mortar form on the mid-surface, as a winding's turn-to-turn
+   contact); `dict(between=(a, b), rho=, ends=(end, end))` is a piece at one potential over an end of each, an
+   electrode on triangles at no current, as the "mid" terminal of a winding of two paths is (the two models are
+   the same unknowns). Joined coils are one group with one inlet and one ground, and one supply ("a+b") under
+   separate supplies or a network. No connecting geometry is made: a lap needs the windings placed face to face and
+   is refused where they are not (over less than one triangle: two spirals' ends that pass each other overlap in a
+   sliver). Open, for the owner: whether the piece should have a resistance and a body of its own (a volume
+   conductor), and how a second joint between two coils already joined should share the supply's current.
    **Tapes and round strands in one magnet are built one way** (the same release): `Magnet.model(sources=)` is the
    tape coils' `Model2D` with the strand coils as its applied field (`coils.coil.LineSources`: the potential for the
    equations and the yoke, the flux density for Kc(B)). The reverse, the tapes' field in the strand model, needs an

@@ -179,16 +179,21 @@ class Winding(TapeCable):
         innermost of the next (the winding's). Empty where both are insulated."""
         return [c for _, _, c in self._contacts()]
 
+    def end_triangles(self, end, paths=None):
+        """The triangles under a terminal at ``end`` ("inner" or "outer"; "start" or "end") of the paths ``paths``
+        (None: all): the part of the turn coordinate that each path gives a terminal (``terminal_turns``)."""
+        on = np.zeros(len(self.s_tri), bool)
+        for k in range(len(self.paths)) if paths is None else paths:
+            here = self.path_of_tri == k
+            under = getattr(self.paths[k], "terminal_turns", 1)  # of the turn coordinate, at each end
+            on |= here & ((self.s_tri < under) if end in ("inner", "start") else (self.s_tri > self.paths[k].turns - under))
+        return np.nonzero(on)[0]
+
     def electrodes(self):
         """The terminals as ``Model3D(electrodes=)`` takes them."""
         out = []
         for t in self.terminals:
-            on = np.zeros(len(self.s_tri), bool)
-            for k in range(len(self.paths)) if t.get("paths") is None else t["paths"]:
-                here = self.path_of_tri == k
-                under = getattr(self.paths[k], "terminal_turns", 1)  # of the turn coordinate, at each end
-                on |= here & ((self.s_tri < under) if t["end"] in ("inner", "start") else (self.s_tri > self.paths[k].turns - under))
-            el = dict(name=t["name"], sheet_triangles=np.nonzero(on)[0], rho=float(t["rho"]))
+            el = dict(name=t["name"], sheet_triangles=self.end_triangles(t["end"], t.get("paths")), rho=float(t["rho"]))
             if t.get("ground"):
                 el["ground"] = True
             out.append(el)
