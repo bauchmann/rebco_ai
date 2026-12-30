@@ -1497,3 +1497,20 @@ per pair) would have an energy and would change the voltages of existing ladder 
 first segment is mu_r 4775: the magnetisation's potential is 2 to 13 % off at HIGH PERMEABILITY, which is where
 M = (mu_r - 1) H amplifies the error of H most.
 
+
+### 0.122.55: iron with a volume conductor
+
+Two terms were missing, and with the iron's vector potential of 0.122.54 neither is a formulation step. The volume's
+current density J = curl T + grad psi (constant per tetrahedron) joins the sources of H_s at the iron's boundary
+(`Model3D.iron_source`), and the iron's flux in every row of the volume is int J_i . A dV with A averaged over 8
+points of a tetrahedron (`iron_flux`), the rule the source coils use on the volume. The iteration per step and the
+books are unchanged: they act on the whole flux vector.
+
+| check | measured |
+|---|---|
+| ring of tetrahedra round a sphere: x . flux against the flux of `field_at` through caps on the current's loops | -3.7e-5 (3 cells across), +2.2e-3 (one) |
+| the iron's added inductance against the same ring as a sheet | -0.13 % |
+| coupled run against one solve with the iron as a matrix | 2.2e-7 at the default `iron_tol`, 2.1e-11 at 1e-8 |
+| copper plate over a block, iron's share of the ramp loss, volume against sheet | 21.44 % in both |
+| bar through volume electrodes beside a block: the iron's dL dI/dt in the feed potential | 1.2e-4 |
+

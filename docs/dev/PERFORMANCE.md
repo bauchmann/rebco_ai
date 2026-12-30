@@ -2115,3 +2115,5 @@ before, 6.54 s after. The path tests take 1.8 s together. A band of 40 elements 
 
 **0.122.55** (network faults in `run_circuit`; the cases built and not run). No solve changes. The new test files:
 9 tests in 4 s, 8 in 2 s, 9 in 25 s (the slowest 5.3 s), 7 in 4 to 9 s, on the laptop under load.
+Iron with a volume conductor: a copper plate of 480 tetrahedra over a block of 288, 34 passes of the iron iteration,
+2.3 s; the same plate as a sheet 0.23 s. `iron_flux` 51 ms a pass, `iron_source` 5 ms.

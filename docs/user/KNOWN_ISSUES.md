@@ -4,7 +4,20 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.122.55 (two faults of networks in `run_circuit`; the cases built and not run are run)
+## 0.122.55 (two faults of networks in `run_circuit`; the cases built and not run are run; 3D iron with a volume conductor)
+
+- **New: `Model3D(iron=, volume=)`**, 3D iron with a volume conductor (refused until now). The volume's currents
+  magnetise the iron, and the iron's flux reaches the volume's rows as int J . A with the iron's vector potential
+  of 0.122.54.
+  - A copper plate over an iron block in a field ramp, as tetrahedra and as a sheet: the block adds 21.44 % to the
+    ramp's loss in both (ratios 1.214421 and 1.214435). A ring of tetrahedra round a sphere: the iron's added
+    inductance within 0.13 % of the same ring as a sheet, and its flux within 3.7e-5 of the flux of the iron's
+    field through the current's loops.
+  - **Cost:** the iron's potential is summed directly at 8 points of every tetrahedron in every pass of the iron
+    iteration (51 ms a pass for 480 tetrahedra beside a block of 288). The plate runs in 2.3 s as a volume against
+    0.23 s as a sheet. At production size this will dominate; an operator for it is not built.
+  - **Refused:** iron with a volume conductor and images. **Not run:** contacts between sheet and volume with
+    iron, a network, a thermal model, a superconducting sheet beside both, production size.
 
 - **Fixed: wrong currents with an inductor or a capacitor in a `LadderNetwork` continued from a state.**
   `net.z_of(I_T=...)` leaves the network's own unknowns at zero, and the time loop took "z is all zero" as its
@@ -158,7 +171,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   against 0.003 s on the laptop), once per pass of the iron iteration, on three points of every triangle that
   carries psi.
 - **Not run:** contacts or electrodes with iron and images (mirror, sector); with iron and a network on the
-  electrodes; at production size. **Still refused:** iron with a volume conductor.
+  electrodes; at production size. **Still refused:** iron with a volume conductor (built in 0.122.55).
 - **Tapes and strands in one magnet stay coupled one way** (DECISIONS D77): the tapes see the strands' field. An
   applied field on the strand model is made of strands or, since 0.122.52, given on a boundary (D78), not made of tapes; a true hybrid magnet needs
   one coupled Newton system of both, which is not built.
