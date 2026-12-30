@@ -193,7 +193,7 @@ def test_an_elliptic_bore_carries_circular_harmonics():
             alone = CCT((A, B), w, 300, normal={3: B / np.tan(tilt) / 3.0})
             assert np.abs(field(alone, np.column_stack([xy, np.full(4, 0.5 * (z.min() + z.max()))]))[:, 1] - want.real).max() > 0.5 * scale
     # the edge lay's width is the ellipse's normal; equal half axes are the round layer
-    q, r, t, b = CCT((A, B), w, 2, tilt=tilt)._line(48)
+    _, r, t, b = CCT((A, B), w, 2, tilt=tilt)._line(48)
     normal = r * [B / A, A / B, 0.0]
     np.testing.assert_allclose(np.sum(b * normal, axis=1) / np.linalg.norm(normal, axis=1), np.sqrt(1.0 - np.sum(t * normal, axis=1) ** 2 / np.sum(normal**2, axis=1)), atol=1e-12)
     for n in (1, 2, 3, 4):
