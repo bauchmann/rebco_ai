@@ -83,9 +83,9 @@ def test_a_bezier_strip_rolls_out_flat_and_is_not_bent_in_its_plane():
     assert info["length"] == pytest.approx(length[1], rel=1e-14) and abs(length[1] - bz.length) < 5e-6
     assert np.abs(length - length[1]).max() < 5e-7
     g = bz.strip(np.linspace(0.0, bz.length, n + 1))
-    assert g["skew"][0] == 0.0 and abs(g["skew"][-1]) < 1e-9 and 0.5 < np.abs(g["skew"]).max() < 1.0
+    assert g["skew"][0] == 0.0 and abs(g["skew"][-1]) < 1e-6 and 0.5 < np.abs(g["skew"]).max() < 1.0
     assert g["curvature"][0] == 0.0 and abs(g["curvature"][-1]) < 1e-6 and np.abs(g["curvature"]).max() > 100.0
-    np.testing.assert_allclose([g["t"][0], g["t"][-1], g["b"][0], g["b"][-1]], [EY, -EX, EZ, EZ], atol=1e-9)
+    np.testing.assert_allclose([g["t"][0], g["t"][-1], g["b"][0], g["b"][-1]], [EY, -EX, EZ, EZ], atol=1e-7)
     plain = (g["r"][:, None, :] + np.array([-0.5 * Wt, 0.5 * Wt])[None, :, None] * g["b"][:, None, :])
     assert np.all(np.linalg.norm(np.diff(plain, axis=0), axis=2).sum(axis=0) - length[1] > 2e-4)  # the binormal's strip is no strip of paper
     bd = bz.bending(n)

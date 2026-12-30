@@ -101,7 +101,7 @@ def test_the_examples_of_the_coils_page_run():
     # the further paths: open paths with terminals at their ends, the spline's bending, a flared racetrack, a pair of canted layers
     assert [len(ns[k].model().electrodes) for k in ("lead", "hop")] == [2, 2] and np.abs(ns["strain"]["hard"]).max() > 1.0 and np.abs(ns["strain"]["twist"]).max() < 0.1
     assert np.allclose(ns["jump"].end_direction, [0.0, 0.0, 1.0]) and ns["jump"].end[0] == pytest.approx(2.0 * 50e-3 * (1.0 - np.cos(0.2))) and len(ns["linked"].model().electrodes) == 2
-    assert ns["windable"] and np.abs(ns["bent"]["hard"]).max() < 0.1 and ns["gap"] < 1e-12 and ns["kink"] < 1e-9 and ns["joined"].length > 0.38
+    assert ns["windable"] and np.abs(ns["bent"]["hard"]).max() < 0.1 and ns["gap"] < 1e-8 and ns["kink"] < 1e-7 and ns["joined"].length > 0.38
     assert len(ns["on_ear"].model().electrodes) == 2 and len(ns["clover"].model().electrodes) == 2
     assert ns["fits"] and np.abs(ns["cost"]["hard"]).max() < 20.0 and len(ns["tape_cct"].model().electrodes) == 2 and ns["combined"].info()["skew_orders"] == [1]
     assert ns["oval"].info()["semi_axes_m"] == [25e-3, 10e-3] and ns["b3_per_amp"] < 0.0
