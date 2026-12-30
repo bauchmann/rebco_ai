@@ -1509,3 +1509,19 @@ So: the one-way coupling stays as it is (tapes in the field of strands); no appl
 model is built; an applied field for strands is made of strands; a hybrid magnet in which both conductors matter to
 each other is one Newton system, to be built when such a magnet is studied.
 
+## D78 (2026-12-30): an applied field may be given on a boundary
+
+Owner, after D77: "the real question for an applied field is: is there a better way to implement it than with a
+strand distribution? should it not rather be a boundary condition? wouldn't that be more compatible also with 3D? it
+could be a Dirichlet/Neumann solution on a boundary that is evaluated via Kirchhoff integrals, where the Diri/Neum
+pair determined from a prescribed field distribution?"
+
+The session's answer: yes for a prescribed field, as a source term (the solvers are integral equations without an
+air mesh, so there is no boundary to put a condition on), and from the normal flux density alone: a current sheet on
+the boundary, which gives the vector potential that the Kirchhoff integral's Neumann part (a magnetic charge) does
+not. Prototypes in 2D and 3D were shown. Three builds were proposed: a source for the 3D model, for the 2D model,
+and for the strand model. Owner: "build all three". Built in 0.122.52.
+
+A correction of the session's own statement in that exchange: it said that the strand model has no applied field.
+It has one, `StrandDynamics(source=)`, a function of the time. What was missing is a field object for it.
+

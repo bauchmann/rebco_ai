@@ -2096,3 +2096,10 @@ alone (laptop, on battery), once per pass of the iron iteration. A strip of 517 
 block of 432 tetrahedra, 20 steps: 1.9 s with its twin through a terminal, both models; 0.1 s without iron.
 Models with iron and holes or terminals pay the exact part on their boundary edges' midpoints only.
 
+**0.122.52** (an applied field from a boundary). New capability. Building a `BoundaryField3D` (dense inductance of
+the surface, one Cholesky): 0.07 s with 200 nodes, 0.06 s with 800 (after compilation), 3.2 s with 3200 in the
+prototype through `Model3D`. Evaluation is every triangle against every point (exact triangle potential), as
+`FieldTable3D`'s interpolation is not: a strip of 192 triangles in the field of an 800-node sphere, the
+sphere's build included: 0.2 s for ten steps. `BoundaryField2D`: one dense solve of the number of segments.
+Laptop, on battery.
+

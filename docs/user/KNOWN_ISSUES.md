@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.52 (an applied field from data on a closed boundary)
+
+- **New: `em3d.BoundaryField3D`, `em2d.BoundaryField2D`** (SOURCES_AND_IRON, "A source field from data on a
+  boundary"): the current sheet on a closed surface (3D) or curve (2D, Cartesian) whose field has the prescribed
+  normal flux density. A source for `Model3D(sources=)`, `Model2D(aext=)` and the strand model.
+- **The strand model takes a field object as its `source`** (`em2d.strands.applied_field`): a `FieldTable2D` or a
+  `BoundaryField2D`. `StrandDynamics(source=)` has always taken a function t -> (B, A) at the strands; no test
+  used it with a field that varies in space, and nothing made one from a field map.
+  - **A yoke in the loop does not see an applied field** (`IronCoupling` answers the strands' currents and moments
+    only). With a yoke, give the field with the yoke's answer to it in it.
+  - With images the applied field must have the images' symmetry itself; it is not checked.
+- **Accuracy is set by the boundary's elements, not by the model's**: the field is good from about two elements
+  inside the boundary. A box is worse than a sphere near its edges (a loop through a box with 7 mm edges 1 mm from
+  a strip's ends: loss +2.3e-3; through a sphere of 800 nodes +2.2e-4).
+- **Not built:** the axisymmetric form in 2D; a compressed inductance for boundaries of many thousand nodes; a
+  boundary with images (give the whole surface). **Not run:** a boundary field with iron inside it, in 2D or 3D
+  (the iron takes the source's field like any other; untested), and `coil.dynamics(current, source=field)`, which
+  hands the field to the strand model as a keyword.
+
 ## 0.122.51 (3D iron beside sheets with electrodes or turn-to-turn contacts)
 
 - **New: `Model3D(iron=)` takes contacts and electrodes**, and `coils.Magnet(windings, iron=)` windings with
@@ -31,7 +50,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **Not run:** contacts or electrodes with iron and images (mirror, sector); with iron and a network on the
   electrodes; at production size. **Still refused:** iron with a volume conductor.
 - **Tapes and strands in one magnet stay coupled one way** (DECISIONS D77): the tapes see the strands' field. An
-  applied field on the strand model, when wanted, is made of strands, not of tapes; a true hybrid magnet needs
+  applied field on the strand model is made of strands or, since 0.122.52, given on a boundary (D78), not made of tapes; a true hybrid magnet needs
   one coupled Newton system of both, which is not built.
 
 ## 0.122.50 (quench heaters of the strand quench models heated the coil before they fired)

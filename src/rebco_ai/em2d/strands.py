@@ -57,7 +57,7 @@ from ..linalg.stepctl import LTEController
 MU0 = 4e-7 * np.pi
 _C = MU0 / (2.0 * np.pi)
 LEN = 0.01  # m: the length that puts A_z (T m) beside B (T) in norms
-__all__ = ["Circuit", "IronCoupling", "StrandDynamics", "StrandOperators", "band_conductance", "cable_projection", "dipole_harmonics", "project_conductance", "reduced_conductance"]
+__all__ = ["Circuit", "IronCoupling", "StrandDynamics", "StrandOperators", "applied_field", "band_conductance", "cable_projection", "dipole_harmonics", "project_conductance", "reduced_conductance"]
 
 
 def band_conductance(n_strands, twist_pitch, Rc, Ra=None):
@@ -96,6 +96,23 @@ def band_conductance(n_strands, twist_pitch, Rc, Ra=None):
     C = np.tril(np.ones((N, N)), -1) + 0.5 * np.eye(N)
     P = np.eye(N) - 1.0 / N
     return (twist_pitch / N) * P @ C.T @ G @ C @ P
+
+
+def applied_field(field, xy):
+    """The ``source`` of ``StrandDynamics`` from a field object in the plane: anything with ``field(t, x, y)`` (A_z,
+    T m) and ``field.B(t, x, y)`` ((Bx, By), T), as ``kernels.tables.FieldTable2D`` and
+    ``em2d.boundary.BoundaryField2D`` (Cartesian). xy (N, 2): the strands' points. The field is applied: the strands
+    do not act on it, and a yoke in the loop (``IronCoupling``) does not see it, so with a yoke give the field with
+    the yoke's answer to it in it. With images the field must have the images' symmetry itself."""
+    if getattr(field, "metric", "cart") != "cart":
+        raise ValueError("the strand model is Cartesian: an applied field in the axisymmetric metric is not its field")
+    x, y = np.array(xy[:, 0], float), np.array(xy[:, 1], float)
+
+    def source(t):
+        bx, by = field.B(t, x, y)
+        return np.column_stack([bx, by]), np.asarray(field(t, x, y), float)
+
+    return source
 
 
 def reduced_conductance(T, drives):
@@ -593,7 +610,8 @@ class StrandDynamics:
     and the fields are the operators applied to the sources: x = x_source + K S(x), one Newton solve per step.
 
     ops      ``StrandOperators``
-    source   callable(t) -> (B (N, 2), A (N,)) of prescribed fields, or None
+    source   callable(t) -> (B (N, 2), A (N,)) of prescribed fields, or a field object (``applied_field`` says
+             which: a table or a boundary field), or None
     unit     (B (N, 2), A (N,)): the transport current's field and potential at the points at the factor 1, which is
              ``I_unit`` amperes (without the yoke's answer, which ``iron`` computes)
     drive    callable(t) -> the factor, or a ``Circuit``: the current is then an unknown of every step
@@ -620,7 +638,8 @@ class StrandDynamics:
 
     def __init__(self, ops, source=None, area=None, tau=None, cables=(), pc=None, iron=None, cell_area=None, weights=None, rtol=1e-9,
                  atol_B=1e-13, atol_A=1e-16, max_newton=30, gmres_rtol=1e-11, gmres_m=300, unit=None, drive=None, I_unit=1.0, length=1.0, winding_R=None):  # fmt: skip
-        self.ops, self.source, self.pc, self.iron = ops, source, pc, iron
+        self.ops, self.pc, self.iron = ops, pc, iron
+        self.source = applied_field(source, ops.xy) if hasattr(source, "B") else source
         self.net = drive if isinstance(drive, Network) else None
         if self.net is not None:  # one unit field, one row of weights and one current per winding of the network
             self.units = [(np.asarray(b, float), np.asarray(a_, float)) for b, a_ in unit]

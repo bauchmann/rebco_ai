@@ -238,6 +238,34 @@ model = Model2D(sheets, groups, aext=table)
 - From B alone the vector potential is fixed up to a gradient. For a tape between terminals whose circuit does
   not close in the model, or a 2D conductor with its return elsewhere, give `A` as well.
 
+## A source field from data on a boundary (0.122.52)
+
+When a field is known on a closed surface round the conductors (from another code, a measurement, a formula), it
+need not be tabulated in the volume or rebuilt from strands. The model finds the current sheet on that surface whose
+field has the prescribed NORMAL flux density; inside, that is the prescribed field, with its vector potential.
+
+```python
+from rebco_ai.em3d import BoundaryField3D, box_surface, sphere_surface
+src = BoundaryField3D(*sphere_surface((0, 0, 0), 0.05, 800), B)     # B: a function X (k, 3) -> (k, 3), or values at the centroids
+Model3D(mesh, law, sources=[src]).run(None, t_end, source_currents=lambda t: np.array([ramp(t)]))
+
+from rebco_ai.em2d import BoundaryField2D, circle_curve
+field = BoundaryField2D(circle_curve((0, 0), 0.05, 128), B=B2, scale=ramp)   # B2: (x, y) -> (Bx, By); or A=(x, y) -> A_z
+Model2D(sheets, groups, aext=field)
+StrandDynamics(ops, field, ...)        # the strand model takes the same object, or a FieldTable2D; coil.dynamics(current, source=field)
+```
+
+- **Only the normal component is used.** Giving both the normal and the tangential field would be redundant, and a
+  pair that does not match puts sources inside.
+- **Keep conductors and iron two boundary elements inside the surface** (`src.edge`, `field.edge`). Measured, a loop
+  outside a sphere of 50 mm with 800 nodes (9 mm edges): 2e-4 of the field at 0.7 of the radius, 1.8e-3 at 0.9,
+  2.4e-2 at 0.97. In 2D, 128 segments on a circle: 1.4e-4, 1.9e-4, 7e-4.
+- **A point outside the surface is refused**: the sheet's field there is not the prescribed one.
+- **A field with sources inside is refused** (`net_flux` above 1 %): the flux through a closed surface is zero.
+- **It is an applied field.** It has no circuit and does not feel the model: a source whose voltage matters stays a
+  coil or strands. In the strand model a yoke in the loop does not see it: give the field with the yoke's answer in it.
+- 2D: Cartesian only. 3D: the surface's inductance matrix is dense (800 nodes 0.1 s, 3200 nodes 3 s to build).
+
 ## Iron and permanent magnets in 3D
 
 ```python

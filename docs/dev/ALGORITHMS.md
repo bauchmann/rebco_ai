@@ -1316,3 +1316,38 @@ terminal (closed current, flux and boundary term) and through two electrodes (gr
 voltage at the end of the ramp 40.6 uV in air in both; the iron adds 12.8 uV through the electrodes and 12.9 uV
 through the terminal (1.1 %); the work of the iron's field -2.305e-5 J against -2.329e-5 J.
 
+
+### 0.122.52: an applied field as a current sheet on a boundary
+
+A field without sources inside a closed surface is fixed there by its normal component on the surface. The
+Kirchhoff integral of the scalar potential's Dirichlet and Neumann data gives B inside, but the two are not
+independent, and the Neumann part is a layer of magnetic charge, which has no vector potential; the sheets'
+equations need int K . A. So the normal component alone is taken, and the unknown is a surface current.
+
+**3D.** A stream function T on the triangles of the surface, K = grad T x n, and the Galerkin form of "the
+sheet's normal flux density is the prescribed one": M T = phi, phi_i = int T_i B . n dS, with M the sheets' own
+inductance matrix. It is the system of a perfectly shielding shell with the sign turned: the shell's currents make
+minus the applied field inside, these make the field. M is singular by the constant (no current), and the equation
+that is dropped with it is the net flux through the surface, which is zero for a field without sources inside and
+is checked. A and B then come from the sheet with the exact triangle potential and the sheets' field evaluation.
+
+| a loop outside a sphere of 50 mm | 0.3 R | 0.7 R | 0.9 R | 0.97 R (prototype) |
+|---|---|---|---|---|
+| 200 nodes, edges to 18 mm | 4.5e-4 | 3.0e-3 | 3.3e-2 | 1.1e-1 |
+| 800 nodes, 9 mm | 2.1e-4 | 2.1e-4 | 1.8e-3 | 2.4e-2 |
+| 3200 nodes (prototype) | 1.4e-4 | 1.5e-4 | 2.2e-4 | 2.3e-3 |
+
+The inductance with one point per far triangle (the default of `laplace_dense`) left 5.2e-4 at 0.3 R with 800
+nodes; with six points beyond two sizes (the operator of D42) 2.1e-4. The floor of 1.4e-4 is not explained
+(the reference loop is a polygon of 400 segments).
+
+**2D.** A_z inside a closed curve is harmonic and fixed by its boundary values; B . n is its derivative along the
+curve, so the values follow from B up to a constant. Line currents of constant density per segment, collocation
+at the midpoints, a constant, and the condition that the densities carry no net current; the segment's potential
+and its gradient in closed form. Second order: B at 0.9 R within 9.8e-4, 1.9e-4, 4.4e-5 with 64, 128, 256
+segments (the prototype with the midpoint value as the mean of the corners' and Gauss points for the kernel:
+4.7e-3, 1.1e-3, 2.8e-4).
+
+**Inside or outside** is the surface's solid angle (3D, van Oosterom and Strackee) or the angle the segments
+subtend (2D), summed in the same loop as the potential: a point outside is refused.
+
