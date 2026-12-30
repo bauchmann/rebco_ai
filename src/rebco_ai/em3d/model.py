@@ -506,7 +506,7 @@ class Model3D:
             self._iron_edges = (ea[keep], eb[keep], 0.5 * (mesh.p[ea[keep]] + mesh.p[eb[keep]]), mesh.p[eb[keep]] - mesh.p[ea[keep]]) if keep.any() else None
             # contacts and electrodes (0.122.51): the part grad psi of the current is not closed, so its rows take
             # int grad psi . A with the iron's vector potential itself, by a 3-point rule on the triangles that
-            # carry psi (``Iron3D.vector_potential_at``: exact near the iron)
+            # carry psi (``Iron3D.vector_potential_at``: the boundary elements' potential, exact near the iron)
             self._iron_psi = None
             if self.npsi:
                 Gp = [(mesh.Gc[c] @ self.Ppsi).tocsr() for c in range(3)]
@@ -906,10 +906,13 @@ class Model3D:
 
         With contacts or electrodes the current has the part grad psi as well, which is not closed: its rows take
         int grad psi . A with the iron's vector potential on the triangles (0.122.51; before, iron was refused
-        with them). The two parts do not use the same representation of the iron: B is the boundary elements',
-        A the magnetisation's, and they differ by the discretisation of the iron (2 to 13 % of the iron's flux on
-        the meshes of the tests, falling with the element size). The flux that drives closed currents is the
-        boundary elements'; the iron's part of the voltage along an open conductor is the magnetisation's."""
+        with them). Both parts are the boundary elements' field: A is the potential of that field
+        (``Iron3D.vector_potential_at``, source="boundary"), whose circulation is the flux of B. A strip fed
+        through a terminal and through electrodes sees the same iron to 0.30 % of what the iron adds, 0.018 %
+        on a strip mesh four times as fine (the sheet's quadrature). Only for a sector whose two cut faces
+        carry different triangles is A still the magnetisation's (``Iron3D.boundary_potential()`` is False),
+        which differs from the boundary elements' by the discretisation of the iron: 2 to 13 % of the iron's
+        flux on the meshes of the tests, 1.05 % between the two feeds of that strip."""
         m = self.mesh
         Bi = self.iron.field_from(self._iron_op, state)
         nodal = np.bincount(m.t.ravel(), weights=np.repeat(np.einsum("ek,ek->e", Bi, m.n) * m.area / 3.0, 3), minlength=m.N)
