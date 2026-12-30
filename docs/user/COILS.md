@@ -224,7 +224,13 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
   ladder (`net.series`), and when the terminal is opened (`net.extract(R_ee)`) the dump sees its voltage too; with
   `circuit="separate"` a ladder without turns on its own terminal. In the plane it needs `turn_length` like the
   coils with contacts. One cross-section may mix as well: `contact={block: ...}` with a block left out.
-  A `circuits.Network` on top of ladders is refused.
+- **A network on coils with contacts** (since 0.122.47): `Magnet(coils, circuit=Network([...]))`, with the windings
+  named as for insulated coils. `magnet.network(model, mult=)` is then a `circuits.LadderNetwork`: every winding of
+  the network is the ladder of the coils it feeds, and its terminal current is an unknown that the network closes
+  (no `I_T`). A supply behind a switch with a dump resistor across the magnet is such a network.
+  `net.terminal_currents(z)` reads the terminal currents from a record's `z`, and
+  `net.z_of(I_T={winding: A}, z=...)` builds the `z` to continue from another run's state; give it the nodes'
+  potentials too (`z=`), or the first step's energy book starts from a network at rest.
 
 ### Windings in 3D
 

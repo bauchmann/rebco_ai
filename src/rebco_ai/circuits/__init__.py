@@ -77,9 +77,9 @@ imported from ``rebco_ai.circuits`` as before.
 Not here yet: varistors, and the localisation of switching events inside a step.
 """
 
-from .ladder import Diagonal, DiodeString, Ladders, TurnLadder, turn_contact_resistance
+from .ladder import Diagonal, DiodeString, LadderNetwork, Ladders, TurnLadder, turn_contact_resistance
 from .network import C, Diode, L, LumpedWindings, Network, NetworkRows, R, Switch, V, Winding, bdf
 from .protection import cliq, energy_extraction, esc
 
-__all__ = ["C", "Diagonal", "Diode", "DiodeString", "L", "Ladders", "LumpedWindings", "Network", "NetworkRows", "R", "Switch", "TurnLadder", "V", "Winding", "bdf", "cliq", "energy_extraction", "esc",
+__all__ = ["C", "Diagonal", "Diode", "DiodeString", "L", "LadderNetwork", "Ladders", "LumpedWindings", "Network", "NetworkRows", "R", "Switch", "TurnLadder", "V", "Winding", "bdf", "cliq", "energy_extraction", "esc",
            "turn_contact_resistance"]  # fmt: skip

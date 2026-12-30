@@ -319,3 +319,109 @@ class Ladders:
 
     def describe(self):
         return {f"{n}: {k}": v for n, lad in self.ladders.items() for k, v in lad.describe().items()}
+
+
+class LadderNetwork:
+    """A ``circuits.Network`` whose windings are ladders (0.122.47): coils with turn-to-turn contacts on a circuit
+    of resistors, sources, switches and diodes, where ``TurnLadder`` alone knows a prescribed terminal current or
+    one dump resistor.
+
+    net: the ``Network``. ladders: {winding name: ``TurnLadder``}, one per winding of the network, on one model
+    (the same ``nc`` and ``mult``; no circuit in two of them). Their own terminal settings (``I_T``, ``extract``)
+    are not used: every ladder's terminal current is an unknown here, and the network closes it.
+
+    Nothing is formulated anew; the rows are the two networks' own, joined at the terminals:
+    - every turn's row, V_k + R_k (I_k - I_T) = 0, and I = I_T for a circuit in ``series``, with I_T the unknown
+      terminal current of that turn's ladder;
+    - the network's rows (``NetworkRows``) with, as the voltage and current of a winding, the ladder's terminal
+      voltage mult x (sum of its turns' and series circuits' voltages) and I_T.
+    The unknowns z are the network's (node potentials, branch currents), then one terminal current per winding in
+    the network's order: ``z_of(I_T={name: A})`` builds a z to start from or to hand over at an event.
+    The books: ``power`` gives every ladder's contacts under "name: contacts" and the network's elements by their
+    names; the network is ONE circuit (its elements are not multiplied by ``mult``, which counts the copies of
+    the coils in series behind each terminal)."""
+
+    def __init__(self, net, ladders):
+        from .network import NetworkRows
+
+        names = [w.name for w in net.windings]
+        if set(ladders) != set(names):
+            raise ValueError(f"one ladder for each of the network's windings {names}")
+        self.net, self.ladders = net, {n: ladders[n] for n in names}
+        lads = list(self.ladders.values())
+        self.nc, self.mult = lads[0].nc, lads[0].mult
+        if any(lad.nc != self.nc or lad.mult != self.mult for lad in lads):
+            raise ValueError("the ladders are on one model: the same nc, and the same mult (the copies the model stands for)")
+        free = [c for lad in lads for c in lad.free]
+        if len(set(free)) != len(free):
+            raise ValueError("a circuit can be in one ladder only")
+        self.free = sorted(free)
+        self._pos = {c: i for i, c in enumerate(self.free)}
+        self.inner = NetworkRows(net, {n: k for k, n in enumerate(names)}, len(names), 1)  # the windings as circuits 0, 1, ... of their own
+        self.nw = len(names)
+        self.nz = self.inner.nz + self.nw
+
+    def __getitem__(self, name):
+        return self.ladders[name]
+
+    def z_of(self, I_T=None, z=None):
+        """The unknowns: the network's own ``z`` (default zero: at rest) and the terminal currents {name: A} (default zero)."""
+        out = np.zeros(self.nz)
+        if z is not None:
+            out[: self.inner.nz] = np.asarray(z, float)
+        for n, v in (I_T or {}).items():
+            out[self.inner.nz + list(self.ladders).index(n)] = float(v)
+        return out
+
+    def terminal_currents(self, z):
+        return dict(zip(self.ladders, np.asarray(z, float)[self.inner.nz :].tolist(), strict=True))
+
+    def terminal_voltages(self, V):
+        return {n: lad.terminal_voltage(V) for n, lad in self.ladders.items()}
+
+    def rows(self, t, dt, V, I, z, z_old):
+        nzi, nw, nf = self.inner.nz, self.nw, len(self.free)
+        z = np.asarray(z, float)
+        zo = z if z_old is None else np.asarray(z_old, float)
+        IT = z[nzi:]
+        r = np.zeros(nf + nzi + nw)
+        jV, jI, jz = np.zeros((len(r), self.nc)), np.zeros((len(r), self.nc)), np.zeros((len(r), self.nz))
+        for w, lad in enumerate(self.ladders.values()):
+            for k, c in enumerate(lad.turns):
+                i = self._pos[c]
+                r[i] = V[c] + lad.R[k] * (I[c] - IT[w])
+                jV[i, c], jI[i, c], jz[i, nzi + w] = 1.0, lad.R[k], -lad.R[k]
+            for c in lad.loops:
+                r[self._pos[c]], jV[self._pos[c], c] = V[c], 1.0
+            for c in lad.series:
+                i = self._pos[c]
+                r[i] = I[c] - IT[w]
+                jI[i, c], jz[i, nzi + w] = 1.0, -1.0
+        Vw = np.array([lad.terminal_voltage(V) for lad in self.ladders.values()])
+        ri, jVi, jIi, jzi = self.inner.rows(t, dt, Vw, IT, z[:nzi], zo[:nzi])
+        r[nf:] = ri
+        for w, lad in enumerate(self.ladders.values()):  # a winding's voltage is its ladder's terminal voltage, its current the terminal current
+            for c in lad.turns + lad.series:
+                jV[nf:, c] = lad.mult * jVi[:, w]
+        jz[nf:, :nzi], jz[nf:, nzi:] = jzi, jIi
+        return r, jV, jI, jz
+
+    def set_temperature(self, T_circuit):
+        for lad in self.ladders.values():
+            lad.set_temperature(T_circuit)
+
+    def _contact_currents(self, I, z):
+        IT = np.asarray(z, float)[self.inner.nz :]
+        return [(lad, IT[w] - np.array([I[c] for c in lad.turns])) for w, lad in enumerate(self.ladders.values())]
+
+    def heat(self, t, I, z):
+        """W deposited in the conductor of each circuit (nc,) by the contacts of ONE copy; None if nowhere."""
+        parts = [(lad.R * d**2) @ lad.heat_to for lad, d in self._contact_currents(I, z) if lad.heat_to is not None]
+        return sum(parts) if parts else None
+
+    def power(self, t, I, z):
+        out = {f"{n}: contacts": lad.mult * float(np.sum(lad.R * d**2)) for n, (lad, d) in zip(self.ladders, self._contact_currents(I, z), strict=True)}
+        return {**out, **self.inner.power(t, np.asarray(z, float)[self.inner.nz :], np.asarray(z, float)[: self.inner.nz])}
+
+    def describe(self):
+        return dict(ladders={n: lad.describe() for n, lad in self.ladders.items()}, **self.inner.describe())

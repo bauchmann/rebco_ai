@@ -167,7 +167,9 @@ and tested difference).
    **A coil with contacts beside an insulated one is built** (0.122.47): the insulated coil is one circuit with the row I = I_T and its voltage in the terminal's (`TurnLadder(series=)`). **Two coils with turn-to-turn contacts are built** (0.122.46): the merged cross-section carries
    a contact per block and the turns' lengths of each coil; in series the ladder is one `TurnLadder` of all turns, on
    separate supplies `circuits.Ladders`, one ladder per coil on its own terminal, coupled through the field model
-   only. Refused: a `circuits.Network` on top of ladders. (A ladder coil beside an insulated one was refused in
+   only. **A `circuits.Network` on top of ladders is built** (0.122.47, `circuits.LadderNetwork`): the two networks' own
+   rows joined at the terminals, a winding's voltage the ladder's terminal voltage and its current the terminal
+   current, which becomes an unknown beside the network's. (A ladder coil beside an insulated one was refused in
    0.122.46 with the reason that "its terminal current would need a row of its own once the terminal is opened": it
    has that row now, I = I_T, which is a turn's row with a contact resistance gone to infinity.)
 6. The benchmarks lose their hand-built coils; `docs/user/COILS.md`, one section per kind of coil with a tested

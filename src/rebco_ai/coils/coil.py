@@ -660,7 +660,9 @@ class Magnet:
     terminal current. The coils may differ in their contact, and a coil may have none (0.122.47): an insulated coil
     beside coils with contacts is one circuit that carries its terminal's current, in series with the ladder
     (``TurnLadder(series=)``) or as a ladder without turns on its own terminal. In the plane it then needs its
-    ``turn_length`` like the others. A ``circuits.Network`` on top of ladders is refused."""
+    ``turn_length`` like the others. With ``circuit=`` a ``circuits.Network`` the ladders are the network's windings
+    (``circuits.LadderNetwork``, 0.122.47): each winding the one ladder of the coils it feeds, its terminal current
+    an unknown that the network closes."""
 
     def __new__(cls, coils=None, iron=None, laws=None, symmetry=None, circuit=None, sections=None, **kw):
         if cls is Magnet and coils is not None and _all_windings(coils):  # 3D windings: the magnet of ``coils.magnet3d``
@@ -703,8 +705,6 @@ class Magnet:
             self.supplies = {n: sec[n] for n in w}
         else:
             raise TypeError(f"circuit is None, 'separate' or a circuits.Network, not {type(circuit).__name__}")
-        if coil.contact is not None and isinstance(circuit, Network):
-            raise NotSupported("coils with turn-to-turn contacts have their ladders as their network (Magnet.network): they take no other circuit")
         self._supply = {}  # {block: (circuit, the supply's current of the input)}
         self.I0 = np.zeros(len(self.supplies))
         for k, members in enumerate(self.supplies.values()):
@@ -871,7 +871,8 @@ class Magnet:
         circuits (``circuits.Network.rows_for``). mult: the identical copies in series that the model stands for.
         For coils with turn-to-turn contacts it is their ladder, with the keywords of ``CrossSection.network``: one
         ``TurnLadder`` of all turns where the coils are in series (``I_T``: the terminal current, callable), a
-        ``circuits.Ladders`` of one per coil on separate supplies (``I_T``: {coil: callable}). ``contact_heat="split"``
+        ``circuits.Ladders`` of one per coil on separate supplies (``I_T``: {coil: callable}); with a
+        ``circuits.Network`` a ``circuits.LadderNetwork``, a ladder per winding and no ``I_T``. ``contact_heat="split"``
         shares a contact's heat with the next turn of the SAME coil."""
         from ..circuits import Network
 
@@ -896,7 +897,7 @@ class Magnet:
         return {n: [(int(circ[where[i]]), where[i] if where[i] in has else None) for i in self.turns_of[n] if i in where] for n in self.coils}
 
     def _ladders(self, model, mult, I_T=None, contact_heat="turn", **kw):
-        from ..circuits import Ladders, TurnLadder
+        from ..circuits import LadderNetwork, Ladders, Network, TurnLadder
 
         parts = self._ladder_parts()
         # per coil: the circuits of its turns with a contact and those turns' numbers, and the circuits of its insulated blocks
@@ -913,6 +914,10 @@ class Magnet:
         heat = lambda turns: contact_heat[np.asarray(turns, int)] if isinstance(contact_heat, np.ndarray) else contact_heat
         ladder = lambda turns, ser, current: TurnLadder(model.nc, turns, self.coil._contact_resistance([number[c] for c in turns]), mult=mult, I_T=current, contact_heat=heat(turns),
                                                         series=ser, **kw)  # fmt: skip
+        if isinstance(self.circuit, Network):  # a ladder per winding of the network, of the coils that winding feeds
+            if I_T is not None:
+                raise ValueError("with a network the terminal currents are the network's to find: no I_T")
+            return LadderNetwork(self.circuit, {w: ladder(sorted(c for n in members for c in of[n]), sorted(c for n in members for c in series[n]), None) for w, members in self.supplies.items()})
         if len(self.supplies) == 1:
             return ladder(sorted(c for turns in of.values() for c in turns), sorted(c for ser in series.values() for c in ser), I_T)
         I_T = dict(I_T or {})

@@ -90,7 +90,7 @@ def test_circuits_keeps_every_name():
 
     names = ["C", "Diagonal", "Diode", "DiodeString", "L", "LumpedWindings", "Network", "NetworkRows", "R", "Switch",
              "TurnLadder", "V", "Winding", "bdf", "cliq", "energy_extraction", "esc", "turn_contact_resistance"]  # fmt: skip
-    assert sorted(c.__all__) == sorted([*names, "Ladders"])  # added since: several ladders on one model
+    assert sorted(c.__all__) == sorted([*names, "Ladders", "LadderNetwork"])  # added since: several ladders on one model, and under a network
     assert all(hasattr(c, n) for n in names)
 
 

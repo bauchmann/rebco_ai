@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from rebco_ai.circuits import Ladders, Network, R, TurnLadder, Winding, turn_contact_resistance
-from rebco_ai.coils import CableEnvelope, CrossSection, Magnet, NotSupported, Turn
+from rebco_ai.coils import CableEnvelope, CrossSection, Magnet, Turn
 from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.conductors.tape import Tape
 from rebco_ai.em2d import Model2D, Sheet
@@ -127,8 +127,8 @@ def test_split_contact_heat_stays_within_a_coil_and_what_is_refused():
     m = mag.model(ne=4)
     net = mag.network(m, I_T=lambda t: 1.0, contact_heat="split")
     assert net.heat_to[3, 3] == 1.0 and net.heat_to[3, 4] == 0.0 and net.heat_to[2, 3] == 0.5  # the inner coil's last contact heats its own turn
-    with pytest.raises(NotSupported, match="no other circuit"):
-        Magnet({n: pancake(n) for n in COILS}, circuit=Network([Winding("magnet", "a", "0"), R("r", "a", "0", 1.0)]))
+    # a network on top of ladders was refused until 0.122.47 (test_coils_magnet_ladder_network.py)
+    assert type(Magnet({n: pancake(n) for n in COILS}, circuit=Network([Winding("magnet", "a", "0"), R("r", "a", "0", 1.0)])).network(m)).__name__ == "LadderNetwork"
     with pytest.raises(ValueError, match="no coil"):
         Magnet({n: pancake(n) for n in COILS}, circuit="separate").network(m, I_T=dict(middle=lambda t: 0.0))
     with pytest.raises(ValueError, match="one ladder only"):
