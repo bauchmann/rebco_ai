@@ -1514,3 +1514,48 @@ books are unchanged: they act on the whole flux vector.
 | copper plate over a block, iron's share of the ramp loss, volume against sheet | 21.44 % in both |
 | bar through volume electrodes beside a block: the iron's dL dI/dt in the feed potential | 1.2e-4 |
 
+
+### 0.122.55: the bordered Newton loop ends at rounding, as the plain one does
+
+A network step of `Model3D` solves the sheets with the network's rows as a border. Its loop ended when the full
+update was below 1e-8 Kc, and only then. The plain step has a second exit, `_residual_at_rounding`: a residual
+below 1e-10 of the size of its own terms cannot be improved, whatever the update says. The border lacked it.
+
+On the compressed path GMRES stops at an absolute floor (`krylov_compressed["floor"]` = 1e-13 of the residual's
+scale). On the no-insulation pancake the update computed from a residual at that floor is 1e-8 to 4e-8 Kc, so the
+one exit was a matter of chance. The trace of a step: updates of 1.3e-3, 4.5e-5, 4.6e-8 Kc (quadratic, so the
+border's Jacobian is exact), then ten to sixty more of the last size. With the floor at 1e-15 and the old loop:
+
+| old loop, 2 s of the charge | floor | steps | redone | Newton |
+|---|---|---|---|---|
+| 6 turns, 1018 unknowns | 1e-13 | 7 | 2 | 140 |
+| 6 turns, 1018 unknowns | 1e-15 | 4 | 0 | 13 |
+| 10 turns, 5214 unknowns | 1e-13 | 10 | 4 | 309 |
+| 10 turns, 5214 unknowns | 1e-15 | 4 | 0 | 14 |
+
+`_NetBorder.at_rounding` applies the plain step's test to the field rows and asks every network row to be below
+1e-10 of its own terms (a row with no terms passes only at exactly zero). The Kc passes of a network step now start
+from the last pass's currents, as the sheets' already did.
+
+| pancake, 5214 unknowns, charged through a network in 10 s, 20 s | steps | redone | Newton | GMRES | factorisations | run |
+|---|---|---|---|---|---|---|
+| before | 794 | 293 | 27 784 | 210 176 | 537 | 911 s |
+| before, `net_start` | 93 | 22 | 4 218 | 27 633 | 8 | 100 s |
+| now | 50 | 0 | 52 | 546 | 3 | 7 s |
+| now, `net_start` | 50 | 0 | 54 | 557 | 3 | 5 s |
+
+| the exit's bound | steps | redone | Newton | sheet loss at 10 s |
+|---|---|---|---|---|
+| 1e-10 (taken) | 50 | 0 | 55 | 2.9163e-6 J |
+| 1e-11 | 50 | 0 | 96 | 2.9117e-6 J |
+| 3e-12 | 76 | 13 | 1446 | the stagnation is back |
+| old loop, `net_start` | 93 | 22 | 4218 | 2.9114e-6 J |
+
+A lesson for the list of the preconditioner rules: a convergence test on the UPDATE alone presumes a linear solve
+that is exact to the update's bound. Where the linear solver has a floor, the loop needs the residual's exit too.
+It hid because it needs the compressed operator and contacts together, and no unit test had both with a network.
+
+`net_start` after the fix (Newton iterations, off against on): pancake to 126 A 52 / 54; to 563 A and 13.7 K
+268 / 237; dense strips 191 / 171, 158 / 140, 104 / 85; compressed strips 532 / 311 and 495 / 410. The two cluster
+runs submitted for it at 60 022 unknowns run the code before this fix: they will measure the stagnation.
+

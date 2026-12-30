@@ -1450,7 +1450,7 @@ class Model3D:
                 # unmeasured). Converged when the full update is small in the sheet currents, in the free currents
                 # and z, and in the potentials; or, as in the plain step, when the residual is at rounding, here
                 # that of the field AND of the network's rows (``_NetBorder.at_rounding``), at the start or after
-                # a full update. The border had no such test at first (0.122.47 to 0.122.54): GMRES stops at an
+                # a full update. The border had no such test at first (0.122.47 to 0.122.54; fixed in 0.122.55): GMRES stops at an
                 # absolute floor (``krylov_compressed["floor"]``), and on a no-insulation pancake the update
                 # computed from a residual at that floor is 1e-8 to 4e-8 Kc against the 1e-8 asked for, so that the
                 # iteration went on until one fell below by chance, or to maxit and a rejected step (measured: 35

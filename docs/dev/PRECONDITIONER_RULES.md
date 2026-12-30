@@ -669,6 +669,18 @@ shares of the potential below 0.8 (56.7 to 61.2); a partly kept negative part (4
 (41 to 47, no reason found). `pc_potential="clip"` (the gain removed station by station where the matrix is not
 definite) is 12 to 15 % better on plateaus and cost 19 Newton iterations against 3 on one first step: an option.
 
+### 12b. A Newton loop that tests the update needs the residual's exit too (0.122.55)
+
+Where the linear solver stops at a floor of the residual (GMRES with `atol`, every compressed path), the update it
+returns near convergence is the floor's image under the inverse Jacobian, and that can sit above the loop's bound on
+the update for ever. The 3D step with a prescribed current has the second exit (`_residual_at_rounding`: below 1e-10
+of the size of the residual's own terms); the network's bordered loop was written without it in 0.122.47 and
+iterated on after convergence: 27 784 Newton iterations where 52 do (a no-insulation pancake with contacts,
+compressed, 5214 unknowns). It needs the compressed operator AND rows whose update is sensitive to the floor
+(contacts) together, which no small test had. **Any new Newton loop: both exits, and a test on a compressed case
+with contacts.** The bound's margin is thin there (the rows rest at 0.6e-11 to 2.5e-11 of their terms); at 3e-12
+the stagnation is back.
+
 ## 13. Entries in the documents
 
 ### docs/user/KNOWN_ISSUES.md (heading: gist)

@@ -2117,3 +2117,5 @@ before, 6.54 s after. The path tests take 1.8 s together. A band of 40 elements 
 9 tests in 4 s, 8 in 2 s, 9 in 25 s (the slowest 5.3 s), 7 in 4 to 9 s, on the laptop under load.
 Iron with a volume conductor: a copper plate of 480 tetrahedra over a block of 288, 34 passes of the iron iteration,
 2.3 s; the same plate as a sheet 0.23 s. `iron_flux` 51 ms a pass, `iron_source` 5 ms.
+A 3D network step that ends at rounding: the no-insulation pancake of 5214 unknowns charged through a network, 20 s
+of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iterations against 50 and 52).

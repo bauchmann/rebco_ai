@@ -4,7 +4,29 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.122.55 (two faults of networks in `run_circuit`; the cases built and not run are run; 3D iron with a volume conductor)
+## 0.122.55 (a 3D step with a network did not know when it was done; two faults of networks in `run_circuit`; the cases built and not run are run; 3D iron with a volume conductor)
+
+- **Fixed: `Model3D.run(network=)` iterated on after it had converged, and rejected steps it had solved.** The
+  Newton loop with a network ended on one condition, an update below 1e-8 Kc. With a compressed operator the linear
+  solver stops at a floor of the residual, and on a coil with contacts the update from a residual at that floor is
+  1e-8 to 4e-8 Kc: every step converged in 2 or 3 iterations and then went on until an update fell below the bound
+  by chance, or until 60 iterations rejected the step. The step with a prescribed current never met this, because
+  it also ends when its residual is at rounding; the network's loop was written without that test.
+  - **How much:** a no-insulation double pancake charged through a network (5214 unknowns, 20 s): 794 steps, 293
+    redone, 27 784 Newton iterations, 911 s. Now 50 steps, none redone, 52 Newton iterations, 7 s. Current, voltage
+    and field at the end agree to 1e-8, 3e-7 and 3e-6.
+  - **Affected:** the run time of 3D runs with a network, a compressed operator and contacts, of 0.122.47 to
+    0.122.54, and their step sizes (rejected steps were redone shorter). Their results were right. A compressed
+    strip without contacts was not affected (495 against 498 iterations).
+  - **The new exit's bound is the plain step's, 1e-10 of each row's own terms**, 4 to 16 times above where the
+    solver's floor leaves the rows of this coil. With it a sheet loss of 1e-5 J in 6.7 J of supply work moves by
+    1.7e-3 against the old loop (1e-4 at 1e-11, where a smaller case stagnates again). Read tiny losses of such a
+    run with that in mind.
+  - **`Model3D.net_start` stays off.** The factor of nine measured with it before this fix was the stagnation met
+    less often. With the fix it is worth 0 to 20 % of the Newton iterations on dense strips and the pancake, and
+    17 to 42 % on compressed strips; never worse by more than 2 iterations in 50 steps. Production size is not read.
+  - **Not fixed:** a voltage STEP on a compressed strip from rest still redoes 5 of 110 steps: the bordered loop
+    has no line search, and the capped update sends the current over Kc. Ramp the source.
 
 - **New: `Model3D(iron=, volume=)`**, 3D iron with a volume conductor (refused until now). The volume's currents
   magnetise the iron, and the iron's flux reaches the volume's rows as int J . A with the iron's vector potential
