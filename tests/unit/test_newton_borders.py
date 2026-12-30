@@ -68,7 +68,8 @@ def test_3d_the_start_value_search_of_a_network_step_is_an_option():
     field residual is smallest, as the step without a network always did (``_start``); off by default, the bordered
     step then starts at the extrapolated state. A strip driven by a voltage source through a resistor to 1.2 of its
     critical current, 50 steps: the same current and loss (1e-6 asked; measured equal to rounding) in
-    fewer Newton iterations (measured 85 against 105; with 100 steps 141 against 160, compressed 412 against 498)."""
+    fewer Newton iterations (measured 85 against 104; with 100 steps 140 against 158, compressed 410 against 495;
+    one to three fewer without the search since the bordered loop ends on a residual at rounding)."""
     res = {}
     for on in (False, True):
         m = Model3D(rect_mesh(np.linspace(0, 4e-3, 13), np.linspace(0, 40e-3, 41), open_ends=True), PowerLaw(KcConst(2.5e4), 25.0))
@@ -92,3 +93,63 @@ def test_3d_the_supplys_work_is_not_booked_across_a_corner_of_the_current():
     for r in out:
         balance = r["Wexttr"] + r["Wsrctr"] - r["W"] - r["Qtr"] - r["Qctr"] - r["Qvtr"]
         assert abs(balance) < 2e-3 * r["Qtr"]
+
+
+def test_3d_a_network_step_ends_when_its_residual_is_at_rounding():
+    """The bordered loop ended only on a small update: below 1e-8 Kc. With a compressed operator the linear solver
+    stops at an absolute floor (``krylov_compressed["floor"]`` = 1e-13 of the residual's scale), and on a
+    no-insulation pancake the update computed from a residual at that floor is 1e-8 to 4e-8 Kc: the iteration had
+    converged after 2 or 3 updates and went on until an update fell below by chance, or to maxit and a rejected
+    step. The plain step leaves through ``_residual_at_rounding``; the border has that test now, with the
+    network's rows in it (``_NetBorder.at_rounding``).
+    The pancake of ``benchmarks.pancake3d`` with 6 turns (1018 unknowns), charged through 1 mohm by a source
+    ramped at 13 mV/s, 2 s with steps of at most 0.5 s. Measured: 4 steps, none redone, 7 Newton iterations
+    (before: 7 to 9 steps, 2 or 3 redone, 140 to 321 iterations, from run to run of the same code with what the
+    Kc passes started from). Asked: no step redone and at most 3 iterations a step.
+    Against the loop without the test and the solver's floor at 1e-15 (13 iterations, the same 4 steps): current
+    5e-10, voltage 2e-8, field at the centre 1.6e-7, state 1.5e-7 of its largest entry; asked 1e-7, 1e-6, 1e-5,
+    1e-5 (the test stops at 1e-10 of the rows' terms, the floor leaves 0.6e-11 to 2.5e-11)."""
+    from rebco_ai.benchmarks import pancake3d as P3
+    from rebco_ai.em3d import model as M3
+
+    class Ramped(Diagonal):
+        def rows(self, t, dt, V, I, z, z_old):
+            r, jV, jI, jz = super().rows(t, dt, V, I, z, z_old)
+            r[0] -= 0.13 * min(t / 10.0, 1.0)
+            return r, jV, jI, jz
+
+    def charge(floor):
+        m, info = P3.build(n_az=12, n_z=2, turns=6, compress=dict(pc_factor=0.5), near_factor=2.0)
+        m.krylov_compressed["floor"] = floor
+        r = m.run(None, 2.0, record=[2.0], dt_max=0.5, electrode_currents=lambda t: np.zeros(2), network=Ramped({m.nt: (1.0, 1e-3, 0.0)}, m.nc))[-1]
+        return m, r, float(m.field_at(r["x"], info["centre"])[0, 2])
+
+    m, r, bz = charge(1e-13)
+    assert m.nrej == 0 and m.stats["newton"] <= 3 * m.nsteps and m.nsteps == 4
+    orig = M3._NetBorder.at_rounding
+    M3._NetBorder.at_rounding = lambda self, r, tol=0.0: False
+    try:
+        m0, r0, bz0 = charge(1e-15)
+    finally:
+        M3._NetBorder.at_rounding = orig
+    assert m0.nsteps == m.nsteps and m0.nrej == 0
+    c = m.nt
+    assert r["circuit_current"][c] == pytest.approx(r0["circuit_current"][c], rel=1e-7)
+    assert r["circuit_voltage"][c] == pytest.approx(r0["circuit_voltage"][c], rel=1e-6)
+    assert bz == pytest.approx(bz0, rel=1e-5)
+    assert np.abs(r["x"] - r0["x"]).max() < 1e-5 * np.abs(r0["x"]).max()
+
+
+def test_3d_the_rounding_test_of_a_network_step_counts_the_networks_rows():
+    """From rest the field residual is zero whatever the network asks: a step is at rounding only if the network's
+    rows are too. A strip at rest closed by a row that holds for no current (I = 0, or a resistor alone) takes no
+    iteration; with a voltage source in the row it iterates and ends with the row satisfied (measured: 2
+    iterations, the row at 0.0 V exactly; asked 1e-12 of the source's 1e-4 V)."""
+    m = Model3D(rect_mesh(np.linspace(0, 4e-3, 9), np.linspace(0, 20e-3, 21), open_ends=True), PowerLaw(KcConst(2.5e4), 25.0))
+    x0, B0 = np.zeros(m.N + m.nt), np.zeros(3)
+    for row in ((0.0, 1.0, 0.0), (1.0, 1e-5, 0.0)):
+        x, Ic, _, V, info = m.step_net(x0, B0, B0, 0.1, Diagonal({0: row}, m.nc), 0.1, np.zeros(1), np.zeros(1), np.zeros(0))
+        assert info["ok"] and info["newton"] == 0 and not np.any(x) and Ic[0] == 0.0
+    x, Ic, _, V, info = m.step_net(x0, B0, B0, 0.1, Diagonal({0: (1.0, 1e-5, -1e-4)}, m.nc), 0.1, np.zeros(1), np.zeros(1), np.zeros(0))
+    assert info["ok"] and info["newton"] >= 1 and Ic[0] > 1.0 and info["r3"] < 1e-16
+    assert V[0] + 1e-5 * Ic[0] == pytest.approx(1e-4, rel=1e-12)
