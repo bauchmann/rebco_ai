@@ -325,3 +325,21 @@ def test_after_a_failed_solve_gmres_goes_on_from_its_iterate():
     assert con["gmres_failures"] < 0.5 * rep["gmres_failures"] and rep["gmres_failures"] > 50
     assert con["rejected"] < rep["rejected"] and abs(con["steps"] - free["steps"]) <= 0.03 * free["steps"]
     assert res["continue"][0] == pytest.approx(res["free"][0], rel=1e-5)
+
+
+def test_record_times_do_not_leave_slivers_of_steps():
+    """The run lands on its stops by the sheet models' rule (``linalg.runloop.Stops``, 0.122.47): where less than two
+    steps are left before a stop the rest is halved. Until then the volume cut its step at the stop and left the
+    remainder to the next one, after which the steps may only double. A field ramp with 40 record times at rtol
+    1e-3, against the exact modal solution: 103 steps and a largest error of 3.8e-4 (113 steps and 3.3e-4 before;
+    with 200 records 245 against 263). The bounds: under the old count, and the error within twice the measured."""
+    ref = ball_model()
+    tau, V = ref.modes()
+    yinf = (V.T @ (-ref.linked_flux(B=[2.0, 0.0, 0.0]).real)) * tau
+    exact = lambda t: V @ (yinf * (1.0 - np.exp(-t / tau)))
+    rec = [*(np.linspace(0, 20e-3, 41)[1:] * (1 - 1e-3 * np.sin(np.arange(1, 41))))[:-1], 20e-3]
+    m = ball_model()
+    out = m.run(20e-3, B=lambda t: np.array([2.0 * t, 0.0, 0.0]), rtol=1e-3, record=rec)
+    assert len(out) == 40 and [r["t"] for r in out] == pytest.approx(rec, rel=1e-12)
+    assert m.stats["steps"] <= 108
+    assert max(np.abs(r["x"] - exact(r["t"])).max() for r in out) < 8e-4 * np.abs(exact(20e-3)).max()

@@ -36,6 +36,7 @@ from ..kernels import tet3d
 from ..linalg.factor import DenseFactor, factorize, splu, splu_symmetric
 from ..linalg.harmonic import harmonic_solve
 from ..linalg.precond import KeptPreconditioner
+from ..linalg.runloop import RunLoop, Stops
 from ..linalg.stepctl import LTEController, bdf2_weights, bdf3_weights
 from .compressed import far_operator, near_times, shifted_near
 
@@ -747,9 +748,7 @@ class VolumeModel:
         Bf = (lambda t_: None) if B is None else (lambda t_: np.asarray(B(t_), float))
         Sf = (lambda t_: None) if source_currents is None else (lambda t_: np.asarray(source_currents(t_), float).reshape(ns))
         phi = lambda t_: np.real(self.linked_flux(Bf(t_), Sf(t_)))
-        stops = sorted({t_end, *[b for b in breakpoints if t_start < b < t_end], *([r for r in record if t_start < r <= t_end] if record is not None else [])})
-        corners = set(np.round([b for b in breakpoints if t_start < b < t_end], 12))
-        rec_set = set(np.round(record, 12)) if record is not None else set()
+        stops = Stops(t_start, t_end, breakpoints, record, digits=12)
         x = np.zeros(self.n) if x0 is None else np.asarray(x0, float).copy()
         t, self._lu = t_start, None
         self._kept.reset()
@@ -763,7 +762,7 @@ class VolumeModel:
         Q = 0.0
         out, trace = [], dict(t=[t], P=[P], W=[0.5 * float(x @ Lx)], Q=[0.0])
         mk = lambda: dict(t=t, x=x.copy(), P=P, W=0.5 * float(x @ Lx), Q=Q)
-        if record is None or record_all or round(t, 12) in rec_set:
+        if record is None or record_all or stops.is_record(t):
             out.append(mk())
         xm = psim = dtm = None
         xmm = psimm = dtmm = None  # one step further back, for the third-order scheme
@@ -772,16 +771,18 @@ class VolumeModel:
                             fmax=1.5 if scheme == "bdf3" else 2.0, ratio_max=np.inf, dt_min=0.0, dt_max=np.inf)  # fmt: skip
         ctl.start(dict(x=x))
         first_dt = lambda t_next: dt0 if dt0 is not None else 1e-3 * (t_next - t)
-        dt = first_dt(stops[0])
-        i_stop = 0
-        while t < t_end * (1 - 1e-14) - 1e-300:
+        dt = first_dt(stops.next)
+        # The loop is ``linalg.runloop``'s (0.122.47). This model's own: no step fails (the problem is linear, and a
+        # linear solve that fails is answered in ``_solve_real``, not by a shorter step, which would be a harder
+        # system), and a step is not redone below 1e-9 of the run.
+        loop = RunLoop(stops, 1e-9 * (t_end - t_start), "VolumeModel.run")
+
+        def propose(t, tb):
             if self.stats["steps"] + self.stats["rejected"] > max_steps:
                 raise RuntimeError(f"VolumeModel.run: more than {max_steps} steps at t = {t:.6g} s (the step is {dt:.3g} s)")
-            ts = stops[i_stop]
-            dt = min(dt, dt_max)
-            land = t + dt >= ts * (1 - 1e-12) or ts - (t + dt) < 1e-3 * dt
-            h = ts - t if land else dt
-            tn = ts if land else t + h
+            return min(dt, dt_max)
+
+        def attempt(t, tn, h, land):
             ph = phi(tn)
             third = scheme == "bdf3" and xmm is not None
             if xm is None or scheme == "euler":
@@ -799,12 +800,16 @@ class VolumeModel:
                 c, hist = a0 / h, (a1 * psi + a2 * psim) / h
                 xp = x + w * (x - xm)
             rhs = -c * ph - hist
-            xn = self._solve_real(c, rhs, xp)
-            err = ctl.ratio(dict(x=xn), h)
-            if err is not None and err > 1.0 and h > 1e-9 * (t_end - t_start):
-                self.stats["rejected"] += 1
-                dt = ctl.retry_dt(h, err)
-                continue
+            return True, (self._solve_real(c, rhs, xp), rhs, c, ph)
+
+        def retry(h, err):
+            nonlocal dt
+            self.stats["rejected"] += 1
+            dt = ctl.retry_dt(h, err)
+
+        def commit(res, t0, tn, h, land, wanted, err):
+            nonlocal x, psi, Lx, P, t, Q, xm, psim, dtm, xmm, psimm, dtmm, dt
+            xn, rhs, c, ph = res
             Lxn = (rhs - self.R @ xn) / c  # (c L + R) x = rhs: L x from the step's own equation, no further product with L
             Pn = self.power(xn)
             Q += 0.5 * h * (P + Pn)
@@ -814,19 +819,19 @@ class VolumeModel:
             self.stats["steps"] += 1
             for k, v in (("t", t), ("P", P), ("W", 0.5 * float(x @ Lx)), ("Q", Q)):
                 trace[k].append(v)
-            if record_all or round(t, 12) in rec_set:
+            if record_all or stops.is_record(t):
                 out.append(mk())
             ctl.accept(dict(x=x), h)
             # the third-order formula is stable on steps that grow by less than about 1.5 (the controller's fmax).
             # The first step has no error estimate: grow, the next one is checked
             dt = (h if land else 2.0 * h) if err is None else ctl.next_dt(h, err)
-            if land:
-                i_stop += 1
-                if round(t, 12) in corners and i_stop < len(stops):
-                    xm = psim = dtm = None  # the excitation has a corner here: start again at first order
-                    xmm = psimm = dtmm = None
-                    dt = first_dt(stops[i_stop])
-                    ctl.reset(dict(x=x))
+            if land and stops.is_corner(t) and not stops.done:
+                xm = psim = dtm = None  # the excitation has a corner here: start again at first order
+                xmm = psimm = dtmm = None
+                dt = first_dt(stops.next)
+                ctl.reset(dict(x=x))
+
+        loop.run(t, propose, attempt, commit, judge=lambda res, h: ctl.ratio(dict(x=res[0]), h), retry=retry)
         if report is not None:
             if not getattr(report, "_volume_setup", False):
                 self.report_setup(report)

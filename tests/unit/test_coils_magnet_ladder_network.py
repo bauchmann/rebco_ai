@@ -90,23 +90,27 @@ def test_a_supply_a_switch_and_a_dump_across_a_magnet_of_two_ladder_coils():
     the magnet. From rest the source charges the magnet (time constant L / R_lead, about a second) through the
     contacts; the current settles at V0 / (R_lead + R_switch), less 1e-4 of it: the turns' own voltage at 50 A (the
     power law's, 5e-8 V) is seen by the lead and the dump across them. Every turn then carries the terminal
-    current. When the switch opens the current goes on through the dump and falls from 50 to 7.6 A in two seconds,
-    and what the dump and the contacts take in that time is the field energy that goes, 12.68 mJ: measured 4e-4
-    apart at steps of 20 ms (trapezoid books of an Euler run), asserted 5e-3. The lead's book counts half a step
-    of its old power at the corner (0.125 mJ): the switch changes inside the network, at a breakpoint and not at an
-    event, so the book's start of that step is the state before it."""
+    current. When the switch opens the current goes on through the dump and falls from 50 to 7.5 A in two seconds,
+    and what the dump and the contacts take in that time is the field energy that goes: measured 2.7e-5 apart at
+    steps of 20 ms and 7e-6 at 10 ms (second order; the trapezoid books of the default scheme), asserted 5e-4.
+    The lead, behind the open switch, takes nothing more: the step after a breakpoint books the network by the
+    end-point rule (0.122.47; until then the trapezoid went across the switch: the lead's book counted half a step
+    of its old power, 0.125 mJ, and the dump's missed half a step of its new one. In an implicit-Euler run the two
+    books then agreed to 4e-4, by cancellation: Euler's trapezoid book is high by half a step over the time
+    constant, 9e-3 here, and it is that with the fault removed)."""
     V0, R_lead, R_dump = 5e-4, 1e-5, 1e-5
     mag = Magnet(coils(), circuit=Network([Branch("magnet", "a", "0"), R("dump", "a", "0", R_dump), V("source", "s", "0", V0), R("lead", "s", "c", R_lead),
                                            Switch("switch", "c", "a", t_open=20.0, closed=True, r_on=1e-9, r_off=1e3)]))  # fmt: skip
     m = mag.model(ne=8, grade=0.5)
     net = mag.network(m, mult=2)
-    out = m.run_circuit(net, 22.0, dt0=0.01, dt_max=0.02, growth=1.2, breakpoints=[20.0], record=[20.0, 22.0], scheme="euler")
+    out = m.run_circuit(net, 22.0, dt0=0.01, dt_max=0.02, growth=1.2, breakpoints=[20.0], record=[20.0, 22.0])
     on, off = out
     I_on, I_off = (net.terminal_currents(r["z"])["magnet"] for r in out)
     assert I_on == pytest.approx(V0 / (R_lead + 1e-9), rel=5e-4) and on["I"] == pytest.approx(I_on, rel=5e-4)
     assert 0.0 < I_off < 0.2 * I_on and np.all(off["I"] > I_off)  # the turns lag the falling terminal current
     taken = sum(off["Enet"][k] - on["Enet"][k] for k in ("dump", "magnet: contacts"))
-    assert taken == pytest.approx(on["W"] - off["W"], rel=5e-3) and off["Enet"]["dump"] - on["Enet"]["dump"] > 0.95 * taken
+    assert abs(off["Enet"]["lead"] - on["Enet"]["lead"]) < 1e-9 * on["Enet"]["lead"]  # 1e-13 A in the lead after the switch
+    assert taken == pytest.approx(on["W"] - off["W"], rel=5e-4) and off["Enet"]["dump"] - on["Enet"]["dump"] > 0.95 * taken
     # while the supply is on, the dump sees the magnet's voltage only as long as the current rises: about half the field energy (6.4 of 13.0 mJ), 1.4 % of what the lead takes
     assert on["Enet"]["dump"] == pytest.approx(0.5 * on["W"], rel=0.05) and on["Enet"]["dump"] < 0.02 * on["Enet"]["lead"]
     with pytest.raises(ValueError, match="no I_T"):

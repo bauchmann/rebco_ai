@@ -2072,3 +2072,11 @@ on the ramp in all: six layers (2339 unknowns) single cells 22.1 and 238, the de
 `pc_potential="clip"` 48.4 and 301; ten layers (3899 unknowns) 27.4 and 864, 51.3 and 894, 43.8 and 1880 (the
 first step: 19 Newton iterations against 3). The runs take 10 to 16 s and 49 to 62 s.
 
+**0.122.47** (one Newton loop in `Model3D` and in the strand model). No run and no strand solve of the unit suite
+changes (compared by hash), so run times are those of 0.122.46. Measured on the way, a strip of 320 triangles
+with a terminal: one step from rest to 30 A of 100 A takes 28 Newton iterations with the current prescribed and 3
+with a network that prescribes it; a ramp to 80 A in 40 steps 91 in all (`ALGORITHMS.md`, section 10, 0.122.47).
+`VolumeModel.run` on the run loop's landing rule: a ball in a field ramp with 40 and 200 record times, steps at
+rtol 1e-3 / 1e-4 / 1e-4 with BDF3: 103, 236, 139 and 245, 367, 438 (before 113, 252, 170 and 263, 415, 572).
+The coil cases added in 0.122.47 change the cost of no existing path; their four test files take 2 to 6 s each.
+

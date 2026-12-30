@@ -171,6 +171,9 @@ model.hole_currents(out[-1]["x"])                            # net current aroun
   a current, then the source coils (`model.circuit_names`); a coil needs its own inductance,
   `Model3D(..., sources=[coil], lumped_inductance=inductance_matrix([coil], gmr))`. To switch during a run,
   run two parts: `network_state=dict(I=...)` and `x0=` continue from the first (`KNOWN_ISSUES.md`, 0.42.0).
+  `model.net_start = True` starts every such step where the residual is smallest between the last state and
+  the extrapolated one, as steps without a network do; it saved 12 to 19 % of the Newton iterations on a strip
+  and is off by default until it has been run at production size (`KNOWN_ISSUES.md`, 0.122.47).
 - Error-driven steps in 3D: `model.run(B, t_end, breakpoints=[...], lte=1e-3)` (or a dict with `rtol`, `atol`
   per block, `dt_restart`), as in 2D. Worth it where the time scales change during the run, not on a ramp at
   constant rate (`KNOWN_ISSUES.md`, 0.43.0).

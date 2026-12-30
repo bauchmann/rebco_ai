@@ -381,11 +381,18 @@ def test_energy_books_of_a_charge_and_a_discharge_close():
         assert U * IT(t[k]) == pytest.approx(2 * float(V[k] @ I[k]) + tr["P"][k]["contacts"], rel=1e-9, abs=1e-12)
     charged, end = out
     assert end["W"] < 0.02 * charged["W"]
-    released = (end["Enet"]["contacts"] - charged["Enet"]["contacts"]) + (end["Qtr"] - charged["Qtr"])
-    # trapezoid books of a first-order scheme, and of a terminal current that jumps at 3 s: the book of the
-    # first step after the jump starts from the power before it, which hides part of the book's excess on a
-    # decay (KNOWN_ISSUES, 0.15.0). With the switch as an event this would not hold to 3 %.
-    assert released == pytest.approx(charged["W"] - end["W"], rel=0.03)
+    # What the contacts and the sheets take on the discharge is the field energy that goes: the trapezoid books of
+    # the second-order scheme (the default), on the same steps: measured 3.5e-3 apart (3.8e-4 at half the steps),
+    # asserted 1e-2. The terminal current jumps at 3 s, and the step after a breakpoint books the network by the
+    # end-point rule (0.122.47). Until then the trapezoid went across the jump, which hid part of the excess that
+    # the trapezoid book of an EULER run has on a decay (KNOWN_ISSUES, 0.15.0): this assertion was made on the
+    # Euler run above and held to 3 % by that cancellation; without it Euler's trapezoid book is 9.6 % high here,
+    # which is why the documentation says to quote Q with "euler" and Qtr, Enet with "bdf2".
+    m2 = pancake_model(PowerLaw(KcConst(6e4), n=25.0))[0]
+    m2.linear = "direct"
+    c2, e2 = m2.run_circuit(TurnLadder(m2.nc, range(nt), R, mult=2, I_T=IT), 10.0, breakpoints=[2.0, 3.0], record=[3.0, 10.0], dt0=5e-3, growth=1.2, dt_max=lambda t: 0.1 if t < 3.0 else 0.4)
+    released = (e2["Enet"]["contacts"] - c2["Enet"]["contacts"]) + (e2["Qtr"] - c2["Qtr"])
+    assert released == pytest.approx(c2["W"] - e2["W"], rel=1e-2)
     assert m.energy_circuits(charged["x"], charged["I"]) * 2 == pytest.approx(charged["W"])
     assert m.energy(charged["x"]) == pytest.approx(charged["W"], rel=1e-12)  # ell = 1: the mirror image is the copy
 

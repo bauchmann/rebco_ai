@@ -50,6 +50,7 @@ from ..kernels.log2d import Images, seg_potential, seg_seg
 from ..linalg.gmres import fgmres
 from ..linalg.hmat import KernelHMatrix
 from ..linalg.linesearch import backtrack
+from ..linalg.runloop import RunLoop, Stops
 from ..linalg.stall import Stall
 from ..linalg.stepctl import LTEController
 
@@ -481,6 +482,106 @@ def project_conductance(T, E):
     return E.T @ T @ E
 
 
+class _Scalar:
+    """The border of ``StrandDynamics._newton`` for one transport factor f: given (from the drive, or handed over),
+    or the unknown current of a series circuit (``dyn.circuit``), which is then eliminated with one more solve."""
+
+    def __init__(self, dyn, st, t1, f):
+        self.dyn = dyn
+        self.B0, self.A0 = dyn.unit if dyn.unit is not None else (np.zeros((dyn.N, 2)), np.zeros(dyn.N))
+        self.circ = dyn.circuit if f is None else None
+        if f is None:
+            f = st["f"] if self.circ is not None else (float(dyn.drive(t1)) if dyn.drive is not None else 0.0)
+        self.f, self.search = f, self.circ is None
+        self.rc = self.U = self.Rv = self.Ic = 0.0
+
+    def sources(self, Bp, Ap, f):
+        return Bp + f * self.B0, Ap + f * self.A0
+
+    def measure(self, size, A, f, sch, t1):
+        d, a, w, circ = self.dyn, sch[0], self.dyn.weights, self.circ
+        if w is not None:
+            self.U = (d.circuit.length if d.circuit is not None else 1.0) * (a * (w @ A) + (w @ sch[2] if a else 0.0))
+        if circ is not None:
+            U = self.U
+            self.Ic = Ic = f * d.I_unit
+            self.Rv = Rv = circ.resistance(t1, Ic)
+            parts = (U, Rv * Ic, circ.L * (a * Ic + sch[3] * d.I_unit), -circ.V(t1))
+            self.rc = sum(parts)
+            terms = max(abs(v) for v in parts) if not a else max(*(abs(v) for v in parts), abs(U - (d.circuit.length if d.circuit is not None else 1.0) * (w @ sch[2])))  # as for a network
+            size = max(size, abs(self.rc) / (d.rtol * terms + 1e-12))
+        return size
+
+    def eliminate(self, dB, dA, rB, s, a, atol, t1, f):
+        d, circ = self.dyn, self.circ
+        if circ is None:
+            return dB, dA, 0.0
+        w, Ic, Rv = d.weights, self.Ic, self.Rv
+        cB, cA = self.B0, self.A0
+        if d.iron is not None:
+            tB, tA = d.iron.tangent(np.zeros((d.N, 2)), np.zeros(d.N), 1.0)
+            cB, cA = cB + tB, cA + tA
+        yB, yA = d._lin(cB, cA, s["D"], a, atol * max(np.abs(cB).max(), 1e-30) / max(np.abs(rB).max(), 1e-30), t1)
+        h = 1e-6 * max(abs(Ic), 1.0)
+        e = (Rv + (circ.resistance(t1, Ic + h) - Rv) / h * Ic + circ.L * a) * d.I_unit
+        row = circ.length * a
+        df = (-self.rc - row * (w @ dA)) / (e + row * (w @ yA))
+        return dB + df * yB, dA + df * yA, df
+
+
+class _Windings:
+    """The border of ``StrandDynamics._newton`` for the windings of a network (``dyn.net``): their currents f (A),
+    unknown where ``sys`` (the network's system for this step, with its solution x as a start) is given, prescribed
+    where it is None. No line search (``_newton``)."""
+
+    search = False
+
+    def __init__(self, dyn, f, sys, x):
+        self.dyn, self.f, self.sys, self.x = dyn, f, sys, x
+        self.UB, self.UA = np.stack([u[0] for u in dyn.units]), np.stack([u[1] for u in dyn.units])  # (nw, N, 2), (nw, N)
+        self.U = self.Rv = None
+
+    def sources(self, Bp, Ap, f):
+        return Bp + np.tensordot(f, self.UB, 1), Ap + f @ self.UA
+
+    def measure(self, size, A, f, sch, t1):
+        d, a, W = self.dyn, sch[0], self.dyn.weights
+        self.U = U = d.length * (a * (W @ A) + (W @ sch[2] if a else 0.0))  # the windings' inductive voltages
+        self.Rv = Rv = d._winding_R(t1, f)
+        if self.sys is not None:
+            NA, Nb, NB, NS = self.sys
+            x = self.x
+            parts = np.array([U, Rv * f, -(NS.T @ x)])
+            rc = parts.sum(axis=0)
+            # against the largest term of the rows as they are assembled: the inductive voltage is the difference
+            # of the flux now and the history over the step, and at a current that hardly changes (a magnet on
+            # its crowbar before anything happens) the two cancel to nothing; measured against their difference
+            # the row's round-off never passed, and every step was halved until none was left
+            terms = np.abs(parts).max() if not a else max(np.abs(parts).max(), np.abs(d.length * a * (W @ A)).max())
+            size = max(size, np.abs(rc).max() / (d.rtol * terms + 1e-12))
+            rn = np.abs(NA @ x - Nb - NB @ f)  # the nodal equations (linear), each against its own terms
+            size = max(size, (rn / (d.rtol * (np.abs(NA) @ np.abs(x) + np.abs(Nb) + np.abs(NB) @ np.abs(f)) + 1e-12)).max())
+        return size
+
+    def eliminate(self, dB, dA, rB, s, a, atol, t1, f):
+        d = self.dyn
+        if self.sys is None:
+            return dB, dA, 0.0
+        W, U, Rv, nw = d.weights, self.U, self.Rv, len(d.units)
+        cols = [(self.UB[k], self.UA[k]) for k in range(nw)]
+        if d.iron is not None:  # and the yoke's answer to one ampere in each winding
+            zero = np.zeros((d.N, 2))
+            cols = [(cb + tb, ca + ta) for (cb, ca), (tb, ta) in zip(cols, (d.iron.tangent(zero, d.shares[k]) for k in range(nw)), strict=True)]
+        Y = [d._lin(cb, ca, s["D"], a, atol * max(np.abs(cb).max(), 1e-30) / max(np.abs(rB).max(), 1e-30), t1) for cb, ca in cols]
+        h = 1e-6 * np.maximum(np.abs(f), 1.0)
+        E = np.diag(Rv + (d._winding_R(t1, f + h) - Rv) / h * f)
+        row = d.length * a
+        df, self.x = d.net.solve_with(self.sys, E + row * np.column_stack([W @ y[1] for y in Y]), -U - Rv * f - row * (W @ dA), f)
+        for k in range(nw):
+            dB, dA = dB + df[k] * Y[k][0], dA + df[k] * Y[k][1]
+        return dB, dA, df
+
+
 class StrandDynamics:
     """Interfilament, interstrand and persistent currents of N strands, coupled through ``StrandOperators``.
 
@@ -745,32 +846,35 @@ class StrandDynamics:
             raise RuntimeError(f"GMRES did not converge within {self.gmres_m} iterations at t = {t1:g}; the correction is not used")
         return dB, dA
 
-    def _solve(self, st, t1, sch, f=None):
-        """Newton for the state at t1 with the time scheme sch = (a, rB, rA, rf): d/dt x = a x + r. f: the transport
-        factor if it is given; None: from the drive, or with a circuit an unknown."""
+    def _newton(self, st, t1, sch, bd):
+        """THE Newton iteration on B and A at the strands (ALGORITHMS N13, dup. 26; one loop since 0.122.47, where the
+        drive or series circuit and the network each had their own copy). ``bd`` is the border: what closes the
+        circuit (``_Scalar``: a transport factor that is given, or the one current of a series circuit;
+        ``_Windings``: the currents of a network's windings). It gives the sources for its currents, adds its rows
+        to the measure of the residual, and eliminates its unknowns (one more linear solve per current: the system
+        bordered by their columns and rows).
+
+        The rules, kept from where they were found:
+        - the measure is the residual against rtol times the largest field and potential plus the absolute floors;
+          a border's rows against the largest of their own TERMS, not their sum (an inductive voltage is a
+          difference of the flux and its history, and at a current that hardly changes the two cancel);
+        - the iteration ends at a measure of one, or where it has stalled (``linalg.stall``: accepted after 4
+          iterations within ten times the tolerance; the magnetisation law's slope is a difference and its kinks
+          are real);
+        - with a magnetisation law and NO unknown current the update is halved until the residual falls (the law
+          has kinks where a layer is wiped out). With a current as an unknown there is no search: the border's rows
+          are part of the system, and the residual of the field alone does not judge a step.
+        Returns B, A, f, Bs, As and the sources' parts s."""
         Bp, Ap = self._prescribed(t1)
-        B0, A0 = self.unit if self.unit is not None else (np.zeros((self.N, 2)), np.zeros(self.N))
-        circ = self.circuit if f is None else None
-        if f is None:
-            f = st["f"] if circ is not None else (float(self.drive(t1)) if self.drive is not None else 0.0)
-        a, last, w = sch[0], np.inf, self.weights
-        B, A = st["B"] + (Bp + f * B0 - st["Bs"]), st["A"] + (Ap + f * A0 - st["As"])  # start: the sources move, the magnetisation stays
-        rc = U = Rv = 0.0
+        a, last, f = sch[0], np.inf, bd.f
+        Bs, As = bd.sources(Bp, Ap, f)
+        B, A = st["B"] + (Bs - st["Bs"]), st["A"] + (As - st["As"])  # start: the sources move, the magnetisation stays
         for it in range(self.max_newton + 1):
-            Bs, As = Bp + f * B0, Ap + f * A0
+            Bs, As = bd.sources(Bp, Ap, f)
             rB, rA, s = self._residual(B, A, sch, st["pc"], Bs, As, f)
             sB = self.rtol * max(np.abs(B).max(), 1e-12) + self.atol_B
             sA = self.rtol * np.abs(A).max() + self.atol_A
-            size = max(np.abs(rB).max() / sB, np.abs(rA).max() / sA)
-            if w is not None:
-                U = (self.circuit.length if self.circuit is not None else 1.0) * (a * (w @ A) + (w @ sch[2] if a else 0.0))
-            if circ is not None:
-                Ic = f * self.I_unit
-                Rv = circ.resistance(t1, Ic)
-                parts = (U, Rv * Ic, circ.L * (a * Ic + sch[3] * self.I_unit), -circ.V(t1))
-                rc = sum(parts)
-                terms = max(abs(v) for v in parts) if not a else max(*(abs(v) for v in parts), abs(U - (self.circuit.length if self.circuit is not None else 1.0) * (w @ sch[2])))  # as for a network, below
-                size = max(size, abs(rc) / (self.rtol * terms + 1e-12))
+            size = bd.measure(max(np.abs(rB).max() / sB, np.abs(rA).max() / sA), A, f, sch, t1)
             if size <= 1.0:
                 break
             if self._stall.stalled(it, size, last):  # within ten times the tolerance: the magnetisation law's slope is a
@@ -780,19 +884,8 @@ class StrandDynamics:
                 raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(rA).max():.3g} T m")
             atol = 0.1 * min(sB, sA / LEN)
             dB, dA = self._lin(-rB, -rA, s["D"], a, atol, t1)
-            df = 0.0
-            if circ is not None:  # the current: one more unknown, eliminated (the system bordered by a column and a row)
-                cB, cA = B0, A0
-                if self.iron is not None:
-                    tB, tA = self.iron.tangent(np.zeros((self.N, 2)), np.zeros(self.N), 1.0)
-                    cB, cA = cB + tB, cA + tA
-                yB, yA = self._lin(cB, cA, s["D"], a, atol * max(np.abs(cB).max(), 1e-30) / max(np.abs(rB).max(), 1e-30), t1)
-                h = 1e-6 * max(abs(Ic), 1.0)
-                e = (Rv + (circ.resistance(t1, Ic + h) - Rv) / h * Ic + circ.L * a) * self.I_unit
-                row = circ.length * a
-                df = (-rc - row * (w @ dA)) / (e + row * (w @ yA))
-                dB, dA = dB + df * yB, dA + df * yA
-            if self.pc is not None and circ is None:  # the magnetisation law has kinks where a layer is wiped out: halve until the residual falls
+            dB, dA, df = bd.eliminate(dB, dA, rB, s, a, atol, t1, f)
+            if self.pc is not None and bd.search:  # the magnetisation law has kinks where a layer is wiped out: halve until the residual falls
                 n0 = np.linalg.norm(rB) + np.linalg.norm(rA) / LEN
                 lam, _, found = backtrack(lambda q: self._residual(B + q * dB, A + q * dA, sch, st["pc"], Bs, As, f), lambda q, r1: np.linalg.norm(r1[0]) + np.linalg.norm(r1[1]) / LEN < n0, 1.0, 12)  # noqa: B023
                 if not found:
@@ -800,9 +893,16 @@ class StrandDynamics:
                 dB, dA = lam * dB, lam * dA
             B, A, f = B + dB, A + dA, f + df
             self.stats["newton"] += 1
+        return B, A, f, Bs, As, s
+
+    def _solve(self, st, t1, sch, f=None):
+        """Newton for the state at t1 with the time scheme sch = (a, rB, rA, rf): d/dt x = a x + r. f: the transport
+        factor if it is given; None: from the drive, or with a circuit an unknown."""
+        bd = _Scalar(self, st, t1, f)
+        B, A, f, Bs, As, s = self._newton(st, t1, sch, bd)
         P_if = np.where(s["k"] > 0, (s["m_if"] ** 2).sum(axis=1) / np.where(s["k"] > 0, s["k"], 1.0), 0.0)
         return dict(t=float(t1), B=B, A=A, Bs=Bs, As=As, i=s["i"], m_if=s["m_if"], m_pc=s["m_pc"], m_is=s["m_is"], P_if=P_if, P_is=s["P_is"],
-                    f=float(f), I=float(f * self.I_unit), U=float(U), R=float(Rv))  # fmt: skip
+                    f=float(f), I=float(f * self.I_unit), U=float(bd.U), R=float(bd.Rv))  # fmt: skip
 
     # -- with a network: the windings' currents are unknowns of the step, their rows the network's equivalent
     def _winding_R(self, t, I):
@@ -818,63 +918,20 @@ class StrandDynamics:
             length x d(w_s . A)/dt + R_s I_s = V(n1) - V(n2),
 
         and the nodes' potentials are unknowns too, with the network's nodal equations as their rows. The diodes' states are found by
-        repeating the solve until they agree with the solution. Returns the state and the network's solution."""
-        Bp, Ap = self._prescribed(t1)
-        W, a, nw, net = self.weights, sch[0], len(self.units), self.net
-        UB, UA = np.stack([u[0] for u in self.units]), np.stack([u[1] for u in self.units])  # (nw, N, 2), (nw, N)
+        repeating the solve until they agree with the solution. The iteration is ``_newton`` with the windings as
+        its border. Returns the state and the network's solution."""
+        net = self.net
         free = f is None
         f = np.array(st["f"], float) if free else np.asarray(f, float)
         on, x = dict(net.state["on"]), None
         for _trial in range(20):
+            sys = None
             if free:
                 sys = net._system(t1, coef, on)
-                NA, Nb, NB, NS = sys
-                x = np.linalg.solve(NA, Nb + NB @ f)  # a start only: the iterations solve for x with the currents
-            B, A = st["B"] + (Bp + np.tensordot(f, UB, 1) - st["Bs"]), st["A"] + (Ap + f @ UA - st["As"])
-            last = np.inf
-            for it in range(self.max_newton + 1):
-                Bs, As = Bp + np.tensordot(f, UB, 1), Ap + f @ UA
-                rB, rA, s = self._residual(B, A, sch, st["pc"], Bs, As, f)
-                sB = self.rtol * max(np.abs(B).max(), 1e-12) + self.atol_B
-                sA = self.rtol * np.abs(A).max() + self.atol_A
-                size = max(np.abs(rB).max() / sB, np.abs(rA).max() / sA)
-                U = self.length * (a * (W @ A) + (W @ sch[2] if a else 0.0))  # the windings' inductive voltages
-                Rv = self._winding_R(t1, f)
-                if free:
-                    parts = np.array([U, Rv * f, -(NS.T @ x)])
-                    rc = parts.sum(axis=0)
-                    # against the largest term of the rows as they are assembled: the inductive voltage is the difference
-                    # of the flux now and the history over the step, and at a current that hardly changes (a magnet on
-                    # its crowbar before anything happens) the two cancel to nothing; measured against their difference
-                    # the row's round-off never passed, and every step was halved until none was left
-                    terms = np.abs(parts).max() if not a else max(np.abs(parts).max(), np.abs(self.length * a * (W @ A)).max())
-                    size = max(size, np.abs(rc).max() / (self.rtol * terms + 1e-12))
-                    rn = np.abs(NA @ x - Nb - NB @ f)  # the nodal equations (linear), each against its own terms
-                    size = max(size, (rn / (self.rtol * (np.abs(NA) @ np.abs(x) + np.abs(Nb) + np.abs(NB) @ np.abs(f)) + 1e-12)).max())
-                if size <= 1.0:
-                    break
-                if self._stall.stalled(it, size, last):
-                    break
-                last = size
-                if it == self.max_newton:
-                    raise RuntimeError(f"Newton did not converge in {self.max_newton} iterations at t = {t1:g}: residual {np.abs(rB).max():.3g} T, {np.abs(rA).max():.3g} T m")
-                atol = 0.1 * min(sB, sA / LEN)
-                dB, dA = self._lin(-rB, -rA, s["D"], a, atol, t1)
-                if free:  # the currents: nw more unknowns, eliminated (the system bordered by nw columns and rows)
-                    cols = [(UB[k], UA[k]) for k in range(nw)]
-                    if self.iron is not None:  # and the yoke's answer to one ampere in each winding
-                        zero = np.zeros((self.N, 2))
-                        cols = [(cb + tb, ca + ta) for (cb, ca), (tb, ta) in zip(cols, (self.iron.tangent(zero, self.shares[k]) for k in range(nw)), strict=True)]
-                    Y = [self._lin(cb, ca, s["D"], a, atol * max(np.abs(cb).max(), 1e-30) / max(np.abs(rB).max(), 1e-30), t1) for cb, ca in cols]
-                    h = 1e-6 * np.maximum(np.abs(f), 1.0)
-                    E = np.diag(Rv + (self._winding_R(t1, f + h) - Rv) / h * f)
-                    row = self.length * a
-                    df, x = net.solve_with(sys, E + row * np.column_stack([W @ y[1] for y in Y]), -U - Rv * f - row * (W @ dA), f)
-                    for k in range(nw):
-                        dB, dA = dB + df[k] * Y[k][0], dA + df[k] * Y[k][1]
-                    f = f + df
-                B, A = B + dB, A + dA
-                self.stats["newton"] += 1
+                x = np.linalg.solve(sys[0], sys[1] + sys[2] @ f)  # a start only: the iterations solve for x with the currents
+            bd = _Windings(self, f, sys, x)
+            B, A, f, Bs, As, s = self._newton(st, t1, sch, bd)  # f goes on into the next trial of the diodes' states
+            x = bd.x
             if not free:
                 break
             new_on = net.diodes(x, on)
@@ -885,7 +942,7 @@ class StrandDynamics:
             raise RuntimeError(f"the diodes did not settle in the step to t = {t1:g} s")
         P_if = np.where(s["k"] > 0, (s["m_if"] ** 2).sum(axis=1) / np.where(s["k"] > 0, s["k"], 1.0), 0.0)
         new = dict(t=float(t1), B=B, A=A, Bs=Bs, As=As, i=s["i"], m_if=s["m_if"], m_pc=s["m_pc"], m_is=s["m_is"], P_if=P_if, P_is=s["P_is"],
-                   f=f.copy(), I=float(f[0]), Iw=f.copy(), U=U.copy(), R=Rv.copy())  # fmt: skip
+                   f=f.copy(), I=float(f[0]), Iw=f.copy(), U=bd.U.copy(), R=bd.Rv.copy())  # fmt: skip
         return new, x, on
 
     def start(self, t=0.0):
@@ -980,8 +1037,8 @@ class StrandDynamics:
         Returns the list of accepted states (or of record(state)), the first included."""
         st = self.start(t0) if state is None else state
         out = [record(st) if record else st]
-        stops = sorted({float(b) for b in breaks if st["t"] < b < t_end} | {float(t_end)})
-        dt0 = dt0 or (stops[0] - st["t"]) / 100.0
+        stops = Stops(st["t"], float(t_end), breakpoints=[float(b) for b in breaks])
+        dt0 = dt0 or (stops.next - st["t"]) / 100.0
         dt_min = 1e-3 * dt0 if dt_min is None else dt_min
         ctl = LTEController(rtol=rtol, atol=dict(B=atol_B, A=atol_A), order=order, dt_max=dt_max, dt_min=dt_min, dt_restart=dt0, scale="block")
 
@@ -991,25 +1048,31 @@ class StrandDynamics:
             # that makes a millitesla. The sources themselves (rates of the fields) are not controlled: see dt_min.
             return dict(B=(s["B"] - s["Bs"]).ravel(), A=s["A"] - s["As"])
 
+        # The loop is ``linalg.runloop``'s (0.122.47), with its landing rule; until then a step that ended within
+        # 1e-3 of itself of a stop took the rest, and otherwise the remainder was left for the next step.
         dt = dt0
-        for stop in stops:
-            st = self.restart(st)
-            ctl.reset(blocks(st))
-            while st["t"] < stop - 1e-12 * max(abs(stop), 1.0):
-                h = min(dt, stop - st["t"])
-                if stop - st["t"] - h < 1e-3 * h:
-                    h = stop - st["t"]
-                new = self.step(st, st["t"] + h, order)
-                ratio = ctl.ratio(blocks(new), h) if ctl.can_estimate else None
-                if ratio is not None and ratio > 1.0 and h > 1.001 * dt_min:
-                    self.stats["rejected"] += 1
-                    self.stats["steps"] -= 1
-                    dt = ctl.retry_dt(h, ratio)
-                    continue
-                ctl.accept(blocks(new), h)
-                st = new
-                out.append(record(st) if record else st)
-                dt = ctl.next_dt(h, ratio, dt_wanted=dt)
+        st = self.restart(st)
+        ctl.reset(blocks(st))
+        loop = RunLoop(stops, 1.001 * dt_min, "StrandDynamics.run_adaptive")
+
+        def retry(h, ratio):
+            nonlocal dt
+            self.stats["rejected"] += 1
+            self.stats["steps"] -= 1
+            dt = ctl.retry_dt(h, ratio)
+
+        def commit(new, t, t1, h, land, wanted, ratio):
+            nonlocal st, dt
+            ctl.accept(blocks(new), h)
+            st = new
+            out.append(record(st) if record else st)
+            dt = ctl.next_dt(h, ratio, dt_wanted=wanted)
+            if land and not stops.done:  # a corner of the excitation: the history restarts there
+                st = self.restart(st)
+                ctl.reset(blocks(st))
+
+        loop.run(st["t"], lambda t, tb: dt, lambda t, t1, h, land: (True, self.step(st, t1, order)), commit,
+                 judge=lambda new, h: ctl.ratio(blocks(new), h) if ctl.can_estimate else None, retry=retry)  # fmt: skip
         return out
 
     # -- what a circuit and a field-quality plot need

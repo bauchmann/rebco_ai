@@ -4,6 +4,45 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.47 (a fault in `run_circuit`'s network books at a switch; one Newton loop per model; more coil cases)
+
+- **Fixed: `run_circuit` booked the network's elements wrongly on the step after a breakpoint at which the
+  network jumps** (a `circuits.Switch(t_open=)` that opens there, a prescribed terminal current that steps).
+  `Enet` of that step started from the powers before the jump: a lead behind a switch that had just opened was
+  booked half a step of its old power, and the dump lost half a step of its new one. Currents, voltages and the
+  sheet loss were never affected. Now that step is booked from its end, as the supply's work is.
+  - **How to tell if a result of yours is affected:** a `run_circuit` with `breakpoints=` at a time where the
+    network switches or its current steps, and `Enet` (or a balance made with it) quoted across that time. The
+    error is at most half a step's energy per element and breakpoint. Switches given as `events=` were right.
+  - With `scheme="bdf2"` (the default) the books now close on such a run: 3e-5 of the field energy on a magnet
+    discharged into a dump at steps of 20 ms. With `scheme="euler"` quote `Q`, not `Enet` or `Qtr`: their
+    trapezoid is high by half a step over the time constant, which the fault used to hide in part.
+- **Coils (`COILS.md`).** Verified in runs what 0.122.46 built: a magnet of 3D windings with a mirror image and
+  with the compressed operator (2e-7 in the terminal's potential against both coils meshed), the heat book of a
+  stack of tapes and of such a magnet in a coupled run, a stack along a racetrack. New: the edge layer of
+  `CrossSection.heat(edges=)` holds its heat capacity (results with `edges=` and a law move by what the layer
+  stores); a coil with turn-to-turn contacts beside an insulated coil in one magnet; a `circuits.Network` on top
+  of coils with contacts (`magnet.network(model)` is then a `circuits.LadderNetwork`: a supply behind a switch
+  with a dump across the magnet). To continue such a network from another run give the node potentials too
+  (`net.z_of(I_T=..., z=...)`). Built and not run: such a network with a thermal model, or with capacitors,
+  inductors or diodes.
+- The Newton iterations of `Model3D.step` and `step_net`, and of the strand model with a drive, a series circuit
+  and a network, are one loop per model now. Every run of the unit tests gives the same numbers to the last bit.
+- **`VolumeModel.run` with `record=` times takes up to 23 % fewer steps** (40 records: 103 against 113 at
+  `rtol=1e-3`; 200 records with `scheme="bdf3"`: 438 against 572), at the same error. It lands on a record time as
+  the sheet models do, and no longer leaves a sliver of a step before it. Its steps differ from 0.122.46, so
+  results move within the tolerance asked for. A run without record times takes the same number of steps.
+  `StrandDynamics.run_adaptive` lands the same way: the same number of states on the cases measured.
+- **New option for 3D runs with a network: `model.net_start = True`.** A step then starts between the last state
+  and the extrapolated one where the residual is smallest, as steps without a network always did. On a strip
+  driven through a resistor it saves 12 to 19 % of the Newton iterations (compressed: 23 % of the GMRES
+  iterations) for the same result; on a small pancake with heat it changes nothing. Off by default until the
+  runs at production size are read.
+- **Known, not new: in 3D one large step of a transport current from rest is slow** (28 Newton iterations for a
+  step from zero to 30 % of the critical current, where a run with a network needs 3). A ramp in ordinary steps
+  is not affected (2.3 iterations a step on the same strip). If a run must start with a jump of the current,
+  take the first step short (`dt_start=`), or close the terminal with a network that prescribes the current.
+
 ## 0.122.46 (one run loop, one Newton loop in 2D; magnets of several kinds of coil; why `rows=` needs twice the iterations)
 
 **Coils (`COILS.md`), new:**

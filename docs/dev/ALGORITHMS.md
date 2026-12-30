@@ -194,7 +194,7 @@ ones marked (result) can move a number and need the reference tests.
 | D1 | DONE in 0.122.46 (section 10) for the four loops that can fail a step. The run loop: proposal, landing, extrapolation, BDF2 composition, reject and halve, the error-driven branch, the books | `Model2D.run`, `Model2D.run_circuit`, `Model3D.run` (and, smaller, `HeatModel.run`, `StriatedSheet.run`/`relax`) | share: one stepping driver in `linalg/` that the models give a step function and their books. The differences in S7 (accept or raise at the smallest step) and in whether the extrapolation is dropped at a corner are to be DECIDED, not carried over (result) |
 | D2 | PART DONE in 0.122.9 (section 10): the striated sheet steps with the variable-step BDF2; the volume keeps its own form of the same coefficients, because it differences the flux and not the state. BDF2 | T2 (variable step), T3 (equal steps only), T4 (own coefficients) | extend T2 to `StriatedSheet` and `VolumeModel`: the sheet then keeps second order through a change of dt, which it loses today (result). BDF3 stays where it is, the volume's only |
 | D3 | DONE in 0.122.9 (section 10): the volume's rule is an option of `LTEController` and stays its setting, by measurement. Error-driven step control | S5 (`LTEController`) and S6 (inline in `VolumeModel.run`) | extend `LTEController` by the volume's norm (largest state of the run) and by order 3, then remove S6 (result: different constants, 2/7 against 1/6) |
-| D4 | 2D DONE in 0.122.46 (section 10); 3D open. The sheet Newton loop | N1 and N2 in 2D; N3, N4, N5 in 3D | share the loop within each model (the border as an option); give the 3D network the primal-dual path (ROADMAP N9). 2D against 3D: keep for now, the unknowns differ |
+| D4 | DONE: 2D in 0.122.46, 3D in 0.122.47 (section 10). The sheet Newton loop | N1 and N2 in 2D; N3, N4, N5 in 3D | share the loop within each model (the border as an option); give the 3D network the primal-dual path (ROADMAP N9). 2D against 3D: keep for now, the unknowns differ |
 | D5 | MEASURED in 0.122.10 (section 10): the same Newton iterations on all 25 quench tests; both rules are a switch (`cut_rule`) in both models, no default changed. The cut of a Newton update against Kc, on a law with a parallel conductance | `Model2D._cap_ratio` measures the superconductor's share 1 - g dE/dK of the update (0.119.2); `Model3D._update_size` measures the update against max(Kc, the current carried) and leaves out elements whose Kc is below 1e-3 of the model's largest (0.37.0, 0.40.0); cells and rows cut against the largest Kc | two rules for ONE problem, and the 2D one was written in 0.119.2 without looking at the 3D one, which D59 asks for. Share one rule: measure both on the 2D quench case and on a 3D quench reference, keep one (result) |
 | D6 | Kc(B) | K1 with its Jacobian term (2D), K2 without (3D), K3 in three places, K4 | extend K2 by the Jacobian term or record why not; `StriatedSheet` takes Kc inside Newton and loses its passes (result) |
 | D7 | STEP 1 DONE in 0.122.3 (section 10): one object, each model's rule as its options, no behaviour changed. Compressed Newton linear solve with a kept factorisation | L2 with R2/R3, L6 with R4/R5, L9 with R7 | share: one "kept preconditioner" object in `linalg/` with ONE replacement rule (count when new, drift 1.6, dt rule, counted cost, continuation after a failure). Today: floors 40, 15 and 60; dt 30 %, 30 % and 20 %; a cost model in two of three; a continuation in one |
@@ -216,7 +216,7 @@ ones marked (result) can move a number and need the reference tests.
 | D23 | Dense and compressed version of every operator, host and device version of every product | section 5, section 6 | keep: the dense and host ones are the references the others are tested against |
 | D24 | PART DONE in 0.122.11 (section 10): the GPU size gate, the CUDA threads and the 200 000-entry switch are one number each. Small constants held twice | GPU size gate (two), CUDA `THREADS` (two), BLAS-3 weight 1/16 and 1/10, the 200 000-entry switch (two), image-set checks (four) | share |
 | D25 | DONE in 0.122.9 (section 10): `linalg.stepctl.bdf`, `bdf2_weights`, `bdf2_as_euler`, `bdf3_weights`. (LTS) BDF2 coefficients | T2, T4, T7, `linalg.stepctl`: seven places | share: one function in `linalg.stepctl` (with D2) |
-| D26 | (LTS) The strands' Newton loop | N13, twice; against the sheets' N1/N2 | join the two: "a prescribed current and a series circuit are networks". With `Model2D`: open, the residuals differ, the loop could be one (with D4) |
+| D26 | DONE in 0.122.47 (section 10); with `Model2D`: not joined, by decision. (LTS) The strands' Newton loop | N13, twice; against the sheets' N1/N2 | join the two: "a prescribed current and a series circuit are networks". With `Model2D`: open, the residuals differ, the loop could be one (with D4) |
 | D27 | (LTS) Stall rules | `StrandDynamics` (not reported to the user), `StriatedSheet._solve` (counted), `Model2D` (none: a line search and a shorter step) | share one rule, with a warning (with D19) |
 | D28 | (LTS) scipy's GMRES in the strands' yoke coupling | L22 | DONE in 0.122.1: identical iteration counts and results (section 10) |
 | D29 | DONE in 0.122.2 (section 10). (LTS) SuperLU with the same symmetric ordering, set up by hand | `thermal.lines._factor_solve`, `em3d.model` (l. 1474) and `em3d.volume` (l. 531) through `_ScaledLU`, a class that exists twice; `em2d.iron._BorderedLU` with a given permutation | extend `factorize` by an ordering, a permutation and a check of the solution; the four then go (with D12) |
@@ -1048,4 +1048,115 @@ and it was not kept. With `rows=` GMRES still needs about twice the iterations o
 that is the term left out together with the coupling to the cells' field (0.119.1 on a dense Jacobian), and no
 sparse form of it was found. Two runs of a generic cable of 21 layers are on the cluster (`rowspd_search`,
 `rowspd_clip`).
+
+
+### 0.122.47: one Newton loop in the 3D model and in the strand model (dup. 4, 26)
+
+**`Model3D._newton`** is the loop of `step` and of `step_net`. The network is a border object (`_NetBorder`): it
+holds the circuits' currents, the network's unknowns and rows, gives the residual with its currents in it, solves
+the bordered system (one more linear solve per free circuit) and takes its share of an update. The loop asks
+`bordered` in two places: which solve, and what follows it. With a border the capped update is taken as it is
+and the iteration ends when the full update is small in the sheet currents, the free currents, z and the
+potentials; without one the test for a residual at rounding, the full step first and the line search follow, as
+before.
+
+**`StrandDynamics._newton`** is the loop of `_solve` and of `_solve_net`, with three borders: a transport factor
+that is given, the one current of a series circuit (`_Scalar`), the currents of a network's windings
+(`_Windings`). A border gives the sources for its currents, adds its rows to the measure of the residual and
+eliminates its unknowns. The diodes' trials stay around the loop in `_solve_net`.
+
+Checked the same way as the run loop: every 3D and circuit run of the unit suite by the hash of its trace (406
+runs compared, all identical but the two compressed runs that depend on the order of the suite, see 0.122.46),
+and every Newton solve of the strand model in the unit tests by a running hash of the states it returns (37 tests
+with such solves: identical). New tests: a network whose only row prescribes the current gives the step without
+a network, in 2D and in 3D, to rounding (2e-16 and 4e-16 of the largest entry).
+
+**What the borders do not share with the plain step** is now a short list of flags instead of a second loop, and
+each is a measurement that has not been made: in 3D no line search, no rounding test, no Kc inside the iteration
+and no primal-dual path with a network; in the strand model no line search with a current as an unknown. In
+`Model2D` the search comes back once the circuit's constraints are closed; that rule is not carried to 3D
+unmeasured.
+
+**Found on the way, and explained: one large step of a terminal current in 3D starts from a poor state.** The
+test above takes a strip from rest to 30 % of its critical current in one step: the plain step needs 28 Newton
+iterations, the bordered one 3 (in 2D 12 and 22). The plain step's start puts the new terminal current on the
+old state, and the terminal's basis function carries it in ONE row of elements: 2.4 Kc there (40 of 320
+elements above Kc) where the uniform current would be 0.3 Kc, and from x Kc the primal iteration needs n ln(x)
+iterations. The bordered iteration starts from the old currents and its first solve distributes the new one
+inductively. It is the first step of a run from rest, or a step with a jump of the current, that pays: a ramp to
+80 % in 40 steps takes 91 iterations in all, 2.3 a step. Not changed. A start value from one linearised solve
+with the terminal's column (what the bordered loop does) would remove it at the price of a linear solve where
+there is no extrapolated guess.
+
+**Two more loops on the run loop, and one landing rule less.** `VolumeModel.run` and `StrandDynamics.run_adaptive`
+landed by a third rule: a step that ends within 1e-3 of itself of a stop takes the rest, otherwise the remainder
+is left for the next step. Measured against the sheets' rule (half the rest where less than two steps are left):
+
+| the volume: a ball in a field ramp, against its exact modal solution | steps, third rule | steps, even rule | largest error, third / even |
+|---|---|---|---|
+| no record times, BDF2 at rtol 1e-3 / 1e-4, BDF3 at 1e-4 | 61 / 173 / 83 | 61 / 173 / 83 | 4.3e-4, 7.9e-5, 3.4e-5 / 3.9e-4, 6.7e-5, 3.0e-5 |
+| 40 record times | 113 / 252 / 170 | 103 / 236 / 139 | 3.3e-4, 7.3e-5, 1.5e-5 / 3.8e-4, 7.3e-5, 2.0e-5 |
+| 200 record times | 263 / 415 / 572 | 245 / 367 / 438 | 9.3e-5, 2.4e-5, 2.4e-6 / 1.1e-4, 3.3e-5, 2.4e-6 |
+
+A sliver of a step before a record time is followed by steps that may only double (1.5 times with BDF3), so the
+third rule pays for every record. The strands (a cable in a field that rises and stays, one and four breaks, rtol
+1e-3 to 1e-5): 85 / 172 / 350 and 95 / 183 / 364 states with either rule, the error at the end of the rise the same
+to 10 % (1.9e-2, 3.5e-3, 6.8e-4). Both are on `RunLoop` with the even rule now. The volume never fails a step
+(its problem is linear); what it does after a linear solve that fails is in `_solve_real` (0.122.46).
+
+**The first of the border's flags measured: the start value (`Model3D.net_start`), an option.** A step without a
+network starts on the line from the last state to the extrapolated one where the field residual is smallest
+(`_start`); a step with a network started at the extrapolated state, whatever its residual. With the same search
+for the bordered step, of the sheet currents and the free currents alike (`_NetBorder.start`), a strip driven by
+a voltage source through a resistor, 100 steps: to 0.9 of its critical current 175 Newton iterations against 198,
+to 1.2 (flux flow) 141 against 160, with error-driven steps 146 against 180, compressed 412 against 498 and
+14 732 GMRES iterations against 19 023; the same current and loss. On a pancake of 6 turns with heat, charged
+through a network, 331 against 324: there the iterations are those of the coupling passes. Off by default until
+the pair of runs at production size is read (the no-insulation double pancake charged through a network, 40 turns,
+`reorg3_pknet_base` and `reorg3_pknet_start` on the cluster).
+
+
+### 0.122.47: the rules measured at production size (36 of 46 cluster runs read; the pancake runs are not finished)
+
+Every run was made twice or more with ONE rule switched from outside (`docs/dev/profile_3d/set_rules.py`), on
+CERN's batch nodes. Wall times of identical runs differ by up to a factor of two between nodes (the racetrack
+quench with a switch that changes no count: 2594 s against 4638 s), so a rule is judged by its counters.
+
+| Rule | Case | With the rule's default | With the other | Decision |
+|---|---|---|---|---|
+| replace lazily or at once, `Model2D` near field | 14 T block coil, 15 200 unknowns | lazy: 9700 GMRES, 20 factorisations | at once: 11 726, 21 | lazy stays |
+| the gate on the counted cost, `Model2D` | the same | off | on: the same counts and results | stays off |
+| the same two, `Model2D` with the hierarchical preconditioner | 45 600 unknowns | a factorisation at every Newton solve (291) | the same, whatever the rule | no rule applies: the factorisation is as cheap as an iteration |
+| lazily or at once, `Model3D` | racetrack quench, 24 967 unknowns | at once: 63 factorisations, 22 968 GMRES | lazy: 73, 22 738 | equal here; the pancake decides |
+| the gate, `Model3D` | the same | on: 63, 22 968 | off: 190, 16 271 | open: 127 factorisations more for 6697 iterations fewer is a gain only where a factorisation costs less than 53 iterations |
+| the cut of a Newton update against Kc, 3D | the same | carried: 2351 Newton | share: 2372, and 2 GMRES failures | open until the pancake with a defect |
+| judge a new factorisation, heat model | the same | judged: 189 factorisations, 10 250 GMRES | not judged: the same counts | no case shows a difference yet |
+| lazily or at once, striated sheet | a cable through a cycle | one factorisation in the run | the same | nothing to decide on this case |
+| Kc(B) in the Newton matrix, 3D (`kc_jacobian`) | stacks of 16 and 32 tapes | off: 319 and 304 Newton, 100 s and 182 s | on: 276 and 273, 266 s and 762 s; the loss equal to 2e-5; no step redone either way | stays off: an option for runs that report `kc_fallbacks` |
+| the step rule, 3D | stack of 16 tapes, against 600 fixed steps | the sheets' rule: +0.69 % of the loss in 222 steps, +0.14 % in 527 | the volume's: +0.44 % in 201, +0.03 % in 657; fixed steps: +1.36 % with 60, +0.21 % with 150 | default stays, as in 2D (0.122.45) |
+| the guard against dead rows in the ACA | block coil in 2D; a yoke | 2D "probe": 9700 GMRES; yoke "check": 743 exact far blocks, 401 MB | 2D "check": the loss moves by 1.5e-8, 9702 GMRES, set-up 10 % longer; yoke "probe": 618 exact blocks, 397 MB | each operator keeps its guard (the yoke's own test needs "check"); the point kernel waits for the pancake |
+| the split order of the block partition, yoke | the same yoke | the larger node first: 6369 blocks, 401 MB, peak 1.38 GB | both nodes: 8833 blocks, 411 MB, 1.52 GB | larger first stays |
+
+The racetrack's five runs give the same voltage, hot-spot temperature and front positions (3.3251 V and 261.49 K
+at 4.276 s), so their differences are cost only. The block coil rerun with the code of 0.122.45 (one ACA, one
+partition) reproduced the run with the three old ACAs to every digit.
+
+**A fault in `run_circuit`'s books, found by the coil work: the trapezoid went across a jump of the network.** The
+books of the network's elements (`Enet`) are trapezoids over the powers at the ends of a step. After an
+`events=` time the powers are taken again with the network as the event left it; after a plain breakpoint they
+were not. But an element may switch at a breakpoint by itself (`circuits.Switch(t_open=)`), and a prescribed
+terminal current may jump there: the book of the next step then started from the power BEFORE the jump. A supply
+behind a switch with a dump across a magnet of two ladder coils: the lead's book counted 0.125 mJ for a branch
+that carried 1e-13 A, and the dump's missed half a step of its new power. Now the step after a breakpoint that is
+not an event books the network by the end-point rule, as the supply's work has always been booked there
+("after a corner the voltage has jumped").
+
+It had been seen and misread (0.15.0: "the book of the first step after the jump starts from the power before
+it, which hides part of the book's excess on a decay"): two tests compared the trapezoid books of an
+implicit-EULER run with the field energy that had gone and found 3 % and 4e-4, by cancellation, since Euler's
+trapezoid book is high by half a step over the time constant. With the fault removed that book is 9.6 % and
+0.9 % high on those two cases, which is the documented reason to quote `Q` with "euler" and `Qtr`, `Enet` with
+"bdf2"; and with "bdf2" the books close: 3.5e-3 and 3.8e-4 at half the steps on the pancake's discharge, 2.7e-5
+and 7e-6 on the switch case. Both tests now check the second-order run. Results move: `Enet` of a run with
+breakpoints, by the first step after each.
 

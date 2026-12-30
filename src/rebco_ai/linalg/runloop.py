@@ -26,7 +26,12 @@ dt"), not three copies of one rule.
 - *Landing* (``Stops.land``, rule "even"). A step that would end within 1e-9 of a step of the next stop lands on
   it exactly; where less than two steps are left, the rest is halved, so that no run ends a stretch with a sliver
   of a step (after which a BDF2 step would be more than twice its predecessor, that is an Euler step, at the very
-  place where a corner follows). The heat model keeps "clip" (the step is cut to what is left): it has no
+  place where a corner follows). The volume conductor took a third rule until 0.122.47 (a step that ends within
+  1e-3 of itself of the stop takes the rest; otherwise the remainder is left for the next step). Measured against
+  the exact solution of a ball in a field ramp: without record times the same steps; with 40 and 200 record times
+  the even rule takes 103 and 245 steps against 113 and 263 at rtol 1e-3, 236 and 367 against 252 and 415 at
+  1e-4, and with BDF3 139 and 438 against 170 and 572, at the same error: a sliver before a record is followed by
+  steps that may only double. The heat model keeps "clip" (the step is cut to what is left): it has no
   breakpoints, its runs end where the coupled loop that calls it says, and its step sequence is part of the
   reference values of every quench case.
 - *A failed step* is redone at half its length as long as it was longer than ``dt_min``. Until 0.122.46
@@ -60,19 +65,21 @@ class Stops:
     """The times a run lands on. ``times`` holds t_start, t_end and, inside them, the breakpoints, the ``hard``
     times and the record times, sorted. ``corners``: the times at which the excitation's derivative jumps (default:
     the breakpoints; ``hard=`` to name them, e.g. breakpoints and events), where a model restarts its history.
-    Membership is tested on times rounded to 1e-9 s, as the loops always did.
+    Membership is tested on times rounded to 1e-9 s, as the loops always did (``digits``; the volume conductor,
+    whose transients are short, rounds to 1e-12 s).
 
     rule: "even" (see the module's text) or "clip"."""
 
-    def __init__(self, t_start, t_end, breakpoints=(), record=None, hard=None, rule="even"):
+    def __init__(self, t_start, t_end, breakpoints=(), record=None, hard=None, rule="even", digits=9):
         if rule not in ("even", "clip"):
             raise ValueError("Stops: rule is 'even' or 'clip'")
         inside = lambda ts: [b for b in ts if t_start < b < t_end]
         hard = inside(breakpoints) if hard is None else inside(hard)
         self.t_start, self.t_end, self.rule = t_start, t_end, rule
         self.times = sorted({t_start, t_end, *inside(breakpoints), *hard, *(inside(record) if record is not None else [])})
-        self.corners = set(np.round(hard, 9))
-        self.records = set(np.round(record, 9)) if record is not None else set()
+        self.digits = digits
+        self.corners = set(np.round(hard, digits))
+        self.records = set(np.round(record, digits)) if record is not None else set()
         self.i = 1
         self.tol = 1e-12 * max(1.0, abs(t_end))
 
@@ -92,10 +99,10 @@ class Stops:
         self.i += 1
 
     def is_record(self, t):
-        return round(t, 9) in self.records
+        return round(t, self.digits) in self.records
 
     def is_corner(self, t):
-        return round(t, 9) in self.corners
+        return round(t, self.digits) in self.corners
 
     def land(self, t, dt):
         """A step of ``dt`` wanted at t: returns (t1, the step taken, whether it lands on the next stop)."""

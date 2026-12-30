@@ -1818,6 +1818,7 @@ class Model2D:
         x_prev = I_prev = z_prev = None
         hist = History(bdf)
         nnewt = 0
+        net_jump = False  # the step after a breakpoint that is not an event: the network's books by the end-point rule
         t_last_ckpt = time.time()
         loop = RunLoop(stops, dt_min, "run_circuit")
 
@@ -1867,7 +1868,7 @@ class Model2D:
             dt = ctl.retry_dt(h, ratio)
 
         def commit(res, t0, t1, _, land, dt_try, r_lte):
-            nonlocal x, u, I, z, V, t, P_prev, x_prev, I_prev, z_prev, Ar, Ar_prev, dt, src_prev, Q, Qtr, Wsrc, Wsrctr, Dnum, t_last_ckpt
+            nonlocal x, u, I, z, V, t, P_prev, x_prev, I_prev, z_prev, Ar, Ar_prev, dt, src_prev, Q, Qtr, Wsrc, Wsrctr, Dnum, t_last_ckpt, net_jump
             xn, un, In, zn, Vn, info = res[0]
             h = t1 - t
             if self.iron is not None:
@@ -1879,7 +1880,13 @@ class Model2D:
             Q += h * P["sheets"]
             Qtr += 0.5 * h * (P_prev["sheets"] + P["sheets"])
             for k in Enet:
-                Enet[k] += 0.5 * h * (P_prev.get(k, 0.0) + P[k])
+                # After a breakpoint the end-point rule for one step, as for the supply's work below: an element of
+                # the network may have switched there by itself (``circuits.Switch(t_open=)``), and P_prev is then
+                # the power BEFORE the switch, of a branch that carries nothing after it. Until 0.122.47 the
+                # trapezoid went across: half a step of the old power in the book (0.125 mJ for a lead behind a
+                # switch that had opened). An ``events=`` time recomputes P_prev with the network as the event left it.
+                Enet[k] += h * P[k] if net_jump else 0.5 * h * (P_prev.get(k, 0.0) + P[k])
+            net_jump = False
             src = mult * float(Vn @ In)
             Wsrc += h * src
             Wsrctr += h * src if src_prev is None else 0.5 * h * (src_prev + src)
@@ -1915,6 +1922,7 @@ class Model2D:
                         if k != "sheets":
                             Enet.setdefault(k, 0.0)
                 restart = stops.is_corner(t)
+                net_jump = restart and key not in ev
             if restart:
                 # no extrapolated start value either: a switch may have opened, and the currents' rate with it
                 dt = dt0

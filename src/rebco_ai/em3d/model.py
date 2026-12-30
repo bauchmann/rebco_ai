@@ -53,6 +53,150 @@ __all__ = ["Model3D"]
 _field_dependent = _sheet.depends_on_field  # one answer for 2D and 3D since 0.122.14 (its text says what differed)
 
 
+class _NetBorder:
+    """The border of ``Model3D._newton`` for a circuit network: the currents of the circuits in ``net.free`` and the
+    network's unknowns z, with the network's rows. Holds the currents Ic (nc,: terminals, driven electrodes,
+    sources), z, the circuit voltages V and the rows at the present iterate."""
+
+    def __init__(self, m, net, t, he, I_presc, I_old, z_old, I_guess, z_guess, x_old, source_flux_rate, I_last=None):
+        self.m, self.net, self.t, self.he, self.x_old, self.source_flux_rate = m, net, t, he, x_old, source_flux_rate
+        self.I_last = None if I_last is None else np.asarray(I_last, float)
+        self.fc = [int(c) for c in net.free]
+        self.nf, self.nz = len(self.fc), int(net.nz)
+        self.I_old = np.asarray(I_old, float)
+        self.Ic = np.array(I_presc, float)
+        self.Ic[self.fc] = (self.I_old if I_guess is None else np.asarray(I_guess, float))[self.fc]
+        self.z_old = np.asarray(z_old, float).reshape(self.nz)
+        self.z = np.array(self.z_old if z_guess is None else z_guess, float).reshape(self.nz)
+        self.eidx = np.array([el["index"] for el in m.driven], int)
+        self.V = self.rows = self.dI = self.dz = self.dB = None
+        self.scale_I = 0.0
+
+    def start(self, x_old, x_last, x_guess, rhs0, dt):
+        m, N, nt = self.m, self.m.N, self.m.nt
+        x = np.array(x_last if x_guess is None else x_guess, float)
+        if m._Mcol is None:  # Mall e_k for the terminals: their inductive coupling to everything
+            m._Mcol = np.zeros((len(x), nt))
+            for k in range(nt):
+                e_ = np.zeros(len(x))
+                e_[N + k] = 1.0
+                m._Mcol[:, k] = m.Mv(e_)
+        self.dB = rhs0  # the applied field's and the other fluxes' (the iron's) rate
+        x = x.copy()
+        x[N:] = self.Ic[:nt]
+        self.scale_I = max(float(np.max(np.abs(self.Ic), initial=0.0)), float(np.max(np.abs(self.I_old), initial=0.0)), float(m.kc[m.stiff].max(initial=0.0)) * float(np.sqrt(m.mesh.area.sum())), 1e-12)
+        if not m.net_start or x_guess is None or self.I_last is None or not len(m.predictor_fractions):
+            return x
+        # ``Model3D._start``'s rule for a step with a network (``net_start``, 0.122.47, off until measured at
+        # production size): on the line from the last state to the extrapolated one, of the sheet currents and of
+        # the free currents alike, the point with the smallest field residual. The prescribed currents are at
+        # their new values on the whole line.
+        I1, I0 = self.Ic, self.Ic.copy()
+        I0[self.fc] = self.I_last[self.fc]
+        x0 = np.array(x_last, float)
+        x0[N:] = I0[:nt]
+        d = x - x0
+        if not np.any(d) and not np.any(I1 != I0):
+            return x
+        M0 = m.Mv(x0 - x_old) / dt if np.any(x0 != x_old) else 0.0
+        Md = m.Mv(d) / dt
+        best = None
+        for th in m.predictor_fractions:
+            xt, It = x0 + th * d, I0 + th * (I1 - I0)
+            f = float(np.linalg.norm((M0 + th * Md + m._F(m.law(m.g(xt))[0]) + self._rhs(It) + m._lin(xt))[:N]))
+            if best is None or f < best[0]:
+                best = (f, xt, It)
+        self.Ic = best[2]
+        return best[1]
+
+    def _voltages(self, r, xx, II):
+        m, he = self.m, self.he
+        N, nt, ne, ns = m.N, m.nt, len(m.driven), len(m.sources)
+        V = (m.Llump @ (II - self.I_old)) / he
+        V[:nt] += r[N:]
+        if ne:
+            V[nt : nt + ne] += xx[self.eidx]
+        if ns:
+            V[nt + ne :] += m.src_phi.T @ (xx - self.x_old) / he
+            if self.source_flux_rate is not None:  # of fluxes that are not the model's own (the iron's), through the source coils
+                V[nt + ne :] += self.source_flux_rate
+        return V
+
+    def _rhs(self, II):
+        m, he = self.m, self.he
+        nt, ne, ns = m.nt, len(m.driven), len(m.sources)
+        out = self.dB.copy()
+        if ns:
+            out = out + m.src_phi @ (II[nt + ne :] - self.I_old[nt + ne :]) / he
+        if ne:
+            out = out + m.inj @ II[nt : nt + ne]
+        return out
+
+    def res(self, x, Mx):
+        """The field residual at x with the present currents, and with it the circuit voltages and the network's rows."""
+        m, N = self.m, self.m.N
+        F, J, s_, E = m.resistive(x)
+        rhs0 = self._rhs(self.Ic)
+        r = Mx + F + rhs0 + m._lin(x)
+        scale = float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + np.linalg.norm(rhs0[:N]))
+        self.V = self._voltages(r, x, self.Ic)
+        self.rows = self.net.rows(self.t, self.he, self.V, self.Ic, self.z, self.z_old)
+        return r, J, s_, E, scale
+
+    def solve(self, dxf, r, J, f0, f_prev):
+        """The bordered system: fills dxf and keeps the updates of the currents and of z."""
+        m, he, fc, nf, nz, eidx = self.m, self.he, self.fc, self.nf, self.nz, self.eidx
+        N, nt, ne, ns = m.N, m.nt, len(m.driven), len(m.sources)
+        r3, jV, jI, jz = self.rows
+        Jn = m._jac(J)
+        Jfull = J if m.Lin is None else (J + m.Lin).tocsr()
+        # the border: d(field residual) / d(free currents), d(circuit voltages) / d(unknowns, free currents)
+        Bc = np.zeros((N, nf))
+        dVdI = np.tile((m.Llump[:, fc] / he)[:, :], 1)
+        for j, c in enumerate(fc):
+            if c < nt:
+                col = m._Mcol[:, c] / he + np.asarray(Jfull[:, N + c].todense()).ravel()
+                Bc[:, j] = col[:N]
+                dVdI[:nt, j] += col[N:]
+                if ns:
+                    dVdI[nt + ne :, j] += m.src_phi[N + c, :] / he
+            elif c < nt + ne:
+                col = np.asarray(m.inj[:, c - nt].todense()).ravel()
+                Bc[:, j] = col[:N]
+                dVdI[:nt, j] += col[N:]
+            else:
+                col = m.src_phi[:, c - nt - ne] / he
+                Bc[:, j] = col[:N]
+                dVdI[:nt, j] += col[N:]
+
+        def dVdx(v):  # (nc, k) for v (N, k): the circuit voltages' change with the unknowns
+            v = v.reshape(N, -1)
+            out = np.zeros((m.nc, v.shape[1]))
+            if nt:
+                out[:nt] = m._Mcol[:N, :].T @ v / he + (Jfull[N:, :N] @ v)
+            if ne:
+                out[nt : nt + ne] = v[eidx]
+            if ns:
+                out[nt + ne :] = m.src_phi[:N].T @ v / he
+            return out
+
+        y0 = m._solve(he, Jn, -r[:N], f0 / f_prev if f_prev else None)
+        Y = np.column_stack([m._solve(he, Jn, Bc[:, j], eta=1e-8) for j in range(nf)]) if nf else np.zeros((N, 0))
+        S3 = np.hstack([jV @ (dVdI - dVdx(Y)) + jI[:, fc], jz]) if nf + nz else np.zeros((0, 0))
+        rhs3 = -r3 - (jV @ dVdx(y0)).ravel()
+        dq = np.linalg.solve(S3, rhs3) if nf + nz else np.zeros(0)
+        self.dI, self.dz = np.zeros(m.nc), dq[nf:]
+        self.dI[fc] = dq[:nf]
+        dxf[:N] = y0 - Y @ dq[:nf]
+        dxf[N:] = self.dI[:nt]
+
+    def update(self, lam, tol):
+        """Take the fraction lam of the currents' and z's update; says whether the full one was small."""
+        self.Ic, self.z = self.Ic + lam * self.dI, self.z + lam * self.dz
+        self.scale_I = max(self.scale_I, float(np.max(np.abs(self.Ic), initial=0.0)), float(np.max(np.abs(self.z), initial=0.0)))  # the currents may start at zero
+        return max(float(np.max(np.abs(self.dI), initial=0.0)), float(np.max(np.abs(self.dz), initial=0.0))) < max(tol, 1e-10) * self.scale_I
+
+
 class Model3D:
     """mesh: ``SurfaceMesh``. law: a sheet law (``conductors.sheet``), or {region: law}.
     images: [(R, t, s)] with T(R x + t) = s T(x), from ``linalg.hmat_point.periodic_images`` / ``mirror_images``
@@ -401,6 +545,9 @@ class Model3D:
         self.kc_extrapolate = True
         self.T_elem = None
         self.predictor_fractions = (1.0, 0.5, 0.25, 0.0)  # of the extrapolation, tried at the start of a step; () = all of it
+        # the same search for a step with a network (``_NetBorder.start``): off, the bordered step starts at the
+        # extrapolated state as it always did, until a quench of production size has been run both ways
+        self.net_start = False
         self.cut_rule = "carried"  # or "share", the 2D model's: ``_update_size``
         self.newton = "primal"  # or "pd": the hybrid primal-dual Newton of ``linalg.pdnewton``
         self.pd_threshold = 1.1
@@ -1167,7 +1314,7 @@ class Model3D:
         entry of x (V), added to the equations. x_guess: an extrapolated state, x_last: the last accepted state (default
         x_old); the iteration starts between the two, see ``_start``. Returns x, info (newton, ok, s, E per
         triangle, V: the same expression on the terminal rows, the voltage along each terminal's sheet per
-        period)."""
+        period). The iteration is ``_newton``, which ``step_net`` runs with a network's rows as its border."""
         x_last = x_old if x_last is None else x_last
         if self.newton == "pd":
             return self._step_pd(x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit, flux_rate)
@@ -1176,12 +1323,20 @@ class Model3D:
             # the primal iteration needs n ln(x) iterations, and no shorter time step changes that
             self.stats["pd_starts"] = self.stats.get("pd_starts", 0) + 1
             return self._step_pd(x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit, flux_rate)
+        x, info = self._newton(x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit, flux_rate, None)
+        return x, info
+
+    def _newton(self, x_old, B_old, B_new, dt, I_new, x_guess, x_last, tol, maxit, flux_rate, bd):
+        """THE primal Newton loop of the model (ALGORITHMS dup. 4; one loop since 0.122.47, where ``step`` and
+        ``step_net`` each had their own). bd None: the terminal currents are prescribed (``I_new``). bd a
+        ``_NetBorder``: a network closes some circuits, and their currents and the network's unknowns are solved
+        with the field. Returns x, info (newton, ok, s, E, V)."""
         N = self.N
         rhs0 = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / dt + flux_rate
-        x = self._start(x_old, x_last, x_guess, rhs0, dt, I_new)
+        bordered = bd is not None
         n0 = float(np.linalg.norm(rhs0[:N]))
-
-        live = self._kc_live
+        live = None if bordered else self._kc_live  # Kc inside the iteration: not with a network (``run`` does not ask for it)
+        x = bd.start(x_old, x_last, x_guess, rhs0, dt) if bordered else self._start(x_old, x_last, x_guess, rhs0, dt, I_new)
 
         def own_field(v):  # the field of the currents of v at the centroids: linear in v, so one evaluation per
             # Newton update serves every step length tried along it
@@ -1208,12 +1363,35 @@ class Model3D:
             return float(np.linalg.norm((Mx + self._F(self.law(self.g(xx))[0]) + rhs0 + self._lin(xx))[:N]))
 
         Mx = self.Mv(x - x_old) / dt
-        r, J, s, E, self._scale = res(x, Mx, Bs)
+        r, J, s, E, self._scale = bd.res(x, Mx) if bordered else res(x, Mx, Bs)
         f0 = float(np.linalg.norm(r[:N]))
         nN, ok = 0, False
         dxf = np.zeros(len(x))
         f_prev = None
         for _ in range(maxit):
+            if bordered:
+                # the field equations bordered by the network's rows; the border is eliminated with one more solve
+                # per free circuit. The update is capped like every other and taken as it is: NO line search and no
+                # test for a residual at rounding, because the network's rows are part of the system and the norm of
+                # the field residual alone does not judge a step (in ``Model2D`` the search stays out for the same
+                # reason while the circuit's constraints are open, and comes back once they are closed: that rule
+                # is not carried over here unmeasured). Converged when the full update is small in the sheet
+                # currents, in the free currents and z, and in the potentials.
+                bd.solve(dxf, r, J, f0, f_prev)
+                f_prev = f0
+                ratio, cap = self._update_size(self.g(dxf), x)
+                lam = 1.0 if cap < 2.0 else 2.0 / cap
+                x = x + lam * dxf
+                small = bd.update(lam, tol)
+                Mx = Mx + lam * self.Mv(dxf) / dt
+                nN += 1
+                done = lam == 1.0 and ratio < tol and small and self._potential_settled(dxf, x)
+                r, J, s, E, self._scale = bd.res(x, Mx)
+                f0 = float(np.linalg.norm(r[:N]))
+                if done:
+                    ok = True
+                    break
+                continue
             if nN == 0 and self._residual_at_rounding(r, self._terms):
                 ok = True  # the starting point solves the step already (a steady state): nothing to iterate on
                 break
@@ -1268,132 +1446,22 @@ class Model3D:
         return x, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s, E=E, V=r[N:].copy())
 
     def step_net(self, x_old, B_old, B_new, dt, net, t, I_presc, I_old, z_old, x_guess=None, x_last=None, I_guess=None, z_guess=None, tol=1e-8, maxit=60,
-                 flux_rate=0.0, source_flux_rate=None):  # fmt: skip
+                 flux_rate=0.0, source_flux_rate=None, I_last=None):  # fmt: skip
         """``step`` with a circuit network (``circuits``: ``Diagonal``, or anything with ``free``, ``nz``
         and ``rows(t, dt, V, I, z, z_old)``) closing the circuits in ``net.free``; the others carry I_presc
         (nc,: terminals, driven electrodes, sources). I_old (nc,): the currents the rates are taken from (with
         x_old: the old state, or the combination of a BDF2 step). z: the network's own unknowns.
-        One Newton system for the field, the free currents and z: the field equations are bordered by the
-        network's rows, and the border is eliminated with one more linear solve per free circuit. The update
-        is capped at |dK| <= 2 Kc; there is no line search (the network rows are part of the system, and the
-        norm of the field residual alone does not judge a step).
+        One Newton system for the field, the free currents and z (``_newton`` with a ``_NetBorder``): the field
+        equations are bordered by the network's rows, and the border is eliminated with one more linear solve per
+        free circuit. The update is capped at |dK| <= 2 Kc; there is no line search (the network rows are part of
+        the system, and the norm of the field residual alone does not judge a step).
+        I_last (nc,): the currents of the last accepted state; with ``net_start`` set the iteration starts between that
+        state and the extrapolated one where the field residual is smallest (``_start``'s rule; otherwise at the guess).
         Returns x, I (nc,), z, V (nc,), info (as ``step``; its V is the terminals' part)."""
-        N, nt, ne, ns = self.N, self.nt, len(self.driven), len(self.sources)
-        fc = [int(c) for c in net.free]
-        nf, nz = len(fc), int(net.nz)
-        he = dt
-        I_old = np.asarray(I_old, float)
-        Ic = np.array(I_presc, float)
-        Ic[fc] = (I_old if I_guess is None else np.asarray(I_guess, float))[fc]
-        z_old = np.asarray(z_old, float).reshape(nz)
-        z = np.array(z_old if z_guess is None else z_guess, float).reshape(nz)
-        eidx = np.array([el["index"] for el in self.driven], int)
-        x_last = x_old if x_last is None else x_last
-        x = np.array(x_last if x_guess is None else x_guess, float)
-        if self._Mcol is None:  # Mall e_k for the terminals: their inductive coupling to everything
-            self._Mcol = np.zeros((len(x), nt))
-            for k in range(nt):
-                e_ = np.zeros(len(x))
-                e_[N + k] = 1.0
-                self._Mcol[:, k] = self.Mv(e_)
-        dB = self.b_all @ (np.asarray(B_new, float) - np.asarray(B_old, float)) / he + flux_rate  # flux_rate: of other fluxes (the iron's)
-
-        def parts(xx, II):
-            xx = xx.copy()
-            xx[N:] = II[:nt]
-            return xx
-
-        def voltages(r, xx, II):
-            V = (self.Llump @ (II - I_old)) / he
-            V[:nt] += r[N:]
-            if ne:
-                V[nt : nt + ne] += xx[eidx]
-            if ns:
-                V[nt + ne :] += self.src_phi.T @ (xx - x_old) / he
-                if source_flux_rate is not None:  # of fluxes that are not the model's own (the iron's), through the source coils
-                    V[nt + ne :] += source_flux_rate
-            return V
-
-        def rhs_of(II):
-            out = dB.copy()
-            if ns:
-                out = out + self.src_phi @ (II[nt + ne :] - I_old[nt + ne :]) / he
-            if ne:
-                out = out + self.inj @ II[nt : nt + ne]
-            return out
-
-        x = parts(x, Ic)
-        Mx = self.Mv(x - x_old) / he
-        scale_I = max(float(np.max(np.abs(Ic), initial=0.0)), float(np.max(np.abs(I_old), initial=0.0)), float(self.kc[self.stiff].max(initial=0.0)) * float(np.sqrt(self.mesh.area.sum())), 1e-12)
-        nN, ok = 0, False
-        dxf = np.zeros(len(x))
-        f_prev = None
-        for _ in range(maxit):
-            F, J, s_, E = self.resistive(x)
-            rhs0 = rhs_of(Ic)
-            r = Mx + F + rhs0 + self._lin(x)
-            self._scale = float(np.linalg.norm(Mx[:N]) + np.linalg.norm(F[:N]) + np.linalg.norm(rhs0[:N]))
-            V = voltages(r, x, Ic)
-            r3, jV, jI, jz = net.rows(t, he, V, Ic, z, z_old)
-            f0 = float(np.linalg.norm(r[:N]))
-            Jn = self._jac(J)
-            Jfull = J if self.Lin is None else (J + self.Lin).tocsr()
-            # the border: d(field residual) / d(free currents), d(circuit voltages) / d(unknowns, free currents)
-            Bc = np.zeros((N, nf))
-            dVdI = np.tile((self.Llump[:, fc] / he)[:, :], 1)
-            for j, c in enumerate(fc):
-                if c < nt:
-                    col = self._Mcol[:, c] / he + np.asarray(Jfull[:, N + c].todense()).ravel()
-                    Bc[:, j] = col[:N]
-                    dVdI[:nt, j] += col[N:]
-                    if ns:
-                        dVdI[nt + ne :, j] += self.src_phi[N + c, :] / he
-                elif c < nt + ne:
-                    col = np.asarray(self.inj[:, c - nt].todense()).ravel()
-                    Bc[:, j] = col[:N]
-                    dVdI[:nt, j] += col[N:]
-                else:
-                    col = self.src_phi[:, c - nt - ne] / he
-                    Bc[:, j] = col[:N]
-                    dVdI[:nt, j] += col[N:]
-
-            def dVdx(v, Jfull=Jfull):  # (nc, k) for v (N, k): the circuit voltages' change with the unknowns
-                v = v.reshape(N, -1)
-                out = np.zeros((self.nc, v.shape[1]))
-                if nt:
-                    out[:nt] = self._Mcol[:N, :].T @ v / he + (Jfull[N:, :N] @ v)
-                if ne:
-                    out[nt : nt + ne] = v[eidx]
-                if ns:
-                    out[nt + ne :] = self.src_phi[:N].T @ v / he
-                return out
-
-            y0 = self._solve(he, Jn, -r[:N], f0 / f_prev if f_prev else None)
-            f_prev = f0
-            Y = np.column_stack([self._solve(he, Jn, Bc[:, j], eta=1e-8) for j in range(nf)]) if nf else np.zeros((N, 0))
-            S3 = np.hstack([jV @ (dVdI - dVdx(Y)) + jI[:, fc], jz]) if nf + nz else np.zeros((0, 0))
-            rhs3 = -r3 - (jV @ dVdx(y0)).ravel()
-            dq = np.linalg.solve(S3, rhs3) if nf + nz else np.zeros(0)
-            dI, dz = np.zeros(self.nc), dq[nf:]
-            dI[fc] = dq[:nf]
-            dxf[:N] = y0 - Y @ dq[:nf]
-            dxf[N:] = dI[:nt]
-            ratio, cap = self._update_size(self.g(dxf), x)
-            lam = 1.0 if cap < 2.0 else 2.0 / cap
-            x = x + lam * dxf
-            Ic, z = Ic + lam * dI, z + lam * dz
-            Mx = Mx + lam * self.Mv(dxf) / he
-            nN += 1
-            scale_I = max(scale_I, float(np.max(np.abs(Ic), initial=0.0)), float(np.max(np.abs(z), initial=0.0)))  # the currents may start at zero
-            small = max(float(np.max(np.abs(dI), initial=0.0)), float(np.max(np.abs(dz), initial=0.0))) < max(tol, 1e-10) * scale_I
-            if lam == 1.0 and ratio < tol and small and self._potential_settled(dxf, x):
-                ok = True
-                break
-        F, J, s_, E = self.resistive(x)
-        r = Mx + F + rhs_of(Ic) + self._lin(x)
-        V = voltages(r, x, Ic)
-        self.stats["newton"] += nN
-        return x, Ic, z, V, dict(newton=nN, ok=ok and bool(np.all(np.isfinite(x))), s=s_, E=E, V=r[N:].copy(), r3=float(np.max(np.abs(net.rows(t, he, V, Ic, z, z_old)[0]), initial=0.0)))
+        bd = _NetBorder(self, net, t, dt, I_presc, I_old, z_old, I_guess, z_guess, x_old, source_flux_rate, I_last)
+        x, info = self._newton(x_old, B_old, B_new, dt, None, x_guess, x_old if x_last is None else x_last, tol, maxit, flux_rate, bd)
+        info["r3"] = float(np.max(np.abs(bd.rows[0]), initial=0.0))
+        return x, bd.Ic, bd.z, bd.V, info
 
     def _far_above(self, x):
         """Some element with a bare power law carries more than pd_overshoot times its Kc in the state x."""
@@ -1993,7 +2061,7 @@ class Model3D:
                                 self.update_kc(B1, x=x if guess is None or not self.kc_extrapolate else guess, source_currents=S1)
                                 xn, info = self.step(xo, Bo, B1, he, I_new=If(t1), x_guess=xg, x_last=x, flux_rate=fr)
                         else:
-                            xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zco, x_guess=xg, x_last=x, I_guess=Ig, z_guess=zc, flux_rate=fi,
+                            xn, In_, zn_, Vn_, info = self.step_net(xo, Bo, B1, he, net, t1, Ip1, Ico, zco, x_guess=xg, x_last=x, I_guess=Ig, z_guess=zc, flux_rate=fi, I_last=Ic,
                                                                        source_flux_rate=None if fe is None or not ns else (bi_new - bio)[nd_:] / he)  # the sources' and electrodes' own flux is the network step's
                             info["net"] = (In_, zn_, Vn_)
                             S_now = In_[nt_ + ne_ :]
