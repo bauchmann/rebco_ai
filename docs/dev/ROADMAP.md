@@ -414,8 +414,10 @@ Added by the owner while the reorganisation's list was being worked off, "for af
       Owner, 2026-12-30 (D83), with five papers and Project-Rat's code as the definitions: general Bezier base
       curves; cloverleaf ends as a special case; Bezier-based cos-theta ends beside ROXIE's; uni-layer coils, and
       serpentine coils as their special case; CCT of arbitrary order with a geometry that varies along the axis;
-      CCT with minimal hard-way bend; CCT for winding with tapes for n > 1. **Built (0.122.57):** the first two
-      (`coils.strip`, `coils.joined`). **Open:** the other six.
+      CCT with minimal hard-way bend; CCT for winding with tapes for n > 1. **Built:** the first two (0.122.57, `coils.strip`,
+      `coils.joined`) and a first form of the other six (0.122.58, `coils.cct`, `coils.mandrel`). **Open in them:**
+      the optimum cable position of the MT-25 design, the uni-layer's line positions for a pure multipole and its
+      transition section, a cloverleaf coil of several turns, ROXIE's helix options (curved axis, elliptic bore).
 - [ ] **3D dynamic effects in strands and Rutherford cables.** The strand model (`em2d.strands`: interfilament,
       interstrand and persistent currents, every strand seeing all others) is a cross-section model, and Cartesian
       only: it has no axisymmetric form either (asked by the owner the same day; a solenoid of strands is not

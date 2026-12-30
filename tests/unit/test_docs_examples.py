@@ -86,7 +86,7 @@ def test_the_examples_of_the_coils_page_run():
     run one after the other as one script, and give what the text beside them says."""
     ns = {}
     blocks = _code_blocks((ROOT / "docs" / "user" / "COILS.md").read_text())
-    assert len(blocks) == 10
+    assert len(blocks) == 11
     for b in blocks:
         exec(compile(b, "COILS.md", "exec"), ns)  # noqa: S102
     assert len(ns["quench"].heat.ifaces) == 5 and ns["heated"][-1]["T"].min() > 20.0 and ns["quench"].energy["network"] > 0.0
@@ -103,6 +103,8 @@ def test_the_examples_of_the_coils_page_run():
     assert np.allclose(ns["jump"].end_direction, [0.0, 0.0, 1.0]) and ns["jump"].end[0] == pytest.approx(2.0 * 50e-3 * (1.0 - np.cos(0.2))) and len(ns["linked"].model().electrodes) == 2
     assert ns["windable"] and np.abs(ns["bent"]["hard"]).max() < 0.1 and ns["gap"] < 1e-12 and ns["kink"] < 1e-9 and ns["joined"].length > 0.38
     assert len(ns["on_ear"].model().electrodes) == 2 and len(ns["clover"].model().electrodes) == 2
+    assert ns["fits"] and np.abs(ns["cost"]["hard"]).max() < 20.0 and len(ns["tape_cct"].model().electrodes) == 2 and ns["combined"].info()["skew_orders"] == [1]
+    assert ns["single"].clearance > 5e-3 and len(ns["serpentine"].pieces) == 13 and ns["bezier_end"].regression(12e-3).max() < 1.0
     assert len(ns["flared"].model().contacts) == 1 and ns["canted"].model().circuit_names == ["inner: in", "outer: in"]
     # the end of a cos-theta coil: six cables at 17 stations, the turn closed, the straight part the 2D block's corners
     assert ns["end"].corners.shape == (6, 17, 4, 3) and ns["points"].shape == (6, 17, 4, 3) and np.all(ns["points"][:, 1, :, 2] == 0.2)

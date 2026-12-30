@@ -4,6 +4,28 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.58 (canted windings in general; Bezier ends, uni-layer and serpentine coils on a cylinder)
+
+- **New: `coils.CCT`, `perpendicular_radius`** (COILS): any normal and skew multipoles, geometry that varies along
+  the axis, the lays edge, flat and strip, relief at the apex, and the cone former for tapes with order >= 2.
+  `CantedCosTheta` stays as it is (one multipole, constant geometry, closed forms).
+- **New: `coils.CylinderCurve`, `u_turn`, `uni_layer`**: curves drawn in the developed cylinder; the Bezier coil
+  end; the uni-layer and, with round ends, the serpentine coil.
+- **`CCT`'s frame comes from differences**, because every quantity may be a function: the derivatives are good to
+  4e-13, 1e-11 and 1.3e-8 of their sizes (first to third). Exactly where a line has no curvature (a strip on the
+  cone former at a midplane crossing) the width is the neighbouring station's.
+- **On the cone former the tape's bending has a step at every midplane crossing** (two cones meet there with one
+  tangent plane and different curvatures), and the generators come close: `regression(width)` has to be looked at.
+  It is not checked for you.
+- **Changed: where a strip counts as straight.** `strip_frame` judged it against the station's own second
+  derivative; at a point of inflection that vanishes too, and the skew there was noise. It is judged against the
+  largest second derivative of all stations given.
+- **`relief=True` is not an optimum.** It removes the bending in the plane at the apex and leaves 40 % of the
+  radial cable's worst value in between; the MT-25 design's factor of ten came from an optimisation that is not
+  here.
+- **A uni-layer's lines are taken as given.** Nothing here finds positions that make a pure multipole, and nothing
+  refuses ends that cross: look at `clearance`.
+
 ## 0.122.57 (a tape as a developable strip: Bezier base curves, joined paths, the cloverleaf turn)
 
 - **New: `coils.strip_frame`, `BezierStrip`, `bezier_between`** (COILS): a tape on a Bezier base curve laid as the

@@ -2120,6 +2120,11 @@ Iron with a volume conductor: a copper plate of 480 tetrahedra over a block of 2
 A 3D network step that ends at rounding: the no-insulation pancake of 5214 unknowns charged through a network, 20 s
 of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iterations against 50 and 52).
 
+**0.122.58** (canted windings in general, curves on a cylinder). No solve changes; geometry only. `CCT._line` with 720
+stations per turn, 3 turns: 6 ms (seven evaluations of the line per station for the differences). `uni_layer` of
+seven lines with its clearance check: 0.1 s. `tests/unit/test_coils_cct.py` 1.6 s, `test_coils_mandrel.py` 1.2 s,
+each with 3D runs.
+
 **0.122.57** (developable strips, joined paths, the cloverleaf turn). No solve changes; geometry only, no old code
 to compare with. `BezierStrip.strip` on 401 stations of a 16-point curve: 4 ms (it evaluates a table of 1024 steps
 with them, each time). The cloverleaf turn's sheet of 608 x 2 elements: 0.05 s. `tests/unit/test_coils_strip.py`

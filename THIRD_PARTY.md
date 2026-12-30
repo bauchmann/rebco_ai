@@ -70,7 +70,8 @@ Adapted, written again in Python and modified, from rat-models (gitlab.com/Proje
 2026-10-08; Copyright 2022 - 2026 Jeroen van Nugteren, MIT licence): `strip_frame` from the analytic branch of
 `src/darboux.cpp`, `bezier_between` from `PathBezier::create_control_points` in `src/pathbezier.cpp`, `cloverleaf` from
 `PathClover::create_frame` in `src/pathclover.cpp` (the sequence of pieces, the control points, the default strengths).
-The two files say so at their head and say what was changed. The MIT licence's notice:
+The two files say so at their head and say what was changed. `perpendicular_radius` in `src/rebco_ai/coils/cct.py`
+follows the construction of Rat's `DriveRCCT` and of the paper it implements; it is written from the paper's equations. The MIT licence's notice:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 > documentation files (the "Software"), to deal in the Software without restriction, including without limitation the

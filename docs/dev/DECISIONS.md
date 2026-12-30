@@ -1615,4 +1615,9 @@ make a CCT windable); and rat-models (MIT), which may be copied with its notice.
 in ALGORITHMS 0.122.57. (2) A strip is a path whose mesh lines across the tape may be skewed, not a new kind of
 conductor or mesh. (3) `cloverleaf` is one closed turn; how the turns of a cloverleaf coil are joined in series is
 not taken from anywhere yet. (4) The MIT text is quoted in `THIRD_PARTY.md`, the copyright line in the two files.
+(5) 0.122.58: multipoles of a CCT are given as amplitudes in metres (the paper's angle per multipole is ambiguous
+for corrections); "CCT with minimal hard-way bend" is built as `relief`, the radial width turned towards the
+strip's by a share that is all at the apex, with sin^2 as the default share, NOT the MT-25 optimum; the Bezier
+cos-theta end is drawn in the developed cylinder (no lift-off) rather than in space as in Nes et al.; the
+uni-layer's winding order is read off the paper's figure 4, and its lines' positions are the user's.
 

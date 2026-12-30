@@ -9,7 +9,7 @@ sheets, writes groups or picks the triangles of a terminal by hand. Every exampl
 |---|---|---|
 | in the plane of a long magnet, or in r-z | `coils.CrossSection` | `Model2D` for tapes; the strand model for round strands |
 | the same, read from a ROXIE input | `coils.Coil` (a `CrossSection` with the input's record) | as above; `SOURCES_AND_IRON.md` |
-| in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack`, and `Straight`, `Spline`, `Route`, `BezierStrip`, `Joined`, `cloverleaf`, `FlaredRacetrack`, `CantedCosTheta` | `Model3D` |
+| in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack`, and `Straight`, `Spline`, `Route`, `BezierStrip`, `Joined`, `cloverleaf`, `CCT`, `CylinderCurve`, `uni_layer`, `FlaredRacetrack`, `CantedCosTheta` | `Model3D` |
 | several coils in the plane, their yoke and their circuit | `coils.Magnet` | the same models, a circuit per supply |
 
 What a coil is asked:
@@ -202,6 +202,57 @@ joined = Joined([("straight", 0.03), ear, ("easy", 0.02, 0.5), Reversed(ear)], s
   (the turn is one closed loop, cut where it starts; a `Stack` puts tapes side by side on it, which the thin-strip
   model says costs hard-way bending in all but the middle one); the Bezier end of a cos-theta coil; the strip's
   strain and bending energy as numbers.
+
+### Canted windings in general, and coils drawn on a cylinder
+
+```python
+from rebco_ai.coils import CCT, CylinderCurve, perpendicular_radius, u_turn, uni_layer
+
+layer_ends = [dict(name="in", end="inner", rho=1e-8), dict(name="out", end="outer", rho=1e-8, ground=True)]
+dipole = CCT(27e-3, 11e-3, 20, tilt=np.radians(20.0), relief=True)              # a cable, turned off the radius at the apex
+combined = CCT(30e-3, lambda phi: 6e-3 * (1 + 0.02 * phi), 10, tilt=np.radians(30.0), order=2,
+               normal={3: 0.2e-3}, skew={1: lambda phi: 1e-5 * phi})             # a quadrupole with a sextupole and a growing skew dipole
+cost = dipole.bending()                                                        # what the lay costs: "hard", "easy", "twist"
+former = perpendicular_radius(order=2, radius=0.1, tilt=np.radians(70.0))       # the radius round the turn for a TAPE quadrupole
+ribbon = CCT(former, 14e-3, 1.5, tilt=np.radians(70.0), order=2, lay="strip", terminal=0.125)
+fits = ribbon.regression(2e-3).max() < 1.0                                     # can a 2 mm tape be wound on it?
+tape_cct = Winding(ribbon, tape, height=2e-3, n_along=360, n_across=2, terminals=layer_ends)
+
+bezier_end = CylinderCurve(25e-3, u_turn(25e-3 * np.radians(40.0), 30e-3))      # a Bezier coil end on a 25 mm mandrel
+seven = np.radians([156.0, 30.0, -192.0, -360.0, -528.0, -750.0, -876.0])       # the lines in the order they are passed
+single = uni_layer(25e-3, seven, 1.0, lambda width: 0.01 + 0.35 * width)        # one layer, one pass, no layer jump
+serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round", lay="edge")
+```
+
+- **`CCT(radius, pitch, turns, tilt=, order=, normal=, skew=, lay=, relief=, twist=)`**: one canted layer with the
+  base line x + i y = rho exp(i theta), z = sum a_n sin(n theta) + sum c_n cos(n theta) + the integral of the pitch.
+  `normal` and `skew` are amplitudes in metres per order; `tilt` and `order` are the shorthand for one normal
+  multipole. Radius, pitch, tilt and amplitudes are numbers or functions of the winding angle, so the geometry can
+  change along the magnet (end corrections, a taper) or round the turn.
+- **How the conductor lies.** `lay="edge"`: the width along the radius, a cable in a groove; it is bent in its
+  plane by the cylinder's curvature along the turn, most at the apex. `"flat"`: a tape on the former. `"strip"`:
+  the developable strip of the base line, no bending in the plane at all. `relief=True` turns the radial width
+  towards the strip's by sin^2(order theta) of the angle between them: nothing left at the apex, the radial cable
+  on the midplane. On a dipole layer at 20 degrees: 37 1/m radial, 14.7 with relief (root mean square 16.2 to 6.6).
+  The relief's shape is this package's choice, any function of the winding angle can be given instead.
+- **`perpendicular_radius(order, radius, tilt)`** for tapes with order >= 2: on a round former the strip lies
+  nearly flat where the turns cross the midplanes (88.8 degrees from the radius), which wastes the pitch. On the
+  cone fitted between two crossings it stands up (0.25 degrees). **Check `regression(width)`**: there the
+  generators come close, and a 2 mm tape cannot be wound on a 20 mm quadrupole at 60 degrees (1.5), while on
+  100 mm at 70 degrees it can (0.57) and a 4 mm tape cannot (1.15).
+- **`CylinderCurve(radius, points, lay=)`**: a Bezier spline drawn in the developed cylinder (u along the
+  circumference, z along the axis) and wrapped onto it. It lies on the mandrel exactly and is as long as drawn;
+  as a strip it stands along the radius where it is drawn straight along z. **`u_turn(width, height, head=)`**
+  gives the control points of a coil end between two axial lines: the Bezier alternative to ROXIE's cos-theta end,
+  without ROXIE's twist law.
+- **`uni_layer(radius, angles, length, height, head=)`**: the axial lines in the order the conductor passes them,
+  joined alternately at the two ends; the conductor goes once round the bore per turn (Rudeiros Fernandez and
+  Ferracin). `clearance` is the smallest distance between two different pieces' lines; ends inside one another
+  need heights that grow with their width. `head="round"` is the serpentine coil.
+- **Not built:** line positions of a uni-layer that give a pure multipole (the paper's optimisation; the 2D field
+  of given positions is `coils.line_harmonics`), the paper's separate transition section, several layers in one
+  call; the optimum relief of the MT-25 design; a curved axis, an elliptic bore as a named option (a radius that
+  depends on the azimuth can be given as a function); the base line of a Bezier end in space with lift-off.
 
 ### The end of a cos-theta coil (ROXIE's)
 

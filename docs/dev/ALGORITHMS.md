@@ -1559,6 +1559,36 @@ It hid because it needs the compressed operator and contacts together, and no un
 268 / 237; dense strips 191 / 171, 158 / 140, 104 / 85; compressed strips 532 / 311 and 495 / 410. The two cluster
 runs submitted for it at 60 022 unknowns run the code before this fix: they will measure the stagnation.
 
+## 0.122.58 (2026-12-30): canted windings in general; coils drawn on a cylinder
+
+**CCT.** The base line of Koratzinos et al. (eq. 1), with amplitudes in metres instead of the paper's angles per
+multipole: the paper's own table gives corrections of a few degrees next to a main angle of 60, which its formula
+R / (n tan(alpha)) would turn into amplitudes far larger than the main one, so the angle convention of the
+corrections is not the formula's and amplitudes are unambiguous. Derivatives by seven-point differences in the
+winding angle, step 5e-3 rad. The pitch's integral on a Gauss table.
+
+**The lays.** For a curve on a cylinder with the width along the radius, the bending in the conductor's plane is
+the cylinder's normal curvature along the curve, cos^2(psi) / rho, psi the angle to the azimuth: largest at the
+apex, where the turn runs round the bore. The strip's width there is turned from the radius by
+atan(tan(tilt) / n); on the midplane by a right angle. Relief turns the radial width by a share of that angle.
+
+**The cone former** (van Nugteren, Koratzinos). The strip of a curve stands along a surface's normal where the
+curve is tangent to a ruling of that surface, because the surface's normal curvature vanishes along a ruling.
+On a cylinder the canted line crosses the rulings at the tilt angle, so its strip lies flat on the midplane. A
+cone through two neighbouring crossings whose rulings there are the line's own directions has the line tangent to
+a ruling at both. The paper's triangle for the tip assumes directions pointing to the tip; with the line's own
+directions the angle at the tip is pi minus theirs, and the radius jumped by a quarter at every second crossing.
+The tip is found as the meeting point of the two lines instead.
+
+**Curves on a cylinder.** r = (R cos(u / R), R sin(u / R), z) of a plane curve (u, z): an isometry of the plane
+onto the cylinder. Arc length and the curvature in the surface are the drawn curve's; the derivatives to third
+order by the chain rule, exactly.
+
+**The uni-layer's order.** From the paper's figure 4, traced: the conductor comes down the line nearest pi / 2
+on the left, crosses the far end through pi / 2 to the up-line nearest it, goes up, crosses the near end through
+3 pi / 2 to the next down-line, and so on: the azimuth decreases all the way, by 2 pi per turn. An end is drawn
+once, leaving along +z; joined after a line passed towards -z it is turned over, and its side with it.
+
 ## 0.122.57 (2026-12-30): a tape as a developable strip
 
 Owner (D83): general Bezier base curves, the cloverleaf end as a special case, as in Project-Rat.
