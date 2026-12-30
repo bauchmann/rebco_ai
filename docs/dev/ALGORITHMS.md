@@ -1395,7 +1395,7 @@ Cluster runs that had not finished when their releases were written. They confir
 | cut of the update by the share | 635 | 9373 | 5 |
 | heat model not judging the step | 511 | 9458 | 7 |
 
-Without the gate 66 more factorisations save 3734 iterations, 57 an iteration count per factorisation, where a
+Without the gate 66 more factorisations save 3734 iterations, 57 per factorisation, where a
 factorisation costs 190 (counted) to 270 (timed) iterations at 25 000 unknowns: the gate stays (0.122.48). The
 heat model's own counts with and without its judging are 557 Newton, 61 factorisations, 2755 GMRES against 558,
 61, 2758: no difference, as on the racetrack.
