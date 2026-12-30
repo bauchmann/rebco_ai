@@ -81,6 +81,11 @@ class TurnLadder:
     (``contact_heat``; the turn it shunts if None), at the same time level as the conductor's own laws: the
     resistance is part of the fixed point between currents and temperatures, not lagged a step.
     ``loops``: circuits closed on themselves (V = 0), such as separate copper rings.
+    ``series``: circuits in series with the terminal that have NO contact across them: an insulated coil (or block)
+    beside the turns with contacts (0.122.47). Such a circuit carries the terminal current, I_c = I_T, which is its
+    row (a contact resistance that goes to infinity leaves exactly that of a turn's row), and its voltage is part
+    of the terminal's: in extraction the dump sees the insulated coil too. A ladder of ``series`` circuits alone
+    (no turns) is an insulated coil on a terminal of its own.
     ``mult``: identical copies in series that a turn circuit stands for (a model of one of two pancakes with the
     other as its mirror image: 2).
     ``contact_heat``: where the Joule heat R_k (I_T - I_k)^2 of contact k goes when the run has a thermal model.
@@ -104,7 +109,7 @@ class TurnLadder:
     (``Model2D.run_circuit`` does it through an event). ``terminal_voltage(V)`` is the coil-side voltage
     mult * sum_k V_k, ``power`` the dissipation per element."""
 
-    def __init__(self, nc, turns, R, loops=(), mult=1, I_T=None, contact_heat="turn", T0=None):
+    def __init__(self, nc, turns, R, loops=(), mult=1, I_T=None, contact_heat="turn", T0=None, series=()):
         self.nc = int(nc)
         self.turns = [int(c) for c in turns]
         nt = len(self.turns)
@@ -143,9 +148,10 @@ class TurnLadder:
         self.loops = [int(c) for c in loops]
         self.mult, self.I_T = mult, I_T
         self.R_ee, self.diode = None, None
-        self.free = sorted(self.turns + self.loops)
+        self.series = [int(c) for c in series]
+        self.free = sorted(self.turns + self.loops + self.series)
         if len(set(self.free)) != len(self.free):
-            raise ValueError("a circuit can be a turn or a loop of the ladder only once")
+            raise ValueError("a circuit can be a turn, a loop or a series circuit of the ladder only once")
         self.pos = {c: i for i, c in enumerate(self.free)}
         self.mode = "supply"
         self.nz = 0
@@ -199,20 +205,26 @@ class TurnLadder:
             i = self.pos[c]
             r[i] = V[c]
             jV[i, c] = 1.0
+        for c in self.series:  # no contact to pass it by: the terminal current (a row in amperes)
+            i = self.pos[c]
+            r[i] = I[c] - IT
+            jI[i, c] = 1.0
+            if self.mode == "extract":
+                jz[i, 0] = -1.0
         if self.mode == "extract":
             vd, gd = self.diode.V(IT) if self.diode is not None else (0.0, 0.0)
-            r[nf] = self.mult * sum(V[c] for c in self.turns) + self.R_ee * IT + vd
-            for c in self.turns:
+            r[nf] = self.mult * sum(V[c] for c in self.turns + self.series) + self.R_ee * IT + vd
+            for c in self.turns + self.series:
                 jV[nf, c] = self.mult
             jz[nf, 0] = self.R_ee + gd
         return r, jV, jI, jz
 
     def terminal_voltage(self, V):
-        return self.mult * float(sum(V[c] for c in self.turns))
+        return self.mult * float(sum(V[c] for c in self.turns + self.series))
 
     def describe(self):
-        return dict(mode=self.mode, turns=len(self.turns), loops=len(self.loops), contact_resistance_min_ohm=float(self.R.min()),
-                    contact_resistance_max_ohm=float(self.R.max()), R_ee_ohm=self.R_ee, contact_heat=self.contact_heat or "none",
+        return dict(mode=self.mode, turns=len(self.turns), loops=len(self.loops), series=len(self.series), contact_resistance_min_ohm=float(self.R.min(initial=np.inf)),
+                    contact_resistance_max_ohm=float(self.R.max(initial=0.0)), R_ee_ohm=self.R_ee, contact_heat=self.contact_heat or "none",
                     contact_resistance_follows_temperature=self.R_of_T is not None,
                     diode=None if self.diode is None else dict(m=self.diode.m, I_s=self.diode.I_s))  # fmt: skip
 

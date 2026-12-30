@@ -218,7 +218,13 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
   `circuit="separate"` a `circuits.Ladders` of one ladder per coil, `I_T={coil: function of time}`, and
   `net["outer"].extract(R_ee)` in an event of `run_circuit` opens one coil's terminal (`return net.z_of(outer=I)`
   hands over its current). The coils may differ in `contact`; `magnet.turn_circuits()` says which circuits are
-  whose. A coil with contacts beside an insulated one, and a `circuits.Network` on top of ladders, are refused.
+  whose.
+- **An insulated coil beside coils with contacts** (since 0.122.47): leave its `contact` at None. It is then one
+  circuit that carries its terminal's current, whatever the turns with contacts do: in series part of the one
+  ladder (`net.series`), and when the terminal is opened (`net.extract(R_ee)`) the dump sees its voltage too; with
+  `circuit="separate"` a ladder without turns on its own terminal. In the plane it needs `turn_length` like the
+  coils with contacts. One cross-section may mix as well: `contact={block: ...}` with a block left out.
+  A `circuits.Network` on top of ladders is refused.
 
 ### Windings in 3D
 
