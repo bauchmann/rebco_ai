@@ -206,12 +206,14 @@ joined = Joined([("straight", 0.03), ear, ("easy", 0.02, 0.5), Reversed(ear)], s
 ### Canted windings in general, and coils drawn on a cylinder
 
 ```python
-from rebco_ai.coils import CCT, CylinderCurve, perpendicular_radius, u_turn, uni_layer
+from rebco_ai.coils import CCT, CylinderCurve, elliptic_transfer, perpendicular_radius, u_turn, uni_layer
 
 layer_ends = [dict(name="in", end="inner", rho=1e-8), dict(name="out", end="outer", rho=1e-8, ground=True)]
 dipole = CCT(27e-3, 11e-3, 20, tilt=np.radians(20.0), relief=True)              # a cable, turned off the radius at the apex
 combined = CCT(30e-3, lambda phi: 6e-3 * (1 + 0.02 * phi), 10, tilt=np.radians(30.0), order=2,
                normal={3: 0.2e-3}, skew={1: lambda phi: 1e-5 * phi})             # a quadrupole with a sextupole and a growing skew dipole
+oval = CCT((25e-3, 10e-3), 2e-3, 100, tilt=np.radians(30.0), order=3)           # an elliptic bore with a CIRCULAR sextupole in it
+b3_per_amp = elliptic_transfer(3, (25e-3, 10e-3), 2e-3, np.radians(30.0))      # T/m^2 per A, far from the ends
 cost = dipole.bending()                                                        # what the lay costs: "hard", "easy", "twist"
 former = perpendicular_radius(order=2, radius=0.1, tilt=np.radians(70.0))       # the radius round the turn for a TAPE quadrupole
 ribbon = CCT(former, 14e-3, 1.5, tilt=np.radians(70.0), order=2, lay="strip", terminal=0.125)
@@ -229,6 +231,12 @@ serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round
   `normal` and `skew` are amplitudes in metres per order; `tilt` and `order` are the shorthand for one normal
   multipole. Radius, pitch, tilt and amplitudes are numbers or functions of the winding angle, so the geometry can
   change along the magnet (end corrections, a taper) or round the turn.
+- **An elliptic bore** (Brouwer, PRAB 27, 022402): `radius=(A, B)`, the half axes. A cos(n theta) winding on an
+  ellipse makes an elliptic harmonic, not the circular one a beam asks for; from order 3 on the circular harmonic
+  needs the order n - 2 with it. `tilt` and `order` (1 to 4) give that modulation (`elliptic_amplitudes`), and
+  `elliptic_transfer` the harmonic per ampere, -2^(n-1) mu0 B / (pitch tan(tilt) (A + B)^n). The field of a
+  25 x 10 mm layer of 300 turns is that harmonic to 2e-3 (dipole) and 9e-3 (octupole) in the middle. Orders above
+  4 and mixtures need the paper's matrices and are not built; add the dicts of `elliptic_amplitudes` by hand.
 - **How the conductor lies.** `lay="edge"`: the width along the radius, a cable in a groove; it is bent in its
   plane by the cylinder's curvature along the turn, most at the apex. `"flat"`: a tape on the former. `"strip"`:
   the developable strip of the base line, no bending in the plane at all. `relief=True` turns the radial width

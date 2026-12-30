@@ -7,7 +7,7 @@ numbers in the docstrings are measured (ARM, 2026-12-30)."""
 import numpy as np
 import pytest
 
-from rebco_ai.coils import CCT, CantedCosTheta, Winding, perpendicular_radius
+from rebco_ai.coils import CCT, CantedCosTheta, Winding, elliptic_amplitudes, elliptic_transfer, perpendicular_radius
 from rebco_ai.conductors.sheet import Ohmic
 
 RS, RHO, I0 = 1e-5, 2e-9, 50.0  # sheet resistance, terminal layer, current
@@ -148,3 +148,51 @@ def test_a_tape_on_a_canted_strip_has_the_flat_strips_resistance():
         assert r["electrode_potential"]["in"] == pytest.approx(I0 * expected, rel=1e-3) and abs(balance(r)) < 1e-5
     with pytest.raises(ValueError, match="do not lie against each other"):
         Winding(path, Ohmic(RS), height=W, contact=1e-8, n_along=24, n_across=2)
+
+
+def test_an_elliptic_bore_carries_circular_harmonics():
+    """Brouwer's canted layer on an elliptic cylinder, half axes 25 and 10 mm, pitch 2 mm, 30 degrees, 300 turns:
+    in the middle the field of the line itself (Biot-Savart of its polygon, 72 pieces per turn) at four points
+    of the bore is the CIRCULAR harmonic B_y + i B_x = B_n (x + i y)^(n-1) with the paper's B_n, for the orders 1
+    to 4 to 2.3e-3, 1.5e-3, 7.4e-3 and 9.0e-3 of the largest value among the points (2e-2 asked: the layer has
+    ends, 0.3 m from the middle; with 400 turns the same numbers are 1.3e-3 to 3e-3), and along the axis the
+    solenoid's mu0 I / pitch to 1.4e-3. The sextupole without its companion term of order 1 is no sextupole at all (it misses
+    by 0.9 of the field's own size). For equal half axes the amplitudes and the harmonic are the round
+    layer's."""
+    A, B, w, tilt = 0.025, 0.010, 2e-3, np.radians(30.0)
+    mu0 = 4e-7 * np.pi
+
+    def field(path, P):
+        pts = path._line(72)[1]
+        out = np.zeros((len(P), 3))
+        for i, p in enumerate(P):
+            r1, r2 = pts[:-1] - p, pts[1:] - p
+            n1, n2 = np.linalg.norm(r1, axis=1), np.linalg.norm(r2, axis=1)
+            out[i] = 1e-7 * ((n1 + n2) / (n1 * n2 * (n1 * n2 + np.sum(r1 * r2, axis=1)))) @ np.cross(r1, r2)
+        return out
+
+    xy = np.array([[0.012, 0.0], [0.0, 0.006], [0.008, 0.004], [-0.01, 0.003]])
+    for n in (1, 2, 3, 4):
+        layer = CCT((A, B), w, 300, tilt=tilt, order=n)
+        z = layer._line(72)[1][:, 2]
+        Bf = field(layer, np.column_stack([xy, np.full(4, 0.5 * (z.min() + z.max()))]))
+        want = elliptic_transfer(n, (A, B), w, tilt) * (xy[:, 0] + 1j * xy[:, 1]) ** (n - 1)
+        scale = np.abs(want).max()
+        np.testing.assert_allclose(Bf[:, 1], want.real, atol=2e-2 * scale)
+        np.testing.assert_allclose(Bf[:, 0], want.imag, atol=2e-2 * scale)
+        np.testing.assert_allclose(Bf[:, 2], mu0 / w, rtol=2e-3)
+        assert layer.info()["semi_axes_m"] == [A, B] and sorted(layer.info()["normal_orders"]) == sorted(elliptic_amplitudes(n, (A, B), tilt))
+        if n == 3:
+            alone = CCT((A, B), w, 300, normal={3: B / np.tan(tilt) / 3.0})
+            assert np.abs(field(alone, np.column_stack([xy, np.full(4, 0.5 * (z.min() + z.max()))]))[:, 1] - want.real).max() > 0.5 * scale
+    # the edge lay's width is the ellipse's normal; equal half axes are the round layer
+    q, r, t, b = CCT((A, B), w, 2, tilt=tilt)._line(48)
+    normal = r * [B / A, A / B, 0.0]
+    np.testing.assert_allclose(np.sum(b * normal, axis=1) / np.linalg.norm(normal, axis=1), np.sqrt(1.0 - np.sum(t * normal, axis=1) ** 2 / np.sum(normal**2, axis=1)), atol=1e-12)
+    for n in (1, 2, 3, 4):
+        assert elliptic_amplitudes(n, (0.03, 0.03), tilt) == pytest.approx({n: 0.03 / (n * np.tan(tilt))} | ({n - 2: 0.0} if n > 2 else {}))
+    assert elliptic_transfer(1, (0.03, 0.03), w, tilt) == pytest.approx(-mu0 / (2.0 * w * np.tan(tilt)))
+    np.testing.assert_allclose(CCT((0.03, 0.03), w, 2, tilt=tilt, order=2).position(np.linspace(0, 12, 9)), CCT(0.03, w, 2, tilt=tilt, order=2).position(np.linspace(0, 12, 9)), atol=1e-15)
+    for bad in (dict(order=5), dict(semi_axes=(0.03, 0.0)), dict(tilt=0.0), dict(semi_axes=0.03)):
+        with pytest.raises(ValueError, match="elliptic_amplitudes"):
+            elliptic_amplitudes(**dict(dict(order=1, semi_axes=(A, B), tilt=tilt), **bad))

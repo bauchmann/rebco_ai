@@ -1580,6 +1580,13 @@ a ruling at both. The paper's triangle for the tip assumes directions pointing t
 directions the angle at the tip is pi minus theirs, and the radius jumped by a quarter at every second crossing.
 The tip is found as the meeting point of the two lines instead.
 
+**The elliptic bore** (Brouwer, PRAB 27, 022402, tables I and III). In elliptic coordinates with focal distance a
+and the winding on eta = eta0, a sheet current cos(n psi) / sqrt(cosh^2 eta0 - cos^2 psi) makes the n-th elliptic
+harmonic; the circular harmonic of order n is that one plus the order n - 2 with the weight e^(-2 eta0) (n = 3, 4).
+In the half axes A = a cosh(eta0), B = a sinh(eta0): e^(eta0) = (A + B) / a, so the weight is (A - B) / (A + B) and
+the transfer function -2^(n-1) mu0 I B / (w tan(alpha) (A + B)^n), which for A = B is the round layer's. Checked by
+the Biot-Savart field of the line itself, not against the paper's sheet.
+
 **Curves on a cylinder.** r = (R cos(u / R), R sin(u / R), z) of a plane curve (u, z): an isometry of the plane
 onto the cylinder. Arc length and the curvature in the surface are the drawn curve's; the derivatives to third
 order by the chain rule, exactly.

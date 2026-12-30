@@ -72,7 +72,10 @@ def strip_frame(V, A, J, like=None, zeta=None, dzeta=None, min_ruling_angle=0.03
             if np.dot(prev, b[i]) < 0.0:
                 b[i], kappa[i] = -b[i], -kappa[i]
             prev = b[i]
-        near = idx[np.argmin(np.abs(np.arange(len(t))[:, None] - idx[None, :]), axis=1)]
+        every = np.arange(len(t))  # the nearest defined station of each, without a table of all pairs
+        hi = np.clip(np.searchsorted(idx, every), 0, len(idx) - 1)
+        lo = np.clip(hi - 1, 0, len(idx) - 1)
+        near = np.where(np.abs(idx[hi] - every) < np.abs(every - idx[lo]), idx[hi], idx[lo])
         b = np.where(defined[:, None], b, _across(t, b[near], "strip_frame"))
     if zeta is not None:
         zeta = np.broadcast_to(np.asarray(zeta, float), speed.shape)

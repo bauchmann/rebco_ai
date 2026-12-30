@@ -104,6 +104,7 @@ def test_the_examples_of_the_coils_page_run():
     assert ns["windable"] and np.abs(ns["bent"]["hard"]).max() < 0.1 and ns["gap"] < 1e-12 and ns["kink"] < 1e-9 and ns["joined"].length > 0.38
     assert len(ns["on_ear"].model().electrodes) == 2 and len(ns["clover"].model().electrodes) == 2
     assert ns["fits"] and np.abs(ns["cost"]["hard"]).max() < 20.0 and len(ns["tape_cct"].model().electrodes) == 2 and ns["combined"].info()["skew_orders"] == [1]
+    assert ns["oval"].info()["semi_axes_m"] == [25e-3, 10e-3] and ns["b3_per_amp"] < 0.0
     assert ns["single"].clearance > 5e-3 and len(ns["serpentine"].pieces) == 13 and ns["bezier_end"].regression(12e-3).max() < 1.0
     assert len(ns["flared"].model().contacts) == 1 and ns["canted"].model().circuit_names == ["inner: in", "outer: in"]
     # the end of a cos-theta coil: six cables at 17 stations, the turn closed, the straight part the 2D block's corners

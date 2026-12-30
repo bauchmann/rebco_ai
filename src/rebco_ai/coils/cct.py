@@ -2,7 +2,10 @@
 ways a cable or a tape can lie on it.
 
     CCT                    one layer: the base line of Koratzinos, Kirby, van Nugteren, Bielert (arXiv 1709.08444,
-                           eq. 1) with every quantity a number or a function of the winding angle
+                           eq. 1) with every quantity a number or a function of the winding angle; or on an
+                           elliptic bore, with the modulation that makes CIRCULAR harmonics in it (Brouwer,
+                           Phys. Rev. Accel. Beams 27, 022402, 2024, CC BY 4.0)
+    elliptic_amplitudes    that modulation, and elliptic_transfer, the harmonic it makes per ampere
     perpendicular_radius   the radius as a function of the azimuth that lets a TAPE stand perpendicular to the
                            former where the turns cross the midplanes, for a quadrupole or higher (van Nugteren,
                            Koratzinos, "Geometry for Perpendicular Frenet-Serret CCT's")
@@ -33,6 +36,19 @@ have to be packed (Auchmann et al., MT-25: "we were able to modify the cable pos
 way as to reduce the perimeter difference by a factor ten"). The share's shape is this package's choice, not the
 paper's optimum; any function can be given.
 
+An elliptic bore (``radius=(A, B)``, the half axes along x and y): the line is x = A cos(theta), y = B sin(theta)
+with theta the ellipse's own angle (not the polar angle of the point), on the elliptic cylinder of Brouwer's paper
+with focal distance a = sqrt(A^2 - B^2) and e^eta0 = (A + B) / a. A sheet current cos(n theta) on an ellipse makes
+an ELLIPTIC harmonic; the circular harmonic of order n >= 3, which is what a beam asks for, needs the order n - 2
+with it. The paper's table III, with B = a sinh(eta0) and k = e^(-2 eta0) = (A - B) / (A + B):
+
+    order 1   z = B / tan(tilt) sin(theta)                           order 2   z = B / tan(tilt) sin(2 theta) / 2
+    order 3   z = B / tan(tilt) (k sin(theta) + sin(3 theta) / 3)      order 4   z = B / tan(tilt) (k sin(2 theta) + sin(4 theta) / 4)
+
+and the harmonic B_n = -2^(n-1) mu0 I B / (pitch tan(tilt) (A + B)^n), in T / m^(n-1), the field being
+B_y + i B_x = B_n (x + i y)^(n-1). For A = B it is the round layer's. The "edge" lay's width is along the
+ellipse's normal.
+
 The derivatives of the line are taken by differences (seventh-order stencils in phi), because every quantity may be
 a function: the frame is accurate to about 1e-9 of the curvature, not to round-off.
 
@@ -45,7 +61,7 @@ import numpy as np
 from .paths import _across, _Curve, _unit
 from .strip import strip_frame
 
-__all__ = ["CCT", "perpendicular_radius"]
+__all__ = ["CCT", "elliptic_amplitudes", "elliptic_transfer", "perpendicular_radius"]
 
 # central differences on seven points: coefficients of f(x + k h), k = -3 .. 3, for the first three derivatives
 _D1 = np.array([-1.0, 9.0, -45.0, 0.0, 45.0, -9.0, 1.0]) / 60.0
@@ -64,12 +80,52 @@ def _function(x, what):
     return lambda phi: np.full(np.shape(phi), v)
 
 
+def _shifted(amplitude, by):
+    """An amplitude (a number or a function of the winding angle) plus a number."""
+    f = _function(amplitude, "an amplitude")
+    return lambda phi: f(phi) + by
+
+
+def _axes(semi_axes, what):
+    try:
+        A, B = (float(x) for x in semi_axes)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what}: the half axes are two numbers (A, B), along x and y") from None
+    if not (A > 0.0 and B > 0.0):
+        raise ValueError(f"{what}: the half axes are > 0")
+    return A, B
+
+
+def elliptic_amplitudes(order, semi_axes, tilt):
+    """The normal amplitudes {order: m} of a canted line on an elliptic cylinder with the half axes (A, B) that
+    make the CIRCULAR harmonic of ``order`` (1 to 4) in the bore; tilt (rad) as ``CCT``'s, the angle between the
+    turns and the axis where they cross the x axis. Brouwer's table III. For several harmonics at once add the
+    dicts of each, weighted as their fields are wanted (``elliptic_transfer`` gives each one's field)."""
+    A, B = _axes(semi_axes, "elliptic_amplitudes")
+    n, k, amp = int(order), (A - B) / (A + B), B / np.tan(float(tilt))
+    if n not in (1, 2, 3, 4):
+        raise ValueError("elliptic_amplitudes: orders 1 to 4 are built (the paper's table III); higher ones need its matrices (eq. 18 to 20)")
+    if not 0.0 < abs(float(tilt)) < 0.5 * np.pi:
+        raise ValueError("elliptic_amplitudes: 0 < |tilt| < pi / 2 (rad)")
+    return {1: {1: amp}, 2: {2: amp / 2.0}, 3: {1: k * amp, 3: amp / 3.0}, 4: {2: k * amp, 4: amp / 4.0}}[n]
+
+
+def elliptic_transfer(order, semi_axes, pitch, tilt):
+    """The circular harmonic B_n per ampere (T / m^(order - 1) / A) that one layer with ``elliptic_amplitudes``
+    makes far from its ends, B_y + i B_x = B_n (x + i y)^(order - 1), for ccw and theta0 = 0:
+    -2^(n-1) mu0 B / (pitch tan(tilt) (A + B)^n). The paper assumes the pitch small against the focal distance."""
+    A, B = _axes(semi_axes, "elliptic_transfer")
+    n = int(order)
+    return -(2.0 ** (n - 1)) * 4e-7 * np.pi * B / (float(pitch) * np.tan(float(tilt)) * (A + B) ** n)
+
+
 class CCT(_Curve):
     """One layer of a canted winding.
 
     radius: of the former under the line (m), a number or a function of the winding angle phi (rad, 0 to
-    2 pi turns): constant, tapered along the magnet, or varying round the turn (an elliptic bore,
-    ``perpendicular_radius``). pitch: the advance along z per turn (m), a number or a function of phi.
+    2 pi turns): constant, tapered along the magnet, or varying round the turn (``perpendicular_radius``); or
+    the half axes (A, B) of an elliptic bore, and ``tilt`` and ``order`` (1 to 4) then give the modulation that
+    makes the circular harmonic of that order in it (``elliptic_amplitudes``). pitch: the advance along z per turn (m), a number or a function of phi.
     turns: how many. tilt, order: the shorthand for one normal multipole, the amplitude radius / (order tan(tilt))
     with tilt (rad) the angle between the turns and the axis where they cross the midplane; tilt may be a function
     of phi too. normal, skew: further amplitudes, dicts {order: amplitude in m, a number or a function of phi};
@@ -98,6 +154,16 @@ class CCT(_Curve):
             raise ValueError("CCT: turns > 0, order >= 1 and step > 0")
         if not 0.0 < self.terminal_turns <= 0.5 * turns:
             raise ValueError("CCT: terminal is the share of a turn under an electrode at each end, at most half the turns")
+        self._ellipse = None
+        if isinstance(radius, (tuple, list, np.ndarray)):
+            self._ellipse = _axes(radius, "CCT")
+            if tilt is not None:  # the shorthand on an elliptic bore: the circular harmonic's own modulation
+                if callable(tilt):
+                    raise ValueError("CCT: on an elliptic bore tilt is a number; give functions as normal amplitudes")
+                own, given = elliptic_amplitudes(order, self._ellipse, tilt), dict(normal or {})
+                normal = {n: _shifted(given[n], own.get(n, 0.0)) if n in given else own[n] for n in sorted({*own, *given})}
+                self._ellipse_tilt, tilt = float(tilt), None
+            radius = 0.5 * (self._ellipse[0] + self._ellipse[1])  # what the checks below ask of a radius
         self._pieces = radius if hasattr(radius, "piece") else None  # a radius of the azimuth made of smooth pieces (``perpendicular_radius``)
         self._rho = (lambda phi: radius(self._theta(phi))) if self._pieces is not None else _function(radius, "radius")
         self._pitch = _function(pitch, "pitch")
@@ -153,6 +219,13 @@ class CCT(_Curve):
         phi = np.asarray(phi, float)
         th = self._theta(phi)
         rho = self._rho(phi) if piece is None or self._pieces is None else self._pieces(th, piece=piece)
+        if self._ellipse is not None:
+            z = self.z0 + self._advance(phi)
+            for n, a in self._normal.items():
+                z = z + a(phi) * np.sin(n * th)
+            for n, c in self._skew.items():
+                z = z + c(phi) * np.cos(n * th)
+            return np.stack([self._ellipse[0] * np.cos(th), self._ellipse[1] * np.sin(th), z], axis=-1)
         z = self.z0 + self._advance(phi)
         if self._tilt is not None:
             z = z + rho / (self.order * np.tan(self._tilt(phi))) * np.sin(self.order * th)
@@ -174,7 +247,8 @@ class CCT(_Curve):
         """(r, t, the radial width, the strip's frame) at phi."""
         r, V, A, J = self.derivatives(phi)
         t = _unit(V)
-        radial = _across(t, r * [1.0, 1.0, 0.0], "CCT")
+        out = r * [1.0, 1.0, 0.0] if self._ellipse is None else r * [self._ellipse[1] / self._ellipse[0], self._ellipse[0] / self._ellipse[1], 0.0]  # the ellipse's normal
+        radial = _across(t, out, "CCT")
         return r, t, radial, strip_frame(V, A, J, like=radial[0], straight=1e-6)  # the derivatives are differences, good to about 1e-9
 
     def natural_twist(self, phi):
@@ -209,7 +283,7 @@ class CCT(_Curve):
 
     def info(self):
         probe = np.array([0.0, 2.0 * np.pi * self.turns])
-        return dict(type="CCT", turns=self.turns, order=self.order, lay=self.lay, relief=self._relief is not None, twist=self._twist is not None, ccw=self.ccw, theta0=self.theta0, z0=self.z0,
+        return dict(type="CCT", semi_axes_m=None if self._ellipse is None else list(self._ellipse), turns=self.turns, order=self.order, lay=self.lay, relief=self._relief is not None, twist=self._twist is not None, ccw=self.ccw, theta0=self.theta0, z0=self.z0,
                     radius_m=self._rho(probe).tolist(), pitch_m=self._pitch(probe).tolist(), tilt_rad=None if self._tilt is None else self._tilt(probe).tolist(),
                     normal_orders=sorted(self._normal), skew_orders=sorted(self._skew), length_along_z_m=float(self._adv[-1]))  # fmt: skip
 

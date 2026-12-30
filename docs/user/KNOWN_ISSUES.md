@@ -9,6 +9,11 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **New: `coils.CCT`, `perpendicular_radius`** (COILS): any normal and skew multipoles, geometry that varies along
   the axis, the lays edge, flat and strip, relief at the apex, and the cone former for tapes with order >= 2.
   `CantedCosTheta` stays as it is (one multipole, constant geometry, closed forms).
+- **New: an elliptic bore** for `CCT` (`radius=(A, B)`), `elliptic_amplitudes`, `elliptic_transfer`: Brouwer's
+  canted layer that makes circular harmonics of order 1 to 4 inside an elliptic aperture. Orders above 4 and
+  combined functions by one call are not built. The relation assumes a pitch small against the focal distance.
+- **Fixed (was in 0.122.57's code, never released): `strip_frame` built a table of all pairs of stations** to find
+  the nearest curved one, 48 000 stations took a minute. It is a search now.
 - **New: `coils.CylinderCurve`, `u_turn`, `uni_layer`**: curves drawn in the developed cylinder; the Bezier coil
   end; the uni-layer and, with round ends, the serpentine coil.
 - **`CCT`'s frame comes from differences**, because every quantity may be a function: the derivatives are good to

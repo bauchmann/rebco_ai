@@ -1620,4 +1620,12 @@ for corrections); "CCT with minimal hard-way bend" is built as `relief`, the rad
 strip's by a share that is all at the apex, with sin^2 as the default share, NOT the MT-25 optimum; the Bezier
 cos-theta end is drawn in the developed cylinder (no lift-off) rather than in space as in Nes et al.; the
 uni-layer's winding order is read off the paper's figure 4, and its lines' positions are the user's.
+(6) Owner, the same evening, with Brouwer, Phys. Rev. Accel. Beams 27, 022402 (CC BY 4.0): "one more flavor of CCT
+that can be considered". Built as `CCT(radius=(A, B))` for the orders 1 to 4 of the paper's table III.
+(7) Owner: "isn't a unilayer cross-section almost identical to a CCT cross-section? isn't that enough to design a
+pure-harmonic or combined-function unilayer without need for optimisation?" Measured: the lines where a CCT's
+turns cross one plane give the uni-layer's winding order and its main harmonic, but the other harmonics are
+2500 units of the main one for 13 lines and 100 for 71 (at the lines' radius, best cut position), because the
+CCT's purity is an average over the cut's position along z, which a uni-layer has not. It is the natural start
+for a correction of the azimuths; that correction is not built.
 
