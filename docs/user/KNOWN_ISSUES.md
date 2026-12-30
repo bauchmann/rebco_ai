@@ -4,6 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.59 (combined-function uni-layers)
+
+- **New: `uni_layer_angles` takes several orders** (COILS): `order=[1, 2], spacings=[17.5, 2.625]` is a dipole with
+  a quadrupole of 0.3 of it at the lines' radius, the ratio m spacings_m / (order spacings). Before, the routine
+  made one multipole and its Newton step could only remove the others. Calls with one order give what they gave.
+- **Normal harmonics only.** A skew part would be a cosine in the canted line; it is not an argument yet.
+- **The ratio is at the lines' radius**, not at a reference radius: multiply by
+  (reference radius / lines' radius)^(m - order), as for `harmonics`.
+- **`gap` shrinks where the modulations add** (4.8 degrees for the example against 5.2 for the pure dipole):
+  check that the conductor fits.
+
 ## 0.122.58 (canted windings in general; Bezier ends, uni-layer and serpentine coils on a cylinder)
 
 - **`v0.122.57` is not tagged: its pipeline failed**, on a test of 0.122.56, not on its own code. The cos-theta end
@@ -15,7 +26,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   `CantedCosTheta` stays as it is (one multipole, constant geometry, closed forms).
 - **New: an elliptic bore** for `CCT` (`radius=(A, B)`), `elliptic_amplitudes`, `elliptic_transfer`: Brouwer's
   canted layer that makes circular harmonics of order 1 to 4 inside an elliptic aperture. Orders above 4 and
-  combined functions by one call are not built. The relation assumes a pitch small against the focal distance.
+  combined functions of an elliptic bore by one call are not built. The relation assumes a pitch small against the focal distance.
 - **Fixed (was in 0.122.57's code, never released): `strip_frame` built a table of all pairs of stations** to find
   the nearest curved one, 48 000 stations took a minute. It is a search now.
 - **New: `coils.CylinderCurve`, `u_turn`, `uni_layer`**: curves drawn in the developed cylinder; the Bezier coil

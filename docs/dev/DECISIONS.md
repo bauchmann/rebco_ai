@@ -1636,4 +1636,8 @@ follows from Poisson's sum over the crossings: the harmonic m of one frozen cut 
 is a uni-layer's, with the winding order and a field good to tens of units for a few dozen lines; what is left is a
 small correction of the azimuths from that start, not a global optimisation: `uni_layer_angles`, Newton steps of
 least change. 35 dipole lines: every harmonic to order 14 removed, no line moved by more than 6 degrees.
+The combined-function half of the question (0.122.59): the canted line with several modulations, cut the same
+way, has its harmonics at the lines' radius in the ratio m spacings_m / (order spacings), because the lines'
+density is the modulation's derivative; 37 lines for a dipole with 0.3 of a quadrupole give 0.3009 as cut and
+0.3 after the same Newton steps, which now hold the ratio as well as removing the rest.
 

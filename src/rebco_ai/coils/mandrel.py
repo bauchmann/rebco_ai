@@ -206,22 +206,34 @@ def uni_layer_angles(order, spacings, cut=0.25, null=None, iterations=20):
     one plane the unwanted harmonics do not average out along z as they do in the canted winding: the harmonic m
     is about 4 m J_(m-1)(pi spacings) / (pi spacings) of the main one for a dipole.
 
-    null: the unwanted harmonics up to this order (normal and skew, and the skew part of ``order`` itself) are
-    then removed by Newton steps on the azimuths, each the smallest change that does it (least squares); at most
-    about as many as there are lines. None: the start is returned as it is.
+    A combined-function layer: ``order`` and ``spacings`` as sequences of the same length, the canted line then
+    the sum of the modulations. The first order is the main one. The harmonic of order m at the lines' radius is
+    to the main one as m spacings_m is to order spacings (a negative spacings: the opposite sign), since the
+    lines' density round the bore is the derivative of the modulation.
+
+    null: the unwanted harmonics up to this order (normal and skew, and the skew part of the wanted ones) are
+    then removed by Newton steps on the azimuths, each the smallest change that does it (least squares), and the
+    wanted ones are set in the ratio above; at most about as many conditions as there are lines. None: the start
+    is returned as it is.
 
     info: ``signs`` (+1 for a line passed in the direction of the first), ``harmonics`` (complex, orders 1 to
-    max(null, 2 order) + 4: sum of sign exp(-i m theta), normalised to the main one's size; multiply by
+    max(null, 2 largest order) + 4: sum of sign exp(-i m theta), normalised to the main one's size; multiply by
     (reference radius / lines' radius)^(m - order) and 1e4 for units), ``start`` (the same before the Newton
-    steps), ``moved`` (rad, the largest change of an azimuth) and ``gap`` (rad, the smallest distance between two
-    lines round the bore). A gap that the conductor's width does not fit asks for fewer lines or a lower
-    ``null``."""
-    n, N = int(order), float(spacings)
-    if n < 1 or not N >= 2.0 or not 0.0 <= cut <= 1.0:
-        raise ValueError("uni_layer_angles: order >= 1, spacings >= 2 and 0 <= cut <= 1")
-    F = lambda th: 0.5 * N * np.sin(n * th) + th / (2.0 * np.pi) - cut
-    span = 2.0 * np.pi * (0.5 * N + 2.0)  # beyond it the pitch term alone has passed the plane
-    th = np.linspace(-span, span, int(4000 * (N + 4) * n) + 1) + 1e-7  # off any symmetric root
+    steps), ``moved`` (rad, the largest change of an azimuth), ``gap`` (rad, the smallest distance between two
+    lines round the bore) and ``ratios`` (the wanted harmonics to the main one, as asked for). A gap that the
+    conductor's width does not fit asks for fewer lines or a lower ``null``."""
+    ns = np.atleast_1d(np.asarray(order)).astype(int)
+    Ns = np.atleast_1d(np.asarray(spacings, dtype=float))
+    if ns.ndim != 1 or ns.shape != Ns.shape or len(set(ns.tolist())) != len(ns):
+        raise ValueError("uni_layer_angles: order and spacings of the same length, every order once")
+    if ns.min() < 1 or not abs(Ns[0]) >= 2.0 or not np.all(np.isfinite(Ns)) or not 0.0 <= cut <= 1.0:
+        raise ValueError("uni_layer_angles: order >= 1, spacings >= 2 for the main order and 0 <= cut <= 1")
+    n = int(ns[0])
+    ratios = ns * Ns / (ns[0] * Ns[0])
+    F = lambda th: 0.5 * (Ns[:, None] * np.sin(ns[:, None] * np.atleast_1d(th))).sum(axis=0) + np.atleast_1d(th) / (2.0 * np.pi) - cut
+    total = float(np.abs(Ns).sum())
+    span = 2.0 * np.pi * (0.5 * total + 2.0)  # beyond it the pitch term alone has passed the plane
+    th = np.linspace(-span, span, int(4000 * (total + 4) * ns.max()) + 1) + 1e-7  # off any symmetric root
     v = F(th)
     i = np.flatnonzero(v[:-1] * v[1:] < 0.0)
     a, b = th[i], th[i + 1]
@@ -231,7 +243,7 @@ def uni_layer_angles(order, spacings, cut=0.25, null=None, iterations=20):
         a, b = np.where(left, a, m), np.where(left, m, b)
     angles = 0.5 * (a + b)
     signs = np.where(np.arange(len(angles)) % 2 == 0, 1.0, -1.0)
-    top = max(int(null or 0), 2 * n) + 4
+    top = max(int(null or 0), 2 * int(ns.max())) + 4
     orders = np.arange(1, top + 1)
 
     def harmonics(t):
@@ -240,14 +252,16 @@ def uni_layer_angles(order, spacings, cut=0.25, null=None, iterations=20):
 
     start, t = harmonics(angles), angles.copy()
     if null is not None:
-        want = [m for m in range(1, int(null) + 1) if m != n]
-        if 2 * len(want) + 1 > len(angles):
-            raise ValueError(f"uni_layer_angles: {len(angles)} lines cannot null {len(want)} harmonics (two conditions each)")
+        want = np.array([m for m in range(1, int(null) + 1) if m not in ns], dtype=float)
+        if 2 * len(want) + 2 * len(ns) - 1 > len(angles):
+            raise ValueError(f"uni_layer_angles: {len(angles)} lines cannot meet {2 * len(want) + 2 * len(ns) - 1} conditions on the harmonics")
         for _ in range(int(iterations)):
-            E = signs * np.exp(-1j * np.array(want)[:, None] * t)  # d/dt of each term is -i m times it
-            res = np.concatenate([E.sum(axis=1).real, E.sum(axis=1).imag, [np.sum(signs * np.sin(n * t))]])  # and no skew part of the main one
-            J = np.vstack([(np.array(want)[:, None] * E).imag, -(np.array(want)[:, None] * E).real, n * signs * np.cos(n * t)])
-            step, *_ = np.linalg.lstsq(J, -res, rcond=None)
+            E = signs * np.exp(-1j * want[:, None] * t)  # d/dt of each term is -i m times it
+            W = signs * np.exp(-1j * ns[:, None] * t)  # the wanted ones: no skew part, and the ratio to the main one
+            res = [E.sum(axis=1).real, E.sum(axis=1).imag, W.sum(axis=1).imag, W[1:].sum(axis=1).real - ratios[1:] * W[0].sum().real]
+            dW = ns[:, None] * W
+            J = [(want[:, None] * E).imag, -(want[:, None] * E).real, -dW.real, dW[1:].imag - ratios[1:, None] * dW[0].imag]
+            step, *_ = np.linalg.lstsq(np.vstack(J), -np.concatenate(res), rcond=None)
             t = t + step
             if np.abs(step).max() < 1e-14:
                 break
@@ -255,4 +269,4 @@ def uni_layer_angles(order, spacings, cut=0.25, null=None, iterations=20):
             raise ValueError("uni_layer_angles: the correction put two lines in the wrong order; ask for fewer harmonics or more lines")
     wrapped = np.sort(np.mod(t, 2.0 * np.pi))
     gap = float(np.diff(np.concatenate([wrapped, [wrapped[0] + 2.0 * np.pi]])).min())
-    return t, dict(signs=signs, harmonics=harmonics(t), start=start, moved=float(np.abs(t - angles).max()), gap=gap, orders=orders)
+    return t, dict(signs=signs, harmonics=harmonics(t), start=start, moved=float(np.abs(t - angles).max()), gap=gap, orders=orders, ratios=ratios)

@@ -1559,6 +1559,19 @@ It hid because it needs the compressed operator and contacts together, and no un
 268 / 237; dense strips 191 / 171, 158 / 140, 104 / 85; compressed strips 532 / 311 and 495 / 410. The two cluster
 runs submitted for it at 60 022 unknowns run the code before this fix: they will measure the stagnation.
 
+## 0.122.59 (2026-12-31): combined-function uni-layers
+
+`uni_layer_angles` with several orders: the lines are the roots of
+sum_k (N_k / 2) sin(n_k theta) + theta / (2 pi) = cut. Their signed density round the bore is the derivative of
+the modulation, sum_k (N_k n_k / 2) cos(n_k theta), so C_m = sum sign exp(-i m theta) is real and proportional to
+m N_m: the wanted ratios to the main order are n_k N_k / (n_0 N_0). The Newton step (least change of the
+azimuths) now carries, beside the two conditions per unwanted harmonic, one per wanted order for its skew part
+and one per further wanted order for its ratio to the main one: 2 (unwanted) + 2 (wanted) - 1 conditions, refused
+when there are more than lines. Measured (dipole 17.5, quadrupole 2.625, 37 lines): 0.3009 for 0.3 as cut, others
+up to 0.016; after the steps 0.3 to 1e-16 and others 4e-15 to order 10, lines moved by at most 1.01 degrees, gap
+4.8 degrees. A 1 m layer at 25 mm radius: the field 8 mm off the axis is 1 + 0.3 (x + iy) / R to 1.1e-4
+(7.0e-4 on the lines as cut). Three orders (2, 3, 1 with 20, -4, 3): ratios 1, -0.3, 0.075 held.
+
 ## 0.122.58 (2026-12-30): canted windings in general; coils drawn on a cylinder
 
 **CCT.** The base line of Koratzinos et al. (eq. 1), with amplitudes in metres instead of the paper's angles per

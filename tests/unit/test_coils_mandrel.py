@@ -169,3 +169,42 @@ def test_line_azimuths_from_a_canted_windings_cross_section_and_a_newton_correct
     for bad in (dict(order=0), dict(spacings=1.0), dict(cut=2.0), dict(null=40)):
         with pytest.raises(ValueError, match="uni_layer_angles"):
             uni_layer_angles(**dict(dict(order=1, spacings=N), **bad))
+
+
+def test_a_combined_function_uni_layer_has_its_harmonics_in_the_ratio_of_the_modulations():
+    """A dipole with a quadrupole in one layer: the canted line's two modulations, 17.5 and 2.625 pitches high.
+
+    - The lines' density round the bore is the derivative of the modulation, so the quadrupole is to the dipole at
+      the lines' radius as 2 x 2.625 is to 17.5: 0.3. The 37 crossings of the plane alone give 0.3009, with other
+      harmonics up to 0.016 of the dipole; after the Newton steps the ratio is 0.3 and the others to order 10
+      vanish (4e-15 measured), every line moved by at most 1.01 degrees.
+    - A 1 m uni-layer on those azimuths, 25 mm radius: the field 8 mm off the axis is that of 1 + 0.3 (x + iy) / R
+      to 1.1e-4 (4e-4 asked; the ends), on the uncorrected lines to 7.0e-4.
+    - A negative spacing turns the sign of its harmonic; three orders at once keep their ratios."""
+    R = 0.025
+    P = np.array([[0.0, 0.0, 0.0], [0.008, 0.0, 0.0], [-0.008, 0.0, 0.0], [0.0, 0.008, 0.0]])
+    want = 1.0 + 0.3 * (P[1:, 0] + 1j * P[1:, 1]) / R
+    miss = []
+    for null in (None, 10):
+        az, info = uni_layer_angles([1, 2], [17.5, 2.625], null=null)
+        h = info["harmonics"]
+        assert len(az) == 37 and np.all(np.diff(az) > 0.0)
+        np.testing.assert_allclose(info["ratios"], [1.0, 0.3], rtol=1e-14)
+        if null is None:
+            assert h[1].real / h[0].real == pytest.approx(0.3009, abs=5e-4) and 0.005 < np.abs(h[2:10]).max() < 0.03
+        else:
+            assert h[1].real / h[0].real == pytest.approx(0.3, abs=1e-10) and np.abs(h[2:10]).max() < 1e-10
+            assert np.abs(h[:2].imag).max() < 1e-10 and 0.5 < np.degrees(info["moved"]) < 1.5 and np.degrees(info["gap"]) > 4.5
+        layer = uni_layer(R, az, 1.0, lambda w: 0.01 + 0.35 * w, lay="edge")
+        B = filament(P, layer.strip(np.linspace(0.0, layer.length, 20001))["r"])
+        c = (B[1:, 1] + 1j * B[1:, 0]) / (B[0, 1] + 1j * B[0, 0])
+        miss.append(np.abs(c - want).max())
+    assert miss[1] < 4e-4 < miss[0] < 2e-3
+    three, i3 = uni_layer_angles([2, 3, 1], [20.0, -4.0, 3.0], null=12)
+    h = i3["harmonics"]
+    assert np.all(np.diff(three) > 0.0)
+    np.testing.assert_allclose(h[[1, 2, 0]].real / h[1].real, [1.0, -0.3, 0.075], atol=1e-10)
+    assert np.abs(np.delete(h, [0, 1, 2])[:9]).max() < 1e-10
+    for bad in (dict(order=[1, 1]), dict(spacings=[17.5]), dict(spacings=[1.0, 5.0]), dict(null=60)):
+        with pytest.raises(ValueError, match="uni_layer_angles"):
+            uni_layer_angles(**dict(dict(order=[1, 2], spacings=[17.5, 2.625]), **bad))

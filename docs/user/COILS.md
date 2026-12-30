@@ -224,6 +224,7 @@ bezier_end = CylinderCurve(25e-3, u_turn(25e-3 * np.radians(40.0), 30e-3))      
 seven = np.radians([156.0, 30.0, -192.0, -360.0, -528.0, -750.0, -876.0])       # the lines in the order they are passed
 single = uni_layer(25e-3, seven, 1.0, lambda width: 0.01 + 0.35 * width)        # one layer, one pass, no layer jump
 pure, made = uni_layer_angles(order=1, spacings=17.5, null=14)                  # 35 lines for a dipole, harmonics 2 to 14 removed
+mixed, ratio = uni_layer_angles(order=[1, 2], spacings=[17.5, 2.625], null=10)  # a dipole with 0.3 of a quadrupole at the lines' radius
 units = np.abs(made["harmonics"]) * (2 / 3) ** (made["orders"] - 1) * 1e4       # at 2/3 of the lines' radius
 dipole_layer = uni_layer(25e-3, pure, 1.0, lambda width: 0.01 + 0.35 * width, lay="edge")
 serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round", lay="edge")
@@ -266,8 +267,12 @@ serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round
   for 35 lines, where the canted winding averages them out along z). `null=14` removes every harmonic up to that
   order by Newton steps that move no line by more than 6 degrees. A 1 m layer wound on them has a field 8 mm off
   the axis equal to the central one to 1.4e-5. `gap` in the result is the smallest distance between two lines:
-  check that the conductor fits.
-- **Not built:** combined-function line positions in one call (the Newton step nulls, it does not aim at a mixture),
+  check that the conductor fits. A combined-function layer: `order` and `spacings` as lists, the canted line then
+  the sum of the modulations. The harmonic m is to the main one, at the lines' radius, as m spacings_m is to
+  order spacings (a dipole of 17.5 with a quadrupole of 2.625: 0.3; the plane's 37 crossings alone give 0.3009,
+  the Newton steps the ratio itself and no other harmonic to the order asked). A negative spacing turns the sign.
+  Normal harmonics only.
+- **Not built:** skew parts in a combined-function layer,
   the paper's separate transition section, several layers in one
   call; the optimum relief of the MT-25 design; a curved axis, an elliptic bore as a named option (a radius that
   depends on the azimuth can be given as a function); the base line of a Bezier end in space with lift-off.
