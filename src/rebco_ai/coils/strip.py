@@ -31,7 +31,7 @@ from .paths import Spline, _across, _unit
 __all__ = ["BezierStrip", "bezier_between", "strip_frame"]
 
 
-def strip_frame(V, A, J, like=None, zeta=None, dzeta=None, min_ruling_angle=0.035):
+def strip_frame(V, A, J, like=None, zeta=None, dzeta=None, min_ruling_angle=0.035, straight=1e-9):
     """The frame of a developable strip along a curve r(u) from its derivatives V = r', A = r'', J = r''' by the
     curve's parameter, (n, 3) each, at n stations in their order along the curve.
 
@@ -45,7 +45,9 @@ def strip_frame(V, A, J, like=None, zeta=None, dzeta=None, min_ruling_angle=0.03
     sign there). zeta, dzeta: an extra twist angle (rad) of the strip about the curve at every station, and its
     derivative by the LENGTH along the curve (rad/m); the strip is then no longer free of hard-way bending
     (kappa sin(zeta) of it), its easy-way curvature is kappa cos(zeta) and its twist tau + dzeta.
-    min_ruling_angle: the smallest angle (rad) a generator makes with the curve; the skew is held to it."""
+    min_ruling_angle: the smallest angle (rad) a generator makes with the curve; the skew is held to it.
+    straight: the curve counts as straight at a station where |V x A| < straight |V| max|A|, the largest second
+    derivative of all the stations given; larger for derivatives that are not exact (differences)."""
     V, A, J = (np.asarray(x, float).reshape(-1, 3) for x in (V, A, J))
     speed = np.linalg.norm(V, axis=1)
     if not np.all(speed > 0.0):
@@ -53,7 +55,7 @@ def strip_frame(V, A, J, like=None, zeta=None, dzeta=None, min_ruling_angle=0.03
     t = V / speed[:, None]
     Bv = np.cross(V, A)
     nb = np.linalg.norm(Bv, axis=1)
-    defined = nb > 1e-9 * speed * np.linalg.norm(A, axis=1) + 1e-300  # straight to round-off: no binormal
+    defined = nb > straight * speed * np.linalg.norm(A, axis=1).max() + 1e-300  # against the largest second derivative of all stations: at a point of inflection the station's own vanishes too  # straight to round-off: no binormal
     safe = np.where(defined, nb, 1.0)
     kappa = np.where(defined, nb / speed**3, 0.0)
     tau = np.where(defined, np.sum(Bv * J, axis=1) / safe**2, 0.0)

@@ -1,5 +1,6 @@
 """Coil geometry, whatever the cable is made of: the envelope of a cable, and where the turns of a coil put it."""
 
+from .cct import CCT, perpendicular_radius
 from .coil import Coil, CrossSection, Magnet, NotSupported
 from .cos_theta import CosThetaEnd, CosThetaTurn, cos_theta_block_end, cos_theta_end
 from .cross_section import (
@@ -17,4 +18,4 @@ from .paths import CantedCosTheta, FlaredRacetrack, Route, Spline, Straight
 from .strip import BezierStrip, bezier_between, strip_frame
 from .winding import Pancake, Racetrack, Winding
 
-__all__ = ["BezierStrip", "CableEnvelope", "CantedCosTheta", "Coil", "CosThetaEnd", "CosThetaTurn", "CrossSection", "FlaredRacetrack", "Joined", "Magnet", "Magnet3D", "NotSupported", "Pancake", "Racetrack", "Reversed", "Route", "Spline", "Straight", "Turn", "Winding", "arc_layer", "bezier_between", "cloverleaf", "cos_theta_block", "cos_theta_block_end", "cos_theta_end", "line_field", "line_harmonics", "sheets_of", "strip_frame"]
+__all__ = ["CCT", "BezierStrip", "CableEnvelope", "CantedCosTheta", "Coil", "CosThetaEnd", "CosThetaTurn", "CrossSection", "FlaredRacetrack", "Joined", "Magnet", "Magnet3D", "NotSupported", "Pancake", "Racetrack", "Reversed", "Route", "Spline", "Straight", "Turn", "Winding", "arc_layer", "bezier_between", "cloverleaf", "cos_theta_block", "cos_theta_block_end", "cos_theta_end", "line_field", "line_harmonics", "perpendicular_radius", "sheets_of", "strip_frame"]

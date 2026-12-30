@@ -1,0 +1,150 @@
+"""``coils.cct``: the canted winding in general. Against what does not come from its code: the closed forms of the
+base line (Koratzinos et al., eq. 1), the earlier ``CantedCosTheta`` (the same line by closed forms), the symmetry
+between normal and skew terms, the closed-form curvatures of the lays, the property that defines the cone former
+(the tape stands along the radius where the turns cross the midplane), and the resistance of the flat strip. The
+numbers in the docstrings are measured (ARM, 2026-12-30)."""
+
+import numpy as np
+import pytest
+
+from rebco_ai.coils import CCT, CantedCosTheta, Winding, perpendicular_radius
+from rebco_ai.conductors.sheet import Ohmic
+
+RS, RHO, I0 = 1e-5, 2e-9, 50.0  # sheet resistance, terminal layer, current
+LAM = np.sqrt(RHO / RS)
+ENDS = [dict(name="in", end="inner", rho=RHO), dict(name="out", end="outer", rho=RHO, ground=True)]
+balance = lambda r: (r["Wsrc"] - r["Q"] - r["Qc"] - r["W"] - r["Dnum"]) / r["Wsrc"]
+
+
+def test_the_base_line_with_any_multipoles_and_a_geometry_that_varies():
+    """With one normal multipole and constant geometry the line is ``CantedCosTheta``'s: the points to 6e-17 m,
+    the direction and the width to 5e-14 (the derivatives are differences; 1e-11 asked). With everything a
+    function of the winding angle the points are the closed form
+    x + i y = rho exp(i theta), z = z0 + sum a_n sin(n theta) + sum c_n cos(n theta) + integral of pitch / 2 pi,
+    the integral to 3e-15 m of 24 mm (1e-12 asked). The derivatives by differences against the closed forms of
+    the constant line: first 4e-13, second 1e-11, third 1.3e-8 of their sizes (1e-10, 1e-8, 1e-6 asked).
+    A skew amplitude is the normal one turned by a quarter of its period about the axis: c_n cos(n theta) =
+    c_n sin(n (theta + pi / 2n))."""
+    R, w, tilt = 0.03, 6e-3, np.radians(40.0)
+    old, new = CantedCosTheta(R, w, 3, tilt, order=2), CCT(R, w, 3, tilt=tilt, order=2)
+    for a, c, tol in zip(old._line(48), new._line(48), (1e-15, 1e-15, 1e-11, 1e-11), strict=True):
+        np.testing.assert_allclose(a, c, atol=tol)
+    assert new.pitch == w and not new.wraps and new.info()["type"] == "CCT"
+    phi = np.linspace(0.0, 6.0 * np.pi, 97)
+    r, V, A, J = CCT(R, w, 3, tilt=tilt, order=2).derivatives(phi)
+    amp = R / (2.0 * np.tan(tilt))
+    exact = [np.column_stack([R * np.cos(phi), R * np.sin(phi), amp * np.sin(2 * phi) + w * phi / (2 * np.pi)]),
+             np.column_stack([-R * np.sin(phi), R * np.cos(phi), 2 * amp * np.cos(2 * phi) + w / (2 * np.pi)]),
+             np.column_stack([-R * np.cos(phi), -R * np.sin(phi), -4 * amp * np.sin(2 * phi)]),
+             np.column_stack([R * np.sin(phi), -R * np.cos(phi), -8 * amp * np.cos(2 * phi)])]  # fmt: skip
+    for got, want, tol in zip((r, V, A, J), exact, (1e-14, 1e-10, 1e-8, 1e-6), strict=True):
+        assert np.abs(got - want).max() < tol * np.abs(want).max()
+    rho, pitch, a3 = (lambda p: R * (1.0 + 0.02 * p)), (lambda p: w * (1.0 + 0.1 * np.sin(p / 3.0))), (lambda p: 1e-4 * p)
+    var = CCT(rho, pitch, 4, tilt=lambda p: tilt + 0.01 * p, order=2, normal={3: a3}, skew={1: 2e-4}, z0=0.01, theta0=0.3, ccw=False)
+    p = np.linspace(0.0, 8.0 * np.pi, 41)
+    th = 0.3 - p
+    adv = w * (p + 0.3 * (1.0 - np.cos(p / 3.0))) / (2.0 * np.pi)
+    z = 0.01 + rho(p) / (2.0 * np.tan(tilt + 0.01 * p)) * np.sin(2 * th) + a3(p) * np.sin(3 * th) + 2e-4 * np.cos(th) + adv
+    np.testing.assert_allclose(var.position(p), np.column_stack([rho(p) * np.cos(th), rho(p) * np.sin(th), z]), atol=1e-12)
+    assert var.pitch == pytest.approx(0.9 * w, rel=1e-3) and var.info()["normal_orders"] == [3] and var.info()["skew_orders"] == [1]
+    skew, normal = CCT(R, w, 2, skew={2: 3e-3}), CCT(R, w, 2, normal={2: 3e-3}, theta0=np.pi / 4)
+    c, s = np.cos(-np.pi / 4), np.sin(-np.pi / 4)
+    np.testing.assert_allclose(skew.position(p[:20]), normal.position(p[:20]) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]).T, atol=1e-15)
+    for bad in (dict(), dict(tilt=0.0), dict(tilt=tilt, lay="up"), dict(tilt=tilt, lay="strip", relief=True), dict(tilt=tilt, terminal=2.0), dict(normal={0: 1e-3}), dict(tilt=tilt, twist=0.1)):
+        with pytest.raises(ValueError, match="CCT"):
+            CCT(R, w, 3, **bad)
+    with pytest.raises(ValueError, match="radius > 0 and pitch > 0"):
+        CCT(lambda p: R - 0.01 * p, w, 3, tilt=tilt)
+
+
+def test_what_each_lay_costs_in_bending():
+    """A dipole layer, radius 27 mm, pitch 11 mm, the turns at 20 degrees to the axis on the midplane.
+
+    - "edge": the bending in the cable's plane is the cylinder's curvature along the turn, cos^2(psi) / radius
+      with psi the turn's angle to the azimuth: found by differences to 1e-5 of it (1e-3 asked); 37.0 1/m at the
+      apex, where the turn runs round the bore.
+    - "flat": hard and easy change places.
+    - "strip": no bending in the plane, 1.4e-5 1/m (1e-3 asked).
+    - the natural twist, from the radial width to the strip's, is a right angle on the midplane and
+      atan(tan(tilt) / order) at the apex but for the pitch's share (20.04 degrees for 20).
+    - relief, the radial width turned towards the strip's by sin^2(theta) of the natural twist: nothing left at
+      the apex (0.011 1/m in the elements beside it), the radial cable on the midplane, and in between 14.7 1/m at most where the radial
+      cable has 37.0: the worst is 2.5 times less and the root mean square 2.4 times (6.6 against 16.2).
+      With all of the natural twist everywhere it is the strip's frame."""
+    R, w, tilt = 0.027, 11e-3, np.radians(20.0)
+    edge = CCT(R, w, 3, tilt=tilt)
+    bd = edge.bending(720)
+    _, V, _, _ = edge.derivatives(2.0 * np.pi * np.linspace(0.0, 3.0, 2161))
+    Vm = 0.5 * (V[:-1] + V[1:])
+    cos2 = (Vm[:, 0] ** 2 + Vm[:, 1] ** 2) / np.sum(Vm**2, axis=1)
+    np.testing.assert_allclose(np.abs(bd["hard"]), cos2 / R, rtol=1e-3)
+    assert np.abs(bd["hard"]).max() == pytest.approx(1.0 / R, rel=1e-3)
+    flat = CCT(R, w, 3, tilt=tilt, lay="flat").bending(720)
+    np.testing.assert_allclose(np.abs(flat["easy"]), np.abs(bd["hard"]), rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(np.abs(flat["hard"]), np.abs(bd["easy"]), rtol=1e-9, atol=1e-9)
+    strip = CCT(R, w, 3, tilt=tilt, lay="strip").bending(720)
+    assert np.abs(strip["hard"]).max() < 1e-3 and np.abs(strip["easy"]).max() > 37.0
+    nat = np.degrees(edge.natural_twist(np.array([0.0, 0.5 * np.pi, np.pi])))
+    np.testing.assert_allclose(nat, [90.0, 20.0, 90.0], atol=0.1)
+    relief = CCT(R, w, 3, tilt=tilt, relief=True).bending(720)
+    apex = np.abs(np.abs(np.sin(2.0 * np.pi * (np.arange(2160) + 0.5) / 720)) - 1.0) < 1e-5
+    assert np.abs(relief["hard"][apex]).max() < 0.05 and apex.sum() == 12  # the two elements beside each of six apexes
+    assert 2.3 < np.abs(bd["hard"]).max() / np.abs(relief["hard"]).max() < 2.7
+    assert 2.2 < np.sqrt(np.mean(bd["hard"] ** 2) / np.mean(relief["hard"] ** 2)) < 2.6
+    whole = CCT(R, w, 3, tilt=tilt, relief=1.0)
+    np.testing.assert_allclose(whole._line(90)[3], CCT(R, w, 3, tilt=tilt, lay="strip")._line(90)[3], atol=1e-12)
+    turned = CCT(R, w, 3, tilt=tilt, twist=lambda p: 0.2 + 0.0 * p)._line(90)
+    np.testing.assert_allclose(np.sum(turned[3] * edge._line(90)[3], axis=1), np.cos(0.2), atol=1e-12)
+
+
+def test_on_the_cone_former_a_tape_stands_up_where_the_turns_cross_the_midplane():
+    """A quadrupole and a sextupole layer as developable strips. On the round former the tape lies nearly flat
+    where the turns cross the midplanes: 0.01 rad from a crossing its width is 88.8 (quadrupole, 60 degrees) and
+    87.3 degrees (sextupole, 65 degrees) from the radius. On the former of ``perpendicular_radius`` it is 0.25
+    degrees from the radius there, on both sides of the crossing (1 degree asked), and the tape is still not
+    bent in its plane (0.06 and 0.18 1/m of 240 and 280; 1 1/m asked). The radius is the cylinder's at the
+    crossings, with no step and no kink there (slope 5e-13), and larger at the apexes (25.4 mm for 20).
+
+    The price is in the generators: a 2 mm tape on the 20 mm quadrupole cannot be wound (regression 1.5), on a
+    100 mm former at 70 degrees it can (0.57); a 4 mm tape there cannot (1.15)."""
+    for n, al, flat in ((2, 60.0, 88.0), (3, 65.0, 86.0)):
+        rho = perpendicular_radius(n, 0.02, np.radians(al))
+        roots = np.arange(2 * n) * np.pi / n
+        np.testing.assert_allclose(rho(roots), 0.02, rtol=1e-12)
+        h = 1e-5
+        for k, th in enumerate(roots):
+            assert abs(rho(np.array([th + h]), piece=k)[0] - rho(np.array([th - h]), piece=k)[0]) / (2.0 * h) < 1e-9
+            assert rho(np.array([th - 1e-7]))[0] == pytest.approx(0.02, rel=1e-9)  # the piece before ends at the cylinder too
+        assert 0.022 < rho(np.linspace(0.0, 2.0 * np.pi, 2001)).max() < 0.026 and np.all(rho.piece(roots + 1e-9) == np.arange(2 * n))
+        near = np.concatenate([roots[1:] - 0.01, roots[1:] + 0.01])
+        angle = lambda c: np.degrees(np.arccos(np.clip(np.abs(np.sum(c._frames(near)[3]["b"] * c._frames(near)[2], axis=1)), 0.0, 1.0)))
+        cone, round_ = CCT(rho, 12e-3, 2, tilt=np.radians(al), order=n, lay="strip"), CCT(0.02, 12e-3, 2, tilt=np.radians(al), order=n, lay="strip")
+        assert angle(cone).max() < 1.0 and angle(round_).min() > flat
+        bd = cone.bending(1440)
+        assert np.abs(bd["hard"]).max() < 1.0 and np.abs(bd["easy"]).max() > 200.0
+    assert CCT(perpendicular_radius(2, 0.02, np.radians(60.0)), 12e-3, 2, tilt=np.radians(60.0), order=2, lay="strip").regression(2e-3, 720).max() > 1.0
+    big = CCT(perpendicular_radius(2, 0.1, np.radians(70.0)), 14e-3, 2, tilt=np.radians(70.0), order=2, lay="strip")
+    assert 0.4 < big.regression(2e-3, 720).max() < 0.7 and big.regression(4e-3, 720).max() > 1.0
+    for bad in (dict(order=1), dict(radius=0.0), dict(tilt=0.0)):
+        with pytest.raises(ValueError, match="perpendicular_radius"):
+            perpendicular_radius(**dict(dict(order=2, radius=0.02, tilt=1.0), **bad))
+
+
+def test_a_tape_on_a_canted_strip_has_the_flat_strips_resistance():
+    """One and a half turns of a quadrupole layer, 100 mm radius, 70 degrees, a 2 mm tape as a developable strip
+    with a terminal over an eighth of a turn at each end. The strip rolls out flat, so its terminal voltage is the
+    line model's with the lengths of the line's own polygon: to -1.5e-5 on the round former and to -2.9e-4 on the
+    cone former with 360 elements per turn (1e-3 asked: there the generators are close to crossing, regression
+    0.57, and the mesh lines along them are strongly sheared); energy balanced to 1.3e-6 (1e-5 asked)."""
+    W = 2e-3
+    for radius in (0.1, perpendicular_radius(2, 0.1, np.radians(70.0))):
+        path = CCT(radius, 14e-3, 1.5, tilt=np.radians(70.0), order=2, lay="strip", terminal=0.125)
+        na = 360
+        w = Winding(path, Ohmic(RS), height=W, n_along=na, n_across=2, terminals=ENDS)
+        r = w.model().run(None, 0.05, breakpoints=[5e-3], record=[0.05], dt_max=5e-3, electrode_currents=lambda t: np.array([I0 * min(t / 5e-3, 1.0)]), scheme="euler")[-1]
+        Ln = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(path._line(na)[1], axis=0), axis=1))])
+        a, b = Ln[len(w.electrodes()[0]["sheet_triangles"]) // 4], Ln[-1] - Ln[-1 - len(w.electrodes()[1]["sheet_triangles"]) // 4]
+        expected = RS / W * (LAM / np.tanh(a / LAM) + LAM / np.tanh(b / LAM) + Ln[-1] - a - b)
+        assert r["electrode_potential"]["in"] == pytest.approx(I0 * expected, rel=1e-3) and abs(balance(r)) < 1e-5
+    with pytest.raises(ValueError, match="do not lie against each other"):
+        Winding(path, Ohmic(RS), height=W, contact=1e-8, n_along=24, n_across=2)
