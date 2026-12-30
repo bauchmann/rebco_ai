@@ -268,7 +268,34 @@ StrandDynamics(ops, field, ...)        # the strand model takes the same object,
   answers it: in `Model2D`, `Model3D` and in the strand model (`magnet.dynamics(current, source=field)`). A field map
   that already holds the yoke's answer belongs to a model without the yoke. In the strand model a `source` given as
   a plain function of the time is refused with a yoke.
-- 2D: Cartesian only. 3D: the surface's inductance matrix is dense (800 nodes 0.1 s, 3200 nodes 3 s to build).
+- 3D: the surface's inductance matrix is dense (800 nodes 0.1 s, 3200 nodes 3 s to build).
+
+**Axisymmetric: `BoundaryFieldAxi`**, for `Model2D(..., metric="axi")`. Ring currents on a curve of the (z, r) half
+plane, of constant density per segment, whose flux function psi = r A_theta has the prescribed values.
+
+```python
+from rebco_ai.em2d import BoundaryFieldAxi, half_circle_curve, circle_curve
+field = BoundaryFieldAxi(half_circle_curve(0.0, 0.05, 64), B=B2, scale=ramp)        # B2: (z, r) -> (Bz, Br); the section of a sphere
+field = BoundaryFieldAxi(circle_curve((0.0, 0.03), 0.006, 64), A=A2, scale=ramp)    # A2: (z, r) -> A_theta; the section of a torus
+Model2D(sheets, groups, metric="axi", aext=field)
+```
+
+- **What the data determine is not what it is in the plane.** Along the curve d(psi)/ds = r B.n, and psi = 0 on the
+  axis. So the curve of a region that reaches the axis runs **from the axis to the axis** (the axis closes it and
+  carries nothing), and B on it fixes the field with no free constant. The corners on the axis are the two ends of
+  the list; a closed polygon with one side on the axis (a rectangle from r = 0) is taken too.
+- **A closed curve that does not reach the axis takes A_theta only.** It goes round a hole, and the flux through
+  the hole is not in B on the curve (the restriction of an axisymmetric `FieldTable2D` that starts at r > 0). B
+  there is refused; so is a point in the hole.
+- **A field with sources inside is refused**: psi summed from one end of the curve must come back to zero at the
+  other (`net_flux`). (Bz, Br) with the components exchanged fails this too.
+- Second order in the segment. Measured, three loops outside a half circle of 50 mm, B at 0.3, 0.7 and 0.9 of the
+  radius over the largest field: 7e-4, 9e-4, 1.3e-3 with 32 segments; 1.8e-4, 2.1e-4, 2.8e-4 with 64; 4e-5, 5e-5,
+  6e-5 with 128. At 0.97 of the radius: 9e-3, 8e-4, 7e-5: keep the conductors two segments inside, as in the plane.
+- **The axis is not a boundary**: on it and next to it the field is as good as elsewhere (64 segments: Bz 1.6e-4 on
+  the axis, A_theta 1.6e-4 of its own value at r = 1 nm, Br = 0 on the axis exactly).
+- With iron the curve goes round the iron, as above. `field.psi(t, z, r)` is the flux function.
+- Not for the strand model, which is Cartesian.
 
 ## Iron and permanent magnets in 3D
 
