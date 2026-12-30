@@ -1592,5 +1592,7 @@ the block, and ROXIE's own layout of a block's straight part before the bend.
 **Open, the owner's:** (1) the Bezier-spline differential-geometry path: `Spline` is a Bezier line with the width
 carried without twist; ROXIE's source at hand has no such path, so the rule for the cable's surface along the base
 line (a developable strip as in the coil end, or another) has to come from the owner. (2) Which kinds of CCT: the
-package has one layer of the usual canted line; ROXIE's helix block has more parameters and is not yet compared.
+package has one layer of the usual canted line (one order, a tilt, a pitch, a straight round cylinder). ROXIE's
+helix block has more: four orders with weights, a skew part beside the normal one, a roll angle, an elliptic bore,
+a radius that grows along the axis, a curved axis.
 

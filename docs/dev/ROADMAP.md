@@ -407,8 +407,10 @@ Added by the owner while the reorganisation's list was being worked off, "for af
       the bezier-spline differential-geometry path. and then we need to look at different types of CCT coils."
       The first three are `coils.Route` (0.122.56, D82). **Open:** the Bezier-spline differential-geometry path
       (`Spline` carries the width without twist; the owner's rule for the cable's surface along a Bezier base line
-      is to be stated or pointed to), and the kinds of CCT (ROXIE's helix block, `roxieHELIX.f90`, is not yet read
-      against `CantedCosTheta`).
+      is to be stated or pointed to), and the kinds of CCT. ROXIE's helix block (`roxieHELIX.f90`) has, beyond what `CantedCosTheta` has (one
+      multipole order, a tilt, a pitch, a straight round cylinder): a sum of four orders with their weights, a
+      skew part ("swing") beside the normal one ("tilt"), a roll angle, an elliptic bore, a radius that grows
+      along the axis, and a curved axis (a CCT on a torus). Which of these to build is the owner's.
 - [ ] **3D dynamic effects in strands and Rutherford cables.** The strand model (`em2d.strands`: interfilament,
       interstrand and persistent currents, every strand seeing all others) is a cross-section model, and Cartesian
       only: it has no axisymmetric form either (asked by the owner the same day; a solenoid of strands is not
