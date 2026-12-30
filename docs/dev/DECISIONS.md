@@ -1634,5 +1634,6 @@ opposite tilt and current in the same cut: 109 / 51, 38 / 18, 13 / 6. They vanis
 follows from Poisson's sum over the crossings: the harmonic m of one frozen cut is about
 4 m J_(m-1)(pi N) / (pi N) of the main one, falling as N^(-3/2). So the owner is right that the CCT's cross-section
 is a uni-layer's, with the winding order and a field good to tens of units for a few dozen lines; what is left is a
-small correction of the azimuths from that start, not a global optimisation. That correction is not built.
+small correction of the azimuths from that start, not a global optimisation: `uni_layer_angles`, Newton steps of
+least change. 35 dipole lines: every harmonic to order 14 removed, no line moved by more than 6 degrees.
 

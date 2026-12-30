@@ -18,8 +18,9 @@ curve is a Bezier curve in space with about 0.1 mm of lift-off; here it is drawn
 A uni-layer's lines are given by their azimuths in the order the conductor passes them: down the first, across
 the far end to the second, up the second, across the near end to the third, and so on. The azimuths have to go
 one way round (all steps of one sign), each step less than a full turn. What field they make is the 2D question
-of the lines' positions (``coils.line_harmonics``); finding positions that give a pure multipole is the paper's
-optimisation and is not done here."""
+of the lines' positions. ``uni_layer_angles`` gives positions for a pure multipole without a search: the lines
+where the turns of a canted winding cross one plane ARE a uni-layer's cross-section, in the conductor's own order
+(the owner's observation), good to tens of units; a few Newton steps on the azimuths remove the rest."""
 
 import numpy as np
 
@@ -27,7 +28,7 @@ from .joined import Joined
 from .paths import Spline, _across
 from .strip import strip_frame
 
-__all__ = ["CylinderCurve", "u_turn", "uni_layer"]
+__all__ = ["CylinderCurve", "u_turn", "uni_layer", "uni_layer_angles"]
 
 
 class CylinderCurve(Spline):
@@ -190,3 +191,68 @@ def uni_layer(radius, angles, length, height, head="smooth", lay="strip", outwar
     d[np.abs(k[:, None] - k[None, :]) < 2] = np.inf  # a piece and its neighbours join
     path.clearance = float(d.min())
     return path
+
+
+def uni_layer_angles(order, spacings, cut=0.25, null=None, iterations=20):
+    """Azimuths (rad) of a uni-layer's lines for the normal multipole ``order``, in the order the conductor passes
+    them (for ``uni_layer``), with what they make: (angles, info).
+
+    The start: where a canted line z / pitch = (spacings / 2) sin(order theta) + theta / (2 pi) crosses the plane
+    z / pitch = cut, theta running over all turns. Followed along the conductor these crossings alternate in
+    direction and go one way round: a uni-layer. spacings: the modulation's full height in pitches, the number
+    of lines of one direction per pole (about 2 order spacings lines in all). cut: where the plane lies in a
+    pitch, 0 .. 1; it decides which lines there are (their number changes by two where a line appears).
+    Every line carries the same current, as the conductor through the plane does whatever its tilt. Frozen in
+    one plane the unwanted harmonics do not average out along z as they do in the canted winding: the harmonic m
+    is about 4 m J_(m-1)(pi spacings) / (pi spacings) of the main one for a dipole.
+
+    null: the unwanted harmonics up to this order (normal and skew, and the skew part of ``order`` itself) are
+    then removed by Newton steps on the azimuths, each the smallest change that does it (least squares); at most
+    about as many as there are lines. None: the start is returned as it is.
+
+    info: ``signs`` (+1 for a line passed in the direction of the first), ``harmonics`` (complex, orders 1 to
+    max(null, 2 order) + 4: sum of sign exp(-i m theta), normalised to the main one's size; multiply by
+    (reference radius / lines' radius)^(m - order) and 1e4 for units), ``start`` (the same before the Newton
+    steps), ``moved`` (rad, the largest change of an azimuth) and ``gap`` (rad, the smallest distance between two
+    lines round the bore). A gap that the conductor's width does not fit asks for fewer lines or a lower
+    ``null``."""
+    n, N = int(order), float(spacings)
+    if n < 1 or not N >= 2.0 or not 0.0 <= cut <= 1.0:
+        raise ValueError("uni_layer_angles: order >= 1, spacings >= 2 and 0 <= cut <= 1")
+    F = lambda th: 0.5 * N * np.sin(n * th) + th / (2.0 * np.pi) - cut
+    span = 2.0 * np.pi * (0.5 * N + 2.0)  # beyond it the pitch term alone has passed the plane
+    th = np.linspace(-span, span, int(4000 * (N + 4) * n) + 1) + 1e-7  # off any symmetric root
+    v = F(th)
+    i = np.flatnonzero(v[:-1] * v[1:] < 0.0)
+    a, b = th[i], th[i + 1]
+    for _ in range(60):  # bisection: the brackets are disjoint and F is smooth
+        m = 0.5 * (a + b)
+        left = F(a) * F(m) <= 0.0
+        a, b = np.where(left, a, m), np.where(left, m, b)
+    angles = 0.5 * (a + b)
+    signs = np.where(np.arange(len(angles)) % 2 == 0, 1.0, -1.0)
+    top = max(int(null or 0), 2 * n) + 4
+    orders = np.arange(1, top + 1)
+
+    def harmonics(t):
+        C = (signs * np.exp(-1j * orders[:, None] * t)).sum(axis=1)
+        return C / abs(C[n - 1])
+
+    start, t = harmonics(angles), angles.copy()
+    if null is not None:
+        want = [m for m in range(1, int(null) + 1) if m != n]
+        if 2 * len(want) + 1 > len(angles):
+            raise ValueError(f"uni_layer_angles: {len(angles)} lines cannot null {len(want)} harmonics (two conditions each)")
+        for _ in range(int(iterations)):
+            E = signs * np.exp(-1j * np.array(want)[:, None] * t)  # d/dt of each term is -i m times it
+            res = np.concatenate([E.sum(axis=1).real, E.sum(axis=1).imag, [np.sum(signs * np.sin(n * t))]])  # and no skew part of the main one
+            J = np.vstack([(np.array(want)[:, None] * E).imag, -(np.array(want)[:, None] * E).real, n * signs * np.cos(n * t)])
+            step, *_ = np.linalg.lstsq(J, -res, rcond=None)
+            t = t + step
+            if np.abs(step).max() < 1e-14:
+                break
+        if not np.all(np.diff(t) > 0.0):
+            raise ValueError("uni_layer_angles: the correction put two lines in the wrong order; ask for fewer harmonics or more lines")
+    wrapped = np.sort(np.mod(t, 2.0 * np.pi))
+    gap = float(np.diff(np.concatenate([wrapped, [wrapped[0] + 2.0 * np.pi]])).min())
+    return t, dict(signs=signs, harmonics=harmonics(t), start=start, moved=float(np.abs(t - angles).max()), gap=gap, orders=orders)

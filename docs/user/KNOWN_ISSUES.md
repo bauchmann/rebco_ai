@@ -28,8 +28,10 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **`relief=True` is not an optimum.** It removes the bending in the plane at the apex and leaves 40 % of the
   radial cable's worst value in between; the MT-25 design's factor of ten came from an optimisation that is not
   here.
-- **A uni-layer's lines are taken as given.** Nothing here finds positions that make a pure multipole, and nothing
-  refuses ends that cross: look at `clearance`.
+- **`uni_layer_angles` nulls harmonics, it does not check that the conductor fits**: look at `gap` (5.2 degrees for
+  35 dipole lines nulled to order 14) and, for the wound layer, at `clearance`; nothing refuses ends that cross.
+  The number of lines changes by two with `cut`, and the correction can fail for a cut at which two lines are about
+  to appear (it says so).
 
 ## 0.122.57 (a tape as a developable strip: Bezier base curves, joined paths, the cloverleaf turn)
 

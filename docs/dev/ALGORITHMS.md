@@ -1591,6 +1591,15 @@ the Biot-Savart field of the line itself, not against the paper's sheet.
 onto the cylinder. Arc length and the curvature in the surface are the drawn curve's; the derivatives to third
 order by the chain rule, exactly.
 
+**A uni-layer from a canted winding's cross-section** (the owner's observation). The conductor of a canted layer
+crosses a plane z = c wherever F(theta) = (N / 2) sin(n theta) + theta / (2 pi) = c, theta running over all turns;
+along the conductor these crossings alternate in direction, and each carries the full current through the plane
+whatever the tilt (the tilt is in how densely they lie). The sum over crossings of g(theta) is, by Poisson,
+the integral of g F' (the pure sheet) plus terms with exp(2 pi i j F): for the dipole the harmonic m of the
+frozen cut is m J_(m-1)(pi N) per j = +-1 against the main one's pi N / 2. Measured 66 / 19 / 65 units at 2/3
+radius for N = 17.5. Removing them: Newton on the azimuths with the least-squares step of smallest norm, the
+conditions being real and imaginary part of every unwanted harmonic and the skew part of the main one.
+
 **The uni-layer's order.** From the paper's figure 4, traced: the conductor comes down the line nearest pi / 2
 on the left, crosses the far end through pi / 2 to the up-line nearest it, goes up, crosses the near end through
 3 pi / 2 to the next down-line, and so on: the azimuth decreases all the way, by 2 pi per turn. An end is drawn

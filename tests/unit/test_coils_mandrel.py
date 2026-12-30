@@ -5,8 +5,9 @@ strip. The numbers in the docstrings are measured (ARM, 2026-12-30)."""
 
 import numpy as np
 import pytest
+from scipy.special import jv
 
-from rebco_ai.coils import CylinderCurve, Spline, Winding, u_turn, uni_layer
+from rebco_ai.coils import CylinderCurve, Spline, Winding, u_turn, uni_layer, uni_layer_angles
 from rebco_ai.conductors.sheet import Ohmic
 
 MU0 = 4e-7 * np.pi
@@ -128,3 +129,43 @@ def test_a_tape_on_a_uni_layer_has_the_flat_strips_resistance():
     a, b = Ln[len(w.electrodes()[0]["sheet_triangles"]) // 4], Ln[-1] - Ln[-1 - len(w.electrodes()[1]["sheet_triangles"]) // 4]
     expected = RS / W * (LAM / np.tanh(a / LAM) + LAM / np.tanh(b / LAM) + Ln[-1] - a - b)
     assert r["electrode_potential"]["in"] == pytest.approx(I0 * expected, rel=5e-4) and abs(balance(r)) < 1e-6
+
+
+def test_line_azimuths_from_a_canted_windings_cross_section_and_a_newton_correction():
+    """Where a canted dipole line of 17.5 pitches of modulation crosses one plane: 35 lines, each a root of the
+    line's equation, passed alternately in the two directions, the azimuth going one way round. Frozen in that
+    plane they make the dipole with 66, 19, 65 and 14 units of the orders 2 to 5 at 2/3 of the radius (cut at a
+    quarter pitch), the size Poisson's sum over the crossings gives, 4 m J_(m-1)(pi N) / (pi N) (within a factor
+    of 3 of it; in the canted winding they average out along z). Newton steps on the azimuths, the smallest
+    changes that do it, remove every harmonic up to order 14, normal and skew, to 1e-12 of the main one, moving
+    no line by more than 6.0 degrees and leaving 5.2 degrees between the closest two. The same for a quadrupole.
+    A 1 m uni-layer wound on those azimuths has the same field 8 mm off the axis as on it, to 1.4e-5 (5e-4 asked:
+    the ends), where the uncorrected lines differ by 3.5e-3."""
+    N = 17.5
+    start, i0 = uni_layer_angles(1, N, cut=0.25)
+    assert len(start) == 35 and np.all(np.diff(start) > 0.0) and i0["moved"] == 0.0
+    F = lambda th: 0.5 * N * np.sin(th) + th / (2.0 * np.pi) - 0.25
+    np.testing.assert_allclose(F(start), 0.0, atol=1e-10)
+    np.testing.assert_array_equal(np.sign(0.5 * N * np.cos(start) + 1.0 / (2.0 * np.pi)), i0["signs"] * np.sign(0.5 * N * np.cos(start[0])))
+    units = lambda info, n=1: np.abs(info["harmonics"]) * (2.0 / 3.0) ** (info["orders"] - n) * 1e4
+    u0 = units(i0)
+    np.testing.assert_allclose(u0[1:5], [66.5, 19.1, 65.1, 13.5], atol=0.5)
+    estimate = np.array([abs(4.0 * m * jv(m - 1, np.pi * N) / (np.pi * N)) * (2.0 / 3.0) ** (m - 1) * 1e4 for m in range(2, 6)])
+    assert np.all(u0[1:5] < 3.0 * estimate.max()) and u0[1:5].max() > 0.5 * estimate.max()
+    angles, info = uni_layer_angles(1, N, cut=0.25, null=14)
+    u = units(info)
+    assert np.abs(u[1:14]).max() < 1e-8 and abs(np.angle(info["harmonics"][0])) < 1e-12 and u[0] == pytest.approx(1e4)
+    assert np.degrees(info["moved"]) < 6.5 and 5.0 < np.degrees(info["gap"]) < 5.5 and np.all(np.diff(angles) > 0.0)
+    quad, iq = uni_layer_angles(2, 8.5, cut=0.25, null=12)
+    assert len(quad) == 35 and np.delete(units(iq, 2)[:12], 1).max() < 1e-8
+    R = 0.025
+    off = []
+    for az in (start, angles):
+        layer = uni_layer(R, az, 1.0, lambda w: 0.01 + 0.35 * w, lay="edge")
+        r = layer.strip(np.linspace(0.0, layer.length, 20001))["r"]
+        B = filament(np.array([[0.0, 0.0, 0.0], [0.008, 0.0, 0.0], [0.0, 0.008, 0.0]]), r)
+        off.append(np.linalg.norm(B[1:, :2] - B[0, :2], axis=1).max() / np.linalg.norm(B[0, :2]))
+    assert off[1] < 5e-4 < off[0]
+    for bad in (dict(order=0), dict(spacings=1.0), dict(cut=2.0), dict(null=40)):
+        with pytest.raises(ValueError, match="uni_layer_angles"):
+            uni_layer_angles(**dict(dict(order=1, spacings=N), **bad))

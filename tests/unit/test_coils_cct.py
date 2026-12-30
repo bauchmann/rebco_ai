@@ -7,7 +7,14 @@ numbers in the docstrings are measured (ARM, 2026-12-30)."""
 import numpy as np
 import pytest
 
-from rebco_ai.coils import CCT, CantedCosTheta, Winding, elliptic_amplitudes, elliptic_transfer, perpendicular_radius
+from rebco_ai.coils import (
+    CCT,
+    CantedCosTheta,
+    Winding,
+    elliptic_amplitudes,
+    elliptic_transfer,
+    perpendicular_radius,
+)
 from rebco_ai.conductors.sheet import Ohmic
 
 RS, RHO, I0 = 1e-5, 2e-9, 50.0  # sheet resistance, terminal layer, current

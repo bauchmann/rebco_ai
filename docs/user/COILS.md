@@ -206,7 +206,7 @@ joined = Joined([("straight", 0.03), ear, ("easy", 0.02, 0.5), Reversed(ear)], s
 ### Canted windings in general, and coils drawn on a cylinder
 
 ```python
-from rebco_ai.coils import CCT, CylinderCurve, elliptic_transfer, perpendicular_radius, u_turn, uni_layer
+from rebco_ai.coils import CCT, CylinderCurve, elliptic_transfer, perpendicular_radius, u_turn, uni_layer, uni_layer_angles
 
 layer_ends = [dict(name="in", end="inner", rho=1e-8), dict(name="out", end="outer", rho=1e-8, ground=True)]
 dipole = CCT(27e-3, 11e-3, 20, tilt=np.radians(20.0), relief=True)              # a cable, turned off the radius at the apex
@@ -223,6 +223,9 @@ tape_cct = Winding(ribbon, tape, height=2e-3, n_along=360, n_across=2, terminals
 bezier_end = CylinderCurve(25e-3, u_turn(25e-3 * np.radians(40.0), 30e-3))      # a Bezier coil end on a 25 mm mandrel
 seven = np.radians([156.0, 30.0, -192.0, -360.0, -528.0, -750.0, -876.0])       # the lines in the order they are passed
 single = uni_layer(25e-3, seven, 1.0, lambda width: 0.01 + 0.35 * width)        # one layer, one pass, no layer jump
+pure, made = uni_layer_angles(order=1, spacings=17.5, null=14)                  # 35 lines for a dipole, harmonics 2 to 14 removed
+units = np.abs(made["harmonics"]) * (2 / 3) ** (made["orders"] - 1) * 1e4       # at 2/3 of the lines' radius
+dipole_layer = uni_layer(25e-3, pure, 1.0, lambda width: 0.01 + 0.35 * width, lay="edge")
 serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round", lay="edge")
 ```
 
@@ -257,8 +260,15 @@ serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round
   joined alternately at the two ends; the conductor goes once round the bore per turn (Rudeiros Fernandez and
   Ferracin). `clearance` is the smallest distance between two different pieces' lines; ends inside one another
   need heights that grow with their width. `head="round"` is the serpentine coil.
-- **Not built:** line positions of a uni-layer that give a pure multipole (the paper's optimisation; the 2D field
-  of given positions is `coils.line_harmonics`), the paper's separate transition section, several layers in one
+- **`uni_layer_angles(order, spacings, cut=, null=)`**: the azimuths for a pure multipole, without a search. The
+  lines where a canted winding's turns cross one plane are a uni-layer's cross-section in the conductor's own order,
+  each with the same current; frozen in that plane they are good to tens of units (66, 19, 65 units of b2, b3, b4
+  for 35 lines, where the canted winding averages them out along z). `null=14` removes every harmonic up to that
+  order by Newton steps that move no line by more than 6 degrees. A 1 m layer wound on them has a field 8 mm off
+  the axis equal to the central one to 1.4e-5. `gap` in the result is the smallest distance between two lines:
+  check that the conductor fits.
+- **Not built:** combined-function line positions in one call (the Newton step nulls, it does not aim at a mixture),
+  the paper's separate transition section, several layers in one
   call; the optimum relief of the MT-25 design; a curved axis, an elliptic bore as a named option (a radius that
   depends on the azimuth can be given as a function); the base line of a Bezier end in space with lift-off.
 
