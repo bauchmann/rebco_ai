@@ -86,7 +86,7 @@ def test_the_examples_of_the_coils_page_run():
     run one after the other as one script, and give what the text beside them says."""
     ns = {}
     blocks = _code_blocks((ROOT / "docs" / "user" / "COILS.md").read_text())
-    assert len(blocks) == 7
+    assert len(blocks) == 8
     for b in blocks:
         exec(compile(b, "COILS.md", "exec"), ns)  # noqa: S102
     assert len(ns["quench"].heat.ifaces) == 5 and ns["heated"][-1]["T"].min() > 20.0 and ns["quench"].energy["network"] > 0.0
@@ -98,6 +98,9 @@ def test_the_examples_of_the_coils_page_run():
     assert ns["ni"].nc == 6 and np.all(I > 0.0) and np.all(I < 50.0) and np.ptp(I) > 0.0  # the turns lag, and not alike
     assert len(ns["model3d"].contacts) == 2 and [e["name"] for e in ns["model3d"].electrodes] == ["in", "mid", "out"]
     assert ns["track"].network() == [] and ns["double"].s_tri.max() <= 4.0
+    # the further paths: open paths with terminals at their ends, the spline's bending, a flared racetrack, a pair of canted layers
+    assert [len(ns[k].model().electrodes) for k in ("lead", "hop")] == [2, 2] and np.abs(ns["strain"]["hard"]).max() > 1.0 and np.abs(ns["strain"]["twist"]).max() < 0.1
+    assert len(ns["flared"].model().contacts) == 1 and ns["canted"].model().circuit_names == ["inner: in", "outer: in"]
     assert (ns["section"].metric, len(ns["section"].turns), ns["model2d"].nc) == ("axi", 8, 8)
     assert len(ns["heat"].heat.ifaces) == 1 and ns["heat"].heat.volume() > 0.0
 

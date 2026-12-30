@@ -48,7 +48,7 @@ def spiral_winding(r_in, pitch, turns, height, n_az, n_z, z0=0.0, ccw=True, thet
     return mesh, dict(s=s, s_tri=s[mesh.t].mean(axis=1), pitch=pitch, turns=turns, r_in=r_in, z0=z0, height=height, ccw=ccw)
 
 
-def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z, z0=0.0, ccw=True, region=None, refine=None, cells="tri", offset=0.0):
+def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n_z, z0=0.0, ccw=True, region=None, refine=None, cells="tri", offset=0.0, bend=None):
     """A spiral racetrack pancake as a ``SurfaceMesh``: per turn two straights of length ``straight`` along x and
     two half circles about (-+ straight / 2, 0), wound outwards from the radius r_in + pitch / 2 by ``pitch`` per
     turn. The distance from the path's centre line grows linearly along the turn (each stretch by its share of
@@ -66,6 +66,8 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
     element is cut by the largest k of the windows it is in.
     offset: as ``spiral_winding``: the sheet this far outside the winding's own line, with the same stations
     along the turn, so that the tapes of a cable lie side by side at one distance all the way round.
+    bend: a function (N, 3) -> (N, 3) applied to the nodes of the flat racetrack (``coils.FlaredRacetrack``: its ends
+    bent out of the plane); the lengths and the turn coordinate stay the flat racetrack's.
     Returns the mesh and a dict: the turn coordinate of every node (``s``) and triangle (``s_tri``), the length
     along the tape from its inner end at every triangle (``length_tri``, m), the stretch of the turn a triangle
     is on (``stretch_tri``: 0 and 2 the straights at +y and -y, 1 and 3 the half circles at -x and +x), and the
@@ -119,7 +121,8 @@ def racetrack_winding(r_in, straight, pitch, turns, height, n_arc, n_straight, n
 
     def wind(pq):
         X, Y = centre_line(pq[:, 1])
-        return np.column_stack([X, Y, pq[:, 0]])
+        flat = np.column_stack([X, Y, pq[:, 0]])
+        return flat if bend is None else bend(flat)
 
     reg = None
     if region is not None:

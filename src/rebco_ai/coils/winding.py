@@ -2,12 +2,14 @@
 (``docs/dev/COIL_INTERFACE.md`` step 3, DECISIONS D75).
 
     Pancake, Racetrack   paths: where the turns lie (``windings.spiral_winding``, ``racetrack_winding``)
+    coils.paths          further paths: ``Straight``, ``Spline``, ``FlaredRacetrack``, ``CantedCosTheta``
     Winding              a conductor on one path or several, with its contacts and terminals; its ``model()`` is
                          the ``Model3D`` that ``benchmarks.pancake3d`` and ``racetrack_quench`` put together by hand
 
-A path is an object of its own that a winding is given, and no model asks which kind it is: a further path (a
-straight cable, a cable on a spline, a flared end, a cos-theta or canted winding) is a further class with
-``sheet()``, ``pitch`` and ``turns``. A winding is a ``conductors.tape_cables.TapeCable``, the mesh, the
+A path is an object of its own that a winding is given, and no model asks which kind it is: a further path (the
+ends of a cos-theta coil) is a further class with ``sheet()``, ``pitch`` and ``turns``. A path may say two more
+things, which the pancakes answer by default: ``wraps`` (True: a turn lies against the next, so a turn-to-turn
+contact has faces) and ``terminal_turns`` (1: the part of the turn coordinate under a terminal at each end). A winding is a ``conductors.tape_cables.TapeCable``, the mesh, the
 conductors and the contacts of a cable, in which a sheet touches ITSELF one turn further on."""
 
 import numpy as np
@@ -96,7 +98,8 @@ def _wound(c):
 
 
 class Winding(TapeCable):
-    """path: a path (``Pancake``, ``Racetrack``) or a list of them, one sheet each (a double pancake is two).
+    """path: a path (``Pancake``, ``Racetrack``, those of ``coils.paths``) or a list of them, one sheet each (a double
+        pancake is two).
     conductor: what is wound, a ``Tape`` or a sheet law, one for all paths or a list with one per path; the tape's
         width is the sheet's height (``height=`` where the conductor does not say). Or a cable of several tapes,
         ``conductors.tape_cables.Stack(tape, N, d, contact=)`` without a period: every tape a sheet of its own, d
@@ -104,10 +107,13 @@ class Winding(TapeCable):
         its tapes within a turn; the winding's ``contact`` is then between the outermost tape of a turn and the
         innermost of the next, which are pitch - (N - 1) d apart.
     contact: the resistance times area between a turn and the next (ohm m^2), None for insulated turns. It is a
-        property of how the coil was wound, as a cable's contact is of the cable.
+        property of how the coil was wound, as a cable's contact is of the cable. Refused on a path whose turns do
+        not lie against each other (``path.wraps`` False: a straight cable, a spline, a canted winding).
     terminals: where the current enters and leaves, a list of dict(name, end="inner" or "outer", paths=None (all) or
         the indices of the paths, rho (ohm m^2, the terminal's contact layer), ground=False): the innermost or
-        outermost turn of those paths under one electrode.
+        outermost turn of those paths under one electrode. On an open path (``Straight``, ``Spline``) "inner" is its
+        start and "outer" its end, "start" and "end" say the same, and the electrode covers the length the path
+        gives (``terminal=`` there).
     n_along, n_across: elements along a turn (as the path counts them) and over the tape's height; further keywords
         go to the path's ``sheet``.
 
@@ -127,6 +133,8 @@ class Winding(TapeCable):
         for p, (N, d, _, _) in zip(self.paths, self.cables, strict=True):
             if N > 1 and not p.pitch > (N - 1) * d:
                 raise ValueError(f"a cable of {N} tapes {d:g} m apart does not fit in a pitch of {p.pitch:g} m")
+            if contact is not None and not getattr(p, "wraps", True):
+                raise ValueError(f"a turn-to-turn contact on a {type(p).__name__}: its turns do not lie against each other, so the contact has no faces (contact=None)")
         h = _width(self.cables[0][2], height, "Winding")
         built, of_path, of_tape = [], [], []
         for k, (p, (N, d, _, _)) in enumerate(zip(self.paths, self.cables, strict=True)):
@@ -142,7 +150,7 @@ class Winding(TapeCable):
         self.regions_of_path = [[r for r, q in enumerate(of_path) if q == k] for k in range(len(self.paths))]  # a path's tapes from the inside out
         self.terminals = [dict(t) for t in terminals]
         for t in self.terminals:
-            if t.get("end") not in ("inner", "outer") or "name" not in t or "rho" not in t:
+            if t.get("end") not in ("inner", "outer", "start", "end") or "name" not in t or "rho" not in t:
                 raise ValueError("a terminal is dict(name=, end='inner' or 'outer', rho=, paths=None, ground=False)")
         tape = {"tape": self.cables[0][2], **{f"path {k}": c[2] for k, c in enumerate(self.cables)}}
         super().__init__(m, {}, tape, {r: f"path {k}" for r, k in enumerate(of_path)}, [(tuple(rs), tuple(rs)) for rs in self.regions_of_path], contact, None, 2, name)
@@ -178,7 +186,8 @@ class Winding(TapeCable):
             on = np.zeros(len(self.s_tri), bool)
             for k in range(len(self.paths)) if t.get("paths") is None else t["paths"]:
                 here = self.path_of_tri == k
-                on |= here & ((self.s_tri < 1) if t["end"] == "inner" else (self.s_tri > self.paths[k].turns - 1))
+                under = getattr(self.paths[k], "terminal_turns", 1)  # of the turn coordinate, at each end
+                on |= here & ((self.s_tri < under) if t["end"] in ("inner", "start") else (self.s_tri > self.paths[k].turns - under))
             el = dict(name=t["name"], sheet_triangles=np.nonzero(on)[0], rho=float(t["rho"]))
             if t.get("ground"):
                 el["ground"] = True

@@ -9,7 +9,7 @@ sheets, writes groups or picks the triangles of a terminal by hand. Every exampl
 |---|---|---|
 | in the plane of a long magnet, or in r-z | `coils.CrossSection` | `Model2D` for tapes; the strand model for round strands |
 | the same, read from a ROXIE input | `coils.Coil` (a `CrossSection` with the input's record) | as above; `SOURCES_AND_IRON.md` |
-| in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack` | `Model3D` |
+| in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack`, and `Straight`, `Spline`, `FlaredRacetrack`, `CantedCosTheta` | `Model3D` |
 | several coils in the plane, their yoke and their circuit | `coils.Magnet` | the same models, a circuit per supply |
 
 What a coil is asked:
@@ -155,6 +155,54 @@ heat = warm.heat(field, T0=20.0, between=(10e-6, thermal.SS316()))   # 10 um of 
 - Terminals and other bodies that only conduct heat go in as keywords of `quench.sheets3d.Conduction.on_model`
   (`benchmarks/pancake3d.py` adds its three copper tubes this way).
 
+### Further paths: a straight cable, a spline, flared ends, a canted winding
+
+Four more paths (`coils.paths`). **None of their definitions is taken from ROXIE**: nothing the package can read
+states ROXIE's 3D geometry, so where ROXIE has a definition of its own (racetrack and flared ends, the cable's
+orientation along a path in space) the choices below are this package's and wait for the owner's confirmation.
+
+```python
+from rebco_ai.coils import CantedCosTheta, FlaredRacetrack, Magnet, Spline, Straight
+
+ends = [dict(name="in", end="start", rho=1e-8), dict(name="out", end="end", rho=1e-8, ground=True)]
+lead = Winding(Straight((0.0, 0.0, 0.0), (0.1, 0.0, 0.0), across=(0.0, 0.0, 1.0), terminal=10e-3), tape,
+               n_along=40, n_across=2, terminals=ends)                     # 10 mm under an electrode at each end
+bend = Spline([[0.0, 0.0, 0.0], [0.05, 0.0, 0.0], [0.1, 0.05, 0.0], [0.1, 0.1, 0.03]], across=(0.0, 0.0, 1.0))
+hop = Winding(bend, tape, n_along=40, n_across=2, terminals=ends)          # one cubic Bezier curve
+strain = bend.bending()                                                    # easy and hard-way curvature, twist
+flared = Winding(FlaredRacetrack(20e-3, 60e-3, 0.15e-3, 3, flare=0.3, r_flare=0.5, ramp=5e-3), tape, contact=1e-8,
+                 n_along=(6, 12), n_across=2)
+layers = [Winding(CantedCosTheta(radius, 6e-3, 4, tilt, ccw=ccw, terminal=0.25), tape, n_along=24, n_across=2,
+                  terminals=[dict(name="in", end="inner", rho=1e-8), dict(name="out", end="outer", rho=1e-8, ground=True)])
+          for radius, tilt, ccw in ((30e-3, np.radians(30.0), True), (36e-3, -np.radians(30.0), False))]
+canted = Magnet(dict(inner=layers[0], outer=layers[1]))                    # a pair of layers in series
+```
+
+- **These paths are the middle of the tape**: the sheet is the path's line and half the width to each side along
+  the path's `across` direction (a `Pancake`'s `z0` is the tape's lower edge).
+- **`Straight(start, end, across=, terminal=)`**, **`Spline(points, across=, terminal=)`**: open paths, passed
+  once. Their turn coordinate `s_tri` is the share of the length, "start" (or "inner") and "end" (or "outer") name
+  the terminals, and `terminal` is the length under each (default a tenth of the path). A turn-to-turn `contact` is
+  refused; a `Stack` of tapes is taken.
+- **A spline** is the control points of one Bezier curve, or a list of such segments that continue each other
+  without a kink. The stations are at equal distances along it. **The tape's orientation**: `across` is where the
+  width points at the start, and it is carried along without twist (parallel transport). On a plane curve with
+  `across` out of the plane the tape bends the easy way only; on a curve in space it is also bent in its own
+  plane, and `bending()` gives the easy and the hard-way curvature and the twist along the path so that this can
+  be judged. Another rule: `across=` a function of the share of the length.
+- **`FlaredRacetrack(r_in, straight, pitch, turns, flare, r_flare, ramp=)`**: the flat racetrack, each straight
+  continued at both ends by a bend out of the winding plane (an arc of radius `r_flare` through the angle `flare`,
+  then `ramp` straight on), the half circles in the tilted plane. The bend is in the tape's own plane, as the
+  flared ends of block coils are for a cable on edge. It keeps the racetrack's contacts, terminals and
+  cross-section; `n_along` is (per half circle, per straight with its bends).
+- **`CantedCosTheta(radius, pitch, turns, tilt, order=1, ccw=, lay=)`**: one layer,
+  z = radius / (order tan(tilt)) sin(order theta) + pitch theta / (2 pi). Far from its ends it makes the transverse
+  field mu0 I / (2 pitch tan(tilt)) (order 1) and the solenoid field mu0 I / pitch; the second layer of a pair has
+  the other sign of `tilt` and `ccw=False`, so that the first add and the second cancel. `lay="edge"` puts the
+  tape's width along the radius (a groove), `"flat"` lays it on the cylinder. A turn-to-turn `contact` is refused
+  (ribs lie between the turns). The path says where the tape is, not that a tape can be wound so: `bending()`.
+- None of the four has a cross-section but the flared racetrack.
+
 ## The same coil in 2D and in 3D
 
 A winding gives the cross-section its paths define, so that both models come from one description.
@@ -263,5 +311,9 @@ Tapes and strands in one coil are refused: the two models are not coupled.
   conductor. (3D iron round windings with terminals or turn-to-turn contacts is built since 0.122.51; KNOWN_ISSUES
   says how accurate the iron's part of their voltage is.)
 - A cable whose tapes change places (Roebel, T2, helical) carried along a winding's path; a stack is.
-- Further paths: a straight cable, a cable on a spline, flared ends, cos-theta and canted cos-theta ends. A path is
-  an object with `sheet()`, `pitch`, `turns` and `section()`, so each is an addition beside the two that exist.
+- The ends of a cos-theta coil, and every 3D shape as ROXIE defines it: ROXIE's own end geometry (its end types,
+  the parameters of its BLOCK3D input, the cable's orientation round the end) is stated nowhere this package can
+  read, and it is not guessed. The straight cable, the spline, the flared racetrack and the canted layer that exist
+  are this package's definitions. On a spline, the tape's width along the curve's binormal (no hard-way bending)
+  is not built as a rule of its own; a canted winding has no turn-to-turn contact and no ends that leave the
+  cylinder; an open path has no cross-section.

@@ -1,6 +1,6 @@
 # The coil interface
 
-**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 the contact of step 4, the winding's cross-section of step 5, the winding's heat model, step 6, `Magnet` for several coils in 2D (D76) and `heat()` of a cross-section (0.122.36 to 0.122.44). Open: 3D iron round a winding with terminals or contacts (the iron's vector potential: a formulation step).** Further paths (straight and Bezier-spline cables, flared ends, cos-theta, canted cos-theta) follow right after the reorganisation, so a winding's path is kept open to further kinds.
+**Status: agreed by the owner on 2026-12-29, "yes to all" on the seven questions of section 4 (DECISIONS D75); the recommendations there are what is built. Built so far: steps 1 to 3 of section 3 the contact of step 4, the winding's cross-section of step 5, the winding's heat model, step 6, `Magnet` for several coils in 2D (D76) and `heat()` of a cross-section (0.122.36 to 0.122.44). Open: 3D iron round a winding with terminals or contacts (the iron's vector potential: a formulation step).** Further paths are built in `coils.paths`: `Straight`, `Spline` (Bezier), `FlaredRacetrack`, `CantedCosTheta`; the ends of a cos-theta coil are not, see "Further paths" at the end of section 3.
 
 Written as a proposal on 2026-12-28. The owner asked, after the conductor and the cable
 (`CONDUCTOR_INTERFACE.md`, DECISIONS D70, D71): "the next instance is coil, 2D and 3D. is that something that you
@@ -175,6 +175,30 @@ and tested difference).
 6. The benchmarks lose their hand-built coils; `docs/user/COILS.md`, one section per kind of coil with a tested
    example, as `CONDUCTORS.md`. **Done in 0.122.42.** The hand-built constructions are in the tests now, as the
    reference each object is compared with. `Winding.heat()` came with it (the 3D half of step 4's `heat()`).
+
+**Further paths** (`coils.paths`, after step 6). A path answers `sheet()`, `pitch`, `turns`, `info()`, `section()`
+and, new and optional, `wraps` (does a turn lie against the next; default True) and `terminal_turns` (the part of
+the turn coordinate under a terminal at each end; default 1). `Winding` asks these two and nothing else about the
+kind of path: a turn-to-turn contact on a path that does not wrap is refused, and a terminal of an open path covers
+the length the path gives.
+
+| Path | Definition | Whose |
+|---|---|---|
+| `Straight(start, end, across)` | a line; the width along the part of `across` perpendicular to it | no choice in it |
+| `Spline(points, across)` | Bezier segments, stations at equal distances; the width carried from `across` without twist (parallel transport), or `across` a function | **not ROXIE's, to be confirmed** (the orientation rule) |
+| `FlaredRacetrack(..., flare, r_flare, ramp)` | the flat racetrack bent about the axis across its straights, beyond their ends: arc, ramp, then the half circle in the tilted plane; a bend in the tape's own plane | **not ROXIE's, to be confirmed** |
+| `CantedCosTheta(radius, pitch, turns, tilt, order)` | z = radius / (order tan(tilt)) sin(order theta) + pitch theta / (2 pi); the width along the radius (`lay="edge"`) or the tape on the cylinder (`"flat"`) | the path is the usual one; **the lay is not ROXIE's, to be confirmed** |
+| the ends of a cos-theta coil | not built | **ROXIE's definition is needed from the owner** |
+
+The owner asks that the 3D windings follow ROXIE's code. What this package can read of ROXIE says nothing about its
+3D geometry: `io.roxie` records LEND as an option it does not read, the ROXIE inputs at hand (the two among the
+test data, and the HTS14 input of the old block-coil benchmark) have `BLOCK3D 0` and `BLOCKOPTION3D 0`, and roxie-api
+only passes those tables through. Needed to build
+the ends as ROXIE does: the end types to support (constant perimeter, rectangular/racetrack, others); the columns of
+BLOCK3D and BLOCKOPTION3D, and of whichever other tables define an end, with units; the formulas that
+give a turn's centre line and the cable's orientation (inclination) round the end from them; how successive turns
+of a block are placed (end spacers, the z position of each turn); and a ROXIE 3D output (the cables' corner points)
+of one case to compare with.
 
 Steps 1 to 3 are a few days each on the laptop. Steps 4 and 5 touch the quench models and want the cluster for
 their reference runs.
