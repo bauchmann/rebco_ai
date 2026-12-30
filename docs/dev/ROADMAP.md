@@ -411,6 +411,11 @@ Added by the owner while the reorganisation's list was being worked off, "for af
       multipole order, a tilt, a pitch, a straight round cylinder): a sum of four orders with their weights, a
       skew part ("swing") beside the normal one ("tilt"), a roll angle, an elliptic bore, a radius that grows
       along the axis, and a curved axis (a CCT on a torus). Which of these to build is the owner's.
+      Owner, 2026-12-30 (D83), with five papers and Project-Rat's code as the definitions: general Bezier base
+      curves; cloverleaf ends as a special case; Bezier-based cos-theta ends beside ROXIE's; uni-layer coils, and
+      serpentine coils as their special case; CCT of arbitrary order with a geometry that varies along the axis;
+      CCT with minimal hard-way bend; CCT for winding with tapes for n > 1. **Built (0.122.57):** the first two
+      (`coils.strip`, `coils.joined`). **Open:** the other six.
 - [ ] **3D dynamic effects in strands and Rutherford cables.** The strand model (`em2d.strands`: interfilament,
       interstrand and persistent currents, every strand seeing all others) is a cross-section model, and Cartesian
       only: it has no axisymmetric form either (asked by the owner the same day; a solenoid of strands is not

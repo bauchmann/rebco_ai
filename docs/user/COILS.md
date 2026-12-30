@@ -9,7 +9,7 @@ sheets, writes groups or picks the triangles of a terminal by hand. Every exampl
 |---|---|---|
 | in the plane of a long magnet, or in r-z | `coils.CrossSection` | `Model2D` for tapes; the strand model for round strands |
 | the same, read from a ROXIE input | `coils.Coil` (a `CrossSection` with the input's record) | as above; `SOURCES_AND_IRON.md` |
-| in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack`, and `Straight`, `Spline`, `Route`, `FlaredRacetrack`, `CantedCosTheta` | `Model3D` |
+| in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack`, and `Straight`, `Spline`, `Route`, `BezierStrip`, `Joined`, `cloverleaf`, `FlaredRacetrack`, `CantedCosTheta` | `Model3D` |
 | several coils in the plane, their yoke and their circuit | `coils.Magnet` | the same models, a circuit per supply |
 
 What a coil is asked:
@@ -156,6 +156,53 @@ heat = warm.heat(field, T0=20.0, between=(10e-6, thermal.SS316()))   # 10 um of 
 - Terminals and other bodies that only conduct heat go in as keywords of `quench.sheets3d.Conduction.on_model`
   (`benchmarks/pancake3d.py` adds its three copper tubes this way).
 
+### A tape as a developable strip: Bezier base curves and the cloverleaf turn
+
+A tape cannot be bent in its own plane. `coils.strip` lays it as the developable strip of a base curve (the
+thin-strip or constant-perimeter model): the generators along the curve's Darboux vector, so the tape is bent the
+easy way and twisted and nothing else. `coils.joined` puts pieces together. Both follow Project-Rat (MIT).
+
+```python
+from rebco_ai.coils import BezierStrip, Joined, Reversed, bezier_between, cloverleaf
+
+ends = [dict(name="in", end="start", rho=1e-8), dict(name="out", end="end", rho=1e-8, ground=True)]
+
+uv = np.array([[0, 0], [1, 0], [2, 0], [3, 0], [4, 1], [5, 2], [6, 4], [6, 10]]) * [12e-3, 5e-3]
+points = bezier_between(((0.0, 0.0, 0.0), (0, 1, 0), (1, 0, 0)),            # leaves along y, its normal along x
+                        ((-0.05, 0.0, 0.02), (-1, 0, 0), (0, 1, 0)), uv, uv)  # arrives along -x, 20 mm higher
+ear = BezierStrip(points, across=(0, 0, 1), terminal=10e-3)                  # one Bezier curve of 16 control points
+bent = ear.bending()                                                         # "hard" is zero to the differences' order
+windable = ear.regression(12e-3).max() < 1.0                                 # do the generators cross inside a 12 mm tape?
+on_ear = Winding(ear, tape, n_along=170, n_across=2, terminals=ends)
+
+turn = cloverleaf(straight=0.164, bridge=0.06, height=0.02, pack=5e-3, terminal=20e-3)  # one closed turn, cut at its start
+gap, kink = turn.closure                                                     # m and rad between its end and its start
+clover = Winding(turn, tape, n_along=608, n_across=2, terminals=ends)
+joined = Joined([("straight", 0.03), ear, ("easy", 0.02, 0.5), Reversed(ear)], start=(0, 0, 0), direction=(1, 0, 0), across=(0, 0, 1))
+```
+
+- **`strip_frame(V, A, J)`**: tangent, width direction, the generators' skew, curvature and torsion from the first
+  three derivatives of any base curve. On a helix the generators are the cylinder's axis (to 2e-16).
+- **`BezierStrip(points, across=, twist=)`**: the path. Its mesh lines across the tape are the generators, so the
+  sheet is the developable surface: both edges of a 12 mm tape on the 0.17 m curve above are as long as the base
+  line to 2.5e-7 m, and a 4 mm tape on it has the straight strip's resistance to -1.6e-4. `across` only chooses the
+  sign of the width direction; the curve decides the rest. `twist=(angle, d angle)` turns the tape about the curve
+  and costs curvature x sin(angle) of hard-way bending.
+- **`bezier_between(start, end, uv_start, uv_end)`**: the control points between two given ends. Three points of an
+  end on its line make the curvature vanish there, six in its plane the torsion and the skew, so the strip leaves a
+  straight flat cable without a kink.
+- **`regression(width)`** has to stay below 1: above it the generators cross inside the tape and it cannot be wound.
+- **`Joined(pieces, start, direction, across)`** moves each piece rigidly onto the end of the one before;
+  **`Reversed(path, mirror=)`** runs a path backwards, mirrored in a plane if asked.
+- **`cloverleaf(straight, bridge, height, pack, strength)`**: one turn with its ends lifted over the aperture,
+  Project-Rat's sequence of pieces and control points. With Rat's default dimensions it closes to 8e-19 m, has
+  2e-4 1/m of hard-way curvature beside 41 1/m the easy way, and a tape on it has the flat strip's resistance to
+  -2.2e-5.
+- **Not built:** Rat's bent long sides, angled bridge and planar-winding option; a coil of several turns in series
+  (the turn is one closed loop, cut where it starts; a `Stack` puts tapes side by side on it, which the thin-strip
+  model says costs hard-way bending in all but the middle one); the Bezier end of a cos-theta coil; the strip's
+  strain and bending energy as numbers.
+
 ### The end of a cos-theta coil (ROXIE's)
 
 `coils.cos_theta` is ROXIE's differential-geometry coil end, the routine `coil_` of ROXIE written again and held to
@@ -244,7 +291,7 @@ transposed = Winding(Straight((0.0, 0.0, 0.0), (2 * strands.period, 0.0, 0.0), t
   built. A tape strip with a quarter bend or twist in it has the closed-form resistance of that piece to 4e-4 with
   1 mm elements (`test_coils_route.py`). `bending()` reports the three curvatures with these signs.
 - **A cable whose tapes change places** (`Roebel`, `T2`, `Helical` of `conductors.tape_cables`, each with its mesh of
-  one period) is laid along a `Straight`, a `Spline` or a `Route` as it is (`coils.cable_path`, tested in
+  one period) is laid along a `Straight`, a `Spline`, a `Route`, a `BezierStrip` or a `Joined` path as it is (`coils.cable_path`, tested in
   `test_coils_cable_path.py`): the cable's z along the path, its width direction along the path's `across`, its
   stacking direction along tangent x across, the middle of its cross-section on the path's line; the periods one
   after the other, the seam between them gone, the strands open at the path's two ends, where the terminals hold

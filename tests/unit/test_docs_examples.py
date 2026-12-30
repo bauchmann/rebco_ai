@@ -86,7 +86,7 @@ def test_the_examples_of_the_coils_page_run():
     run one after the other as one script, and give what the text beside them says."""
     ns = {}
     blocks = _code_blocks((ROOT / "docs" / "user" / "COILS.md").read_text())
-    assert len(blocks) == 9
+    assert len(blocks) == 10
     for b in blocks:
         exec(compile(b, "COILS.md", "exec"), ns)  # noqa: S102
     assert len(ns["quench"].heat.ifaces) == 5 and ns["heated"][-1]["T"].min() > 20.0 and ns["quench"].energy["network"] > 0.0
@@ -101,6 +101,8 @@ def test_the_examples_of_the_coils_page_run():
     # the further paths: open paths with terminals at their ends, the spline's bending, a flared racetrack, a pair of canted layers
     assert [len(ns[k].model().electrodes) for k in ("lead", "hop")] == [2, 2] and np.abs(ns["strain"]["hard"]).max() > 1.0 and np.abs(ns["strain"]["twist"]).max() < 0.1
     assert np.allclose(ns["jump"].end_direction, [0.0, 0.0, 1.0]) and ns["jump"].end[0] == pytest.approx(2.0 * 50e-3 * (1.0 - np.cos(0.2))) and len(ns["linked"].model().electrodes) == 2
+    assert ns["windable"] and np.abs(ns["bent"]["hard"]).max() < 0.1 and ns["gap"] < 1e-12 and ns["kink"] < 1e-9 and ns["joined"].length > 0.38
+    assert len(ns["on_ear"].model().electrodes) == 2 and len(ns["clover"].model().electrodes) == 2
     assert len(ns["flared"].model().contacts) == 1 and ns["canted"].model().circuit_names == ["inner: in", "outer: in"]
     # the end of a cos-theta coil: six cables at 17 stations, the turn closed, the straight part the 2D block's corners
     assert ns["end"].corners.shape == (6, 17, 4, 3) and ns["points"].shape == (6, 17, 4, 3) and np.all(ns["points"][:, 1, :, 2] == 0.2)

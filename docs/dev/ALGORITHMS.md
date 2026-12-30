@@ -1559,6 +1559,36 @@ It hid because it needs the compressed operator and contacts together, and no un
 268 / 237; dense strips 191 / 171, 158 / 140, 104 / 85; compressed strips 532 / 311 and 495 / 410. The two cluster
 runs submitted for it at 60 022 unknowns run the code before this fix: they will measure the stagnation.
 
+## 0.122.57 (2026-12-30): a tape as a developable strip
+
+Owner (D83): general Bezier base curves, the cloverleaf end as a special case, as in Project-Rat.
+
+**The strip.** For a base curve r(u) with Frenet frame (T, N, B), curvature kappa and torsion tau, the rectifying
+developable is r + v (tau T + kappa B). It is the one developable surface in which the curve is a geodesic, so a
+tape in it has no geodesic curvature: no bending in its plane. The point at distance w from the base line is
+r + w (B + eta T), eta = tau / kappa: d/ds of it is T (1 + w eta'), so the line at w has the length
+L + w (eta(L) - eta(0)), the same as in the flat strip. That identity is the test: the sheet's edges against its
+middle. It caught the one error made on the way (below).
+
+**From Project-Rat** (`darboux.cpp`, analytic branch): kappa = |V x A| / |V|^3, tau = (V x A) . J / |V x A|^2,
+B = V x A normalised, the generator B + (tau / kappa) T held away from the tangent by a smallest angle, one sign of
+B along the curve, an extra twist zeta that turns B about T with kappa cos(zeta) left as easy-way curvature. And
+(`pathbezier.cpp`, `pathclover.cpp`) the control points placed from the two ends in each end's own plane, the
+cloverleaf's sequence of twelve pieces, its eight points per end and its default strengths.
+
+**Changed against Rat.** (1) B turns over where the curvature changes sign. Rat turns the whole generator with it;
+here B is turned and the curvature counted negative, which is the same line, and the first version here turned B
+alone: the surface was then not developable, its edges 1.4 and 1.8 mm longer than its middle on a 0.17 m curve.
+(2) Where the curve is straight, the generator is perpendicular (Rat: at its smallest angle, then overridden at the
+ends). (3) "Straight" is judged relative to |V| |A|, not by an absolute number. (4) The sign of B and the straight
+stations are settled on a table of 1024 steps per segment merged with the stations asked for, so `frame(L)` does
+not depend on which lengths are asked. (5) Rat's run-out sections are plain straight pieces: with the control
+points' rule the strip's own ends are already straight and flat.
+
+**Joining.** A piece is moved by the rotation that takes its start frame (t, b, b x t) to the running end frame.
+Mirrored and reversed, the width is the mirror image and the direction its negative, so b x t is the image of
+b x t (a mirror turns a right-handed frame over, the reversal turns it back), and the skew changes sign.
+
 ## 0.122.56 (2026-12-30): the end of a cos-theta coil, from ROXIE's code
 
 **Also in this release: `coils.Route`** (D82). A frame (position, tangent, width) is carried through a list of

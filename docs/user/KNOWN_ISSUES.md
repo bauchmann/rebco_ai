@@ -4,6 +4,25 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.57 (a tape as a developable strip: Bezier base curves, joined paths, the cloverleaf turn)
+
+- **New: `coils.strip_frame`, `BezierStrip`, `bezier_between`** (COILS): a tape on a Bezier base curve laid as the
+  developable strip of that curve, free of bending in its plane; adapted from Project-Rat's Darboux frame.
+- **New: `coils.Joined`, `Reversed`, `cloverleaf`**: pieces joined end to end, a path backwards or mirrored, and
+  one turn of a cloverleaf coil with Project-Rat's ears.
+- **A path's sheet may have mesh lines that are not perpendicular to its line** (a fifth array from `_line`, the
+  skew). `frame()` still gives a width direction perpendicular to the line, so a cable laid along a strip
+  (`coils.cable_path`) is carried by the perpendicular frame, not along the generators.
+- **Where the base curve is straight the width direction is the nearest curved station's**, and the generator
+  there is perpendicular to the curve. Project-Rat holds it at its smallest angle to the tangent instead and
+  overrides the two ends. At a straight end reached with `bezier_between`'s rule the two agree.
+- **At a point of inflection with torsion no strip exists** (the skew tau / kappa has a pole). The skew is held
+  at 1 / tan(`min_ruling_angle`) and `regression()` shows the spike; nothing is refused.
+- **The binormal near a straight end is accurate to about 1e-10**, not to round-off (it is a quotient of two
+  quantities that vanish there): a long side of the cloverleaf lies 5e-12 m off its plane.
+- **Not built:** see COILS ("Not built" of the strip section). In particular a cloverleaf COIL: the turn is one
+  closed loop, and nothing joins a turn to the next.
+
 ## 0.122.56 (the end of a cos-theta coil, as ROXIE builds it; bends and twists of a cable)
 
 - **New: `coils.Route`** (COILS): a cable that goes straight, bends the hard way, bends the easy way and twists,

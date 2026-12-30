@@ -1596,3 +1596,23 @@ package has one layer of the usual canted line (one order, a tilt, a pitch, a st
 helix block has more: four orders with weights, a skew part beside the normal one, a roll angle, an elliptic bore,
 a radius that grows along the axis, a curved axis.
 
+## D83 (2026-12-30): the 3D shapes for tapes follow Project-Rat and five papers; the list
+
+Owner, with the papers attached and Project-Rat's repository named as where the Bezier base lines are applied:
+"general bezier base curves; cloverleaf ends as special case of bezier; bezier-based cos-theta ends as alternative
+to ROXIE cos theta ends; uni-layer coils; serpentine coils as special case of unilayer; CCT with arbitrary order and
+variable geometry along the axis; CCT with minimal-hardway bend; and CCT for winding with tapes for n>1". And: "for
+CCT we want full flexibility, arbitrary multipoles", "REBCO is not well adapted to flared end block coils".
+
+The definitions: Nes, de Rijk, Kario, ten Kate, SuST 2022 (thin-strip model, Bezier coil ends, cloverleaf and
+cos-theta ends); Koratzinos, Kirby, van Nugteren, Bielert, arXiv 1709.08444 (the CCT base line with normal and skew
+multipoles and angles that vary along the magnet); van Nugteren, Koratzinos, "Geometry for perpendicular
+Frenet-Serret CCTs" (draft: the radius from a fitted cone, for n > 1); Rudeiros Fernandez, Ferracin,
+arXiv 2212.07640 (uni-layer magnets); Auchmann et al., MT-25 (the cable turned away from the radial position to
+make a CCT windable); and rat-models (MIT), which may be copied with its notice.
+
+**Taken by the session, to be confirmed.** (1) Rat's frame is taken over as `strip_frame`, with the changes listed
+in ALGORITHMS 0.122.57. (2) A strip is a path whose mesh lines across the tape may be skewed, not a new kind of
+conductor or mesh. (3) `cloverleaf` is one closed turn; how the turns of a cloverleaf coil are joined in series is
+not taken from anywhere yet. (4) The MIT text is quoted in `THIRD_PARTY.md`, the copyright line in the two files.
+
