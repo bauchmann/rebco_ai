@@ -4,6 +4,22 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.49 (a run that goes on from a state: the network's books of its first step; `rows=` without CHOLMOD)
+
+- **`run_circuit(state=...)`: the network's books (`Enet`) and its heat no longer depend on whether the state you
+  hand over holds the network's own unknowns.** The first step of such a run is booked from its end. Before, its
+  trapezoid started from the powers of the unknowns as handed over, and a state without the nodes' potentials
+  (`net.z_of(I_T=...)` alone, or no `z` at all) started from a network at rest: a dump's energy came out half a
+  step short (0.72 % on a magnet discharged in a hundred steps). With the potentials given, the result moves by
+  half a step times the change of the power within it (9e-5 on the same case). Currents were never affected.
+- **Striated sheets with `rows=` on a machine without CHOLMOD: try `ss.pc_potential = "clip"`.** Without CHOLMOD
+  the default cannot search for the share that keeps its matrix positive definite and factorises the matrix as it
+  is. Measured on generic cables of helical layers: ten layers ramped to 1 T and half their critical current, GMRES
+  iterations per Newton system on the plateau 50.4 with the default against 34.9 with "clip" (with CHOLMOD: 41.3
+  and 38.7); twenty-one layers ramped to 0.05 T and 0.3 of their critical current on a cluster node without
+  CHOLMOD, a first step of 11 s: the default did not converge in 80 Newton iterations, "clip" took 37 and went
+  through the run (58.3 per system on the plateau). One case each, so this is a hint and not a new
+  default. With CHOLMOD installed (`pip install cholespy`) the default is the measured choice (0.122.46).
 ## 0.122.48 (the supply's work in 3D was booked across a corner of the current; the rules decided on the pancake)
 
 - **Fixed: `Model3D.run` booked the supply's work (`Wsrctr`, and `Wnettr` with a network) wrongly on the step after

@@ -1821,7 +1821,12 @@ class Model2D:
         x_prev = I_prev = z_prev = None
         hist = History(bdf)
         nnewt = 0
-        net_jump = self._net_jump = False  # the step after a breakpoint that is not an event: the network's books by the end-point rule
+        # The network's books by the end-point rule for one step: after a breakpoint that is not an event (0.122.47),
+        # and on the first step of a run that goes on from a state it was handed (0.122.49). The powers at the start
+        # are then those of the network's unknowns AS HANDED OVER, and a state without them, or with the nodes'
+        # potentials left at zero, had the first trapezoid start from a network at rest (a dump's energy half a
+        # step short). With a consistent state the one step costs half a step times the change of the power in it.
+        net_jump = self._net_jump = state is not None
         t_last_ckpt = time.time()
         loop = RunLoop(stops, dt_min, "run_circuit")
 

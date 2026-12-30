@@ -43,9 +43,10 @@ def test_a_dump_resistor_as_a_network_is_the_ladders_own_extraction(outer):
     parallel with a resistor": the same equations with the terminal's row written by two codes (and the node's
     potential as one more unknown), so the turns' currents and the terminal current after two seconds agree to the
     solves' round-off (asserted 1e-7), and so does the dump's energy. The state handed over holds the node's
-    potential, -R I: the book of the first step starts from the powers of the state it is given, and with the node
-    at zero the dump's energy came out half a step's worth short (5e-5 J of 6.9e-3). With the outer coil insulated
-    (a series circuit of the ladder) the same."""
+    potential, -R I. It need not (0.122.49): the first step of a run that goes on from a state books the network
+    from its end, so the same run with the node left at zero gives the same dump energy to rounding (1e-12 asked);
+    until then its first trapezoid started from a network at rest and the dump's energy came out half a step's
+    worth short (5e-5 J of 6.9e-3, 0.72 %). With the outer coil insulated (a series circuit of the ladder) the same."""
     state = charged(Magnet(coils(outer)))
     own = Magnet(coils(outer))
     mo = own.model(ne=8, grade=0.5)
@@ -63,6 +64,10 @@ def test_a_dump_resistor_as_a_network_is_the_ladders_own_extraction(outer):
     np.testing.assert_allclose(b["I"], a["I"], rtol=1e-7)
     assert b["Enet"]["dump"] == pytest.approx(a["Enet"]["ee"], rel=1e-7) and b["Enet"]["magnet: contacts"] == pytest.approx(a["Enet"]["contacts"], rel=1e-7)
     assert b["z"][0] == pytest.approx(-REE * a["z"][0], rel=1e-7)  # the node's potential: the dump's voltage, against the current
+    m0 = mag.model(ne=8, grade=0.5)
+    n0 = mag.network(m0, mult=2)
+    c = m0.run_circuit(n0, 4.0, t_start=2.0, state=dict(state, z=n0.z_of(I_T=dict(magnet=50.0))), dt0=0.02, dt_max=0.02, record=[4.0], scheme="euler")[-1]
+    assert c["Enet"]["dump"] == pytest.approx(b["Enet"]["dump"], rel=1e-12)  # the node left at zero
 
 
 def test_two_ladder_coils_as_two_windings_are_the_two_ladders_on_their_dumps():

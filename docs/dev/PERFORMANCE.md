@@ -2082,3 +2082,9 @@ The coil cases added in 0.122.47 change the cost of no existing path; their four
 
 **0.122.48** (books of the 3D supply after a corner; the pancake runs). No solve changes, so no run time does.
 
+**0.122.49** (the first step of a continued `run_circuit`; `rows=` without CHOLMOD). No solve changes. Generic
+cable of ten helical layers with `rows=` (3899 unknowns, a ramp to 1 T and half the critical current in four steps
+and a plateau of eight; M5), GMRES
+per Newton system on the plateau and wall time: with CHOLMOD the default 41.3 in 38 s and "clip" 38.7 in 32 s;
+without it 50.4 in 39 s and 34.9 in 36 s.
+

@@ -1213,3 +1213,38 @@ finished after seven hours on slow nodes and are compared at 84.36 s, the others
   against dead rows in the point kernel's ACA and with the lazy rule, and the pancake charged through a network
   with the start-value search (`net_start`).
 
+
+### 0.122.49: the first step of a continued run; the rows' preconditioner without CHOLMOD; the pancake runs at their end
+
+**The third place where a trapezoid started from a power nobody knew.** `run_circuit(state=)` took the powers at
+the start from the network's unknowns as handed over. A state without them (the nodes' potentials at zero) is a
+network at rest, and the first step's trapezoid lost half a step of every element's energy: a dump across a
+magnet of two ladder coils, a hundred steps of discharge, 6.894e-3 J against 6.944e-3 J with the potentials
+given (0.72 %), with either scheme. The first step of a continued run is booked from its end now (the flag of
+0.122.47 and 0.122.48); the two hand-overs then give the same energy to rounding, and the consistent one moves by
+9e-5 (half a step times the change of the power in it). With the corner of the current (2D: always; 3D:
+0.122.48) and the breakpoint of a network (0.122.47) the rule is one: **a trapezoid book does not start from a
+power that a jump or a hand-over has made unknown.**
+
+**The rows' preconditioner without CHOLMOD.** The search of 0.119.1 needs a Cholesky factorisation to tell whether
+its matrix is positive definite; without CHOLMOD it factorises the matrix as it is by LU. Generic cable of ten
+helical layers (3899 unknowns, ramped to 1 T and half its critical current), GMRES per Newton system on the plateau: with CHOLMOD the search 41.3 and "clip" 38.7; without it
+50.4 and 34.9 ("clip" then clips every station, which needs no test). Twenty-one layers (12 900 unknowns, to 0.05 T and 0.3 of the critical current) on a
+batch node without CHOLMOD, a first step of 11 s: the default did not converge in 80 Newton iterations (residual
+9e-4), "clip" took 37 iterations in that step and 58.3 GMRES per system on the plateau. Not made the default
+without CHOLMOD on one case each; said to the user.
+
+**The pancake runs of 0.122.48 at their end.** The run with the lazy rule has finished: 512 Newton iterations, 8901
+GMRES and 7 factorisations against 508, 9574 and 7 as it is, so 7 % fewer iterations at the end where the
+comparison at 84 s said 13 %: about the scatter (6 %), as 0.122.48 took it. The runs without the gate and with the
+heat model not judging have not finished after seven hours; neither can change a decision (the gate's is made on
+the measured cost of a factorisation, the other shows no difference in any count).
+
+**Noted, not changed: the quench heaters of the strand quench models fire one step early in the heat source.**
+`heater_power(t)` is the full power AT the firing time, and the heat step takes its source at the step's end, so
+the step that ENDS at the firing time is heated at full power for its whole length; `circuits.Switch` has the
+opposite convention ("a step that ends at the switching time still has the old state"). The energy book
+(`E_heaters`, a trapezoid) counts half that step. One step's worth of heater power, so it matters by the length
+of the step before the firing against the heater's time constant. Whether the heater takes the switch's
+convention is a change of the reference values of the quench cases, and is left to be decided with them.
+
