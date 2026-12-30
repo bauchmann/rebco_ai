@@ -2088,3 +2088,5 @@ and a plateau of eight; M5), GMRES
 per Newton system on the plateau and wall time: with CHOLMOD the default 41.3 in 38 s and "clip" 38.7 in 32 s;
 without it 50.4 in 39 s and 34.9 in 36 s.
 
+**0.122.50** (the heaters' convention at their firing time). No solve changes, so no run time does.
+

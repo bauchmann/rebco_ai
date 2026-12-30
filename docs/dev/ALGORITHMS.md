@@ -1247,4 +1247,25 @@ opposite convention ("a step that ends at the switching time still has the old s
 (`E_heaters`, a trapezoid) counts half that step. One step's worth of heater power, so it matters by the length
 of the step before the firing against the heater's time constant. Whether the heater takes the switch's
 convention is a change of the reference values of the quench cases, and is left to be decided with them.
+(Changed in 0.122.50, below, once it had been measured: no reference value moved.)
 
+
+### 0.122.50: a quench heater is off at its firing time
+
+Noted in 0.122.49 and measured since. `heater_power(t)` was the full power at t = t_fire, and the heat step of the
+strand quench models takes its source at the step's end; the documentation says to put the firing time among the
+times stepped to, so the step that ended there was heated at full power for its whole length. ROXIE's pulse
+(7e5 W/m^2, 38.5 ms) on five cables, no current, fired at 50 ms, 60 steps after it:
+
+| step that ends at the firing time | enthalpy at the firing time | enthalpy at the end / the pulse's energy | book / the pulse's energy |
+|---|---|---|---|
+| 20 ms, before | 90 J/m | 1.384 | 1.263 |
+| 5 ms, before | 29 J/m | 1.131 | 1.068 |
+| 0.5 ms, before | 3.1 J/m | 1.026 | 1.010 |
+| any of the three, now | 0 | 1.013 | 1.003 |
+
+`heater_power(t, after=False)` is off at the firing time for a step that ends there (the convention of
+`circuits.Switch`: "a step that ends at the switching time still has the old state") and on for the start of the
+step from it (`after=True`, which the trapezoid book `E_heaters` takes). Heaters fired at the start of a run are
+unchanged, source and book. It is the fourth of this night's faults with one root: a quantity that jumps at a time
+the run lands on, taken on the wrong side of the jump.

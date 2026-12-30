@@ -4,6 +4,22 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.50 (quench heaters of the strand quench models heated the coil before they fired)
+
+- **Fixed: a quench heater delivered one step of full power too much**, in `StrandQuench` and the models built on
+  it (along the magnet, with fronts). A heater was at full power AT its firing time, and the heat step takes its
+  source at the step's end, so the step that ENDED at the firing time was heated for its whole length.
+  - **How much:** the length of that step times the heater's peak power. With ROXIE's pulse (7e5 W/m2, 38.5 ms)
+    and a step of 20 ms before the firing the coil received 38 % more than the pulse holds, with 5 ms 13 %, with
+    0.5 ms 2.6 %; and it received it early, by that step.
+  - **Affected:** a run in which a heater fires after the start (`t_fire` > the first time, or a heater fired by
+    `protect(...)` after detection) and the step before the firing is not short against the heater's time
+    constant. The heaters then acted too early and too strongly, so the heater delays of such runs were too short;
+    what that did to a hot-spot temperature depends on the case. Rerun them. Not affected: heaters fired at the start of the run, and runs without heaters.
+  - Now the step that ends at the firing time is not heated and the next one is; the energy book
+    (`E_heaters`) starts from the full power at the firing time. With the same three steps the coil's enthalpy
+    is the pulse's energy to 1.3 % (the 60 steps' own error).
+
 ## 0.122.49 (a run that goes on from a state: the network's books of its first step; `rows=` without CHOLMOD)
 
 - **`run_circuit(state=...)`: the network's books (`Enet`) and its heat no longer depend on whether the state you

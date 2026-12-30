@@ -94,6 +94,28 @@ def test_a_coil_that_quenches_on_its_crowbar():
     assert abs(run(30)[2]) > 8 * abs(err)
 
 
+def test_a_quench_heater_does_not_heat_before_it_fires():
+    """A heater fired at 50 ms, with a step of 20 ms that ENDS at the firing time (the documentation says to put the
+    firing time among the times stepped to). At the firing time nothing has been heated and nothing booked; at the
+    end the enthalpy is the pulse's energy to 1.3 % (the 60 steps' own error, 2 % asked) whatever the step before.
+    Until 0.122.50 the heater was at full power AT its firing time and the heat step takes its source at the step's
+    end, so that step was heated for its whole length: 90 J/m in the coil at the firing time and 38 % too much at
+    the end (13 % with a step of 5 ms, 2.6 % with 0.5 ms)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        coil = read_coil(DATA / "yoke.data", DATA / "invented.cadata", jc_data="raw")
+    sd = coil.dynamics(Network([Winding("magnet", "a", "0", 0.0), R("crowbar", "0", "a", 1e-5)]), length=1.0, strands=(1, 6))
+    q = StrandQuench(sd, n_value=30, heaters=[dict(turns=[2, 3, 4, 5, 6], face="outer", insulation=0.2e-3, P0=7e5, tau=0.0385, t_fire=0.05)])
+    assert q.heater_power(0.05)[0] == 0.0 and q.heater_power(0.05, after=True)[0] == 7e5 and q.heater_power(0.04)[0] == 0.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = q.run(np.r_[0.0, 0.03, 0.05, 0.05 + np.geomspace(1e-4, 0.3, 60)])
+    pulse = q.nim * q.heaters[0]["width"] * 7e5 * 0.0385 * (1 - np.exp(-0.3 / 0.0385))
+    fired = out[2]
+    assert fired["t"] == 0.05 and abs(fired["H"]) < 1e-9 * pulse and fired["E_heaters"] == 0.0
+    assert abs(out[-1]["H"] / pulse - 1) < 2e-2 and abs(out[-1]["E_heaters"] / pulse - 1) < 1e-2
+
+
 def test_quench_heaters():
     """A steel strip behind an insulation sheet on the outer face of five cables, fired with ROXIE's pulse
     (7e5 W/m^2, 38.5 ms). Without current the pulse's energy is all found as enthalpy of strip, sheet and coil (2 % with these 60 steps, 0.6 % with 80),

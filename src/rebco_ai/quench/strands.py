@@ -136,7 +136,8 @@ class StrandQuench:
                   faces), "next" or "previous" (the broad ones); thickness: of the steel (m, default 25e-6);
                   insulation: between steel and bare cable (m), resolved through its thickness as the insulation between
                   cables is; P0 (W/m^2 of strip), tau (s; 0: constant) and t_fire (s): the power density
-                  P0 exp(-(t - t_fire) / tau) from t_fire on (ROXIE's HEATPOW; put t_fire among the times stepped to);
+                  P0 exp(-(t - t_fire) / tau) from t_fire on (ROXIE's HEATPOW; put t_fire among the times stepped to: the step
+                  that ends there is not heated, the next one is);
                   bath_insulation (m) and T_bath (K), optional: the sheet on the strip's other side and what is behind
                   it. Every covered cable has its own piece of strip: no heat runs along the strip from cable to cable."""
 
@@ -297,12 +298,20 @@ class StrandQuench:
         res = sd.length * st1["P_joule"] * Ic / np.maximum(Ic * Ic, 1e-30)
         return res + ind
 
-    def heater_power(self, t):
-        """W/m^2 of each heater's strip at time t."""
+    def heater_power(self, t, after=False):
+        """W/m^2 of each heater's strip at time t. AT its firing time a heater is still off (after=False: what a
+        step that ENDS at t takes, the convention of ``circuits.Switch``), or on (after=True: the START of a step
+        from t, for a trapezoid book).
+
+        Until 0.122.50 a heater was at full power at its firing time, and the heat step takes its source at the
+        step's end: the step that ended at the firing time (where the documentation says to put a time) was
+        heated at full power for its whole length, before the heater had fired. With a step of 20 ms before it
+        the coil had 38 % more heater energy than the pulse holds, with 5 ms 13 %, with 0.5 ms 2.6 %."""
         out = []
         for h in self.heaters:
             dt = t - h["t_fire"]
-            out.append(0.0 if dt < 0 or not np.isfinite(dt) else h["P0"] * (np.exp(-dt / h["tau"]) if h["tau"] > 0 else 1.0))
+            off = dt < 0 or not np.isfinite(dt) or (dt == 0 and not after)
+            out.append(0.0 if off else h["P0"] * (np.exp(-dt / h["tau"]) if h["tau"] > 0 else 1.0))
         return np.array(out)
 
     def cable_T(self, Tn):
@@ -377,7 +386,7 @@ class StrandQuench:
         self.stats["steps"] += 1
         new = dict(self._pack(em, Tn), heat_prev=(st["Tn"], dt))
         # the heaters' energy per metre of magnet, all copies (trapezoid)
-        new["E_heaters"] = st.get("E_heaters", 0.0) + 0.5 * dt * self.nim * float(sum(h["width"] * (a + b) for h, a, b in zip(self.heaters, self.heater_power(st["t"]), self.heater_power(t1), strict=True)))
+        new["E_heaters"] = st.get("E_heaters", 0.0) + 0.5 * dt * self.nim * float(sum(h["width"] * (a + b) for h, a, b in zip(self.heaters, self.heater_power(st["t"], after=True), self.heater_power(t1), strict=True)))
         return new
 
     def _heat(self, Tn, dt, F, source, prev, t1):

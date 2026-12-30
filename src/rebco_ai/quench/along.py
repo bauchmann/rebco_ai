@@ -334,7 +334,7 @@ class QuenchAlong(StrandQuench):
         tb, pb = np.array(bath).T
         Lh = self.turn_length
         cover = [1.0 if pat is None else float(np.mean(np.mod(np.linspace(0.0, Lh, 20001) - pat[2], pat[1]) < pat[0])) for pat in self._pattern]  # heated share of the length
-        eh = st["E_heaters"] + self.repeat * 0.5 * dt * Lh / sd.length * float(sum(c * h["width"] * (a + b) for c, h, a, b in zip(cover, self.heaters, self.heater_power(t0), self.heater_power(t1), strict=True)))
+        eh = st["E_heaters"] + self.repeat * 0.5 * dt * Lh / sd.length * float(sum(c * h["width"] * (a + b) for c, h, a, b in zip(cover, self.heaters, self.heater_power(t0, after=True), self.heater_power(t1), strict=True)))
         hist = ls["hist"]
         return self._pack_z(em, ls, Bm, dict(E_heaters=eh, E_bath=st["E_bath"] + self.repeat * float(np.trapezoid(pb, tb)), dt_heat=ls["t"] - hist[0][0] if hist else dt))
 
