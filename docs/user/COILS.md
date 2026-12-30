@@ -156,6 +156,38 @@ heat = warm.heat(field, T0=20.0, between=(10e-6, thermal.SS316()))   # 10 um of 
 - Terminals and other bodies that only conduct heat go in as keywords of `quench.sheets3d.Conduction.on_model`
   (`benchmarks/pancake3d.py` adds its three copper tubes this way).
 
+### The end of a cos-theta coil (ROXIE's)
+
+`coils.cos_theta` is ROXIE's differential-geometry coil end, the routine `coil_` of ROXIE written again and held to
+ROXIE's own output (corners within 1.8e-9 mm on four blocks). One block at a time:
+
+```python
+import numpy as np
+from rebco_ai.coils import CableEnvelope, CosThetaTurn, Winding, cos_theta_block, cos_theta_block_end
+
+cable = CableEnvelope(15.1e-3, 1.736e-3, 2.064e-3, ins_width=0.15e-3, ins_thick=0.12e-3)
+block = cos_theta_block(cable, 6, 0.028, np.radians(23.0), np.radians(27.0))      # the 2D block, on a 28 mm mandrel
+end = cos_theta_block_end(block, 0.028, beta=np.radians(80.0), b=0.06, order=2.0, n=16)
+end.corners        # (cables, stations, 4, 3) m: the bare cable's corners; cable 0 is the block's LAST turn (at the pole)
+end.alarm, end.cut # ROXIE's edge-of-regression alarm, and where it cuts the cable's width
+end.torsion, end.normal, end.geodesic   # 1/m: twist, easy-way and hard-way bending of every cable at every station
+points = end.roxie_points(straight=0.2)                 # what ROXIE hands on: z = 0, the start of the end, the end
+turn = CosThetaTurn(end, cable=2, straight=0.2)         # one closed turn as a path of a Winding
+```
+
+- **The parameters are ROXIE's**: the mandrel radius, the block's 2D angles (taken from the block by
+  `cos_theta_block_end`; `cos_theta_end` takes phi and alpha of the turn at the pole itself), the cable's inclination
+  `beta` at the pole, the base line's reach `b` along z and its `order` (2: an ellipse), four twist `knots`, the end
+  spacer `wedge`, and `poles` (2: a quadrupole's end, which closes at 45 degrees).
+- **The straight part is the 2D cross-section**, corner for corner (tested). ROXIE's end construction alone is not,
+  for a keystoned cable (10 um per turn), and ROXIE replaces the end's first section by the 2D corners; so does
+  `cos_theta_block_end`. With `cos_theta_end` pass `section=` for the same, or accept the construction's own.
+- `CosThetaTurn` is the cable's middle line through ROXIE's stations with the vector across the cable's width, one
+  closed turn with two equal ends; a sheet of the cable's width on it is the cable's mid-plane. The turn is cut
+  where it starts (the middle of the straight part) and nothing joins it to the next turn.
+- Not built: the connection side, ROXIE's other end types, reading the parameters from a ROXIE input, the turn-to-turn
+  joint, a run with current (KNOWN_ISSUES 0.122.56).
+
 ### Further paths: a straight cable, a spline, flared ends, a canted winding
 
 Four more paths (`coils.paths`). **None of their definitions is taken from ROXIE**: nothing the package can read
@@ -362,9 +394,9 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 - A cable whose tapes change places (Roebel, T2, helical) wound as a pancake, a racetrack or a canted layer, with a
   contact from turn to turn; a path that is not a whole number of its periods long (a cable cut inside a period);
   the heat model of such a cable (`heat()` is not run on one). Along a `Straight` or a `Spline` it is built.
-- The ends of a cos-theta coil, and every 3D shape as ROXIE defines it: ROXIE's own end geometry (its end types,
-  the parameters of its BLOCK3D input, the cable's orientation round the end) is stated nowhere this package can
-  read, and it is not guessed. The straight cable, the spline, the flared racetrack and the canted layer that exist
-  are this package's definitions. On a spline, the tape's width along the curve's binormal (no hard-way bending)
+- Of a cos-theta coil's ends: the connection side, ROXIE's end types other than its differential-geometry end, the
+  parameters read from a ROXIE input (BLOCK3D), the joint from turn to turn. The end itself is ROXIE's since
+  0.122.56 (above). The straight cable, the spline, the flared racetrack and the canted layer that exist are this
+  package's definitions, not ROXIE's. On a spline, the tape's width along the curve's binormal (no hard-way bending)
   is not built as a rule of its own; a canted winding has no turn-to-turn contact and no ends that leave the
   cylinder; an open path has no cross-section.

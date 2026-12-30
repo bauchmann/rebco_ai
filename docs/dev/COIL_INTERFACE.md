@@ -206,7 +206,7 @@ the length the path gives.
 | `Spline(points, across)` | Bezier segments, stations at equal distances; the width carried from `across` without twist (parallel transport), or `across` a function | **not ROXIE's, to be confirmed** (the orientation rule) |
 | `FlaredRacetrack(..., flare, r_flare, ramp)` | the flat racetrack bent about the axis across its straights, beyond their ends: arc, ramp, then the half circle in the tilted plane; a bend in the tape's own plane | **not ROXIE's, to be confirmed** |
 | `CantedCosTheta(radius, pitch, turns, tilt, order)` | z = radius / (order tan(tilt)) sin(order theta) + pitch theta / (2 pi); the width along the radius (`lay="edge"`) or the tape on the cylinder (`"flat"`) | the path is the usual one; **the lay is not ROXIE's, to be confirmed** |
-| the ends of a cos-theta coil | not built | **ROXIE's definition is needed from the owner** |
+| the ends of a cos-theta coil | built, 0.122.56: ROXIE's differential-geometry end (`coils.cos_theta`), held to ROXIE's routine | the connection side, ROXIE's other end types, the turn-to-turn joint |
 
 The owner asks that the 3D windings follow ROXIE's code. What this package can read of ROXIE says nothing about its
 3D geometry: `io.roxie` records LEND as an option it does not read, the ROXIE inputs at hand (the two among the

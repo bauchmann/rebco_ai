@@ -5,11 +5,10 @@
     FlaredRacetrack   a racetrack whose ends are bent out of the winding plane
     CantedCosTheta    one layer of a canted winding on a cylinder
 
-NONE OF THESE DEFINITIONS IS TAKEN FROM ROXIE. The owner asks that the 3D windings follow ROXIE's own geometry;
-nothing this package can read states it (the reader ``io.roxie`` records LEND as not read, and every ROXIE input
-at hand has an empty BLOCK3D table). Where ROXIE has a definition of its own (racetrack and flared ends,
-the cable's orientation along a path in space) the choices below are marked "not ROXIE's, to be confirmed". The ends
-of a cos-theta coil are not built for that reason.
+NONE OF THESE DEFINITIONS IS TAKEN FROM ROXIE. The owner asks that the 3D windings follow ROXIE's own geometry.
+Where ROXIE has a definition of its own (racetrack and flared ends, the cable's orientation along a path in space)
+the choices below are marked "not ROXIE's, to be confirmed". The end of a cos-theta coil IS ROXIE's: it is
+``coils.cos_theta``, not here.
 
 The first, the second and the last are a centre line with a frame: at every station the position r, the unit
 tangent t and the unit vector b ACROSS the tape (along its width), b perpendicular to t. The sheet is

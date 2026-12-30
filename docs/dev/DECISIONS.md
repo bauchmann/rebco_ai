@@ -1554,3 +1554,21 @@ to support; the columns of BLOCK3D and BLOCKOPTION3D; the formulas for a turn's 
 inclination round the end; how the turns of a block are placed; one ROXIE 3D output to compare with. Or: ROXIE's 3D
 output points taken as the path.
 
+## D81 (2026-12-30): the cos-theta end is ROXIE's `coil_`; the straight part is the 2D block
+
+Owner: "you can find the formulas in the roxie sources on the roxie github. in the coil_ function in the plancton.c
+file. the baseline is a hyperellipse on a cylinder. if you cannot reconstruct it we have to wait that i have more
+time"; and: "it is also important info to check that the straight section x-section is 1:1 the 2D cos theta coil
+with the same 2D parameters (I cannot 100% guarantee though that that is the case in roxie)".
+
+So `coils/cos_theta.py` is that routine written again in Python, held to ROXIE's own output by a unit test. The
+check the owner asked for found that ROXIE's end alone is NOT the 2D block for a keystoned cable (10 um per turn)
+and that ROXIE replaces the first section by the 2D corners for that reason; the package does the same
+(`cos_theta_block_end`), so the straight part is the 2D block.
+
+**Open, the owner's to decide: the licence.** `THIRD_PARTY.md` said until now that nothing of ROXIE is in this
+repository. This file is an adaptation of ROXIE's source (Copyright CERN, licensed separately), and the test data
+are results of ROXIE's routine. The repository is GPL-3.0-or-later, Copyright CERN, and its master is mirrored to a
+public GitHub project. Until the owner says that ROXIE's coil-end routine may be published under this licence, the
+release that contains it is not pushed.
+

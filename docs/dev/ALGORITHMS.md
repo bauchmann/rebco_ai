@@ -1559,3 +1559,42 @@ It hid because it needs the compressed operator and contacts together, and no un
 268 / 237; dense strips 191 / 171, 158 / 140, 104 / 85; compressed strips 532 / 311 and 495 / 410. The two cluster
 runs submitted for it at 60 022 unknowns run the code before this fix: they will measure the stagnation.
 
+## 0.122.56 (2026-12-30): the end of a cos-theta coil, from ROXIE's code
+
+Owner: "you can find the formulas in the roxie sources [...] in the coil_ function in the plancton.c file. the
+baseline is a hyperellipse on a cylinder", and, while it was being written, "it is also important info to check that
+the straight section x-section is 1:1 the 2D cos theta coil with the same 2D parameters" (D81).
+
+**What ROXIE does** (`coils/cos_theta.py` states it in full). The base line is the first cable's edge on the mandrel:
+in the developed cylinder u(z) = a sqrt(1 - (z / b)^order), a = (pi / 2 - phi) rho. Along it the Frenet frame, turned
+about the tangent by an angle that goes from alpha - phi at the start to (natural beta) - beta at the pole on a
+clamped cubic spline with four free knots. The cable's wide side lies in the developable surface with that frame's
+normal; its generators are along the frame's Darboux vector without its geodesic part. The cable reaches along a
+generator the length that gives it its width, corrected where the surface's edge of regression comes near (found
+in the surface developed into its plane). The next cable is laid on the first, turned by the keystone, and moved
+along its generator back onto the mandrel.
+
+**How it was taken over.** Statement by statement, with the numerical methods: Romberg quadrature stopped at 1e-5,
+bisection to 1e-6 mm, Ridders' differentiation with its one-sided ends, the spline with zero end slopes, the working
+unit mm (ROXIE's tolerances are absolute). Better numerics would have been easy and would have moved the stations by
+up to 1e-3 mm against ROXIE; with the same methods the port can be held to ROXIE's routine to rounding, which is a
+much sharper test of the port than agreement to 1e-3 mm would be. Two things of the C code that look like slips are
+kept because they are in what ROXIE returns: the wedge's point is found with the new cable's direction still zero,
+and the test for a straight part is an integer `abs()` (a straight part under 1 mm counts as none).
+
+**The reference.** ROXIE's routine compiled alone (its file needs no other part of ROXIE for this routine) and
+called by a small driver; the tables are `tests/unit/data/roxie_coil_end_reference.json` with the inputs beside
+them. Measured: corners within 1.8e-9 mm on all four blocks.
+
+**The section at the start.** The owner's check was worth making. ROXIE's end construction and its 2D block agree
+exactly for a cable without keystone and drift apart by about 10 um per turn for a keystoned one, because the end
+moves each cable back onto the mandrel along its own generator with the half keystone angle in a different place
+than the 2D rule has it. ROXIE knows: it replaces the first section by the 2D corners. `cos_theta_block_end` does
+the same and derives phi and alpha from the block's last turn as ROXIE's 2D code does (where the line of its
+insulated face meets the mandrel, and that line's angle). The mismatch then sits between the start of the end and
+its next station, in ROXIE as here.
+
+**Not ROXIE's:** the bare corners of the first section in `cos_theta_block_end` (the 2D block's, 1.6 um from
+ROXIE's), and `CosThetaTurn`: a closed turn from one end's points by mirroring, on a monotone piecewise cubic
+through the stations so that the straight part stays straight.
+

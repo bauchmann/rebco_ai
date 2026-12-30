@@ -4,6 +4,30 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.56 (the end of a cos-theta coil, as ROXIE builds it)
+
+- **New: `coils.cos_theta_end`, `coils.cos_theta_block_end`, `coils.CosThetaTurn`** (COILS). ROXIE's
+  differential-geometry coil end (its routine `coil_`), written again in Python with ROXIE's own numerical methods:
+  a hyperellipse on the winding mandrel as base line, the cable's wide side in a developable surface along it, the
+  block's cables laid one against the other. Against ROXIE's routine itself, on four blocks: every corner within
+  1.8e-9 mm, the curvatures within 3.1e-7 1/m.
+- **The straight part is the 2D cross-section.** `cos_theta_block_end(block, ...)` takes a block of
+  `cos_theta_block` and returns an end whose first section is that block's corners exactly. ROXIE's construction
+  alone does not give this for a keystoned cable: its own first section drifts from the 2D block by 10 um per turn
+  (27 um over 5 turns of a 15.1 mm cable with 0.33 mm keystone, 274 um over 15), which ROXIE covers by replacing
+  the first section with its 2D corners, as `section=` does here. For a cable without keystone the two agree
+  without it.
+- **One deviation from ROXIE, on purpose:** in `cos_theta_block_end` the BARE corners of the first section are the
+  2D block's own. ROXIE strips the insulation there by its 3D rule, which is 1.6 um off its 2D bare cable for the
+  keystoned cable above.
+- **Not built:** the connection side (ROXIE's shift angle and shift in y), the mirrored coil, the end spacers' own
+  surfaces; ROXIE's other end types (this is its differential-geometry end only); reading an end's parameters from
+  a ROXIE input; the joint from one turn to the next (a `CosThetaTurn` is one closed turn, cut where it starts);
+  the field of the cable as a body. A `CosThetaTurn` in a 3D model with current has not been run.
+- **ROXIE's alarm is passed on, not acted on:** `alarm` and `cut` say where the generators of the cable's surface
+  meet inside the cable (the end cannot be wound as drawn); the corners there are ROXIE's, straight lines between
+  the neighbouring sections.
+
 ## 0.122.55 (a 3D step with a network did not know when it was done; two faults of networks in `run_circuit`; the cases built and not run are run; 3D iron with a volume conductor)
 
 - **New in the coil interface (3D):** a joint between two windings of a magnet, and cables whose tapes change places

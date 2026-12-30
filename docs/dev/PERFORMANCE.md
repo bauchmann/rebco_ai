@@ -2119,3 +2119,10 @@ Iron with a volume conductor: a copper plate of 480 tetrahedra over a block of 2
 2.3 s; the same plate as a sheet 0.23 s. `iron_flux` 51 ms a pass, `iron_source` 5 ms.
 A 3D network step that ends at rounding: the no-insulation pancake of 5214 unknowns charged through a network, 20 s
 of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iterations against 50 and 52).
+
+**0.122.56** (the cos-theta coil end). No solve changes. `cos_theta_end` against ROXIE's routine `coil_` on the same
+block (4 cables, 24 intervals, hyperellipse of order 2.3): 36 ms in Python against 30 ms for ROXIE's compiled routine
+started as a process (the process start is most of that; the routine alone was not timed). 10 cables with 60
+intervals: 0.13 s. The Python is slower per operation and it does not matter at this size; the quadrature is the one
+part written with arrays. `tests/unit/test_coils_cos_theta.py`: 0.8 s.
+

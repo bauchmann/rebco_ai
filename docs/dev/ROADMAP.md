@@ -400,7 +400,8 @@ Added by the owner while the reorganisation's list was being worked off, "for af
 
 - [ ] **The winding shapes**: straight cables, cables on a Bezier spline, racetracks with flared ends, cos-theta
       ends, canted cos-theta. With them the ROXIE functionality is complete (owner, 2026-12-29). Started on
-      2026-12-30 as paths of `coils.Winding`.
+      2026-12-30 as paths of `coils.Winding`. The cos-theta end is ROXIE's own since 0.122.56 (`coils.cos_theta`, D81);
+      the others still have definitions that are not ROXIE's.
 - [ ] **3D dynamic effects in strands and Rutherford cables.** The strand model (`em2d.strands`: interfilament,
       interstrand and persistent currents, every strand seeing all others) is a cross-section model, and Cartesian
       only: it has no axisymmetric form either (asked by the owner the same day; a solenoid of strands is not
