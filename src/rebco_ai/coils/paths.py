@@ -21,7 +21,9 @@ What a ``Winding`` asks of a path: ``sheet()``, ``pitch``, ``turns``, ``info()``
 that the pancakes answer by default: ``wraps`` (does a turn lie against the next, so that the winding's
 ``contact`` has faces: False here except on the flared racetrack) and ``terminal_turns`` (how much of the turn
 coordinate lies under a terminal at each end: 1, a whole turn, on a pancake). An open path has turns = 1, its turn
-coordinate the share of its length, the "inner" end its start."""
+coordinate the share of its length, the "inner" end its start. ``Straight`` and ``Spline`` answer one thing more,
+``frame(lengths) -> (r, t, b)`` at any lengths along their line: what a cable whose tapes change places is laid
+along (``coils.cable_path``)."""
 
 from itertools import pairwise
 from math import comb
@@ -128,6 +130,12 @@ class Straight(_Open):
         q = np.linspace(0.0, 1.0, int(n_along) + 1)
         return q, self.start + q[:, None] * (self.end - self.start), np.tile(self.t, (len(q), 1)), np.tile(self.b, (len(q), 1))
 
+    def frame(self, L):
+        """(r, t, b) at the lengths L (m) along the cable: position, unit tangent, unit vector across the tape.
+        Beyond the ends the line goes straight on."""
+        L = np.asarray(L, float).reshape(-1)
+        return self.start + L[:, None] * self.t, np.tile(self.t, (len(L), 1)), np.tile(self.b, (len(L), 1))
+
     def info(self):
         return dict(type="Straight", start=self.start.tolist(), end=self.end.tolist(), across=self.b.tolist(), length_m=self.length, terminal_m=self.terminal)
 
@@ -202,20 +210,37 @@ class Spline(_Open):
         sub = max(1, -(-self._FINE // n))  # the transport steps finer than the stations: the frame does not depend on the mesh
         L = np.linspace(0.0, self.length, n * sub + 1)
         r, t = self._at(L)
-        if callable(self.across):
-            b = _across(t, np.asarray(self.across(L / self.length), float).reshape(len(L), 3), "Spline")
-        else:
-            b = np.empty_like(t)
-            b[0] = _across(t[0], self.across, "Spline")
-            for i in range(len(L) - 1):  # double reflection (Wang, Juettler, Zheng, Liu 2008): fourth order in the step
-                v1 = r[i + 1] - r[i]
-                bl = b[i] - 2.0 * (v1 @ b[i]) / (v1 @ v1) * v1
-                tl = t[i] - 2.0 * (v1 @ t[i]) / (v1 @ v1) * v1
-                v2 = t[i + 1] - tl
-                c2 = v2 @ v2
-                b[i + 1] = bl - 2.0 * (v2 @ bl) / c2 * v2 if c2 > 0.0 else bl
-            b = _across(t, b, "Spline")  # round-off only
+        b = self._oriented(L, r, t)
         return np.linspace(0.0, 1.0, n + 1), r[::sub], t[::sub], b[::sub]
+
+    def _oriented(self, L, r, t):
+        """The unit vector across the tape at the stations L (increasing, from 0) with positions r and tangents t."""
+        if callable(self.across):
+            return _across(t, np.asarray(self.across(L / self.length), float).reshape(len(L), 3), "Spline")
+        b = np.empty_like(t)
+        b[0] = _across(t[0], self.across, "Spline")
+        for i in range(len(L) - 1):  # double reflection (Wang, Juettler, Zheng, Liu 2008): fourth order in the step
+            v1 = r[i + 1] - r[i]
+            bl = b[i] - 2.0 * (v1 @ b[i]) / (v1 @ v1) * v1
+            tl = t[i] - 2.0 * (v1 @ t[i]) / (v1 @ v1) * v1
+            v2 = t[i + 1] - tl
+            c2 = v2 @ v2
+            b[i + 1] = bl - 2.0 * (v2 @ bl) / c2 * v2 if c2 > 0.0 else bl
+        return _across(t, b, "Spline")  # round-off only
+
+    def frame(self, L):
+        """(r, t, b) at the lengths L (m) along the spline, in any order: position, unit tangent and the unit
+        vector across the tape, transported from the start over those lengths and ``_FINE`` equal steps per
+        segment between them. Beyond the ends the line goes straight on with the end's frame."""
+        L = np.asarray(L, float).reshape(-1)
+        on = np.clip(L, 0.0, self.length)
+        grid = np.union1d(np.linspace(0.0, self.length, self._FINE * len(self.segments) + 1), on)
+        grid = grid[np.concatenate([[True], np.diff(grid) > 1e-12 * self.length])]  # a length that is a step's end to round-off is that step's end
+        r, t = self._at(grid)
+        b = self._oriented(grid, r, t)
+        k = np.clip(np.searchsorted(grid, on), 1, len(grid) - 1)
+        k = np.where(on - grid[k - 1] < grid[k] - on, k - 1, k)
+        return r[k] + (L - grid[k])[:, None] * t[k], t[k], b[k]
 
     def info(self):
         return dict(type="Spline", segments=[p.tolist() for p in self.segments], across="a function" if callable(self.across) else self.across.tolist(), orientation="given" if callable(self.across) else "transported without twist",

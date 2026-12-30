@@ -651,7 +651,7 @@ class Magnet:
     A magnet of several coils keeps no ROXIE record (``Coil.quench_inputs``, the file's self-field rule): those
     are read from each coil.
 
-    3D windings (``coils.Winding``) instead of cross-sections: ``Magnet(windings, iron=Iron3D, images=, circuit=)``
+    3D windings (``coils.Winding``) instead of cross-sections: ``Magnet(windings, iron=Iron3D, images=, circuit=, joints=)``
     is a ``coils.magnet3d.Magnet3D``, with ``model()`` the ``Model3D`` of all of them.
 
     Coils with turn-to-turn contacts (``CrossSection(contact=)``): every turn of every coil is a circuit of the
@@ -668,8 +668,8 @@ class Magnet:
         if cls is Magnet and coils is not None and _all_windings(coils):  # 3D windings: the magnet of ``coils.magnet3d``
             from .magnet3d import Magnet3D
 
-            if laws is not None or symmetry is not None or sections is not None or set(kw) - {"images"}:
-                raise ValueError("a magnet of 3D windings takes iron= (an em3d.iron.Iron3D, which has its law), images= and circuit=; no laws, symmetry or sections")
+            if laws is not None or symmetry is not None or sections is not None or set(kw) - {"images", "joints"}:
+                raise ValueError("a magnet of 3D windings takes iron= (an em3d.iron.Iron3D, which has its law), images=, joints= and circuit=; no laws, symmetry or sections")
             return Magnet3D(coils, iron=iron, circuit=circuit, **kw)
         return super().__new__(cls)
 

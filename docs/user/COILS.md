@@ -135,7 +135,8 @@ track = Winding(Racetrack(20e-3, 60e-3, 0.15e-3, 3), tape, n_along=(6, 4), n_acr
   path's line, and all of them lie under the terminals. The stack's `contact` is between its tapes within a turn,
   the winding's between the outermost tape of a turn and the innermost of the next (pitch - (N - 1) d apart).
   `tape_of_tri` and `regions_of_path` say which sheet is which; `heat(..., inside=)` puts a layer between the
-  tapes, `between=` between the turns. Cables whose tapes change places (Roebel, helical) are refused.
+  tapes, `between=` between the turns. Cables whose tapes change places (Roebel, T2, helical) are laid along an
+  open path only ("Further paths" below) and refused on a pancake or a racetrack.
 - `coils.Winding` is not `circuits.Winding`, which is a branch of a circuit network.
 
 For a quench, `heat()` is the heat model of the winding and its coupling to the field model: every path a shell of
@@ -176,6 +177,16 @@ layers = [Winding(CantedCosTheta(radius, 6e-3, 4, tilt, ccw=ccw, terminal=0.25),
                   terminals=[dict(name="in", end="inner", rho=1e-8), dict(name="out", end="outer", rho=1e-8, ground=True)])
           for radius, tilt, ccw in ((30e-3, np.radians(30.0), True), (36e-3, -np.radians(30.0), False))]
 canted = Magnet(dict(inner=layers[0], outer=layers[1]))                    # a pair of layers in series
+
+one = Winding(Straight((0.0, 0.0, 0.0), (0.04, 0.0, 0.0), terminal=5e-3), tape, n_along=40, n_across=2, terminals=ends[:1])
+other = Winding(Straight((0.02, 1e-4, 0.0), (0.06, 1e-4, 0.0), terminal=5e-3), tape, n_along=40, n_across=2, terminals=ends[1:])
+spliced = Magnet(dict(one=one, other=other), joints=[dict(between=("one", "other"), rho=4e-10, gap=1e-4)])  # soldered where they overlap
+lap_area = spliced.joints[0]["area"]                                       # m^2: 20 mm times the tape's width
+
+from rebco_ai.conductors.tape_cables import Roebel
+
+strands = Roebel(Tape(tape.law, width=2e-3), N=3, ns_per_move=8, nu=2)     # one transposition length, straight
+transposed = Winding(Straight((0.0, 0.0, 0.0), (2 * strands.period, 0.0, 0.0), terminal=5e-3), strands, terminals=ends)
 ```
 
 - **These paths are the middle of the tape**: the sheet is the path's line and half the width to each side along
@@ -184,6 +195,19 @@ canted = Magnet(dict(inner=layers[0], outer=layers[1]))                    # a p
   once. Their turn coordinate `s_tri` is the share of the length, "start" (or "inner") and "end" (or "outer") name
   the terminals, and `terminal` is the length under each (default a tenth of the path). A turn-to-turn `contact` is
   refused; a `Stack` of tapes is taken.
+- **A cable whose tapes change places** (`Roebel`, `T2`, `Helical` of `conductors.tape_cables`, each with its mesh of
+  one period) is laid along a `Straight` or a `Spline` as it is (`coils.cable_path`, tested in
+  `test_coils_cable_path.py`): the cable's z along the path, its width direction along the path's `across`, its
+  stacking direction along tangent x across, the middle of its cross-section on the path's line; the periods one
+  after the other, the seam between them gone, the strands open at the path's two ends, where the terminals hold
+  all of them. **The path has to be a whole number of the cable's periods long** (to 1e-6; refused otherwise with
+  the lengths that fit): the cable is not stretched and not cut. The mesh, the regions, the conductors and the
+  contacts are the cable's (`n_along`, `n_across` do nothing); `winding.direction` is the unit vector along every
+  triangle's tape. On a straight path the triangles are the straight generator's to round-off. The cross-section
+  is carried rigidly, so on a bend a strand's length changes with its place: over whole periods of a Roebel cable
+  all strands stay equally long (3e-16 measured on an arc), which a stack does not. Not on a `Pancake`, a
+  `Racetrack` or a canted path (refused): those give no frame at every length yet, and a turn-to-turn contact
+  between the turns of such a cable is not defined.
 - **A spline** is the control points of one Bezier curve, or a list of such segments that continue each other
   without a kink. The stations are at equal distances along it. **The tape's orientation**: `across` is where the
   width points at the start, and it is carried along without twist (parallel transport). On a plane curve with
@@ -283,7 +307,7 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
 
 ### Windings in 3D
 
-`Magnet(windings, iron=, images=, circuit=)` with `coils.Winding`s is a `coils.Magnet3D`: one `Model3D` of all of them
+`Magnet(windings, iron=, images=, circuit=, joints=)` with `coils.Winding`s is a `coils.Magnet3D`: one `Model3D` of all of them
 (`magnet.model()`), each winding with its own conductor, contact and terminals, the terminals named "coil: terminal".
 
 - **Prescribed currents**: `model.run(None, ..., electrode_currents=magnet.currents(I))`, `I` a function of time that
@@ -295,8 +319,30 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
   turn-to-turn contacts take it since 0.122.51. Since 0.122.54 the iron's part of their voltage is consistent with its
   flux through screening currents (KNOWN_ISSUES 0.122.54; from 0.122.51 to 0.122.53 it was 2 to 13 % off on coarse
   iron meshes).
-- `magnet.heat(model, T0, between=)` as `Winding.heat`; `magnet.regions_of`, `coil_of_tri`, `path_of_tri`, `s_tri` say
-  what every triangle is.
+- **A joint** between two windings, through which the current of one passes into the other (`joints=`, tested in
+  `test_coils_joints.py`). The joined coils are supplied as one: the first terminal of theirs that is not grounded
+  takes the current, one grounded terminal among them lets it out, so each coil has one terminal only. Two kinds:
+
+  ```
+  Magnet(dict(a=a, b=b), joints=[dict(between=("a", "b"), rho=4e-10, gap=1e-4)])                # a lap: where they face
+  Magnet(dict(lower=lower, upper=upper), joints=[dict(name="mid", between=("lower", "upper"),   # a piece over two ends
+                                                      ends=("inner", "inner"), rho=1e-8)])
+  ```
+
+  (`spliced` in the example of "Further paths" above is a lap of two straight tapes.)
+  `gap=` is a lap joint: wherever a tape of one winding lies face to face with a tape of the other, between half
+  and one and a half times `gap` apart, the current crosses a contact of `rho` (ohm m^2). You place the windings so
+  that they face; nothing is added to connect them, and a joint without faces is refused. Check `joints[k]["area"]`
+  against the area you mean: every pair of tapes of the two windings that face within that window is in the joint.
+  `ends=` is a piece at one potential that touches an end of each winding through a layer of `rho`, over what a
+  terminal covers there; the piece has no resistance of its own and no place in space. It is the model's electrode
+  "joint: name" at no current, and its potential is in `electrode_potential`. It is for ends that cannot face, as
+  the inner turns of a double pancake, which lie side by side. Under `circuit="separate"` or a network the joined
+  coils are one supply named "a+b". Measured against the line model of resistive strips: a lap of two straight
+  tapes to 3e-4 and 4e-4 with 1 mm elements (second order), a lap round one turn of two nested pancakes to 5e-4, a
+  double pancake with a piece to 6e-4 and 8e-4 (48 elements per turn, whose chords are 7e-4 short).
+- `magnet.heat(model, T0, between=)` as `Winding.heat` (a joint exchanges no heat);
+  `magnet.regions_of`, `coil_of_tri`, `path_of_tri`, `s_tri` say what every triangle is.
 
 ## A coil of round strands
 
@@ -308,10 +354,14 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 ## What is not built
 
 - A true hybrid magnet of tapes and round strands as one coupled Newton system: the two are coupled one way, the
-  tapes seeing the strands' field (DECISIONS D77). A joint between two windings of a magnet. (3D iron with a volume
+  tapes seeing the strands' field (DECISIONS D77). A joint that is a body of its own (a copper piece with its resistance and its place, a
+  splice between two cables of several tapes with the current shared among them tape by tape as the joint is made),
+  and a second joint between two coils that are joined already; a lap and a piece at one potential are built. (3D iron with a volume
   conductor is built, without images: `SOURCES_AND_IRON.md`. 3D iron round windings with terminals or turn-to-turn contacts is built since 0.122.51; KNOWN_ISSUES
   says how accurate the iron's part of their voltage is.)
-- A cable whose tapes change places (Roebel, T2, helical) carried along a winding's path; a stack is.
+- A cable whose tapes change places (Roebel, T2, helical) wound as a pancake, a racetrack or a canted layer, with a
+  contact from turn to turn; a path that is not a whole number of its periods long (a cable cut inside a period);
+  the heat model of such a cable (`heat()` is not run on one). Along a `Straight` or a `Spline` it is built.
 - The ends of a cos-theta coil, and every 3D shape as ROXIE defines it: ROXIE's own end geometry (its end types,
   the parameters of its BLOCK3D input, the cable's orientation round the end) is stated nowhere this package can
   read, and it is not guessed. The straight cable, the spline, the flared racetrack and the canted layer that exist

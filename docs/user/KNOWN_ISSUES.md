@@ -6,6 +6,19 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## 0.122.55 (a 3D step with a network did not know when it was done; two faults of networks in `run_circuit`; the cases built and not run are run; 3D iron with a volume conductor)
 
+- **New in the coil interface (3D):** a joint between two windings of a magnet, and cables whose tapes change places
+  along a path (COILS).
+  - `Magnet(windings, joints=[dict(between=(a, b), rho=, gap=)])` is a lap joint: the tapes of the two windings that
+    face each other within the gap become a contact. Two straight tapes with 20 mm overlap against the line model:
+    terminal voltage -2.9e-4 and -4.0e-4. `ends=(end, end)` instead of `gap=` is a piece at one potential over one
+    end of each winding, through a layer `rho` each: what a double pancake's inner joint needs, whose turns lie side
+    by side and never face. It has no resistance and no place of its own. **Both kinds are the session's choices,
+    for the owner to confirm.** Refused: a second joint between coils already joined; a lap whose coils do not face.
+  - `Winding(path, Roebel(...) | T2(...) | Helical(...))` on a `Straight` or `Spline` path: the cable's own period
+    mapped along the path. On a straight path the mesh is the straight generator's to 5e-18 m. On an arc of 50 mm
+    radius the three strands of a Roebel cable are equally long to 3e-16, where a stack's tapes would differ by
+    4e-3. Refused: a path that is not a whole number of periods long; a pancake, racetrack or canted path.
+  - A helical cable is carried rigidly round a bend, which a cable that bends by its tapes sliding does not do.
 - **Fixed: `Model3D.run(network=)` iterated on after it had converged, and rejected steps it had solved.** The
   Newton loop with a network ended on one condition, an update below 1e-8 Kc. With a compressed operator the linear
   solver stops at a floor of the residual, and on a coil with contacts the update from a residual at that floor is

@@ -129,7 +129,15 @@ and tested difference).
    path: **a `Stack(tape, N, d, contact=)` is built** (0.122.46), every tape a sheet offset from
    the path's line with the path's own stations, the cable's contact between the tapes of a turn and the winding's
    from the outermost tape of a turn to the innermost of the next, told apart by the side of the sheet's normal.
-   Cables whose tapes change places along their length are refused. The name: `circuits.Winding` (a branch of a network) exists too; the two are
+   Cables whose tapes change places along their length were refused; **along an open path they are built**
+   (branch `todo-coil6`, `coils.cable_path.cable_along`): the cable's own mesh of one period (`Roebel`, `T2`,
+   `Helical`) is laid period after period along a path that gives `frame(lengths) -> (r, t, b)` (`Straight`,
+   `Spline`), a point (x, y, z) of the cable at r(z) + (x - x0) b + (y - y0) t x b. One map for all three, because
+   each generator already gives the straight cable in those coordinates; on a straight path the mesh is the
+   generator's to round-off. Open, for the owner: a path that is not a whole number of periods (refused now; the
+   alternatives are to stretch the period to fit, or to cut the cable at a station inside a period), and the same
+   cable on a pancake or a racetrack, where the turns need a frame at every length and the turn-to-turn contact of
+   strands that change places has to be defined. The name: `circuits.Winding` (a branch of a network) exists too; the two are
    told apart by their package.
 4. `contact=` on `CrossSection` (the turn ladder with the lumped perimeter), and `heat()` on both. Test: the
    discharge of the no-insulation benchmark, and the two quench benchmarks. **The contact is done in 0.122.40:**
@@ -159,6 +167,16 @@ and tested difference).
    takes contacts and electrodes, their rows with the iron's vector potential (the magnetisation's; since 0.122.54 the boundary elements' own), so a yoke round a
    winding that carries a transport current exists in 3D (accuracy: KNOWN_ISSUES 0.122.51). A volume conductor with
    iron is still refused.
+   **A joint between two windings is built** (branch `todo-coil6`): `Magnet(windings, joints=[dict(between=(a, b),
+   rho=, gap=)])` is a lap joint, a `Model3D` contact between every pair of tapes of the two windings that face
+   each other between 0.5 and 1.5 `gap` apart (the mortar form on the mid-surface, as a winding's turn-to-turn
+   contact); `dict(between=(a, b), rho=, ends=(end, end))` is a piece at one potential over an end of each, an
+   electrode on triangles at no current, as the "mid" terminal of a winding of two paths is (the two models are
+   the same unknowns). Joined coils are one group with one inlet and one ground, and one supply ("a+b") under
+   separate supplies or a network. No connecting geometry is made: a lap needs the windings placed face to face and
+   is refused where they are not (over less than one triangle: two spirals' ends that pass each other overlap in a
+   sliver). Open, for the owner: whether the piece should have a resistance and a body of its own (a volume
+   conductor), and how a second joint between two coils already joined should share the supply's current.
    **Tapes and round strands in one magnet are built one way** (the same release): `Magnet.model(sources=)` is the
    tape coils' `Model2D` with the strand coils as its applied field (`coils.coil.LineSources`: the potential for the
    equations and the yoke, the flux density for Kc(B)). The reverse, the tapes' field in the strand model, needs an
