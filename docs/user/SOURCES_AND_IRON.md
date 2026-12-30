@@ -350,6 +350,11 @@ st = fe.solve(np.zeros((fe.nt, 3)))
 - **Cost:** the boundary elements are dense. Count the boundary triangles (`fe.nt`): 5000 set up in under a
   second, 10 000 in 6.5 s, and it grows with the cube. In a coupled run every time step takes a few passes
   (sheets, then iron), each a full solve of the sheets.
-- **Limits** (KNOWN_ISSUES 0.44.0): not together with contacts, electrodes or a volume conductor; no yoke
-  that closes round a net current; field points in the air only; holes' edges not closer to the iron than a
-  tetrahedron size.
+- **With a volume conductor** (`Model3D(mesh, law, volume=TetMesh(...), iron=fe)`): the iron is magnetised by
+  the eddy currents of the solid as well, and its flux enters the solid's equations (the iron's vector
+  potential on the tetrahedra). Records carry `Qv`, `Wiron` as before. Each pass of the iron iteration evaluates
+  that potential at 8 points of every tetrahedron of the conductor by direct sums, which is what such a run
+  costs beyond one with sheets. Not with images (refused).
+- **Limits** (KNOWN_ISSUES 0.44.0): no yoke that closes round a net current; field points in the air only;
+  holes' edges not closer to the iron than a tetrahedron size. Contacts and electrodes beside iron:
+  KNOWN_ISSUES 0.122.51.
