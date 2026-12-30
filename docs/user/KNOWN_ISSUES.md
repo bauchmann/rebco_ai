@@ -6,6 +6,13 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## 0.122.47 (a fault in `run_circuit`'s network books at a switch; one Newton loop per model; more coil cases)
 
+- **There is no tag v0.122.46.** Its commit is on `master` and everything in it is in 0.122.47, but its pipeline
+  failed on one of the two test runners: a test of 0.122.45 compared the compiled block partition with a Python
+  loop on a regular grid, where the last bit of a distance decides whether a block is compressed, and numpy's
+  norm rounds that bit differently from one CPU to another. The code was right and the test was not: its
+  reference now takes the distance by the compiled loop's own arithmetic. For you: on a regular grid of points
+  a few blocks at the margin may be compressed on one machine and stored exactly on another; both are valid, and
+  results agree within the compression tolerance.
 - **Fixed: `run_circuit` booked the network's elements wrongly on the step after a breakpoint at which the
   network jumps** (a `circuits.Switch(t_open=)` that opens there, a prescribed terminal current that steps).
   `Enet` of that step started from the powers before the jump: a lead behind a switch that had just opened was

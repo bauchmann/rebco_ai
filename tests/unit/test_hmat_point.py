@@ -164,7 +164,9 @@ def _python_partition(lo, hi, kids, ilo, ihi, diam, eta):
     while stack:
         s, t = stack.pop()
         gap = np.maximum(0.0, np.maximum(lo[s][None, :] - ihi[t], ilo[t] - hi[s][None, :]))
-        dist = float(np.min(np.linalg.norm(gap, axis=1)))
+        # the sum of squares in order, as the compiled loop takes it: numpy's norm rounds differently from one CPU to
+        # another, and where a diameter equals eta times a distance the last bit decides (test_hmat.py, 0.122.46)
+        dist = float(np.sqrt(np.min(gap[:, 0] * gap[:, 0] + gap[:, 1] * gap[:, 1] + gap[:, 2] * gap[:, 2])))
         if dist > 0 and min(diam[s], diam[t]) <= eta * dist:
             lr.append((s, t))
             continue

@@ -260,7 +260,11 @@ def test_a_block_on_which_the_kernel_vanishes_is_not_stored():
 
 def _python_block_partition(lo, hi, kids, eta=1.5, lo2=None, hi2=None, kids2=None):
     """``block_partition`` as it was until 0.122.45 (a Python loop of its own), for the one compiled partition to be
-    checked against."""
+    checked against. The distance of two boxes is the square root of the sum of squares taken in order, as the
+    compiled loop takes it, and NOT ``np.linalg.norm`` as the old loop had it: numpy's norm rounds its sum
+    differently from one CPU to another (it failed on one of GitLab's x86 runners and passed on another and on the
+    Mac, 0.122.46), and on a regular grid the last bit decides whether a pair is admissible. Either decision is a
+    valid partition; the test is of the logic, which must not depend on the machine."""
     two = lo2 is not None
     lo_t, hi_t, kids_t = (lo2, hi2, kids2) if two else (lo, hi, kids)
     diam_s = np.linalg.norm(hi - lo, axis=1)
@@ -269,7 +273,10 @@ def _python_block_partition(lo, hi, kids, eta=1.5, lo2=None, hi2=None, kids2=Non
     stack = [(0, 0)]
     while stack:
         s, t = stack.pop()
-        dist = np.linalg.norm(np.maximum(0.0, np.maximum(lo[s] - hi_t[t], lo_t[t] - hi[s])))
+        g2 = 0.0
+        for g in np.maximum(0.0, np.maximum(lo[s] - hi_t[t], lo_t[t] - hi[s])):
+            g2 += float(g) * float(g)
+        dist = float(np.sqrt(g2))
         if dist > 0 and min(diam_s[s], diam_t[t]) <= eta * dist:
             lr.append((s, t))
             continue
@@ -291,8 +298,8 @@ def _python_block_partition(lo, hi, kids, eta=1.5, lo2=None, hi2=None, kids2=Non
 def test_the_one_partition_is_the_python_loop_it_replaced(d, grid):
     """``linalg.hmat.partition`` behind ``block_partition``: the same pairs in the same order as the Python loop, on
     one tree and between two, in 2D and 3D, on random points and on a regular grid, where a box's diameter EQUALS
-    eta times a distance and the last bit of the distance decides (the reason this is tested: the compiled sum
-    of squares against numpy's norm)."""
+    eta times a distance and the last bit of the distance decides (so the reference takes the distance by the same
+    arithmetic as the compiled loop: see ``_python_block_partition``)."""
     rng = np.random.default_rng(11 + d)
     if grid:
         ax = [np.arange(n) * 1e-3 for n in ((48, 32) if d == 2 else (16, 12, 8))]
