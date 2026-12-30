@@ -2105,3 +2105,10 @@ Laptop, on battery.
 
 **0.122.53** (the strand model's yoke answers an applied field). One evaluation of the field object at the iron's
 collocation points per step; no solve changes. Two strands in a yoke of 48 boundary edges, 30 steps: under 1 s.
+
+**0.122.54** (the iron's vector potential from its boundary data; paths; the axisymmetric boundary field). The
+iron's potential per call of 2000 points: 51, 120, 107 ms with 432, 3456, 11 664 tetrahedra, against 37, 93, 63 ms
+for the magnetisation's (single runs on the laptop, noisy: 1.3 to 1.7 times); its sparse factorisation once, 4, 46,
+225 ms. The strip with electrodes under a block: 1.58 s before, 1.59 s after; with the iron twice as fine 5.31 s
+before, 6.54 s after. The path tests take 1.8 s together. A band of 40 elements in an axisymmetric boundary field:
+0.03 s, the ring kernels at the model's points being kept between steps.

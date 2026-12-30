@@ -291,9 +291,9 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
 - **A network**: `Magnet(dict(primary=a, secondary=b), circuit=Network([...]))` with `circuits.Winding` branches named
   as the coils, and `model.run(None, ..., network=magnet.network(model))`.
 - **A yoke** is an `em3d.iron.Iron3D`, with `images=` the model's and the yoke's symmetry. Windings with terminals or
-  turn-to-turn contacts take it since 0.122.51. The iron's part of their voltage comes from its magnetisation and
-  is cruder than its flux through screening currents (2 to 13 % of the iron's part on coarse iron meshes): refine
-  the iron and compare before quoting it (KNOWN_ISSUES 0.122.51).
+  turn-to-turn contacts take it since 0.122.51. Since 0.122.54 the iron's part of their voltage is consistent with its
+  flux through screening currents (KNOWN_ISSUES 0.122.54; from 0.122.51 to 0.122.53 it was 2 to 13 % off on coarse
+  iron meshes).
 - `magnet.heat(model, T0, between=)` as `Winding.heat`; `magnet.regions_of`, `coil_of_tri`, `path_of_tri`, `s_tri` say
   what every triangle is.
 

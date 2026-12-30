@@ -4,6 +4,45 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.54 (the 3D iron's vector potential is its boundary elements' own; further winding paths; the axisymmetric boundary field)
+
+- **Changed: the iron's part of a voltage along an open conductor in 3D** (`Model3D(iron=)` with terminals, holes,
+  electrodes or contacts). Since 0.122.51 it came from the iron's magnetisation per tetrahedron, whose circulation
+  was 2 to 13 % off the flux of the iron's own field (0.122.51 below). `Iron3D.vector_potential_at` now gives a
+  potential whose circulation IS that flux:
+  - **How much:** round a 3 mm square 2 mm from a saturating block, circulation against flux +1.4e-4 with 432
+    tetrahedra and 1e-7 with 3456 (before: +8.9 % and +2.9 %). A strip fed through a terminal and through
+    electrodes: the two agree to 0.30 % of what the iron adds (before 1.05 %), and to 0.018 % with the strip's
+    mesh four times finer (before 1.3 %, not converging). A ring round a sphere against its series: -0.59 %
+    (before -0.93 %).
+  - **Affected:** 3D runs with iron and a hole, a terminal, electrodes or contacts, of any version before this one: the iron's
+    share of induced voltages and of the flux through holes moves by the percentages above, more on coarse iron
+    meshes. Runs of closed screening currents on sheets without holes are unchanged.
+  - **How:** the iron's reaction is a double layer (a magnetic shell: a surface current, exact) and a single layer
+    (a magnetic charge), and the charge is the field of a divergence-free magnetisation with that normal component,
+    found by one sparse solve on the iron's mesh. `source="magnetisation"` gives the old potential.
+  - **Falls back to the magnetisation's potential:** a sector whose two cut faces have different triangles.
+  - **Not changed:** the iron's flux through a SOURCE COIL in a network (`iron_flux_sources`) still uses the
+    tetrahedra's moments and carries the magnetisation's error.
+  - At mu_r = 1 the boundary elements have a small spurious field (0.08 % of a ring's inductance on the test's
+    sphere), which the new potential shows and the old one hid.
+- **New: further paths of a 3D winding** (`coils.Straight`, `Spline`, `FlaredRacetrack`, `CantedCosTheta`; COILS).
+  - **`Straight` involves no choice. The other three rest on definitions that are NOT ROXIE's and wait for the owner's
+    confirmation** (D80): how a spline carries the tape's width (without twist), how a racetrack's end is flared (an
+    arc about the axis across the coil), and how the tape lies on a canted winding. Each is stated in its docstring.
+  - **Cos-theta coil ends are not built**: ROXIE's definition of them is not in the repository (D80).
+  - The paths state geometry only: a flared racetrack and a canted winding bend a tape the hard way, which a REBCO
+    tape does not take. Nothing checks it; `path.bending(n)` gives the curvatures and the twist.
+  - No turn-to-turn contact on `Straight`, `Spline` and `CantedCosTheta` (refused); no `section()` for them.
+- **New: `em2d.BoundaryFieldAxi`**, the boundary field of 0.122.52 in the axisymmetric metric (SOURCES_AND_IRON). From
+  B it needs a curve from the axis to the axis; a curve that does not reach the axis takes A_theta, because the
+  flux through its hole is not in B on the curve. Model runs are tested in a uniform axial field only.
+- **Fixed: `Model2D` took a field object of the other metric.** A Cartesian table or boundary field in an
+  axisymmetric model, or the reverse, was accepted and its A_z read as A_theta. Refused now. **Affected:** a run
+  that did so; none is known.
+- Recorded: the pancake runs of 0.122.48 and 0.122.49 at their end (ALGORITHMS); the owner's list for after the
+  reorganisation (ROADMAP).
+
 ## 0.122.53 (the yoke of the strand model answers an applied field)
 
 - **Fixed: in the strand model a yoke did not see an applied field.** `StrandDynamics(source=, iron=)` ran, and the
@@ -63,7 +102,7 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   an inductive voltage carries an error of that size on a coarse iron mesh. **Refine the iron and compare** before
   quoting it. A strip under a block, fed once through a terminal and once through electrodes: the iron adds 31 %
   to the ramp's inductive voltage, the same in both to 1.1 % of the addition.
-- **The iron's vector potential is exact near the iron** (`Iron3D.vector_potential_at(state, X, near=)`): a
+- (Superseded in 0.122.54 by the boundary elements' potential; this is now `source="magnetisation"`.) **The iron's vector potential is exact near the iron** (`Iron3D.vector_potential_at(state, X, near=)`): a
   tetrahedron within 4 of its longest edges of a point is the surface current M x n on its faces, a further one
   the dipole of its moment (1e-3 of all taken exactly). Before, every tetrahedron was a dipole: 1 to 4 % off
   half an element from the iron, 7 to 16 % at 0.15 of one. This also moves the flux through holes and terminals

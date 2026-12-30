@@ -383,6 +383,10 @@ class Model2D:
         self.aux = np.zeros(self.Ne)  # second per-element material parameter (e.g. stack Cu conductance)
         self.Bext = None  # callable t -> (Bx, By) uniform applied field; axisymmetric: (Bz, 0)
         self.aext = aext
+        if getattr(aext, "metric", self.metric.name) != self.metric.name:
+            # a field object says which plane it is of (0.122.54); until then a Cartesian table in an axisymmetric model,
+            # or the reverse, was taken as it came: A_z read as A_theta
+            raise ValueError(f"the applied field (aext) is of the metric {aext.metric!r} and the model of {self.metric.name!r}")
         # Newton systems: "krylov" = GMRES on the exact Jacobian, preconditioned by a single-precision inverse
         # that is kept until it has cost ``budget`` extra iterations; "direct" = a dense solve per iteration
         self.linear = "krylov"

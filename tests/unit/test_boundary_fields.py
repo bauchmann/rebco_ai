@@ -363,3 +363,21 @@ def test_what_a_boundary_in_the_half_plane_refuses():
         BoundaryFieldAxi(half_circle_curve(0.0, 0.04, 32))
     with pytest.raises(ValueError, match="at least 8"):
         BoundaryFieldAxi(half_circle_curve(0.0, 0.04, 6), B=uniform)
+
+
+def test_a_field_object_of_the_other_metric_is_refused():
+    """A field object carries its metric. A Cartesian boundary field or table in an axisymmetric model, or the reverse,
+    was accepted until 0.122.54 and its A_z read as A_theta (or the reverse): refused now. A plain function has no
+    metric and is taken as the model's."""
+    from rebco_ai.kernels.tables import FieldTable2D
+
+    sheet = [Sheet((-2e-3, 0.03), (2e-3, 0.0302), LAW(), group=0, ne=8)]
+    cart = BoundaryField2D(circle_curve((0.0, 0.03), 0.01, 16), B=lambda x, y: (0.0 * x, 1.0 + 0.0 * x))
+    u, v = np.linspace(-0.01, 0.01, 3), np.linspace(0.0, 0.05, 3)
+    axi = FieldTable2D(u, v, A=np.zeros((3, 3)), metric="axi")
+    with pytest.raises(ValueError, match="of the metric 'cart' and the model of 'axi'"):
+        Model2D(sheet, [dict(circuit=0, weight=0.0)], metric="axi", aext=cart)
+    with pytest.raises(ValueError, match="of the metric 'axi' and the model of 'cart'"):
+        Model2D(sheet, [dict(circuit=0, weight=1.0)], aext=axi)
+    assert Model2D(sheet, [dict(circuit=0, weight=0.0)], metric="axi", aext=lambda t, z, r: 0.0 * z).aext is not None
+

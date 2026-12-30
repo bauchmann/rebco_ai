@@ -156,7 +156,7 @@ and tested difference).
    **A magnet of 3D windings is built, its yoke in part** (the same release): `Magnet(windings, iron=, images=,
    circuit=)` is `coils.magnet3d.Magnet3D`, one `Model3D` of the windings with their contacts and terminals, the
    supplies' currents through the terminals or a network on them. **Built in 0.122.51** (owner: "Build it"): `Model3D(iron=)`
-   takes contacts and electrodes, their rows with the vector potential of the iron's magnetisation, so a yoke round a
+   takes contacts and electrodes, their rows with the iron's vector potential (the magnetisation's; since 0.122.54 the boundary elements' own), so a yoke round a
    winding that carries a transport current exists in 3D (accuracy: KNOWN_ISSUES 0.122.51). A volume conductor with
    iron is still refused.
    **Tapes and round strands in one magnet are built one way** (the same release): `Magnet.model(sources=)` is the

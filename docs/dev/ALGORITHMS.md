@@ -1381,7 +1381,7 @@ A boundary field with iron inside (0.122.52's classes) against the sources given
 | 3D strip under a block, a loop | +20 % | sphere, 200 / 800 nodes | +2.5e-4 / +1.5e-4 |
 
 
-### The pancake runs of 0.122.48 and 0.122.49, read after those releases
+### 0.122.54: the pancake runs of 0.122.48 and 0.122.49, read after those releases
 
 Cluster runs that had not finished when their releases were written. They confirm the decisions and move no default.
 
@@ -1409,3 +1409,61 @@ submitted; those two questions stay open at that size.
 voltage source of 0.13 V switched onto the coil at t = 0: 0.018 s of model time in three hours, 99 Newton iterations
 a step). The option stays off; the measurement needs a ramped source.
 
+
+### 0.122.54: the iron's vector potential from its boundary data
+
+0.122.51 left the iron with two representations: the flux density of the boundary elements and the vector potential
+of the magnetisation, 2 to 13 % apart. The first proposal, the reaction as a double layer alone with a density from
+one more boundary solve, was tried and dropped: the equation is one per boundary triangle for one unknown per
+boundary node and holds only approximately (circulation against flux at 2 mm: -1.0, -0.37, -0.16 % by least
+squares on 432, 3456, 11 664 tetrahedra; +5.7, +0.55, -0.46 % tested with the mass matrix).
+
+**Built instead, exact for the discrete boundary data.** In the air phi = D[phi_G] - S[q], B = -mu0 grad phi.
+1. D[phi_G] is a magnetic shell of density phi_G n: the surface current K = grad_s phi_G x n, constant per
+   boundary triangle, A = mu0 / (4 pi) sum K_e int dS / R with the exact triangle potential. No solve.
+2. -S[q] is the field of the surface charge -q, which is the field of any magnetisation in the iron with
+   div M = 0 and M . n = -q on the boundary. M = grad w with w the Crouzeix-Raviart solution (one value per
+   face of a tetrahedron) of int grad w . grad v = -int q v: constant per tetrahedron, normal component continuous
+   across inner faces, M . n = -q to 1e-9. A sparse SPD system on the faces, factorised once; its potential is the
+   tetrahedra's sum of 0.122.51.
+
+| circulation / flux - 1, 3 mm square under a saturating block | 432 tetrahedra | 3456 | 11 664 |
+|---|---|---|---|
+| 2 mm away, boundary data, all tetrahedra exact | +1.4e-4 | +1.2e-7 | +1.3e-8 |
+| 2 mm away, default reach of the exact tetrahedra | +1.4e-4 | +2.4e-4 | +9.9e-5 |
+| 2 mm away, magnetisation (0.122.51) | +8.9 % | +2.9 % | +1.4 % |
+| 0.4 mm away, against the boundary field with every triangle split in 16 | +1.2e-6 | -5.8e-8 | -5.0e-8 |
+| 0.4 mm away, against `field_at` | +1.7 % | -2.7e-6 | +6.2e-4 |
+| 0.4 mm away, magnetisation | +13.4 % | +4.15 % | +1.8 % |
+
+What is left against `field_at` a fifth of an element from the surface is `field_at`'s own 7-point rule for the
+double layer.
+
+| | magnetisation | boundary data |
+|---|---|---|
+| ring round a sphere against the series, 4 / 6 / 8 shells | -3.39 / -0.93 / -0.16 % | -2.66 / -0.59 / +0.05 % |
+| strip, terminal against electrodes, strip mesh x1 / x2 / x4 | -1.05 / -1.29 / -1.34 % | +0.30 / +0.064 / +0.018 % |
+| cost per call, 2000 points, 432 / 3456 / 11 664 tetrahedra | 37 / 93 / 63 ms | 51 / 120 / 107 ms |
+
+Several bodies, permanent magnets, the H-matrix boundary elements, mirrors and sectors with the same triangles on
+both cut faces are handled (part against whole to 1e-9); a sector with different triangles on its cut faces keeps
+the magnetisation's potential.
+
+
+### 0.122.54: paths of a winding, and the boundary field in the axisymmetric metric
+
+**Paths** (`coils/paths.py`). A path gives stations along the middle of the tape with a tangent and the direction
+of the width. `Spline` carries the width without twist (parallel transport by double reflection on at least 1024
+steps, so that it does not depend on the mesh): over three planar quarter turns x to y to z to x it comes back
+turned by a quarter turn, to 1e-18. `CantedCosTheta` is z = z0 + R / (n tan tilt) sin(n theta) + pitch phi / (2 pi);
+a filament on it gives the dipole mu0 I / (2 pitch tan tilt) and the solenoid field mu0 I / pitch at the centre
+within +7.4e-3 and -8.2e-3 at 120 turns, +1.9e-3 and -2.0e-3 at 240 (the ends cost (R / L)^2), and +7e-6 and
++1.1e-4 extrapolated. `FlaredRacetrack` is the flat racetrack with longer straights, bent: length -2.3e-5 and
+area -9.1e-5 against the developed one. None of the three definitions is ROXIE's (DECISIONS D80).
+
+**`BoundaryFieldAxi`.** Ring currents of constant density on conical bands of a curve in the (z, r) half plane,
+collocation of psi = r A_theta at the midpoints, with the ring kernels of `kernels.ring` (no new kernel). Along the
+curve d(psi)/ds = r B . n and psi = 0 on the axis, so B on a curve from the axis to the axis has no free constant;
+on a curve that does not reach the axis the flux through the hole is missing, and A_theta is asked for. Second
+order: three loops outside a half circle of 50 mm, B at 0.9 R within 1.3e-3, 2.8e-4, 6.4e-5 with 32, 64, 128
+segments; on the axis 1.6e-4 with 64.

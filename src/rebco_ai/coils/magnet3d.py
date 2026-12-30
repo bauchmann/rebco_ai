@@ -14,9 +14,8 @@ __all__ = ["Magnet3D"]
 class Magnet3D:
     """coils: one ``coils.Winding``, a list of them or {name: winding}; a list is named "coil1", "coil2", ...
     iron: an ``em3d.iron.Iron3D`` (the yoke as it is given to ``Model3D(iron=)``), None for none. Windings with
-        terminals or turn-to-turn contacts take it too (0.122.51): the iron's part of their voltage is that of its
-        magnetisation's vector potential, a few per cent less accurate than its flux through closed currents
-        (``Model3D.iron_flux``).
+        terminals or turn-to-turn contacts take it too (0.122.51; since 0.122.54 with the iron's vector potential from
+        its boundary data, consistent with its flux through closed currents).
     images: the model's images, [(R, t, s)] of ``linalg.hmat_point`` (mirror planes, sectors); the windings are then
         the fundamental domain, and a yoke brings the same images itself.
     circuit: how the coils are supplied, as in 2D (D76).

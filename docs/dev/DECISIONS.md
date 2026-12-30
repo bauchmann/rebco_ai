@@ -1540,3 +1540,17 @@ So, in 0.122.53: the strand model's yoke answers an applied field given as a fie
 iron is allowed in the 2D and 3D models and tested; only a source given as a plain function of the time stays
 refused with a yoke, because it has no values at the iron. A uniform field, a table and source coils with iron in
 the tape models are unchanged.
+
+## D80 (2026-12-30): the 3D winding shapes follow ROXIE's code
+
+Owner, when the winding paths were started: "for the 3D windings, in particular the cos theta winding, this must be
+implemented in accordance to the existing ROXIE code! maybe you'll need my input there, then it has to wait".
+
+So no end geometry is invented. 0.122.54 builds the paths that need no ROXIE definition (a straight cable) or that
+ROXIE does not define here (a spline, a flared racetrack, a canted winding), the last three with definitions of the
+session's own that are marked "not ROXIE's, to be confirmed". Cos-theta ends wait: the repository's ROXIE reader
+does not read the 3D end options and the ROXIE inputs at hand have no 3D blocks. Needed from the owner: the end types
+to support; the columns of BLOCK3D and BLOCKOPTION3D; the formulas for a turn's centre line and the cable's
+inclination round the end; how the turns of a block are placed; one ROXIE 3D output to compare with. Or: ROXIE's 3D
+output points taken as the path.
+
