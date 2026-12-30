@@ -1,0 +1,130 @@
+"""``coils.mandrel``: curves drawn in the developed surface of a cylinder, the Bezier coil end, the uni-layer and
+the serpentine coil. Against what does not come from its code: the wrapping keeps lengths and curvature in the
+surface; the strip's two defining properties; the field of infinite straight lines; the resistance of the flat
+strip. The numbers in the docstrings are measured (ARM, 2026-12-30)."""
+
+import numpy as np
+import pytest
+
+from rebco_ai.coils import CylinderCurve, Spline, Winding, u_turn, uni_layer
+from rebco_ai.conductors.sheet import Ohmic
+
+MU0 = 4e-7 * np.pi
+RS, RHO, I0 = 1e-5, 2e-9, 50.0  # sheet resistance, terminal layer, current
+LAM = np.sqrt(RHO / RS)
+ENDS = [dict(name="in", end="start", rho=RHO), dict(name="out", end="end", rho=RHO, ground=True)]
+balance = lambda r: (r["Wsrc"] - r["Q"] - r["Qc"] - r["W"] - r["Dnum"]) / r["Wsrc"]
+SEVEN = np.radians([156.0, 30.0, -192.0, -360.0, -528.0, -750.0, -876.0])  # the paper's figure 4: d4, u3, d3, u2, d2, u1, d1
+
+
+def filament(P, pts):
+    """Flux density (T) at the points P of 1 A along the polyline pts: the closed form of every straight piece."""
+    out = np.zeros((len(P), 3))
+    for i, p in enumerate(P):
+        r1, r2 = pts[:-1] - p, pts[1:] - p
+        n1, n2 = np.linalg.norm(r1, axis=1), np.linalg.norm(r2, axis=1)
+        out[i] = 1e-7 * ((n1 + n2) / (n1 * n2 * (n1 * n2 + np.sum(r1 * r2, axis=1)))) @ np.cross(r1, r2)
+    return out
+
+
+def test_a_bezier_end_on_the_mandrel_is_a_strip_that_stands_on_edge_where_it_is_straight():
+    """A coil end of 40 degrees between its two lines on a 25 mm mandrel, 30 mm high, the smooth head.
+
+    - The wrapped curve lies on the cylinder (3e-18 m) and is as long as it is drawn (the wrapping keeps
+      lengths; its top is at 1.090 of the height).
+    - As a strip: at both ends the width is along the radius (to 1e-9) and the direction along the axis, the
+      conductor is not bent in its plane (0.006 1/m of 266 the easy way; 0.1 asked), and a 12 mm tape can be
+      wound (regression 0.42); the sharpest bend has a radius of 3.8 mm.
+    - On edge everywhere, the bending in the plane is the cylinder's curvature along the line, sin^2 of the
+      line's angle to the axis over the radius (to 2e-5 of 1 / radius; 1e-3 asked).
+    - Flat on the cylinder, the bending in the tape's plane is the DRAWN curve's curvature (the wrapping keeps
+      that too): for the round head of 2 x 10 mm, a half circle, 1 / (10 mm) to 1.3e-2 of it away from the joints
+      (the cubic's own curvature is that far from a circle's; 1.5e-2 asked)."""
+    R = 0.025
+    pts = u_turn(R * np.radians(40.0), 0.03)
+    end = CylinderCurve(R, pts)
+    L = np.linspace(0.0, end.length, 401)
+    g = end.strip(L)
+    radial = g["r"] * [1.0, 1.0, 0.0] / R
+    assert np.abs(np.hypot(g["r"][:, 0], g["r"][:, 1]) - R).max() < 1e-15 and g["r"][:, 2].max() == pytest.approx(1.090 * 0.03, rel=1e-3)
+    assert end.length == pytest.approx(Spline(np.column_stack([pts, np.zeros(10)])).length, rel=1e-14)
+    np.testing.assert_allclose([g["b"][0] @ radial[0], g["b"][-1] @ radial[-1]], 1.0, atol=1e-9)
+    np.testing.assert_allclose([g["t"][0], g["t"][-1]], [[0, 0, 1], [0, 0, -1]], atol=1e-12)
+    np.testing.assert_allclose([end.azimuth([end.length])[0], end.height([end.length])[0]], [np.radians(40.0), 0.0], atol=1e-12)
+    bd = end.bending(400)
+    assert np.abs(bd["hard"]).max() < 0.1 and np.abs(bd["easy"]).max() > 250.0
+    assert 0.3 < end.regression(12e-3).max() < 0.6 and 3.5e-3 < 1.0 / np.abs(g["curvature"]).max() < 4.0e-3
+    edge = CylinderCurve(R, pts, lay="edge")
+    be = edge.bending(400)
+    t = edge.strip(0.5 * (L[:-1] + L[1:]))["t"]
+    np.testing.assert_allclose(np.abs(be["hard"]) * R, 1.0 - t[:, 2] ** 2, atol=1e-3)
+    a = 10e-3
+    flat = CylinderCurve(R, u_turn(2.0 * a, a, head="round"), lay="flat", outward=False)
+    bf = flat.bending(400)
+    np.testing.assert_allclose(np.abs(bf["hard"][5:195]) * a, 1.0, atol=0.015)
+    gf = flat.strip(np.linspace(0.0, flat.length, 9))
+    np.testing.assert_allclose(np.sum(gf["b"] * gf["r"] * [1.0, 1.0, 0.0], axis=1), 0.0, atol=1e-15)  # the tape lies on the cylinder
+    for bad in (dict(radius=0.0), dict(lay="up"), dict(points=[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]])):
+        with pytest.raises(ValueError, match="CylinderCurve"):
+            CylinderCurve(**dict(dict(radius=R, points=pts), **bad))
+    for bad in ((0.0, 1.0), (1.0, 0.0), (1.0, 1.0, "square")):
+        with pytest.raises(ValueError, match="u_turn"):
+            u_turn(*bad)
+
+
+def test_a_uni_layer_passes_its_lines_in_order_and_makes_the_field_of_the_lines():
+    """Seven lines in the order of the paper's figure 4 (four on the left carrying the current down, three on the
+    right carrying it up, the conductor going once round the bore with every turn) on a 25 mm cylinder, the
+    straight part 1 m:
+
+    - every line is at its azimuth (4e-9 rad as a strip, round-off on edge; 1e-7 asked), from z = +0.5 to -0.5 m,
+      the directions alternating; the ends reach beyond the straight part by their heights and lie inside one
+      another without touching (clearance 5.9 mm with heights of 10 mm + 0.35 x width);
+    - in the middle the field is that of seven infinite lines at those azimuths with alternating current, to
+      7.5e-4 of it (the ends are 20 radii away; 1e-3 asked), a dipole field along y; along the axis there is
+      1.4e-4 of it, although the conductor goes round the bore three times: it does so at the ends only;
+    - as a strip the conductor is nowhere bent in its plane (0.026 1/m; 0.1 asked), on edge it is, in the ends
+      (40 1/m, the cylinder's own curvature).
+
+    With the round ends it is a serpentine coil: the same lines, half ellipses between them."""
+    R, Ls = 0.025, 1.0
+    ul = uni_layer(R, SEVEN, Ls, lambda w: 0.01 + 0.35 * w)
+    assert len(ul.pieces) == 13 and ul.closure[0] > 0.01 and 5.0e-3 < ul.clearance < 6.5e-3
+    for at, z in ((0.0, 0.5), (0.5 * Ls, 0.0), (Ls, -0.5)):
+        g = ul.strip(ul.lines + at)
+        np.testing.assert_allclose(np.angle(np.exp(1j * (np.arctan2(g["r"][:, 1], g["r"][:, 0]) - SEVEN))), 0.0, atol=1e-7)
+        np.testing.assert_allclose(g["r"][:, 2], z * np.array([1, -1, 1, -1, 1, -1, 1]), atol=1e-9)
+        np.testing.assert_allclose(g["t"][:, 2], [-1, 1, -1, 1, -1, 1, -1], atol=1e-9)
+    L = np.linspace(0.0, ul.length, 6001)
+    r = ul.strip(L)["r"]
+    assert r[:, 2].max() == pytest.approx(0.5 + 1.090 * (0.01 + 0.35 * R * np.radians(222.0)), rel=1e-3)
+    B = filament(np.zeros((1, 3)), r)[0]
+    sign = np.array([-1, 1, -1, 1, -1, 1, -1])  # the current along z
+    lines = MU0 / (2.0 * np.pi * R) * np.array([np.sum(sign * np.sin(SEVEN)), -np.sum(sign * np.cos(SEVEN)), 0.0])
+    np.testing.assert_allclose(B[:2], lines[:2], rtol=1e-3, atol=1e-3 * np.linalg.norm(lines))
+    assert abs(B[2]) < 0.05 * np.linalg.norm(lines) and abs(lines[1]) > 5.0 * abs(lines[0])  # a dipole along y, and what is left of a solenoid
+    assert np.abs(ul.bending(6000)["hard"]).max() < 0.1
+    assert np.abs(uni_layer(R, SEVEN, Ls, lambda w: 0.01 + 0.35 * w, lay="edge").bending(6000)["hard"]).max() == pytest.approx(1.0 / R, rel=0.01)
+    serp = uni_layer(R, SEVEN, Ls, lambda w: 0.5 * w, head="round", lay="edge")
+    g = serp.strip(serp.lines + 0.5 * Ls)
+    np.testing.assert_allclose(np.angle(np.exp(1j * (np.arctan2(g["r"][:, 1], g["r"][:, 0]) - SEVEN))), 0.0, atol=1e-12)
+    assert serp.length == pytest.approx(7 * Ls + np.pi * 0.5 * R * np.abs(np.diff(SEVEN)).sum(), rel=1e-3)  # half circles
+    for bad in (dict(angles=[0.0]), dict(angles=[0.0, 1.0, 0.5]), dict(angles=[0.0, 7.0]), dict(length=0.0), dict(height=-1.0), dict(height=[0.01, 0.02])):
+        with pytest.raises(ValueError, match="uni_layer"):
+            uni_layer(**dict(dict(radius=R, angles=SEVEN, length=Ls, height=0.03), **bad))
+
+
+def test_a_tape_on_a_uni_layer_has_the_flat_strips_resistance():
+    """Three lines of 60 mm on a 25 mm cylinder with smooth ends, a 2 mm tape as a strip, a terminal over 10 mm
+    at each end: lines and ends are flat or developable and joined without a kink, so the terminal voltage is
+    the line model's of the path's length, to -1.9e-6 with 1 mm elements (5e-4 asked), energy balanced to 1.1e-9
+    (1e-6 asked)."""
+    W = 2e-3
+    path = uni_layer(0.025, np.radians([150.0, 20.0, -170.0]), 0.06, lambda w: 0.01 + 0.35 * w, terminal=10e-3)
+    na = round(path.length / 1e-3)
+    w = Winding(path, Ohmic(RS), height=W, n_along=na, n_across=2, terminals=ENDS)
+    r = w.model().run(None, 0.05, breakpoints=[5e-3], record=[0.05], dt_max=5e-3, electrode_currents=lambda t: np.array([I0 * min(t / 5e-3, 1.0)]), scheme="euler")[-1]
+    Ln = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(path._line(na)[1], axis=0), axis=1))])
+    a, b = Ln[len(w.electrodes()[0]["sheet_triangles"]) // 4], Ln[-1] - Ln[-1 - len(w.electrodes()[1]["sheet_triangles"]) // 4]
+    expected = RS / W * (LAM / np.tanh(a / LAM) + LAM / np.tanh(b / LAM) + Ln[-1] - a - b)
+    assert r["electrode_potential"]["in"] == pytest.approx(I0 * expected, rel=5e-4) and abs(balance(r)) < 1e-6

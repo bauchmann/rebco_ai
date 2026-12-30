@@ -14,8 +14,9 @@ from .cross_section import (
 )
 from .joined import Joined, Reversed, cloverleaf
 from .magnet3d import Magnet3D
+from .mandrel import CylinderCurve, u_turn, uni_layer
 from .paths import CantedCosTheta, FlaredRacetrack, Route, Spline, Straight
 from .strip import BezierStrip, bezier_between, strip_frame
 from .winding import Pancake, Racetrack, Winding
 
-__all__ = ["CCT", "BezierStrip", "CableEnvelope", "CantedCosTheta", "Coil", "CosThetaEnd", "CosThetaTurn", "CrossSection", "FlaredRacetrack", "Joined", "Magnet", "Magnet3D", "NotSupported", "Pancake", "Racetrack", "Reversed", "Route", "Spline", "Straight", "Turn", "Winding", "arc_layer", "bezier_between", "cloverleaf", "cos_theta_block", "cos_theta_block_end", "cos_theta_end", "line_field", "line_harmonics", "perpendicular_radius", "sheets_of", "strip_frame"]
+__all__ = ["CCT", "BezierStrip", "CableEnvelope", "CantedCosTheta", "Coil", "CosThetaEnd", "CosThetaTurn", "CrossSection", "CylinderCurve", "FlaredRacetrack", "Joined", "Magnet", "Magnet3D", "NotSupported", "Pancake", "Racetrack", "Reversed", "Route", "Spline", "Straight", "Turn", "Winding", "arc_layer", "bezier_between", "cloverleaf", "cos_theta_block", "cos_theta_block_end", "cos_theta_end", "line_field", "line_harmonics", "perpendicular_radius", "sheets_of", "strip_frame", "u_turn", "uni_layer"]
