@@ -3,7 +3,11 @@
 flux density, as a source of the 3D model, of the 2D model and of the strand model.
 
 References: the field that was prescribed, inside the boundary; a uniform field through a boundary against the
-models' own uniform field; a loop through a boundary against the loop itself as the source."""
+models' own uniform field; a loop through a boundary against the loop itself as the source.
+
+``em2d.boundary.BoundaryFieldAxi`` is the axisymmetric form (ring currents on a curve of the (z, r) half plane): the
+last four tests. Its references are loops as polygons of straight segments in 3D (``kernels.segments``), which share
+nothing with the ring kernels the class is built on, and the model's own uniform axial field."""
 
 import warnings
 
@@ -15,12 +19,21 @@ from rebco_ai.coils.coil import LineSources
 from rebco_ai.coils.cross_section import line_field
 from rebco_ai.conductors.rutherford import copper_wire
 from rebco_ai.conductors.sheet import PowerLaw
-from rebco_ai.em2d import BoundaryField2D, Model2D, Sheet, circle_curve
-from rebco_ai.em2d.iron import BHCurve, Iron, IronMesh, disc_mesh, sector_mesh
+from rebco_ai.em2d import BoundaryField2D, BoundaryFieldAxi, Model2D, Sheet, circle_curve, half_circle_curve
+from rebco_ai.em2d.iron import (
+    BHCurve,
+    Iron,
+    IronAxisymmetric,
+    IronMesh,
+    axi_torus_mesh,
+    disc_mesh,
+    sector_mesh,
+)
 from rebco_ai.em2d.strands import MU0, StrandDynamics, StrandOperators
 from rebco_ai.em3d import BoundaryField3D, Model3D, box_surface, rect_mesh, sphere_surface
 from rebco_ai.em3d.iron import Iron3D
 from rebco_ai.em3d.volume import box_tets
+from rebco_ai.kernels import ring
 from rebco_ai.kernels.segments import circular_loop
 from rebco_ai.materials.critical_current import KcKim
 
@@ -220,3 +233,133 @@ def test_a_boundary_round_iron_is_the_fields_sources_with_that_iron():
         ref, free = run(loop, fe()), run(loop, None)
         got = run(BoundaryField3D(*sphere_surface((0.0, 0.0, 1e-3), 0.012, 800), loop.B), fe())
     assert ref["Qtr"] > 1.15 * free["Qtr"] and got["Qtr"] == pytest.approx(ref["Qtr"], rel=6e-4) and np.abs(got["x"] - ref["x"]).max() < 5e-4 * np.abs(ref["x"]).max()
+
+
+# ---------------------------------------------------------------------------------------------- axisymmetric
+RINGS = [(0.08, 0.03, 1000.0), (0.12, -0.05, -700.0), (0.02, 0.09, 300.0)]  # radius, z, current: all outside 50 mm about the origin
+POLYGONS = [circular_loop(a, center=(0.0, 0.0, za), n=3000, turns=cur) for a, za, cur in RINGS]
+rings_A = lambda z, r: sum(MU0 * cur * ring.m_ring(a, r, z - za) / (2 * np.pi * r) for a, za, cur in RINGS)
+
+
+def rings_B(z, r):
+    b = [ring.ring_b(a, za, r, z) for a, za, _ in RINGS]
+    return sum(MU0 * cur * bz for (_, _, cur), (bz, _) in zip(RINGS, b, strict=True)), sum(MU0 * cur * br for (_, _, cur), (_, br) in zip(RINGS, b, strict=True))
+
+
+def polygons(z, r):
+    """(A_theta, Bz, Br) at (z, r) of the loops as polygons of 3000 straight segments in 3D (within 2e-13 of the elliptic integrals at r = 20 mm)."""
+    X = np.column_stack([r, 0.0 * r, z])
+    A, B = sum(c.A(X) for c in POLYGONS), sum(c.B(X) for c in POLYGONS)
+    return A[:, 1], B[:, 2], B[:, 0]
+
+
+@pytest.mark.parametrize("given", ["B", "A"])
+def test_loops_outside_a_half_circle_are_their_field_inside(given):
+    """Three coaxial loops outside a sphere of 50 mm, whose section is a half circle from the axis to the axis, from
+    their (Bz, Br) (the normal component summed to psi from the axis) or from their A_theta: second order in the
+    segment, and the same numbers either way. Against the loops as polygons in 3D, at 0.3, 0.7 and 0.9 of the radius,
+    B over the largest field: 7.1e-4, 9.2e-4, 1.3e-3 with 32 segments; 1.8e-4, 2.1e-4, 2.8e-4 with 64; 4.4e-5,
+    5.2e-5, 6.4e-5 with 128. A_theta over its largest value: 6.8e-4, 8.4e-4, 9.8e-4; 1.7e-4, 2.0e-4, 2.3e-4; 4.2e-5,
+    4.9e-5, 5.4e-5. The bounds are 1.5 times those; the ratio between two refinements is 4.0 to 4.6 (bound: 3.5 to 5).
+    There is no free constant: psi = 0 on the axis."""
+    th = np.random.default_rng(0).uniform(0.0, np.pi, 100)
+    bound = {32: ((1.1e-3, 1.4e-3, 2.0e-3), (1.1e-3, 1.3e-3, 1.5e-3)), 64: ((2.7e-4, 3.2e-4, 4.2e-4), (2.6e-4, 3.0e-4, 3.5e-4)), 128: ((6.6e-5, 7.8e-5, 9.6e-5), (6.3e-5, 7.4e-5, 8.1e-5))}
+    err = {}
+    for n in bound:
+        bf = BoundaryFieldAxi(half_circle_curve(0.0, 0.05, n), **({"B": rings_B} if given == "B" else {"A": rings_A}))
+        for k, f in enumerate((0.3, 0.7, 0.9)):
+            z, r = f * 0.05 * np.cos(th), f * 0.05 * np.sin(th)
+            A, ez, er = polygons(z, r)
+            bz, br = bf.B(0.0, z, r)
+            err[n, k] = max(np.abs(bz - ez).max(), np.abs(br - er).max()) / np.hypot(ez, er).max(), np.abs(bf(0.0, z, r) - A).max() / np.abs(A).max()
+            assert err[n, k][0] < bound[n][0][k] and err[n, k][1] < bound[n][1][k]
+        np.testing.assert_allclose(bf.psi(0.0, z, r), r * bf(0.0, z, r), rtol=1e-13)
+    for k in range(2):  # at 0.9 of the radius 32 segments are not yet two segments from the curve
+        for q in range(2):
+            assert 3.5 < err[32, k][q] / err[64, k][q] < 5.0 and 3.5 < err[64, k][q] / err[128, k][q] < 5.0
+    info = bf.info()
+    assert info["given"] == given and info["metric"] == bf.metric == "axi" and info["closed_by"] == "the axis" and info["segments"] == 128 and abs(bf.net_flux) < 1e-12
+
+
+def test_the_boundary_field_next_to_the_axis_and_on_it():
+    """The axis is not a boundary of the region: 64 segments on the half circle of 50 mm. On the axis Bz against the
+    loops' closed form a^2 / 2 (a^2 + dz^2)^(3/2) within 1.6e-4 of the largest (bound 2.5e-4), Br = 0 exactly and
+    A_theta = 0. At r = 1e-9, 1e-6, 1e-4 and 1e-3 m, against the polygons: Bz 1.6e-4, A_theta 1.6e-4 of its own
+    largest value (it falls as r: the error is relative, down to r = 1 nm), Br within 3e-6 of the largest Bz."""
+    bf = BoundaryFieldAxi(half_circle_curve(0.0, 0.05, 64), B=rings_B)
+    z = np.linspace(-0.04, 0.04, 9)
+    on = sum(MU0 * cur * a * a / (2.0 * (a * a + (z - za) ** 2) ** 1.5) for a, za, cur in RINGS)
+    bz, br = bf.B(0.0, z, 0.0 * z)
+    assert np.abs(bz - on).max() < 2.5e-4 * np.abs(on).max() and not np.any(br) and not np.any(bf(0.0, z, 0.0 * z))
+    for r in (1e-9, 1e-6, 1e-4, 1e-3):
+        A, ez, er = polygons(z, np.full(9, r))
+        bz, br = bf.B(0.0, z, np.full(9, r))
+        assert np.abs(bz - ez).max() < 2.5e-4 * np.abs(ez).max() and np.abs(br - er).max() < 5e-6 * np.abs(ez).max()
+        assert np.abs(bf(0.0, z, np.full(9, r)) - A).max() < 2.5e-4 * np.abs(A).max()
+
+
+def test_a_field_through_a_curve_drives_the_axisymmetric_model_as_the_field_itself():
+    """A band with a Kim law at 30 mm in a uniform axial field through a half circle of 64 segments from the axis
+    runs as in the model's ``Bext``: loss -1.3e-4, state 3.8e-5 (32 segments: -5.2e-4; 128: -3.3e-5), the boundary's
+    flux density in Kc(B) and in ``field_at`` (-1.5e-4 at 10 mm and on the axis). The other sense of the curve is the
+    same field. A rectangle listed as a closed polygon with one side on the axis, 80 segments off it: +6.6e-5. The
+    section of a torus round the band (64 segments, not reaching the axis) with A_theta = B r / 2: -2.4e-4 (32: -9.5e-4; 128: -6.2e-5).
+    With a saturating iron ring outside the band (which nearly doubles the loss) and the curve round both: -9.2e-5,
+    state 8.3e-5: the iron answers the boundary's field. Bounds: twice the measured values."""
+    band = lambda **kw: Model2D([Sheet((-2e-3, 0.03), (2e-3, 0.0302), LAW(), group=0, ne=40)], [dict(circuit=0, weight=0.0)], metric="axi", **kw)
+    kw = dict(record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0))
+    zero = lambda t: np.array([0.0])
+
+    def own(B0, **mk):
+        m = band(**mk)
+        m.Bext = lambda t: (B0 * t, 0.0)
+        return m.run(zero, 1.0, **kw)[-1]
+
+    uniform = lambda B0: lambda z, r: (np.full_like(z, B0), np.zeros_like(z))
+    a = own(0.05)
+    half = half_circle_curve(0.0, 0.04, 64)
+    m = band(aext=BoundaryFieldAxi(half, B=uniform(0.05), scale=lambda t: t))
+    b = m.run(zero, 1.0, **kw)[-1]
+    assert a["Qtr"] > 0.0 and b["Qtr"] == pytest.approx(a["Qtr"], rel=2.6e-4) and np.abs(b["x"] - a["x"]).max() < 8e-5 * np.abs(a["x"]).max()
+    bz, br = m.field_at(0.0 * b["x"], np.array([0.0, 0.0]), np.array([0.01, 0.0]), t=1.0)
+    np.testing.assert_allclose(bz, 0.05, rtol=3e-4)
+    assert np.abs(br).max() < 1e-15
+    c = band(aext=BoundaryFieldAxi(half[::-1], B=uniform(0.05), scale=lambda t: t)).run(zero, 1.0, **kw)[-1]
+    assert c["Qtr"] == pytest.approx(b["Qtr"], rel=1e-9)
+    z, r = np.linspace(-0.01, 0.01, 17), np.linspace(0.0, 0.04, 33)
+    rect = np.concatenate([np.column_stack([z, 0 * z])[:-1], np.column_stack([0 * r + 0.01, r])[:-1], np.column_stack([z[::-1], 0 * z + 0.04])[:-1], np.column_stack([0 * r - 0.01, r[::-1]])[:-1]])
+    bf = BoundaryFieldAxi(rect, B=uniform(0.05), scale=lambda t: t)
+    assert len(bf.L) == 80 and bf.axis and band(aext=bf).run(zero, 1.0, **kw)[-1]["Qtr"] == pytest.approx(a["Qtr"], rel=1.4e-4)
+    torus = BoundaryFieldAxi(circle_curve((0.0, 0.03), 6e-3, 64), A=lambda z, r: 0.5 * 0.05 * r, scale=lambda t: t)
+    assert torus.info()["closed_by"].startswith("itself") and band(aext=torus).run(zero, 1.0, **kw)[-1]["Qtr"] == pytest.approx(a["Qtr"], rel=5e-4)
+    fe = lambda: Iron(axi_torus_mesh(0.032, 0.036, -3e-3, 3e-3, nr=3, nz=5), STEEL, metric=IronAxisymmetric())
+    air, a = own(0.4), own(0.4, iron=fe())
+    b = band(iron=fe(), aext=BoundaryFieldAxi(half_circle_curve(0.0, 0.045, 64), B=uniform(0.4), scale=lambda t: t)).run(zero, 1.0, **kw)[-1]
+    assert a["Qtr"] > 1.9 * air["Qtr"] and b["Qtr"] == pytest.approx(a["Qtr"], rel=1.9e-4) and np.abs(b["x"] - a["x"]).max() < 1.7e-4 * np.abs(a["x"]).max()
+
+
+def test_what_a_boundary_in_the_half_plane_refuses():
+    """B on a curve that does not reach the axis (the flux through its hole is not in it); a point outside the
+    curve, in the hole of a torus section, or at r < 0; a field with sources inside (psi does not come back to zero
+    at the other end of the curve), which a (Bz, Br) with the components exchanged also is; a corner at r < 0; a
+    curve that reaches the axis twice."""
+    uniform = lambda z, r: (np.ones_like(z), np.zeros_like(z))
+    with pytest.raises(ValueError, match="does not reach the axis"):
+        BoundaryFieldAxi(circle_curve((0.0, 0.03), 6e-3, 64), B=uniform)
+    torus = BoundaryFieldAxi(circle_curve((0.0, 0.03), 6e-3, 64), A=lambda z, r: 0.5 * r)
+    np.testing.assert_allclose(torus.B(0.0, np.array([0.0]), np.array([0.03]))[0], 1.0, rtol=1e-3)
+    half = BoundaryFieldAxi(half_circle_curve(0.0, 0.04, 32), B=uniform)
+    for f, zr in ((torus, (0.0, 0.01)), (torus, (0.0, 0.04)), (torus.B, (0.0, 0.01)), (half, (0.05, 0.0)), (half.B, (0.0, 0.041)), (half, (0.0, -0.01))):
+        with pytest.raises(ValueError, match="outside its curve"):
+            f(0.0, np.array([0.0, zr[0]]), np.array([0.02 if f in (half, half.B) else 0.03, zr[1]]))
+    for B in (lambda z, r: (z, r), lambda z, r: (np.zeros_like(z), np.ones_like(z))):
+        with pytest.raises(ValueError, match="without sources inside"):
+            BoundaryFieldAxi(half_circle_curve(0.0, 0.04, 32), B=B)
+    with pytest.raises(ValueError, match="r >= 0"):
+        BoundaryFieldAxi(circle_curve((0.0, 0.0), 0.04, 32), B=uniform)
+    with pytest.raises(ValueError, match="reaches the axis 2 times"):
+        BoundaryFieldAxi(np.concatenate([half_circle_curve(0.0, 0.04, 16), half_circle_curve(0.1, 0.04, 16)]), B=uniform)
+    with pytest.raises(ValueError, match="one of the two"):
+        BoundaryFieldAxi(half_circle_curve(0.0, 0.04, 32))
+    with pytest.raises(ValueError, match="at least 8"):
+        BoundaryFieldAxi(half_circle_curve(0.0, 0.04, 6), B=uniform)
