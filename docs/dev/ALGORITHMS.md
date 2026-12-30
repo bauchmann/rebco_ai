@@ -1379,3 +1379,33 @@ A boundary field with iron inside (0.122.52's classes) against the sources given
 |---|---|---|---|
 | 2D strip beside a saturating disc, two lines | +25 % | circle, 64 / 128 / 256 segments | -3.1e-4 / -7.7e-5 / -1.9e-5 |
 | 3D strip under a block, a loop | +20 % | sphere, 200 / 800 nodes | +2.5e-4 / +1.5e-4 |
+
+
+### The pancake runs of 0.122.48 and 0.122.49, read after those releases
+
+Cluster runs that had not finished when their releases were written. They confirm the decisions and move no default.
+
+**The no-insulation double pancake with a defect (60 022 unknowns), at its end, 232 steps:**
+
+| run | Newton | GMRES | factorisations |
+|---|---|---|---|
+| as it is | 508 | 9574 | 7 |
+| lazy replacement (in 0.122.49) | 512 | 8901 | 7 |
+| without the gate | 511 | 5840 | 73 |
+| cut of the update by the share | 635 | 9373 | 5 |
+| heat model not judging the step | 511 | 9458 | 7 |
+
+Without the gate 66 more factorisations save 3734 iterations, 57 an iteration count per factorisation, where a
+factorisation costs 190 (counted) to 270 (timed) iterations at 25 000 unknowns: the gate stays (0.122.48). The
+heat model's own counts with and without its judging are 557 Newton, 61 factorisations, 2755 GMRES against 558,
+61, 2758: no difference, as on the racetrack.
+
+**The pancake's ramp at 120 022 unknowns**, as it is: 129 steps, 212 Newton iterations, 3583 GMRES, 2
+factorisations, 13 122 s, 42.6 GB. Its four partners (the lazy rule, and the three settings of the guard against
+dead rows in the point kernel's ACA) had written no log by 2026-12-30 midday, sixteen hours after they were
+submitted; those two questions stay open at that size.
+
+**`Model3D.net_start` at production size was not measured.** The two runs submitted for it were badly posed (a
+voltage source of 0.13 V switched onto the coil at t = 0: 0.018 s of model time in three hours, 99 Newton iterations
+a step). The option stays off; the measurement needs a ramped source.
+
