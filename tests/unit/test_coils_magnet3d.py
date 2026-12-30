@@ -69,11 +69,11 @@ def test_supplies_and_the_currents_into_the_terminals():
         series.model(images=[])
 
 
-def test_windings_round_a_yoke_in_an_applied_field_and_what_a_yoke_refuses():
+def test_windings_round_a_yoke_in_an_applied_field_and_with_a_transport_current():
     """Two pancakes without terminals round an iron ball, in a field across their axis that rises (a field along it is in the plane of every turn): the run of the
     magnet's model is the run of the model by hand with an iron of the same mesh (the same operations: equal), and
     the ball, which gathers the flux, raises the screening currents' moment (1.46 times that in air; asserted: 1.2).
-    With terminals or turn-to-turn contacts a yoke is refused: the 3D iron couples to the stream function only."""
+    Windings with terminals or turn-to-turn contacts take a yoke as well (0.122.51; refused before)."""
     ball = lambda: Iron3D(*delaunay_ball(0.01, n_shells=3), BHCurve.linear(500.0))
     a, b = pancake(terminals=()), pancake(z0=6e-3, terminals=())
     mag = Magnet([a, b], iron=ball())
@@ -87,9 +87,16 @@ def test_windings_round_a_yoke_in_an_applied_field_and_what_a_yoke_refuses():
     assert out["Q"] == ref["Q"] and out["Wiron"] == ref["Wiron"]
     air = run(Magnet([a, b]).model())
     assert air["Q"] > 0.0 and out["m"][0] / air["m"][0] > 1.2
-    for w in (pancake(), pancake(terminals=(), contact=RHO)):
-        with pytest.raises(NotSupported, match="need the iron's vector potential"):
-            Magnet(w, iron=ball()).model()
+    # with terminals and turn-to-turn contacts a yoke is taken since 0.122.51: on a ramp of the current the ball
+    # raises the voltage (insulated turns: by 5.2 %, measured; turns in contact, which the current crosses: 0.4 %)
+    cur = lambda t: np.array([10.0 * min(t / 1e-3, 1.0)])
+    for kw, gain in ((dict(), 1.04), (dict(contact=RHO), 1.002)):
+        v = []
+        for fe in (None, ball()):
+            mw = Magnet(pancake(**kw), iron=fe).model()
+            r = mw.run(None, 0.5e-3, record=[0.5e-3], dt_max=1e-4, electrode_currents=cur, scheme="euler")[-1]
+            v.append(r["electrode_potential"]["coil: in"])
+        assert mw.npsi > 0 and mw.iron is not None and r["iron"].converged and gain < v[1] / v[0] < 1.08
 
 
 def test_two_windings_in_a_network_are_a_transformer():

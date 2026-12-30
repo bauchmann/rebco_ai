@@ -159,9 +159,11 @@ def _field_ops(X, V, nrm, area, node, nbn, Q, eps):
 
 
 @nb.njit(parallel=True, cache=True)
-def _dipole_A(X, C, mom):
-    """Vector potential (T m) at the points X of point dipoles with moments mom (A m^2) at C:
-    A = mu0 / (4 pi) sum m x (x - c) / |x - c|^3."""
+def _tet_A(X, C, mom, F, Mn, reach2):
+    """Vector potential (T m) at the points X of tetrahedra with a uniform magnetisation: beyond the reach of a
+    tetrahedron (reach2 (m,): squared distance from its centroid C) the dipole of its moment mom, within it the
+    exact one, mu0 / (4 pi) sum over its four faces of (M x n) int dS / |x - y| (the magnetisation's surface
+    current on the faces F (m, 4, 3, 3); Mn (m, 4, 3) is M x n)."""
     n, m = len(X), len(C)
     out = np.zeros((n, 3))
     for i in nb.prange(n):
@@ -169,10 +171,17 @@ def _dipole_A(X, C, mom):
         for j in range(m):
             rx, ry, rz = X[i, 0] - C[j, 0], X[i, 1] - C[j, 1], X[i, 2] - C[j, 2]
             R2 = rx * rx + ry * ry + rz * rz
-            w = 1.0 / (R2 * np.sqrt(R2))
-            ax += (mom[j, 1] * rz - mom[j, 2] * ry) * w
-            ay += (mom[j, 2] * rx - mom[j, 0] * rz) * w
-            az += (mom[j, 0] * ry - mom[j, 1] * rx) * w
+            if R2 > reach2[j]:
+                w = 1.0 / (R2 * np.sqrt(R2))
+                ax += (mom[j, 1] * rz - mom[j, 2] * ry) * w
+                ay += (mom[j, 2] * rx - mom[j, 0] * rz) * w
+                az += (mom[j, 0] * ry - mom[j, 1] * rx) * w
+            else:
+                for k in range(4):
+                    s_ = _tri_pot(X[i, 0], X[i, 1], X[i, 2], F[j, k])
+                    ax += Mn[j, k, 0] * s_
+                    ay += Mn[j, k, 1] * s_
+                    az += Mn[j, k, 2] * s_
         out[i, 0], out[i, 1], out[i, 2] = 1e-7 * ax, 1e-7 * ay, 1e-7 * az
     return out
 
@@ -1053,17 +1062,39 @@ class Iron3D:
         magnetisation (in a magnet it includes the remanence)."""
         return self.B_iron(state) / MU0 - self.H_iron(state)
 
-    def vector_potential_at(self, state, X):
-        """A (n, 3) in T m of the iron's reaction at points X in the air, from its magnetisation: one dipole
-        per tetrahedron at its centroid. For points further from the iron than its elements are large (the
-        edges of sheets, whose line integral of A is the iron's flux through a hole): closer, a tetrahedron
-        is not a point."""
+    def vector_potential_at(self, state, X, near=None):
+        """A (n, 3) in T m of the iron's reaction at points X in the air, from its magnetisation, which is
+        uniform in a tetrahedron (Coulomb gauge). A tetrahedron further from a point than ``near`` times its
+        longest edge is the dipole of its moment at its centroid; a nearer one is taken exactly, as the
+        surface current M x n on its four faces. near: None for ``self.A_near`` (4: within 1e-3 of all
+        tetrahedra taken exactly, measured in ``tests/unit/test_em3d_iron_potential.py``), 0 for dipoles
+        everywhere (what this was before 0.122.51: right for the edges of sheets far from the iron, 1 to 4 %
+        off at half an element from it and 7 to 16 % at 0.15 of one).
+
+        This is the potential of the MAGNETISATION, M = B / mu0 - H per tetrahedron, not of the boundary
+        elements that ``field_at`` uses: its circulation differs from the flux of that field by the
+        discretisation of the iron (2 to 13 % on the blocks of the tests, falling with the element size)."""
         X = np.ascontiguousarray(X, float).reshape(-1, 3)
-        cen, mom = self.p[self.tet].mean(axis=1), self.magnetisation(state) * self.vol[:, None]
+        near = self.A_near if near is None else float(near)
+        M = self.magnetisation(state)
+        mom = M * self.vol[:, None]
         out = np.zeros_like(X)
         for R, t_, sg in self.images:  # the magnetisation of the image: M(g x) = s R M(x), as H
-            out += _dipole_A(X, np.ascontiguousarray(cen @ R.T + t_), np.ascontiguousarray(sg * (mom @ R.T)))
+            P = self.p @ R.T + t_
+            V = P[self.tet]  # (m, 4, 3)
+            Mi = sg * (M @ R.T)
+            edge = np.linalg.norm(V[:, self._TET_EDGES[:, 0]] - V[:, self._TET_EDGES[:, 1]], axis=2).max(axis=1)
+            F = np.ascontiguousarray(V[:, self._TET_FACES])  # (m, 4, 3, 3): the face k is opposite the vertex k
+            nrm = np.cross(F[:, :, 1] - F[:, :, 0], F[:, :, 2] - F[:, :, 0])
+            nrm /= np.linalg.norm(nrm, axis=2)[:, :, None]
+            nrm *= np.where(np.einsum("mkc,mkc->mk", nrm, V - F[:, :, 0]) > 0.0, -1.0, 1.0)[:, :, None]  # outwards: away from the opposite vertex
+            out += _tet_A(X, np.ascontiguousarray(V.mean(axis=1)), np.ascontiguousarray(sg * (mom @ R.T)), F,
+                          np.ascontiguousarray(np.cross(Mi[:, None, :], nrm)), (near * edge) ** 2)  # fmt: skip
         return out
+
+    _TET_FACES = np.array([[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]])
+    _TET_EDGES = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])
+    A_near = 4.0
 
     def H_iron(self, state):
         """H (m, 3) in A/m per tetrahedron."""

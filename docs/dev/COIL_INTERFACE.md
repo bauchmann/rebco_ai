@@ -155,10 +155,10 @@ and tested difference).
    and round strands in one magnet (one as the other's applied field); two coils with turn-to-turn contacts.
    **A magnet of 3D windings is built, its yoke in part** (the same release): `Magnet(windings, iron=, images=,
    circuit=)` is `coils.magnet3d.Magnet3D`, one `Model3D` of the windings with their contacts and terminals, the
-   supplies' currents through the terminals or a network on them. **Open, and a formulation step:** `Model3D(iron=)`
-   refuses contacts, electrodes and a volume conductor ("their equations need the iron's vector potential, which the
-   scalar-potential formulation does not give"), so a yoke round a winding that carries a transport current does
-   not exist in 3D. A yoke round windings without terminals (screening currents in an applied field) works.
+   supplies' currents through the terminals or a network on them. **Built in 0.122.51** (owner: "Build it"): `Model3D(iron=)`
+   takes contacts and electrodes, their rows with the vector potential of the iron's magnetisation, so a yoke round a
+   winding that carries a transport current exists in 3D (accuracy: KNOWN_ISSUES 0.122.51). A volume conductor with
+   iron is still refused.
    **Tapes and round strands in one magnet are built one way** (the same release): `Magnet.model(sources=)` is the
    tape coils' `Model2D` with the strand coils as its applied field (`coils.coil.LineSources`: the potential for the
    equations and the yoke, the flux density for Kc(B)). The reverse, the tapes' field in the strand model, needs an

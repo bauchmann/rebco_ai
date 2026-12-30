@@ -1269,3 +1269,50 @@ times stepped to, so the step that ended there was heated at full power for its 
 step from it (`after=True`, which the trapezoid book `E_heaters` takes). Heaters fired at the start of a run are
 unchanged, source and book. It is the fourth of this night's faults with one root: a quantity that jumps at a time
 the run lands on, taken on the wrong side of the jump.
+
+
+### 0.122.51: the iron's vector potential in the rows of contacts and electrodes
+
+The sheets' equations are int tau . (dA/dt + E + grad V) = 0 for every test current tau. For the closed ones,
+tau = grad T x n, the iron's part of int tau . A is its flux, int T B . n less a line integral of A on the boundary
+where T is not zero (0.50), and B is the boundary elements'. Contacts and electrodes add tau = grad psi, which has
+no such form, and iron was refused with them "because the scalar-potential formulation does not give the vector
+potential". It gives one: that of the magnetisation, M = B / mu0 - H per tetrahedron, which the boundary term used
+all along. The psi rows now take int grad psi . A by a 3-point rule on the triangles.
+
+**Two representations in one system.** On a sheet the closed test currents and the gradients are the two parts of
+a Helmholtz decomposition, so taking A from the boundary elements in the first and from the magnetisation in the
+second is one effective potential, whose normal curl is the boundary elements' B. The magnetisation's error (below)
+therefore does not reach the flux that drives screening currents; it is in the gradient part, which is the iron's
+share of the voltage along an open conductor, and in the boundary term of terminals and holes as before.
+
+**The magnetisation's potential is the cruder one**, measured on a saturating block (circulation of A round a
+3 mm square against the flux of the boundary elements' B through it):
+
+| tetrahedra | 0.4 mm from the block | 2 mm | 6 mm | the flux itself |
+|---|---|---|---|---|
+| 432 | +12.9 % | +8.9 % | +4.4 % | 1.1043e-8 Wb |
+| 3456 | +3.8 % | +2.9 % | +1.5 % | 1.0868e-8 |
+| 11 664 | +2.2 % | +1.4 % | +0.7 % | 1.0723e-8 |
+
+M = (mu_r - 1) H multiplies the iron's small, first-order H by mu_r. A potential consistent with the boundary
+elements exists and is not built: the reaction field outside the iron as a double layer alone (a magnetic shell,
+whose potential is that of the surface current n x grad tau on the boundary triangles), with tau from one more
+solve of the double-layer operator per iron state. It would also be cheaper to evaluate (boundary triangles, not
+tetrahedra). Proposed to the owner, not decided.
+
+**Near tetrahedra exactly.** A uniformly magnetised tetrahedron is the surface current M x n on its four faces,
+A = mu0 / (4 pi) sum (M x n) int dS / |x - y| with the exact triangle potential. Against all taken exactly, under a
+block with 1 mm cells:
+
+| distance | dipoles alone | exact within 2 edges | 4 (default) | 6 |
+|---|---|---|---|---|
+| 0.15 mm | 6.7e-2 | 1.6e-3 | 6.1e-4 | 1.1e-4 |
+| 0.5 mm | 1.1e-2 | 1.5e-3 | 5.7e-4 | 1.1e-4 |
+| 2 mm | 3.2e-3 | 1.8e-3 | 7.5e-4 | 1.9e-4 |
+
+**Against an independent feed.** An ohmic strip (4 x 40 mm) under a block, ramped to 72 A in 50 ms: through a
+terminal (closed current, flux and boundary term) and through two electrodes (grad psi, the new rows). Inductive
+voltage at the end of the ramp 40.6 uV in air in both; the iron adds 12.8 uV through the electrodes and 12.9 uV
+through the terminal (1.1 %); the work of the iron's field -2.305e-5 J against -2.329e-5 J.
+

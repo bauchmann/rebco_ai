@@ -2090,3 +2090,9 @@ without it 50.4 in 39 s and 34.9 in 36 s.
 
 **0.122.50** (the heaters' convention at their firing time). No solve changes, so no run time does.
 
+**0.122.51** (3D iron with contacts and electrodes). New capability, no old code to compare with. The iron's
+vector potential with near tetrahedra exact: 20 000 points under 432 tetrahedra 0.29 s against 0.003 s with dipoles
+alone (laptop, on battery), once per pass of the iron iteration. A strip of 517 unknowns with electrodes under a
+block of 432 tetrahedra, 20 steps: 1.9 s with its twin through a terminal, both models; 0.1 s without iron.
+Models with iron and holes or terminals pay the exact part on their boundary edges' midpoints only.
+

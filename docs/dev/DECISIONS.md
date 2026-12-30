@@ -1491,3 +1491,21 @@ So a coil stays what carries one current, and what joins coils is the magnet:
 Not part of this decision and not built: a magnet of 3D windings with `Iron3D`; tapes and round strands in one
 magnet; a magnet of two coils that each have turn-to-turn contacts.
 
+## D77 (2026-12-30): 3D iron takes windings with a transport current; tapes and strands stay coupled one way
+
+Two questions of the coil interface, asked after 0.122.50.
+
+1. 3D iron round a winding that carries a transport current: add the iron's vector potential on the sheets, or leave
+   3D iron to windings in an applied field and to source coils. Owner: "Build it". Built in 0.122.51 with the
+   potential of the iron's magnetisation.
+2. Should the strand model take an applied field from tapes, or is one coupled Newton system of both wanted. Owner:
+   "that's two distinct use cases: if tapes take a strand-field one-way, it is, because an applied field is easy to
+   construct by strands, and in the case of an applied field, the coupling is one-way. but if there is a true hybrid
+   strand/tape magnet configuration, then the coupling has to be one coupled Newton system. I don't think that we
+   need an applied field from tapes, strands are more useful, so also the applied field for strands would be
+   constructed by strands."
+
+So: the one-way coupling stays as it is (tapes in the field of strands); no applied field from tapes on the strand
+model is built; an applied field for strands is made of strands; a hybrid magnet in which both conductors matter to
+each other is one Newton system, to be built when such a magnet is studied.
+

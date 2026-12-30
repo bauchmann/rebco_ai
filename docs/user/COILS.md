@@ -242,9 +242,10 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
   current, a grounded one lets it out, and further terminals are taps at no current.
 - **A network**: `Magnet(dict(primary=a, secondary=b), circuit=Network([...]))` with `circuits.Winding` branches named
   as the coils, and `model.run(None, ..., network=magnet.network(model))`.
-- **A yoke** is an `em3d.iron.Iron3D`, with `images=` the model's and the yoke's symmetry. It is refused round windings
-  with terminals or turn-to-turn contacts: the 3D iron reaches the sheets through their stream function only. What
-  works with a yoke is windings without either, in an applied field.
+- **A yoke** is an `em3d.iron.Iron3D`, with `images=` the model's and the yoke's symmetry. Windings with terminals or
+  turn-to-turn contacts take it since 0.122.51. The iron's part of their voltage comes from its magnetisation and
+  is cruder than its flux through screening currents (2 to 13 % of the iron's part on coarse iron meshes): refine
+  the iron and compare before quoting it (KNOWN_ISSUES 0.122.51).
 - `magnet.heat(model, T0, between=)` as `Winding.heat`; `magnet.regions_of`, `coil_of_tri`, `path_of_tri`, `s_tri` say
   what every triangle is.
 
@@ -257,9 +258,10 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 
 ## What is not built
 
-- 3D iron round a winding that carries a transport current (terminals or turn-to-turn contacts): it needs the
-  iron's vector potential. The strand model in the field of tapes (tapes and round strands in one magnet are coupled
-  one way, the tapes seeing the strands). A joint between two windings of a magnet.
+- A true hybrid magnet of tapes and round strands as one coupled Newton system: the two are coupled one way, the
+  tapes seeing the strands' field (DECISIONS D77). A joint between two windings of a magnet. 3D iron with a volume
+  conductor. (3D iron round windings with terminals or turn-to-turn contacts is built since 0.122.51; KNOWN_ISSUES
+  says how accurate the iron's part of their voltage is.)
 - A cable whose tapes change places (Roebel, T2, helical) carried along a winding's path; a stack is.
 - Further paths: a straight cable, a cable on a spline, flared ends, cos-theta and canted cos-theta ends. A path is
   an object with `sheet()`, `pitch`, `turns` and `section()`, so each is an addition beside the two that exist.

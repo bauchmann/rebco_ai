@@ -4,6 +4,36 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.51 (3D iron beside sheets with electrodes or turn-to-turn contacts)
+
+- **New: `Model3D(iron=)` takes contacts and electrodes**, and `coils.Magnet(windings, iron=)` windings with
+  terminals or turn-to-turn contacts. Both were refused, with the reason that the scalar-potential formulation of
+  the iron gives no vector potential. It does: the potential of its magnetisation, which the flux through holes
+  has used since the iron was coupled. The part grad psi of a sheet's current, which contacts and electrodes add
+  and which is not closed, now takes int grad psi . A with it.
+- **How accurate: the iron's part of a voltage along an open conductor is cruder than its flux through closed
+  currents.** The two come from two representations of the same discrete iron: the flux that drives screening
+  currents from the boundary elements (as before), the potential from the magnetisation per tetrahedron,
+  M = (mu_r - 1) H, in which the small first-order H of the iron is multiplied by mu_r. Measured on a saturating
+  block: the circulation of A round a 3 mm square 0.4 mm from the block is 12.9 % above the flux of B through it
+  with 432 tetrahedra, 3.8 % with 3456, 2.2 % with 11 664 (2 mm away: 8.9, 2.9, 1.4 %). So the iron's addition to
+  an inductive voltage carries an error of that size on a coarse iron mesh. **Refine the iron and compare** before
+  quoting it. A strip under a block, fed once through a terminal and once through electrodes: the iron adds 31 %
+  to the ramp's inductive voltage, the same in both to 1.1 % of the addition.
+- **The iron's vector potential is exact near the iron** (`Iron3D.vector_potential_at(state, X, near=)`): a
+  tetrahedron within 4 of its longest edges of a point is the surface current M x n on its faces, a further one
+  the dipole of its moment (1e-3 of all taken exactly). Before, every tetrahedron was a dipole: 1 to 4 % off
+  half an element from the iron, 7 to 16 % at 0.15 of one. This also moves the flux through holes and terminals
+  of existing models with iron close to an edge; no test value moved.
+- **Cost:** the exact part is about 100 times a dipole per pair (20 000 points under 432 tetrahedra: 0.29 s
+  against 0.003 s on the laptop), once per pass of the iron iteration, on three points of every triangle that
+  carries psi.
+- **Not run:** contacts or electrodes with iron and images (mirror, sector); with iron and a network on the
+  electrodes; at production size. **Still refused:** iron with a volume conductor.
+- **Tapes and strands in one magnet stay coupled one way** (DECISIONS D77): the tapes see the strands' field. An
+  applied field on the strand model, when wanted, is made of strands, not of tapes; a true hybrid magnet needs
+  one coupled Newton system of both, which is not built.
+
 ## 0.122.50 (quench heaters of the strand quench models heated the coil before they fired)
 
 - **Fixed: a quench heater delivered one step of full power too much**, in `StrandQuench` and the models built on
@@ -4145,16 +4175,16 @@ Found by the first work package of `rebco_cable` (its `docs/TOOLKIT_REQUESTS.md`
   terminal, an open end) links flux through the hole as well: without it a ring round an iron sphere LOST
   inductance and the two mutual inductances of a pair of rings disagreed. The boundary term is now there,
   with the iron's vector potential from the dipole moments of its tetrahedra: the ring gains 26 %, the mutual
-  inductances agree to 0.4 %, and the gain is within 1.6 to 3.4 % of the multipole series. **That vector
-  potential is a point-dipole sum**: for a hole's edge closer to the iron than about one tetrahedron size it
-  is inaccurate. Keep the iron's mesh as fine as the gap there.
+  inductances agree to 0.4 %, and the gain is within 1.6 to 3.4 % of the multipole series. That vector
+  potential was a point-dipole sum until 0.122.51, inaccurate closer to the iron than about one tetrahedron
+  size; near tetrahedra are exact now (the 0.122.51 entry at the top says what is still crude in it).
 - **A source coil in a network sees the iron**: the iron's flux through the coil enters the coil's voltage
   (`Model3D.iron_flux_sources`: the moments of the iron's tetrahedra against the coil's field, by
   reciprocity). A coil round a sphere of mu_r 1000 charges through a resistor with L1 + dL, every step to
   1e-6; dL within 3 % of the series. The coil's field is taken at the centroids of the tetrahedra: a coil
   closer to the iron than a tetrahedron size is inaccurate.
-- **Not with contacts, electrodes or a volume conductor**: their equations need the iron's vector potential
-  over the whole conductor, not its flux through loops. `Model3D` raises `NotImplementedError`.
+- **With contacts and electrodes since 0.122.51** (see that entry at the top). **Not with a volume conductor**:
+  `Model3D` raises `NotImplementedError`.
 - **No cut.** The air's reduced potential is single valued only if no closed path inside the iron encloses a
   net current. A dipole yoke round a coil with its return conductor is fine; a yoke round a solenoid, or a
   closed ring of iron threaded by a current, is not, and nothing checks it.

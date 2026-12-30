@@ -491,9 +491,9 @@ class Model3D:
         self._B_iron = None  # the iron's field at the triangles' centroids (T), for Kc(B)
         self.iron_state = None  # the iron's state at the last accepted time of a run
         if iron is not None:
-            if self.npsi or self.nV or volume is not None:
-                raise NotImplementedError("iron with contacts, electrodes or a volume conductor: their equations need the iron's vector potential, "
-                                          "which the scalar-potential formulation does not give")  # fmt: skip
+            if volume is not None:
+                raise NotImplementedError("iron with a volume conductor: the iron's vector potential in the volume's equations and the volume's "
+                                          "field at the iron are not built")  # fmt: skip
             self._iron_op = iron.field_operator(mesh.cent, method="auto")  # a tree where the dense one would exceed 8 GB (0.85.0)
             # the sources' field per ampere at the iron's tetrahedra: the iron's flux through a source coil is
             # sum (moment of a tetrahedron) . (that field), by reciprocity
@@ -504,6 +504,16 @@ class Model3D:
             has = np.asarray(abs(self.Q).sum(axis=1)).ravel() > 0
             keep = has[ea] | has[eb]
             self._iron_edges = (ea[keep], eb[keep], 0.5 * (mesh.p[ea[keep]] + mesh.p[eb[keep]]), mesh.p[eb[keep]] - mesh.p[ea[keep]]) if keep.any() else None
+            # contacts and electrodes (0.122.51): the part grad psi of the current is not closed, so its rows take
+            # int grad psi . A with the iron's vector potential itself, by a 3-point rule on the triangles that
+            # carry psi (``Iron3D.vector_potential_at``: exact near the iron)
+            self._iron_psi = None
+            if self.npsi:
+                Gp = [(mesh.Gc[c] @ self.Ppsi).tocsr() for c in range(3)]
+                on = np.nonzero(sum(np.asarray(abs(G_).sum(axis=1)).ravel() for G_ in Gp) > 0)[0]
+                v = [mesh.p[mesh.t[on, k]] for k in range(3)]
+                pts = np.concatenate([(4.0 * v[k] + v[(k + 1) % 3] + v[(k + 2) % 3]) / 6.0 for k in range(3)])
+                self._iron_psi = (on, pts, [(G_[on].T.tocsr() @ sp.diags(mesh.area[on] / 3.0)).tocsr() for G_ in Gp])
         self.Gg_rows = np.repeat(np.arange(mesh.Ne), 3)
         self.kc = np.ones(mesh.Ne)
         self.aux = np.zeros(mesh.Ne)
@@ -892,7 +902,14 @@ class Model3D:
         sheet on its left). The first part is the flux through the sheet's own surface, from B at the
         centroids. The second vanishes where T is zero on the boundary (a rim) and is what a hole, a terminal
         or an open end adds: for a hole it is the flux THROUGH THE HOLE. Without it (the research code's
-        coupling had the first part only) a current round a hole does not see the iron inside it."""
+        coupling had the first part only) a current round a hole does not see the iron inside it.
+
+        With contacts or electrodes the current has the part grad psi as well, which is not closed: its rows take
+        int grad psi . A with the iron's vector potential on the triangles (0.122.51; before, iron was refused
+        with them). The two parts do not use the same representation of the iron: B is the boundary elements',
+        A the magnetisation's, and they differ by the discretisation of the iron (2 to 13 % of the iron's flux on
+        the meshes of the tests, falling with the element size). The flux that drives closed currents is the
+        boundary elements'; the iron's part of the voltage along an open conductor is the magnetisation's."""
         m = self.mesh
         Bi = self.iron.field_from(self._iron_op, state)
         nodal = np.bincount(m.t.ravel(), weights=np.repeat(np.einsum("ek,ek->e", Bi, m.n) * m.area / 3.0, 3), minlength=m.N)
@@ -900,7 +917,12 @@ class Model3D:
             ea, eb, mid, dl = self._iron_edges
             w = -0.5 * np.einsum("ek,ek->e", self.iron.vector_potential_at(state, mid), dl)
             nodal = nodal + np.bincount(ea, weights=w, minlength=m.N) + np.bincount(eb, weights=w, minlength=m.N)
-        return self.QT @ nodal, Bi
+        out = self.QT @ nodal
+        if self._iron_psi is not None:
+            on, pts, GT = self._iron_psi
+            A = self.iron.vector_potential_at(state, pts).reshape(3, len(on), 3).sum(axis=0)
+            out = out + sum(GT[c] @ A[:, c] for c in range(3))
+        return out, Bi
 
     def iron_flux_sources(self, state):
         """The flux of the iron's field linked with each source coil (ns,), in Wb: the moments of the iron's

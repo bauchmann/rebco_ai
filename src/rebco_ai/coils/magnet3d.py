@@ -13,9 +13,10 @@ __all__ = ["Magnet3D"]
 
 class Magnet3D:
     """coils: one ``coils.Winding``, a list of them or {name: winding}; a list is named "coil1", "coil2", ...
-    iron: an ``em3d.iron.Iron3D`` (the yoke as it is given to ``Model3D(iron=)``), None for none. NOT with windings that
-        have terminals or turn-to-turn contacts: ``Model3D`` couples iron to the stream function only, so a yoke
-        round a winding that carries a transport current is refused (``model()`` says why).
+    iron: an ``em3d.iron.Iron3D`` (the yoke as it is given to ``Model3D(iron=)``), None for none. Windings with
+        terminals or turn-to-turn contacts take it too (0.122.51): the iron's part of their voltage is that of its
+        magnetisation's vector potential, a few per cent less accurate than its flux through closed currents
+        (``Model3D.iron_flux``).
     images: the model's images, [(R, t, s)] of ``linalg.hmat_point`` (mirror planes, sectors); the windings are then
         the fundamental domain, and a yoke brings the same images itself.
     circuit: how the coils are supplied, as in 2D (D76).
@@ -88,11 +89,6 @@ class Magnet3D:
             raise ValueError("the yoke and the images are the magnet's: Magnet(windings, iron=..., images=...)")
         con = self._contacts + list(kw.pop("contacts", None) or [])
         el = self._electrodes + list(kw.pop("electrodes", None) or [])
-        if self.iron is not None and (con or el):
-            raise NotSupported("a yoke round windings with terminals or turn-to-turn contacts: Model3D's iron gives the sheets its flux through their "
-                               "stream function only; the terminals' and contacts' equations need the iron's vector potential, which its "
-                               "scalar-potential formulation does not give. Built: a yoke round windings without either (screening currents "
-                               "in an applied field), and windings with terminals without a yoke")  # fmt: skip
         return Model3D(self.mesh, dict(self._laws), contacts=con or None, electrodes=el or None, iron=self.iron, images=self.images, **kw)
 
     def currents(self, current):
