@@ -88,7 +88,8 @@ def test_the_straight_part_is_the_2d_block(turns, phi0, alpha0):
     """The owner's requirement: the cross-section of the straight part is the 2D cos-theta block with the same 2D
     parameters, one to one. With ``cos_theta_block_end`` every bare corner of every turn, at z = 0 and at the start
     of the end, is the 2D block's (0.0 m; the bound is rounding). And the end is still ROXIE's: from its third
-    station on it is ``cos_theta_end`` with the phi and alpha of the block's last turn, point for point."""
+    station on it is ``cos_theta_end`` with the phi and alpha of the block's last turn, point for point (to 7e-13 m;
+    1e-11 asked)."""
     R, straight = 0.028, 0.1
     block = cos_theta_block(CABLE, turns, R, np.radians(phi0), np.radians(alpha0))
     e = cos_theta_block_end(block, R, np.radians(80.0), 0.06, n=12)
@@ -101,7 +102,9 @@ def test_the_straight_part_is_the_2d_block(turns, phi0, alpha0):
     k = e.info
     assert (k["phi_rad"], k["alpha_rad"]) == pytest.approx((phi, alpha), abs=1e-14)
     own = cos_theta_end(turns, R, phi, alpha, np.radians(80.0), 0.06, k["cable"], n=12, insulation=k["insulation"])
-    np.testing.assert_allclose(e.corners[:, 1:], own.corners[:, 1:], rtol=0.0, atol=1e-15)
+    # the two ends start from angles that agree to 1e-14 rad only (derived twice, in the package and in this file), and
+    # ROXIE's bisection and quadrature carry that to the corners: 0.0 m on ARM, 7.0e-13 m on the pipeline's x86_64
+    np.testing.assert_allclose(e.corners[:, 1:], own.corners[:, 1:], rtol=0.0, atol=1e-11)
 
 
 def test_why_roxie_replaces_the_first_section():

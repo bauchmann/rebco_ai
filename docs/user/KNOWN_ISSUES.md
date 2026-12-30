@@ -6,6 +6,10 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## 0.122.58 (canted windings in general; Bezier ends, uni-layer and serpentine coils on a cylinder)
 
+- **`v0.122.57` is not tagged: its pipeline failed**, on a test of 0.122.56, not on its own code. The cos-theta end
+  built from a 2D block was compared with the end built from that block's angles to 1e-15 m; the two derive the
+  angles separately, they agree to 1e-14 rad, and on the pipeline's x86_64 the corners then differ by 7.0e-13 m (0.0
+  on ARM, and 0.122.56's own pipeline had passed). The bound is 1e-11 m now. What 0.122.57 added is in this release.
 - **New: `coils.CCT`, `perpendicular_radius`** (COILS): any normal and skew multipoles, geometry that varies along
   the axis, the lays edge, flat and strip, relief at the apex, and the cone former for tapes with order >= 2.
   `CantedCosTheta` stays as it is (one multipole, constant geometry, closed forms).
