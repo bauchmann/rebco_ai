@@ -1530,8 +1530,13 @@ It has one, `StrandDynamics(source=)`, a function of the time. What was missing 
 Owner, after 0.122.52 documented that a yoke in the strand model's loop does not see an applied field: "refuse
 applied fields in presence of a yoke".
 
-Built in 0.122.53 where the yoke does not see the field or the combination had never run: the strand model with a
-source and a yoke, and the boundary fields of 0.122.52 with iron in the 2D and the 3D model. Not changed, and put to
-the owner: a uniform field, a field table and source coils with iron in `Model2D` and `Model3D`, where the iron is
-magnetised by the applied field and the cases are tested.
+First built as refusals (the strand model with a source and a yoke; the boundary fields of 0.122.52 with iron).
+Asked whether the refusal was a mistake and the yoke's response should be implemented instead, the session answered
+that the response is the better answer and a small build: the tape models already let the iron answer an applied
+field, with the convention that an applied field is the field of sources outside, without this yoke. Owner: "yes,
+build it and lift the refusal with tests".
 
+So, in 0.122.53: the strand model's yoke answers an applied field given as a field object; a boundary field with
+iron is allowed in the 2D and 3D models and tested; only a source given as a plain function of the time stays
+refused with a yoke, because it has no values at the iron. A uniform field, a table and source coils with iron in
+the tape models are unchanged.

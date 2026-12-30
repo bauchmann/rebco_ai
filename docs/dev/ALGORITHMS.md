@@ -1352,12 +1352,30 @@ segments (the prototype with the midpoint value as the mean of the corners' and 
 subtend (2D), summed in the same loop as the potential: a point outside is refused.
 
 
-### 0.122.53: no applied field beside a yoke that does not see it
+### 0.122.53: the strand model's yoke answers an applied field
 
-`em2d.strands.IronCoupling` eliminates the yoke: it is magnetised by the transport current, the strands' moments and
-the interstrand currents, and by nothing else. A prescribed field (`source=`) entered the strands' equations beside
-it and never reached the yoke, which is wrong by the yoke's whole answer to that field. The combination is refused
-(D79) rather than built: a field that is prescribed inside a yoke is either the field without the yoke, which the
-yoke would have to answer, or the field with it, which it must not answer again, and the model cannot tell. The
-boundary fields of 0.122.52 are refused with iron for the same reason.
+`em2d.strands.IronCoupling` eliminates the yoke: its own Newton solve for the potential that the transport current,
+the strands' moments and the interstrand currents make at the iron's collocation points. A prescribed field
+(`source=`) entered the strands' equations beside it and never reached the yoke. Its potential at those points is
+now added to the yoke's source, per time, when the source is a field object; the tangent is unchanged, because the
+applied field does not depend on the state. A source that is a function of the time has values at the strands only
+and is refused with a yoke.
 
+The convention is the tape models': an applied field is the field of sources outside, without this yoke
+(`Model2D._iron_applied`, `Model3D.iron_source`).
+
+| two strands at 30 mm in a yoke (80 to 120 mm), four lines at 50 mm, ramped and held | linear, mu_r 800 | saturating, 6 T |
+|---|---|---|
+| the yoke's share of the field at the strands | 21 % | 15 % |
+| field at the strands against the static magnet of the source wires in that yoke | 5.8e-6 | 8.5e-7 |
+| before: the field at the strands lacked | that share | that share |
+
+The reference is independent in its sources (wires as 2 mm sheets of a static `Magnet`, against lines) and shares
+the iron's solver. In the ramp the interfilament moment is -(2 tau / mu0) area dB/dt of the total field, to 3e-6.
+
+A boundary field with iron inside (0.122.52's classes) against the sources given directly, the iron answering both:
+
+| | iron's effect on the loss | boundary | loss against direct |
+|---|---|---|---|
+| 2D strip beside a saturating disc, two lines | +25 % | circle, 64 / 128 / 256 segments | -3.1e-4 / -7.7e-5 / -1.9e-5 |
+| 3D strip under a block, a loop | +20 % | sphere, 200 / 800 nodes | +2.5e-4 / +1.5e-4 |

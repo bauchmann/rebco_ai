@@ -98,7 +98,7 @@ def test_the_default_source_is_the_input_current_and_what_is_refused():
         Magnet(dict(insert=tapes(), outsert=wires(0.05))).model(ne=4)
     with pytest.raises(ValueError, match="no supplies of strands"):
         mag.model(ne=4, sources=dict(insert=lambda t: 0.0))
-    with pytest.raises(NotSupported, match="takes no applied field"):
+    with pytest.raises(NotSupported, match="one Newton system of both"):
         mag.dynamics(lambda t: 1.0)
     with pytest.raises(ValueError, match="no iron=, aext=, length="):
         mag.model(ne=4, length=1.0)

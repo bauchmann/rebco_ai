@@ -10,10 +10,17 @@ import warnings
 import numpy as np
 import pytest
 
+from rebco_ai.coils import CrossSection, Magnet, Turn
+from rebco_ai.coils.coil import LineSources
+from rebco_ai.coils.cross_section import line_field
+from rebco_ai.conductors.rutherford import copper_wire
 from rebco_ai.conductors.sheet import PowerLaw
 from rebco_ai.em2d import BoundaryField2D, Model2D, Sheet, circle_curve
+from rebco_ai.em2d.iron import BHCurve, Iron, IronMesh, disc_mesh, sector_mesh
 from rebco_ai.em2d.strands import MU0, StrandDynamics, StrandOperators
 from rebco_ai.em3d import BoundaryField3D, Model3D, box_surface, rect_mesh, sphere_surface
+from rebco_ai.em3d.iron import Iron3D
+from rebco_ai.em3d.volume import box_tets
 from rebco_ai.kernels.segments import circular_loop
 from rebco_ai.materials.critical_current import KcKim
 
@@ -147,21 +154,69 @@ def test_a_field_through_a_curve_drives_the_2d_model_and_a_strand_as_the_field_i
     assert m[1] / (np.pi * r * r) == pytest.approx(-2 * tau / MU0 * rate, rel=1.5e-3) and abs(m[0]) < 1e-12 * abs(m[1])
 
 
-def test_an_applied_field_is_refused_beside_a_yoke():
-    """DECISIONS D79. The strand model's yoke answers the strands only, so a source beside it is refused, a function
-    as much as a field object; and a boundary field is refused with iron in the 2D and the 3D model."""
-    from rebco_ai.em3d.iron import Iron3D
-    from rebco_ai.em3d.volume import box_tets
-    from rebco_ai.materials.bh import BHCurve
+STEEL = BHCurve(np.array([0.0, 0.6, 1.2, 1.5, 1.7, 1.9, 2.05, 2.2]), np.array([0.0, 100, 300, 1000, 3000, 1e4, 3e4, 1e5]), source="made up for the test: a saturating curve")
 
-    ops = StrandOperators([[0.0, 0.0]], 4e-4)
-    with pytest.raises(ValueError, match="the yoke does not see the applied field"):
-        StrandDynamics(ops, lambda t: (np.zeros((1, 2)), np.zeros(1)), tau=0.02, iron=object())
-    fe = Iron3D(*box_tets(np.linspace(-1e-3, 1e-3, 3), np.linspace(-1e-3, 1e-3, 3), np.linspace(2e-3, 4e-3, 3)), BHCurve.linear(100.0))
-    bf = BoundaryField3D(*sphere_surface((0.0, 0.0, 0.0), 0.012, 100), lambda X: np.tile([0.0, 0.0, 1.0], (len(X), 1)))
-    with pytest.raises(ValueError, match="boundary field .* with iron"):
-        Model3D(rect_mesh(np.linspace(-2e-3, 2e-3, 5), np.linspace(-4e-3, 4e-3, 7)), LAW(), sources=[bf], iron=fe)
-    b2 = BoundaryField2D(circle_curve((0.0, 0.0), 4e-3, 16), B=lambda x, y: (0.0 * x, 1.0 + 0.0 * x))
-    with pytest.raises(ValueError, match="boundary field .* with iron"):
-        Model2D([Sheet((-2e-3, 0.0), (2e-3, 0.0), LAW(), group=0, ne=8)], [dict(circuit=0, weight=1.0)], aext=b2, iron=object())
 
+def _wires(x, current):
+    wire = copper_wire("wire", 2e-3, 1e-3)
+    return CrossSection.symmetric([Turn(wire.cable, x + 1.5e-3 * k, -1e-3, np.pi / 2, 1, 1.0) for k in range(2)], {1: current}, {1: (1, 1)}, {1: wire}, (-1, 0))
+
+
+@pytest.mark.parametrize("bh, current, tol", [(BHCurve.linear(800.0), 1000.0, 2e-5), (STEEL, 2e5, 5e-6)])
+def test_the_yoke_of_the_strand_model_answers_an_applied_field(bh, current, tol):
+    """Two strands at 30 mm in a yoke, no current of their own, in the field of four line currents at 50 mm that is
+    ramped and held (DECISIONS D79). After the hold the field at the strands is the lines' plus the yoke's answer to
+    them, which the static magnet of those wires in the same yoke gives independently (wires as 2 mm sheets against
+    lines): 5.8e-6 of the field with a linear yoke, where the yoke's share is 21 %, and 8.5e-7 with a saturating one
+    at 6 T (15 %). During the ramp the strands' interfilament moment is -(2 tau / mu0) area dB/dt of that total field,
+    to 3e-6. Until 0.122.53 the yoke did not see the applied field (the strands had the lines' field alone). A source
+    given as a plain function is refused with a yoke: it has no values at the iron."""
+    mesh = sector_mesh(0.08, 0.12, np.pi, nr=4, nt=24, theta0=-0.5 * np.pi, cut=False, hold="ab")
+    outer = Magnet(_wires(0.05, current), mesh, bh)
+    xo = outer.dynamics(lambda t: 0.0).ops.xy
+    pts, cur = np.concatenate([xo, xo * [-1.0, 1.0]]), np.array([current, current, -current, -current])
+    src = LineSources(pts, cur, np.zeros(4, int), lambda t: np.array([min(t, 1.0)]))
+    inner = Magnet(_wires(0.03, 1000.0), mesh, bh)
+    sd = inner.dynamics(lambda t: 0.0, source=src, tau=0.02)
+    out = sd.run(np.linspace(0.0, 1.5, 31))
+    xy = sd.ops.xy
+    bx, by = outer.reaction(xy)
+    lf = line_field(xy, pts, cur)
+    ref = np.column_stack([lf[0] + bx, lf[1] + by])
+    assert np.hypot(bx, by).max() > 0.1 * np.abs(ref).max()  # the yoke's answer is a real share of the field
+    assert np.abs(out[-1]["B"] - ref).max() < tol * np.abs(ref).max()
+    if current == 1000.0:  # the linear yoke: the field rises linearly in the ramp
+        np.testing.assert_allclose(out[10]["m_if"][:, 1], -2 * 0.02 / MU0 * ref[:, 1] * sd.area, rtol=1e-5)
+    with pytest.raises(ValueError, match="values at the strands only"):
+        inner.dynamics(lambda t: 0.0, source=lambda t: (np.zeros((len(xy), 2)), np.zeros(len(xy))), tau=0.02)
+
+
+def test_a_boundary_round_iron_is_the_fields_sources_with_that_iron():
+    """The boundary's field is the field WITHOUT the model's iron, which answers it as it answers any source.
+    2D: a strip beside a saturating iron disc (which raises the strip's loss by 25 %) in the field of two line
+    currents, given directly and through a circle of 128 segments round strip and disc: loss -7.7e-5, state 4.1e-5
+    (64 segments: -3.1e-4; 256: -1.9e-5). 3D: a strip under an iron block (+20 % loss) in a loop's field, directly
+    and through a sphere of 800 nodes: loss +1.5e-4, state 1.2e-4."""
+    pts, cur = np.array([[0.06, 0.01], [-0.05, -0.02]]), np.array([4000.0, -4000.0])
+    lines, unit = LineSources(pts, cur, np.zeros(2, int), lambda t: np.array([t])), LineSources(pts, cur, np.zeros(2, int), lambda t: np.array([1.0]))
+    strip = lambda **kw: Model2D([Sheet((-2e-3, 0.0), (2e-3, 0.0), LAW(), group=0, ne=40)], [dict(circuit=0, weight=1.0)], **kw)
+
+    def disc():
+        dm = disc_mesh(3e-3, nr=3, nt=12)
+        return Iron(IronMesh(dm.p + [0.0, 5e-3], dm.tri, dm.iface, dm.dir_nodes), STEEL)
+
+    kw = dict(record=[1.0], dt_max=0.05, dt_plateau=(0.05, 1.0))
+    zero = lambda t: np.array([0.0])
+    a, air = strip(aext=lines, iron=disc()).run(zero, 1.0, **kw)[-1], strip(aext=lines).run(zero, 1.0, **kw)[-1]
+    bf = BoundaryField2D(circle_curve((0.0, 2e-3), 0.02, 128), B=lambda x, y: unit.B(0.0, x, y), scale=lambda t: t)
+    b = strip(aext=bf, iron=disc()).run(zero, 1.0, **kw)[-1]
+    assert a["Qtr"] > 1.2 * air["Qtr"] and b["Qtr"] == pytest.approx(a["Qtr"], rel=3e-4) and np.abs(b["x"] - a["x"]).max() < 2e-4 * np.abs(a["x"]).max()
+    mesh = lambda: rect_mesh(np.linspace(-2e-3, 2e-3, 9), np.linspace(-4e-3, 4e-3, 13))
+    fe = lambda: Iron3D(*box_tets(np.linspace(-3e-3, 3e-3, 4), np.linspace(-4e-3, 4e-3, 5), np.linspace(1e-3, 4e-3, 3)), STEEL)
+    loop = circular_loop(0.03, center=(0.0, 0.0, 0.0), n=180)
+    run = lambda src, iron: Model3D(mesh(), LAW(), sources=[src], iron=iron).run(None, 1.0, dt_max=0.1, record=[1.0], source_currents=lambda t: np.array([3000.0 * t]))[-1]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ref, free = run(loop, fe()), run(loop, None)
+        got = run(BoundaryField3D(*sphere_surface((0.0, 0.0, 1e-3), 0.012, 800), loop.B), fe())
+    assert ref["Qtr"] > 1.15 * free["Qtr"] and got["Qtr"] == pytest.approx(ref["Qtr"], rel=6e-4) and np.abs(got["x"] - ref["x"]).max() < 5e-4 * np.abs(ref["x"]).max()

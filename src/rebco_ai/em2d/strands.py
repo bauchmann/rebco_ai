@@ -102,8 +102,8 @@ def applied_field(field, xy):
     """The ``source`` of ``StrandDynamics`` from a field object in the plane: anything with ``field(t, x, y)`` (A_z,
     T m) and ``field.B(t, x, y)`` ((Bx, By), T), as ``kernels.tables.FieldTable2D`` and
     ``em2d.boundary.BoundaryField2D`` (Cartesian). xy (N, 2): the strands' points. The field is applied: the strands
-    do not act on it, and a yoke in the loop (``IronCoupling``) would not see it: ``StrandDynamics`` refuses an
-    applied field together with a yoke (0.122.53). With images the field must have the images' symmetry itself."""
+    do not act on it. A yoke in the loop (``IronCoupling``) answers it (0.122.53): the field object is evaluated at
+    the iron's collocation points too, so it must be the field WITHOUT the yoke and be defined at the iron. With images the field must have the images' symmetry itself."""
     if getattr(field, "metric", "cart") != "cart":
         raise ValueError("the strand model is Cartesian: an applied field in the axisymmetric metric is not its field")
     x, y = np.array(xy[:, 0], float), np.array(xy[:, 1], float)
@@ -383,6 +383,7 @@ class IronCoupling:
         self._R = iron._rep_values(x, y)
         self._A0 = iron.S @ self.K0  # the transport current's potential at the iron, per unit factor
         self.state, self.chord, self.full, self.chord_max = None, 0, 0, 12
+        self.applied = None  # A_z (T m) of an applied field at the iron's collocation points, set by the strand model per time
         self.gmres, self.refactored, self.stale = 0, 0, 12
 
     def _back(self, q, Ag):
@@ -398,6 +399,8 @@ class IronCoupling:
         is the iron solved afresh by its own damped Newton (``full``)."""
         fe = self.iron
         A_ext = self.Cm @ m.ravel() + self.Ci @ i
+        if self.applied is not None:
+            A_ext = A_ext + self.applied
         st = self._newton(factor * self._A0 + A_ext) if self.state is not None and fe.tie is None else None
         if st is None:
             st = fe.solve(factor * self.K0, warm=self.state, A_ext_coll=A_ext)
@@ -624,7 +627,8 @@ class StrandDynamics:
     cell_area  (N,) or None: for points that stand for several strands, the area of the cable they cover (m^2): the
              interstrand moment m_is makes the field mu0 m_is / cell_area in its own cell (two current sheets).
     pc       persistent currents: an object with ``start``, ``moment(B, state) -> (m, dm/dB)`` and ``commit``.
-    iron     ``IronCoupling`` or None.
+    iron     ``IronCoupling`` or None. With a ``source`` that is a field object the yoke answers the applied field as
+             well; a source that is a plain function is refused with a yoke (it has no values at the iron).
     weights  (N,) or None: the share of the circuit's current that each point carries, signed, times the number of
              images it stands for: ``linkage`` is then the flux linked with the circuit per metre (V s / m).
 
@@ -639,11 +643,16 @@ class StrandDynamics:
     def __init__(self, ops, source=None, area=None, tau=None, cables=(), pc=None, iron=None, cell_area=None, weights=None, rtol=1e-9,
                  atol_B=1e-13, atol_A=1e-16, max_newton=30, gmres_rtol=1e-11, gmres_m=300, unit=None, drive=None, I_unit=1.0, length=1.0, winding_R=None):  # fmt: skip
         self.ops, self.pc, self.iron = ops, pc, iron
+        # an applied field beside a yoke (0.122.53, DECISIONS D79): the yoke answers it too, from the field's potential at
+        # the iron's collocation points, which a field object has and a function of the time at the strands has not
+        self._iron_field = None
         if source is not None and iron is not None:
-            # owner, 2026-12-30 (D79): the yoke of the loop answers the strands' currents and moments only, so an applied
-            # field beside it would be a field the yoke does not see
-            raise ValueError("an applied field (source=) with a yoke in the loop (iron=): the yoke does not see the applied field. Make the "
-                             "field's source of strands, or model the strands without the yoke in a field that holds the yoke's answer")  # fmt: skip
+            if not hasattr(source, "B"):
+                raise ValueError("an applied field given as a function of the time (source=) with a yoke in the loop (iron=): the yoke cannot see "
+                                 "it, because the function has values at the strands only. Give a field object (a table, a boundary field, line "
+                                 "sources), which is evaluated at the iron as well")  # fmt: skip
+            xm, ym = np.array(iron.iron.xm[:, 0], float), np.array(iron.iron.xm[:, 1], float)
+            self._iron_field = lambda t: np.asarray(source(t, xm, ym), float)
         self.source = applied_field(source, ops.xy) if hasattr(source, "B") else source
         self.net = drive if isinstance(drive, Network) else None
         if self.net is not None:  # one unit field, one row of weights and one current per winding of the network
@@ -859,6 +868,8 @@ class StrandDynamics:
     def _prescribed(self, t):
         if self.source is None:
             return np.zeros((self.N, 2)), np.zeros(self.N)
+        if self._iron_field is not None:  # the applied potential at the iron at this time: the yoke's solves take it from here
+            self.iron.applied = self._iron_field(t)
         Bs, As = self.source(t)
         return np.asarray(Bs, float), np.asarray(As, float)
 

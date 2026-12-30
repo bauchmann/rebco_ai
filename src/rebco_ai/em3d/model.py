@@ -491,9 +491,6 @@ class Model3D:
         self._B_iron = None  # the iron's field at the triangles' centroids (T), for Kc(B)
         self.iron_state = None  # the iron's state at the last accepted time of a run
         if iron is not None:
-            if any(getattr(s_, "boundary", False) for s_ in (sources or [])):
-                raise ValueError("a boundary field (sources=[BoundaryField3D]) with iron: refused (DECISIONS D79). A field given on a boundary "
-                                 "round a yoke does not say whether it holds the yoke's answer; give the field's sources (coils) instead")  # fmt: skip
             if volume is not None:
                 raise NotImplementedError("iron with a volume conductor: the iron's vector potential in the volume's equations and the volume's "
                                           "field at the iron are not built")  # fmt: skip

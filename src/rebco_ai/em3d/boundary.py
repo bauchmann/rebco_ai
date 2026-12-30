@@ -106,10 +106,8 @@ class BoundaryField3D:
        Only its normal component is used.
     The model scales it with ``run(source_currents=)``, as any source. ``net_flux`` is the flux out of the surface over
     the flux through it: a field without sources inside has none, and more than ``max_net_flux`` (1e-2) is refused.
-    ``edge`` is the surface's longest edge: keep the conductors two of them inside the surface.
-    With iron in the model it is refused (0.122.53)."""
-
-    boundary = True  # ``Model3D`` refuses it together with iron
+    ``edge`` is the surface's longest edge: keep conductors and iron two of them inside the surface. The
+    field is the one WITHOUT the model's iron, which answers it."""
 
     def __init__(self, p, t, B, name="boundary field", max_net_flux=1e-2):
         mesh = SurfaceMesh(np.asarray(p, float), np.asarray(t, int))
@@ -152,7 +150,7 @@ class BoundaryField3D:
     def _inside(self, X, wind):
         if np.any(wind < 0.5):
             raise ValueError(f"boundary field '{self.name}': {int((wind < 0.5).sum())} of {len(X)} points are outside its surface, where its field "
-                             "is not the prescribed one. Make the surface larger than the model")  # fmt: skip
+                             "is not the prescribed one. Make the surface larger than the model (with iron: than the iron)")  # fmt: skip
 
     def A(self, X):
         """Vector potential (k, 3) in T m per unit current, Coulomb gauge."""

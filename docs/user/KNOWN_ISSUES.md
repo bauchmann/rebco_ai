@@ -4,17 +4,30 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.122.53 (an applied field is refused in the presence of a yoke)
+## 0.122.53 (the yoke of the strand model answers an applied field)
 
-- **Refused: `StrandDynamics(source=, iron=)`**, any applied field with a yoke in the strand model's loop, a function
-  or a field object. Until now it ran, and the yoke answered the strands only: the applied field passed the yoke
-  as if it were air. **Affected:** a strand run that gave both; none is known (no test, no example, and
-  `Coil.dynamics` gives no source of its own). Rerun such a case with the field's source as strands.
-- **Refused: a boundary field with iron**, `Model2D(aext=BoundaryField2D, iron=)` and
-  `Model3D(sources=[BoundaryField3D], iron=)`. They were allowed in 0.122.52 and never run.
-- **Unchanged:** a uniform applied field, a field table and source coils with iron in `Model2D` and `Model3D`. There
-  the iron does see the applied field and answers it, and these cases have their tests. Owner's instruction was
-  "refuse applied fields in presence of a yoke" (D79); whether it is meant for these too is asked.
+- **Fixed: in the strand model a yoke did not see an applied field.** `StrandDynamics(source=, iron=)` ran, and the
+  yoke of the loop answered the strands' currents and moments only: the applied field passed the yoke as if it
+  were air.
+  - **How much:** the yoke's whole answer to the applied field. Two strands in a yoke of 80 mm inner radius, in the
+    field of line currents at 50 mm: 21 % of the field at the strands with a linear yoke, 15 % with a saturating
+    one at 6 T, and the same share of the magnetisation the field's ramp induces.
+  - **Affected:** a strand run that gave a `source` and a yoke. None is known: no test, no example, and
+    `Coil.dynamics` gives no source of its own.
+  - Now a `source` that is a field object (`FieldTable2D`, `BoundaryField2D`, `coils.coil.LineSources`) is
+    evaluated at the iron's collocation points as well, and the yoke answers it. Against the static magnet of the
+    source wires in the same yoke: the field at the strands to 5.8e-6 (linear) and 8.5e-7 (saturating).
+  - **The applied field is the field WITHOUT the yoke**, and it must be defined at the iron: a table has to cover
+    the yoke, a boundary to go round it. A field map that already holds the yoke's answer belongs to a model
+    without the yoke.
+  - **Still refused: a `source` given as a plain function of the time, with a yoke.** It has values at the strands
+    only.
+- **A boundary field with iron inside it is run now** (not run in 0.122.52), in the 2D and the 3D model: the iron
+  answers the boundary's field as it answers any source. A strip beside a saturating iron disc, lines directly
+  against a circle of 128 segments round both: loss -7.7e-5. A strip under an iron block, a loop directly against
+  a sphere of 800 nodes: loss +1.5e-4.
+- An intermediate commit of this version (d4b8683) refused all of this instead; the owner then chose to build the
+  yoke's answer (D79).
 
 ## 0.122.52 (an applied field from data on a closed boundary)
 
@@ -25,15 +38,14 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   `BoundaryField2D`. `StrandDynamics(source=)` has always taken a function t -> (B, A) at the strands; no test
   used it with a field that varies in space, and nothing made one from a field map.
   - **A yoke in the loop does not see an applied field** (`IronCoupling` answers the strands' currents and moments
-    only). Refused together since 0.122.53.
+    only). Fixed in 0.122.53: the yoke answers a field object.
   - With images the applied field must have the images' symmetry itself; it is not checked.
 - **Accuracy is set by the boundary's elements, not by the model's**: the field is good from about two elements
   inside the boundary. A box is worse than a sphere near its edges (a loop through a box with 7 mm edges 1 mm from
   a strip's ends: loss +2.3e-3; through a sphere of 800 nodes +2.2e-4).
 - **Not built:** the axisymmetric form in 2D; a compressed inductance for boundaries of many thousand nodes; a
-  boundary with images (give the whole surface). **Not run:** a boundary field with iron inside it, in 2D or 3D
-  (the iron takes the source's field like any other; untested), and `coil.dynamics(current, source=field)`, which
-  hands the field to the strand model as a keyword.
+  boundary with images (give the whole surface). (A boundary field with iron inside it, and
+  `magnet.dynamics(current, source=field)`, are run in 0.122.53.)
 
 ## 0.122.51 (3D iron beside sheets with electrodes or turn-to-turn contacts)
 

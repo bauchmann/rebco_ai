@@ -31,11 +31,10 @@ class BoundaryField2D:
     ``net_flux``: the flux out of the curve over the flux through it; more than ``max_net_flux`` (1e-2) is refused.
     ``edge``: the longest segment. The field is that of the discrete currents: keep the conductors two segments inside
     the curve. Outside it the field is not the prescribed one, and a point there is refused.
-    With iron in the model it is refused (0.122.53).
+    With iron in the model the curve goes round the iron, and the field is the one WITHOUT that iron, which answers it.
     The model calls ``field(t, x, y)`` for the potential and ``field.B(t, x, y)`` for the flux density."""
 
     metric = "cart"
-    boundary = True  # the models refuse it together with iron
 
     def __init__(self, points, B=None, A=None, scale=None, name="boundary field", max_net_flux=1e-2):
         if (B is None) == (A is None):
@@ -108,7 +107,7 @@ class BoundaryField2D:
         wind = np.abs(out[1].sum(axis=1)) / (2.0 * np.pi)
         if np.any(wind < 0.5):
             raise ValueError(f"boundary field '{self.name}': {int((wind < 0.5).sum())} of {len(X)} points are outside its curve, where its field is "
-                             "not the prescribed one. Make the curve larger than the model")  # fmt: skip
+                             "not the prescribed one. Make the curve larger than the model (with iron: than the iron)")  # fmt: skip
         return u.shape, out
 
     def __call__(self, t, u, v):

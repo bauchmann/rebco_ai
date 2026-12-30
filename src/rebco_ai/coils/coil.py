@@ -957,7 +957,7 @@ class Magnet:
         from ..em2d.strands import IronCoupling
 
         if self._mixed():
-            raise NotSupported("the strand model of a magnet with tapes: the tapes' field on the strands is not built (the strand model takes no applied field)")
+            raise NotSupported("the strand model of a magnet with tapes: the tapes' field on the strands is not built (DECISIONS D77: a hybrid magnet is one Newton system of both)")
         if current is None:
             if not isinstance(self.circuit, Network):
                 raise ValueError("the strand model needs its drive: dynamics(current), or a magnet with a network (circuit=)")

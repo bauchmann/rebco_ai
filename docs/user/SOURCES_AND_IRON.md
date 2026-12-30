@@ -257,15 +257,17 @@ StrandDynamics(ops, field, ...)        # the strand model takes the same object,
 
 - **Only the normal component is used.** Giving both the normal and the tangential field would be redundant, and a
   pair that does not match puts sources inside.
-- **Keep the conductors two boundary elements inside the surface** (`src.edge`, `field.edge`). Measured, a loop
+- **Keep conductors and iron two boundary elements inside the surface** (`src.edge`, `field.edge`). Measured, a loop
   outside a sphere of 50 mm with 800 nodes (9 mm edges): 2e-4 of the field at 0.7 of the radius, 1.8e-3 at 0.9,
   2.4e-2 at 0.97. In 2D, 128 segments on a circle: 1.4e-4, 1.9e-4, 7e-4.
 - **A point outside the surface is refused**: the sheet's field there is not the prescribed one.
 - **A field with sources inside is refused** (`net_flux` above 1 %): the flux through a closed surface is zero.
 - **It is an applied field.** It has no circuit and does not feel the model: a source whose voltage matters stays a
   coil or strands.
-- **Not with a yoke** (0.122.53, D79): a boundary field with iron in `Model2D` or `Model3D` is refused, and so is any
-  applied field (`source=`) of the strand model with a yoke in its loop. Give the field's sources instead.
+- **With a yoke** (0.122.53, D79) the boundary goes round the iron, and the field is the one WITHOUT that iron, which
+  answers it: in `Model2D`, `Model3D` and in the strand model (`magnet.dynamics(current, source=field)`). A field map
+  that already holds the yoke's answer belongs to a model without the yoke. In the strand model a `source` given as
+  a plain function of the time is refused with a yoke.
 - 2D: Cartesian only. 3D: the surface's inductance matrix is dense (800 nodes 0.1 s, 3200 nodes 3 s to build).
 
 ## Iron and permanent magnets in 3D
