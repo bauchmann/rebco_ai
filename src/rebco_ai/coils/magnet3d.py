@@ -107,7 +107,10 @@ class Magnet3D:
 
     def network(self, model, mult=1):
         """The magnet's network for ``model.run(network=)``: every winding of the network on the circuit of its
-        coil's inlet. The taps and anything else keep the currents that ``run`` is given (default zero)."""
+        coil's inlet. The taps and anything else keep the currents that ``run`` is given (default zero).
+        mult multiplies the network's power book only: the winding's row is the voltage of the MODELLED copy. A half
+        model with an image therefore takes the network of one copy (half the source, half the lead), not the whole
+        circuit with mult=2 (measured: the current up to 21 % off the series circuit)."""
         from ..circuits import Network
 
         if not isinstance(self.circuit, Network):

@@ -381,3 +381,25 @@ def test_a_field_object_of_the_other_metric_is_refused():
         Model2D(sheet, [dict(circuit=0, weight=1.0)], aext=axi)
     assert Model2D(sheet, [dict(circuit=0, weight=0.0)], metric="axi", aext=lambda t, z, r: 0.0 * z).aext is not None
 
+
+def test_the_constant_that_b_leaves_free_is_set_by_zero_at():
+    """From B the potential is fixed up to a constant: zero at the curve's first corner, or at ``zero_at``. With the
+    lines' potential shifted to vanish at the same point the two agree to 5.7e-5 of its range (128 segments; the
+    potential's own error), where without ``zero_at`` they differ by the potential at the first corner, 89 % of the
+    range here. A circuit that closes through odd images needs the zero on the symmetry line
+    (``test_built_not_run_strand_source.py`` measures what it costs otherwise: an induced current 53 to 161 % off)."""
+    curve = circle_curve((0.0, 0.0), 0.05, 128)
+    at = (0.0, 0.01)
+    free, pinned = BoundaryField2D(curve, B=lines_B), BoundaryField2D(curve, B=lines_B, zero_at=at)
+    rng = np.random.default_rng(2)
+    ph = rng.uniform(0, 2 * np.pi, 50)
+    x, y = 0.03 * np.cos(ph), 0.03 * np.sin(ph)
+    ref = lines_A(x, y) - lines_A(np.array([at[0]]), np.array([at[1]]))[0]
+    span = np.ptp(lines_A(x, y))
+    assert abs(float(pinned(0.0, np.array([at[0]]), np.array([at[1]]))[0])) < 1e-15 * span + 1e-18
+    assert np.abs(pinned(0.0, x, y) - ref).max() < 2e-4 * span and np.abs(free(0.0, x, y) - ref).max() > 0.1 * span
+    bx, by = pinned.B(0.0, x, y)
+    fx, fy = free.B(0.0, x, y)
+    np.testing.assert_array_equal(bx, fx)
+    np.testing.assert_array_equal(by, fy)
+

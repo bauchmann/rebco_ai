@@ -1467,3 +1467,33 @@ curve d(psi)/ds = r B . n and psi = 0 on the axis, so B on a curve from the axis
 on a curve that does not reach the axis the flux through the hole is missing, and A_theta is asked for. Second
 order: three loops outside a half circle of 50 mm, B at 0.9 R within 1.3e-3, 2.8e-4, 6.4e-5 with 32, 64, 128
 segments; on the axis 1.6e-4 with 64.
+
+
+### 0.122.55: a network's history, and its book at the start
+
+**"z is all zero" was the sign of a network without history.** `run_circuit` takes its second step by BDF2 only if
+the first had a history, and judged that by `np.any(z)`. A `LadderNetwork`'s z holds the terminal currents too, so
+a continued run with the network's own unknowns left at zero looked as if it had one: the choke's current, zero in
+z and 50 A in truth, entered the BDF2 combination as zero. `LadderNetwork.at_start(z)` now says whether the
+network's own unknowns are at their start, whatever the terminal currents.
+
+**The book of the first step.** The root of the faults of 0.122.47 to 0.122.50 once more, a trapezoid that starts
+from a power a jump has made unknown: a run from rest whose network is not at rest (a charged capacitor,
+a source on at t = 0). The first step is booked from its end when the network has unknowns and its rows are not
+satisfied at rest. A capacitor of 25 F at 10 mV into the contacts, energy missing from `Enet`:
+
+| step | before | now |
+|---|---|---|
+| 1 ms | 7.5 % | 4.1e-3 |
+| 0.5 ms | 4.0 % | 1.0e-3 |
+| 0.25 ms | 2.0 % | 2.4e-4 |
+
+**Turns of unequal length.** Lumping a turn's length into a cross-section model gives M_ij ell_i for the voltage of
+turn i from the current of turn j, and M_ji ell_j the other way: not symmetric when the lengths differ, so there is
+no energy the model conserves (books 3.0 % off with 0.5 and 0.7 m). Left as it is; a symmetric form (a mean length
+per pair) would have an energy and would change the voltages of existing ladder models with unequal turns.
+
+**The iron of the tables of 0.122.51 and 0.122.54 was not saturated.** The block holds 12 to 14 mT on a curve whose
+first segment is mu_r 4775: the magnetisation's potential is 2 to 13 % off at HIGH PERMEABILITY, which is where
+M = (mu_r - 1) H amplifies the error of H most.
+

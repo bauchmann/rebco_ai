@@ -2112,3 +2112,6 @@ for the magnetisation's (single runs on the laptop, noisy: 1.3 to 1.7 times); it
 225 ms. The strip with electrodes under a block: 1.58 s before, 1.59 s after; with the iron twice as fine 5.31 s
 before, 6.54 s after. The path tests take 1.8 s together. A band of 40 elements in an axisymmetric boundary field:
 0.03 s, the ring kernels at the model's points being kept between steps.
+
+**0.122.55** (network faults in `run_circuit`; the cases built and not run). No solve changes. The new test files:
+9 tests in 4 s, 8 in 2 s, 9 in 25 s (the slowest 5.3 s), 7 in 4 to 9 s, on the laptop under load.

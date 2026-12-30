@@ -4,6 +4,53 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.55 (two faults of networks in `run_circuit`; the cases built and not run are run)
+
+- **Fixed: wrong currents with an inductor or a capacitor in a `LadderNetwork` continued from a state.**
+  `net.z_of(I_T=...)` leaves the network's own unknowns at zero, and the time loop took "z is all zero" as its
+  sign that the network has no history. The terminal current in z defeated that, so the second BDF2 step combined
+  the choke's current (or a capacitor's voltage) with zero.
+  - **How much:** a magnet at 50 A behind a 20 uH choke at 50 A into 2e-5 ohm gave 20.8 A after 2 s at 20 ms steps
+    and 17.9 A at 10 ms, where 13.4 A is right.
+  - **Affected:** `LadderNetwork` (0.122.47 on) with `L` or `C`, started from a state without the network's z,
+    `scheme="bdf2"` (the default). No test or example did this. Resistive networks were right; their second step is
+    now Euler where it was BDF2 (5e-9).
+- **Fixed: the network's energy book on the first step of a run from rest, when the network jumps at the start.**
+  0.122.49 books the first step from its end for runs continued from a state. A run from rest kept the trapezoid
+  from zero, although a charged capacitor, an inductor with current or a source on at t = 0 makes the network's
+  powers jump at 0+.
+  - **How much:** at most half the first step times the power at 0+. A 25 F capacitor at 10 mV discharged through
+    the contacts lost 7.5 % / 4.0 % / 2.0 % of its energy from `Enet` at steps of 1 / 0.5 / 0.25 ms (first order);
+    now 4.1e-3 / 1.0e-3 / 2.4e-4 (second order).
+  - **Affected:** `Enet`, balances made with it and the contact heat of a thermal run, for any `run_circuit` from
+    rest whose network has unknowns and is not at rest at the start; not only ladders. Currents and voltages were
+    never affected.
+- **Run now, as built** (each with its test; `tests/unit/test_built_not_run_*.py`):
+  - `LadderNetwork` with a thermal model (temperatures to 1.2e-11 of the rise against the ladder's own `extract`;
+    dump energy plus enthalpy against the field energy lost 2.7e-5 at 5 ms steps) and with a diode.
+  - An insulated coil beside a ladder coil in the Cartesian plane; an edge layer in r-z.
+  - 3D iron with electrodes or contacts and a mirror (half against whole: voltage to 2e-10) and with a network on
+    the electrodes; a pancake with its image round a core through `coils.Magnet`.
+  - `magnet.dynamics(current, source=field)` without a yoke, with a boundary field and a table against line
+    currents (B to 4.5e-4 with 64 segments, 5.7e-5 with a table of 0.5 mm cells).
+- **Findings that are not changed:**
+  - **Turns of unequal length in the plane have no energy balance.** With `turn_length` 0.5 and 0.7 m in one magnet
+    the books are 3.0 % off at any step size (0.9 % with 0.60 and 0.66 m): the voltage a turn sees from another is
+    the flux per metre times its OWN length, so the mutual terms are not symmetric. `Model2D` says the balance
+    holds "when `ell` is uniform". Whether to symmetrise them is the owner's decision.
+  - **In 3D `mult` multiplies the network's power book only** (`Magnet3D.network`): a half model with an image
+    takes the network of ONE copy. With the whole network on it the current was up to 21 % off.
+  - **A field made from B alone has its potential up to a constant**, and a circuit that closes through odd images
+    sees the constant: the linkage came out with the wrong sign and an induced current 53 to 161 % off in the
+    test. States and losses of closed currents do not see it. `BoundaryField2D(zero_at=(x, y))` is new for it: put
+    the zero on the symmetry line; a table has `origin`; or give A. Nothing warns.
+  - The edge layer along r takes the circumference of the edge it starts from, not of its middle (gap / 2r:
+    1.5e-3 at 30 mm).
+- **A correction of the last releases' wording:** the "saturating block" and "saturating disc" of the entries
+  0.122.51, 0.122.53 and 0.122.54 carry a saturating CURVE in its linear part (the block of the circulation table
+  holds 12 to 14 mT, mu_r about 4800). The 2 to 13 % of the magnetisation's potential were measured there, at high
+  permeability, not in saturation. Only the strand model's yoke at 6 T (0.122.53) is saturated.
+
 ## 0.122.54 (the 3D iron's vector potential is its boundary elements' own; further winding paths; the axisymmetric boundary field)
 
 - **Changed: the iron's part of a voltage along an open conductor in 3D** (`Model3D(iron=)` with terminals, holes,

@@ -46,6 +46,10 @@ class BoundaryField2D:
     B: a function (x, y) -> (Bx, By) in T per unit scale (called on eight points of every segment; only its normal
        component is used), or A: a function (x, y) -> A_z in T m per unit scale, taken at the midpoints. One of the two.
     scale: a function of the time, the factor on the field (default 1: a static field induces nothing).
+    zero_at (x, y): a point inside where A_z = 0. From B the potential is fixed up to a constant (zero at the curve's
+       first corner unless this is given). Closed currents do not see the constant; the flux linked with a circuit that
+       closes through IMAGES does (a coil and its return as an odd image: A_z = 0 on the symmetry line), and so does
+       a terminal voltage: put ``zero_at`` on the symmetry line there, or give A.
     ``net_flux``: the flux out of the curve over the flux through it; more than ``max_net_flux`` (1e-2) is refused.
     ``edge``: the longest segment. The field is that of the discrete currents: keep the conductors two segments inside
     the curve. Outside it the field is not the prescribed one, and a point there is refused.
@@ -54,7 +58,7 @@ class BoundaryField2D:
 
     metric = "cart"
 
-    def __init__(self, points, B=None, A=None, scale=None, name="boundary field", max_net_flux=1e-2):
+    def __init__(self, points, B=None, A=None, scale=None, name="boundary field", max_net_flux=1e-2, zero_at=None):
         if (B is None) == (A is None):
             raise ValueError("a boundary field needs B or A, one of the two")
         P = np.asarray(points, float).reshape(-1, 2)
@@ -94,6 +98,9 @@ class BoundaryField2D:
         S[:n, n], S[n, :n] = 1.0, self.L
         sol = np.linalg.solve(S, np.concatenate([Am, [0.0]]))
         self.sigma, self.const = sol[:n], float(sol[n])
+        self.zero_at = None if zero_at is None else (float(zero_at[0]), float(zero_at[1]))
+        if self.zero_at is not None:  # the constant that B leaves free (or a given A's): A_z = 0 at this point inside
+            self.const -= float(self._at(self.zero_at[0], self.zero_at[1], False)[1][0][0] @ self.sigma + self.const)
 
     def _pot(self, X, on=False, grad=False):
         """The potential per unit density of every segment at the points X (k, n), the angle each segment subtends

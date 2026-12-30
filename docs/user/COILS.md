@@ -277,8 +277,9 @@ induced = whole.run_circuit(wired.network(whole), 0.2, dt0=1e-3, record=[0.2])
   the network is the ladder of the coils it feeds, and its terminal current is an unknown that the network closes
   (no `I_T`). A supply behind a switch with a dump resistor across the magnet is such a network.
   `net.terminal_currents(z)` reads the terminal currents from a record's `z`, and
-  `net.z_of(I_T={winding: A}, z=...)` builds the `z` to continue from another run's state; give it the nodes'
-  potentials too (`z=`), or the first step's energy book starts from a network at rest.
+  `net.z_of(I_T={winding: A}, z=...)` builds the `z` to continue from another run's state. Since 0.122.55 the
+  network's own unknowns (node potentials, a choke's current, a capacitor's voltage) may be left out: the run then
+  finds them in its first step and books that step from its end.
 
 ### Windings in 3D
 
