@@ -28,7 +28,7 @@ __all__ = ["cable_along"]
 
 def cable_along(path, cable):
     """(mesh, info) of ``cable`` (a ``conductors.tape_cables.TapeCable`` with its mesh of one period along z) laid
-    along ``path`` (an open path with ``frame(lengths) -> (r, t, b)`` and ``length``: ``Straight``, ``Spline``).
+    along ``path`` (an open path with ``frame(lengths) -> (r, t, b)`` and ``length``: ``Straight``, ``Spline``, ``Route``).
 
     mesh: its nodes are the cable's, period after period, without the seam's doubles; its regions the cable's,
     numbered from 0 in their order (``info["regions"]``: the cable's own number of each).
@@ -42,7 +42,7 @@ def cable_along(path, cable):
         raise NotImplementedError(f"{type(cable).__name__} along a path: it needs the cable's mesh of one period along z (a meander pair runs along y and has no cable period)")
     if not hasattr(path, "frame") or getattr(path, "turns", None) != 1:
         raise NotImplementedError(f"{type(cable).__name__} on a {type(path).__name__} is not built: its tapes change places along the cable, and such a cable is carried along an open path that "
-                                  "gives its frame at every length (Straight, Spline) only. A Stack(tape, N, d) is wound on every path")  # fmt: skip
+                                  "gives its frame at every length (Straight, Spline, Route) only. A Stack(tape, N, d) is wound on every path")  # fmt: skip
     if len(m.tied):
         raise NotImplementedError("a cable of quadrilateral cells along a path is not built")
     Lp, length = float(Lp), float(path.length)

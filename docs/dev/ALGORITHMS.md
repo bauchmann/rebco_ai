@@ -1561,6 +1561,16 @@ runs submitted for it at 60 022 unknowns run the code before this fix: they will
 
 ## 0.122.56 (2026-12-30): the end of a cos-theta coil, from ROXIE's code
 
+**Also in this release: `coils.Route`** (D82). A frame (position, tangent, width) is carried through a list of
+pieces; each piece is a closed form of the length from its start: a translation, a rotation about the sheet's
+normal through the point at `radius` along the width (hard), a rotation about the width through the point at
+`radius` along the normal (easy), or a rotation about the tangent at an even rate (twist). The stations are shared
+out among the pieces by length with largest remainders, one at least each, so every joint is a mesh line and a
+curvature jump never falls inside an element. Checks that carry the physics: a strip with a quarter twist has
+the straight strip's resistance times 1 + tau^2 W^2 / 24 (the outer fibres are longer), one with a quarter hard
+bend the ring's (pi / 2) Rs / ln(r_out / r_in); the solver finds both, the second converging from -4.0e-4 at
+60 x 4 elements to -2.6e-6 at 240 x 8.
+
 Owner: "you can find the formulas in the roxie sources [...] in the coil_ function in the plancton.c file. the
 baseline is a hyperellipse on a cylinder", and, while it was being written, "it is also important info to check that
 the straight section x-section is 1:1 the 2D cos theta coil with the same 2D parameters" (D81).

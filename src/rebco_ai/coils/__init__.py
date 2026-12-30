@@ -12,7 +12,7 @@ from .cross_section import (
     sheets_of,
 )
 from .magnet3d import Magnet3D
-from .paths import CantedCosTheta, FlaredRacetrack, Spline, Straight
+from .paths import CantedCosTheta, FlaredRacetrack, Route, Spline, Straight
 from .winding import Pancake, Racetrack, Winding
 
-__all__ = ["CableEnvelope", "CantedCosTheta", "Coil", "CosThetaEnd", "CosThetaTurn", "CrossSection", "FlaredRacetrack", "Magnet", "Magnet3D", "NotSupported", "Pancake", "Racetrack", "Spline", "Straight", "Turn", "Winding", "arc_layer", "cos_theta_block", "cos_theta_block_end", "cos_theta_end", "line_field", "line_harmonics", "sheets_of"]
+__all__ = ["CableEnvelope", "CantedCosTheta", "Coil", "CosThetaEnd", "CosThetaTurn", "CrossSection", "FlaredRacetrack", "Magnet", "Magnet3D", "NotSupported", "Pancake", "Racetrack", "Route", "Spline", "Straight", "Turn", "Winding", "arc_layer", "cos_theta_block", "cos_theta_block_end", "cos_theta_end", "line_field", "line_harmonics", "sheets_of"]

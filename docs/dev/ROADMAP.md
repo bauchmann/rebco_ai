@@ -402,6 +402,13 @@ Added by the owner while the reorganisation's list was being worked off, "for af
       ends, canted cos-theta. With them the ROXIE functionality is complete (owner, 2026-12-29). Started on
       2026-12-30 as paths of `coils.Winding`. The cos-theta end is ROXIE's own since 0.122.56 (`coils.cos_theta`, D81);
       the others still have definitions that are not ROXIE's.
+      Owner, 2026-12-30, the further shapes: "a simple hard-way bend (needed for customary rutherford-cable layer
+      jumps), simple easy-way bend. twist sections (both sometimes needed in interconnect regions), then there is
+      the bezier-spline differential-geometry path. and then we need to look at different types of CCT coils."
+      The first three are `coils.Route` (0.122.56, D82). **Open:** the Bezier-spline differential-geometry path
+      (`Spline` carries the width without twist; the owner's rule for the cable's surface along a Bezier base line
+      is to be stated or pointed to), and the kinds of CCT (ROXIE's helix block, `roxieHELIX.f90`, is not yet read
+      against `CantedCosTheta`).
 - [ ] **3D dynamic effects in strands and Rutherford cables.** The strand model (`em2d.strands`: interfilament,
       interstrand and persistent currents, every strand seeing all others) is a cross-section model, and Cartesian
       only: it has no axisymmetric form either (asked by the owner the same day; a solenoid of strands is not

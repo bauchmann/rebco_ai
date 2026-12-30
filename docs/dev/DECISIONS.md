@@ -1574,3 +1574,23 @@ published under GPL-3.0-or-later in this repository and its public mirror, the o
 The release was held on a local branch until that answer. The answer covers this routine and these tables; any
 further part of ROXIE's source is asked for again.
 
+## D82 (2026-12-30): bends the hard way, bends the easy way and twists are pieces of one path, `coils.Route`
+
+Owner: "for other 3D shapes, there is a simple hard-way bend (needed for customary rutherford-cable layer jumps),
+simple easy-way bend. twist sections (both sometimes needed in interconnect regions), then there is the
+bezier-spline differential-geometry path. and then we need to look at different types of CCT coils."
+
+**Taken by the session, to be confirmed.** The first three are not three paths but the pieces of one,
+`Route(start, direction, across, sections)`, because a layer jump or an interconnect is a sequence of them and each
+has to start where and as the one before ends. Definitions: a bend is circular; "hard" turns the cable in the plane
+of its wide face, "easy" about its width; a twist turns the section about the cable's own line at an even rate.
+These are the rigid motions of ROXIE's block types 7 (hardway bend), 8 (softway bend) and its twist, read in
+ROXIE's source and written as closed forms in the test; no ROXIE code is taken over. Left out: ROXIE's elliptic
+bend with two half axes (its section is not perpendicular to the cable's line there), its twist about a corner of
+the block, and ROXIE's own layout of a block's straight part before the bend.
+
+**Open, the owner's:** (1) the Bezier-spline differential-geometry path: `Spline` is a Bezier line with the width
+carried without twist; ROXIE's source at hand has no such path, so the rule for the cable's surface along the base
+line (a developable strip as in the coil end, or another) has to come from the owner. (2) Which kinds of CCT: the
+package has one layer of the usual canted line; ROXIE's helix block has more parameters and is not yet compared.
+

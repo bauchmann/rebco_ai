@@ -4,8 +4,17 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.122.56 (the end of a cos-theta coil, as ROXIE builds it)
+## 0.122.56 (the end of a cos-theta coil, as ROXIE builds it; bends and twists of a cable)
 
+- **New: `coils.Route`** (COILS): a cable that goes straight, bends the hard way, bends the easy way and twists,
+  piece after piece, for layer jumps, leads and interconnects. The bends are circular and the twist is about the
+  cable's own line: the motions of ROXIE's block types "hardway bend", "softway bend" and "twist" in that case,
+  tested against their closed forms. **Not built:** ROXIE's elliptic bend (two half axes; the cable's section is
+  then not perpendicular to its line), its twist about a corner of the block, a bend and a twist in one piece. A
+  tape bent the hard way is strained by width / (2 radius) at its edges; nothing in the package refuses or limits
+  that, `bending()` reports it.
+- **Changed: the sign of `twist` in a path's `bending()`.** It is now positive where the width turns right-handed
+  about the path's direction, as `Route`'s twist angle. It was the opposite; no test or example used the sign.
 - **New: `coils.cos_theta_end`, `coils.cos_theta_block_end`, `coils.CosThetaTurn`** (COILS). ROXIE's
   differential-geometry coil end (its routine `coil_`), written again in Python with ROXIE's own numerical methods:
   a hyperellipse on the winding mandrel as base line, the cable's wide side in a developable surface along it, the

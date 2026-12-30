@@ -2124,5 +2124,6 @@ of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iteration
 block (4 cables, 24 intervals, hyperellipse of order 2.3): 36 ms in Python against 30 ms for ROXIE's compiled routine
 started as a process (the process start is most of that; the routine alone was not timed). 10 cables with 60
 intervals: 0.13 s. The Python is slower per operation and it does not matter at this size; the quadrature is the one
-part written with arrays. `tests/unit/test_coils_cos_theta.py`: 0.8 s.
+part written with arrays. `tests/unit/test_coils_cos_theta.py`: 0.8 s. `coils.Route` is closed forms piece by piece
+(no old code to compare with); `tests/unit/test_coils_route.py`, with three 3D runs of 480 triangles: 0.9 s.
 

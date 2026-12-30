@@ -100,6 +100,7 @@ def test_the_examples_of_the_coils_page_run():
     assert ns["track"].network() == [] and ns["double"].s_tri.max() <= 4.0
     # the further paths: open paths with terminals at their ends, the spline's bending, a flared racetrack, a pair of canted layers
     assert [len(ns[k].model().electrodes) for k in ("lead", "hop")] == [2, 2] and np.abs(ns["strain"]["hard"]).max() > 1.0 and np.abs(ns["strain"]["twist"]).max() < 0.1
+    assert np.allclose(ns["jump"].end_direction, [0.0, 0.0, 1.0]) and ns["jump"].end[0] == pytest.approx(2.0 * 50e-3 * (1.0 - np.cos(0.2))) and len(ns["linked"].model().electrodes) == 2
     assert len(ns["flared"].model().contacts) == 1 and ns["canted"].model().circuit_names == ["inner: in", "outer: in"]
     # the end of a cos-theta coil: six cables at 17 stations, the turn closed, the straight part the 2D block's corners
     assert ns["end"].corners.shape == (6, 17, 4, 3) and ns["points"].shape == (6, 17, 4, 3) and np.all(ns["points"][:, 1, :, 2] == 0.2)

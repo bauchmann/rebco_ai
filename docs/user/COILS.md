@@ -9,7 +9,7 @@ sheets, writes groups or picks the triangles of a terminal by hand. Every exampl
 |---|---|---|
 | in the plane of a long magnet, or in r-z | `coils.CrossSection` | `Model2D` for tapes; the strand model for round strands |
 | the same, read from a ROXIE input | `coils.Coil` (a `CrossSection` with the input's record) | as above; `SOURCES_AND_IRON.md` |
-| in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack`, and `Straight`, `Spline`, `FlaredRacetrack`, `CantedCosTheta` | `Model3D` |
+| in 3D, on a path | `coils.Winding` with `coils.Pancake`, `coils.Racetrack`, and `Straight`, `Spline`, `Route`, `FlaredRacetrack`, `CantedCosTheta` | `Model3D` |
 | several coils in the plane, their yoke and their circuit | `coils.Magnet` | the same models, a circuit per supply |
 
 What a coil is asked:
@@ -188,14 +188,15 @@ turn = CosThetaTurn(end, cable=2, straight=0.2)         # one closed turn as a p
 - Not built: the connection side, ROXIE's other end types, reading the parameters from a ROXIE input, the turn-to-turn
   joint, a run with current (KNOWN_ISSUES 0.122.56).
 
-### Further paths: a straight cable, a spline, flared ends, a canted winding
+### Further paths: a straight cable, a spline, bends and twists, flared ends, a canted winding
 
-Four more paths (`coils.paths`). **None of their definitions is taken from ROXIE**: nothing the package can read
-states ROXIE's 3D geometry, so where ROXIE has a definition of its own (racetrack and flared ends, the cable's
-orientation along a path in space) the choices below are this package's and wait for the owner's confirmation.
+Five more paths (`coils.paths`). `Route`'s bends and twist are the motions of ROXIE's block types of those names
+with a circular bend. **The definitions of the other four are not taken from ROXIE**: where ROXIE has one of its own
+(racetrack and flared ends, the cable's orientation along a path in space) the choices below are this package's
+and wait for the owner's confirmation.
 
 ```python
-from rebco_ai.coils import CantedCosTheta, FlaredRacetrack, Magnet, Spline, Straight
+from rebco_ai.coils import CantedCosTheta, FlaredRacetrack, Magnet, Route, Spline, Straight
 
 ends = [dict(name="in", end="start", rho=1e-8), dict(name="out", end="end", rho=1e-8, ground=True)]
 lead = Winding(Straight((0.0, 0.0, 0.0), (0.1, 0.0, 0.0), across=(0.0, 0.0, 1.0), terminal=10e-3), tape,
@@ -203,6 +204,11 @@ lead = Winding(Straight((0.0, 0.0, 0.0), (0.1, 0.0, 0.0), across=(0.0, 0.0, 1.0)
 bend = Spline([[0.0, 0.0, 0.0], [0.05, 0.0, 0.0], [0.1, 0.05, 0.0], [0.1, 0.1, 0.03]], across=(0.0, 0.0, 1.0))
 hop = Winding(bend, tape, n_along=40, n_across=2, terminals=ends)          # one cubic Bezier curve
 strain = bend.bending()                                                    # easy and hard-way curvature, twist
+jump = Route((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0),             # from a point, along z, the width along x
+             [("straight", 20e-3), ("hard", 50e-3, 0.2), ("hard", 50e-3, -0.2), ("straight", 20e-3)])  # a layer jump
+link = Route(jump.end, jump.end_direction, jump.end_across,                 # goes on where the jump ends
+             [("easy", 30e-3, np.pi / 2), ("twist", 40e-3, np.pi / 2), ("straight", 20e-3)], terminal=5e-3)
+linked = Winding(link, tape, n_along=40, n_across=2, terminals=ends)
 flared = Winding(FlaredRacetrack(20e-3, 60e-3, 0.15e-3, 3, flare=0.3, r_flare=0.5, ramp=5e-3), tape, contact=1e-8,
                  n_along=(6, 12), n_across=2)
 layers = [Winding(CantedCosTheta(radius, 6e-3, 4, tilt, ccw=ccw, terminal=0.25), tape, n_along=24, n_across=2,
@@ -227,8 +233,18 @@ transposed = Winding(Straight((0.0, 0.0, 0.0), (2 * strands.period, 0.0, 0.0), t
   once. Their turn coordinate `s_tri` is the share of the length, "start" (or "inner") and "end" (or "outer") name
   the terminals, and `terminal` is the length under each (default a tenth of the path). A turn-to-turn `contact` is
   refused; a `Stack` of tapes is taken.
+- **`Route(start, direction, across, sections, terminal=)`**: an open path of pieces, each starting where and as
+  the one before ends. `("straight", length)`; `("hard", radius, angle)`, a circular bend in the plane of the wide
+  face (the hard way: what a Rutherford cable's layer jump is made of), positive towards the width; `("easy",
+  radius, angle)`, a circular bend about the width, positive towards the sheet's normal `across x direction`;
+  `("twist", length, angle)`, straight on while the section turns about the line, positive right-handed about the
+  direction. Metres and radians. `end`, `end_direction` and `end_across` say where and how it ends, so that the next
+  path can go on from there. Each is the rigid motion of ROXIE's block of that name with a circular bend (tested
+  against those closed forms to 3e-17 m); ROXIE's elliptic bend and its twist about a corner of the block are not
+  built. A tape strip with a quarter bend or twist in it has the closed-form resistance of that piece to 4e-4 with
+  1 mm elements (`test_coils_route.py`). `bending()` reports the three curvatures with these signs.
 - **A cable whose tapes change places** (`Roebel`, `T2`, `Helical` of `conductors.tape_cables`, each with its mesh of
-  one period) is laid along a `Straight` or a `Spline` as it is (`coils.cable_path`, tested in
+  one period) is laid along a `Straight`, a `Spline` or a `Route` as it is (`coils.cable_path`, tested in
   `test_coils_cable_path.py`): the cable's z along the path, its width direction along the path's `across`, its
   stacking direction along tangent x across, the middle of its cross-section on the path's line; the periods one
   after the other, the seam between them gone, the strands open at the path's two ends, where the terminals hold

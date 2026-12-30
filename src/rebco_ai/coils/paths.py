@@ -2,10 +2,11 @@
 
     Straight          a straight cable from one point to another
     Spline            a cable on a Bezier spline, the tape's orientation carried along without twist
+    Route             straight pieces, bends the hard way, bends the easy way and twists, one after the other
     FlaredRacetrack   a racetrack whose ends are bent out of the winding plane
     CantedCosTheta    one layer of a canted winding on a cylinder
 
-NONE OF THESE DEFINITIONS IS TAKEN FROM ROXIE. The owner asks that the 3D windings follow ROXIE's own geometry.
+NONE OF THESE DEFINITIONS IS TAKEN FROM ROXIE, except ``Route``'s (below). The owner asks that the 3D windings follow ROXIE's own geometry.
 Where ROXIE has a definition of its own (racetrack and flared ends, the cable's orientation along a path in space)
 the choices below are marked "not ROXIE's, to be confirmed". The end of a cos-theta coil IS ROXIE's: it is
 ``coils.cos_theta``, not here.
@@ -22,7 +23,12 @@ that the pancakes answer by default: ``wraps`` (does a turn lie against the next
 coordinate lies under a terminal at each end: 1, a whole turn, on a pancake). An open path has turns = 1, its turn
 coordinate the share of its length, the "inner" end its start. ``Straight`` and ``Spline`` answer one thing more,
 ``frame(lengths) -> (r, t, b)`` at any lengths along their line: what a cable whose tapes change places is laid
-along (``coils.cable_path``)."""
+along (``coils.cable_path``). ``Route`` answers it too.
+
+``Route``'s bends and its twist are the motions of ROXIE's block types "hardway bend", "softway bend" and "twist"
+with a circular bend: a rigid turn of the cable's section about a fixed axis, or about the cable's own line. They
+are tested against those closed forms. ROXIE's elliptic bend (two half axes) and its twist about a corner of the
+block are not built."""
 
 from itertools import pairwise
 from math import comb
@@ -33,7 +39,7 @@ from ..em3d.mesh import rect_mesh
 from .winding import Racetrack
 from .windings import racetrack_winding
 
-__all__ = ["CantedCosTheta", "FlaredRacetrack", "Spline", "Straight"]
+__all__ = ["CantedCosTheta", "FlaredRacetrack", "Route", "Spline", "Straight"]
 
 
 def _unit(v):
@@ -85,14 +91,15 @@ class _Curve:
         """How the tape is bent along the path, from ``n_along`` elements (per turn): dict of ``length`` (m, at the
         middle of every element), ``easy`` (1/m: the curvature about the tape's width, which a tape takes),
         ``hard`` (1/m: the curvature in the tape's own plane, about its normal, which it does not) and ``twist``
-        (rad/m about the path). By differences of the frame between stations, so to second order in their
-        distance."""
+        (rad/m about the path). Signs: easy > 0 where the path turns towards the sheet's normal n = b x t, hard > 0
+        where it turns towards the width b, twist > 0 where the width turns right-handed about the direction
+        (towards t x b). By differences of the frame between stations, so to second order in their distance."""
         _, r, t, b = self._line(n_along)
         n = np.cross(b, t)
         ds = np.linalg.norm(np.diff(r, axis=0), axis=1)[:, None]
         k, bm, nm = np.diff(t, axis=0) / ds, 0.5 * (b[:-1] + b[1:]), 0.5 * (n[:-1] + n[1:])
         L = np.concatenate([[0.0], np.cumsum(ds[:, 0])])
-        return dict(length=0.5 * (L[:-1] + L[1:]), easy=np.sum(k * nm, axis=1), hard=np.sum(k * bm, axis=1), twist=np.sum(np.diff(b, axis=0) / ds * nm, axis=1))
+        return dict(length=0.5 * (L[:-1] + L[1:]), easy=np.sum(k * nm, axis=1), hard=np.sum(k * bm, axis=1), twist=-np.sum(np.diff(b, axis=0) / ds * nm, axis=1))
 
     def section(self, height, group, thickness=None):
         raise NotImplementedError(f"a {type(self).__name__} has no cross-section: it defines no plane in which its turns are lines side by side")
@@ -244,6 +251,106 @@ class Spline(_Open):
     def info(self):
         return dict(type="Spline", segments=[p.tolist() for p in self.segments], across="a function" if callable(self.across) else self.across.tolist(), orientation="given" if callable(self.across) else "transported without twist",
                     length_m=self.length, terminal_m=self.terminal)  # fmt: skip
+
+
+class Route(_Open):
+    """A cable that goes straight, bends and twists, piece after piece: a layer jump, a lead, an interconnect.
+
+    start: where the cable's line begins (m). direction: where it goes from there. across: where the tape's (or the
+    cable's) width points at the start; its part perpendicular to ``direction`` is taken. sections: the pieces in
+    their order, each starting where and as the one before ends:
+
+        ("straight", length)       straight on, the section unchanged
+        ("hard", radius, angle)    a circular bend IN the plane of the wide face, about the sheet's normal n = b x t.
+                                   Positive angle: the cable turns towards its width b (and b turns back, to -t)
+        ("easy", radius, angle)    a circular bend about the width b, which stays. Positive angle: the cable turns
+                                   towards the normal n
+        ("twist", length, angle)   straight on while the section turns about the cable's line, evenly with the
+                                   length. Positive angle: right-handed about the direction (b turns towards t x b)
+
+    Lengths and radii in m (radius of the cable's line, > 0), angles in rad, of either sign, not zero. A tape
+    takes an easy bend and a twist; a hard bend strains it over its width by width / (2 radius), and
+    ``bending()`` reports each. A cable of several tapes lies beside the line (``sheet(offset=)``) and is carried
+    rigidly: in an easy bend its tapes are concentric arcs, in a hard bend they are equal arcs side by side, in a
+    twist they wind about the line.
+
+    The stations: the elements along are shared out among the pieces by their lengths, every piece at least one,
+    and every joint of two pieces is a station (so ``n_along`` >= the number of pieces). terminal: as
+    ``Straight``."""
+
+    _KINDS = (("straight", 2), ("hard", 3), ("easy", 3), ("twist", 3))  # the kinds of piece and how many entries each takes
+
+    def __init__(self, start, direction, across, sections, terminal=None):
+        r = np.asarray(start, float).reshape(3)
+        d = np.asarray(direction, float).reshape(3)
+        if not np.linalg.norm(d) > 0.0:
+            raise ValueError("Route: direction is where the cable goes from start, not zero")
+        t = _unit(d)
+        b = _across(t, np.asarray(across, float).reshape(3), "Route")
+        self.start, self.sections, self._pieces, lengths = r.copy(), [], [], []
+        if len(sections) == 0:
+            raise ValueError("Route: no sections")
+        for sec in sections:
+            kind = sec[0] if len(sec) else None
+            if len(sec) != dict(self._KINDS).get(kind):
+                raise ValueError(f"Route: a section is ('straight', length), ('hard', radius, angle), ('easy', radius, angle) or ('twist', length, angle), not {sec!r}")
+            a, ang = float(sec[1]), float(sec[2]) if len(sec) == 3 else 0.0
+            if not a > 0.0 or (len(sec) == 3 and ang == 0.0):
+                raise ValueError(f"Route: lengths and radii are > 0 and angles are not zero, in {sec!r}")
+            L = a * abs(ang) if kind in ("hard", "easy") else a
+            self._pieces.append((kind, a, ang, L, r, t, b))
+            self.sections.append((kind, a) if kind == "straight" else (kind, a, ang))
+            lengths.append(L)
+            (r,), (t,), (b,) = self._piece(self._pieces[-1], np.array([L]))
+        self._L0 = np.concatenate([[0.0], np.cumsum(lengths)])
+        self.length = float(self._L0[-1])
+        self.end, self.end_direction, self.end_across = r, t, b
+        self._terminal(terminal)
+
+    @staticmethod
+    def _piece(piece, s):
+        """(r, t, b) at the lengths s from the start of one piece."""
+        kind, a, ang, L, r0, t0, b0 = piece
+        s = np.asarray(s, float)[:, None]
+        if kind == "straight":
+            return r0 + s * t0, np.tile(t0, (len(s), 1)), np.tile(b0, (len(s), 1))
+        if kind == "twist":
+            th = ang * s / L
+            return r0 + s * t0, np.tile(t0, (len(s), 1)), np.cos(th) * b0 + np.sin(th) * np.cross(t0, b0)
+        side = b0 if kind == "hard" else np.cross(b0, t0)  # the cable turns towards this, by the angle's sign
+        side, ph = np.sign(ang) * side, s / a
+        r = r0 + a * (np.sin(ph) * t0 + (1.0 - np.cos(ph)) * side)
+        t = np.cos(ph) * t0 + np.sin(ph) * side
+        b = np.sign(ang) * (np.cos(ph) * side - np.sin(ph) * t0) if kind == "hard" else np.tile(b0, (len(s), 1))
+        return r, t, b
+
+    def frame(self, L):
+        """(r, t, b) at the lengths L (m) along the cable's line, in any order: position, unit tangent, unit vector
+        across. Closed forms, piece by piece. Beyond the ends the line goes straight on with the end's frame."""
+        L = np.asarray(L, float).reshape(-1)
+        k = np.clip(np.searchsorted(self._L0, L, side="right") - 1, 0, len(self._pieces) - 1)
+        r, t, b = np.empty((len(L), 3)), np.empty((len(L), 3)), np.empty((len(L), 3))
+        for j, piece in enumerate(self._pieces):
+            on = k == j
+            if on.any():
+                s = L[on] - self._L0[j]
+                r[on], t[on], b[on] = self._piece(piece, np.clip(s, 0.0, piece[3]))
+                r[on] += (s - np.clip(s, 0.0, piece[3]))[:, None] * t[on]
+        return r, t, b
+
+    def _line(self, n_along):
+        n, m = int(n_along), len(self._pieces)
+        if n < m:
+            raise ValueError(f"Route: n_along = {n} elements for {m} sections; every section takes at least one")
+        share = np.diff(self._L0) / self.length * (n - m)  # one each, the rest by length, largest remainders first
+        ne = 1 + np.floor(share).astype(int)
+        ne[np.argsort(-(share - np.floor(share)), kind="stable")[: n - ne.sum()]] += 1
+        L = np.concatenate([self._L0[j] + (self._L0[j + 1] - self._L0[j]) * np.arange(ne[j]) / ne[j] for j in range(m)] + [[self.length]])
+        return (L / self.length, *self.frame(L))
+
+    def info(self):
+        return dict(type="Route", start=self.start.tolist(), direction=self._pieces[0][5].tolist(), across=self._pieces[0][6].tolist(), sections=[list(sec) for sec in self.sections],
+                    end=self.end.tolist(), length_m=self.length, terminal_m=self.terminal)  # fmt: skip
 
 
 class CantedCosTheta(_Curve):
