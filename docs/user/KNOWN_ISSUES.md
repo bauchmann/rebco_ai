@@ -4,6 +4,28 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.48 (the supply's work in 3D was booked across a corner of the current; the rules decided on the pancake)
+
+- **Fixed: `Model3D.run` booked the supply's work (`Wsrctr`, and `Wnettr` with a network) wrongly on the step after
+  a breakpoint.** At a corner of the current the terminal voltage jumps (its inductive part goes with the rate),
+  and the trapezoid of I V over the next step started from the value before the jump. The error is half that
+  step times the jump of I V, made once per corner: on a strip ramped to 70 % of its critical current and held,
+  1.6 % of the loss (0.1 % of the stored energy) at `dt_max` = 20 ms, 0.8 % at 10 ms. The same in a run that goes
+  on from a state with current (`x0=`), whose first step started the book from zero power.
+  - **Affected:** an energy balance made with `Wsrctr` or `Wnettr` across a breakpoint of a run with transport
+    current. Not affected: the states, the losses (`Qtr`, `Qctr`, `Qvtr`), `Wexttr`, and every run driven by a
+    field alone. `Model2D` has always booked that step from its end; `Model3D` does now.
+  - With the fix the balance of that case closes to 5e-4 of the loss (3e-4 at half the steps).
+- **`run_circuit` with a thermal model: the heat the network gives the conductor follows its loss book again.**
+  0.122.47 booked the network's elements from the step's end after a breakpoint and left the heat source on the
+  trapezoid, so on the step after a jump of the terminal current the two were half a step apart (2.2 % of the
+  contact heat in a turn cut off from its supply at steps of a fiftieth of its time constant). They are one book
+  again. If you ran such a case with 0.122.47 (a day old): rerun it.
+- **The solver rules that were still open are decided, and no default has moved** (`docs/dev/ALGORITHMS.md`,
+  0.122.48, has the runs): in 3D a preconditioner is still replaced at once and only when its extra iterations
+  have cost a new one (a factorisation is worth about 200 iterations at 25 000 unknowns, measured), the Newton
+  update is still cut by the 3D model's own rule (`cut_rule="share"` took 25 % more Newton iterations on the
+  pancake with a defect), and the heat model still judges a new factorisation. Nothing to do.
 ## 0.122.47 (a fault in `run_circuit`'s network books at a switch; one Newton loop per model; more coil cases)
 
 - **There is no tag v0.122.46.** Its commit is on `master` and everything in it is in 0.122.47, but its pipeline

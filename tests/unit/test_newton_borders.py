@@ -78,3 +78,17 @@ def test_3d_the_start_value_search_of_a_network_step_is_an_option():
         res[on] = (r["circuit_current"][0], r["Qtr"], m.stats["newton"], m.nsteps)
     assert res[True][0] == pytest.approx(res[False][0], rel=1e-6) and res[True][1] == pytest.approx(res[False][1], rel=1e-6)
     assert res[True][3] == res[False][3] and res[True][2] < res[False][2]
+
+
+def test_3d_the_supplys_work_is_not_booked_across_a_corner_of_the_current():
+    """A strip with a terminal, ramped to 70 % of its critical current in 1 s and held for 1 s. At the corner the
+    terminal's voltage falls by a factor of ten (the inductive part goes), so the trapezoid of I V over the step
+    after it must not start from the value before: that step is booked from its end, as ``Model2D`` does
+    (0.122.48). The check is the balance of the second-order scheme, work of the supply = change of the field
+    energy + loss: at the end of the hold it is off by 5.0e-4 of the loss (2.8e-4 at half the steps); before, by
+    1.6e-2 and 8e-3, all of it made in the one step after the corner. Asserted: 2e-3."""
+    m = Model3D(rect_mesh(np.linspace(0, 4e-3, 13), np.linspace(0, 40e-3, 21), open_ends=True), PowerLaw(KcConst(2.5e4), 25.0))
+    out = m.run(None, 2.0, currents=lambda t: np.array([70.0 * min(t, 1.0)]), breakpoints=[1.0], record=[1.0, 2.0], dt_max=0.02)
+    for r in out:
+        balance = r["Wexttr"] + r["Wsrctr"] - r["W"] - r["Qtr"] - r["Qctr"] - r["Qvtr"]
+        assert abs(balance) < 2e-3 * r["Qtr"]

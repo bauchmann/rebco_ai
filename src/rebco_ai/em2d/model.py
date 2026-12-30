@@ -405,6 +405,7 @@ class Model2D:
         self._pc_threads = None if compress is None else compress.get("threads")  # pc="hlu" follows the H-matrices' setting (None: default_threads)
         self._Tsheet = None
         self._heat_prev = self._heat_last = None
+        self._net_jump = False  # ``run_circuit``: the step after a breakpoint that is not an event
         self._rhs_scale = 0.0
         # the kept preconditioner of the compressed path with this model's rule (``linalg.precond``): the count of the
         # first CONVERGED solve as baseline, retired lazily, one that never converged is not factorised again
@@ -853,7 +854,9 @@ class Model2D:
             if trapezoid and self._heat_prev is not None:
                 p0, n0 = self._heat_prev
                 p_new = 0.5 * (p0 + p_new)
-                if p_net is not None or n0 is not None:
+                if (p_net is not None or n0 is not None) and not self._net_jump:
+                    # not on the step after a breakpoint at which the network may have jumped (``run_circuit``): its
+                    # heat is then taken at the step's end, as its loss book is (0.122.47, 0.122.48)
                     p_net = 0.5 * ((0.0 if n0 is None else n0) + (0.0 if p_net is None else p_net))
             Tn, moved[0] = th.try_step(t, dt, p_new + (0.0 if p_net is None else p_net), p_net)
             return res, Tn
@@ -1818,7 +1821,7 @@ class Model2D:
         x_prev = I_prev = z_prev = None
         hist = History(bdf)
         nnewt = 0
-        net_jump = False  # the step after a breakpoint that is not an event: the network's books by the end-point rule
+        net_jump = self._net_jump = False  # the step after a breakpoint that is not an event: the network's books by the end-point rule
         t_last_ckpt = time.time()
         loop = RunLoop(stops, dt_min, "run_circuit")
 
@@ -1886,7 +1889,7 @@ class Model2D:
                 # trapezoid went across: half a step of the old power in the book (0.125 mJ for a lead behind a
                 # switch that had opened). An ``events=`` time recomputes P_prev with the network as the event left it.
                 Enet[k] += h * P[k] if net_jump else 0.5 * h * (P_prev.get(k, 0.0) + P[k])
-            net_jump = False
+            net_jump = self._net_jump = False
             src = mult * float(Vn @ In)
             Wsrc += h * src
             Wsrctr += h * src if src_prev is None else 0.5 * h * (src_prev + src)
@@ -1922,7 +1925,7 @@ class Model2D:
                         if k != "sheets":
                             Enet.setdefault(k, 0.0)
                 restart = stops.is_corner(t)
-                net_jump = restart and key not in ev
+                net_jump = self._net_jump = restart and key not in ev  # also for the heat the network gives the conductor
             if restart:
                 # no extrapolated start value either: a switch may have opened, and the currents' rate with it
                 dt = dt0

@@ -1923,7 +1923,8 @@ class Model3D:
                 x[self.N :], St = Ic[:nt_], Ic[nt_ + ne_ :].copy()
             Ic_prev, Vc = None, np.zeros(self.nc)
             zc_prev = None
-            Wnet = Wnettr = Pnet_prev = 0.0
+            Wnet = Wnettr = 0.0
+            Pnet_prev = 0.0 if not np.any(Ic) else None  # the network's power at the start: zero without current, unknown otherwise
         else:
             Ic = zc = Vc = Ic_prev = zc_prev = None
         fe = self.iron
@@ -1940,7 +1941,13 @@ class Model3D:
         self._heat_prev = self.heat_sources(x) if thermal is not None else None
         _, _, s, E = self.resistive(x)
         P_prev = float((self.mesh.area * E * s).sum())
-        Q = Qtr = Wext = Wsrc = Dnum = Qc = Qctr = Qv = Qvtr = Wexttr = Wsrctr = Psrc_prev = 0.0
+        Q = Qtr = Wext = Wsrc = Dnum = Qc = Qctr = Qv = Qvtr = Wexttr = Wsrctr = 0.0
+        # The supply's power at the start of a step, for the trapezoid book of its work: zero in a run from rest,
+        # UNKNOWN in a run that goes on from a state with current and after every corner, where the voltage jumps
+        # with the rate of the current. The step after it is booked from its end (as ``Model2D`` has always done).
+        # Until 0.122.48 the trapezoid went across: half the restart step times the jump of I V, 2.8 % of the loss
+        # of a strip ramped to 70 % and held (1.4 % at half the step).
+        Psrc_prev = 0.0 if not (np.any(x[self.N :]) or np.any(Ef(t))) else None
         contact_power = lambda xx: float(xx @ (self.Lc @ xx)) if self.Lc is not None else 0.0
         volume_power = lambda xx: float(xx @ (self.Rvol @ xx)) if self.vol is not None else 0.0
         Pc_prev, Pv_prev = contact_power(x), volume_power(x)
@@ -2146,7 +2153,7 @@ class Model3D:
                 S1, Ie1 = Icn[nt_ + ne_ :].copy(), Icn[nt_ : nt_ + ne_]
                 pnet = float(Icn @ Vc)
                 Wnet += h * pnet
-                Wnettr += 0.5 * h * (Pnet_prev + pnet)
+                Wnettr += h * pnet if Pnet_prev is None else 0.5 * h * (Pnet_prev + pnet)
                 Pnet_prev = pnet
                 Ic_prev, Ic = Ic, Icn
             if fe is not None:  # the work of the iron's field on the currents, and its new state
@@ -2163,7 +2170,7 @@ class Model3D:
             if ne_:  # the supply's work through the electrodes: current in times potential
                 psrc += float(Ie1 @ xn[[el["index"] for el in self.driven]])
             Wsrc += h * psrc
-            Wsrctr += 0.5 * h * (Psrc_prev + psrc)
+            Wsrctr += h * psrc if Psrc_prev is None else 0.5 * h * (Psrc_prev + psrc)
             Psrc_prev = psrc
             dxn = xn - x
             Dnum = float("nan") if bdf else Dnum + 0.5 * float(dxn @ self.Mv(dxn))
@@ -2183,6 +2190,7 @@ class Model3D:
                 dt = ctl.next_dt(h, r_lte, h_wanted if h < h_wanted else None)
             if land and stops.is_corner(t):
                 hist.corner()
+                Psrc_prev = Pnet_prev = None  # the voltages jump with the rates: the next step's work from its end
                 if ctl is not None:
                     ctl.reset(res["state"])  # the excitation's derivative jumps: no estimate across it
                     if not stops.done:

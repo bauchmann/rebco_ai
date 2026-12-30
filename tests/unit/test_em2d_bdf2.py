@@ -262,3 +262,22 @@ def test_the_conduction_variant_takes_the_same_source():
     assert r["T"].mean() - T0 > 20.0
     assert heat.energy["source"] == pytest.approx(r["Qtr"], rel=1e-9) and heat.energy["source"] != pytest.approx(r["Q"], rel=1e-3)
     assert heat.energy["stored"] == pytest.approx(heat.energy["source"], rel=1e-8)
+
+
+def test_the_networks_heat_and_its_loss_book_stay_one_through_a_jump_of_the_terminal_current():
+    """One turn with its contact, held at 1000 A through the terminal and then cut off at a BREAKPOINT (not an
+    event): the contact's current jumps from nothing to the turn's whole current. The step after the breakpoint
+    books the network from its end (0.122.47), and the heat the network gives the conductor takes the same rule
+    (0.122.48), so the thermal book is the loss book to rounding (1e-9 asked). Before, the loss book was booked
+    from the step's end and the heat by the trapezoid from the power before the jump: half a step's heat apart."""
+    a, w, t_cu, Ia, Rc, T0 = 0.05, 4e-3, 50e-6, 1000.0, 2e-6, 20.0
+    m = Model2D([Sheet((-w / 2, a), (w / 2, a), PowerLaw(KcConst(1e6), n=25.0), group=0, ne=1)], [dict(circuit=0, weight=1.0)], metric="axi")
+    tau = float(m.M[0, 0]) / Rc
+    th = Adiabatic(m, CU, t_cu, T0, dT_max=20.0)
+    net = TurnLadder(1, [0], [Rc], I_T=lambda t: Ia if t <= 0.2 * tau else 0.0)
+    st = dict(x=m.Uinc @ np.array([Ia]), u=np.zeros(1), I=np.array([Ia]))
+    out = m.run_circuit(net, 1.2 * tau, state=st, breakpoints=[0.2 * tau], record=[0.2 * tau, 1.2 * tau], dt0=tau / 50, growth=1.0, thermal=th)
+    held, r = out
+    assert held["Enet"]["contacts"] < 1e-6 * r["Enet"]["contacts"] and r["T"][0] - T0 > 1.0  # nothing while held, then the discharge
+    assert th.energy["network"] == pytest.approx(r["Enet"]["contacts"], rel=1e-9)
+    assert th.energy["stored"] == pytest.approx(r["Qtr"] + r["Enet"]["contacts"], rel=1e-9)

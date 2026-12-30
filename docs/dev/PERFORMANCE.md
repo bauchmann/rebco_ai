@@ -2080,3 +2080,5 @@ with a network that prescribes it; a ramp to 80 A in 40 steps 91 in all (`ALGORI
 rtol 1e-3 / 1e-4 / 1e-4 with BDF3: 103, 236, 139 and 245, 367, 438 (before 113, 252, 170 and 263, 415, 572).
 The coil cases added in 0.122.47 change the cost of no existing path; their four test files take 2 to 6 s each.
 
+**0.122.48** (books of the 3D supply after a corner; the pancake runs). No solve changes, so no run time does.
+

@@ -1160,3 +1160,56 @@ trapezoid book is high by half a step over the time constant. With the fault rem
 and 7e-6 on the switch case. Both tests now check the second-order run. Results move: `Enet` of a run with
 breakpoints, by the first step after each.
 
+
+### 0.122.48: the 3D supply's work across a corner; the pancake runs
+
+**The same fault as `run_circuit`'s (0.122.47), in `Model3D.run`.** The trapezoid book of the supply's work,
+`Wsrctr`, went across every corner of the current, where the terminal voltage jumps with the rate; `Model2D.run`
+has always booked the step after a corner from its end ("after a corner the voltage has jumped"), and the 3D loop
+did not carry that rule. Found by asking the question of 0.122.47 of the other model. A strip with a terminal
+ramped to 70 % in 1 s and held: the balance of the second-order books (work of the supply = change of the field
+energy + loss) is 5e-4 of the loss up to the corner, and jumped to 2.8e-2 in the one step after it (1.6e-2 of the
+loss at the end of the hold; 8e-3 at half the steps: first order, half the restart step times the jump). With the
+step after a corner booked from its end: 4.5e-4 after the corner, 5.0e-4 at the end, 2.8e-4 at half the steps.
+The network's work `Wnettr` takes the same rule, and a run that goes on from a state with current no longer
+starts either book from zero power.
+
+**And the heat a network gives the conductor in 2D.** 0.122.47 took the network's loss book from the step's end
+after a breakpoint; the heat source of the coupled thermal model (`_coupled`, the mean of the powers at the two
+ends of a second-order step) still went across. A turn held at its current and cut off at a breakpoint: the
+thermal book 0.10903 J against 0.11151 J in the loss book, half a step apart. `_net_jump` now holds for both.
+
+**The rules left open in 0.122.47, decided on the pancake.** The FiQuS no-insulation double pancake with a defect
+(30 x 8 elements a turn, 40 turns, heat; 232 steps to 100 s), five runs with one rule switched; three had not
+finished after seven hours on slow nodes and are compared at 84.36 s, the others at the end too.
+
+| Run | Newton | GMRES | factorisations | at 84.36 s: field at the centre |
+|---|---|---|---|---|
+| as it is (at once, gate, carried cut, heat judged) | 429 (508 at the end) | 7188 (9574) | 5 (7) | -22.9134 mT |
+| lazily | 430 | 6266 | 5 | -22.9156 mT |
+| without the gate | 431 | 4356 | 50 | -22.9155 mT |
+| the cut by the share | 555 (635) | 7078 (9373) | (5) | -22.9155 mT (one step redone) |
+| heat model: a new factorisation not judged | 429 | 6765 | 5 | -22.9133 mT |
+
+- **The scatter first.** The last run changes a rule of the HEAT model and the field model's GMRES count moves by
+  6 % (6765 against 7188) at identical Newton counts: that is what a difference at the level of the tolerances
+  does to a count, and smaller differences decide nothing.
+- **The gate stays (3D).** Without it: 50 factorisations against 5 for 39 % fewer iterations here, 190 against 63
+  for 29 % fewer on the racetrack: 63 and 53 iterations saved per extra factorisation. What a factorisation
+  costs was then measured on the racetrack model at the size of the run (24 967 unknowns, on the M5): 3.1e10
+  counted multiply-adds against 1.6e8 for an iteration, 190 iterations, and 6.1 s against 22.6 ms, 271
+  iterations (at 12 487 unknowns 187 and 247). So running without the gate spends four to five times what it
+  saves, and the counted cost the gate works with is within 30 % of the clock. The run times of the batch
+  nodes said the opposite (3705 s against 4638 s), which is the node, not the rule.
+- **At once or lazily (3D): each model keeps its own.** Lazily: the same factorisations and 13 % fewer
+  iterations here (twice the scatter), 73 factorisations against 63 for 1 % fewer on the racetrack (at 190
+  iterations a factorisation, 5 % more work). Not the same sign on two cases; `Model2D` stays lazy by its own
+  measurement (0.122.47), `Model3D` stays at once.
+- **The cut of a Newton update (3D): the model's own.** By the share: 25 % more Newton iterations here and a step
+  redone, 1 % more and two failed linear solves on the racetrack. `Model2D` keeps the share: the two were equal
+  on all its quench tests (0.122.10), and no 2D quench of production size has been run both ways.
+- **The heat model's judging stays**: identical counts on the racetrack, and here within the scatter.
+- Still running, and so still open: the ramp at 60 elements a turn (120 022 unknowns) with the other guard
+  against dead rows in the point kernel's ACA and with the lazy rule, and the pancake charged through a network
+  with the start-value search (`net_start`).
+
