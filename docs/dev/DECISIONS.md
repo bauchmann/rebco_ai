@@ -1623,9 +1623,16 @@ uni-layer's winding order is read off the paper's figure 4, and its lines' posit
 (6) Owner, the same evening, with Brouwer, Phys. Rev. Accel. Beams 27, 022402 (CC BY 4.0): "one more flavor of CCT
 that can be considered". Built as `CCT(radius=(A, B))` for the orders 1 to 4 of the paper's table III.
 (7) Owner: "isn't a unilayer cross-section almost identical to a CCT cross-section? isn't that enough to design a
-pure-harmonic or combined-function unilayer without need for optimisation?" Measured: the lines where a CCT's
-turns cross one plane give the uni-layer's winding order and its main harmonic, but the other harmonics are
-2500 units of the main one for 13 lines and 100 for 71 (at the lines' radius, best cut position), because the
-CCT's purity is an average over the cut's position along z, which a uni-layer has not. It is the natural start
-for a correction of the azimuths; that correction is not built.
+pure-harmonic or combined-function unilayer without need for optimisation?" And, to the session's first numbers:
+"i have done many 2d cct calculations and get excellent field quality". **The first numbers given to the owner were
+wrong** (2500 units for 13 lines, 100 for 71): the script lost a line whenever one sat exactly on the end of its
+search grid, at the very cut positions that then counted as the worst, and it quoted orders up to 15 at the lines'
+own radius. Corrected, for a dipole layer with N turn spacings of amplitude (2 N lines), equal current in every
+line (the current through the cut is I per crossing whatever the tilt), at 2/3 of the radius, the largest over the
+cut position: b2 / b3 = 126 / 92 units for N = 17, 43 / 30 for N = 35, 15 / 10 for N = 71; a pair of layers with
+opposite tilt and current in the same cut: 109 / 51, 38 / 18, 13 / 6. They vanish in the average along z. The size
+follows from Poisson's sum over the crossings: the harmonic m of one frozen cut is about
+4 m J_(m-1)(pi N) / (pi N) of the main one, falling as N^(-3/2). So the owner is right that the CCT's cross-section
+is a uni-layer's, with the winding order and a field good to tens of units for a few dozen lines; what is left is a
+small correction of the azimuths from that start, not a global optimisation. That correction is not built.
 
