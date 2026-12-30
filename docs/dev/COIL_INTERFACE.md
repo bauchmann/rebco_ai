@@ -129,7 +129,15 @@ and tested difference).
    path: **a `Stack(tape, N, d, contact=)` is built** (0.122.46), every tape a sheet offset from
    the path's line with the path's own stations, the cable's contact between the tapes of a turn and the winding's
    from the outermost tape of a turn to the innermost of the next, told apart by the side of the sheet's normal.
-   Cables whose tapes change places along their length are refused. The name: `circuits.Winding` (a branch of a network) exists too; the two are
+   Cables whose tapes change places along their length were refused; **along an open path they are built**
+   (branch `todo-coil6`, `coils.cable_path.cable_along`): the cable's own mesh of one period (`Roebel`, `T2`,
+   `Helical`) is laid period after period along a path that gives `frame(lengths) -> (r, t, b)` (`Straight`,
+   `Spline`), a point (x, y, z) of the cable at r(z) + (x - x0) b + (y - y0) t x b. One map for all three, because
+   each generator already gives the straight cable in those coordinates; on a straight path the mesh is the
+   generator's to round-off. Open, for the owner: a path that is not a whole number of periods (refused now; the
+   alternatives are to stretch the period to fit, or to cut the cable at a station inside a period), and the same
+   cable on a pancake or a racetrack, where the turns need a frame at every length and the turn-to-turn contact of
+   strands that change places has to be defined. The name: `circuits.Winding` (a branch of a network) exists too; the two are
    told apart by their package.
 4. `contact=` on `CrossSection` (the turn ladder with the lumped perimeter), and `heat()` on both. Test: the
    discharge of the no-insulation benchmark, and the two quench benchmarks. **The contact is done in 0.122.40:**

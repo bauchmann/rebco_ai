@@ -92,8 +92,8 @@ def _wound(c):
         if c.mesh is not None:
             raise ValueError("a Stack with a period (L=) is a straight cable with its own mesh: wind Stack(tape, N, d), which is its cross-section only")
         return c.N, c.d, c.conductors["tape"], c.contact
-    if getattr(c, "kind", None) in ("tape cable", "roebel", "t2", "helical", "meander pair") or (hasattr(c, "touching") and hasattr(c, "roles")):
-        raise NotImplementedError(f"{type(c).__name__} along a winding's path is not built: its tapes change places along the cable. A Stack(tape, N, d) is")
+    if hasattr(c, "touching") and hasattr(c, "roles"):  # a cable with its own mesh of one period: laid along the path as it is
+        return c.tapes, None, c.conductors.get("filament", c.conductors.get("tape")), c.contact
     return 1, 0.0, c, None
 
 
@@ -106,6 +106,11 @@ class Winding(TapeCable):
         apart and centred on the path's line, all of them under the terminals. The stack's ``contact`` is between
         its tapes within a turn; the winding's ``contact`` is then between the outermost tape of a turn and the
         innermost of the next, which are pitch - (N - 1) d apart.
+        Or a cable whose tapes change places, with its mesh of one period: ``Roebel``, ``T2`` or ``Helical`` of
+        ``conductors.tape_cables``, laid along an open path (``Straight``, ``Spline``) whose length is a whole
+        number of the cable's periods (``coils.cable_path``): the cable's own mesh, regions, conductors and
+        contacts (``n_along``, ``n_across`` and ``height`` are then the cable's, not the winding's), every tape
+        under the terminals at the path's two ends. ``direction`` is the unit vector along each triangle's tape.
     contact: the resistance times area between a turn and the next (ohm m^2), None for insulated turns. It is a
         property of how the coil was wound, as a cable's contact is of the cable. Refused on a path whose turns do
         not lie against each other (``path.wraps`` False: a straight cable, a spline, a canted winding).
@@ -130,30 +135,51 @@ class Winding(TapeCable):
             raise ValueError(f"{len(self.paths)} paths and {len(each)} conductors: give one conductor, or one per path")
         self.wound = each
         self.cables = [_wound(c) for c in each]  # per path: (tapes, their distance, the tape, the contact between them)
+        self.carried = [c if d is None else None for c, (_, d, _, _) in zip(each, self.cables, strict=True)]  # per path: the cable laid along it as it is
         for p, (N, d, _, _) in zip(self.paths, self.cables, strict=True):
-            if N > 1 and not p.pitch > (N - 1) * d:
+            if d is not None and N > 1 and not p.pitch > (N - 1) * d:
                 raise ValueError(f"a cable of {N} tapes {d:g} m apart does not fit in a pitch of {p.pitch:g} m")
             if contact is not None and not getattr(p, "wraps", True):
                 raise ValueError(f"a turn-to-turn contact on a {type(p).__name__}: its turns do not lie against each other, so the contact has no faces (contact=None)")
-        h = _width(self.cables[0][2], height, "Winding")
-        built, of_path, of_tape = [], [], []
+        h = height if height is not None and all(c is not None for c in self.carried) else _width(self.cables[0][2], height, "Winding")
+        built, of_path, role_of = [], [], {}  # the meshes one after the other, each with the path it lies on
+        records, rec_path = [], []  # a record per mesh region: a tape's sheet, or a region of a cable laid as it is
         for k, (p, (N, d, _, _)) in enumerate(zip(self.paths, self.cables, strict=True)):
-            for j in range(N):  # a tape alone lies on the path's line; the tapes of a cable d apart about it
-                built.append(p.sheet(h, n_along, n_across, **(mesh if N == 1 else dict(mesh, offset=(j - 0.5 * (N - 1)) * d))))
+            if self.carried[k] is not None:
+                from .cable_path import cable_along
+
+                cm, ci = cable_along(p, self.carried[k])
+                ci.setdefault("tape_of_tri", np.zeros(cm.Ne, int))
+                built.append((cm, ci))
                 of_path.append(k)
-                of_tape.append(j)
-        m = built[0][0] if len(built) == 1 else join_meshes([b[0] for b in built], regions="part")
-        self.sheets, self.height = [b[1] for b in built], h
+                for r in ci["regions"]:  # the cable's own region numbers, in the order of the winding's
+                    role_of[len(records)] = self.carried[k].roles[r]
+                    records.append(dict(ci, cable_region=r))
+                    rec_path.append(k)
+                continue
+            for j in range(N):  # a tape alone lies on the path's line; the tapes of a cable d apart about it
+                sm, si = p.sheet(h, n_along, n_across, **(mesh if N == 1 else dict(mesh, offset=(j - 0.5 * (N - 1)) * d)))
+                built.append((sm, dict(si, tape_of_tri=np.full(sm.Ne, j))))
+                of_path.append(k)
+                records.append(si)
+                rec_path.append(k)
+        m = built[0][0] if len(built) == 1 else join_meshes([b[0] for b in built], regions="offset" if role_of else "part")
+        self.sheets, self.height = records, h
         self.s_tri = np.concatenate([b[1]["s_tri"] for b in built])
         self.path_of_tri = np.concatenate([np.full(b[0].Ne, k) for k, b in zip(of_path, built, strict=True)])
-        self.tape_of_tri = np.concatenate([np.full(b[0].Ne, j) for j, b in zip(of_tape, built, strict=True)])
-        self.regions_of_path = [[r for r, q in enumerate(of_path) if q == k] for k in range(len(self.paths))]  # a path's tapes from the inside out
+        self.tape_of_tri = np.concatenate([b[1]["tape_of_tri"] for b in built])
+        self.regions_of_path = [[r for r, q in enumerate(rec_path) if q == k] for k in range(len(self.paths))]  # a path's tapes from the inside out; a cable's regions
         self.terminals = [dict(t) for t in terminals]
         for t in self.terminals:
             if t.get("end") not in ("inner", "outer", "start", "end") or "name" not in t or "rho" not in t:
                 raise ValueError("a terminal is dict(name=, end='inner' or 'outer', rho=, paths=None, ground=False)")
         tape = {"tape": self.cables[0][2], **{f"path {k}": c[2] for k, c in enumerate(self.cables)}}
-        super().__init__(m, {}, tape, {r: f"path {k}" for r, k in enumerate(of_path)}, [(tuple(rs), tuple(rs)) for rs in self.regions_of_path], contact, None, 2, name)
+        roles = {r: f"path {k}" for r, k in enumerate(rec_path)}
+        for r, role in role_of.items():  # a cable's regions keep their conductors (filaments, grooves)
+            roles[r] = f"path {rec_path[r]} {role}"
+            tape[roles[r]] = self.carried[rec_path[r]].conductors[role]
+        along = {"direction": np.vstack([b[1]["direction"] for b in built])} if all("direction" in b[1] for b in built) else {}
+        super().__init__(m, along, tape, roles, [(tuple(rs), tuple(rs)) for rs in self.regions_of_path], contact, None, 2, name)
 
     def _contacts(self):
         """[(kind, path, the contact as ``Model3D(contacts=)`` takes it)], kind "cable" (two tapes of a turn) or
@@ -161,6 +187,10 @@ class Winding(TapeCable):
         out = []
         for k, (p, (N, d, _, inside)) in enumerate(zip(self.paths, self.cables, strict=True)):
             rs = self.regions_of_path[k]
+            if self.carried[k] is not None:  # the cable's own pairs of tapes that touch, on its regions here
+                here = {self.sheets[r]["cable_region"]: r for r in rs}
+                out += [("cable", k, dict(c, regions=tuple(here[r] for r in c["regions"]))) for c in self.carried[k].network()]
+                continue
             inward = bool(getattr(p, "ccw", True))  # the sheets' normal points inwards on a path wound counter-clockwise
             if inside is not None:  # tape j against tape j + 1, d outside it: the pair seen from the tape whose normal points at the other
                 for j in range(N - 1):
@@ -207,6 +237,8 @@ class Winding(TapeCable):
         exist: a cross-section does not say how its ends are wound."""
         from .coil import CrossSection
 
+        if any(c is not None for c in self.carried):
+            raise NotImplementedError("a cable whose tapes change places along it has no single cross-section; a Stack has one")
         parts = [p.section(self.height, k, **({} if N == 1 else {"thickness": N * d})) for k, (p, (N, d, _, _)) in enumerate(zip(self.paths, self.cables, strict=True))]
         metric, symmetry = parts[0][1], parts[0][2]
         if any((m, s) != (metric, symmetry) for _, m, s, _ in parts):
