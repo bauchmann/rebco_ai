@@ -28,7 +28,7 @@ import numpy as np
 
 from .paths import Spline, _across, _unit
 
-__all__ = ["BezierStrip", "bezier_between", "strip_frame"]
+__all__ = ["BezierStrip", "bezier_between", "bezier_elevate", "strip_frame"]
 
 
 def strip_frame(V, A, J, like=None, zeta=None, dzeta=None, min_ruling_angle=0.035, straight=1e-9):
@@ -94,6 +94,21 @@ def strip_frame(V, A, J, like=None, zeta=None, dzeta=None, min_ruling_angle=0.03
     with np.errstate(divide="ignore", invalid="ignore"):
         skew = np.where(defined & (kappa != 0.0), tau / np.where(kappa != 0.0, kappa, 1.0), 0.0)
     return dict(t=t, b=b, skew=np.clip(skew, -smax, smax), curvature=kappa, torsion=tau, speed=speed, defined=defined)
+
+
+def bezier_elevate(points, times=1):
+    """The control points of the SAME Bezier curve with ``times`` more of them (degree elevation): (n, d) ->
+    (n + times, d). Control points that lie on a line from the start stay as many; what it buys is further
+    points in the middle, to which a coordinate can be given that begins later than the others (the lift of a
+    ``CylinderCurve``)."""
+    P = np.asarray(points, float)
+    if P.ndim != 2 or len(P) < 2 or int(times) < 0:
+        raise ValueError("bezier_elevate: control points (n, d) with n >= 2, and times >= 0")
+    for _ in range(int(times)):
+        n = len(P) - 1
+        i = np.arange(1, n + 1)[:, None]
+        P = np.vstack([P[:1], i / (n + 1) * P[:-1] + (1.0 - i / (n + 1)) * P[1:], P[-1:]])
+    return P
 
 
 def bezier_between(start, end, uv_start, uv_end):

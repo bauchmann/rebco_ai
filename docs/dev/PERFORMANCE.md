@@ -2120,6 +2120,10 @@ Iron with a volume conductor: a copper plate of 480 tetrahedra over a block of 2
 A 3D network step that ends at rounding: the no-insulation pancake of 5214 unknowns charged through a network, 20 s
 of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iterations against 50 and 52).
 
+**0.122.60** (multipoles in tesla; a lifted coil end). No solve changes. `cct_amplitudes`: closed form. A
+`CylinderCurve` with a lift costs what one without does (the same table, one more coordinate).
+`tests/unit/test_coils_cct.py` 2.6 s (was 1.6 s: Biot-Savart of 80, 160 and 320 turns), `test_coils_mandrel.py` 2.3 s.
+
 **0.122.59** (combined-function uni-layers). No solve changes. `uni_layer_angles` for two orders, 37 lines, with the
 Newton steps: 2 ms. `tests/unit/test_coils_mandrel.py` 2.1 s (was 1.2 s: one more test with two 1 m layers).
 

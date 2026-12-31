@@ -4,6 +4,21 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.60 (a canted layer from multipoles in tesla; a coil end that leaves the cylinder)
+
+- **New: `cct_amplitudes`** (COILS): the amplitudes of a round canted layer from multipoles in tesla at a
+  reference radius, with the current or with a tilt. Round bore, constant geometry; for an elliptic bore
+  `elliptic_transfer` gives the field per ampere of one order.
+- **A finite layer's dipole is higher than asked**, by its ends, which are cut along the cant: 1.8 % for 80 turns
+  of 4 mm on 30 mm, 0.46 % for 160, 0.12 % for 320. Not an error of the amplitudes; correct the ends or count on it.
+- **With `tilt`, "the strongest multipole at the line's radius" decides** which one gets radius / (n tan(tilt)).
+  A reference radius far inside the line can make a higher order the strongest there though it is the weaker
+  one at the reference radius; `weights_normal` and `weights_skew` show it.
+- **New: `CylinderCurve` with control points (u, z, lift)**, and `bezier_elevate`. No search for the lift: the
+  package measures an end, it does not optimise it. On the example end a lift did not improve the strip by every
+  measure (see COILS); a lift that begins where the bend begins makes it unwindable at the straight part.
+- **Before, a third column of control points was refused**; a fourth is.
+
 ## 0.122.59 (combined-function uni-layers; the side of a canted strip no longer left to round-off)
 
 - **`v0.122.58` is not tagged either: its pipeline failed**, and this time on its own code. What 0.122.57 and

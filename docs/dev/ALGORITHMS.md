@@ -1559,6 +1559,23 @@ It hid because it needs the compressed operator and contacts together, and no un
 268 / 237; dense strips 191 / 171, 158 / 140, 104 / 85; compressed strips 532 / 311 and 495 / 410. The two cluster
 runs submitted for it at 60 022 unknowns run the code before this fix: they will measure the stagnation.
 
+## 0.122.60 (2026-12-31): multipoles in tesla for a canted layer; a coil end off the cylinder
+
+**Tesla.** Far from its ends a round layer with z = sum a_n sin(n theta) + sum c_n cos(n theta) + pitch phi / 2 pi
+carries the axial sheet current (I / pitch) (n / rho) (a_n cos(n theta) - c_n sin(n theta)) and makes
+B_n + i A_n = -mu0 I n (a_n + i c_n) / (2 pitch rho) (r0 / rho)^(n - 1) at the reference radius r0. Inverted in
+`cct_amplitudes`. The owner's Mathematica base line, z = sum_n g_n rad sin(n t) cot(tilt) / n + pitch t / (2 pi),
+is the same line with a_n = g_n rad cot(tilt) / n: its g_n are the multipoles at the LINE's radius in units of
+mu0 I cot(tilt) / (2 pitch), returned as `weights_normal`. Two things in that notebook do not follow from its own
+line: the derivative used for the length element has rad^n where the line has rad (the same for a dipole only),
+and its end ramps are differentiated as a quadratic step where the step is of fourth order now.
+
+**The lift.** x + i y = (R + lift) exp(i u / R), derivatives by the product rule to the third order; the speed for
+the length table is the wrapped line's own. With the bend beginning as t^4 (first control point off the line at
+index 4), curvature grows as t^2 and the torsion over curvature as t^(p - 7) for a lift beginning as t^p: p >= 8
+keeps the generators bounded and the width radial at the straight part, which is four control points later.
+The cylinder's own curvature term is of that order, which is why the curve ON the cylinder is well behaved.
+
 ## 0.122.59 (2026-12-31): combined-function uni-layers
 
 `uni_layer_angles` with several orders: the lines are the roots of

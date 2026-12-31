@@ -119,6 +119,51 @@ def elliptic_transfer(order, semi_axes, pitch, tilt):
     return -(2.0 ** (n - 1)) * 4e-7 * np.pi * B / (float(pitch) * np.tan(float(tilt)) * (A + B) ** n)
 
 
+def cct_amplitudes(radius, pitch, reference_radius, normal=None, skew=None, current=None, tilt=None):
+    """The amplitudes (m) of a round canted layer that makes given multipoles, in tesla at a reference radius.
+
+    normal, skew: {order: B_n} and {order: A_n} in tesla at ``reference_radius`` (m), the field far from the ends
+    being B_y + i B_x = sum_n (B_n + i A_n) ((x + i y) / reference_radius)^(n - 1), for a layer with ccw and
+    theta0 = 0 and the current counted positive along the line as the winding angle grows. radius: of the line
+    (m). pitch: the advance per turn (m).
+
+    One of ``current`` and ``tilt``:
+    current (A): the amplitudes that make those fields with it,
+        a_n = -2 pitch radius B_n (radius / reference_radius)^(n - 1) / (mu0 current n), and c_n with A_n.
+    tilt (rad): the STRONGEST multipole at the line's own radius gets the amplitude radius / (n tan(tilt)), the
+        others theirs in proportion, and the current that then makes the fields is returned. Its sign is that
+        of the strongest multipole turned over (a positive current makes a negative normal field).
+
+    Returns a dict: ``normal`` and ``skew`` ({order: amplitude in m}, for ``CCT(normal=, skew=)``), ``current``
+    (A), ``weights_normal`` and ``weights_skew`` ({order: n amplitude tan(tilt) / radius}: the multipoles at the
+    line's radius in units of the strongest one, 1 for a single multipole; with ``current`` given, ``tilt`` is
+    that of the strongest multipole) and ``tilt`` (rad). The layer also makes the solenoid field
+    mu0 current / pitch along the axis, which a second layer of opposite cant takes away."""
+    R, w, R0 = float(radius), float(pitch), float(reference_radius)
+    fields = {("normal", int(n)): float(b) for n, b in (normal or {}).items()}
+    fields.update({("skew", int(n)): float(b) for n, b in (skew or {}).items()})
+    if not (R > 0.0 and w > 0.0 and R0 > 0.0) or not fields or any(n < 1 for _, n in fields) or not all(np.isfinite(list(fields.values()))):
+        raise ValueError("cct_amplitudes: radius, pitch and reference_radius > 0, and fields {order >= 1: tesla}")
+    if (current is None) == (tilt is None):
+        raise ValueError("cct_amplitudes: give the current (A) or the tilt (rad), one of them")
+    at_line = {k: b * (R / R0) ** (k[1] - 1) for k, b in fields.items()}  # tesla at the line's own radius
+    main = max(at_line, key=lambda k: abs(at_line[k]))
+    if at_line[main] == 0.0:
+        raise ValueError("cct_amplitudes: every field is zero")
+    mu0 = 4e-7 * np.pi
+    if tilt is not None:
+        if not 0.0 < abs(float(tilt)) < 0.5 * np.pi:
+            raise ValueError("cct_amplitudes: 0 < |tilt| < pi / 2 (rad)")
+        current = -2.0 * w * np.tan(float(tilt)) * at_line[main] / mu0
+    elif float(current) == 0.0:
+        raise ValueError("cct_amplitudes: no field without a current")
+    amp = {k: -2.0 * w * R * b / (mu0 * float(current) * k[1]) for k, b in at_line.items()}
+    tilt = float(np.arctan(R / (main[1] * amp[main])))
+    weight = {k: k[1] * a * np.tan(tilt) / R for k, a in amp.items()}
+    pick = lambda d, kind: {n: v for (k, n), v in sorted(d.items()) if k == kind}
+    return dict(normal=pick(amp, "normal"), skew=pick(amp, "skew"), current=float(current), tilt=tilt, weights_normal=pick(weight, "normal"), weights_skew=pick(weight, "skew"))
+
+
 class CCT(_Curve):
     """One layer of a canted winding.
 

@@ -36,7 +36,13 @@ class CylinderCurve(Spline):
 
     points: (n, 2) control points (u, z) of one Bezier curve, u the length along the circumference (the azimuth is
     u / radius) and z along the axis, or a list of such segments, each starting where and in the direction the one
-    before ends.
+    before ends. Or (n, 3), (u, z, lift): the line then lies ``lift`` (m) off the cylinder, outwards, at the
+    azimuth u / radius; lengths are the lifted line's own. A lift has to BEGIN LATER than the bend, or the
+    conductor does not leave the straight part along the radius: with the first control point off the line u = 0
+    at index k, the first with a lift at index k + 4 or later, and the like from the far end
+    (``bezier_elevate`` gives the points for it). With the lift beginning where the bend does, the strip's
+    width leans at the very start (12.9 degrees for 0.5 mm of lift on the example end) and its generators turn
+    without bound there.
     lay: "strip" (the developable strip of the wrapped curve: no bending in the conductor's plane; its width is
     along the radius where the drawn curve is straight along z), "edge" (the width along the radius everywhere)
     or "flat" (the tape on the cylinder, its normal along the radius).
@@ -54,10 +60,21 @@ class CylinderCurve(Spline):
             raise ValueError('CylinderCurve: lay is "strip", "edge" or "flat"')
         pts = np.asarray(points, float) if np.ndim(points[0][0]) == 0 else None
         segs = [pts] if pts is not None else [np.asarray(p, float) for p in points]
-        if any(p.ndim != 2 or p.shape[1] != 2 or len(p) < 2 for p in segs):
-            raise ValueError("CylinderCurve: a segment is its control points (u, z) in the developed surface, (n, 2) with n >= 2")
-        super().__init__([np.column_stack([p, np.zeros(len(p))]) for p in segs], across=(0.0, 0.0, 1.0), terminal=terminal)
+        if any(p.ndim != 2 or p.shape[1] not in (2, 3) or len(p) < 2 for p in segs):
+            raise ValueError("CylinderCurve: a segment is its control points (u, z) in the developed surface, or (u, z, lift), (n, 2) or (n, 3) with n >= 2")
+        if any(np.any(self.radius + p[:, 2] <= 0.0) for p in segs if p.shape[1] == 3):
+            raise ValueError("CylinderCurve: the lift keeps the line off the axis (radius + lift > 0)")
+        super().__init__([p if p.shape[1] == 3 else np.column_stack([p, np.zeros(len(p))]) for p in segs], across=(0.0, 0.0, 1.0), terminal=terminal)
         self.min_ruling_angle = float(min_ruling_angle)
+
+    def _speed(self, p, u):
+        """The wrapped curve's own speed: off the cylinder the circumference counts (radius + lift) / radius."""
+        c, c1 = self._bezier(p, u, 0), self._bezier(p, u, 1)
+        return np.sqrt(((self.radius + c[:, 2]) / self.radius * c1[:, 0]) ** 2 + c1[:, 1] ** 2 + c1[:, 2] ** 2)
+
+    def lift(self, L):
+        """How far the line is off the cylinder (m, outwards) at the lengths L."""
+        return self._drawn(np.asarray(L, float).reshape(-1))[0][:, 2]
 
     def _drawn(self, L):
         """The drawn curve and its first three derivatives by the segment's parameter at the lengths L."""
@@ -81,11 +98,12 @@ class CylinderCurve(Spline):
         R = self.radius
         th = c[:, 0] / R
         co, si = np.cos(th), np.sin(th)
-        u1, u2, u3 = c1[:, 0], c2[:, 0], c3[:, 0]
-        r = np.column_stack([R * co, R * si, c[:, 1]])
-        V = np.column_stack([-si * u1, co * u1, c1[:, 1]])
-        A = np.column_stack([-co * u1**2 / R - si * u2, -si * u1**2 / R + co * u2, c2[:, 1]])
-        J = np.column_stack([si * u1**3 / R**2 - 3.0 * co * u1 * u2 / R - si * u3, -co * u1**3 / R**2 - 3.0 * si * u1 * u2 / R + co * u3, c3[:, 1]])
+        a1, a2, a3 = c1[:, 0] / R, c2[:, 0] / R, c3[:, 0] / R  # the azimuth's derivatives
+        rho, p1, p2, p3 = R + c[:, 2], c1[:, 2], c2[:, 2], c3[:, 2]  # the distance from the axis and its derivatives
+        E = co + 1j * si  # x + i y = rho E, by the product rule
+        E1, E2, E3 = 1j * a1 * E, (1j * a2 - a1**2) * E, (1j * a3 - 3.0 * a1 * a2 - 1j * a1**3) * E
+        xy = [rho * E, p1 * E + rho * E1, p2 * E + 2.0 * p1 * E1 + rho * E2, p3 * E + 3.0 * p2 * E1 + 3.0 * p1 * E2 + rho * E3]
+        r, V, A, J = (np.column_stack([w.real, w.imag, zz[:, 1]]) for w, zz in zip(xy, (c, c1, c2, c3), strict=True))
         radial = np.column_stack([co, si, np.zeros(len(th))]) * (1.0 if self.outward else -1.0)
         g = strip_frame(V, A, J, like=radial, min_ruling_angle=self.min_ruling_angle)
         if not g["defined"].any():  # a straight line along the axis: the width along the radius

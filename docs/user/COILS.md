@@ -235,6 +235,14 @@ serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round
   `normal` and `skew` are amplitudes in metres per order; `tilt` and `order` are the shorthand for one normal
   multipole. Radius, pitch, tilt and amplitudes are numbers or functions of the winding angle, so the geometry can
   change along the magnet (end corrections, a taper) or round the turn.
+- **Multipoles in tesla: `cct_amplitudes(radius, pitch, reference_radius, normal=, skew=, current= or tilt=)`**
+  gives those amplitudes from the fields {order: tesla} at a reference radius, B_y + i B_x =
+  sum (B_n + i A_n) ((x + i y) / reference radius)^(n - 1). With the current, the amplitudes that make them; with
+  a tilt, the strongest multipole at the line's radius gets radius / (n tan(tilt)), the others theirs in
+  proportion, and the current needed comes back. `CCT(radius, pitch, turns, normal=d["normal"], skew=d["skew"])`
+  is then the layer. A positive current makes a negative normal field (ccw, theta0 = 0). Checked against the
+  field of the wound line: 2 T, -0.5 T, 0.02 T normal and 0.1 T, 0.3 T skew at 20 mm from 320 turns to 2.3e-3 T
+  (the dipoles; the ends, cut along the cant, fall with the square of the length) and 1.1e-4 T (the others).
 - **An elliptic bore** (Brouwer, PRAB 27, 022402): `radius=(A, B)`, the half axes. A cos(n theta) winding on an
   ellipse makes an elliptic harmonic, not the circular one a beam asks for; from order 3 on the circular harmonic
   needs the order n - 2 with it. `tilt` and `order` (1 to 4) give that modulation (`elliptic_amplitudes`), and
@@ -257,6 +265,13 @@ serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round
   as a strip it stands along the radius where it is drawn straight along z. **`u_turn(width, height, head=)`**
   gives the control points of a coil end between two axial lines: the Bezier alternative to ROXIE's cos-theta end,
   without ROXIE's twist law.
+- **Off the cylinder:** control points (u, z, lift) put the line `lift` metres off the mandrel at the same azimuth.
+  The lift has to begin four control points later than the bend (`bezier_elevate(points, times)` gives the same
+  curve with more points), or the conductor does not leave the straight part along the radius. What it buys is
+  measured, not assumed: on the example end and for the developable strip, 0.48 mm of lift lowers the largest
+  twist from 25.8 to 14.3 rad/m, but it is INWARDS, the bending does not change and the regression gets worse.
+  Which measure a lift should improve, and for which conductor, is not decided; there is no search for the lift
+  in the package.
 - **`uni_layer(radius, angles, length, height, head=)`**: the axial lines in the order the conductor passes them,
   joined alternately at the two ends; the conductor goes once round the bore per turn (Rudeiros Fernandez and
   Ferracin). `clearance` is the smallest distance between two different pieces' lines; ends inside one another

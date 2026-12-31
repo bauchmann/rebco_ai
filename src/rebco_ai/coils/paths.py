@@ -177,7 +177,7 @@ class Spline(_Open):
         ug = (u[:-1, None] + 0.5 * (g + 1.0) * (u[1] - u[0])).ravel()
         self._len = []
         for p in segs:
-            v = np.linalg.norm(self._bezier(p, ug, 1), axis=1).reshape(-1, 4)
+            v = self._speed(p, ug).reshape(-1, 4)
             self._len.append(np.concatenate([[0.0], np.cumsum(v @ wg * 0.5 * (u[1] - u[0]))]))
         self._u, self._L0 = u, np.concatenate([[0.0], np.cumsum([L[-1] for L in self._len])])
         self.length = float(self._L0[-1])
@@ -188,6 +188,10 @@ class Spline(_Open):
             if np.linalg.norm(a[-1] - c[0]) > 1e-9 * self.length or np.linalg.norm(ta - tc) > 1e-6:
                 raise ValueError("Spline: a segment starts where the one before ends, and in its direction (the last two control points of one and the first two of the next on a line)")
         self._terminal(terminal)
+
+    def _speed(self, p, u):
+        """|d position / d parameter| of the segment with the control points p: what the lengths are measured with."""
+        return np.linalg.norm(self._bezier(p, u, 1), axis=1)
 
     @staticmethod
     def _bezier(p, u, d=0):

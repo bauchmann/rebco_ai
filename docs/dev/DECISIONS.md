@@ -1641,3 +1641,25 @@ way, has its harmonics at the lines' radius in the ratio m spacings_m / (order s
 density is the modulation's derivative; 37 lines for a dipole with 0.3 of a quadrupole give 0.3009 as cut and
 0.3 after the same Newton steps, which now hold the ratio as well as removing the rest.
 
+## D84 (2026-12-31): CCT multipoles in tesla at a reference radius; a Bezier cos-theta end may leave the cylinder
+
+The owner, to the six definitions the session had taken in D82/D83: "CCT multipoles are usually given in tesla at a
+reference radius, that is most intuitive. Together with the tilt and pitch, that defines the basline", with the
+base line of his own Mathematica code for a round CCT (x, y, z of the winding angle, `geomHarm` the prescribed
+multipole) to check; and "The Bezier cos theta should be able to use a small deviation from the cylinder to
+significantly improve windability - in the end, that's what a real cable will do!"
+
+**Done (0.122.60).** (1) `cct_amplitudes`: tesla at a reference radius, with the current or with a tilt, to the
+amplitudes `CCT` takes. The Mathematica line is the package's line, a_n = geomHarm_n rad cot(tilt) / n; its
+`geomHarm` are dimensionless, the multipoles at the line's radius in units of the strongest. Amplitudes in metres
+stay as the argument of `CCT` (D83 (5)); tesla is the way in. **Taken by the session, to be confirmed:** with a
+tilt, the strongest multipole AT THE LINE'S RADIUS is the one whose amplitude is radius / (n tan(tilt)); the sign
+convention B_y + i B_x. Found on the way and told to the owner: the notebook's `dzdt` has rad^n for rad, and its
+ramps' derivative is that of a quadratic step.
+(2) `CylinderCurve` takes a lift as a third coordinate. **Not done, and the owner's to say:** what "windability"
+is to be improved, and for which conductor. Measured for the developable strip on the example end, a lift below
+0.6 mm chosen by a search lowers the twist (peak 25.8 -> 14.3 rad/m) but points INTO the mandrel, leaves the
+bending where it was and worsens the regression; an outward bump made every measure worse. So the package has
+the lift and no optimiser, until the measure (hard-way bending of a cable held radial? strain energy? perimeter
+difference of the edges?) and the bound on the lift are given. The other four definitions (Route's sections, the
+relief's sin^2, the uni-layer winding order, the cloverleaf as one turn) are not answered yet.

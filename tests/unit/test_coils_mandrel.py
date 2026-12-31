@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy.special import jv
 
-from rebco_ai.coils import CylinderCurve, Spline, Winding, u_turn, uni_layer, uni_layer_angles
+from rebco_ai.coils import CylinderCurve, Spline, Winding, bezier_elevate, u_turn, uni_layer, uni_layer_angles
 from rebco_ai.conductors.sheet import Ohmic
 
 MU0 = 4e-7 * np.pi
@@ -65,7 +65,7 @@ def test_a_bezier_end_on_the_mandrel_is_a_strip_that_stands_on_edge_where_it_is_
     np.testing.assert_allclose(np.abs(bf["hard"][5:195]) * a, 1.0, atol=0.015)
     gf = flat.strip(np.linspace(0.0, flat.length, 9))
     np.testing.assert_allclose(np.sum(gf["b"] * gf["r"] * [1.0, 1.0, 0.0], axis=1), 0.0, atol=1e-15)  # the tape lies on the cylinder
-    for bad in (dict(radius=0.0), dict(lay="up"), dict(points=[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]])):
+    for bad in (dict(radius=0.0), dict(lay="up"), dict(points=[[0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]]), dict(points=[[0.0, 0.0, 0.0], [0.0, 1.0, -0.03]])):
         with pytest.raises(ValueError, match="CylinderCurve"):
             CylinderCurve(**dict(dict(radius=R, points=pts), **bad))
     for bad in ((0.0, 1.0), (1.0, 0.0), (1.0, 1.0, "square")):
@@ -208,3 +208,59 @@ def test_a_combined_function_uni_layer_has_its_harmonics_in_the_ratio_of_the_mod
     for bad in (dict(order=[1, 1]), dict(spacings=[17.5]), dict(spacings=[1.0, 5.0]), dict(null=60)):
         with pytest.raises(ValueError, match="uni_layer_angles"):
             uni_layer_angles(**dict(dict(order=[1, 2], spacings=[17.5, 2.625]), **bad))
+
+
+def test_a_coil_end_that_leaves_the_cylinder_and_when_its_lift_may_begin():
+    """The Bezier end of 40 degrees on a 25 mm mandrel, 30 mm high, with a third coordinate: the lift off the
+    cylinder (the owner, 2026-12-31: a real cable leaves the mandrel a little).
+
+    - Twelve more control points (``bezier_elevate``) are the same curve: 22 points, the same length and frame
+      to round-off; with a lift of zero the (n, 3) form is the (n, 2) one.
+    - A lifted line lies at radius + lift (5e-18 m), and its length is its own (the polyline of 20 000 pieces is
+      2.3e-10 m shorter).
+    - A lift that begins where the bend does (control points 4 and 5 of the ten, 1 mm, 0.49 mm at the top): the
+      strip's width leans by 12.9 degrees at the start of the end, where the straight part asks for the radius,
+      and the generators' skew runs into its bound (28.6). Beginning four control points later (8 to 13 of 22)
+      the width leaves along the radius (0 degrees) and the skew stays bounded (2.1).
+    - What a lift buys the STRIP here: the largest twist 14.3 rad/m instead of 25.8 and its integral of the
+      square 9.4 instead of 14.9, with 0.48 mm of lift, INWARDS; the bending is unchanged (275 against
+      267 1/m at the sharpest) and the regression for a 12 mm tape gets worse (5.2 against 0.42)."""
+    R = 0.025
+    base = u_turn(R * np.radians(40.0), 0.03)
+    P = bezier_elevate(base, 12)
+    assert P.shape == (22, 2) and np.all(P[:4, 0] == 0.0) and P[4, 0] != 0.0
+    on, same, zero = CylinderCurve(R, base), CylinderCurve(R, P), CylinderCurve(R, np.column_stack([P, np.zeros(22)]))
+    assert same.length == pytest.approx(on.length, rel=1e-13) and zero.length == pytest.approx(on.length, rel=1e-13)
+    q = np.linspace(0.0, 1.0, 41)
+    for other in (same, zero):
+        for a, b in zip(on.frame(q * on.length), other.frame(q * other.length), strict=True):
+            np.testing.assert_allclose(a, b, atol=1e-9)
+
+    def measure(curve):
+        L = np.linspace(0.0, curve.length, 801)
+        g, th = curve.strip(L), curve.azimuth(L)
+        radial = np.column_stack([np.cos(th), np.sin(th), 0.0 * th])
+        lean = np.degrees(np.arccos(np.clip(np.abs(np.sum(g["b"] * radial, axis=1)), 0.0, 1.0)))
+        tau = np.abs(g["torsion"])
+        return dict(g=g, L=L, lean=lean, twist=tau.max(), twist2=np.sum(tau**2 * np.gradient(L)), bend=np.abs(g["curvature"]).max(), skew=np.abs(g["skew"]).max())
+
+    x = np.array([-0.803e-3, 0.035e-3, -0.98e-3])
+    lift = np.zeros(22)
+    lift[[8, 9, 10]], lift[[13, 12, 11]] = x, x
+    late = CylinderCurve(R, np.column_stack([P, lift]))
+    m0, m1 = measure(on), measure(late)
+    np.testing.assert_allclose(np.hypot(m1["g"]["r"][:, 0], m1["g"]["r"][:, 1]), R + late.lift(m1["L"]), atol=1e-15)
+    assert late.lift(m1["L"]).min() == pytest.approx(-0.476e-3, abs=2e-6) and late.lift(m1["L"]).max() <= 1e-12
+    fine = late.strip(np.linspace(0.0, late.length, 20001))["r"]
+    assert np.linalg.norm(np.diff(fine, axis=0), axis=1).sum() == pytest.approx(late.length, abs=1e-8)
+    assert m1["lean"][[0, -1]].max() < 1e-3 and m1["skew"] < 3.0
+    assert m0["twist"] == pytest.approx(25.8, abs=0.1) and m1["twist"] == pytest.approx(14.3, abs=0.1)
+    assert m0["twist2"] == pytest.approx(14.9, abs=0.1) and m1["twist2"] == pytest.approx(9.4, abs=0.1)
+    assert m0["bend"] == pytest.approx(266.5, abs=0.5) and m1["bend"] == pytest.approx(274.9, abs=0.5)
+    assert on.regression(0.012, 800).max() < 0.45 and late.regression(0.012, 800).max() > 4.0
+    early = np.zeros(10)
+    early[[4, 5]] = 1e-3
+    m2 = measure(CylinderCurve(R, np.column_stack([base, early])))
+    assert m2["lean"][0] == pytest.approx(12.9, abs=0.1) and m2["skew"] > 28.0
+    with pytest.raises(ValueError, match="bezier_elevate"):
+        bezier_elevate(base[:1])

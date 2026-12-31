@@ -11,6 +11,7 @@ from rebco_ai.coils import (
     CCT,
     CantedCosTheta,
     Winding,
+    cct_amplitudes,
     elliptic_amplitudes,
     elliptic_transfer,
     perpendicular_radius,
@@ -206,3 +207,54 @@ def test_an_elliptic_bore_carries_circular_harmonics():
     for bad in (dict(order=5), dict(semi_axes=(0.03, 0.0)), dict(tilt=0.0), dict(semi_axes=0.03)):
         with pytest.raises(ValueError, match="elliptic_amplitudes"):
             elliptic_amplitudes(**dict(dict(order=1, semi_axes=(A, B), tilt=tilt), **bad))
+
+
+def test_multipoles_in_tesla_at_a_reference_radius_give_the_amplitudes():
+    """A 30 mm layer of 4 mm pitch asked for B1 = 2 T, B2 = -0.5 T, B3 = 0.02 T, A1 = 0.1 T and A2 = 0.3 T at 20 mm.
+
+    - With 8 kA: the field of the wound line (Biot-Savart of 320 turns, averaged over one pitch at the middle)
+      has those harmonics to 2.3e-3 T for the dipoles and 1.1e-4 T for the others (5e-3 and 5e-4 asked). The
+      dipoles' excess is the layer's ends, which are cut along the cant: 3.6e-2, 9.2e-3, 2.3e-3 T for 80, 160
+      and 320 turns, falling with the square of the length.
+    - With a tilt of 30 degrees instead: the strongest multipole at the line's radius (the dipole) has the
+      amplitude radius / tan(tilt), the weights 1, -0.375, 0.0225 (normal) and 0.05, 0.225 (skew) are the
+      multipoles at the line's radius in its units, and the current that makes the fields is returned,
+      -7351 A: the amplitudes are the first case's times 8000 / -7351.
+    - The weights are the ``geomHarm`` of the owner's Mathematica base line,
+      z = sum_n geomHarm_n rad sin(n t) cot(tilt) / n + pitch t / (2 pi), which is this package's line."""
+    R, w, R0, amps = 0.03, 0.004, 0.02, 8000.0
+    normal, skew = {1: 2.0, 2: -0.5, 3: 0.02}, {1: 0.1, 2: 0.3}
+    d = cct_amplitudes(R, w, R0, normal=normal, skew=skew, current=amps)
+    mu0 = 4e-7 * np.pi
+    assert d["normal"][2] == pytest.approx(-2.0 * w * R * -0.5 * (R / R0) / (mu0 * amps * 2), rel=1e-13) and d["current"] == amps
+
+    def harmonics(turns):
+        r = CCT(R, w, turns, normal=d["normal"], skew=d["skew"]).position(np.linspace(0.0, 2.0 * np.pi * turns, 180 * turns + 1))
+        th, F = np.arange(16) * np.pi / 8.0, 0.0
+        for k in range(4):
+            P = np.column_stack([R0 * np.cos(th), R0 * np.sin(th), np.full(16, r[:, 2].mean() + ((k + 0.5) / 4.0 - 0.5) * w)])
+            r1, r2 = r[None, :-1] - P[:, None], r[None, 1:] - P[:, None]
+            n1, n2 = np.linalg.norm(r1, axis=2), np.linalg.norm(r2, axis=2)
+            B = amps * 1e-7 * np.einsum("ps,psk->pk", (n1 + n2) / (n1 * n2 * (n1 * n2 + np.sum(r1 * r2, axis=2))), np.cross(r1, r2))
+            F = F + (B[:, 1] + 1j * B[:, 0]) / 4.0
+        return np.fft.fft(F) / 16.0  # B_y + i B_x = sum_n C_n e^(i (n - 1) theta) on the reference circle
+
+    C = harmonics(320)
+    np.testing.assert_allclose(C[:1].real, [2.0], atol=5e-3)
+    np.testing.assert_allclose(C[1:4].real, [-0.5, 0.02, 0.0], atol=5e-4)
+    np.testing.assert_allclose(C[:4].imag, [0.1, 0.3, 0.0, 0.0], atol=5e-4)
+    excess = [harmonics(t)[0].real - 2.0 for t in (80, 160)] + [C[0].real - 2.0]
+    assert excess[0] == pytest.approx(4.0 * excess[1], rel=0.1) and excess[1] == pytest.approx(4.0 * excess[2], rel=0.1)
+    tilt = np.radians(30.0)
+    e = cct_amplitudes(R, w, R0, normal=normal, skew=skew, tilt=tilt)
+    assert e["tilt"] == pytest.approx(tilt, rel=1e-13) and e["current"] == pytest.approx(-7351.05, abs=0.01)
+    assert e["normal"][1] == pytest.approx(R / np.tan(tilt), rel=1e-13)
+    assert e["weights_normal"] == pytest.approx({1: 1.0, 2: -0.375, 3: 0.0225}) and e["weights_skew"] == pytest.approx({1: 0.05, 2: 0.225})
+    for kind in ("normal", "skew"):
+        for n, a in e[kind].items():
+            assert a == pytest.approx(d[kind][n] * amps / e["current"], rel=1e-12)
+            assert a == pytest.approx(e["weights_" + kind][n] * R / (n * np.tan(tilt)), rel=1e-12)  # the Mathematica line's amplitude
+    assert d["weights_normal"] == pytest.approx(e["weights_normal"]) and d["tilt"] == pytest.approx(np.arctan(R / d["normal"][1]))
+    for bad in (dict(), dict(current=1.0, tilt=0.5), dict(current=0.0), dict(tilt=2.0), dict(current=1.0, normal={0: 1.0}), dict(current=1.0, normal={1: 0.0}, skew=None), dict(current=1.0, reference_radius=0.0)):
+        with pytest.raises(ValueError, match="cct_amplitudes"):
+            cct_amplitudes(**dict(dict(radius=R, pitch=w, reference_radius=R0, normal=normal, skew=skew), **bad))
