@@ -6,6 +6,19 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 
 ## 0.122.62 (peak field and margins on windings in 3D)
 
+- **FIXED, wrong in 0.122.56 to 0.122.60: `cos_theta_block_end(..., poles=2)` (and 3 to 5) built the end 45
+  degrees (60, 67.5, 72) away from its block.** It took the pole's angle off phi and alpha, which
+  `cos_theta_end` takes off itself. Recognise it by the second station: the first cable's azimuth went 29.55,
+  -14.03, -10.74, ... 45 degrees on the reported case, with no alarm. Dipole ends (`poles=1`) were right, and so
+  was `cos_theta_end` called directly with the block's own angles. Anything computed from a multipole block end
+  of those versions is wrong. Found by a magnet study using the package.
+- **FIXED: `CosThetaTurn` of an end with `poles` > 1 was not a turn.** It mirrored the end in x = 0, a dipole's
+  symmetry; it now mirrors in the plane through the axis at the pole's azimuth (45 degrees for a quadrupole).
+  A dipole's turn is unchanged. The docstring of `cos_theta_end(section=)` said the section is given in the
+  dipole's position; it is given where the block is, as the code always took it.
+- **Not fixed: `cos_theta_end` can refuse a block that fits** with "expected a nonnegative input, got -3.5e-13":
+  a square root of a round-off negative while placing a cable (seen for three 3.63 mm cables from 40 degrees on
+  a 20 mm mandrel, dipole). Move phi by a hair meanwhile.
 - **New: `coils.WindingField`**: the field on the conductor of wound paths, its peak, the margins on the load
   line and in temperature, and all of them over the whole winding as a surface to look at (COILS).
 - **The peak on a curved conductor depends weakly on the number of pieces.** A line is a filament, and the field

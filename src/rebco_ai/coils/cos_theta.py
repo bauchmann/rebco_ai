@@ -224,8 +224,8 @@ def cos_theta_end(cables, radius, phi, alpha, beta, b, cable, order=2.0, n=20, k
     outer_radius: m, the cylinder that bounds the block outside; only the alarm uses it. Default: radius + height.
     section: None, or (cables, 4, 2) in m: x and y of the corners c1 .. c4 of every cable (the insulated one, with
         ``insulation``) in the cross-section, which then replace the construction's own at the first station, as
-        ROXIE does with its 2D cross-section. In the dipole's position for ``poles`` > 1 too, as given by
-        ``cos_theta_block_end``.
+        ROXIE does with its 2D cross-section. Where the multipole's block is, as phi and alpha are (for
+        ``poles`` > 1 the construction turns all three to the dipole's position itself).
 
     Returns a ``CosThetaEnd``."""
     nc, N = int(cables), int(n)
@@ -649,7 +649,6 @@ def cos_theta_block_end(block, radius, beta, b, order=2.0, n=20, knots=(0.0, 0.0
     a cable without keystone); taking the 2D corners makes the straight part of a coil its 2D cross-section."""
     cab = block[0].cable
     ins = np.array([t.corners(True) for t in block])[::-1][:, [3, 2, 1, 0]]  # from the pole; c1 .. c4
-    dang = 0.5 * math.pi * (1.0 - 1.0 / int(poles))
     p, q = ins[0, 0], ins[0, 1]
     d = (q - p) / np.linalg.norm(q - p)
     pd = float(p @ d)
@@ -658,7 +657,7 @@ def cos_theta_block_end(block, radius, beta, b, order=2.0, n=20, knots=(0.0, 0.0
         raise ValueError("cos_theta_block_end: the last turn's face does not meet the mandrel of this radius")
     m = p + (-pd + math.sqrt(disc)) * d
     dims = (2.0 * float(cab.half(-cab.ins_width, True)), 2.0 * float(cab.half(cab.width + cab.ins_width, True)), cab.width + 2.0 * cab.ins_width)
-    end = cos_theta_end(len(block), radius, math.atan2(m[1], m[0]) - dang, math.atan2(d[1], d[0]) - dang, beta, b, dims, order=order, n=n, knots=knots, wedge=wedge,
+    end = cos_theta_end(len(block), radius, math.atan2(m[1], m[0]), math.atan2(d[1], d[0]), beta, b, dims, order=order, n=n, knots=knots, wedge=wedge,
                         insulation=(cab.ins_width, cab.ins_thick) if (cab.ins_width or cab.ins_thick) else None, poles=poles, outer_radius=outer_radius, section=ins)  # fmt: skip
     end.corners[:, 0, :, :2] = np.array([t.corners(False) for t in block])[::-1][:, [3, 2, 1, 0]]
     return end
@@ -667,7 +666,10 @@ def cos_theta_block_end(block, radius, beta, b, order=2.0, n=20, knots=(0.0, 0.0
 class CosThetaTurn(_Open):
     """One turn of a cos-theta coil as a path of ``coils.Winding``: the cable's middle line through ROXIE's points,
     from the middle of the straight part on the side x > 0 along +z, over the end to the side x < 0, back along
-    the straight part, over the other end and back to where it started. The two ends are mirror images of each other
+    the straight part, over the other end and back to where it started. For an end with ``poles`` > 1 the two
+    sides are the two sides of the pole at the azimuth pi / (2 poles): the turn's far side is the mirror image of
+    its near side in the plane through the axis at that azimuth (x = 0 for a dipole, the plane at 45 degrees for
+    a quadrupole). The two ends are mirror images of each other
     (ROXIE's connection side is not built), and the turn is a path with two ends that meet: its terminals are at
     the cut, and nothing here joins it to the next turn (``coils.Magnet``'s joints do).
 
@@ -684,9 +686,13 @@ class CosThetaTurn(_Open):
         P = end.roxie_points(self.straight)[self.cable]  # (stations, 4, 3)
         r, b = P.mean(axis=1), 0.5 * (P[:, 1] + P[:, 2] - P[:, 0] - P[:, 3])
         self.width = float(np.linalg.norm(b[0]))
-        mx, mz, back = np.array([-1.0, 1.0, 1.0]), np.array([1.0, 1.0, -1.0]), slice(-2, None, -1)
-        R = np.concatenate([r, r[back] * mx, r[1:] * mx * mz, r[back] * mz])
-        B = np.concatenate([b, b[back] * mx, b[1:] * mx * mz, b[back] * mz])
+        two = math.pi / int(end.info.get("poles", 1))  # twice the pole's azimuth: the mirror in the plane through the axis there
+        mx = np.array([[math.cos(two), math.sin(two), 0.0], [math.sin(two), -math.cos(two), 0.0], [0.0, 0.0, 1.0]])
+        if int(end.info.get("poles", 1)) == 1:
+            mx = np.diag([-1.0, 1.0, 1.0])  # exactly, as before
+        mz, back = np.array([1.0, 1.0, -1.0]), slice(-2, None, -1)
+        R = np.concatenate([r, r[back] @ mx, (r[1:] @ mx) * mz, r[back] * mz])
+        B = np.concatenate([b, b[back] @ mx, (b[1:] @ mx) * mz, b[back] * mz])
         keep = np.concatenate([[True], np.linalg.norm(np.diff(R, axis=0), axis=1) > 1e-12])
         self._R, self._B = R[keep], B[keep]
         self._L = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(self._R, axis=0), axis=1))])

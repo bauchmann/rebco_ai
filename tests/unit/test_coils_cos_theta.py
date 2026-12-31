@@ -189,3 +189,44 @@ def test_what_is_refused():
         cos_theta_block_end(cos_theta_block(CABLE, 2, 0.028, 0.3, 1.2), 0.005, 1.3, 0.05)  # a mandrel the leaning face passes by
     with pytest.raises(ValueError, match="cannot be placed"):
         cos_theta_end(26, 0.028, np.radians(40.0), np.radians(45.0), np.radians(80.0), 0.06, LHC, n=12)  # 26 cables from 40 degrees pass the mid-plane
+
+
+def test_a_quadrupole_blocks_end_joins_its_block_and_its_turn_closes_about_the_pole():
+    """The end of a 2D block next to a quadrupole's pole (three cables of 3.63 mm on a 20 mm mandrel, the block
+    from 21.4 degrees), reported from a magnet study against 0.122.60: ``cos_theta_block_end`` with ``poles`` = 2
+    took the 45 degrees off phi and alpha, which ``cos_theta_end`` takes itself, so the end was built 45 degrees
+    away from its block: the azimuth of the first cable's middle went 29.55, -14.03, -10.74, ... 45 degrees along
+    the end, with no alarm.
+
+    - Now it rises from the block's 29.55 degrees to the pole's 45 without ever going back (steps between 0 and
+      4 degrees), for all three cables, and the first station is the block's own corners (1e-15 m).
+    - It is the end ``cos_theta_end`` gives for the block's own phi and alpha and its section (1e-15 m).
+    - ``CosThetaTurn`` of it is closed (0.0 m) and lies about the pole: its far side is the mirror image of its
+      near side in the plane at 45 degrees (1e-15 m), every station between 29.5 and 60.5 degrees. Before, the
+      far side was the mirror image in x = 0, a dipole's, which for this end is not a turn.
+    - A dipole's turn is as it was: mirrored in x = 0 exactly."""
+    env = CableEnvelope(3.63e-3, 1.098e-3, 1.098e-3, ins_width=0.1e-3, ins_thick=0.075e-3)
+    block = cos_theta_block(env, 3, 0.02, np.radians(21.392), np.radians(21.392))
+    end = cos_theta_block_end(block, 0.02, beta=np.radians(60.0), b=0.012, n=14, poles=2)
+    mid = end.corners.mean(axis=2)
+    az = np.degrees(np.arctan2(mid[..., 1], mid[..., 0]))
+    assert az[0, 0] == pytest.approx(29.55, abs=0.01) and np.all(np.diff(az, axis=1) > 0.0) and np.all(np.diff(az, axis=1) < 4.0) and az.max() < 45.0 + 1e-9
+    np.testing.assert_allclose(end.corners[:, 0, :, :2], np.array([t.corners(False) for t in block])[::-1][:, [3, 2, 1, 0]], atol=1e-15)
+    ins = np.array([t.corners(True) for t in block])[::-1][:, [3, 2, 1, 0]]
+    p, d = ins[0, 0], (ins[0, 1] - ins[0, 0]) / np.linalg.norm(ins[0, 1] - ins[0, 0])
+    m = p + (-(p @ d) + np.sqrt((p @ d) ** 2 - p @ p + 0.02**2)) * d
+    dims = (2.0 * float(env.half(-env.ins_width, True)), 2.0 * float(env.half(env.width + env.ins_width, True)), env.width + 2.0 * env.ins_width)
+    direct = cos_theta_end(3, 0.02, np.arctan2(m[1], m[0]), np.arctan2(d[1], d[0]), np.radians(60.0), 0.012, dims, n=14, insulation=(env.ins_width, env.ins_thick), poles=2, section=ins)
+    np.testing.assert_allclose(end.corners[:, 1:], direct.corners[:, 1:], atol=1e-15)
+    turn = CosThetaTurn(end, 0, 0.1)
+    R, B = turn.stations()
+    assert np.linalg.norm(R[0] - R[-1]) == 0.0 and turn.length > 0.4
+    a = np.degrees(np.arctan2(R[:, 1], R[:, 0]))
+    assert 29.5 < a.min() and a.max() < 60.5
+    k = len(end.base)  # the stations of the near side, the pole's included
+    mirror = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    np.testing.assert_allclose(R[k : 2 * k - 1], (R[: k - 1] @ mirror)[::-1], atol=1e-15)
+    np.testing.assert_allclose(B[k : 2 * k - 1], (B[: k - 1] @ mirror)[::-1], atol=1e-15)
+    dip = CosThetaTurn(cos_theta_block_end(block, 0.02, beta=np.radians(60.0), b=0.012, n=14), 0, 0.1)
+    Rd, _ = dip.stations()
+    assert len(Rd) == 4 * k - 3 and np.array_equal(Rd[k : 2 * k - 1], (Rd[: k - 1] * np.array([-1.0, 1.0, 1.0]))[::-1])
