@@ -26,9 +26,9 @@ import numpy as np
 
 from .joined import Joined
 from .paths import Spline, _across
-from .strip import strip_frame
+from .strip import bezier_elevate, strip_frame
 
-__all__ = ["CylinderCurve", "u_turn", "uni_layer", "uni_layer_angles"]
+__all__ = ["CylinderCurve", "optimise_end", "strain_measure", "u_turn", "uni_layer", "uni_layer_angles"]
 
 
 class CylinderCurve(Spline):
@@ -133,6 +133,82 @@ class CylinderCurve(Spline):
 
     def info(self):
         return dict(type="CylinderCurve", radius=self.radius, lay=self.lay, outward=self.outward, segments=[p[:, :2].tolist() for p in self.segments], length_m=self.length, terminal_m=self.terminal)
+
+
+def strain_measure(curve, n_along=400):
+    """The three integrals a conductor's strain energy is made of, over the line of ``curve`` (1/m): dict of
+    ``hard`` (the curvature in the conductor's plane, squared), ``twist`` (rad/m, squared) and ``easy`` (the
+    curvature about its width, squared), each integrated along the length, from ``curve.bending(n_along)``.
+    The energy is half the sum of each times its rigidity."""
+    bd = curve.bending(n_along)
+    ds = np.gradient(bd["length"])
+    return {key: float(np.sum(bd[key] ** 2 * ds)) for key in ("hard", "twist", "easy")}
+
+
+def optimise_end(curve, hard=0.7, twist=0.3, easy=0.0, max_lift=0.25e-3, shape=True, elevate=8, onset=None, n_along=400):
+    """The coil end that costs a conductor the least strain energy, from a ``CylinderCurve`` of one segment between
+    two axial lines: (the new curve, info).
+
+    What is made small is hard x (integral of the hard-way curvature squared) + twist x (of the twist squared) +
+    easy x (of the easy-way curvature squared) along the line: the strain energy with the three weights in the
+    place of the rigidities, which differ from one Rutherford cable to the next (a winding test says which of
+    the three a cable does not take). The default, 0.7, 0.3 and 0, is the owner's for a cable when nothing is
+    known; they are to be set for the cable in hand. A tape is the lay "strip", which has no hard-way bending
+    whatever the curve, and the weights then choose between its twist and its bending.
+
+    What may change:
+    max_lift (m): the lift off the cylinder, between 0 and it, outwards (a conductor cannot enter the mandrel);
+        0.25 mm by default, 0 for none.
+    shape: the control points between the two lines may move in the developed surface, inside the box of the
+        curve as given (between the two lines, and no higher than its highest control point): the end keeps its
+        room. False: only the lift.
+    elevate: so many control points are added first (the same curve), each one more to choose.
+    onset: the first control point that may be LIFTED is this many after the first one off the straight line,
+        and the like from the far end; default 4 for the lay "strip" (``CylinderCurve``: earlier, the strip
+        cannot leave the straight part along the radius) and 1 otherwise. n_along: elements of the measure.
+
+    info: ``before`` and ``after`` (``strain_measure`` of the two curves, with ``objective``), ``gain`` (the
+    share of the objective removed), ``lift_max`` (m, the largest on the line), ``points`` (the new control
+    points (u, z, lift)) and ``evaluations``. The search is bounded quasi-Newton (L-BFGS-B) from the curve as
+    given, with differences: a local minimum near it, not the best end there is."""
+    from scipy.optimize import minimize
+
+    if not isinstance(curve, CylinderCurve) or len(curve.segments) != 1:
+        raise ValueError("optimise_end: a CylinderCurve of one segment")
+    wts = np.array([float(hard), float(twist), float(easy)])
+    if np.any(wts < 0.0) or not wts.sum() > 0.0 or float(max_lift) < 0.0 or int(elevate) < 0 or not (shape or float(max_lift) > 0.0):
+        raise ValueError("optimise_end: weights >= 0 and not all zero, max_lift >= 0, elevate >= 0, and something to change (shape or a lift)")
+    P = bezier_elevate(curve.segments[0], int(elevate))
+    step = (4 if curve.lay == "strip" else 1) if onset is None else int(onset)
+    off_start = np.flatnonzero(np.abs(P[:, 0] - P[0, 0]) > 1e-12 * curve.length)
+    off_end = np.flatnonzero(np.abs(P[:, 0] - P[-1, 0]) > 1e-12 * curve.length)
+    if not len(off_start) or step < 1:
+        raise ValueError("optimise_end: the curve does not leave its first line, or onset < 1")
+    moved = np.arange(off_start[0], off_end[-1] + 1) if shape else np.arange(0)
+    lifted = np.arange(off_start[0] + step, off_end[-1] - step + 1) if float(max_lift) > 0.0 else np.arange(0)
+    if len(moved) + len(lifted) < 1:
+        raise ValueError(f"optimise_end: no control point is left to change; elevate by more than {int(elevate)}")
+    lo = np.array([min(P[0, 0], P[-1, 0]), min(P[0, 1], P[-1, 1])])
+    hi = np.array([max(P[0, 0], P[-1, 0]), P[:, 1].max()])
+    start = np.concatenate([((P[moved, :2] - lo) / (hi - lo)).ravel(), np.zeros(len(lifted))])
+
+    def build(x):
+        Q = P.copy()
+        Q[moved, :2] = lo + x[: 2 * len(moved)].reshape(-1, 2) * (hi - lo)
+        Q[lifted, 2] = P[lifted, 2] + float(max_lift) * x[2 * len(moved) :]
+        return CylinderCurve(curve.radius, Q, lay=curve.lay, outward=curve.outward, terminal=min(curve.terminal, 0.4 * curve.length), min_ruling_angle=curve.min_ruling_angle)
+
+    def measure(c):
+        st = strain_measure(c, n_along)
+        return dict(st, objective=float(wts @ [st["hard"], st["twist"], st["easy"]]))
+
+    before = measure(build(start))
+    ref = before["objective"] if before["objective"] > 0.0 else 1.0
+    found = minimize(lambda x: measure(build(x))["objective"] / ref, start, method="L-BFGS-B", bounds=[(0.0, 1.0)] * len(start), options=dict(eps=1e-5, maxiter=300, ftol=1e-11))
+    out = build(found.x if found.fun < 1.0 else start)
+    after = measure(out)
+    L = np.linspace(0.0, out.length, 801)
+    return out, dict(before=before, after=after, gain=1.0 - after["objective"] / ref, lift_max=float(out.lift(L).max()), points=out.segments[0].copy(), evaluations=int(found.nfev))
 
 
 def u_turn(width, height, head="smooth"):

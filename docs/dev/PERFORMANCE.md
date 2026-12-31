@@ -2121,8 +2121,10 @@ A 3D network step that ends at rounding: the no-insulation pancake of 5214 unkno
 of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iterations against 50 and 52).
 
 **0.122.60** (multipoles in tesla; a lifted coil end). No solve changes. `cct_amplitudes`: closed form. A
-`CylinderCurve` with a lift costs what one without does (the same table, one more coordinate).
-`tests/unit/test_coils_cct.py` 2.6 s (was 1.6 s: Biot-Savart of 80, 160 and 320 turns), `test_coils_mandrel.py` 2.3 s.
+`CylinderCurve` with a lift costs what one without does (the same table, one more coordinate). `optimise_end`: 25 s
+for the default (eight points added, 400 elements, 6757 evaluations of 4 ms: differences in 36 unknowns), 2.1 s
+with two points and 200 elements, 0.2 s for the lift alone.
+`tests/unit/test_coils_cct.py` 2.6 s (was 1.6 s: Biot-Savart of 80, 160 and 320 turns), `test_coils_mandrel.py` 5.6 s (3.3 s of it the search).
 
 **0.122.59** (combined-function uni-layers). No solve changes. `uni_layer_angles` for two orders, 37 lines, with the
 Newton steps: 2 ms. `tests/unit/test_coils_mandrel.py` 2.1 s (was 1.2 s: one more test with two 1 m layers).

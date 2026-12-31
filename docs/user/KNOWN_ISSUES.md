@@ -14,9 +14,17 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **With `tilt`, "the strongest multipole at the line's radius" decides** which one gets radius / (n tan(tilt)).
   A reference radius far inside the line can make a higher order the strongest there though it is the weaker
   one at the reference radius; `weights_normal` and `weights_skew` show it.
-- **New: `CylinderCurve` with control points (u, z, lift)**, and `bezier_elevate`. No search for the lift: the
-  package measures an end, it does not optimise it. On the example end a lift did not improve the strip by every
-  measure (see COILS); a lift that begins where the bend begins makes it unwindable at the straight part.
+- **New: `CylinderCurve` with control points (u, z, lift)**, `bezier_elevate`, and **`optimise_end`**: the end
+  of least weighted strain (hard way, twist, easy way), the weights being the user's for the cable in hand.
+- **`optimise_end` with the default weights makes a sharp easy-way bend**, because the easy way has no weight:
+  its integral rises 2.6-fold on the example end, 7.5-fold without a lift. Give `easy` a weight for a cable that
+  comes apart there (0.005 holds the rise to 1.7-fold).
+- **It is a local search** from the curve given, by differences, and its result differs in the last digits from
+  one machine to another; it does not check the room against neighbouring turns, and it changes the end's length
+  (72.1 to 73.7 mm on the example). One segment only (`u_turn`'s smooth head, not the round one).
+- **A lift alone, at 0.25 mm, gains little** (2.6 % with the default weights): it is the shape that gives, and
+  the lift that makes the shape's price in easy-way bending smaller. A lift that begins where the bend begins
+  makes a strip unwindable at the straight part (`onset`).
 - **Before, a third column of control points was refused**; a fourth is.
 
 ## 0.122.59 (combined-function uni-layers; the side of a canted strip no longer left to round-off)

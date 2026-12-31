@@ -270,8 +270,18 @@ serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round
   curve with more points), or the conductor does not leave the straight part along the radius. What it buys is
   measured, not assumed: on the example end and for the developable strip, 0.48 mm of lift lowers the largest
   twist from 25.8 to 14.3 rad/m, but it is INWARDS, the bending does not change and the regression gets worse.
-  Which measure a lift should improve, and for which conductor, is not decided; there is no search for the lift
-  in the package.
+- **`optimise_end(curve, hard=0.7, twist=0.3, easy=0.0, max_lift=0.25e-3, shape=True)`**: the end of least
+  strain for a conductor. It makes hard x (hard-way curvature squared) + twist x (twist squared) + easy x
+  (easy-way curvature squared), integrated along the line, as small as the lift (0 to `max_lift`, outwards) and
+  the head's control points (inside the room of the end as given) allow. **The weights stand for the cable's
+  rigidities and are yours to set**: one Rutherford cable does not take twist, another no hard-way bend, a third
+  comes apart in a sharp easy-way bend; a winding test says which. The default is for a cable of which nothing
+  is known. A tape is `lay="strip"`: no hard-way bending whatever the curve. On the example end (40 degrees on a
+  25 mm mandrel), a cable on edge: 72 % of the weighted strain removed, the hard-way integral from 9.5 to 0.43,
+  with 0.16 mm of lift; the easy-way integral, which has no weight by default, rises from 420 to 1112 (and to
+  3165 without the lift: the lift is what keeps the head from becoming a hairpin). With `easy=0.005` the gain is
+  18 %. A tape: its twist integral from 14.9 to 9.1. It is a local search from the curve given (25 s for the
+  default, 2 s with `elevate=2, n_along=200`); `strain_measure(curve)` gives the three integrals of any curve.
 - **`uni_layer(radius, angles, length, height, head=)`**: the axial lines in the order the conductor passes them,
   joined alternately at the two ends; the conductor goes once round the bore per turn (Rudeiros Fernandez and
   Ferracin). `clearance` is the smallest distance between two different pieces' lines; ends inside one another

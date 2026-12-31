@@ -7,7 +7,17 @@ import numpy as np
 import pytest
 from scipy.special import jv
 
-from rebco_ai.coils import CylinderCurve, Spline, Winding, bezier_elevate, u_turn, uni_layer, uni_layer_angles
+from rebco_ai.coils import (
+    CylinderCurve,
+    Spline,
+    Winding,
+    bezier_elevate,
+    optimise_end,
+    strain_measure,
+    u_turn,
+    uni_layer,
+    uni_layer_angles,
+)
 from rebco_ai.conductors.sheet import Ohmic
 
 MU0 = 4e-7 * np.pi
@@ -264,3 +274,44 @@ def test_a_coil_end_that_leaves_the_cylinder_and_when_its_lift_may_begin():
     assert m2["lean"][0] == pytest.approx(12.9, abs=0.1) and m2["skew"] > 28.0
     with pytest.raises(ValueError, match="bezier_elevate"):
         bezier_elevate(base[:1])
+
+
+def test_the_end_of_least_strain_for_given_weights_of_hard_way_twist_and_easy_way():
+    """The 40 degree end on a 25 mm mandrel, searched for the least weighted strain (the owner, 2026-12-31: the
+    weights stand for a cable's three rigidities; 0.7 on the hard way and 0.3 on the twist when nothing is known,
+    the easy way free; at most 0.25 mm off the mandrel).
+
+    - A cable on edge, the default weights, two control points added, 200 elements: the weighted integral falls
+      by 64 % (0.5 asked), the hard-way part from 9.5 to 1.0 1/m; the easy-way part, which has no weight, rises
+      from 420 to 1405 1/m. The lift stays between 0 and 0.25 mm (0.11 mm), the control points in the box of
+      the end as given, the two lines and their four points each where they were.
+    - The lift alone (eight points added): 2.6 % (between 1 and 6 asked).
+    - A tape as a strip (four points added): no hard-way bending before or after (2e-7 1/m), the twist's
+      integral from 14.9 to 9.1, 39 % of the objective (0.3 asked).
+    - ``strain_measure`` is the three integrals of ``bending``; for the edge lay the hard-way one is that of
+      sin^2 of the line's angle to the axis over the radius."""
+    R = 0.025
+    pts = u_turn(R * np.radians(40.0), 0.03)
+    edge = CylinderCurve(R, pts, lay="edge")
+    s0 = strain_measure(edge, 200)
+    bd = edge.bending(200)
+    assert s0["hard"] == pytest.approx(np.sum(bd["hard"] ** 2 * np.gradient(bd["length"])), rel=1e-12) and s0["hard"] == pytest.approx(9.52, abs=0.02)
+    out, info = optimise_end(edge, elevate=2, n_along=200)
+    assert info["before"]["objective"] == pytest.approx(0.7 * s0["hard"] + 0.3 * s0["twist"], rel=1e-12)
+    assert info["gain"] > 0.5 and info["after"]["hard"] < 0.25 * s0["hard"] and info["after"]["easy"] > 2.0 * s0["easy"]
+    Q, L = info["points"], np.linspace(0.0, out.length, 401)
+    assert Q.shape == (12, 3) and -1e-15 <= out.lift(L).min() and info["lift_max"] <= 0.25e-3 + 1e-12 and info["lift_max"] == pytest.approx(out.lift(L).max(), abs=1e-6)
+    np.testing.assert_allclose(Q[:4, :2], bezier_elevate(pts, 2)[:4], atol=1e-15)
+    np.testing.assert_allclose(Q[-4:, :2], bezier_elevate(pts, 2)[-4:], atol=1e-15)
+    assert np.all(Q[[0, 1, 2, 3, -4, -3, -2, -1], 2] == 0.0)
+    assert Q[:, 0].min() >= -1e-15 and Q[:, 0].max() <= pts[-1, 0] + 1e-15 and Q[:, 1].min() >= -1e-15 and Q[:, 1].max() <= pts[:, 1].max() + 1e-15
+    assert strain_measure(out, 200)["hard"] == pytest.approx(info["after"]["hard"], rel=1e-12) and out.lay == "edge"
+    _, lifted = optimise_end(edge, shape=False)
+    assert 0.01 < lifted["gain"] < 0.06 and 0.0 < lifted["lift_max"] <= 0.25e-3
+    tape, strip = optimise_end(CylinderCurve(R, pts), elevate=4)
+    assert strip["gain"] > 0.3 and strip["after"]["hard"] < 1e-5 and strip["before"]["hard"] < 1e-5 and strip["after"]["twist"] < 0.75 * strip["before"]["twist"]
+    assert np.abs(tape.bending(400)["hard"]).max() < 0.1
+    two = CylinderCurve(R, u_turn(R * np.radians(40.0), 0.03, head="round"))
+    for bad in (dict(curve=two), dict(hard=-1.0), dict(hard=0.0, twist=0.0), dict(max_lift=-1.0), dict(max_lift=0.0, shape=False), dict(onset=0), dict(shape=False, elevate=0, onset=3)):
+        with pytest.raises(ValueError, match="optimise_end"):
+            optimise_end(**dict(dict(curve=edge), **bad))

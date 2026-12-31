@@ -1576,6 +1576,15 @@ index 4), curvature grows as t^2 and the torsion over curvature as t^(p - 7) for
 keeps the generators bounded and the width radial at the straight part, which is four control points later.
 The cylinder's own curvature term is of that order, which is why the curve ON the cylinder is well behaved.
 
+**The end of least strain** (`optimise_end`, D84). Objective: w_h int k_hard^2 + w_t int twist^2 + w_e int k_easy^2
+along the line, the three from the frame's differences (`bending`), i.e. the strain energy with weights for
+rigidities. Unknowns, each scaled to 0 .. 1 and bounded: (u, z) of the control points between the two lines, in
+the box [line, line] x [0, highest control point], and the lift of those at least `onset` further in, 0 ..
+max_lift; a Bezier curve stays in the hull of its points, so the bounds hold on the whole line. L-BFGS-B with
+one-sided differences (1e-5), from the curve given. Measured, cable on edge, weights 0.7 / 0.3 / 0: objective
+8.64 -> 2.40 with the lift and 2.49 without; hard 9.5 -> 0.43; easy 420 -> 1112 with and 3165 without.
+Lift alone: 8.64 -> 8.42. Strip, four points added: twist 14.9 -> 9.1, no lift taken.
+
 ## 0.122.59 (2026-12-31): combined-function uni-layers
 
 `uni_layer_angles` with several orders: the lines are the roots of
