@@ -278,15 +278,20 @@ def test_a_coil_end_that_leaves_the_cylinder_and_when_its_lift_may_begin():
 
 def test_the_end_of_least_strain_for_given_weights_of_hard_way_twist_and_easy_way():
     """The 40 degree end on a 25 mm mandrel, searched for the least weighted strain (the owner, 2026-12-31: the
-    weights stand for a cable's three rigidities; 0.7 on the hard way and 0.3 on the twist when nothing is known,
-    the easy way free; at most 0.25 mm off the mandrel).
+    weights stand for a cable's three rigidities and are the user's to set; at most 0.25 mm off the mandrel.
+    The default was 0.7 on the hard way and 0.3 on the twist, and is, by the owner's second word of that day, 1
+    on the hard way with the twist and the easy way free).
 
-    - A cable on edge, the default weights, two control points added, 200 elements: the weighted integral falls
+    - The default weights, a cable on edge, two control points added, 200 elements: the objective is the
+      hard-way integral, and it falls from 9.5 to 0.98, by 90 % (0.7 asked).
+    - A tape as a strip with the default weights: nothing to make smaller (2e-7 of hard-way integral beside 445
+      of the others), so the curve comes back as given after one evaluation, gain 0.
+    - A cable on edge, 0.7 and 0.3, two control points added, 200 elements: the weighted integral falls
       by 64 % (0.5 asked), the hard-way part from 9.5 to 1.0 1/m; the easy-way part, which has no weight, rises
       from 420 to 1405 1/m. The lift stays between 0 and 0.25 mm (0.11 mm), the control points in the box of
       the end as given, the two lines and their four points each where they were.
     - The lift alone (eight points added): 2.6 % (between 1 and 6 asked).
-    - A tape as a strip (four points added): no hard-way bending before or after (2e-7 1/m), the twist's
+    - A tape as a strip, 0.7 and 0.3 (four points added): no hard-way bending before or after (2e-7 1/m), the twist's
       integral from 14.9 to 9.1, 39 % of the objective (0.3 asked).
     - ``strain_measure`` is the three integrals of ``bending``; for the edge lay the hard-way one is that of
       sin^2 of the line's angle to the axis over the radius."""
@@ -296,7 +301,12 @@ def test_the_end_of_least_strain_for_given_weights_of_hard_way_twist_and_easy_wa
     s0 = strain_measure(edge, 200)
     bd = edge.bending(200)
     assert s0["hard"] == pytest.approx(np.sum(bd["hard"] ** 2 * np.gradient(bd["length"])), rel=1e-12) and s0["hard"] == pytest.approx(9.52, abs=0.02)
-    out, info = optimise_end(edge, elevate=2, n_along=200)
+    _, plain = optimise_end(edge, elevate=2, n_along=200)
+    assert plain["before"]["objective"] == pytest.approx(s0["hard"], rel=1e-12) and plain["gain"] > 0.7 and plain["lean"] is None
+    same, none = optimise_end(CylinderCurve(R, pts), elevate=4)
+    assert none["gain"] == 0.0 and none["evaluations"] == 1 and none["before"]["hard"] < 1e-5
+    np.testing.assert_allclose(same.segments[0], np.column_stack([bezier_elevate(pts, 4), np.zeros(len(pts) + 4)]), atol=1e-15)
+    out, info = optimise_end(edge, hard=0.7, twist=0.3, elevate=2, n_along=200)
     assert info["before"]["objective"] == pytest.approx(0.7 * s0["hard"] + 0.3 * s0["twist"], rel=1e-12)
     assert info["gain"] > 0.5 and info["after"]["hard"] < 0.25 * s0["hard"] and info["after"]["easy"] > 2.0 * s0["easy"]
     Q, L = info["points"], np.linspace(0.0, out.length, 401)
@@ -306,12 +316,73 @@ def test_the_end_of_least_strain_for_given_weights_of_hard_way_twist_and_easy_wa
     assert np.all(Q[[0, 1, 2, 3, -4, -3, -2, -1], 2] == 0.0)
     assert Q[:, 0].min() >= -1e-15 and Q[:, 0].max() <= pts[-1, 0] + 1e-15 and Q[:, 1].min() >= -1e-15 and Q[:, 1].max() <= pts[:, 1].max() + 1e-15
     assert strain_measure(out, 200)["hard"] == pytest.approx(info["after"]["hard"], rel=1e-12) and out.lay == "edge"
-    _, lifted = optimise_end(edge, shape=False)
+    _, lifted = optimise_end(edge, hard=0.7, twist=0.3, shape=False)
     assert 0.01 < lifted["gain"] < 0.06 and 0.0 < lifted["lift_max"] <= 0.25e-3
-    tape, strip = optimise_end(CylinderCurve(R, pts), elevate=4)
+    tape, strip = optimise_end(CylinderCurve(R, pts), hard=0.7, twist=0.3, elevate=4)
     assert strip["gain"] > 0.3 and strip["after"]["hard"] < 1e-5 and strip["before"]["hard"] < 1e-5 and strip["after"]["twist"] < 0.75 * strip["before"]["twist"]
     assert np.abs(tape.bending(400)["hard"]).max() < 0.1
     two = CylinderCurve(R, u_turn(R * np.radians(40.0), 0.03, head="round"))
-    for bad in (dict(curve=two), dict(hard=-1.0), dict(hard=0.0, twist=0.0), dict(max_lift=-1.0), dict(max_lift=0.0, shape=False), dict(onset=0), dict(shape=False, elevate=0, onset=3)):
+    for bad in (dict(curve=two), dict(hard=-1.0), dict(hard=0.0, twist=0.0), dict(max_lift=-1.0), dict(max_lift=0.0, shape=False), dict(onset=0), dict(shape=False, elevate=0, onset=3), dict(lean=(0.0, 0.1)), dict(lean=(0.0, 0.1, 0.0), lean_free=0), dict(curve=CylinderCurve(R, pts), lean=(0.0, 0.1, 0.0))):
         with pytest.raises(ValueError, match="optimise_end"):
             optimise_end(**dict(dict(curve=edge), **bad))
+
+
+def test_a_cable_that_leans_in_the_end_and_the_lean_of_least_strain_on_each_semi_arc():
+    """The cable's lean about the line as a variable of the end, as in ROXIE's end (the owner, 2026-12-31: for
+    the cross-over between two blocks; with the lean at the apex held, the semi-arc from the source block and
+    the one from the target block are each optimised on their own). The 40 degree end on a 25 mm mandrel, the
+    cable on edge.
+
+    - A constant lean of 0.3 rad: the line and its direction are those without, the width makes 0.3 rad with
+      the radius, turned right-handed about the direction (round-off, 1e-12).
+    - Two lists of Bernstein coefficients meet at the apex, which is at half the length of this symmetric end
+      (1e-9 of it asked); the lean is the first coefficient at the start, the common one at the apex and the
+      last at the end (1e-12). The lean beyond the ends is the end's.
+    - The semi-arcs do not see one another: with the second list changed, the bending on the first semi-arc is
+      the same to round-off (1e-9 1/m asked of curvatures of 40 to 260 1/m).
+      On the second they differ, by 4.3 1/m the hard way and 32 rad/m of twist (1 asked of each).
+    - The lean that takes the hard-way bend away is atan(hard / easy) of the cable without lean: 8.6 degrees at
+      this apex. Held there, at 0 at the source block and at 4 degrees at the target block, with the shape and
+      the lift held and three free coefficients a semi-arc: the hard-way integral falls from 9.52 without lean
+      to 0.002 (0.05 asked), 96 % of what the lean going straight between the three angles leaves (0.8 asked).
+      The three angles and the zero twist there are as given (the coefficients, to round-off), the control
+      points those of the curve given, the free coefficients within a quarter turn.
+    - Refused: a lean on a strip, two lists that do not meet, two lists on a curve without an apex, a list of
+      lists of three."""
+    R = 0.025
+    pts = u_turn(R * np.radians(40.0), 0.03)
+    edge = CylinderCurve(R, pts, lay="edge")
+    L = np.linspace(0.0, edge.length, 41)
+    r0, t0, b0 = edge.frame(L)
+    r1, t1, b1 = CylinderCurve(R, pts, lay="edge", lean=0.3).frame(L)
+    np.testing.assert_allclose(r1, r0, atol=1e-15)
+    np.testing.assert_allclose(t1, t0, atol=1e-15)
+    np.testing.assert_allclose(np.sum(b1 * b0, axis=1), np.cos(0.3), atol=1e-12)
+    np.testing.assert_allclose(np.sum(b1 * np.cross(t0, b0), axis=1), np.sin(0.3), atol=1e-12)
+    first, second = [0.0, 0.0, 0.2, 0.1, 0.15, 0.15], [0.15, 0.15, -0.1, 0.07, 0.07]
+    two = CylinderCurve(R, pts, lay="edge", lean=[first, second])
+    assert two.apex == pytest.approx(0.5 * two.length, rel=1e-9) and two.info()["lean"] == [first, second] and edge.info()["lean"] is None
+    np.testing.assert_allclose(two.lean_angle([0.0, two.apex, two.length, -1.0, 2.0 * two.length]), [0.0, 0.15, 0.07, 0.0, 0.07], atol=1e-12)
+    other = CylinderCurve(R, pts, lay="edge", lean=[first, [0.15, 0.15, 0.4, -0.3, 0.0]])
+    half = two.bending(400)["length"] < 0.999 * two.apex
+    for key in ("hard", "easy", "twist"):
+        np.testing.assert_allclose(other.bending(400)[key][half], two.bending(400)[key][half], atol=1e-9)
+    for key in ("hard", "twist"):  # and on the second semi-arc they differ
+        assert np.abs(other.bending(400)[key][~half] - two.bending(400)[key][~half]).max() > 1.0
+    bd = edge.bending(400)
+    natural = float(np.arctan(bd["hard"][200] / bd["easy"][200]))
+    assert np.degrees(natural) == pytest.approx(8.63, abs=0.05)
+    ends = (0.0, natural, np.radians(4.0))
+    out, info = optimise_end(edge, shape=False, max_lift=0.0, lean=ends, n_along=200)
+    assert info["before"]["objective"] == pytest.approx(info["before"]["hard"], rel=1e-12) and info["gain"] > 0.8
+    assert info["after"]["hard"] < 0.05 and strain_measure(edge, 200)["hard"] == pytest.approx(9.52, abs=0.02) and info["lift_max"] == 0.0
+    a, b = info["lean"]
+    assert len(a) == len(b) == 7 and np.all(a[:2] == ends[0]) and np.all(a[-2:] == ends[1]) and np.all(b[:2] == ends[1]) and np.all(b[-2:] == ends[2])
+    assert np.abs(np.concatenate([a, b])).max() <= 0.5 * np.pi + 1e-12
+    np.testing.assert_allclose(info["points"][:, :2], bezier_elevate(pts, 8), atol=1e-15)
+    assert out.lean_angle([out.apex])[0] == pytest.approx(natural, abs=1e-12)
+    straight = np.array([[0.0, 0.0], [0.0, 0.01], [0.001, 0.02], [0.002, 0.03]])
+    for bad in (dict(lay="strip", lean=0.1), dict(lean=[first, [0.1, 0.0]]), dict(points=straight, lean=[first, second]), dict(lean=[first, second, second]), dict(lean=[[], second])):
+        with pytest.raises(ValueError, match="CylinderCurve"):
+            CylinderCurve(**dict(dict(radius=R, points=pts, lay="edge"), **bad))
+    assert CylinderCurve(R, pts, lean=0.0).lean_angle([0.0])[0] == 0.0

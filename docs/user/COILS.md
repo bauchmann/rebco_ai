@@ -270,18 +270,35 @@ serpentine = uni_layer(25e-3, seven, 1.0, lambda width: 0.5 * width, head="round
   curve with more points), or the conductor does not leave the straight part along the radius. What it buys is
   measured, not assumed: on the example end and for the developable strip, 0.48 mm of lift lowers the largest
   twist from 25.8 to 14.3 rad/m, but it is INWARDS, the bending does not change and the regression gets worse.
-- **`optimise_end(curve, hard=0.7, twist=0.3, easy=0.0, max_lift=0.25e-3, shape=True)`**: the end of least
+- **`optimise_end(curve, hard=1.0, twist=0.0, easy=0.0, max_lift=0.25e-3, shape=True, lean=None)`**: the end of least
   strain for a conductor. It makes hard x (hard-way curvature squared) + twist x (twist squared) + easy x
   (easy-way curvature squared), integrated along the line, as small as the lift (0 to `max_lift`, outwards) and
   the head's control points (inside the room of the end as given) allow. **The weights stand for the cable's
   rigidities and are yours to set**: one Rutherford cable does not take twist, another no hard-way bend, a third
-  comes apart in a sharp easy-way bend; a winding test says which. The default is for a cable of which nothing
-  is known. A tape is `lay="strip"`: no hard-way bending whatever the curve. On the example end (40 degrees on a
-  25 mm mandrel), a cable on edge: 72 % of the weighted strain removed, the hard-way integral from 9.5 to 0.43,
-  with 0.16 mm of lift; the easy-way integral, which has no weight by default, rises from 420 to 1112 (and to
-  3165 without the lift: the lift is what keeps the head from becoming a hairpin). With `easy=0.005` the gain is
-  18 %. A tape: its twist integral from 14.9 to 9.1. It is a local search from the curve given (25 s for the
-  default, 2 s with `elevate=2, n_along=200`); `strain_measure(curve)` gives the three integrals of any curve.
+  comes apart in a sharp easy-way bend; a winding test says which. The default (since 0.122.61) is no hard-way
+  bend, twist and easy way free: what every tape and most Rutherford cables take. A tape is `lay="strip"`: no
+  hard-way bending whatever the curve, so with the default weights it comes back as given; give `twist` or
+  `easy` a weight for it. On the example end (40 degrees on a 25 mm mandrel), a cable on edge, default weights:
+  the hard-way integral from 9.5 to 0.46 (95 %) with 0.06 mm of lift, 0.59 without; the easy-way integral,
+  which has no weight, rises from 420 to 1500. With 0.7 on the hard way and 0.3 on the twist (the default of
+  0.122.60): 72 % of the weighted strain removed, hard way 9.5 to 0.43, easy way to 1112 (3165 without the
+  lift), and with `easy=0.005` on top the gain is 18 %. A tape with 0.7 and 0.3: its twist integral from 14.9
+  to 9.1. It is a local search from the curve given (20 s for the default, 1.3 s with `elevate=2,
+  n_along=200`); `strain_measure(curve)` gives the three integrals of any curve.
+- **A cable that leans in the end**, as in ROXIE's: `CylinderCurve(..., lay="edge", lean=)` turns the conductor
+  about its line by an angle, positive right-handed about the direction: a number, Bernstein coefficients over
+  the length, or two lists, one for each semi-arc, meeting at the apex (`curve.apex`, where the drawn curve is
+  highest in z). **`optimise_end(curve, lean=(start, apex, end))`** holds the three angles, with no twist at
+  the three places, and frees the lean between them (`lean_free` coefficients a semi-arc). This is the
+  cross-over between two blocks of different inclination: with the lean at the apex held, and
+  `shape=False, max_lift=0`, the semi-arc from the source block and the one from the target block are
+  independent, each with its own least strain. The lean without hard-way bend is atan(hard / easy) of
+  `bending()` of the cable without lean: 8.6 degrees at the apex of the example end. Held there, 0 at the source
+  and 4 degrees at the target block: hard-way integral 9.5 to 0.002 in 2.6 s, the shape untouched. **An apex
+  lean far from that one leaves hard-way bend at the apex** (20 degrees: 14.9 before, 9.0 after), and with no
+  weight on the twist the search then turns the cable as fast as its coefficients allow (twist integral 24 to
+  72): give the twist a weight there, or let the shape go too (`shape=True`: with 30 degrees at the apex the
+  hard-way integral goes to 0.006, the twist integral to 108).
 - **`uni_layer(radius, angles, length, height, head=)`**: the axial lines in the order the conductor passes them,
   joined alternately at the two ends; the conductor goes once round the bore per turn (Rudeiros Fernandez and
   Ferracin). `clearance` is the smallest distance between two different pieces' lines; ends inside one another

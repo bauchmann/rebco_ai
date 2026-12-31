@@ -47,12 +47,19 @@ class CylinderCurve(Spline):
     along the radius where the drawn curve is straight along z), "edge" (the width along the radius everywhere)
     or "flat" (the tape on the cylinder, its normal along the radius).
     outward: whether the width (or, flat, the normal) points away from the axis rather than towards it.
+    lean: the angle (rad) by which the conductor is turned about the line from where the lay puts it, positive
+    right-handed about the line's direction (the width towards t x b, as a positive twist), for the lays "edge"
+    and "flat": a cable that leans in the end, as in ROXIE's. A number, or the Bernstein coefficients of the
+    angle over the share of the length, or two such lists, one for each semi-arc: from the start to the apex
+    (``apex``, the length at which the drawn curve is highest in z) and from the apex to the end; the first has
+    to end with the value the second begins with. Two equal coefficients at an end of a list make the lean
+    begin there without twist. A strip's width is the curve's own to say, so the lay "strip" takes no lean.
     terminal: as ``Straight``.
 
     ``frame(L)``, ``strip(L)`` and ``regression(width)`` as ``coils.BezierStrip``; ``azimuth(L)`` and ``height(L)``
     are the drawn curve's u / radius and z at the lengths L."""
 
-    def __init__(self, radius, points, lay="strip", outward=True, terminal=None, min_ruling_angle=0.035):
+    def __init__(self, radius, points, lay="strip", outward=True, terminal=None, min_ruling_angle=0.035, lean=None):
         self.radius, self.lay, self.outward = float(radius), lay, bool(outward)
         if not self.radius > 0.0:
             raise ValueError("CylinderCurve: radius > 0")
@@ -66,6 +73,40 @@ class CylinderCurve(Spline):
             raise ValueError("CylinderCurve: the lift keeps the line off the axis (radius + lift > 0)")
         super().__init__([p if p.shape[1] == 3 else np.column_stack([p, np.zeros(len(p))]) for p in segs], across=(0.0, 0.0, 1.0), terminal=terminal)
         self.min_ruling_angle = float(min_ruling_angle)
+        self.lean, self.apex = None, None
+        if lean is not None:
+            one = not hasattr(lean, "__len__") or all(not hasattr(c, "__len__") for c in lean)
+            pieces = [np.atleast_1d(np.asarray(lean, float))] if one else [np.asarray(c, float) for c in lean]
+            if len(pieces) not in (1, 2) or any(c.ndim != 1 or len(c) < 1 or not np.all(np.isfinite(c)) for c in pieces):
+                raise ValueError("CylinderCurve: lean is an angle, the Bernstein coefficients of one, or two lists of them (to the apex, from the apex)")
+            if lay == "strip" and any(np.any(c != 0.0) for c in pieces):
+                raise ValueError('CylinderCurve: the lay "strip" takes no lean (the strip\'s width is where the curve puts it); "edge" or "flat"')
+            if len(pieces) == 2:
+                self.apex = self._highest()
+                if abs(pieces[0][-1] - pieces[1][0]) > 1e-12:
+                    raise ValueError("CylinderCurve: the two lists of the lean meet at the apex, the first ending with the value the second begins with")
+            self.lean = pieces
+
+    def _highest(self):
+        """The length at which the drawn curve is highest in z, which has to be between the ends."""
+        from scipy.optimize import minimize_scalar
+
+        L = np.linspace(0.0, self.length, 2001)
+        z = self.height(L)
+        k = int(np.argmax(z))
+        if k in (0, len(L) - 1):
+            raise ValueError("CylinderCurve: a lean in two lists needs an apex, and the drawn curve is highest in z at one of its ends")
+        return float(minimize_scalar(lambda x: -self.height(np.array([x]))[0], bounds=(L[k - 1], L[k + 1]), method="bounded", options=dict(xatol=1e-12 * self.length)).x)
+
+    def lean_angle(self, L):
+        """The lean (rad) at the lengths L along the curve; beyond the ends that of the end."""
+        on = np.clip(np.asarray(L, float).reshape(-1), 0.0, self.length)
+        if self.lean is None:
+            return np.zeros(len(on))
+        if len(self.lean) == 1:
+            return _bernstein(self.lean[0], on / self.length)
+        first = on <= self.apex
+        return np.where(first, _bernstein(self.lean[0], np.clip(on / self.apex, 0.0, 1.0)), _bernstein(self.lean[1], np.clip((on - self.apex) / (self.length - self.apex), 0.0, 1.0)))
 
     def _speed(self, p, u):
         """The wrapped curve's own speed: off the cylinder the circumference counts (radius + lift) / radius."""
@@ -111,6 +152,9 @@ class CylinderCurve(Spline):
         if self.lay != "strip":
             g["b"] = _across(g["t"], radial, "CylinderCurve") if self.lay == "edge" else np.cross(_across(g["t"], radial, "CylinderCurve"), g["t"])
             g["skew"] = np.zeros(len(th))
+        if self.lean is not None:
+            psi = self.lean_angle(grid)[:, None]
+            g["b"] = np.cos(psi) * g["b"] + np.sin(psi) * np.cross(g["t"], g["b"])
         g["r"] = r
         at = np.searchsorted(grid, on)
         g = {key: v[at] for key, v in g.items()}
@@ -132,7 +176,15 @@ class CylinderCurve(Spline):
         return np.abs(np.diff(self.strip(L)["skew"])) / np.diff(L) * 0.5 * float(width)
 
     def info(self):
-        return dict(type="CylinderCurve", radius=self.radius, lay=self.lay, outward=self.outward, segments=[p[:, :2].tolist() for p in self.segments], length_m=self.length, terminal_m=self.terminal)
+        return dict(type="CylinderCurve", radius=self.radius, lay=self.lay, outward=self.outward, segments=[(p if np.any(p[:, 2] != 0.0) else p[:, :2]).tolist() for p in self.segments], lean=None if self.lean is None else [c.tolist() for c in self.lean], length_m=self.length, terminal_m=self.terminal)
+
+
+def _bernstein(c, x):
+    """The polynomial with the Bernstein coefficients c at x in 0..1."""
+    from scipy.special import comb
+
+    n = len(c) - 1
+    return sum(c[i] * comb(n, i) * x**i * (1.0 - x) ** (n - i) for i in range(n + 1))
 
 
 def strain_measure(curve, n_along=400):
@@ -145,16 +197,18 @@ def strain_measure(curve, n_along=400):
     return {key: float(np.sum(bd[key] ** 2 * ds)) for key in ("hard", "twist", "easy")}
 
 
-def optimise_end(curve, hard=0.7, twist=0.3, easy=0.0, max_lift=0.25e-3, shape=True, elevate=8, onset=None, n_along=400):
+def optimise_end(curve, hard=1.0, twist=0.0, easy=0.0, max_lift=0.25e-3, shape=True, elevate=8, onset=None, n_along=400, lean=None, lean_free=3):
     """The coil end that costs a conductor the least strain energy, from a ``CylinderCurve`` of one segment between
     two axial lines: (the new curve, info).
 
     What is made small is hard x (integral of the hard-way curvature squared) + twist x (of the twist squared) +
     easy x (of the easy-way curvature squared) along the line: the strain energy with the three weights in the
     place of the rigidities, which differ from one Rutherford cable to the next (a winding test says which of
-    the three a cable does not take). The default, 0.7, 0.3 and 0, is the owner's for a cable when nothing is
-    known; they are to be set for the cable in hand. A tape is the lay "strip", which has no hard-way bending
-    whatever the curve, and the weights then choose between its twist and its bending.
+    the three a cable does not take). The default, 1, 0 and 0, is the owner's: no hard-way bend, the twist and
+    the easy way free, which is what every tape and most Rutherford cables take; they are to be set for the
+    cable in hand. A tape is the lay "strip", which has no hard-way bending whatever the curve: with the default
+    weights there is nothing to make smaller and the curve comes back as given (gain 0); a weight on the twist
+    or on the easy way then chooses between the two.
 
     What may change:
     max_lift (m): the lift off the cylinder, between 0 and it, outwards (a conductor cannot enter the mandrel);
@@ -166,18 +220,34 @@ def optimise_end(curve, hard=0.7, twist=0.3, easy=0.0, max_lift=0.25e-3, shape=T
     onset: the first control point that may be LIFTED is this many after the first one off the straight line,
         and the like from the far end; default 4 for the lay "strip" (``CylinderCurve``: earlier, the strip
         cannot leave the straight part along the radius) and 1 otherwise. n_along: elements of the measure.
+    lean: three angles (rad), the conductor's lean at the start, at the apex and at the end
+        (``CylinderCurve``: about the line, from where the lay puts it; for the lays "edge" and "flat"). The
+        three are held, as is no twist at the three places, and the lean between them is free: ``lean_free``
+        Bernstein coefficients on each semi-arc, each between -pi/2 and pi/2 (or as far as the angles given).
+        This is the end between two blocks of different inclination (a cross-over): with the lean at the apex
+        held, and with the shape and the lift held too (shape=False, max_lift=0), the semi-arc from the source
+        block and the one from the target block do not see one another and each has its own least strain.
+        Default None: the curve's own lean, as given, is kept.
 
     info: ``before`` and ``after`` (``strain_measure`` of the two curves, with ``objective``), ``gain`` (the
     share of the objective removed), ``lift_max`` (m, the largest on the line), ``points`` (the new control
-    points (u, z, lift)) and ``evaluations``. The search is bounded quasi-Newton (L-BFGS-B) from the curve as
+    points (u, z, lift)), ``lean`` (the new curve's, None or the two lists) and ``evaluations``. With a lean
+    asked for, ``before`` is the curve with the lean going straight from one given angle to the next. The search is bounded quasi-Newton (L-BFGS-B) from the curve as
     given, with differences: a local minimum near it, not the best end there is."""
     from scipy.optimize import minimize
 
     if not isinstance(curve, CylinderCurve) or len(curve.segments) != 1:
         raise ValueError("optimise_end: a CylinderCurve of one segment")
     wts = np.array([float(hard), float(twist), float(easy)])
-    if np.any(wts < 0.0) or not wts.sum() > 0.0 or float(max_lift) < 0.0 or int(elevate) < 0 or not (shape or float(max_lift) > 0.0):
-        raise ValueError("optimise_end: weights >= 0 and not all zero, max_lift >= 0, elevate >= 0, and something to change (shape or a lift)")
+    if np.any(wts < 0.0) or not wts.sum() > 0.0 or float(max_lift) < 0.0 or int(elevate) < 0 or not (shape or float(max_lift) > 0.0 or lean is not None):
+        raise ValueError("optimise_end: weights >= 0 and not all zero, max_lift >= 0, elevate >= 0, and something to change (shape, a lift or a lean)")
+    n_lean = 0
+    if lean is not None:
+        ends = np.asarray(lean, float).reshape(-1)
+        n_lean = int(lean_free)
+        if len(ends) != 3 or not np.all(np.isfinite(ends)) or n_lean < 1 or curve.lay == "strip":
+            raise ValueError('optimise_end: lean is three angles (start, apex, end), lean_free >= 1, and the lay "edge" or "flat"')
+        lean_lo, lean_hi = min(-0.5 * np.pi, ends.min()), max(0.5 * np.pi, ends.max())
     P = bezier_elevate(curve.segments[0], int(elevate))
     step = (4 if curve.lay == "strip" else 1) if onset is None else int(onset)
     off_start = np.flatnonzero(np.abs(P[:, 0] - P[0, 0]) > 1e-12 * curve.length)
@@ -186,29 +256,40 @@ def optimise_end(curve, hard=0.7, twist=0.3, easy=0.0, max_lift=0.25e-3, shape=T
         raise ValueError("optimise_end: the curve does not leave its first line, or onset < 1")
     moved = np.arange(off_start[0], off_end[-1] + 1) if shape else np.arange(0)
     lifted = np.arange(off_start[0] + step, off_end[-1] - step + 1) if float(max_lift) > 0.0 else np.arange(0)
-    if len(moved) + len(lifted) < 1:
+    if len(moved) + len(lifted) + n_lean < 1:
         raise ValueError(f"optimise_end: no control point is left to change; elevate by more than {int(elevate)}")
     lo = np.array([min(P[0, 0], P[-1, 0]), min(P[0, 1], P[-1, 1])])
     hi = np.array([max(P[0, 0], P[-1, 0]), P[:, 1].max()])
     start = np.concatenate([((P[moved, :2] - lo) / (hi - lo)).ravel(), np.zeros(len(lifted))])
+    n_geo = len(start)
+    if n_lean:  # the lean going straight from one given angle to the next
+        share = np.arange(2, n_lean + 2) / (n_lean + 3.0)
+        start = np.concatenate([start, *(((a + share * (b - a)) - lean_lo) / (lean_hi - lean_lo) for a, b in ((ends[0], ends[1]), (ends[1], ends[2])))])
 
     def build(x):
         Q = P.copy()
         Q[moved, :2] = lo + x[: 2 * len(moved)].reshape(-1, 2) * (hi - lo)
-        Q[lifted, 2] = P[lifted, 2] + float(max_lift) * x[2 * len(moved) :]
-        return CylinderCurve(curve.radius, Q, lay=curve.lay, outward=curve.outward, terminal=min(curve.terminal, 0.4 * curve.length), min_ruling_angle=curve.min_ruling_angle)
+        Q[lifted, 2] = P[lifted, 2] + float(max_lift) * x[2 * len(moved) : n_geo]
+        own = curve.lean
+        if n_lean:  # two equal coefficients at the start, the apex and the end: no twist there
+            c = lean_lo + x[n_geo:].reshape(2, n_lean) * (lean_hi - lean_lo)
+            own = [np.concatenate([[ends[k]] * 2, c[k], [ends[k + 1]] * 2]) for k in (0, 1)]
+        return CylinderCurve(curve.radius, Q, lay=curve.lay, outward=curve.outward, terminal=min(curve.terminal, 0.4 * curve.length), min_ruling_angle=curve.min_ruling_angle, lean=own)
 
     def measure(c):
         st = strain_measure(c, n_along)
         return dict(st, objective=float(wts @ [st["hard"], st["twist"], st["easy"]]))
 
     before = measure(build(start))
-    ref = before["objective"] if before["objective"] > 0.0 else 1.0
+    if before["objective"] <= 1e-6 * (before["hard"] + before["twist"] + before["easy"]):  # nothing to make smaller: a strip and a weight on the hard way alone
+        out = build(start)
+        return out, dict(before=before, after=before, gain=0.0, lift_max=float(out.lift(np.linspace(0.0, out.length, 801)).max()), points=out.segments[0].copy(), lean=None if out.lean is None else [c.copy() for c in out.lean], evaluations=1)
+    ref = before["objective"]
     found = minimize(lambda x: measure(build(x))["objective"] / ref, start, method="L-BFGS-B", bounds=[(0.0, 1.0)] * len(start), options=dict(eps=1e-5, maxiter=300, ftol=1e-11))
     out = build(found.x if found.fun < 1.0 else start)
     after = measure(out)
     L = np.linspace(0.0, out.length, 801)
-    return out, dict(before=before, after=after, gain=1.0 - after["objective"] / ref, lift_max=float(out.lift(L).max()), points=out.segments[0].copy(), evaluations=int(found.nfev))
+    return out, dict(before=before, after=after, gain=1.0 - after["objective"] / ref, lift_max=float(out.lift(L).max()), points=out.segments[0].copy(), lean=None if out.lean is None else [c.copy() for c in out.lean], evaluations=int(found.nfev))
 
 
 def u_turn(width, height, head="smooth"):

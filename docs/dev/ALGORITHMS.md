@@ -1585,6 +1585,21 @@ one-sided differences (1e-5), from the curve given. Measured, cable on edge, wei
 8.64 -> 2.40 with the lift and 2.49 without; hard 9.5 -> 0.43; easy 420 -> 1112 with and 3165 without.
 Lift alone: 8.64 -> 8.42. Strip, four points added: twist 14.9 -> 9.1, no lift taken.
 
+**The lean (0.122.61, D85).** b' = cos(psi) b + sin(psi) t x b after the lay's own width b, psi(L) a Bernstein
+polynomial in the share of the length, or two, split at the apex (the maximum of the drawn z, by a bounded
+scalar search between the two neighbours of the highest of 2001 stations). For the lay "edge" the hard-way and
+easy-way curvatures of the leaned cable are those without, turned by psi, so the hard way vanishes at
+psi = atan(hard / easy): 8.6 degrees at the apex of the example end, 0 in the straight parts. In `optimise_end`
+the unknowns gain 2 x `lean_free` coefficients, scaled to 0 .. 1 over -pi/2 .. pi/2; the coefficient lists are
+[start, start, free.., apex, apex] and [apex, apex, free.., end, end], which holds the three angles and the
+lean's slope (zero) there. With the control points fixed the objective is a sum over the two semi-arcs with no
+common unknown. Start: the free coefficients on the straight line between the given angles. Measured, shape and
+lift held, weights 1 / 0 / 0, apex at 8.6 degrees, target block at 4: hard 9.52 (no lean) -> 0.047 (start) ->
+0.002, twist 6.6 -> 10.6 -> 15.4. Apex at 20 degrees: 14.9 -> 9.0 with 3 coefficients, 7.5 with 5, 6.0 with 8,
+the coefficients at the bounds and alternating: without a weight on the twist the minimiser approaches a jump of
+the lean next to the apex. Default weights changed to 1 / 0 / 0: objective 9.52 -> 0.46, lift 0.06 mm,
+easy 420 -> 1500; a strip's objective is then zero to 4e-10 of the three integrals and the curve is returned.
+
 ## 0.122.59 (2026-12-31): combined-function uni-layers
 
 `uni_layer_angles` with several orders: the lines are the roots of

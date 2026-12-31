@@ -4,6 +4,28 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.61 (the cable's lean in a coil end; `optimise_end` asks for no hard-way bend by default)
+
+- **CHANGED DEFAULT: `optimise_end` weighs the hard way 1 and the twist 0** (was 0.7 and 0.3; the owner's word:
+  what every tape and most Rutherford cables take). A call that relied on the default gives another end: pass
+  `hard=0.7, twist=0.3` for the one of 0.122.60. For the lay "strip" the default now has nothing to make
+  smaller and returns the curve as given (gain 0, one evaluation); give `twist` or `easy` a weight.
+- **New: a lean** of the cable about its line (`CylinderCurve(lean=)`, lays "edge" and "flat"), and as a free
+  variable of `optimise_end(lean=(start, apex, end))`, for a cross-over between blocks (COILS).
+- **The lean's sign is the twist's**: positive turns the width right-handed about the line's direction. Which
+  sign takes hard-way bend away depends on the way the end is passed: atan(hard / easy) of `bending()` says.
+  The wrong sign makes it much worse (apex at -20 degrees on the example: hard-way integral 93 for 9.5).
+- **With no weight on the twist and an apex lean far from the natural one, the free lean oscillates** to its
+  bounds (a quarter turn either way): the least hard-way bend is then a cable turned as fast as possible away
+  from the apex, and more coefficients only sharpen it (apex at 20 degrees for a natural 8.6: gain 40, 48,
+  58 % with 3, 5, 8 a semi-arc). Not a
+  failure of the search. A weight on the twist ends it.
+- **No twist at the start, the apex and the end is this package's choice** (two equal coefficients there); the
+  owner asked for the lean held at the apex. The apex is the highest point in z of the drawn curve, so it
+  moves when the shape is free; the two semi-arcs are independent only with the shape and the lift held.
+- **`CylinderCurve.info()` did not record a lift**: it listed (u, z) of the control points only. It lists
+  (u, z, lift) when there is one, and the lean.
+
 ## 0.122.60 (a canted layer from multipoles in tesla; a coil end that leaves the cylinder)
 
 - **New: `cct_amplitudes`** (COILS): the amplitudes of a round canted layer from multipoles in tesla at a

@@ -1673,3 +1673,23 @@ head's control points move, within the room of the end as given, because the lif
 is outwards only. With the default weights the easy-way integral rises 2.6-fold (no weight on it). The other
 four definitions (Route's sections, the
 relief's sin^2, the uni-layer winding order, the cloverleaf as one turn) are not answered yet.
+
+## D85 (2026-12-31): the cable's lean is a variable of the end; `optimise_end` asks for no hard-way bend by default
+
+**The owner:** "make the cable's lean a free variable too, as in ROXIE's end; this is a feature for block
+cross-over design. in this way the lean at the apex is fixed on both sides and each semi-arc from the source
+block to apex, and from target-block to apex, can be optimized individually." And: "maybe for the optimise_end
+default, select weight 1 on hard way and free on twist and easy-way, because that's what all tape and most
+Rutherford cables will be able to do."
+
+**Done (0.122.61).** `CylinderCurve(lean=)`: an angle about the line, a Bernstein polynomial over the length or
+one for each semi-arc, meeting at the apex. `optimise_end(lean=(start, apex, end), lean_free=3)` holds the three
+angles and frees the lean between them. Default weights 1, 0, 0 (D84's 0.7 and 0.3 are no longer the default;
+the weights stay the user's to set). **Taken by the session:** the lean is measured from where the lay puts
+the conductor (for "edge": from the radius), positive as a positive twist; the apex is the highest point in z of
+the drawn curve; besides the three angles the lean's slope is held at zero there (no twist at the blocks and at
+the apex), which is what makes the two semi-arcs smooth where they meet; the free coefficients stay within a
+quarter turn; the lay "strip" takes no lean, and with the default weights `optimise_end` returns a strip as
+given. Told to the owner: an apex lean far from the natural one (8.6 degrees on the example end) leaves hard-way
+bend that no lean elsewhere removes, and without a weight on the twist the search then turns the cable as fast
+as it can next to the apex.

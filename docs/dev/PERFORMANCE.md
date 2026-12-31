@@ -2120,6 +2120,13 @@ Iron with a volume conductor: a copper plate of 480 tetrahedra over a block of 2
 A 3D network step that ends at rounding: the no-insulation pancake of 5214 unknowns charged through a network, 20 s
 of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iterations against 50 and 52).
 
+**0.122.61** (the cable's lean; default weights of `optimise_end`). No solve changes. A `CylinderCurve` with a
+lean costs what one without does. `optimise_end` with the new default: 20.5 s (3683 evaluations; was 25 s and 6757
+with 0.7 / 0.3), 1.3 s with two points added and 200 elements. The lean alone, three coefficients a semi-arc, 200
+elements: 1.2 to 2.6 s (119 to 252 evaluations); five: 3.9 to 11.5 s. Lean, shape and lift together, two points
+added: 21 s (2941 evaluations). `tests/unit/test_coils_mandrel.py` 12 s (was 5.6 s: the default search and the
+lean's, 1.3 and 2.6 s, and one more curve's tables).
+
 **0.122.60** (multipoles in tesla; a lifted coil end). No solve changes. `cct_amplitudes`: closed form. A
 `CylinderCurve` with a lift costs what one without does (the same table, one more coordinate). `optimise_end`: 25 s
 for the default (eight points added, 400 elements, 6757 evaluations of 4 ms: differences in 36 unknowns), 2.1 s
