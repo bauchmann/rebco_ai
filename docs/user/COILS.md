@@ -438,6 +438,47 @@ transposed = Winding(Straight((0.0, 0.0, 0.0), (2 * strands.period, 0.0, 0.0), t
   (ribs lie between the turns). The path says where the tape is, not that a tape can be wound so: `bending()`.
 - None of the four has a cross-section but the flared racetrack.
 
+## Peak field and margins in 3D
+
+`coils.WindingField(parts)` is for wound paths what `CrossSection.margins` is for a cross-section: the field ON
+the conductor, its peak, and the margins on the load line and in temperature. A part is
+`dict(path=, conductor=, current=)` (or the three in a tuple; `T=`, `lines=`, `name=` besides): any path that
+gives its line and frame (`Straight`, `Spline`, `Route`, `Joined`, `CylinderCurve`, `CCT`, `CantedCosTheta`,
+`CosThetaTurn`, a uni-layer, a cloverleaf turn) with a `Tape`, a `Stack(tape, N, d)`, a ROXIE `Conductor`, a
+`Rutherford` or `StrandCable` with its envelope, or a `Strand`. `WindingField.of(winding, current)` takes a
+`Winding`'s paths and conductors.
+
+- **The model is ROXIE's, in 3D**: the current uniform over the conductor and cut into lines along the path (a
+  tape into 8 across its width, a cable into a line per strand, `lines=` for another number), the field the
+  closed form of their straight pieces. It is the design field: a tape's screening currents are not in it (a
+  solved `Model3D` has them).
+- **`field(X)`**: B at any points. **`on_conductor(self_field=)`**: B at the middle of every piece of every
+  line, with its components along the width (`Bw`), along the tape's normal (`Bn`) and along the line (`Ba`),
+  and `peak` (the largest, and where). **`margins(self_field=)`**: besides, per point, `load_line` (the fraction
+  of the load line in use, all currents scaled together), `margin`, `dT` (K) and `fraction` (I / Ic at this
+  field).
+- **A tape has two margins.** Per point, K = I / width against Kc(B): where on the width it is weakest. Per
+  tape, its whole current against Kc integrated over the width (`load_line_tape`, `Ic_tape`): the one a coil's
+  critical current is read from, since a tape shares its current over its width. `dT` of a tape needs `T=` in
+  the part and a law that depends on the temperature.
+- **The self field is yours to choose, as in 2D (D26)**: `"none"` for raw fits, `"own"` for self-field
+  corrected ones. For a strand `"own"` adds mu0 I / (2 pi a) at the strand's radius (a number: at that radius).
+  For a tape `"none"` takes out the tape's own straight-strip field, which a short-sample measurement contains,
+  and keeps the rest of its winding; `"own"` keeps all. A fit that says which it is warns on a mismatch.
+- **To look at it**: `figure(result, what)` is the whole winding as a coloured surface (plotly; `write_html`
+  makes a page to turn and zoom, `Report.add_figure` takes it), `what` any per-point entry: `"Babs"`, `"Bn"`,
+  `"load_line"`, `"margin"`, `"dT"`, `"load_line_tape"`. `surface(result, what)` gives the nodes, triangles and
+  a value per triangle for another viewer.
+- **Checked** against the 2D lines on straight conductors 200 m long (1e-7), and the margins against the laws
+  themselves. Example: one 36-strand NbTi cable alone through the 40 degree Bezier end on a 30 mm mandrel at
+  11850 A: peak 0.62 T in the head, 22 % of the load line, 5.8 K. A canted dipole layer of 40 turns of a
+  10-strand cable at 5 kA (30 mm, 6 mm pitch, 30 degrees): 1.90 T on the conductor with `"own"` for 0.93 T of
+  dipole in the bore.
+- **How many pieces**: about as long as the lines are apart. The peak on a curved conductor grows slowly with
+  the number of pieces (1 % a doubling on the cable end, 0.5 % on the canted layer): a line's own curved
+  neighbours, see KNOWN_ISSUES. Cost grows as the square of pieces times lines: 0.14 s for 7200 points, 4 s for
+  57 600, 18 s for 115 200.
+
 ## The same coil in 2D and in 3D
 
 A winding gives the cross-section its paths define, so that both models come from one description.
@@ -564,6 +605,10 @@ Tapes and strands in one coil are refused: the two models are not coupled.
 
 ## What is not built
 
+- Peak field and margins in 3D (`WindingField`) for a `Pancake`, a `Racetrack` or a `FlaredRacetrack` (they give
+  a sheet, not a line with a frame; pancakes and racetracks have their cross-section), for a cable laid with its
+  own mesh (Roebel, T2, helical), with ROXIE's "cell" rule for the self field, with symmetry (give every
+  conductor), and with a finite-radius correction of a line's own curvature field.
 - A true hybrid magnet of tapes and round strands as one coupled Newton system: the two are coupled one way, the
   tapes seeing the strands' field (DECISIONS D77). A joint that is a body of its own (a copper piece with its resistance and its place, a
   splice between two cables of several tapes with the current shared among them tape by tape as the joint is made),

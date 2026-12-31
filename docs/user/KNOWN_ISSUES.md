@@ -4,6 +4,27 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.62 (peak field and margins on windings in 3D)
+
+- **New: `coils.WindingField`**: the field on the conductor of wound paths, its peak, the margins on the load
+  line and in temperature, and all of them over the whole winding as a surface to look at (COILS).
+- **The peak on a curved conductor depends weakly on the number of pieces.** A line is a filament, and the field
+  of its own curved neighbours at a point of it grows as the logarithm of the piece length (the point's own
+  piece is left out). Measured on a 36-strand cable through a coil end, a line per strand: 0.617, 0.623, 0.629,
+  0.635 T with 100, 200, 400, 800 pieces (1 % a doubling); with 36 x 4 lines 0.667 to 0.672 T (0.25 %); on a
+  canted layer 1.886, 1.895, 1.900 T with 36, 72, 144 pieces a turn. Take pieces about as long as the lines are
+  apart, where the cut-off is the line's own size; a correction with the strand's radius is not built.
+- **It is the design field**: uniform current in the conductor, no screening currents, no iron unless given as
+  `extra_field`, which the load line then takes as proportional to the current (saturating iron is not).
+- **`"none"` for a tape is not "no field of this tape"**: it takes out the field the tape's lines make at one
+  another as if the tape were straight and alone, per piece. The field of the tape's other turns stays, as does
+  that of the other tapes of a stack.
+- **A stack shares the current equally between its tapes**, a cable between its lines; a keystoned cable has its
+  thin edge at -b of the path. ROXIE's "cell" rule, symmetry, pancakes and racetracks, cables with their own
+  mesh: not built (COILS, "What is not built").
+- **`dT` of a tape is nan** without `T=` in the part, with a law that does not depend on the temperature, where
+  the point is over the critical surface already, and where Kc at `T_max` (95 K) is still above K.
+
 ## 0.122.61 (the cable's lean in a coil end; `optimise_end` asks for no hard-way bend by default)
 
 - **CHANGED DEFAULT: `optimise_end` weighs the hard way 1 and the twist 0** (was 0.7 and 0.3; the owner's word:

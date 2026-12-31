@@ -1693,3 +1693,18 @@ quarter turn; the lay "strip" takes no lean, and with the default weights `optim
 given. Told to the owner: an apex lean far from the natural one (8.6 degrees on the example end) leaves hard-way
 bend that no lean elsewhere removes, and without a weight on the twist the search then turns the cable as fast
 as it can next to the apex.
+
+## D86 (2026-12-31): peak field and margins on the 3D paths and windings, and over the whole winding to look at
+
+**The owner**, asked whether they existed (they did not: `margins` was the cross-section's only): "yes, build the
+3D peak field and margins after 0.122.61, give also the option to compute fields and margins (loadline,
+temperature) over the entire winding for visualization purposes".
+
+**Done (0.122.62).** `coils.WindingField`: `field`, `on_conductor` (with `peak`), `margins` (load line,
+temperature, I / Ic), `surface` and `figure` over the whole winding. **Taken by the session:** the model is
+ROXIE's line model carried to 3D (uniform current, lines along the path's frame), not a solved sheet model; the
+self-field rules are "none" and "own" (D26 stays the user's choice, a mismatch warns), and for a tape "none"
+means without its own straight-strip field; a tape gets a margin per point and one per tape with Kc integrated
+over its width; a stack shares its current equally; ROXIE's "cell" rule, symmetry, pancakes and racetracks are
+left out. Told to the owner: the peak on a curved conductor grows by about 1 % per doubling of the pieces (a
+filament's own curvature field), with the rule to take pieces as long as the lines are apart.

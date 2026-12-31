@@ -1559,6 +1559,36 @@ It hid because it needs the compressed operator and contacts together, and no un
 268 / 237; dense strips 191 / 171, 158 / 140, 104 / 85; compressed strips 532 / 311 and 495 / 410. The two cluster
 runs submitted for it at 60 022 unknowns run the code before this fix: they will measure the stagnation.
 
+## 0.122.62 (2026-12-31): the field on the conductor in 3D, its peak and the margins (D86)
+
+`coils.field3d.WindingField`. Each part's conductor is cut into lines at (x, y) of its section, x along the path's
+b and y along t x b: a tape nw lines at the middles of nw equal cells of the width, a stack the same for each of
+its N tapes at y = (j - (N - 1) / 2) d, a cable n1 x n2 lines (default strands / 2 by 2) at the middles of n1 cells
+of the width and at (2 j + 1) / n2 - 1 of the half thickness there (keystone included). A line is the polygon
+r_i + x b_i + y n_i over the path's stations, each line the same share of the current. Field: the closed form of a
+straight piece, B = mu0 I / (4 pi) (l x r1)(R1 + R2) / (R1 R2 (R1 R2 + r1 . r2)), summed in numba over all pieces
+(`kernels.segments.segment_B`); at the middle of a piece that piece is skipped by its index, because on its own
+axis the form is 0 / 0 and round-off decides the result. Components in the piece's frame: t the piece's direction on
+the path's line, b the mean of the stations' made perpendicular to it, n = t x b.
+
+Self field. Strand: |B| + mu0 I_s / (2 pi a), I_s = I / strands, as in 2D. Tape, rule "none": minus
+sum_{l != a} mu0 I_l / (2 pi (x_a - x_l)) along n, the discrete straight-strip field of the tape's own lines (the
+same sum the polygons give on a straight tape, so the remainder there is zero to 1e-7).
+
+Margins. Strand: `materials.lts` as in 2D, load_line = B / quench_field(B, J, T), dT = tcs(B, J) - T. Tape, per
+point: the scale s with s Kc(Bt / s, Bn / s, T) = K by bisection in log s over 1e-6 .. 1e6 (80 steps), Bt the size
+of the field in the tape's plane (the part along the line included, as `Model3D` takes it), K = I / (N w). Per
+tape and piece: s sum_lines Kc(B / s) dw = I / N. dT: bisection of Kc(B, T) = K between T and T_max.
+
+The own line's neighbours. For a ring of radius rho cut into pieces of length ds, the others' field at the middle
+of a piece is mu0 I / (4 pi rho) (ln(8 rho / ds) + 0.78), measured with 60, 240 and 960 pieces (10.22, 12.99,
+15.76 mT for 1 kA on 50 mm; the constant 0.78 to 0.01): it grows with the logarithm of 1 / ds, which is the
+measured 1 % a doubling on the cable end. A round strand of radius a has ln(8 rho / a) plus a constant instead;
+not built.
+
+Surface: per part and layer a ribbon of (pieces + 1) x (cells + 1) nodes at the cells' edges, two triangles a
+cell with the cell's value; plotly `Mesh3d` with `intensitymode="cell"`.
+
 ## 0.122.60 (2026-12-31): multipoles in tesla for a canted layer; a coil end off the cylinder
 
 **Tesla.** Far from its ends a round layer with z = sum a_n sin(n theta) + sum c_n cos(n theta) + pitch phi / 2 pi

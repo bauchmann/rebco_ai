@@ -13,7 +13,7 @@ Ported from ``striation/coil.py`` of the research code (SI throughout; same arit
 import numba as nb
 import numpy as np
 
-__all__ = ["Coil", "circular_loop", "inductance_matrix", "mutual_inductance", "racetrack_rect", "segment_AB", "self_inductance"]
+__all__ = ["Coil", "circular_loop", "inductance_matrix", "mutual_inductance", "racetrack_rect", "segment_AB", "segment_B", "self_inductance"]
 
 
 @nb.njit(parallel=True, cache=True, fastmath=True)
@@ -59,6 +59,43 @@ def segment_AB(S0, S1, I, X, want_B):
         B[q, 1] = by
         B[q, 2] = bz
     return A * 1e-7, B * 1e-7
+
+
+@nb.njit(parallel=True, cache=True)
+def segment_B(S0, S1, I, X, skip):
+    """B (T) at the points X (n, 3) of the segments S0 -> S1 (m, 3) with currents I (m,) in A, the segment
+    ``skip[q]`` left out at point q (-1: none). For points ON the conductor: a point on a segment's own axis has
+    no field from it, and the closed form there is 0 / 0 (round-off decides what comes out), so the segment a
+    point belongs to is named and not evaluated."""
+    n, m = len(X), len(S0)
+    B = np.zeros((n, 3))
+    for q in nb.prange(n):
+        bx = 0.0
+        by = 0.0
+        bz = 0.0
+        own = skip[q]
+        for s in range(m):
+            if s == own:
+                continue
+            lx = S1[s, 0] - S0[s, 0]
+            ly = S1[s, 1] - S0[s, 1]
+            lz = S1[s, 2] - S0[s, 2]
+            r1x = X[q, 0] - S0[s, 0]
+            r1y = X[q, 1] - S0[s, 1]
+            r1z = X[q, 2] - S0[s, 2]
+            r2x = X[q, 0] - S1[s, 0]
+            r2y = X[q, 1] - S1[s, 1]
+            r2z = X[q, 2] - S1[s, 2]
+            R1 = np.sqrt(r1x * r1x + r1y * r1y + r1z * r1z)
+            R2 = np.sqrt(r2x * r2x + r2y * r2y + r2z * r2z)
+            f = I[s] * (R1 + R2) / (R1 * R2 * (R1 * R2 + r1x * r2x + r1y * r2y + r1z * r2z) + 1e-300)
+            bx += f * (ly * r1z - lz * r1y)
+            by += f * (lz * r1x - lx * r1z)
+            bz += f * (lx * r1y - ly * r1x)
+        B[q, 0] = bx
+        B[q, 1] = by
+        B[q, 2] = bz
+    return B * 1e-7
 
 
 class Coil:

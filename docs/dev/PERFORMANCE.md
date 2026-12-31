@@ -2120,6 +2120,12 @@ Iron with a volume conductor: a copper plate of 480 tetrahedra over a block of 2
 A 3D network step that ends at rounding: the no-insulation pancake of 5214 unknowns charged through a network, 20 s
 of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iterations against 50 and 52).
 
+**0.122.62** (peak field and margins in 3D). No solve changes. `WindingField.margins`, a cable of 36 lines through a
+coil end, on the Mac on battery: 0.14 s for 200 pieces (7200 points on 7200 pieces), 0.28 s for 400, 1.45 s for 800;
+with 144 lines 0.96, 4.2 and 17.7 s for 200, 400, 800 pieces (the square of the count: 1.3e-9 s a pair). A canted
+layer of 40 turns, 10 lines: 0.24, 0.73, 3.4 s for 36, 72, 144 pieces a turn. The bisections are a few ms.
+`tests/unit/test_coils_field3d.py` 1.3 s. Old code: none to compare with (ROXIE's 3D peak field is not ported).
+
 **0.122.61** (the cable's lean; default weights of `optimise_end`). No solve changes. A `CylinderCurve` with a
 lean costs what one without does. `optimise_end` with the new default: 20.5 s (3683 evaluations; was 25 s and 6757
 with 0.7 / 0.3), 1.3 s with two points added and 200 elements. The lean alone, three coefficients a semi-arc, 200
