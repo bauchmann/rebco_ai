@@ -249,7 +249,7 @@ class CCT(_Curve):
         t = _unit(V)
         out = r * [1.0, 1.0, 0.0] if self._ellipse is None else r * [self._ellipse[1] / self._ellipse[0], self._ellipse[0] / self._ellipse[1], 0.0]  # the ellipse's normal
         radial = _across(t, out, "CCT")
-        return r, t, radial, strip_frame(V, A, J, like=radial[0], straight=1e-6)  # the derivatives are differences, good to about 1e-9
+        return r, t, radial, strip_frame(V, A, J, like=radial, straight=1e-6)  # the derivatives are differences, good to about 1e-9
 
     def natural_twist(self, phi):
         """The angle (rad) by which the radial width has to be turned about the line, right-handed about the

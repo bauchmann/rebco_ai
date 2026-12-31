@@ -1572,6 +1572,11 @@ up to 0.016; after the steps 0.3 to 1e-16 and others 4e-15 to order 10, lines mo
 4.8 degrees. A 1 m layer at 25 mm radius: the field 8 mm off the axis is 1 + 0.3 (x + iy) / R to 1.1e-4
 (7.0e-4 on the lines as cut). Three orders (2, 3, 1 with 20, -4, 3): ratios 1, -0.3, 0.075 held.
 
+**The side of the strip.** `strip_frame` makes the binormal continuous along the curve and has one sign left to
+choose. With `like` a single vector it is chosen at the first curved station; with one vector per station at the
+station of largest |b . like|, after the continuity pass. A canted line's first station is a midplane crossing
+with b . radial = 0 exactly: 0.122.58's pipeline (x86_64) returned the other side there than the Mac.
+
 ## 0.122.58 (2026-12-30): canted windings in general; coils drawn on a cylinder
 
 **CCT.** The base line of Koratzinos et al. (eq. 1), with amplitudes in metres instead of the paper's angles per

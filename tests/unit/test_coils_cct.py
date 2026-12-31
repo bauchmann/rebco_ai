@@ -93,6 +93,9 @@ def test_what_each_lay_costs_in_bending():
     assert np.abs(strip["hard"]).max() < 1e-3 and np.abs(strip["easy"]).max() > 37.0
     nat = np.degrees(edge.natural_twist(np.array([0.0, 0.5 * np.pi, np.pi])))
     np.testing.assert_allclose(nat, [90.0, 20.0, 90.0], atol=0.1)
+    for first in (-1e-9, 0.0, 1e-9):  # at the crossing the strip's width is perpendicular to the radius: the side is the apex's, not round-off's
+        assert np.degrees(edge.natural_twist(np.array([first, 0.5 * np.pi])))[1] == pytest.approx(20.0, abs=0.1)
+        assert np.degrees(edge.natural_twist(np.array([first, 0.25 * np.pi, 0.5 * np.pi])))[0] == pytest.approx(90.0, abs=0.1)
     relief = CCT(R, w, 3, tilt=tilt, relief=True).bending(720)
     apex = np.abs(np.abs(np.sin(2.0 * np.pi * (np.arange(2160) + 0.5) / 720)) - 1.0) < 1e-5
     assert np.abs(relief["hard"][apex]).max() < 0.05 and apex.sum() == 12  # the two elements beside each of six apexes

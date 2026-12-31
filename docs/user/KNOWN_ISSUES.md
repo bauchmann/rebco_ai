@@ -4,8 +4,18 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
-## 0.122.59 (combined-function uni-layers)
+## 0.122.59 (combined-function uni-layers; the side of a canted strip no longer left to round-off)
 
+- **`v0.122.58` is not tagged either: its pipeline failed**, and this time on its own code. What 0.122.57 and
+  0.122.58 added is in this release.
+- **Fixed (0.122.58's code, never released): the side of a `CCT` strip's width was decided by round-off.** The
+  strip's width was pointed "along the radius rather than against it" at the FIRST station, and a canted line
+  starts at a midplane crossing, where the strip's width is perpendicular to the radius: the scalar product is
+  zero and its last bit chose. On ARM the natural twist at the crossing, the apex and the next crossing came out
+  as 90, 20, 90 degrees, on x86_64 as -90, -160, -90: the same surface, the width's direction reversed, so a
+  sheet built on it had its two edges exchanged from one machine to the other. `strip_frame(like=)` now also
+  takes one direction per station and points the width along it where the two are closest to parallel (the apex);
+  `CCT` and `CylinderCurve` use that. Bending, regression and resistance did not depend on the side.
 - **New: `uni_layer_angles` takes several orders** (COILS): `order=[1, 2], spacings=[17.5, 2.625]` is a dipole with
   a quadrupole of 0.3 of it at the lines' radius, the ratio m spacings_m / (order spacings). Before, the routine
   made one multipole and its Newton step could only remove the others. Calls with one order give what they gave.

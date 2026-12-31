@@ -41,8 +41,10 @@ def strip_frame(V, A, J, like=None, zeta=None, dzeta=None, min_ruling_angle=0.03
     b x t), ``torsion`` (rad/m, its twist), ``speed`` (|V|)
     and ``defined`` (False where the curve is straight to round-off and b is the nearest defined station's).
 
-    like: a vector that ``b`` at the first station points along rather than against (default: the binormal's own
-    sign there). zeta, dzeta: an extra twist angle (rad) of the strip about the curve at every station, and its
+    like: a vector that ``b`` at the first curved station points along rather than against (default: the
+    binormal's own sign there), or one vector per station, (N, 3): ``b`` then points along it at the station where
+    the two are closest to parallel. Give the second where the two can be perpendicular at the first station (a
+    canted winding's midplane crossing): round-off would choose the side there. zeta, dzeta: an extra twist angle (rad) of the strip about the curve at every station, and its
     derivative by the LENGTH along the curve (rad/m); the strip is then no longer free of hard-way bending
     (kappa sin(zeta) of it), its easy-way curvature is kappa cos(zeta) and its twist tau + dzeta.
     min_ruling_angle: the smallest angle (rad) a generator makes with the curve; the skew is held to it.
@@ -61,17 +63,22 @@ def strip_frame(V, A, J, like=None, zeta=None, dzeta=None, min_ruling_angle=0.03
     tau = np.where(defined, np.sum(Bv * J, axis=1) / safe**2, 0.0)
     b = Bv / safe[:, None]
     if not defined.any():  # a straight line: any direction across it
-        seed = np.eye(3)[np.argmin(np.abs(t[0]))] if like is None else np.asarray(like, float).reshape(3)
+        seed = np.eye(3)[np.argmin(np.abs(t[0]))] if like is None else np.asarray(like, float).reshape(-1, 3)[0]
         b = _across(t, np.tile(seed, (len(t), 1)), "strip_frame")
     else:  # the binormal turns over where the curvature changes sign: one sign along the curve, then fill the gaps
         idx = np.flatnonzero(defined)
         first = b[idx[0]]
-        sign = 1.0 if like is None or np.dot(first, np.asarray(like, float).reshape(3)) >= 0.0 else -1.0
+        per_station = like is not None and np.ndim(like) == 2  # a direction for every station: the sign is taken where it is clearest
+        sign = 1.0 if like is None or per_station or np.dot(first, np.asarray(like, float).reshape(3)) >= 0.0 else -1.0
         prev = sign * first
         for i in idx:  # with b turned over the curvature counts negative: the generator b + (tau / kappa) t is the same line
             if np.dot(prev, b[i]) < 0.0:
                 b[i], kappa[i] = -b[i], -kappa[i]
             prev = b[i]
+        if per_station:  # at the first station the two can be perpendicular, and round-off would then choose the side
+            along = np.sum(b[idx] * np.asarray(like, float)[idx], axis=1)
+            if along[np.argmax(np.abs(along))] < 0.0:
+                b[idx], kappa[idx] = -b[idx], -kappa[idx]
         every = np.arange(len(t))  # the nearest defined station of each, without a table of all pairs
         hi = np.clip(np.searchsorted(idx, every), 0, len(idx) - 1)
         lo = np.clip(hi - 1, 0, len(idx) - 1)

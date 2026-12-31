@@ -87,7 +87,7 @@ class CylinderCurve(Spline):
         A = np.column_stack([-co * u1**2 / R - si * u2, -si * u1**2 / R + co * u2, c2[:, 1]])
         J = np.column_stack([si * u1**3 / R**2 - 3.0 * co * u1 * u2 / R - si * u3, -co * u1**3 / R**2 - 3.0 * si * u1 * u2 / R + co * u3, c3[:, 1]])
         radial = np.column_stack([co, si, np.zeros(len(th))]) * (1.0 if self.outward else -1.0)
-        g = strip_frame(V, A, J, like=radial[0], min_ruling_angle=self.min_ruling_angle)
+        g = strip_frame(V, A, J, like=radial, min_ruling_angle=self.min_ruling_angle)
         if not g["defined"].any():  # a straight line along the axis: the width along the radius
             g["b"] = radial
         if self.lay != "strip":
