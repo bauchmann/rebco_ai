@@ -4,6 +4,26 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.64 (the tree by itself for sheets and iron; a tree kept between time steps)
+
+- **CHANGED DEFAULT: `field_derivatives(method="auto")` takes the tree** for 500 points or more on 2000 or more
+  triangles and tetrahedra (it took the direct sum). The numbers agree to the tolerance asked, not to the last
+  digit: a result that was compared bit for bit with an earlier one differs now. `method="direct"` gives the old
+  route. The two thresholds (`TREE_POINTS`, `TREE_ELEMENTS`) come from two geometries, a sphere seen from
+  outside and a tube seen from its bore; for another the best choice can be the other one near the threshold.
+- **New: `KeptTree`**, the tree reused over the steps of a transient (FIELD_AT_POINTS). It is not used by
+  itself anywhere: a caller that evaluates at every step has to hold one and pass it.
+- **A kept tree still costs 1.5 s a step on 230 400 triangles** where the evaluation at 1000 points is 0.06 s:
+  the moments are passed up the tree again at every step (that part is not kept). And it holds 2.4 kB an
+  element.
+- **Not looked into: the tree on a dense helix of segments.** There its cost a point grows with the number of
+  segments (0.42 ms at 160 000, 1.6 ms at 640 000), which on surfaces it does not (0.04 to 0.06 ms from 3600 to
+  230 400 triangles). Order 0 of segments goes by the closed form, so it only matters for derivatives of large
+  segment coils.
+- **Timings of this release and the last were taken while the machine's speed varied** (the same fresh tree on
+  14 400 triangles took 0.26 s in one run and 0.71 s in another, hours apart). Ratios within one run are what
+  the statements rest on.
+
 ## 0.122.63 (the field of segment coils in closed form, everywhere it is asked for)
 
 - **CHANGED DEFAULT: `em3d.derivatives.field_derivatives(method=)` is "auto"** (was "direct"). For order 0 of

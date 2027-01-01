@@ -660,3 +660,74 @@ def test_the_field_on_a_conductor_of_segments_without_the_segments_own():
     at3, B3 = field_on_segments(coil.S0, coil.S1, 1000.0 * coil.I, own=[3, 7, 100])
     np.testing.assert_allclose(B3, B[[3, 7, 100]], atol=1e-18)
     assert at3.shape == (3, 3)
+
+
+def test_a_tree_kept_between_calls_gives_the_fresh_trees_numbers():
+    """``KeptTree`` (0.122.64): the tree of ``method="tree"`` built once and reused for other densities on the
+    same elements, as the steps of a transient are. Every kind of element (720 triangles, 384 tetrahedra, 60
+    segments), 12 points, orders 0 to 4.
+
+    - The first call builds it; a call with other densities on the same elements reuses it, and so does one with
+      the same densities. Each result is the fresh tree's to round-off (1e-12 of each coefficient's largest
+      asked; equal bit for bit on the Mac, which another processor's arithmetic need not repeat, the moments
+      being summed in another routine), and ``info["tree"]["kept"]`` says so.
+    - Other elements (the triangles moved by 1 um), or other settings of the tree, build it anew, again with the
+      fresh tree's numbers.
+    - A complex source keeps a tree for each part: two built, then two reused.
+    - A tree built without the unit moments gives the same numbers after ``set_densities`` (it integrates
+      again). Anything but a ``KeptTree`` for ``keep`` is refused."""
+    base = mixed_sources()
+    X = np.random.default_rng(5).normal(size=(12, 3)) * 0.05 + np.array([0.3, 0.1, 0.2])
+
+    def with_densities(f, shift=0.0):
+        s = dv.Sources().add_triangles(base.tri_v + shift, base.tri_c * f, base.tri_q * (2.0 - f)).add_tets(base.tet_v, base.tet_c * (1.0 + f))
+        return s.add_segments(base.seg_v[:, 0], base.seg_v[:, 1], base.seg_i * f**2)
+
+    keep = dv.KeptTree()
+    for step, (f, shift, built, reused) in enumerate(((1.0, 0.0, 1, 0), (0.6, 0.0, 1, 1), (0.6, 0.0, 1, 2), (0.3, 1e-6, 2, 2), (0.3, 1e-6, 2, 3))):
+        src = with_densities(f, shift)
+        kept = dv.field_derivatives(src, X, order=4, method="tree", keep=keep)
+        fresh = dv.field_derivatives(src, X, order=4, method="tree")
+        assert np.all(np.abs(kept.coef - fresh.coef).max(axis=(0, 1)) <= 1e-12 * np.abs(fresh.coef).max(axis=(0, 1)))
+        assert (keep.built, keep.reused) == (built, reused) and kept.info["tree"]["kept"] and not fresh.info["tree"]["kept"]
+    assert keep.megabytes() > fresh.info["tree"]["megabytes"]
+    other = dv.field_derivatives(src, X, order=4, method="tree", keep=keep, tree=dict(p=12))
+    assert keep.built == 3
+    ref = dv.field_derivatives(src, X, order=4, method="tree", tree=dict(p=12)).coef
+    assert np.all(np.abs(other.coef - ref).max(axis=(0, 1)) <= 1e-12 * np.abs(ref).max(axis=(0, 1)))
+    cplx, kc = dv.Sources().add_segments(base.seg_v[:, 0], base.seg_v[:, 1], base.seg_i * (1.0 - 0.5j)), dv.KeptTree()
+    a = dv.field_derivatives(cplx, X, order=2, method="tree", keep=kc)
+    b = dv.field_derivatives(cplx, X, order=2, method="tree", keep=kc)
+    assert (kc.built, kc.reused) == (2, 2) and np.array_equal(a.coef, b.coef)
+    ref = dv.field_derivatives(cplx, X, order=2, method="tree").coef
+    assert np.all(np.abs(a.coef - ref).max(axis=(0, 1)) <= 1e-12 * np.abs(ref).max(axis=(0, 1)))
+    from rebco_ai.em3d.fieldtree import FieldTree
+
+    t = FieldTree(dv._arrays(with_densities(1.0), False))
+    t.set_densities(dv._arrays(with_densities(0.6), False))
+    assert np.array_equal(t.M, FieldTree(dv._arrays(with_densities(0.6), False)).M) and t.U is None
+    with pytest.raises(ValueError, match="KeptTree"):
+        dv.field_derivatives(base, X, order=0, method="tree", keep={})
+
+
+def test_auto_takes_the_tree_for_many_points_on_many_triangles():
+    """``method="auto"`` (0.122.64): the tree from ``TREE_POINTS`` points on ``TREE_ELEMENTS`` triangles and
+    tetrahedra, the direct sum below either and with ``far=``. 2880 triangles of a sphere with a current and a
+    charge, 500 points outside, order 2: "tree" is taken and gives the direct sum's numbers to the tolerance
+    (each order's error below 1e-8 of its largest coefficient at the point); with 499 points, or with 720
+    triangles, "direct"."""
+    p, f = icosphere(12)
+    v = 0.05 * p[f]
+    n = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    cen = v.mean(axis=1)
+    src = dv.Sources().add_triangles(v, np.cross([0.3, 0.0, 1.0], n) * (1.0 + 4.0 * cen[:, :1]) * 1e4, 2e3 * cen[:, 2] / 0.05)
+    assert len(v) >= dv.TREE_ELEMENTS
+    u = np.random.default_rng(7).normal(size=(dv.TREE_POINTS, 3))
+    X = u / np.linalg.norm(u, axis=1)[:, None] * np.random.default_rng(8).uniform(0.08, 0.2, (dv.TREE_POINTS, 1))
+    auto = dv.field_derivatives(src, X, order=2)
+    ref = dv.field_derivatives(src, X, order=2, method="direct", tol=1e-11)
+    assert auto.info["method"] == "tree" and order_errors(auto, ref)[0].max() < 1e-8
+    assert dv.field_derivatives(src, X[:-1], order=0).info["method"] == "direct"
+    assert dv.field_derivatives(mixed_sources(), X, order=0).info["method"] == "direct"
+    assert dv.field_derivatives(src, X, order=0, far=dv.point_sum).info["method"].startswith("far=")

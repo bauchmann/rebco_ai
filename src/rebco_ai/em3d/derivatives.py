@@ -72,7 +72,7 @@ from ..kernels.tet3d import tet_rule
 from ..kernels.tri3d import DUNAVANT7
 
 MU0 = 4e-7 * np.pi
-__all__ = ["FieldDerivatives", "Sources", "axisymmetric_sources", "coil_sources", "default_guard", "field_derivatives", "iron_field_derivatives", "iron_sources", "model_sources",
+__all__ = ["FieldDerivatives", "KeptTree", "Sources", "axisymmetric_sources", "coil_sources", "default_guard", "field_derivatives", "iron_field_derivatives", "iron_sources", "model_sources",
            "point_sources", "point_sum", "sheet_sources", "volume_sources"]  # fmt: skip
 
 # Measured error constants of the point rules, relative, for degree n of the expansion at eta longest edges from
@@ -266,6 +266,13 @@ def iron_sources(iron, state):
 # segments only, at every size: measured up to 30 000 points on 640 000 segments (1.9e10 pairs) the tree is 2.5 to
 # 60 times slower at order 0 (0.122.63, PERFORMANCE), its cost a point growing with the segments as the closed
 # form's does. A size from which the tree wins was looked for and not found.
+
+
+# Triangles and tetrahedra (sheets, the iron's boundary, volume conductors): "auto" takes the tree from this many
+# points AND this many of them. Measured (0.122.64, ALGORITHMS): a sphere's surface with points outside and a
+# tube's with points in the bore, 3600 to 230 400 triangles, orders 0, 4 and 8. The tree wins from 200 to 1000
+# points upwards, by 1.6 to 10 times, and loses below (its setup: 4 to 5 times slower at 100 points).
+TREE_POINTS, TREE_ELEMENTS = 500, 2000
 
 
 @nb.njit(parallel=True, cache=True)
@@ -1146,11 +1153,57 @@ PASSES = 6  # of a relative tolerance: a point that changes its route between pa
 TOL_FLOOR = 1e-13  # no working tolerance below this: the closed forms' accuracy, and round-off in a sum that cancels
 
 
+class KeptTree:
+    """A tree kept between calls of ``field_derivatives(..., method="tree", keep=this)``: for evaluations on the
+    SAME elements with other densities, as the steps of a transient are (the iron's boundary with its state of
+    each step, a sheet's mesh with its currents). The first call builds the tree and keeps every element's
+    moments for the density 1; a later call on the same elements only sums them with the new densities and
+    passes them up the tree. Whether the elements are the same is checked on every call (their number, their
+    vertices, the tree's settings); if not, the tree is built anew. With the same densities too, nothing is
+    done. Memory: 2.4 kB an element at the default degree of 16. A complex source keeps a tree for each part.
+
+    ``built`` and ``reused`` count what happened; ``megabytes()`` is what it holds."""
+
+    def __init__(self):
+        self._kept, self.built, self.reused = {}, 0, 0
+
+    @staticmethod
+    def _geometry(a, settings):
+        import hashlib
+
+        h = hashlib.blake2b(digest_size=16)
+        for key in ("tri_v", "tet_v", "seg_v", "tri_gd", "tet_gd"):
+            h.update(np.ascontiguousarray(a[key]).tobytes())
+        return (len(a["tri_v"]), len(a["tet_v"]), len(a["seg_v"]), h.hexdigest(), tuple(sorted(settings.items())))
+
+    def tree(self, a, settings, imag):
+        from .fieldtree import FieldTree
+
+        geo = self._geometry(a, settings)
+        dens = tuple(np.ascontiguousarray(a[key]).tobytes() for key in ("tri_w", "tet_w", "seg_i"))
+        kept = self._kept.get(imag)
+        if kept is None or kept[0] != geo:
+            t = FieldTree(a, unit=True, **settings)
+            self.built += 1
+        else:
+            t = kept[1]
+            if kept[2] != dens:
+                t.set_densities(a)
+            else:
+                t.a = a
+            self.reused += 1
+        self._kept[imag] = (geo, t, dens)
+        return t
+
+    def megabytes(self):
+        return sum(k[1].megabytes() for k in self._kept.values())
+
+
 class _Evaluator:
     """The local expansions of the four potentials of one real part of the sources, at working tolerances that
     may differ from point to point: the direct sum, the tree, or a far field of point sources with the correction."""
 
-    def __init__(self, src, P, method, far, tree, imag, axis=True, cluster=True):
+    def __init__(self, src, P, method, far, tree, imag, axis=True, cluster=True, keep=None):
         self.src, self.P, self.method, self.far, self.imag, self.axis, self.cluster = src, P, method, far, imag, axis, cluster
         self.a = _arrays(src, imag)
         self.info = dict(kernel_evaluations=0, passes=0, point_evaluations=0)
@@ -1159,8 +1212,8 @@ class _Evaluator:
             from .fieldtree import FieldTree
 
             t0 = time.time()
-            self.tree = FieldTree(self.a, **tree)
-            self.info["tree"] = dict(p=self.tree.p, cells=self.tree.n_cells, leaves=self.tree.n_leaves, megabytes=round(self.tree.megabytes(), 1), setup_s=round(time.time() - t0, 3),
+            self.tree = FieldTree(self.a, **tree) if keep is None else keep.tree(self.a, tree, imag)
+            self.info["tree"] = dict(p=self.tree.p, cells=self.tree.n_cells, leaves=self.tree.n_leaves, megabytes=round(self.tree.megabytes(), 1), setup_s=round(time.time() - t0, 3), kept=keep is not None,
                                      evaluation_s=0.0, cells_per_point=0.0, elements_per_point=0.0, multipole_terms=0)  # fmt: skip
 
     def distances(self, X):
@@ -1268,11 +1321,11 @@ def _order_size(c, order):
     return np.stack([np.abs(c[:, :, k * k : (k + 1) ** 2]).max(axis=(1, 2)) for k in range(order + 1)], axis=1)
 
 
-def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=True, cluster=True):
+def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=True, cluster=True, keep=None):
     """The coefficients of B for one real part of the densities, with the tolerance relative to each order's own
     size if ``relative`` (module text): coef, sum_abs, error bound, dmin, ratio, info."""
     P, n = order + 1, len(X)
-    ev = _Evaluator(src, P, method, far, tree, imag, axis, cluster)
+    ev = _Evaluator(src, P, method, far, tree, imag, axis, cluster, keep)
     relative = relative and far is None
     # degree 0 of the potentials is not in B: nothing is asked of it. The first pass of a relative tolerance only
     # has to find the size of each order, so it need not be tighter than 1e-5.
@@ -1316,7 +1369,7 @@ def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=Tru
     return _field_coefficients(L), MU0 / (4.0 * np.pi) * sabs[:, 1:], bound, dmin, ratio, info
 
 
-def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="auto", far=None, tree=None, relative_to="value", axis_expansion=True, cluster_expansion=True):
+def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="auto", far=None, tree=None, relative_to="value", axis_expansion=True, cluster_expansion=True, keep=None):
     """B and its derivatives to ``order`` at the points X (n, 3) for a ``Sources``: a ``FieldDerivatives``.
 
     tol, relative_to: with "value" (default) the error of every order at every point is asked to be below tol
@@ -1335,8 +1388,10 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="auto", 
     segment, exact to round-off, in one pass whatever ``relative_to``; ``sum_abs`` is then the sum of the
     segments' fields in absolute value and ``error_bound`` the round-off that their cancellation leaves), or
     "auto" (default): "closed" where it applies, at every size (the tree was not faster in any case measured, up
-    to 30 000 points on 640 000 segments), and "direct" for everything else, as before 0.122.63.
-    ``info["method"]`` says which was taken.
+    to 30 000 points on 640 000 segments); "tree" for at least ``TREE_POINTS`` points on at least
+    ``TREE_ELEMENTS`` triangles and tetrahedra (since 0.122.64: faster there at every order measured, the same
+    numbers to the tolerance); "direct" otherwise, and always with ``far=``. ``info["method"]`` says which was
+    taken.
     far: a far field of your own in place of the direct sum over what is far. A callable (Y, W, X, P) that
     returns the local expansions (n, 4, ncx(P)) at X of ALL the point sources Y (m, 3) with weights W (m, 4)
     (``point_sources``; ``point_sum`` is the reference implementation). The elements near each point are then
@@ -1348,11 +1403,15 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="auto", 
     from the nearest ring at order 8), and further out, with ``cluster_expansion``, as one expansion per cluster
     of points in the meridian plane (``_cluster_centres``; a cluster needs CLUSTER_MIN_POINTS points within the
     reach of its centre). False takes every band by itself everywhere (the reference, and 10 to 100 times the
-    cost); ``cluster_expansion=False`` leaves out the clusters only. ``info`` counts what each took."""
+    cost); ``cluster_expansion=False`` leaves out the clusters only. ``info`` counts what each took.
+    keep: a ``KeptTree``, for the tree: it is then built once and only its moments renewed on later calls with
+    the same elements (the steps of a transient)."""
     if method not in ("auto", "direct", "tree", "closed"):
         raise ValueError(f"method must be 'auto', 'direct', 'tree' or 'closed', not {method!r}")
     if relative_to not in ("value", "sum"):
         raise ValueError(f"relative_to must be 'value' or 'sum', not {relative_to!r}")
+    if keep is not None and not isinstance(keep, KeptTree):
+        raise ValueError("keep is a KeptTree (derivatives.KeptTree()), held by the caller between the calls")
     if far is not None and method not in ("direct", "auto"):
         raise ValueError("far= replaces the far part of method='direct'; it cannot be combined with the tree")
     if order < 0:
@@ -1367,13 +1426,14 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="auto", 
     if method == "closed" and not segments_only:
         raise ValueError("method='closed' is the field itself (order=0) of sources that are segments only, without far=")
     if method == "auto":
-        method = "closed" if segments_only else "direct"
+        many = far is None and len(X) >= TREE_POINTS and len(sources.tri_v) + len(sources.tet_v) >= TREE_ELEMENTS
+        method = "closed" if segments_only else ("tree" if many else "direct")
     if method == "closed":
         return _closed_form(sources, X, t0, tol, relative_to, g)
     rel = relative_to == "value"
-    coef, sum_abs, bound, dmin, ratio, info = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, False, axis_expansion, cluster_expansion and axis_expansion)
+    coef, sum_abs, bound, dmin, ratio, info = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, False, axis_expansion, cluster_expansion and axis_expansion, keep)
     if sources.is_complex:
-        ci, si, bi, _, _, info_i = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, True, axis_expansion, cluster_expansion and axis_expansion)
+        ci, si, bi, _, _, info_i = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, True, axis_expansion, cluster_expansion and axis_expansion, keep)
         coef, sum_abs, bound = coef + 1j * ci, sum_abs + si, np.fmax(bound, bi)
         for k in ("kernel_evaluations", "passes", "point_evaluations"):
             info[k] += info_i[k]

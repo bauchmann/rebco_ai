@@ -1559,6 +1559,28 @@ It hid because it needs the compressed operator and contacts together, and no un
 268 / 237; dense strips 191 / 171, 158 / 140, 104 / 85; compressed strips 532 / 311 and 495 / 410. The two cluster
 runs submitted for it at 60 022 unknowns run the code before this fix: they will measure the stagnation.
 
+## 0.122.64 (2027-01-01): the tree for surfaces by default, and kept between steps (D88)
+
+The owner's point after 0.122.63: the tree may win with iron's boundary integrals and where it can be reused over
+time steps. Measured, 4 threads, order 0, relative_to="sum" (direct, tree in all, of which setup):
+a sphere's surface with current and charge, points outside at 1.2 to 3 radii: 100 points x 14 400 triangles 0.05,
+0.21, 0.21 s; 1000 x 14 400 0.45, 0.26, 0.21; 10 000 x 14 400 4.51, 0.62, 0.21; 1000 x 57 600 1.79, 0.93, 0.88;
+1000 x 230 400 7.36, 3.84, 3.77. The evaluation alone is 0.04 to 0.06 ms a point at every mesh size.
+A tube's two surfaces (radii 60 and 150 mm, 0.6 m long), points in the bore, the default tolerance (direct, tree):
+15 360 triangles: 200 points 1.31, 0.83 s; 1000 points 5.63, 1.82; order 4 29.4, 16.9; order 8 63.8, 39.0; 5000
+points 24.5, 5.0. 61 440 triangles: 200 points 2.70, 1.95; 1000 points 12.8, 2.5; order 4 91.2, 26.3; order 8
+284.1, 83.6; 5000 points 46.7, 4.7. Hence "auto": the tree from 500 points and 2000 triangles plus tetrahedra.
+
+Where the setup goes (230 400 triangles, 8.9 s): the leaves' moments by quadrature 7.2 s, passing them up 1.1 s,
+building the tree 0.5 s. The quadrature depends on the densities only as a factor: the moment of a leaf in channel
+c is sum_e w[e, c] U_e with U_e the moments of element e for the density 1 about its leaf's centre (a segment: per
+current times length, the direction being the factor). `FieldTree(unit=True)` keeps U (153 complex numbers an
+element at p = 16) and `set_densities` forms the sums and passes them up. `KeptTree` holds such a tree per real
+part, with a hash (blake2b) of the vertices and guards and the tree's settings to know the elements again, and
+the densities' bytes to know that nothing changed. Per step, 1000 points (fresh tree, kept, kept with unchanged
+densities): 14 400 triangles 0.71, 0.22, 0.12 s; 57 600 2.42, 0.46, 0.12; 230 400 9.6, 1.5, 0.17. What is left in a
+kept step is the passing up, which is linear in the moments and could be kept as well; not done.
+
 ## 0.122.63 (2027-01-01): B of segments in closed form inside `field_derivatives` (D87)
 
 B = mu0 I / (4 pi) (|r1| + |r2|) / (|r1| |r2| (|r1| |r2| + r1 . r2)) r1 x r2, r1 and r2 from the segment's ends

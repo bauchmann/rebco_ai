@@ -2120,6 +2120,12 @@ Iron with a volume conductor: a copper plate of 480 tetrahedra over a block of 2
 A 3D network step that ends at rounding: the no-insulation pancake of 5214 unknowns charged through a network, 20 s
 of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iterations against 50 and 52).
 
+**0.122.64** (the tree by default for surfaces; kept trees). `field_derivatives` with its defaults on 61 440 surface
+triangles and 1000 points in the bore: order 0 12.8 s before, 2.5 s now; order 4 91 -> 26 s; order 8 284 -> 84 s;
+5000 points at order 0 46.7 -> 4.7 s. A step of a transient on 230 400 triangles, 1000 points: 9.6 s with a fresh
+tree, 1.5 s with `KeptTree`. All tables: ALGORITHMS. A fresh tree costs what it did (the same routines in the same
+order). `tests/unit/test_em3d_derivatives.py` 24 s (was 21 s).
+
 **0.122.63** (B of segment coils). `Coil.B`, 996 points x 14 510 segments: 51 ms before, 23 ms now (4 threads; 200
 and 105 ms on one). `field_derivatives(order=0)` of a segment coil with its defaults, the same case: 3157 ms before
 (direct, two passes), 23 ms now (closed form); the tree 447 ms (`relative_to="sum"`) and 547 ms ("value"). 1.2 to

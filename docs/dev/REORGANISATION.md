@@ -81,7 +81,7 @@ is no page or report; `Layup` stays in `materials/thermal.py` until it is joined
 that it moves once. Left for the conductor interface (step G): the cable network's functions in `em2d/strands.py`,
 `CableLaw`, `current_sharing`, `miits`, `CableEnvelope`.
 
-**State of steps C to J, and of the coil interface that follows them, at 0.122.63 (2026-12-31).** What each release did and measured is `ALGORITHMS.md`
+**State of steps C to J, and of the coil interface that follows them, at 0.122.64 (2026-12-31).** What each release did and measured is `ALGORITHMS.md`
 section 10; this is the list of what is done and what is not, for the session that goes on.
 
 | Step | Done | Not done, and why |

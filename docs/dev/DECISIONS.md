@@ -1723,3 +1723,16 @@ and takes the closed form for order 0 of segments alone, at every size; (4) FIEL
 `kernels.segments.field_on_segments`, beside `coils.WindingField`. Eq. 5.51 is the form the kernels already had.
 **Not confirmed, so not done:** faster defaults ABOVE order 0. The tree is faster at order 1 only and slower at
 orders 4 and 8; `relative_to="sum"` is cheaper and a weaker statement, and stays the user's choice.
+
+## D88 (2027-01-01): the tree is the default for sheets and iron, and can be kept between time steps
+
+**The owner**, on the finding that the tree never catches the closed form for segments: "it could be that tree
+wins in presence of iron with boundary integral evaluations, and/or for time-stepped solutions where the tree
+can be reused many times over". Measured: both hold (ALGORITHMS 0.122.64). Asked whether to build a tree kept
+between calls and to let "auto" take the tree for triangles and tetrahedra, after checking a yoke with points in
+the bore: "yes".
+
+**Done (0.122.64).** `KeptTree` and `FieldTree(unit=True)`; "auto" takes the tree from 500 points on 2000
+triangles and tetrahedra. **Taken by the session:** the two thresholds, between the sizes at which the tree lost
+(100 points) and won (200 on the tube, 1000 on the sphere); a kept tree is the caller's to hold, no model keeps
+one by itself; the passing of the moments up the tree is not kept.

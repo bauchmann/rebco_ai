@@ -64,9 +64,21 @@ call `em3d.derivatives.field_derivatives`.
   faster at any size measured (to 30 000 points on 640 000 segments). For the field ON a strand drawn as
   segments, without the segment's own: `kernels.segments.field_on_segments(S0, S1, I)`, or for conductors on
   paths with margins `coils.WindingField` (COILS).
-- **Above order 0 the defaults stand** (`method="direct"`, `relative_to="value"`): measured on the same case the
-  tree is faster at order 1 only (0.75 s against 2.1 s) and slower at orders 4 and 8 (4.5 against 4.0 s, 11.4
-  against 8.9 s). `relative_to="sum"` is 2.5 to 3 times cheaper at either and a weaker statement (above).
+- **For segments above order 0 the direct sum stays the default**: measured on the same case the tree is faster
+  at order 1 only (0.75 s against 2.1 s) and slower at orders 4 and 8 (4.5 against 4.0 s, 11.4 against 8.9 s).
+  `relative_to="sum"` is 2.5 to 3 times cheaper at either and a weaker statement (above).
+- **Sheets, iron, volume conductors: the tree is taken by itself** (`method="auto"`, since 0.122.64) from 500
+  points on 2000 triangles and tetrahedra, at every order; below that the direct sum. Measured on a tube's
+  surface of 61 440 triangles with 1000 points in its bore: order 0 2.5 s against 12.8 s, order 4 26 against
+  91 s, order 8 84 against 284 s; with 5000 points at order 0 4.7 against 46.7 s. With 100 points the direct sum
+  is 4 to 5 times faster (the tree's setup). `method="direct"` or `"tree"` decide it yourself.
+- **The same mesh at many time steps: keep the tree.** `keep = em3d.derivatives.KeptTree()`, then
+  `field_derivatives(..., method="tree", keep=keep)` at every step (the models' `field_derivatives` pass it on).
+  The first call builds the tree and keeps each element's moments for a unit density; later calls on the same
+  elements only sum them with the new densities. On 230 400 triangles and 1000 points: 9.6 s a step with a fresh
+  tree, 1.5 s kept, 0.17 s if the densities did not change either; on 14 400: 0.71, 0.22, 0.12 s. The same
+  numbers as a fresh tree. It holds 2.4 kB an element (909 MB for the 230 400), checks on every call that the
+  elements are the same, and builds anew if they are not.
 - Coils of segments are taken as they are, at any distance. A source that is a table (`FieldTable3D`) has no
   derivatives: an error unless its current is zero. Points inside the iron are not detected (only its surface is
   known here): do not ask for them.

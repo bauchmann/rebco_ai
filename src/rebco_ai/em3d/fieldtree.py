@@ -155,6 +155,83 @@ def _p2m(leaves, st, en, perm, kind, idx, ccen, p, tri_v, tri_w, TB, TW, tet_v, 
                     M[k, 2, s] += seg_i[i] * ez * acc[s]
 
 
+@nb.njit(parallel=True, cache=True)
+def _unit_moments(leaves, st, en, perm, kind, idx, ccen, p, tri_v, TB, TW, tet_v, QB, QW, seg_v, gx, gw, U):
+    """U[e]: the moments about its leaf's centre of element e with the density 1 (a segment: per unit of
+    current times length), exact to degree p. They are the geometry's alone: the leaves' moments for any
+    densities are sums of them (``_leaf_moments``)."""
+    nc = (p + 1) * (p + 2) // 2
+    for q in nb.prange(len(leaves)):
+        k = leaves[q]
+        tmp = np.empty(nc, np.complex128)
+        acc = np.zeros(nc, np.complex128)
+        c = ccen[k]
+        for jj in range(st[k], en[k]):
+            e = perm[jj]
+            i = idx[e]
+            acc[:] = 0.0
+            if kind[e] == 0:
+                v = tri_v[i]
+                ax, ay, az = v[1, 0] - v[0, 0], v[1, 1] - v[0, 1], v[1, 2] - v[0, 2]
+                bx, by, bz = v[2, 0] - v[0, 0], v[2, 1] - v[0, 1], v[2, 2] - v[0, 2]
+                area = 0.5 * np.sqrt((ay * bz - az * by) ** 2 + (az * bx - ax * bz) ** 2 + (ax * by - ay * bx) ** 2)
+                for g in range(len(TW)):
+                    _regular(TB[g, 0] * v[0, 0] + TB[g, 1] * v[1, 0] + TB[g, 2] * v[2, 0] - c[0],
+                             TB[g, 0] * v[0, 1] + TB[g, 1] * v[1, 1] + TB[g, 2] * v[2, 1] - c[1],
+                             TB[g, 0] * v[0, 2] + TB[g, 1] * v[1, 2] + TB[g, 2] * v[2, 2] - c[2], p, tmp)  # fmt: skip
+                    for s in range(nc):
+                        acc[s] += TW[g] * area * tmp[s]
+            elif kind[e] == 1:
+                v = tet_v[i]
+                vol = abs(
+                    (v[1, 0] - v[0, 0]) * ((v[2, 1] - v[0, 1]) * (v[3, 2] - v[0, 2]) - (v[2, 2] - v[0, 2]) * (v[3, 1] - v[0, 1]))
+                    + (v[1, 1] - v[0, 1]) * ((v[2, 2] - v[0, 2]) * (v[3, 0] - v[0, 0]) - (v[2, 0] - v[0, 0]) * (v[3, 2] - v[0, 2]))
+                    + (v[1, 2] - v[0, 2]) * ((v[2, 0] - v[0, 0]) * (v[3, 1] - v[0, 1]) - (v[2, 1] - v[0, 1]) * (v[3, 0] - v[0, 0]))
+                ) / 6.0
+                for g in range(len(QW)):
+                    _regular(QB[g, 0] * v[0, 0] + QB[g, 1] * v[1, 0] + QB[g, 2] * v[2, 0] + QB[g, 3] * v[3, 0] - c[0],
+                             QB[g, 0] * v[0, 1] + QB[g, 1] * v[1, 1] + QB[g, 2] * v[2, 1] + QB[g, 3] * v[3, 1] - c[1],
+                             QB[g, 0] * v[0, 2] + QB[g, 1] * v[1, 2] + QB[g, 2] * v[2, 2] + QB[g, 3] * v[3, 2] - c[2], p, tmp)  # fmt: skip
+                    for s in range(nc):
+                        acc[s] += QW[g] * vol * tmp[s]
+            else:
+                a, b = seg_v[i, 0], seg_v[i, 1]
+                ex, ey, ez = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+                for g in range(len(gw)):
+                    u = 0.5 * (gx[g] + 1.0)
+                    _regular(a[0] + u * ex - c[0], a[1] + u * ey - c[1], a[2] + u * ez - c[2], p, tmp)
+                    for s in range(nc):
+                        acc[s] += 0.5 * gw[g] * tmp[s]  # times the length, which is in (ex, ey, ez) below
+            for s in range(nc):
+                U[e, s] = acc[s]
+
+
+@nb.njit(parallel=True, cache=True)
+def _leaf_moments(leaves, st, en, perm, kind, idx, tri_w, tet_w, seg_v, seg_i, U, M):
+    """The moments of the leaves from the elements' unit moments and their densities."""
+    nc = U.shape[1]
+    for q in nb.prange(len(leaves)):
+        k = leaves[q]
+        for jj in range(st[k], en[k]):
+            e = perm[jj]
+            i = idx[e]
+            if kind[e] == 0:
+                for ch in range(4):
+                    if tri_w[i, ch] != 0.0:
+                        for s in range(nc):
+                            M[k, ch, s] += tri_w[i, ch] * U[e, s]
+            elif kind[e] == 1:
+                for ch in range(3):
+                    if tet_w[i, ch] != 0.0:
+                        for s in range(nc):
+                            M[k, ch, s] += tet_w[i, ch] * U[e, s]
+            else:
+                for ch in range(3):
+                    w = seg_i[i] * (seg_v[i, 1, ch] - seg_v[i, 0, ch])
+                    for s in range(nc):
+                        M[k, ch, s] += w * U[e, s]
+
+
 @nb.njit(cache=True, inline="always")
 def _get(c, n, m):
     """Coefficient (n, m) for any m from the stored m >= 0: X_n^-m = (-1)^m conj(X_n^m)."""
@@ -422,9 +499,12 @@ class FieldTree:
     """The tree and the multipole moments of a ``derivatives.Sources`` with real densities (``arrays``: what
     ``derivatives._arrays`` makes of it). p: the degree of the moments. leaf: elements per leaf. share=False:
     every cell good to tol of its OWN contribution in every order, without the share of the sum (the plain
-    statement; for measuring what the share saves)."""
+    statement; for measuring what the share saves).
+    unit=True keeps every element's moments for the density 1 ((p + 1)(p + 2) / 2 complex numbers an element,
+    2.4 kB at p = 16): ``set_densities`` then gives the tree for other densities on the same elements without
+    integrating again (the integration is 80 % of the setup, the rest the passing of the moments upwards)."""
 
-    def __init__(self, arrays, p=16, leaf=16, share=True):
+    def __init__(self, arrays, p=16, leaf=16, share=True, unit=False):
         self.a, self.p, self.share = arrays, int(p), bool(share)
         a = arrays
         nt, ne, ns = len(a["tri_v"]), len(a["tet_v"]), len(a["seg_v"])
@@ -434,38 +514,61 @@ class FieldTree:
         self.ecen = np.ascontiguousarray(np.concatenate([a["tri_cen"], a["tet_cen"], a["seg_v"].mean(axis=1)]))
         self.size = np.concatenate([a["tri_h"], a["tet_h"], seg_len])
         self.gsize = np.concatenate([a["tri_h"] * a["tri_gd"], a["tet_h"] * a["tet_gd"], np.zeros(len(seg_len))])  # 0: not guarded (segments never)
-        lo = np.concatenate([a["tri_v"].min(axis=1), a["tet_v"].min(axis=1), a["seg_v"].min(axis=1)])
-        hi = np.concatenate([a["tri_v"].max(axis=1), a["tet_v"].max(axis=1), a["seg_v"].max(axis=1)])
-        area = 0.5 * np.linalg.norm(np.cross(a["tri_v"][:, 1] - a["tri_v"][:, 0], a["tri_v"][:, 2] - a["tri_v"][:, 0]), axis=1)
-        vol = np.abs(np.linalg.det(a["tet_v"][:, 1:] - a["tet_v"][:, :1])) / 6.0
-        self.charge = np.concatenate([area * np.abs(a["tri_w"]).sum(axis=1), vol * np.abs(a["tet_w"]).sum(axis=1), seg_len * np.abs(a["seg_i"])])
-        self.qtot = float(self.charge.sum())
-        self.chan = np.array([np.any(a["tri_w"][:, c] != 0.0) or (c < 3 and (np.any(a["tet_w"][:, c] != 0.0) if ne else False)) or (c < 3 and ns > 0) for c in range(4)])
+        self._lo = np.concatenate([a["tri_v"].min(axis=1), a["tet_v"].min(axis=1), a["seg_v"].min(axis=1)])
+        self._hi = np.concatenate([a["tri_v"].max(axis=1), a["tet_v"].max(axis=1), a["seg_v"].max(axis=1)])
+        self._area = 0.5 * np.linalg.norm(np.cross(a["tri_v"][:, 1] - a["tri_v"][:, 0], a["tri_v"][:, 2] - a["tri_v"][:, 0]), axis=1)
+        self._vol = np.abs(np.linalg.det(a["tet_v"][:, 1:] - a["tet_v"][:, :1])) / 6.0
+        self._seg_len = seg_len
         perm, st, en, kids = _build_tree(self.ecen, leaf)
         self.perm, self.st, self.en, self.kids = perm.astype(np.int64), st.astype(np.int64), en.astype(np.int64), kids.astype(np.int64)
         n = len(st)
         self.ccen, self.crad, self.chmax, self.cq = np.zeros((n, 3)), np.zeros(n), np.zeros(n), np.zeros(n)
-        _cells(self.st, self.en, self.perm, lo, hi, self.size, self.charge, self.ccen, self.crad, self.chmax, self.cq)
+        _cells(self.st, self.en, self.perm, self._lo, self._hi, self.size, np.zeros(len(self.size)), self.ccen, self.crad, self.chmax, self.cq)  # the cells, which the unit moments need
         parent = np.full(n, -1, np.int64)
         has = self.kids[:, 0] >= 0
         parent[self.kids[has, 0]] = np.nonzero(has)[0]
         parent[self.kids[has, 1]] = np.nonzero(has)[0]
-        self.M = np.zeros((n, 4, (self.p + 1) * (self.p + 2) // 2), np.complex128)
+        depth = np.zeros(n, np.int64)
+        for k in range(1, n):  # children have larger indices than their parents (``_build_tree``)
+            depth[k] = depth[parent[k]] + 1
+        self._has, self._depth = has, depth
+        self.n_cells, self.n_leaves = n, int((~has).sum())
+        self.U = None
+        if unit:
+            self.U = np.zeros((len(self.kind), (self.p + 1) * (self.p + 2) // 2), np.complex128)
+            _unit_moments(np.nonzero(~has)[0], self.st, self.en, self.perm, self.kind, self.idx, self.ccen, self.p, a["tri_v"], *self._rules()[:2],
+                          a["tet_v"], *self._rules()[2:4], a["seg_v"], *self._rules()[4:], self.U)  # fmt: skip
+        self.set_densities(arrays)
+
+    def _rules(self):
         ng = self.p // 2 + 1  # exact to degree 2 ng - 1 >= p
         TB, TW = triangle_rule(ng)
         QB, QW = tet_rule(ng)
         gx, gw = np.polynomial.legendre.leggauss(ng)
-        _p2m(np.nonzero(~has)[0], self.st, self.en, self.perm, self.kind, self.idx, self.ccen, self.p, a["tri_v"], a["tri_w"], np.ascontiguousarray(TB), TW,
-             a["tet_v"], a["tet_w"], np.ascontiguousarray(QB), QW, a["seg_v"], a["seg_i"], gx, gw, self.M)  # fmt: skip
-        depth = np.zeros(n, np.int64)
-        for k in range(1, n):  # children have larger indices than their parents (``_build_tree``)
-            depth[k] = depth[parent[k]] + 1
-        for lev in range(int(depth.max()) - 1, -1, -1):  # the deepest parents first, a level at a time
-            _m2m(np.nonzero(has & (depth == lev))[0], self.kids, self.ccen, self.p, self.chan, self.M)
-        self.n_cells, self.n_leaves = n, int((~has).sum())
+        return np.ascontiguousarray(TB), TW, np.ascontiguousarray(QB), QW, gx, gw
+
+    def set_densities(self, arrays):
+        """The moments for the densities of ``arrays``, which has the elements this tree was built on (the caller
+        sees to that): from the kept unit moments (``unit=True``), else by integrating again."""
+        a = self.a = arrays
+        ne, ns = len(a["tet_v"]), len(a["seg_v"])
+        has, n = self._has, len(self.st)
+        self.charge = np.concatenate([self._area * np.abs(a["tri_w"]).sum(axis=1), self._vol * np.abs(a["tet_w"]).sum(axis=1), self._seg_len * np.abs(a["seg_i"])])
+        self.qtot = float(self.charge.sum())
+        self.chan = np.array([np.any(a["tri_w"][:, c] != 0.0) or (c < 3 and (np.any(a["tet_w"][:, c] != 0.0) if ne else False)) or (c < 3 and ns > 0) for c in range(4)])
+        _cells(self.st, self.en, self.perm, self._lo, self._hi, self.size, self.charge, self.ccen, self.crad, self.chmax, self.cq)
+        self.M = np.zeros((n, 4, (self.p + 1) * (self.p + 2) // 2), np.complex128)
+        if self.U is not None:
+            _leaf_moments(np.nonzero(~has)[0], self.st, self.en, self.perm, self.kind, self.idx, a["tri_w"], a["tet_w"], a["seg_v"], a["seg_i"], self.U, self.M)
+        else:
+            TB, TW, QB, QW, gx, gw = self._rules()
+            _p2m(np.nonzero(~has)[0], self.st, self.en, self.perm, self.kind, self.idx, self.ccen, self.p, a["tri_v"], a["tri_w"], TB, TW,
+                 a["tet_v"], a["tet_w"], QB, QW, a["seg_v"], a["seg_i"], gx, gw, self.M)  # fmt: skip
+        for lev in range(int(self._depth.max()) - 1, -1, -1):  # the deepest parents first, a level at a time
+            _m2m(np.nonzero(has & (self._depth == lev))[0], self.kids, self.ccen, self.p, self.chan, self.M)
 
     def megabytes(self):
-        return (self.M.nbytes + self.ecen.nbytes * 4 + self.ccen.nbytes * 3) / 1e6
+        return (self.M.nbytes + self.ecen.nbytes * 4 + self.ccen.nbytes * 3 + (0 if self.U is None else self.U.nbytes)) / 1e6
 
     def nearest(self, X):
         a = self.a
