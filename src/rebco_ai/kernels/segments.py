@@ -13,7 +13,7 @@ Ported from ``striation/coil.py`` of the research code (SI throughout; same arit
 import numba as nb
 import numpy as np
 
-__all__ = ["Coil", "circular_loop", "inductance_matrix", "mutual_inductance", "racetrack_rect", "segment_AB", "segment_B", "self_inductance"]
+__all__ = ["Coil", "circular_loop", "field_on_segments", "inductance_matrix", "mutual_inductance", "racetrack_rect", "segment_AB", "segment_B", "self_inductance"]
 
 
 @nb.njit(parallel=True, cache=True, fastmath=True)
@@ -98,6 +98,22 @@ def segment_B(S0, S1, I, X, skip):
     return B * 1e-7
 
 
+def field_on_segments(S0, S1, I, own=None):
+    """(points, B): the field (T) ON the conductor of the segments S0 -> S1 (m, 3) with currents I (m,) in A, at
+    the middle of each segment of ``own`` (indices; default all), from all segments but that one. For a peak
+    field or a load line on a strand drawn as a line: the segment's own field is zero on its axis and is left
+    out by its index, with no averaging over points beside the strand, and never at a corner between two
+    segments, where the neighbours' fields do not cancel. The other segments of the same strand stay in: they
+    are its curvature's field, which grows as the logarithm of 1 / (segment length) (KNOWN_ISSUES 0.122.62).
+    Several coils: concatenate their segments. ``coils.WindingField`` does this for conductors on paths, with
+    margins."""
+    S0, S1 = np.ascontiguousarray(S0, float), np.ascontiguousarray(S1, float)
+    I = np.ascontiguousarray(np.broadcast_to(np.asarray(I, float), (len(S0),)))
+    own = np.arange(len(S0), dtype=np.int64) if own is None else np.ascontiguousarray(np.asarray(own, np.int64).reshape(-1))
+    X = np.ascontiguousarray(0.5 * (S0[own] + S1[own]))
+    return X, segment_B(S0, S1, I, X, own)
+
+
 class Coil:
     """Segments S0 -> S1 (m, 3) in metres carrying the currents I (m,) when the coil's current is 1 A (for a
     winding of N turns in series modelled by one filament: N; for a bundle of filaments: N times the weights).
@@ -112,7 +128,9 @@ class Coil:
         return segment_AB(self.S0, self.S1, self.I, np.ascontiguousarray(X, float), False)[0]
 
     def B(self, X):
-        return segment_AB(self.S0, self.S1, self.I, np.ascontiguousarray(X, float), True)[1]
+        """Per ampere, by the closed form of B alone (``segment_B``): half the cost of computing A with it."""
+        X = np.ascontiguousarray(X, float)
+        return segment_B(self.S0, self.S1, self.I, X, np.full(len(X), -1, np.int64))
 
     def info(self):
         return dict(name=self.name, segments=len(self.S0), filament_length_m=float(np.linalg.norm(self.S1 - self.S0, axis=1).sum()))

@@ -1708,3 +1708,18 @@ means without its own straight-strip field; a tape gets a margin per point and o
 over its width; a stack shares its current equally; ROXIE's "cell" rule, symmetry, pancakes and racetracks are
 left out. Told to the owner: the peak on a curved conductor grows by about 1 % per doubling of the pieces (a
 filament's own curvature field), with the rule to take pieces as long as the lines are apart.
+
+## D87 (2027-01-01): five suggestions of a magnet study for the field of segment coils, built where measured
+
+A study using the package (final-focus quadrupoles) sent five suggestions with timings: a B-only path for segment
+coils; the closed form inside `field_derivatives` at order 0; faster defaults there; a pointer in the user guide;
+the field on a strand without its own. **The owner:** "build all five, if your own evaluations confirm the
+session's impression, measure the tree crossover first", with eq. 5.51 of his book as the fast form of B.
+
+**Measured, then done (0.122.63).** Confirmed: `Coil.B` cost 2 times a B-only loop (the study: 3), and the
+defaults of `field_derivatives` at order 0 cost 136 times the closed form. The crossover to the tree: none found
+up to 30 000 points on 640 000 segments. So (1) `Coil.B` is B alone; (2) and (3) `method="auto"` is the default
+and takes the closed form for order 0 of segments alone, at every size; (4) FIELD_AT_POINTS points to it; (5)
+`kernels.segments.field_on_segments`, beside `coils.WindingField`. Eq. 5.51 is the form the kernels already had.
+**Not confirmed, so not done:** faster defaults ABOVE order 0. The tree is faster at order 1 only and slower at
+orders 4 and 8; `relative_to="sum"` is cheaper and a weaker statement, and stays the user's choice.

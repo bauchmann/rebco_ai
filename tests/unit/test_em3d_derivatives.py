@@ -597,3 +597,66 @@ def test_an_order_that_vanishes_has_no_relative_tolerance():
     for k in (1, 3, 5):
         assert np.abs(D[:, al == k]).max() < 1e-12 * 4e-7 * np.pi * cur * factorial(k) / R ** (k + 1)
     assert D[2, 0] == pytest.approx(4e-7 * np.pi * cur / (2 * R), rel=2e-4)  # the polygon of 96 sides with the circle's area
+
+
+def test_the_field_of_segments_alone_is_taken_in_closed_form():
+    """Order 0 of sources that are segments only (0.122.63, from a magnet study's timings: 136 times faster than
+    the defaults were on 996 points and 14 510 segments). A loop of 240 segments, 1 kA, 40 points inside.
+
+    - The default method is "auto" and takes "closed" here: B is ``Coil.B`` times the current (1e-15 T of
+      13 mT), the direct sum's and the tree's to their own tolerance (1e-9 of the largest asked; 1.4e-11 and
+      3e-12 measured).
+    - What comes with it is what the direct sum gives: the distance to the nearest segment (1e-15 m), ``near``
+      infinite off the segments, a point ON a segment refused (NaN, counted, a warning) and that segment left
+      out. ``sum_abs`` is the sum of the segments' fields in absolute value, at least |B|; ``error_bound`` the
+      round-off their cancellation leaves, below 1e-13 here, so no point misses the tolerance.
+    - A complex current gives the two parts. A uniform field is added.
+    - "auto" is the direct sum for any order above 0, and for triangles; "closed" asked for there is refused."""
+    coil = circular_loop(0.05, n=240)
+    X = np.random.default_rng(0).uniform(-0.03, 0.03, (40, 3))
+    src = dv.coil_sources(coil, 1000.0)
+    a = dv.field_derivatives(src, X, order=0)
+    d = dv.field_derivatives(src, X, order=0, method="direct")
+    t = dv.field_derivatives(src, X, order=0, method="tree")
+    big = np.abs(d.B).max()
+    assert a.info["method"] == "closed" and d.info["method"] == "direct" and a.info["passes"] == 1 and a.info["kernel_evaluations"] == 40 * 240
+    np.testing.assert_allclose(a.B, 1000.0 * coil.B(X), atol=1e-15)
+    np.testing.assert_allclose(a.B, d.B, atol=1e-9 * big)
+    np.testing.assert_allclose(a.B, t.B, atol=1e-9 * big)
+    np.testing.assert_allclose(a.dmin, d.dmin, atol=1e-15)
+    assert np.all(np.isinf(a.near)) and a.valid.all() and a.coef.shape == (40, 3, 1) and a.sum_abs.shape == (40, 1)
+    assert np.all(a.sum_abs[:, 0] >= np.abs(a.B).max(axis=1)) and a.error_bound.max() < 1e-13 and a.info["tolerance_not_reached"] == [0]
+    on = np.vstack([X[:2], 0.5 * (coil.S0[5] + coil.S1[5])])
+    with pytest.warns(UserWarning):
+        r = dv.field_derivatives(src, on, order=0)
+    assert np.all(np.isnan(r.B[2])) and r.valid.ravel().tolist() == [True, True, False] and r.info["on_a_source"] == 1 and r.info["refused"] == [1] and r.near[2] == 0.0
+    np.testing.assert_allclose(r.B[:2], a.B[:2], atol=1e-18)
+    cx = dv.Sources().add_segments(coil.S0, coil.S1, (1000.0 - 500.0j) * coil.I).add_uniform([0.0, 0.1, 0.0])
+    c = dv.field_derivatives(cx, X, order=0)
+    np.testing.assert_allclose(c.B, (1.0 - 0.5j) * a.B + np.array([0.0, 0.1, 0.0]), atol=1e-15)
+    assert dv.field_derivatives(src, X[:3], order=1).info["method"] == "direct"
+    tri = dv.Sources().add_triangles(np.array([[[0.0, 0.0, 0.1], [0.01, 0.0, 0.1], [0.0, 0.01, 0.1]]]), c=np.array([[1.0, 0.0, 0.0]]))
+    assert dv.field_derivatives(tri, X[:3], order=0).info["method"] == "direct"
+    for bad in (dict(sources=src, order=1), dict(sources=tri, order=0), dict(sources=src + tri, order=0)):
+        with pytest.raises(ValueError, match="closed"):
+            dv.field_derivatives(X=X[:3], method="closed", **bad)
+
+
+def test_the_field_on_a_conductor_of_segments_without_the_segments_own():
+    """``Coil.B`` is the closed form of B alone and equals the B that comes with A (``segment_AB``, 1e-18 T).
+    ``field_on_segments`` gives the field at the middle of every segment from all the others: on a loop of 240
+    segments the same at each (1e-15 of it), along the axis, 12.99 mT for 1 kA on 50 mm (the curvature's field,
+    mu0 I / (4 pi rho) (ln(8 rho / ds) + 0.78)); with ``own`` only those segments'."""
+    from rebco_ai.kernels.segments import field_on_segments, segment_AB
+
+    coil = circular_loop(0.05, n=240)
+    X = np.random.default_rng(1).uniform(-0.03, 0.03, (20, 3))
+    np.testing.assert_allclose(coil.B(X), segment_AB(coil.S0, coil.S1, coil.I, np.ascontiguousarray(X), True)[1], atol=1e-18)
+    at, B = field_on_segments(coil.S0, coil.S1, 1000.0 * coil.I)
+    np.testing.assert_allclose(at, 0.5 * (coil.S0 + coil.S1), atol=0.0)
+    ds = 2.0 * np.pi * 0.05 / 240
+    assert np.ptp(B[:, 2]) < 1e-14 and np.abs(B[:, :2]).max() < 1e-15
+    assert B[0, 2] == pytest.approx(12.986e-3, abs=2e-6) and B[0, 2] == pytest.approx(1e-7 * 1000.0 / 0.05 * (np.log(8.0 * 0.05 / ds) + 0.78), rel=2e-3)
+    at3, B3 = field_on_segments(coil.S0, coil.S1, 1000.0 * coil.I, own=[3, 7, 100])
+    np.testing.assert_allclose(B3, B[[3, 7, 100]], atol=1e-18)
+    assert at3.shape == (3, 3)

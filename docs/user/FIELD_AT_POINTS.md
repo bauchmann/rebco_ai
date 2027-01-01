@@ -56,6 +56,17 @@ call `em3d.derivatives.field_derivatives`.
   to the iron than its elements are large it is more accurate than `Iron3D.field_at`.
 - **To trust an 8th derivative near a coil, refine the mesh and compare.** The distance in element sizes is not
   the whole story: at a fixed number of sizes the error grows as the mesh is refined (KNOWN_ISSUES).
+- **Only B of coils of segments? Take the closed form.** `kernels.segments.Coil(S0, S1, I).B(X)` is B per ampere
+  at points, and nothing else; `field_derivatives(coil_sources(coil, current), X, order=0)` takes the same closed
+  form by itself since 0.122.63 (`method="auto"`, the default; `info["method"]` says "closed") and adds the
+  distance to the nearest segment and the refusal of a point on one. On 996 points and 14 510 segments, 4
+  threads: 23 ms, where the tree takes 447 ms and the direct sum with its two passes 3.2 s. The tree is not
+  faster at any size measured (to 30 000 points on 640 000 segments). For the field ON a strand drawn as
+  segments, without the segment's own: `kernels.segments.field_on_segments(S0, S1, I)`, or for conductors on
+  paths with margins `coils.WindingField` (COILS).
+- **Above order 0 the defaults stand** (`method="direct"`, `relative_to="value"`): measured on the same case the
+  tree is faster at order 1 only (0.75 s against 2.1 s) and slower at orders 4 and 8 (4.5 against 4.0 s, 11.4
+  against 8.9 s). `relative_to="sum"` is 2.5 to 3 times cheaper at either and a weaker statement (above).
 - Coils of segments are taken as they are, at any distance. A source that is a table (`FieldTable3D`) has no
   derivatives: an error unless its current is zero. Points inside the iron are not detected (only its surface is
   known here): do not ask for them.

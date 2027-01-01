@@ -1559,6 +1559,23 @@ It hid because it needs the compressed operator and contacts together, and no un
 268 / 237; dense strips 191 / 171, 158 / 140, 104 / 85; compressed strips 532 / 311 and 495 / 410. The two cluster
 runs submitted for it at 60 022 unknowns run the code before this fix: they will measure the stagnation.
 
+## 0.122.63 (2027-01-01): B of segments in closed form inside `field_derivatives` (D87)
+
+B = mu0 I / (4 pi) (|r1| + |r2|) / (|r1| |r2| (|r1| |r2| + r1 . r2)) r1 x r2, r1 and r2 from the segment's ends
+to the point (the owner's reference, eq. 5.51 of his book; the form `kernels.segments` has had since its port, with
+l x r1 = r1 x r2 for l = r1 - r2). `em3d.derivatives._segments_field` is that sum with what `_direct` returns
+besides: the distance to the nearest segment, 0 for a point within 1e-9 of a segment's length of it (that segment
+left out, the point refused), and the sum of |contributions|. Error bound: 4 eps sum_abs / |B|. `method="auto"`
+takes it for order 0, segments only, no `far=`; complex currents as two real parts.
+
+Measured, 4 threads, on battery, a helix of 40 turns, points inside (points x segments: closed form, tree with
+relative_to="sum"): 996 x 14 510: 23 ms, 447 ms; 2000 x 2 560 000: 9.4 s, 47.7 s; 10 000 x 640 000: 8.1 s, 20.6 s;
+30 000 x 40 000: 1.4 s, 7.2 s; 30 000 x 160 000: 5.8 s, 15.7 s; 30 000 x 640 000: 23.5 s, 59.3 s. No size at which
+the tree wins: an estimate of one (20 000 points on 300 000 segments, from the tree's setup and its cost a point
+at 20 000 segments) was wrong, because the tree's cost a point grows with the segments. Hence no threshold.
+Orders above 0, 996 x 14 510 (tree, direct; relative_to="value"): order 1 0.75, 2.14 s; order 4 4.53, 3.95 s;
+order 8 11.36, 8.85 s. The default stays "direct" there.
+
 ## 0.122.62 (2026-12-31): the field on the conductor in 3D, its peak and the margins (D86)
 
 `coils.field3d.WindingField`. Each part's conductor is cut into lines at (x, y) of its section, x along the path's

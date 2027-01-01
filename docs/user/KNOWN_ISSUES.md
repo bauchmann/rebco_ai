@@ -4,6 +4,23 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.63 (the field of segment coils in closed form, everywhere it is asked for)
+
+- **CHANGED DEFAULT: `em3d.derivatives.field_derivatives(method=)` is "auto"** (was "direct"). For order 0 of
+  sources that are segments only it takes the closed form: the same B to the old tolerance (1.4e-11 on the
+  test), 136 times faster than the old default on a study's case. `error_bound` there is now the round-off left
+  by the cancellation (1e-15) and `sum_abs` the sum of the segments' fields in absolute value, not of their
+  potentials' coefficients: a code that read those two for order 0 of a segment coil sees other numbers.
+  Everything else (any order above 0, triangles, tetrahedra, bands, `far=`) is "direct" as before.
+- **`Coil.B` computes B alone** (it computed A with it): 2 times faster (1.4 to 2.2 over the cases measured),
+  the same numbers to 5e-16.
+- **New: `kernels.segments.field_on_segments`**: the field at the middle of every segment from all the others,
+  for a peak field on a strand drawn as a line. Averaging over points beside the strand at a CORNER between two
+  segments is wrong (a study found 80 mT on 3.3 T); the middle of a segment with that segment left out is not.
+- **The tree is not the fast way to B of a segment coil**: at order 0 it is 2.5 to 60 times slower than the
+  closed form in every case measured, and its cost a point grows with the number of segments (0.42 ms at
+  160 000, 1.6 ms at 640 000). Why it does not scale better there is not looked into.
+
 ## 0.122.62 (peak field and margins on windings in 3D)
 
 - **FIXED, wrong in 0.122.56 to 0.122.60: `cos_theta_block_end(..., poles=2)` (and 3 to 5) built the end 45

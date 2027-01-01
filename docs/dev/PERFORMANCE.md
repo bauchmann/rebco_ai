@@ -2120,6 +2120,13 @@ Iron with a volume conductor: a copper plate of 480 tetrahedra over a block of 2
 A 3D network step that ends at rounding: the no-insulation pancake of 5214 unknowns charged through a network, 20 s
 of model time, 911 s before and 7 s after (794 steps and 27 784 Newton iterations against 50 and 52).
 
+**0.122.63** (B of segment coils). `Coil.B`, 996 points x 14 510 segments: 51 ms before, 23 ms now (4 threads; 200
+and 105 ms on one). `field_derivatives(order=0)` of a segment coil with its defaults, the same case: 3157 ms before
+(direct, two passes), 23 ms now (closed form); the tree 447 ms (`relative_to="sum"`) and 547 ms ("value"). 1.2 to
+1.9 ns a pair of point and segment on 4 threads, 4.0 ns on one. Larger cases and the orders above 0: ALGORITHMS.
+All on the Mac on battery with nothing else running. The old research code's `coil.py` is the arithmetic of
+`segment_AB`, so `Coil.B` is now twice as fast as it.
+
 **0.122.62** (peak field and margins in 3D). No solve changes. `WindingField.margins`, a cable of 36 lines through a
 coil end, on the Mac on battery: 0.14 s for 200 pieces (7200 points on 7200 pieces), 0.28 s for 400, 1.45 s for 800;
 with 144 lines 0.96, 4.2 and 17.7 s for 200, 400, 800 pieces (the square of the count: 1.3e-9 s a pair). A canted

@@ -261,6 +261,79 @@ def iron_sources(iron, state):
     return out
 
 
+# ------------------------------------------------------------------- segments alone, the field itself: closed form
+# The closed form of the field of straight segments (``kernels.segments``) is taken for order 0 of sources that are
+# segments only, at every size: measured up to 30 000 points on 640 000 segments (1.9e10 pairs) the tree is 2.5 to
+# 60 times slower at order 0 (0.122.63, PERFORMANCE), its cost a point growing with the segments as the closed
+# form's does. A size from which the tree wins was looked for and not found.
+
+
+@nb.njit(parallel=True, cache=True)
+def _segments_field(X, seg_v, seg_i):
+    """B / (mu0 / 4 pi) at X of the segments, by the closed form; the sum of the segments' contributions in
+    absolute value; the distance to the nearest segment; and 0 where the point is on a segment (that segment is
+    then left out), inf elsewhere: what ``_direct`` gives for its order 0."""
+    n = len(X)
+    B, sabs, dmin, ratio = np.zeros((n, 3)), np.zeros(n), np.full(n, np.inf), np.full(n, np.inf)
+    for i in nb.prange(n):
+        x, y, z = X[i, 0], X[i, 1], X[i, 2]
+        bx = 0.0
+        by = 0.0
+        bz = 0.0
+        sa = 0.0
+        dm = np.inf
+        rt = np.inf
+        for j in range(len(seg_v)):
+            ax, ay, az = seg_v[j, 0, 0], seg_v[j, 0, 1], seg_v[j, 0, 2]
+            lx, ly, lz = seg_v[j, 1, 0] - ax, seg_v[j, 1, 1] - ay, seg_v[j, 1, 2] - az
+            r1x, r1y, r1z = x - ax, y - ay, z - az
+            r2x, r2y, r2z = r1x - lx, r1y - ly, r1z - lz
+            L2 = lx * lx + ly * ly + lz * lz
+            u = (r1x * lx + r1y * ly + r1z * lz) / L2
+            u = min(max(u, 0.0), 1.0)
+            d = np.sqrt((r1x - u * lx) ** 2 + (r1y - u * ly) ** 2 + (r1z - u * lz) ** 2)
+            dm = min(dm, d)
+            if d <= ON_SOURCE * np.sqrt(L2):
+                rt = 0.0
+                continue
+            R1 = np.sqrt(r1x * r1x + r1y * r1y + r1z * r1z)
+            R2 = np.sqrt(r2x * r2x + r2y * r2y + r2z * r2z)
+            g = seg_i[j] * (R1 + R2) / (R1 * R2 * (R1 * R2 + r1x * r2x + r1y * r2y + r1z * r2z))
+            cx, cy, cz = ly * r1z - lz * r1y, lz * r1x - lx * r1z, lx * r1y - ly * r1x
+            bx += g * cx
+            by += g * cy
+            bz += g * cz
+            sa += abs(g) * np.sqrt(cx * cx + cy * cy + cz * cz)
+        B[i, 0], B[i, 1], B[i, 2] = bx, by, bz
+        sabs[i], dmin[i], ratio[i] = sa, dm, rt
+    return B, sabs, dmin, ratio
+
+
+def _closed_form(sources, X, t0, tol, relative_to, g):
+    """``field_derivatives`` at order 0 for segments alone."""
+    sv = np.ascontiguousarray(sources.seg_v)
+    B, sabs, dmin, ratio = _segments_field(X, sv, np.ascontiguousarray(np.real(sources.seg_i).astype(float)))
+    if sources.is_complex:
+        Bi, si, _, _ = _segments_field(X, sv, np.ascontiguousarray(np.imag(sources.seg_i).astype(float)))
+        B, sabs = B + 1j * Bi, sabs + si
+    c = MU0 / (4.0 * np.pi)
+    coef = (c * B + np.asarray(sources.uniform)[None, :])[:, :, None]
+    sabs = c * sabs[:, None]
+    valid = (ratio[:, None] >= g[None, :]) & (ratio[:, None] > 0.0)
+    coef[~valid[:, 0]] = np.nan
+    size = np.abs(c * B).max(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):  # exact but for round-off, which the cancellation multiplies
+        bound = np.where(valid[:, 0], np.where(size > 0.0, 4.0 * np.finfo(float).eps * sabs[:, 0] / size, np.inf), np.nan)[:, None]
+    info = dict(kernel_evaluations=len(X) * len(sv), passes=1, point_evaluations=len(X))
+    info.update(sources.info(), order=0, tol=tol, relative_to=relative_to, method="closed", guard=g.tolist(), points=len(X), refused=[int((~valid[:, 0]).sum())],
+                on_a_source=int((ratio <= 0.0).sum()), tolerance_not_reached=[int((valid[:, 0] & ~(bound[:, 0] <= tol)).sum())] if relative_to == "value" else None,
+                seconds=round(time.time() - t0, 3))  # fmt: skip
+    res = FieldDerivatives(X, 0, coef, valid, dmin, ratio, info, sabs, bound)
+    if info["refused"][-1]:
+        warnings.warn(res.refusal_text(), stacklevel=3)
+    return res
+
+
 # -------------------------------------------------------------------------------------------- the direct sum
 @nb.njit(parallel=True, cache=True)
 def _direct(X, P, mode, tri_v, tri_cen, tri_h, tri_gh, tri_w, eta_tri, tet_v, tet_cen, tet_h, tet_gh, tet_w, eta64, eta27, B64, W64, B27, W27, seg_v, seg_i,
@@ -1243,7 +1316,7 @@ def _one_part(src, X, order, tol, g, method, far, tree, relative, imag, axis=Tru
     return _field_coefficients(L), MU0 / (4.0 * np.pi) * sabs[:, 1:], bound, dmin, ratio, info
 
 
-def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct", far=None, tree=None, relative_to="value", axis_expansion=True, cluster_expansion=True):
+def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="auto", far=None, tree=None, relative_to="value", axis_expansion=True, cluster_expansion=True):
     """B and its derivatives to ``order`` at the points X (n, 3) for a ``Sources``: a ``FieldDerivatives``.
 
     tol, relative_to: with "value" (default) the error of every order at every point is asked to be below tol
@@ -1256,9 +1329,14 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
     guard: the least distance, in element sizes, for each order 0 ... order (default ``default_guard``: k), or one
     number g for g k; an order closer than that is NaN, and so are the higher ones. A point on an element is NaN in
     every order.
-    method: "direct" (every element at every point) or "tree" (``em3d.fieldtree``: multipoles of the cells of a
+    method: "direct" (every element at every point), "tree" (``em3d.fieldtree``: multipoles of the cells of a
     tree for what is far, the same exact element expansions for what is near; tree=dict(p=, leaf=) are its
-    settings).
+    settings), "closed" (order 0 of sources that are segments only: the closed form of the field of a straight
+    segment, exact to round-off, in one pass whatever ``relative_to``; ``sum_abs`` is then the sum of the
+    segments' fields in absolute value and ``error_bound`` the round-off that their cancellation leaves), or
+    "auto" (default): "closed" where it applies, at every size (the tree was not faster in any case measured, up
+    to 30 000 points on 640 000 segments), and "direct" for everything else, as before 0.122.63.
+    ``info["method"]`` says which was taken.
     far: a far field of your own in place of the direct sum over what is far. A callable (Y, W, X, P) that
     returns the local expansions (n, 4, ncx(P)) at X of ALL the point sources Y (m, 3) with weights W (m, 4)
     (``point_sources``; ``point_sum`` is the reference implementation). The elements near each point are then
@@ -1271,11 +1349,11 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
     of points in the meridian plane (``_cluster_centres``; a cluster needs CLUSTER_MIN_POINTS points within the
     reach of its centre). False takes every band by itself everywhere (the reference, and 10 to 100 times the
     cost); ``cluster_expansion=False`` leaves out the clusters only. ``info`` counts what each took."""
-    if method not in ("direct", "tree"):
-        raise ValueError(f"method must be 'direct' or 'tree', not {method!r}")
+    if method not in ("auto", "direct", "tree", "closed"):
+        raise ValueError(f"method must be 'auto', 'direct', 'tree' or 'closed', not {method!r}")
     if relative_to not in ("value", "sum"):
         raise ValueError(f"relative_to must be 'value' or 'sum', not {relative_to!r}")
-    if far is not None and method != "direct":
+    if far is not None and method not in ("direct", "auto"):
         raise ValueError("far= replaces the far part of method='direct'; it cannot be combined with the tree")
     if order < 0:
         raise ValueError("order must be 0 or more")
@@ -1285,6 +1363,13 @@ def field_derivatives(sources, X, order=8, tol=1e-8, guard=None, method="direct"
         raise ValueError(f"guard needs {order + 1} values, one per order")
     g = np.maximum.accumulate(g)
     t0 = time.time()
+    segments_only = order == 0 and far is None and len(sources.seg_v) > 0 and not (len(sources.tri_v) or len(sources.tet_v) or len(sources.band_g))
+    if method == "closed" and not segments_only:
+        raise ValueError("method='closed' is the field itself (order=0) of sources that are segments only, without far=")
+    if method == "auto":
+        method = "closed" if segments_only else "direct"
+    if method == "closed":
+        return _closed_form(sources, X, t0, tol, relative_to, g)
     rel = relative_to == "value"
     coef, sum_abs, bound, dmin, ratio, info = _one_part(sources, X, order, tol, g, method, far, dict(tree or {}), rel, False, axis_expansion, cluster_expansion and axis_expansion)
     if sources.is_complex:
