@@ -423,4 +423,9 @@ Added by the owner while the reorganisation's list was being worked off, "for af
       only: it has no axisymmetric form either (asked by the owner the same day; a solenoid of strands is not
       covered).
 - [ ] **Persistent-current magnetisation in the presence of flux jumps.**
+- [ ] **Ic and margin calculations in REBCO cables.** Owner, 2027-01-02: "note as todo the Ic and margin
+      calculations in rebco cables". What exists is per tape (2D: a tape's critical current and margins in the
+      field of the coil; 3D: `coils.WindingField`, margins per point and per tape of a tape, a stack or a cable's
+      envelope); a cable of tapes as a whole is not covered (which Ic of a cable is meant, the sharing of the
+      current between its tapes, the self field of the cable, D26) and is to be agreed before it is built.
 
