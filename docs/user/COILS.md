@@ -479,6 +479,39 @@ gives its line and frame (`Straight`, `Spline`, `Route`, `Joined`, `CylinderCurv
   neighbours, see KNOWN_ISSUES. Cost grows as the square of pieces times lines: 0.14 s for 7200 points, 4 s for
   57 600, 18 s for 115 200.
 
+## The critical current and the margins of tapes: where the current moves
+
+An LTS strand is judged at its worst point under a uniform current, and a transposed cable with it. A tape's
+current moves across its width, and between the tapes of a cable that are joined, until the electric field is
+the same everywhere in what shares. `tape_margins` gives the critical current and the margins under that
+picture and under the LTS one, in the plane and in 3D (`coils.shared`, DECISIONS D90):
+
+```python
+m = section.tape_margins("self-consistent", T=20.0, self_field="none")     # a coils.CrossSection
+m = WindingField.of(winding, 400.0, T=20.0).tape_margins("self-consistent")  # windings in 3D
+m["limits"]            # 2D; m["peak"] in 3D: the largest fraction and load_line, the least dT, dI, dB, dh
+m["load_line"], m["dT"]  # per line of every tape, to colour the cross-section or the winding with
+```
+
+| `criterion` | the current | critical when |
+|---|---|---|
+| `"self-consistent"` (default) | K = P Kc(B, T) in every unit, B the field of those K | the unit's P = 1: all of it at Ec |
+| `"shared"` | K = P Kc(B, T), B the design field (uniform currents) | the same; one integral per unit |
+| `"uniform"` | uniform, as for LTS | the unit's worst point reaches Kc |
+| `"perpendicular"` | uniform | the same with the field along the tape's normal alone |
+
+A unit is what shares: the tapes of a turn that are joined (`share="turn"`, in 3D `"cable"`) or each tape
+(`"tape"`); the default in 2D is what the conductor says (`Stack(..., parallel="all")`). Per unit and repeated
+on its lines: `fraction` = I / Ic, `Ic`, `dI` = Ic - I (A); `load_line` and `margin` (all currents and the field
+scaled together); `dT` and `T_cs` (K, this unit alone warmer, needs `T` and a law that depends on it); `B_factor`
+and `dB` (the factor on the field at this current, and factor - 1 times the unit's largest field, T); `dh`
+(J/m^3 of tape between T and T_cs, needs `Tape(law, layup)`). Per line: `K`, `Kc` (A/m) and `use` = K / Kc.
+
+Only Kc(Bt, Bn, T) is asked of the conductor, so any fit serves; tell it what the fit is (`self_field="none"`
+for a raw fit, `"own"` for a self-field corrected one, D26). What the numbers are not: below Ic a coil carries
+its screening currents, not this state, and Ec is not a quench. `WindingField.figure(m, "load_line")` shows any
+of them on the winding.
+
 ## The same coil in 2D and in 3D
 
 A winding gives the cross-section its paths define, so that both models come from one description.

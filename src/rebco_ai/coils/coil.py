@@ -493,6 +493,130 @@ class CrossSection:
             check_self_field(law, None if rule == "none" else str(rule))
         return dict(x=at[:, 0], y=at[:, 1], block=blk, Bx=Bx, By=By, B=B, J=J, load_line=B / Bq, margin=1.0 - B / Bq, dT=dT, self_field=rule)
 
+    def tape_margins(self, criterion="self-consistent", share=None, self_field="none", T=None, lines=8, extra_field=None, T_max=95.0, reach=None, dense=3000):
+        """The critical current and the margins of the blocks of tapes, where the current is free to move
+        (``coils.shared``, DECISIONS D90). A dict of arrays, one entry per line of every tape (``lines`` across
+        each tape's width) of the turns of the symmetric part: x, y, turn (its number in ``turns``), tape (in the turn), block, Bx, By, B (T, the field
+        the numbers were taken in) and the entries of ``coils.shared.KEYS``: fraction, Ic, dI, load_line, margin,
+        dT, T_cs, B_factor, dB, dh, and the line's own K, Kc and use. ``units`` has them per sharing unit,
+        ``limits`` the cross-section's: the largest fraction and load_line, the least of the others.
+
+        criterion: "self-consistent" (the shared state in its own field; the default), "shared" (in the design
+            field), "uniform" (a uniform current, the worst point decides, as for LTS), "perpendicular" (the same
+            with the field along the tape's normal alone).
+        share: "turn" (the tapes of a turn share its current, what a cable of joined tapes does), "tape" (each
+            tape carries its equal share and the current moves across its width only); default what the
+            conductor says of itself (``SheetLines.joined``).
+        self_field: "none" for a raw critical-current fit (a tape's own strip field is left out of the field its
+            Kc is taken at), "own" for a corrected one (DECISIONS D26; a mismatch warns).
+        T: K, a number or {block: K}; without it the temperature margins are nan and the law is asked without one.
+        extra_field: a function of points (k, 2) -> (Bx, By) at these currents (an iron's reaction), taken as
+            proportional to the current. Blocks of strands in the same cross-section count with their currents
+            as they are. reach (m; default the widest tape's width) and dense: ``coils.shared.near_operator``.
+        The plane of a long magnet only (metric "cartesian")."""
+        from ..conductors.section import SheetLines
+        from ..conductors.sheet import warn_self_field
+        from . import shared
+
+        if self.metric != "cartesian":
+            raise NotSupported("tape_margins: the plane of a long magnet only (metric 'cartesian'); a winding about an axis is not built")
+        if self_field not in ("none", "own"):
+            raise ValueError('self_field is "none" or "own"')
+        if share not in (None, "turn", "tape"):
+            raise ValueError('share is "turn", "tape" or None (what the conductor says)')
+        parts = {g: a for g, a in _answers(self).items() if isinstance(a, SheetLines)}
+        if not parts:
+            raise ValueError("tape_margins: no block is of tapes (margins() has the strands)")
+        nl = int(lines)
+        X, normal, dw, unit, I_u, sg_u, T_u, rec, cor, at, nu = [], [], [], [], [], [], [], [], [], 0, 0
+        law_of_unit, inner = [], [v.ravel() for v in np.nonzero(~np.eye(nl, dtype=bool))]
+        f = (np.arange(nl) + 0.5) / nl
+        idx, images = _symmetric_indices(self)
+        for k in idx:
+            t = self.turns[k]
+            if t.group not in parts:
+                continue
+            a = parts[t.group]
+            L = t.layers(a.count)
+            joined = a.joined if share is None else share == "turn"
+            cur = t.sign * self.current[t.group]
+            Tk = np.nan if T is None else float(T[t.group] if isinstance(T, dict) else T)
+            for j in range(a.count):
+                d = L[j, 1] - L[j, 0]
+                w = float(np.hypot(*d))
+                X.append(L[j, 0][None, :] + f[:, None] * d[None, :])
+                normal.append(np.tile(np.array([-d[1], d[0], 0.0]) / w, (nl, 1)))
+                dw.append(np.full(nl, w / nl))
+                unit.append(np.full(nl, nu if joined else nu + j))
+                rec.append(np.column_stack([np.full(nl, k), np.full(nl, j), np.full(nl, t.group)]))
+                cor.append((at + inner[0], at + inner[1]))
+                at += nl
+            per = 1 if joined else a.count
+            I_u.append(np.full(per, abs(cur) / per))
+            sg_u.append(np.full(per, np.sign(cur)))
+            T_u.append(np.full(per, Tk))
+            law_of_unit += [t.group] * per
+            nu += per
+        X = np.concatenate(X)
+        X3 = np.column_stack([X, np.zeros(len(X))])
+        unit, dw, I_u, sg_u = np.concatenate(unit), np.concatenate(dw), np.concatenate(I_u), np.concatenate(sg_u)
+        c_uniform = (sg_u * I_u / np.bincount(unit, dw, nu))[unit] * dw
+        B = np.zeros((len(X), 3))
+        B[:, 0], B[:, 1] = line_field(X, X, c_uniform, images)
+        other = [g for g in self.conductor if g not in parts]
+        if other:
+            sp, sc, sb = self.strands()
+            keep = np.isin(sb, other)
+            bx, by = line_field(X, sp[keep], sc[keep])
+            B[:, 0], B[:, 1] = B[:, 0] + bx, B[:, 1] + by
+        if extra_field is not None:
+            ex, ey = extra_field(X)
+            B[:, 0], B[:, 1] = B[:, 0] + ex, B[:, 1] + ey
+        terms = []
+        for a_, b_, c_, d_, sg in images.maps:
+            Pm = np.column_stack([a_ * X[:, 0] + b_ * X[:, 1], c_ * X[:, 0] + d_ * X[:, 1], np.zeros(len(X))])
+            terms.append((Pm, lambda ii, jj, Pm=Pm, sg=sg: sg * shared.line_pairs(Pm, X3, ii, jj), bool(np.array_equal(Pm, X3))))
+        kernel = lambda ii, jj: shared.line_pairs(X3, X3, ii, jj)
+        corrections = None
+        if self_field == "none":  # a tape's own strip field is in the raw fit: out of the field and out of what moves with the current
+            ci, cj = (np.concatenate(v) for v in zip(*cor, strict=True))
+            own = kernel(ci, cj)
+            np.subtract.at(B, ci, own * c_uniform[cj][:, None])
+            corrections = (ci, cj, -own)
+        if reach is None:
+            reach = float(np.max(dw)) * nl
+        G = shared.near_operator(X3, terms, reach, dense, corrections)
+        block = np.concatenate(rec)[:, 2]
+        conductors = {g: a.conductor for g, a in parts.items()}
+        for c in conductors.values():
+            warn_self_field(getattr(c, "law", c), self_field != "none")
+        unit_block = np.array(law_of_unit)
+
+        def kc(Bt, Bn, Tp):
+            out = np.empty(len(Bt))
+            for g, c in conductors.items():
+                sl = block == g
+                temp = None if T is None else Tp[sl]
+                out[sl] = np.asarray(c.critical(Bt[sl], Bn[sl], temp) if hasattr(c, "critical") else c.kc(Bt[sl], Bn[sl], temp), float)
+            return out
+
+        def enthalpy(Tu):
+            out = np.full(len(Tu), np.nan)
+            for g, c in conductors.items():
+                layup = getattr(c, "layup", None)
+                if layup is not None:
+                    out[unit_block == g] = np.asarray(layup.h(Tu[unit_block == g]), float)
+            return out
+
+        model = shared.SharedCurrent(G, B, np.concatenate(normal), dw, unit, I_u, sg_u, kc, np.concatenate(T_u), enthalpy)
+        m = model.margins(criterion, T_max)
+        rec = np.concatenate(rec)
+        u = m["units"]
+        lim = lambda v, worst: float(worst(v[np.isfinite(v)])) if np.any(np.isfinite(v)) else float("nan")
+        limits = dict(fraction=lim(u["fraction"], np.max), load_line=lim(u["load_line"], np.max), **{key: lim(u[key], np.min) for key in ("dT", "dI", "dB", "dh")})
+        out = dict(x=X[:, 0], y=X[:, 1], turn=rec[:, 0], tape=rec[:, 1], block=rec[:, 2], Bx=m["B"][:, 0], By=m["B"][:, 1], B=np.hypot(m["B"][:, 0], m["B"][:, 1]), unit=unit, **{key: m[key] for key in shared.KEYS})
+        return dict(out, units=u, limits=limits, criterion=criterion, self_field=self_field, lines=len(X), operator=dict(dense=G.dense, pairs=G.pairs, megabytes=G.megabytes(), reach=float(reach)), iterations=m["iterations"])
+
 
 @dataclass
 class Coil(CrossSection):
@@ -984,6 +1108,11 @@ class Magnet:
         """As ``Coil.margins``, the iron's field included. The load line is the straight one through this working point:
         with saturating iron the real one bends, so near the limit solve at the current in question (``scale_current``)."""
         return self._scaled().margins(self_field, extra_field=self.reaction, every=every)
+
+    def tape_margins(self, criterion="self-consistent", **kw):
+        """As ``CrossSection.tape_margins``, the iron's field included, as proportional to the current: with
+        saturating iron the load line is the straight one through this working point."""
+        return self._scaled().tape_margins(criterion, extra_field=self.reaction, **kw)
 
 
 def _layer(spec, thickness, name, gap):

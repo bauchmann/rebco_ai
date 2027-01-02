@@ -4,6 +4,28 @@ Per version. Each entry says what goes wrong, how to recognise it, the workaroun
 fixed it. Issues of the old code that the new code still has are carried over here when the module is
 ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them.
 
+## 0.122.65 (the critical current and the margins of tapes that share their current)
+
+- **New: `CrossSection.tape_margins` and `WindingField.tape_margins`** (`coils.shared`, D90): the critical current of
+  a tape or of a cable of tapes with the current free to move, by four definitions (`criterion=`), and the margins
+  in current, on the load line, in temperature, in field and in enthalpy, per sharing unit and per line to look at.
+- **Below Ic the shared state is not the current distribution of the day.** It is the fully penetrated state, the
+  one a ramp ends in at Ic; a coil that stopped below it carries its screening currents, which `em2d` and `em3d`
+  compute. The numbers are distances to the criterion Ec, and Ec is not a quench.
+- **Every margin but the load line takes the field as it is at the operating point.** The temperature margin of a
+  unit raises that unit alone; the field factor multiplies the whole field at the unit, its own part included.
+- **In 3D every piece of the path stands for itself.** The tapes are taken to exchange current wherever they
+  need to. Tapes that meet only at the terminals share by their voltage over the whole length, so that the
+  weakest place of each tape decides its current: not built.
+- **The near operator is a choice of accuracy.** Beyond `dense` lines only pairs closer than `reach` (default one
+  tape width) move with the current. On the HTS14 cross-section (9120 lines) the weakest turn's load line is
+  0.7827 / 0.7811 / 0.7843 for a reach of 6 / 12 / 24 mm: quote such a number to 0.5 %, not better.
+- **Not built:** the axisymmetric plane (`metric="axi"`) in `CrossSection.tape_margins`; cables laid with their
+  own mesh (Roebel, CORC) and pancakes in `WindingField`; B, current and enthalpy margins of strands (`margins`
+  has their load line and temperature margin); saturating iron on the load line (the iron's field is taken as
+  proportional to the current).
+- **FIXED: `cos_theta_end` refused a block whose cable touches the mandrel** (the entry under 0.122.62).
+
 ## 0.122.64 (the tree by itself for sheets and iron; a tree kept between time steps)
 
 - **CHANGED DEFAULT: `field_derivatives(method="auto")` takes the tree** for 500 points or more on 2000 or more

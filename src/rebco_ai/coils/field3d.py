@@ -276,6 +276,97 @@ class WindingField:
             peak.update(dT=float(res["dT"][i]), r_dT=f["r"][i].copy(), part_dT=int(f["part"][i]))
         return dict(f, **res, peak=peak)
 
+    def tape_margins(self, criterion="self-consistent", share="tape", self_field="none", T_max=95.0, reach=None, dense=3000):
+        """The critical current and the margins of the tapes where the current is free to move
+        (``coils.shared``, DECISIONS D90): ``on_conductor`` of all parts and, per point, the entries of
+        ``coils.shared.KEYS`` (fraction, Ic, dI, load_line, margin, dT, T_cs, B_factor, dB, dh; K, Kc, use),
+        nan on the parts that are not tapes (``margins`` has those), and ``units``. B and its components are the
+        field the numbers were taken in: for "self-consistent" that of the shared state.
+
+        criterion: "self-consistent" (the shared state in its own field), "shared" (the shared state in the design
+            field), "uniform" (a uniform current, the worst point decides, as for LTS), "perpendicular" (the
+            same with the field along the tape's normal alone).
+        share: what shares its current at every place along the path: "tape" (each tape its own; the tapes of a
+            stack carry equal currents) or "cable" (the tapes of a stack share the cable's). Along the path
+            every place stands for itself: the tapes are taken to exchange current wherever they need to, so a
+            unit is one tape, or one cable, in one piece of the path.
+        reach (m; default one tape width) and dense: ``coils.shared.near_operator``.
+        ``peak`` gains the winding's limits: the largest fraction and load_line, the least dT, dI, dB, dh."""
+        from . import shared
+
+        if share not in ("tape", "cable"):
+            raise ValueError('share is "tape" or "cable"')
+        f = self.on_conductor(self_field)
+        tapes = [k for k, p in enumerate(self.parts) if p["layout"]["kind"] == "tape"]
+        if not tapes:
+            raise ValueError("WindingField.tape_margins: no part is a tape or a stack of tapes (margins() has the strands)")
+        none = isinstance(self_field, str) and self_field == "none"
+        gidx, fidx, normal, dw, unit, I_u, sg_u, T_u, spans, cor, at, nu = [], [], [], [], [], [], [], [], [], [], 0, 0
+        across, along = [], []
+        for k in tapes:
+            p = self.parts[k]
+            lay, (ns, na) = p["layout"], p["shape"]
+            from ..conductors.sheet import warn_self_field
+
+            warn_self_field(lay["tape"].law, not none)
+            L = lay["layers"]
+            nw = na // L
+            gidx.append(np.arange(p["slice"].start, p["slice"].stop))
+            fidx.append(np.arange(f["slices"][k].start, f["slices"][k].stop))
+            normal.append(np.repeat(p["nm"], na, axis=0))
+            across.append(np.repeat(p["bm"], na, axis=0))
+            along.append(np.repeat(p["tm"], na, axis=0))
+            dw.append(np.full(ns * na, lay["width"] / nw))
+            piece, layer = np.repeat(np.arange(ns), na), np.tile(np.arange(na) // nw, ns)
+            per = L if share == "tape" else 1
+            unit.append(nu + piece * per + (layer if share == "tape" else 0))
+            I_u.append(np.full(ns * per, abs(p["current"]) / per))
+            sg_u.append(np.full(ns * per, np.sign(p["current"])))
+            T_u.append(np.full(ns * per, np.nan if p["T"] is None else float(p["T"])))
+            spans.append((k, slice(at, at + ns * na), slice(nu, nu + ns * per)))
+            if none:  # without the tape's own straight-strip field, as ``on_conductor`` takes it out
+                i, j = (v.ravel() for v in np.nonzero(~np.eye(nw, dtype=bool)))
+                base = at + (np.arange(ns)[:, None] * na + np.arange(L)[None, :] * nw).ravel()
+                ii, jj = (base[:, None] + i[None, :]).ravel(), (base[:, None] + j[None, :]).ravel()
+                x = lay["x"][:nw]
+                cor.append((ii, jj, (-2e-7 / (x[i] - x[j]))[None, :, None].repeat(ns * L, axis=0).reshape(-1, 1) * np.repeat(np.repeat(p["nm"], L, axis=0), len(i), axis=0)))
+            at, nu = at + ns * na, nu + ns * per
+        gidx, fidx = np.concatenate(gidx), np.concatenate(fidx)
+        S0, S1 = np.ascontiguousarray(self.S0[gidx]), np.ascontiguousarray(self.S1[gidx])
+        X = np.ascontiguousarray(0.5 * (S0 + S1))
+        if reach is None:
+            reach = max(self.parts[k]["layout"]["width"] for k in tapes)
+        G = shared.near_operator(X, [(X, lambda ii, jj: shared.segment_pairs(S0, S1, X, ii, jj), True)], reach, dense, tuple(np.concatenate(v) for v in zip(*cor, strict=True)) if cor else None)
+
+        def kc(Bt, Bn, T):
+            out = np.empty(len(Bt))
+            for k, sl, _ in spans:
+                out[sl] = np.asarray(self.parts[k]["layout"]["tape"].critical(Bt[sl], Bn[sl], None if self.parts[k]["T"] is None else T[sl]), float)
+            return out
+
+        def enthalpy(T):
+            out = np.full(len(T), np.nan)
+            for k, _, ul in spans:
+                layup = getattr(self.parts[k]["layout"]["tape"], "layup", None)
+                if layup is not None:
+                    out[ul] = np.asarray(layup.h(T[ul]), float)
+            return out
+
+        model = shared.SharedCurrent(G, f["B"][fidx], np.concatenate(normal), np.concatenate(dw), np.concatenate(unit), np.concatenate(I_u), np.concatenate(sg_u), kc, np.concatenate(T_u), enthalpy)
+        m = model.margins(criterion, T_max)
+        res = dict(f, B=f["B"].copy(), **{key: f[key].copy() for key in ("Babs", "Bw", "Bn", "Ba")})
+        res["B"][fidx] = m["B"]  # the field the numbers were taken in: the shared state's for "self-consistent"
+        for key, e in (("Bw", np.concatenate(across)), ("Bn", model.normal), ("Ba", np.concatenate(along))):
+            res[key][fidx] = np.sum(m["B"] * e, axis=1)
+        res["Babs"][fidx] = np.linalg.norm(m["B"], axis=1)
+        for key in shared.KEYS:
+            res[key] = np.full(len(f["Babs"]), np.nan)
+            res[key][fidx] = m[key]
+        u = m["units"]
+        lim = lambda v, worst: float(worst(v[np.isfinite(v)])) if np.any(np.isfinite(v)) else float("nan")
+        res["peak"] = dict(f["peak"], fraction=lim(u["fraction"], np.max), load_line=lim(u["load_line"], np.max), dT=lim(u["dT"], np.min), dI=lim(u["dI"], np.min), dB=lim(u["dB"], np.min), dh=lim(u["dh"], np.min))
+        return dict(res, units=u, criterion=criterion, share=share, lines=len(X), operator=dict(dense=G.dense, pairs=G.pairs, megabytes=G.megabytes(), reach=float(reach)), iterations=m["iterations"])
+
     def surface(self, result, what="Babs"):
         """The winding as a surface with one value per triangle, for any viewer: (nodes (n, 3), triangles (m, 3),
         values (m,)). result: what ``on_conductor`` or ``margins`` returned (of all parts or of some); what: one
@@ -306,7 +397,7 @@ class WindingField:
         import plotly.graph_objects as go
 
         X, tri, v = self.surface(result, what)
-        unit = dict(Babs="T", Bw="T", Bn="T", Ba="T", dT="K", Ic_tape="A").get(what, "")
+        unit = dict(Babs="T", Bw="T", Bn="T", Ba="T", dT="K", T_cs="K", Ic_tape="A", Ic="A", dI="A", dB="T", dh="J/m^3", K="A/m", Kc="A/m").get(what, "")
         fig = go.Figure(go.Mesh3d(x=X[:, 0], y=X[:, 1], z=X[:, 2], i=tri[:, 0], j=tri[:, 1], k=tri[:, 2], intensity=v, intensitymode="cell", colorscale=colorscale, colorbar=dict(title=f"{what} ({unit})" if unit else what), flatshading=True))
         fig.update_layout(title=title or f"{what} on the conductor", scene=dict(aspectmode="data", xaxis_title="x (m)", yaxis_title="y (m)", zaxis_title="z (m)"), margin=dict(l=0, r=0, t=40, b=0))
         return fig

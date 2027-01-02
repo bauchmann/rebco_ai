@@ -1758,3 +1758,29 @@ all". Confirmed with that, as they are built:
 `CantedCosTheta`, the flared racetrack's definition (marked "not ROXIE's, to be confirmed" in `coils/paths.py`
 and COIL_INTERFACE); how the turns of a cloverleaf coil are joined in series; the room check against neighbouring
 turns in `optimise_end`.
+
+
+## D90 (2027-01-02): what the critical current of a tape or of a cable of tapes is, and its margins
+
+**The owner:** an LTS wire is judged as a whole, and a transposed cable with it; "that does not work with HTS.
+[...] We have real current redistribution. [...] The current just moves. So what is IC?" Three definitions: a
+homogeneous current density with the highest-field corner deciding ("trivial and very conservative"); the same
+with the perpendicular field alone; and "the more realistic case": "we let the current redistribute until
+actually the entire cable produces a forward electric field". And, to the session's proposal: "I would like to
+have all three definitions as options, for the user to select, with the self-consistent criterion as the
+default, and I would like to be able and display temp-, B-field-, loadline-, current-, and, related to temp,
+enthalpy margins, in 2D and in 3D."
+
+**Done (0.122.65).** `coils.shared`, `CrossSection.tape_margins`, `WindingField.tape_margins`. In the shared
+state K = P Kc(B, T) in everything that shares, one P per unit, Ic where P = 1 (the whole unit at Ec); the
+self-consistent form has B made by those K (Zermeno, Sirois and Grilli 2015). For a field of margins all units
+are scaled together and each is read where its own P passes 1; the first to pass goes on above 1.
+
+**Taken by the session, to be confirmed.** (1) Four criteria, not three: the shared state is offered in the
+design field too ("shared"), which costs one integral per unit. (2) Every margin but the load line takes the
+operating point's field as given; the temperature margin raises one unit alone. (3) The field margin, which the
+owner said "doesn't quite work with an inhomogeneous field": a factor on the whole field at the unit at fixed
+current and temperature, and that factor minus one times the unit's largest field as dB. (4) The enthalpy
+margin is the tape's layup between T and T_cs, per volume of tape. (5) In 3D a unit is one tape (or one cable)
+in one piece of the path; sharing through the terminals alone is not built. (6) The self-field rule of D26
+holds: with a raw fit a tape's own strip field is neither in the field nor in what moves with the current.

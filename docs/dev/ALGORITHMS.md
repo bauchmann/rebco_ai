@@ -1812,3 +1812,27 @@ its next station, in ROXIE as here.
 ROXIE's), and `CosThetaTurn`: a closed turn from one end's points by mirroring, on a monotone piecewise cubic
 through the stations so that the straight part stays straight.
 
+## 0.122.65 (2027-01-02): tapes that share their current (D90)
+
+`coils.shared.SharedCurrent`. The sheets are cut into lines (a tape's width into `lines`, in 3D every piece of
+the path its own), and a unit is the set of lines that share a current. With the power law and one electric
+field per unit, K_i = P_u Kc_i and P_u = I_u / sum_i Kc_i dw_i.
+
+**The field is linear in the line currents.** B = B_fix + G c, c the signed line currents. G is built once from
+the closed forms (long lines in the plane, with the mirror images of a symmetric cross-section as further
+terms; straight pieces in 3D): all pairs up to `dense` lines, else the pairs closer than `reach` in a sparse
+matrix. B_fix = B(uniform currents) - G c_uniform holds everything else: other conductors, a background field,
+the far pairs. A unit's current does not change when it moves, so what the far pairs miss is a dipole's field.
+With a raw fit (self field "none") the pairs within a tape are taken out of G and out of the field.
+
+**The shared state** is the fixed point c -> sign P(c) Kc(B(c)) dw, damped by 0.7, to 1e-10 in P. It is stable
+for the physical reason: current moves to where Kc is high, which raises the field there.
+
+**The load line of the self-consistent criterion** marches all currents up from the factor at which no unit is
+critical (at most 1 / the largest P) in steps of 5 %, each step started from the last, and reads each unit's
+crossing of P = 1 by interpolation in log P against log factor (1.3e-5 off on a pair of tapes). The other
+criteria have a field proportional to the current and bisect I / s = capacity(B / s) per unit, as
+`WindingField.margins` does. Temperature and field margins bisect the unit's capacity (the integral of Kc, or
+the width times the least Kc for the uniform criteria) at the operating field, 60 halvings, all units at once.
+No derivative of the fit is used anywhere.
+

@@ -2172,3 +2172,17 @@ intervals: 0.13 s. The Python is slower per operation and it does not matter at 
 part written with arrays. `tests/unit/test_coils_cos_theta.py`: 0.8 s. `coils.Route` is closed forms piece by piece
 (no old code to compare with); `tests/unit/test_coils_route.py`, with three 3D runs of 480 triangles: 0.9 s.
 
+**0.122.65** (tapes that share their current, `coils.shared`; no older code to compare with). The HTS14 benchmark
+cross-section without yoke at 27 485 A, 76 turns of 15 joined tapes in the quarter, 8 lines per tape = 9120
+lines, the benchmark's 20 K law as a raw fit, Mac (ARM). "shared", "uniform" and "perpendicular": 0.9 s each,
+nearly all of it building the near operator. "self-consistent": 17.1 s for 1013 products with the operator
+(7.5 million pairs within 12 mm, 269 MB), most of them on the march up the load line. The coil's limits by the
+four definitions, fraction of Ic / fraction of the load line: self-consistent 0.644 / 0.781, shared 0.642 /
+0.781, uniform 0.811 / 0.891, perpendicular 0.733 / 0.836.
+What the choices cost, self-consistent load line of the weakest turn: reach 6 / 12 / 24 mm 0.7827 / 0.7811 /
+0.7843 in 2.9 / 17.1 / 63.2 s (77 / 269 / 832 MB), so the reach is NOT converged at one tape width: the spread is
+0.4 %, and a far field that follows the currents would be the cure; lines per tape 4 / 8 / 16 0.7796 / 0.7811 /
+0.7814 in 3.7 / 17.1 / 71.1 s. Tapes that do not share (`share="tape"`): 0.809. A pair of tapes in 3D (640
+lines, dense): 0.36 s for all four definitions. Where the time would come down next: an accelerated fixed
+point (the march spends about 15 products per step) and the operator in single precision.
+
