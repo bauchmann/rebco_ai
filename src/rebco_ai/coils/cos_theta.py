@@ -129,6 +129,16 @@ def _cdistance(rd, ra, dv, a):
     return s, t
 
 
+def _root(x, scale):
+    """The square root of the discriminant of a line's cut with the mandrel; ``scale`` is 4 q rho^2, the size of
+    the two terms it is the difference of. A line that touches the mandrel has discriminant zero, which round-off
+    makes -3.5e-13 mm^2 of 1.6e3 mm^2 (three 3.63 mm cables from 40 degrees on a 20 mm mandrel): taken as zero
+    within 1e-12 of the scale. A line that misses the mandrel is refused as before."""
+    if -1e-12 * scale < x < 0.0:
+        return 0.0
+    return math.sqrt(x)
+
+
 def _to_cylinder(p, d, radius):
     """The length along d from p to the cylinder of that radius about z (the root ROXIE takes)."""
     q = d[0] * d[0] + d[1] * d[1]
@@ -545,12 +555,12 @@ def cos_theta_end(cables, radius, phi, alpha, beta, b, cable, order=2.0, n=20, k
             if d_ang < math.atan2(c1[1], c1[0]):
                 d = cc.d[i]
                 qa, qb, qc = d[0] ** 2 + d[1] ** 2, 2.0 * (d[0] * c4[0] + d[1] * c4[1]), c4[0] ** 2 + c4[1] ** 2 - rho**2
-                tt = (-qb + math.sqrt(qb * qb - 4.0 * qa * qc)) / (2.0 * qa)
+                tt = (-qb + _root(qb * qb - 4.0 * qa * qc, 4.0 * qa * rho**2)) / (2.0 * qa)
                 c1, c2, c3, c4 = c1 + d * tt, c2 + d * tt, c3 + d * tt, c4 + d * tt
                 if d_ang > math.atan2(c4[1], c4[0]):
                     ex, ey = c1[0] - c4[0], c1[1] - c4[1]
                     qa, qb, qc = ex * ex + ey * ey, 2.0 * (ex * c4[0] + ey * c4[1]), c4[0] ** 2 + c4[1] ** 2 - rho**2
-                    tt = (-qb + math.sqrt(qb * qb - 4.0 * qa * qc)) / (2.0 * qa)
+                    tt = (-qb + _root(qb * qb - 4.0 * qa * qc, 4.0 * qa * rho**2)) / (2.0 * qa)
                     dl = tt * math.sqrt(qa)
                     dd = (rho - math.sqrt(rho * rho - dl * dl / 4.0)) / math.cos(ang)
                     c1, c2, c3, c4 = c1 + d * dd, c2 + d * dd, c3 + d * dd, c4 + d * dd

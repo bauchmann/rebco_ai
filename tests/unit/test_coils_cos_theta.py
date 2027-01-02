@@ -230,3 +230,26 @@ def test_a_quadrupole_blocks_end_joins_its_block_and_its_turn_closes_about_the_p
     dip = CosThetaTurn(cos_theta_block_end(block, 0.02, beta=np.radians(60.0), b=0.012, n=14), 0, 0.1)
     Rd, _ = dip.stations()
     assert len(Rd) == 4 * k - 3 and np.array_equal(Rd[k : 2 * k - 1], (Rd[: k - 1] * np.array([-1.0, 1.0, 1.0]))[::-1])
+
+
+def test_a_cable_whose_side_touches_the_mandrel_is_placed():
+    """Three 3.63 mm cables from 40 degrees on a 20 mm mandrel, dipole: the line through one cable's narrow side
+    touches the mandrel, so the discriminant of its cut is zero, and round-off made it -3.5e-13 mm^2 (ARM); the end
+    was refused with a square root of a negative number. It is built now, its first section is the 2D block
+    (0.0 m), and it is the neighbour of the ends a hair away: blocks 1e-9 degrees to either side, which never
+    failed, differ from it by 3.2e-13 m (the bound leaves a factor of 30 for another platform's round-off).
+    A cable that does not reach the mandrel is refused as before."""
+    env = CableEnvelope(3.63e-3, 1.098e-3, 1.098e-3, ins_width=0.1e-3, ins_thick=0.075e-3)
+    R = 0.02
+
+    def end(degrees):
+        block = cos_theta_block(env, 3, R, np.radians(degrees), np.radians(degrees))
+        return block, cos_theta_block_end(block, R, np.radians(80.0), 0.04, n=12)
+
+    block, e = end(40.0)
+    assert np.all(np.isfinite(e.corners))
+    np.testing.assert_allclose(e.corners[:, 0, :, :2], np.array([t.corners(False) for t in block])[::-1][:, [3, 2, 1, 0]], rtol=0.0, atol=1e-15)
+    for hair in (1e-9, -1e-9):
+        np.testing.assert_allclose(end(40.0 + hair)[1].corners, e.corners, rtol=0.0, atol=1e-11)
+    with pytest.raises(ValueError, match="cannot be placed"):
+        cos_theta_end(3, 0.02, np.radians(40.0), np.radians(45.0), np.radians(80.0), 0.05, (0.01, 0.01, 0.00363), n=12)

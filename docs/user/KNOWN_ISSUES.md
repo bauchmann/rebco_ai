@@ -53,9 +53,11 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
   symmetry; it now mirrors in the plane through the axis at the pole's azimuth (45 degrees for a quadrupole).
   A dipole's turn is unchanged. The docstring of `cos_theta_end(section=)` said the section is given in the
   dipole's position; it is given where the block is, as the code always took it.
-- **Not fixed: `cos_theta_end` can refuse a block that fits** with "expected a nonnegative input, got -3.5e-13":
-  a square root of a round-off negative while placing a cable (seen for three 3.63 mm cables from 40 degrees on
-  a 20 mm mandrel, dipole). Move phi by a hair meanwhile.
+- **FIXED after 0.122.64: `cos_theta_end` refused a block that fits** with "expected a nonnegative input, got
+  -3.5e-13": where the line through a cable's narrow side touches the mandrel, the discriminant of its cut is
+  zero and round-off made it negative (three 3.63 mm cables from 40 degrees on a 20 mm mandrel, dipole). It is
+  taken as zero within 1e-12 of its two terms; the end is then the neighbour of the ends a hair away (3.2e-13 m
+  for 1e-9 degrees). ROXIE's own routine returns NaN there. Releases up to 0.122.64: move phi by a hair.
 - **New: `coils.WindingField`**: the field on the conductor of wound paths, its peak, the margins on the load
   line and in temperature, and all of them over the whole winding as a surface to look at (COILS).
 - **The peak on a curved conductor depends weakly on the number of pieces.** A line is a filament, and the field
