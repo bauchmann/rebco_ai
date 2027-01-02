@@ -1672,7 +1672,7 @@ the session: the cable is the lay "edge" (width along the radius), the tape the 
 head's control points move, within the room of the end as given, because the lift alone gains 2.6 %; the lift
 is outwards only. With the default weights the easy-way integral rises 2.6-fold (no weight on it). The other
 four definitions (Route's sections, the
-relief's sin^2, the uni-layer winding order, the cloverleaf as one turn) are not answered yet.
+relief's sin^2, the uni-layer winding order, the cloverleaf as one turn) are not answered yet (answered: D89).
 
 ## D85 (2026-12-31): the cable's lean is a variable of the end; `optimise_end` asks for no hard-way bend by default
 
@@ -1736,3 +1736,25 @@ the bore: "yes".
 triangles and tetrahedra. **Taken by the session:** the two thresholds, between the sizes at which the tree lost
 (100 points) and won (200 on the tube, 1000 on the sphere); a kept tree is the caller's to hold, no model keeps
 one by itself; the passing of the moments up the tree is not kept.
+
+## D89 (2027-01-02): the session's definitions for the 3D paths are the owner's
+
+The session listed what it had taken on its own and not had confirmed, four groups, and **the owner:** "yes to
+all". Confirmed with that, as they are built:
+
+1. **The lean of a cable in an end (D85).** No twist at the blocks and at the apex (the lean's slope is zero
+   there); the apex is the highest point in z of the drawn curve; the free part of the lean stays within a
+   quarter turn.
+2. **The head's shape may move in `optimise_end` (D84).** Besides the lift, the head's control points move
+   within the room of the end as given.
+3. **Four definitions.** `Route`'s sections (D82: a bend is circular, "hard" in the plane of the wide face,
+   "easy" about the width, a twist about the cable's own line at an even rate); the relief of a CCT with sin^2
+   as the default share, which is not the MT-25 optimum (D83 (5)); the uni-layer's winding order as read off the
+   paper's figure 4 (D83 (5)); `cloverleaf` as one closed turn (D83 (3)).
+4. **The tilt rule in `cct_amplitudes` (D84).** With a tilt, the strongest multipole at the line's radius is the
+   one whose amplitude is radius / (n tan(tilt)); the sign convention B_y + i B_x.
+
+**Not part of the question, so still the session's:** the orientation rule of `Spline`, the lays of
+`CantedCosTheta`, the flared racetrack's definition (marked "not ROXIE's, to be confirmed" in `coils/paths.py`
+and COIL_INTERFACE); how the turns of a cloverleaf coil are joined in series; the room check against neighbouring
+turns in `optimise_end`.
