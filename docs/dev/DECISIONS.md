@@ -1776,7 +1776,7 @@ state K = P Kc(B, T) in everything that shares, one P per unit, Ic where P = 1 (
 self-consistent form has B made by those K (Zermeno, Sirois and Grilli 2015). For a field of margins all units
 are scaled together and each is read where its own P passes 1; the first to pass goes on above 1.
 
-**Taken by the session, to be confirmed.** (1) Four criteria, not three: the shared state is offered in the
+**Taken by the session; confirmed by the owner on the same day ("yes to all six choices in D90").** (1) Four criteria, not three: the shared state is offered in the
 design field too ("shared"), which costs one integral per unit. (2) Every margin but the load line takes the
 operating point's field as given; the temperature margin raises one unit alone. (3) The field margin, which the
 owner said "doesn't quite work with an inhomogeneous field": a factor on the whole field at the unit at fixed
