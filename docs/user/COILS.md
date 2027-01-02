@@ -487,10 +487,24 @@ the same everywhere in what shares. `tape_margins` gives the critical current an
 picture and under the LTS one, in the plane and in 3D (`coils.shared`, DECISIONS D90):
 
 ```python
-m = section.tape_margins("self-consistent", T=20.0, self_field="none")     # a coils.CrossSection
-m = WindingField.of(winding, 400.0, T=20.0).tape_margins("self-consistent")  # windings in 3D
-m["limits"]            # 2D; m["peak"] in 3D: the largest fraction and load_line, the least dT, dI, dB, dh
-m["load_line"], m["dT"]  # per line of every tape, to colour the cross-section or the winding with
+import numpy as np
+from rebco_ai.coils import CableEnvelope, CrossSection, Straight, Turn, WindingField
+from rebco_ai.conductors.sheet import PowerLaw
+from rebco_ai.conductors.tape import Tape
+from rebco_ai.conductors.tape_cables import Stack
+from rebco_ai.materials.critical_current import KcKim
+
+shared_tape = Tape(PowerLaw(KcKim(2.5e10, 0.05, 1.0, 0.3, 1e-6, 0.0), n=30.0), width=4e-3)   # Kc about 25 kA/m at low field
+margin_envelope = CableEnvelope(4e-3, 0.9e-3, 0.9e-3, 0.1e-3, 0.1e-3)
+pair_of_turns = [Turn(margin_envelope, 0.004 + 0.002 * k, 0.003, np.pi / 2, 1, 1.0) for k in range(2)]
+margin_section = CrossSection.symmetric(pair_of_turns, {1: 100.0}, {1: (3, 8)}, {1: Stack(shared_tape, 3, 0.3e-3, parallel="all")}, (-1, -1))
+by_criterion = {c: margin_section.tape_margins(c, self_field="own") for c in ("self-consistent", "shared", "uniform", "perpendicular")}
+limits = by_criterion["self-consistent"]["limits"]   # the largest fraction and load_line, the least dT, dI, dB, dh
+load_line = by_criterion["uniform"]["load_line"]     # per line of every tape, to colour the cross-margin_section with
+
+margin_lead = Straight((0.0, 0.0, -1.0), (0.0, 0.0, 1.0), across=(1.0, 0.0, 0.0))
+on_winding = WindingField([(margin_lead, shared_tape, 40.0)], n_along=20).tape_margins("self-consistent", self_field="own")
+weakest = on_winding["peak"]["load_line"]
 ```
 
 | `criterion` | the current | critical when |
@@ -509,8 +523,8 @@ and `dB` (the factor on the field at this current, and factor - 1 times the unit
 
 Only Kc(Bt, Bn, T) is asked of the conductor, so any fit serves; tell it what the fit is (`self_field="none"`
 for a raw fit, `"own"` for a self-field corrected one, D26). What the numbers are not: below Ic a coil carries
-its screening currents, not this state, and Ec is not a quench. `WindingField.figure(m, "load_line")` shows any
-of them on the winding.
+its screening currents, not this state, and Ec is not a quench. `WindingField.figure(on_winding, "load_line")` shows
+any of them on the winding.
 
 ## The same coil in 2D and in 3D
 

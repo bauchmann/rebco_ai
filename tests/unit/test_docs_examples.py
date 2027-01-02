@@ -86,7 +86,7 @@ def test_the_examples_of_the_coils_page_run():
     run one after the other as one script, and give what the text beside them says."""
     ns = {}
     blocks = _code_blocks((ROOT / "docs" / "user" / "COILS.md").read_text())
-    assert len(blocks) == 11
+    assert len(blocks) == 12
     for b in blocks:
         exec(compile(b, "COILS.md", "exec"), ns)  # noqa: S102
     assert len(ns["quench"].heat.ifaces) == 5 and ns["heated"][-1]["T"].min() > 20.0 and ns["quench"].energy["network"] > 0.0
@@ -98,6 +98,8 @@ def test_the_examples_of_the_coils_page_run():
     assert ns["ni"].nc == 6 and np.all(I > 0.0) and np.all(I < 50.0) and np.ptp(I) > 0.0  # the turns lag, and not alike
     assert len(ns["model3d"].contacts) == 2 and [e["name"] for e in ns["model3d"].electrodes] == ["in", "mid", "out"]
     assert ns["track"].network() == [] and ns["double"].s_tri.max() <= 4.0
+    lim = {c: r["limits"]["load_line"] for c, r in ns["by_criterion"].items()}  # the shared current is the less critical
+    assert 0.0 < lim["shared"] < lim["uniform"] < 1.0 and 0.0 < ns["weakest"] < 1.0 and ns["limits"]["fraction"] < lim["self-consistent"]
     # the further paths: open paths with terminals at their ends, the spline's bending, a flared racetrack, a pair of canted layers
     assert [len(ns[k].model().electrodes) for k in ("lead", "hop")] == [2, 2] and np.abs(ns["strain"]["hard"]).max() > 1.0 and np.abs(ns["strain"]["twist"]).max() < 0.1
     assert np.allclose(ns["jump"].end_direction, [0.0, 0.0, 1.0]) and ns["jump"].end[0] == pytest.approx(2.0 * 50e-3 * (1.0 - np.cos(0.2))) and len(ns["linked"].model().electrodes) == 2
