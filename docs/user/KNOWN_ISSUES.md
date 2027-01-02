@@ -20,6 +20,11 @@ ported (see `../dev/MIGRATION_MAP.md`); the parent repo's `CLAUDE.md` lists them
 - **The near operator is a choice of accuracy.** Beyond `dense` lines only pairs closer than `reach` (default one
   tape width) move with the current. On the HTS14 cross-section (9120 lines) the weakest turn's load line is
   0.7827 / 0.7811 / 0.7843 for a reach of 6 / 12 / 24 mm: quote such a number to 0.5 %, not better.
+- **A fit that refuses fields beyond its range stops the searches.** The load line asks the law at the field
+  divided by the fraction in use, and the field factor brackets between 1e-3 and 1e3 times the field: a coil at
+  17 T and 75 % of its load line asks at 23 T. Give such a fit its continuation (`extrapolate=True`) and read
+  the result as resting on it: the fraction I / Ic and the temperature margin are taken at the operating field
+  and do not.
 - **Not built:** the axisymmetric plane (`metric="axi"`) in `CrossSection.tape_margins`; cables laid with their
   own mesh (Roebel, CORC) and pancakes in `WindingField`; B, current and enthalpy margins of strands (`margins`
   has their load line and temperature margin); saturating iron on the load line (the iron's field is taken as
